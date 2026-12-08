@@ -14,7 +14,8 @@ when it is closed under the walk's rules. `walkChecked_sound` proves that an acc
 `Kernel.Laws.Flow.Reaches` reaches, by induction on `Reaches`, with no fuel or termination argument: a search cut short
 by its fuel fails the check. The recursive rules are read from lists checked closed under one step: a parent chain
 (`ancestor_chain`), a declared set (`declaredChecked_sound`) and the Calls a raise passes outward (`catchersChecked_sound`,
-the Call-recursion account of `Catcher.outward`).
+the Call-recursion account of `Catcher.outward`). The same closed sets settle a region's removal (`removesChecked_sound`,
+the account of `Removes.called`).
 
 The statements assume admission's well-formed IL, as `Laws.Flow.Walk` does: every program element and boundary is the
 one its identifier looks up (`Canonical`, unique identifiers, `il.reference`). What the walk reads of other owners'
@@ -30,7 +31,7 @@ open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (canonicalVisit chainOf holdsId declaredChecked handlerLevel handlersChecked callersOf callerClosure
   originsOf localCatchers catchersChecked beyondChecked walkNext writesIn walkChecked checkedWalk ancestors declaredIn
   handler callers catching signalled conditional conditionalCatches startingSubProcesses onwardVisits entering
-  runsThrough contribution visitKey flowTargets routing continuing Reading)
+  runsThrough contribution visitKey flowTargets routing continuing regionHolds removesChecked mayRemove Reading)
 
 /-! ## Statement -/
 
@@ -619,6 +620,125 @@ theorem catchersChecked_sound {reading : Reading} {program : Program} (canonical
     obtain ⟨source, held, listed⟩ := key catcher start
     exact List.mem_flatMap.mpr ⟨source, held, listed⟩
   · cases rest
+
+/-! ## Removal: the Call-recursion account of `Removes.called` -/
+
+/-- A withdrawal as the law's region. -/
+def regionOf (withdrawal : Kernel.Admission.Flow.Withdrawal) : Laws.Flow.Region where
+  source := withdrawal.source
+  root := withdrawal.root
+  inclusive := withdrawal.inclusive
+  everything := withdrawal.everything
+
+theorem removes_found {program : Program} {region : Laws.Flow.Region} {id : ElementId}
+    (removes : Laws.Flow.Removes program region id) :
+    region.everything = true ∨ ∃ element, program.element? id = some element := by
+  cases removes with
+  | everything every => exact .inl every
+  | host _ _ located => exact .inr ⟨_, located⟩
+  | inside _ located => exact .inr ⟨_, located⟩
+  | level _ _ located => exact .inr ⟨_, located⟩
+  | called located => exact .inr ⟨_, located⟩
+
+/-- An element a partial region removes by the law, one of a closed origin set whose chains are closed, is held by the
+region at one of the origins: the step through a Call (`Removes.called`) moves to that Call, which closure puts in the
+set. -/
+theorem removes_held {program : Program} (canonical : Canonical program) {withdrawal : Kernel.Admission.Flow.Withdrawal}
+    (bounded : withdrawal.everything = false) {origins : List Element}
+    (inside : ∀ member ∈ origins, member ∈ program.elements)
+    (closed : ∀ member ∈ origins, ∀ call ∈ callersOf program member, holdsId origins call = true)
+    (chained : ∀ member ∈ origins, (chainOf program member).isSome = true)
+    {id : ElementId} (removes : Laws.Flow.Removes program (regionOf withdrawal) id) :
+    (∃ member ∈ origins, member.header.id = id) →
+      ∃ member ∈ origins, ∃ chain, chainOf program member = some chain ∧
+        regionHolds program withdrawal member chain = true := by
+  have own : ∀ {member element : Element} {id : ElementId}, member ∈ origins → member.header.id = id →
+      program.element? id = some element → element = member := fun held same located =>
+    Option.some.inj (located.symm.trans (same ▸ canonical.element _ (inside _ held)))
+  induction removes with
+  | everything every =>
+    have every : withdrawal.everything = true := every
+    rw [bounded] at every
+    cases every
+  | @host id element rooted including located =>
+    rintro ⟨member, held, same⟩
+    obtain ⟨chain, chainEq⟩ := Option.isSome_iff_exists.mp (chained member held)
+    refine ⟨member, held, chain, ⟨chainEq, ?_⟩⟩
+    have rooted : withdrawal.root = some id := rooted
+    have including : withdrawal.inclusive = true := including
+    simp only [Kernel.Admission.Flow.regionHolds, rooted, including, same, beq_self_eq_true, Bool.true_and,
+      Bool.true_or]
+  | @inside id root element scope rooted located rootLocated enclosed =>
+    rintro ⟨member, held, same⟩
+    obtain ⟨chain, chainEq⟩ := Option.isSome_iff_exists.mp (chained member held)
+    have encloses : Laws.Flow.Ancestor program member scope := by
+      refine ⟨?_, element?_self rootLocated⟩
+      rw [same, element?_header rootLocated]
+      exact enclosed
+    have inChain := ancestor_chain canonical (inside member held) chainEq encloses
+    refine ⟨member, held, chain, ⟨chainEq, ?_⟩⟩
+    have rooted : withdrawal.root = some root := rooted
+    simp only [Kernel.Admission.Flow.regionHolds, rooted, Bool.or_eq_true]
+    exact .inr (List.any_eq_true.mpr ⟨scope, inChain, by simp only [element?_header rootLocated, beq_self_eq_true]⟩)
+  | @level id element source rootless sourceLocated located sameProcess =>
+    rintro ⟨member, held, same⟩
+    obtain ⟨chain, chainEq⟩ := Option.isSome_iff_exists.mp (chained member held)
+    cases own held same located
+    refine ⟨element, held, chain, ⟨chainEq, ?_⟩⟩
+    have rootless : withdrawal.root = none := rootless
+    have sourceLocated : program.element? withdrawal.source = some source := sourceLocated
+    simp only [Kernel.Admission.Flow.regionHolds, rootless, sourceLocated, Option.any_some, sameProcess,
+      beq_self_eq_true]
+  | @called id element call process located processed member calls _ outer =>
+    rintro ⟨origin, held, same⟩
+    cases own held same located
+    have isCaller : call ∈ callersOf program element := by
+      unfold Kernel.Admission.Flow.callersOf
+      rw [processed, Option.map_some, Option.getD_some]
+      exact calls_callers member calls
+    obtain ⟨other, otherHeld, otherSame⟩ := List.any_eq_true.mp (closed element held call isCaller)
+    exact outer ⟨other, otherHeld, beq_iff_eq.mp otherSame⟩
+
+/-- `removesChecked` is sound: where it settles whether a region removes an element the law's region removes, it answers
+that it does. -/
+theorem removesChecked_sound {program : Program} (canonical : Canonical program)
+    {withdrawal : Kernel.Admission.Flow.Withdrawal} {id : ElementId}
+    (removes : Laws.Flow.Removes program (regionOf withdrawal) id) {answer : Bool}
+    (checked : removesChecked program withdrawal id = some answer) : answer = true := by
+  unfold Kernel.Admission.Flow.removesChecked at checked
+  cases every : withdrawal.everything
+  · simp only [every, Bool.false_eq_true, ite_false] at checked
+    rcases removes_found removes with all | ⟨element, located⟩
+    · have all : withdrawal.everything = true := all
+      rw [every] at all
+      cases all
+    simp only [located] at checked
+    obtain ⟨origins, made, rest⟩ := Option.bind_eq_some_iff.mp checked
+    split at rest
+    · rename_i allSettled
+      simp only [Option.some.injEq] at rest
+      subst rest
+      obtain ⟨start, inside, closed⟩ := originsOf_sound (element?_mem located) made
+      have chained : ∀ member ∈ origins, (chainOf program member).isSome = true := fun member held => by
+        have settled := List.all_eq_true.mp allSettled _ (List.mem_map.mpr ⟨member, held, rfl⟩)
+        simpa only [Option.isSome_map] using settled
+      obtain ⟨member, held, ⟨chain, chainEq, holds⟩⟩ :=
+        removes_held canonical every inside closed chained removes ⟨element, start, element?_header located⟩
+      exact List.any_eq_true.mpr ⟨_, List.mem_map.mpr ⟨member, held, rfl⟩,
+        by simp only [chainEq, Option.map_some, Option.getD_some, holds]⟩
+    · cases rest
+  · simp only [every, ite_true, Option.some.injEq] at checked
+    exact checked.symm
+
+/-- A region that removes an element by the law is one admission may remove (`mayRemove`), so an interference check
+reading it refuses at least what the law's `Interferes` names. -/
+theorem mayRemove_of_removes {program : Program} (canonical : Canonical program)
+    {withdrawal : Kernel.Admission.Flow.Withdrawal} {id : ElementId}
+    (removes : Laws.Flow.Removes program (regionOf withdrawal) id) : mayRemove program withdrawal id = true := by
+  unfold Kernel.Admission.Flow.mayRemove
+  cases checked : removesChecked program withdrawal id with
+  | none => rfl
+  | some answer => exact removesChecked_sound canonical removes checked
 
 /-! ## One step of the walk -/
 
