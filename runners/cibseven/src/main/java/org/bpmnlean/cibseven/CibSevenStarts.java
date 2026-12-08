@@ -168,7 +168,7 @@ final class CibSevenStarts {
     if (due.after(ClockUtil.getCurrentTime())) {
       ClockUtil.setCurrentTime(due);
     }
-    management.executeJob(jobs.getFirst().getId());
+    CibSevenAuthentication.executeJob(engine, jobs.getFirst().getId());
     var started = startedSince(before);
     if (started.size() != 1) {
       throw new IllegalStateException("Timer start did not create exactly one instance");

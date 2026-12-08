@@ -21,23 +21,18 @@ inductive CallBinding where
   | versionTag (value : ValueSource)
 
 /-- `calledElement` is the attribute's text, `calledQName` the QName the reader resolved it to: `none` for an expression
-or a prefix without a namespace binding (`Semantic.xsd` types `calledElement` as `xsd:QName`, PC-SCOPE-03).
-`propagateAllInputsLocal` and `propagateAllOutputsLocal` mark a `variables="all"` copy written `local="true"`: an input
-then copies only the calling execution's own variables (`BpmnParse.java:4088-4090`, `CallableElementParameter.java:54-55`),
-an output writes every variable local to the Call Activity's execution (`BpmnParse.java:4107-4108`,
-`CallableElementActivityBehavior.java:136-139`); admission refuses either (`mapping.local`). -/
+or a prefix without a namespace binding (`Semantic.xsd` types `calledElement` as `xsd:QName`, PC-SCOPE-03). `inputs`
+and `outputs` are each direction's copy list in document order, its Data Associations, then its `camunda:in` or
+`camunda:out` entries (`VariableCopy`); admission refuses a `variables="all"` entry (`work.call.propagateAll`), a
+`local="true"` one first (`mapping.local`). -/
 structure CallWork where
   calledElement : ValueSource
   calledQName : Option QName := none
   binding : CallBinding := .latest
   tenant : Option ValueSource := none
-  businessKey : Option Expression := none
-  inputs : List Mapping := []
-  outputs : List Mapping := []
-  propagateAllInputs : Bool := false
-  propagateAllOutputs : Bool := false
-  propagateAllInputsLocal : Bool := false
-  propagateAllOutputsLocal : Bool := false
+  businessKeys : List Expression := []
+  inputs : List VariableCopy := []
+  outputs : List VariableCopy := []
 
 /-- The definition a called process is bound to: its key and the namespace of the Definitions that declare it.
 `version` to `tenant` name a binding of a Call Activity, `none` for the process this program carries; `deployment` is
@@ -53,13 +48,17 @@ structure DefinitionRef where
   deriving DecidableEq
 
 /-- `namespace` is the root process's Definitions' `targetNamespace`, so that a Call resolved by QName can tell the root
-process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal. -/
+process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal. `version` is the
+version a host's deployment gives the root's process definition and `versionTag` its `camunda:versionTag`, as
+`DefinitionRef` carries a called process's; the kernel reads neither. -/
 structure ProgramIdentity where
   processId : String
   «namespace» : Option String := none
   sourceSha256 : String
   profile : String
   deployment : Option Nat := none
+  version : Option Nat := none
+  versionTag : Option String := none
 
 /-- Whether `definition` belongs to a deployment no later than the caller's: every carried definition when the caller
 has no deploy ordinal, and an unstamped definition always (PC-SCOPE-03: a Call binds among callees deployed at or

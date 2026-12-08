@@ -19,15 +19,15 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 
 const cib = { messageThrowForms: "cibForms", technicalFailure: "incident" };
-const cibFacts = { implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] };
-const bound: Json = { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, handlerKey: null, payload: [], ...cibFacts } } };
-const unbound: Json = { message: { payload: { binding: null, handlerKey: null, payload: [], ...cibFacts } } };
+const cibFacts = { implementation: null, resultVariable: null, listeners: [], properties: [] };
+const bound: Json = { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
+const unbound: Json = { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
 
 /** An Intermediate throw Event of `record`. */
 const throwing = (id: string, record: Json, parent: string | null = null): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent },
-    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] },
+    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
   },
 });
 
@@ -74,7 +74,7 @@ test("a bound throw waits for one effect with no arguments and a success passes 
   const program = flat(bound);
   const opened = run(program);
   assert.deepEqual(valuesOf(opened.openItems).map((item) => item.kind),
-    [{ tag: "effect", detail: { protocol: "urn:p", operation: "urn:send", arguments: [], failures: 0, send: null } }]);
+    [{ tag: "effect", detail: { protocol: "urn:p", operation: "urn:send", arguments: [], failures: 0, send: null, issuer: null, retries: null } }]);
   assert.deepEqual(items(opened), ["T:effect"]);
   assert.deepEqual(items(run(program, success("T"))), ["E:effect"]);
   const ended = run(program, success("T"), success("E"));

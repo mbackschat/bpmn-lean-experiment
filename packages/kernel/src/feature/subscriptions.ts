@@ -153,7 +153,7 @@ function resolveName(ctx: Ctx, context: EvalContext, name: ValueSource | null): 
               return failed(FailureTag.Unsupported, "message-name-empty");
             case ValueTag.Double:
             case ValueTag.Date:
-              // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+              // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
               return failed(FailureTag.Unsupported, "value-kind");
             case ValueTag.Bool:
             case ValueTag.Int:
@@ -209,7 +209,7 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
                   return failed(FailureTag.Unsupported, "signal-name-empty");
                 case ValueTag.Double:
                 case ValueTag.Date:
-                  // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+                  // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
                   return failed(FailureTag.Unsupported, "value-kind");
                 case ValueTag.Bool:
                 case ValueTag.Int:
@@ -261,7 +261,7 @@ function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<r
               return committed([evaluation.result.value, true]);
             case ValueTag.Double:
             case ValueTag.Date:
-              // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+              // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
               return failed(FailureTag.Unsupported, "value-kind");
             case ValueTag.Null:
             case ValueTag.Bool:
@@ -304,11 +304,7 @@ function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<Ti
       const armedTimer = armTimer(arming.values.nowMs, classified.parsed);
       // dynamic-only: the deadline depends on the arming instant.
       if (armedTimer === null) return failed(FailureTag.Unsupported, "timer-deadline");
-      const recurrence = arming.repeats ? armedTimer.recurrence : null;
-      return committed({
-        deadlineMs: armedTimer.deadlineMs,
-        recurrence: recurrence === null ? null : { periodMs: recurrence.periodMs, cron: recurrence.cron, remaining: recurrence.remaining },
-      });
+      return committed({ deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null, retries: null });
     }
     case ClassifiedTag.Outside:
       return failed(FailureTag.Unsupported, dynamicCode(classified.code));
@@ -655,7 +651,7 @@ function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceI
   if (followed === null) return [closed, item.id.occurrence];
   const next: OpenKind = {
     tag: OpenKindTag.Timer,
-    detail: { deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining } },
+    detail: { deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null },
   };
   return [openSubscription(closed, next, item.element, item.scope, item.attachedTo, item.passive)[0], item.id.occurrence];
 }

@@ -18,7 +18,7 @@ const slice = JSON.parse(readFileSync(new URL("./fixtures/simple-boolean.program
 const header = (id: string, sourceType: string): Json => ({ id, origin: { definition: null, sourceId: id }, sourceType, parent: null });
 const never: Json = { simpleBoolean: { body: { literal: { value: false } } } };
 const end = (id: string, incoming: string): Json => ({
-  event: { header: header(id, "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [] } },
+  event: { header: header(id, "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } },
 });
 
 /** `Start → Timer → Check`, a work-less Task whose two outgoing flows both carry a condition that never holds. */
@@ -26,13 +26,14 @@ const decode = (continuationFailure: string) => decodeProgram({
   ...slice,
   options: { ...(slice.options as Json), continuationFailure },
   elements: [
-    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Timer"], initiator: null, formRef: null } } },
+    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Timer"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
     {
       event: {
         header: header("Timer", "intermediateCatchEvent"),
         payload: {
-          role: { catch: { subscription: { trigger: { timer: { payload: { schedule: { duration: { value: { literal: { value: "PT2S" } } } }, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [], retryCycles: [] } } },
+          role: { catch: { subscription: { trigger: { timer: { payload: { schedule: { duration: { value: { literal: { value: "PT2S" } } } }, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [] } } },
           placement: "intermediate", incoming: ["To_Timer"], outgoing: ["To_Check"], alternativeThrows: [], definitionRefs: [],
+          envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] },
         },
       },
     },
@@ -43,7 +44,7 @@ const decode = (continuationFailure: string) => decodeProgram({
           work: "none",
           envelope: {
             incoming: ["To_Check"], outgoing: ["To_A", "To_B"], inputs: [], outputs: [], boundaries: [], multiInstance: null,
-            compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
+            compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
           },
         },
       },

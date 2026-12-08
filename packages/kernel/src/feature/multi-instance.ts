@@ -350,7 +350,7 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
           return counted(rule, BigInt(value.value));
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Null:
         case ValueTag.Bool:
@@ -376,7 +376,7 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
           return parsedCount(rule, value.value);
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Null:
         case ValueTag.Bool:
@@ -582,7 +582,7 @@ function stops(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: numb
           return committed(result.value);
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Null:
         case ValueTag.Int:

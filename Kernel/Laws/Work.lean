@@ -227,13 +227,13 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   /-- A begun Call's called root, entered below its scope occurrence under the instance's program, for a Call of an
   Activity the program declares, numbered under its element's counter, that owns no called root yet, as `Step.begin`
   has just begun it. -/
-  enterCalled : ∀ state call variables definition, inv state → call ∈ state.occurrences → call.begun = true →
-    call.role = .element → ((program.element? call.element).bind (·.activity?)).isSome →
+  enterCalled : ∀ state call variables definition businessKey, inv state → call ∈ state.occurrences →
+    call.begun = true → call.role = .element → ((program.element? call.element).bind (·.activity?)).isSome →
     (∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) →
-    inv (state.enterCalled program call variables definition).1 ∧
-      (state.enterCalled program call variables definition).1.occurrences = state.occurrences ∧
-      ∃ entry ∈ (state.enterCalled program call variables definition).1.scopes,
-        entry.id = (state.enterCalled program call variables definition).2
+    inv (state.enterCalled program call variables definition businessKey).1 ∧
+      (state.enterCalled program call variables definition businessKey).1.occurrences = state.occurrences ∧
+      ∃ entry ∈ (state.enterCalled program call variables definition businessKey).1.scopes,
+        entry.id = (state.enterCalled program call variables definition businessKey).2
   armScope : ∀ state scope, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     inv (state.signal (.armScope scope))
   /-- A begin that names no reservation, of a top-level element of the process the called root it begins in runs. -/
@@ -413,30 +413,30 @@ theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurre
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (role : occurrence.role = .element) (isActivity : ((program.element? occurrence.element).bind (·.activity?)).isSome)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
-    (variables : List (String × Value)) (process : CalledProcess) (listed : process ∈ program.processes)
+    (variables : List (String × Value)) (businessKey : Option String) (process : CalledProcess) (listed : process ∈ program.processes)
     (start : ElementId) (top : ∃ child ∈ program.processChildren process, child.header.id = start)
     (armed : State → State)
     (arming : ∀ current, inv current → occurrence ∈ current.occurrences →
       inv (armed current) ∧ (armed current).scopes = current.scopes ∧
         (armed current).slots.instances = current.slots.instances) :
-    inv (((armed (state.enterCalled program occurrence variables process.definition).1).signal
-      (.armScope (state.enterCalled program occurrence variables process.definition).2)).signal
-        (.begin { element := start, scope := (state.enterCalled program occurrence variables process.definition).2 })) := by
+    inv (((armed (state.enterCalled program occurrence variables process.definition businessKey).1).signal
+      (.armScope (state.enterCalled program occurrence variables process.definition businessKey).2)).signal
+        (.begin { element := start, scope := (state.enterCalled program occurrence variables process.definition businessKey).2 })) := by
   obtain ⟨entered, same, root⟩ :=
-    ops.enterCalled state occurrence variables process.definition holds member begun role isActivity unowned
+    ops.enterCalled state occurrence variables process.definition businessKey holds member begun role isActivity unowned
   obtain ⟨armedHolds, armedScopes, armedInstances⟩ := arming _ entered (by rw [same]; exact member)
   have anchored : Laws.Flow.CalledAnchor program
-      ((armed (state.enterCalled program occurrence variables process.definition).1).signal
-        (.armScope (state.enterCalled program occurrence variables process.definition).2)) start
-      (state.enterCalled program occurrence variables process.definition).2 := by
+      ((armed (state.enterCalled program occurrence variables process.definition businessKey).1).signal
+        (.armScope (state.enterCalled program occurrence variables process.definition businessKey).2)) start
+      (state.enterCalled program occurrence variables process.definition businessKey).2 := by
     obtain ⟨⟨entry, inside, named, called⟩, recorded⟩ :=
-      Laws.State.enterCalled_root state program occurrence variables process.definition
+      Laws.State.enterCalled_root state program occurrence variables process.definition businessKey
     obtain ⟨child, child_inside, child_named⟩ := top
     rw [Laws.State.signal_eq]
     exact ⟨⟨entry, armedScopes ▸ inside, named, called⟩, _, armedInstances ▸ recorded, rfl, process, listed, rfl, child,
       child_inside, child_named⟩
-  have stands : ∃ entry ∈ (armed (state.enterCalled program occurrence variables process.definition).1).scopes,
-      entry.id = (state.enterCalled program occurrence variables process.definition).2 := by
+  have stands : ∃ entry ∈ (armed (state.enterCalled program occurrence variables process.definition businessKey).1).scopes,
+      entry.id = (state.enterCalled program occurrence variables process.definition businessKey).2 := by
     rw [armedScopes]
     exact root
   exact ops.begin _ _ _ (ops.armScope _ _ armedHolds stands) (by rw [(ops.kept _ _).2]; exact stands) anchored
@@ -491,9 +491,9 @@ theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.progr
   all_goals cases ran
   all_goals have listed := calledProcess_mem (by assumption)
   all_goals have top := findSome?_start (by assumption)
-  · exact called_keeps ops holds member begun role isActivity unowned _ _ listed _ top (fun current => current)
+  · exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top (fun current => current)
       fun _ held _ => ⟨held, rfl, rfl⟩
-  · exact called_keeps ops holds member begun role isActivity unowned _ _ listed _ top (fun current => current.signal
+  · exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top (fun current => current.signal
       (.arm occurrence.id header.id occurrence.scope)) fun _ held present =>
         ⟨ops.arm _ _ _ held present begun named, (ops.kept _ _).2,
           (congrArg (fun t : State => t.slots.instances) (Laws.State.signal_eq _ _)).trans rfl⟩
@@ -547,10 +547,10 @@ theorem work_call {work : Work} {call : CallWork} (named : work.call? = some cal
   | script _ => rw [Laws.IL.call?_script] at named; cases named
   | rule _ => rw [Laws.IL.call?_rule] at named; cases named
 
-/-- A Call's mappings copied are the mappings evaluated, all available. -/
-theorem copy_ok {ctx : Ctx} {unavailable : String} {context : EvalContext} {mappings : List Mapping}
-    {bindings : List (String × Value)} (copied : Feature.Work.Call.copy ctx unavailable context mappings = .ok bindings) :
-    ctx.evaluateMappings context mappings = .ok (some bindings) := by
+/-- A Call's copy list copied is its value copies evaluated, all available. -/
+theorem copy_ok {ctx : Ctx} {unavailable : String} {context : EvalContext} {copies : List VariableCopy}
+    {bindings : List (String × Value)} (copied : Feature.Work.Call.copy ctx unavailable context copies = .ok bindings) :
+    ctx.evaluateMappings context (copiedMappings copies) = .ok (some bindings) := by
   unfold Feature.Work.Call.copy at copied
   simp only [bind, Except.bind] at copied
   split at copied
@@ -569,13 +569,14 @@ theorem arriveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
     {work : CallWork} {occurrence : Occurrence} {state after : State} (called : payload.work.call? = some work)
     (ran : Feature.Work.arriveActivity hooks ctx header payload occurrence state = .ok after) :
     (∃ held, after = state.hold held) ∨
-      ∃ inputs entered installed definition start, entered = Feature.Work.enterLocal header inputs occurrence state ∧
-        ctx.evaluateMappings (entered.evalContext ctx.program occurrence.scope) work.inputs = .ok (some installed) ∧
-        ∃ armed, (armed = (entered.enterCalled ctx.program occurrence installed definition).1 ∨
-            armed = (entered.enterCalled ctx.program occurrence installed definition).1.signal
+      ∃ inputs entered installed definition start key, entered = Feature.Work.enterLocal header inputs occurrence state ∧
+        ctx.evaluateMappings (entered.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
+          .ok (some installed) ∧
+        ∃ armed, (armed = (entered.enterCalled ctx.program occurrence installed definition key).1 ∨
+            armed = (entered.enterCalled ctx.program occurrence installed definition key).1.signal
               (.arm occurrence.id header.id occurrence.scope)) ∧
-          after = (armed.signal (.armScope (entered.enterCalled ctx.program occurrence installed definition).2)).signal
-            (.begin { element := start, scope := (entered.enterCalled ctx.program occurrence installed definition).2 })
+          after = (armed.signal (.armScope (entered.enterCalled ctx.program occurrence installed definition key).2)).signal
+            (.begin { element := start, scope := (entered.enterCalled ctx.program occurrence installed definition key).2 })
     := by
   unfold Feature.Work.arriveActivity at ran
   simp only [work_call called, bind, Except.bind] at ran
@@ -591,8 +592,8 @@ theorem arriveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
         repeat' split at ran
         all_goals first | (cases ran; done) | skip
         all_goals cases ran
-        · exact ⟨_, _, _, rfl, copy_ok (by assumption), _, .inl rfl, rfl⟩
-        · exact ⟨_, _, _, rfl, copy_ok (by assumption), _, .inr rfl, rfl⟩
+        · exact ⟨_, _, _, _, rfl, copy_ok (by assumption), _, .inl rfl, rfl⟩
+        · exact ⟨_, _, _, _, rfl, copy_ok (by assumption), _, .inr rfl, rfl⟩
     · cases ran
       exact .inl ⟨_, rfl⟩
 

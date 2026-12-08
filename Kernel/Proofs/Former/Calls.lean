@@ -48,8 +48,9 @@ def PublicIdsApart (program : Program) : Prop :=
     (program.processOf first.header).map (·.definition) = (program.processOf second.header).map (·.definition) →
     first.header.origin.sourceId = second.header.origin.sourceId → first.header.id = second.header.id
 
-/-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly its input
-mappings (`CallWork.inputs`) evaluated against what the Call's scope occurrence sees. Stated of `Hooks.arriveActivity`,
+/-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly the value copies
+of its input list (`copiedMappings`, its `variables="all"` entries being refused at admission) evaluated against what
+the Call's scope occurrence sees. Stated of `Hooks.arriveActivity`,
 which `Step` calls when the Call's occurrence begins; the failed-source half is `FailedSourcesRead`.
 
 P0 stated it for some mappings, which any list of literal mappings rebuilding the installed frame witnesses, so it is
@@ -64,7 +65,8 @@ def CallInstallsSnapshot (hooks : Hooks) : Prop :=
     WellFormed ctx.program state → occurrence ∈ state.occurrences → payload.work.call? = some work →
     hooks.arriveActivity ctx header payload occurrence state = .ok after →
     root ∈ after.scopes → root.calledInstance.isSome → root.occurrence = some occurrence.id → root ∉ state.scopes →
-    ∃ installed, ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) work.inputs = .ok (some installed) ∧
+    ∃ installed, ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
+        .ok (some installed) ∧
       after.variables[root.id]? = some (Variables.ofBindings installed)
 
 /-- PC-SCOPE-05 (`CALLN-RETURN-01`, `CALLN-OUTSIDE-01`): a called root that is idle continues exactly the Call
@@ -435,7 +437,8 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
   rcases Laws.Work.arriveActivity_call called ran with ⟨held, rfl⟩ | ⟨inputs, entered, installed, invoked⟩
   · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq] at inside
     exact absurd inside fresh
-  obtain ⟨definition, start, rfl, rest⟩ := invoked
+  obtain ⟨definition, start, key, invoked⟩ := invoked
+  obtain ⟨rfl, rest⟩ := invoked
   obtain ⟨evaluated, armed, armedIs, rfl⟩ := rest
   obtain ⟨context, rootsKept, unissued⟩ := enterLocal_facts (header := header) (inputs := inputs) formed member
   refine ⟨installed, context ▸ evaluated, ?_⟩
@@ -664,10 +667,10 @@ theorem CallsFormed.enterCalled (formed : WellFormed under s) (holds : CallsForm
     (member : call ∈ s.occurrences) (role : call.role = .element)
     (activity : ((program.element? call.element).bind (·.activity?)).isSome)
     (unowned : ∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id)
-    (variables : List (String × Value)) (definition : DefinitionRef) :
-    CallsFormed program (s.enterCalled program call variables definition).1 := by
-  have stays : ∀ {x}, x ∈ scopeIds s → (s.enterCalled program call variables definition).1.instanceOf x = s.instanceOf x :=
-    fun present => instanceOf_grown (t := (s.enterCalled program call variables definition).1)
+    (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    CallsFormed program (s.enterCalled program call variables definition businessKey).1 := by
+  have stays : ∀ {x}, x ∈ scopeIds s → (s.enterCalled program call variables definition businessKey).1.instanceOf x = s.instanceOf x :=
+    fun present => instanceOf_grown (t := (s.enterCalled program call variables definition businessKey).1)
       (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) formed
       (by rw [Laws.State.enterCalled_eq]) (Laws.State.scopes_fresh formed) rfl (by rw [Laws.State.enterCalled_eq]) present
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at stays ⊢
@@ -748,8 +751,8 @@ theorem callsFormed_occursAlongside (program : Program) : OccursAlongside progra
   compensate _ _ _ _ _ _ _ _ _ _ _ held := held.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _
   raise _ _ _ _ _ held := held.signal _
-  enterCalled _ _ variables definition formed member _ role activity unowned held :=
-    held.enterCalled formed member role activity unowned variables definition
+  enterCalled _ _ variables definition businessKey formed member _ role activity unowned held :=
+    held.enterCalled formed member role activity unowned variables definition businessKey
 
 /-- `Step`'s own phases keep the lane invariant; cancelling is `Proofs.Frame.FrameAlongside.cancelOccurrence`. -/
 theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (CallsFormed program) where

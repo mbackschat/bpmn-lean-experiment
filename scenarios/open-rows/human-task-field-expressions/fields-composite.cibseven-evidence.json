@@ -1,0 +1,273 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "human-task-field-expressions-fields-composite",
+    "sha256": "d85be75a57a330a72b64504cdf314be43d5f41924bac68382632ab36c23dd5cf"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "3c9c263ce781b80e80f22fe2982c663b3ce37f8256d5287e137666607318b351"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "caseId",
+            "value": {
+              "kind": "string",
+              "value": "C-7"
+            }
+          },
+          {
+            "name": "followUp",
+            "value": {
+              "kind": "string",
+              "value": "2026-12-24T00:00:00Z"
+            }
+          },
+          {
+            "name": "rank",
+            "value": {
+              "kind": "string",
+              "value": "042"
+            }
+          },
+          {
+            "name": "team",
+            "value": {
+              "kind": "string",
+              "value": "amy , bo,cy"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-review",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "caseId",
+            "value": {
+              "kind": "string",
+              "value": "C-7"
+            }
+          },
+          {
+            "name": "followUp",
+            "value": {
+              "kind": "string",
+              "value": "2026-12-24T00:00:00Z"
+            }
+          },
+          {
+            "name": "rank",
+            "value": {
+              "kind": "string",
+              "value": "042"
+            }
+          },
+          {
+            "name": "team",
+            "value": {
+              "kind": "string",
+              "value": "amy , bo,cy"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "Review",
+            "name": "Review C-7",
+            "identityLinks": [
+              {
+                "type": "candidate",
+                "userId": "amy",
+                "groupId": null
+              },
+              {
+                "type": "candidate",
+                "userId": "bo",
+                "groupId": null
+              },
+              {
+                "type": "candidate",
+                "userId": "cy",
+                "groupId": null
+              }
+            ],
+            "formFields": []
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-review",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-review",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-review",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Request_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "caseId",
+            "value": {
+              "kind": "string",
+              "value": "C-7"
+            }
+          },
+          {
+            "name": "followUp",
+            "value": {
+              "kind": "string",
+              "value": "2026-12-24T00:00:00Z"
+            }
+          },
+          {
+            "name": "rank",
+            "value": {
+              "kind": "string",
+              "value": "042"
+            }
+          },
+          {
+            "name": "team",
+            "value": {
+              "kind": "string",
+              "value": "amy , bo,cy"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Request_1",
+              "elementId": "Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review C-7",
+              "assignee": null,
+              "candidateUsers": [
+                "amy",
+                "bo",
+                "cy"
+              ],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": "2026-12-24T00:00:00Z",
+              "priority": "42",
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-review",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Request_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "caseId",
+            "value": {
+              "kind": "string",
+              "value": "C-7"
+            }
+          },
+          {
+            "name": "followUp",
+            "value": {
+              "kind": "string",
+              "value": "2026-12-24T00:00:00Z"
+            }
+          },
+          {
+            "name": "rank",
+            "value": {
+              "kind": "string",
+              "value": "042"
+            }
+          },
+          {
+            "name": "team",
+            "value": {
+              "kind": "string",
+              "value": "amy , bo,cy"
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}

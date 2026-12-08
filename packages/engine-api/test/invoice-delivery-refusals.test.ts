@@ -2,8 +2,8 @@
  * PC-DELIVERY-01's refusals through the engine API, on the exact source, overlay and profile each of its three invoice
  * journeys binds (`scenarios/open-rows/delivery-invoice-journeys/{serial-classification,mixed-invoice-rework,business-error}`):
  * after rework the superseded Review occurrence is refused; a technical failure of *Validate* is an incident that its
- * business Error boundary never catches; and stale bytes or another journey's overlay are refused before any instance
- * exists. The kernel scenarios beside the journeys carry the first two schedules (`*-superseded-review*`,
+ * business Error boundary never catches; and stale bytes or an overlay under the wrong digest are refused before any
+ * instance exists, while another journey's overlay deploys with the tasks it does not bind as opaque handler keys. The kernel scenarios beside the journeys carry the first two schedules (`*-superseded-review*`,
  * `business-error-technical-failure`). Effect results are the memory host's own inputs, as a Workflow's Activity
  * delivers them; everything else goes through the API.
  */
@@ -226,7 +226,7 @@ test("a deployed journey started from stale bytes is an integrity failure that s
   assert.equal(await host.processes.describe(workflowId), null);
 });
 
-test("another journey's overlay, a missing one or one under the wrong digest is refused with a stable code", async () => {
+test("an overlay under the wrong digest is refused with a stable code; another journey's overlay or none deploys with opaque handler keys", async () => {
   const codeOf = async (selected: Journey, sourceOverlay: EngineSourceOverlaySelection | null) => {
     const compiled = await compileBpmnDefinition({
       bytes: selected.bytes, sourceId: selected.sourceId, expectedSha256: selected.sha256, profile, limits, sourceOverlay,
@@ -237,15 +237,16 @@ test("another journey's overlay, a missing one or one under the wrong digest is 
   };
   // All three overlays carry the id `invoice-handlers`; only the digest tells them apart.
   assert.equal(await codeOf(businessError, { ...businessError.overlay, bytes: rework.overlay.bytes }), "source.overlay null");
-  assert.equal(await codeOf(businessError, rework.overlay), "work.service.unboundImplementation Authorize");
-  assert.equal(await codeOf(serial, businessError.overlay), "work.service.unboundImplementation Classify");
-  assert.equal(await codeOf(businessError, null), "work.service.unboundImplementation Validate");
+  // Under the cibseven profile a declared implementation no overlay binds is an opaque handler key (CIB-EXT-0061): as in
+  // CIB, which deploys it and resolves the delegate only when the task runs, the binding is not checked at deployment.
+  assert.equal(await codeOf(businessError, rework.overlay), EngineDefinitionCompilationStatus.Accepted);
+  assert.equal(await codeOf(serial, businessError.overlay), EngineDefinitionCompilationStatus.Accepted);
+  assert.equal(await codeOf(businessError, null), EngineDefinitionCompilationStatus.Accepted);
   for (const selected of [serial, rework, businessError]) {
     assert.equal(await codeOf(selected, selected.overlay), EngineDefinitionCompilationStatus.Accepted);
   }
 
   const host = testHost();
   const registered = await registerEngineDeployment({ ...deployment(host, businessError), sourceOverlay: rework.overlay });
-  assert.equal(registered.status, EngineDeploymentStatus.IntegrityFailure);
-  assert.deepEqual(await host.population.deployments(), []);
+  assert.equal(registered.status, EngineDeploymentStatus.Registered);
 });

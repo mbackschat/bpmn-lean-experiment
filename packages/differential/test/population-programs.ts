@@ -45,7 +45,7 @@ export async function populationPrograms(scenarioPath: string, document: Populat
   const order = deploymentOrder(document.definitions.map((definition) => definition.definitionRef), document.steps);
   const accepted: AssemblyDeployment[] = order.flatMap((definitionRef, index) => {
     const read = reads.get(definitionRef);
-    return read?.kind === "read" ? [{ deploymentId: index + 1, program: read.program, versionTag: read.versionTag }] : [];
+    return read?.kind === "read" ? [{ deploymentId: index + 1, program: read.program }] : [];
   });
   return order.flatMap((definitionRef, index): KernelJson[] => {
     const read = reads.get(definitionRef);

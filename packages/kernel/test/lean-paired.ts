@@ -30,6 +30,7 @@ export {
   ResolutionTag, ScopeKindTag, SignalAddressTag, SignalReach, StartTriggerTag, StimulusTag, ThrowTag, UnlistedThrow,
   UnlistedTrigger, VisitTag, WorkTag,
 } from "@bpmn-lean/kernel";
+export { Check } from "@bpmn-lean/kernel";
 
 export const rootScope = "" as ScopeOccurrenceId;
 
@@ -126,6 +127,12 @@ export function encodeProgram(program: Program): JsonValue {
 export function admit(program: Program): string | null {
   record(run(program, []));
   return kernel.admit(program);
+}
+
+/** The admission registry's every refusal, replayed as the `admitAll` fixture. */
+export function admitAll(program: Program): ReturnType<typeof kernel.admitAll> {
+  record({ entry: "fixture", fixture: { entry: "admitAll", programs: [wireOf(programJson, program, "program")], input: {} } });
+  return kernel.admitAll(program);
 }
 
 /** The admission registry's located verdict, replayed as the `admitLocated` fixture. */

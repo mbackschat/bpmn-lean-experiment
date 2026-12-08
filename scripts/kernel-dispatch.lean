@@ -64,8 +64,10 @@ def guarded (type : Name) : Bool := owners.any (·.1 == type)
 
 /-- Types that no catch-all may cover, with no dispatch owner: `Value`, whose meaning each feature decides at its own
 site (owner decision 2026-11-17, recorded in `docs/REWRITE-2-PROPOSAL.md`): one owner would move per-feature
-semantics into the IL layer or hide each site's decision behind accessors. -/
-def unowned : List Name := [`Kernel.Value]
+semantics into the IL layer or hide each site's decision behind accessors; `MappingSource` and `VariableCopy`, read at
+every site that evaluates, admits or footprints a mapping list, where a catch-all would silently pass over a structured
+parameter or an all-variables copy, the defect class the one ordered parameter list removed (A2, 2026-12-07). -/
+def unowned : List Name := [`Kernel.Value, `Kernel.MappingSource, `Kernel.VariableCopy]
 
 def allowed (env : Environment) (type module : Name) : Bool :=
   let defining := (env.getModuleIdxFor? type).bind fun idx => env.header.moduleNames[idx.toNat]?

@@ -109,9 +109,9 @@ theorem onRunning_rejects {hooks : Hooks} {ctx : Ctx} {input : Input} {state : S
     | ok start =>
       have agrees : Agrees state start := by
         rcases advanceClock_ok clock with rfl | ⟨_, rfl⟩ <;> exact ⟨rfl, Laws.State.items_congr rfl, rfl, rfl⟩
-      cases chose : admitChoices hooks ctx with
+      cases chose : admitHead hooks ctx (inputHead input).1 with
       | error failure =>
-        obtain ⟨code, rfl⟩ := admitChoices_error chose
+        obtain ⟨code, rfl⟩ := admitHead_error chose
         exact ⟨code, by simp [bind, Except.bind]⟩
       | ok _ =>
         obtain ⟨code, rejected⟩ := rejects { start with issuing := .ofRoot .input, issueNext := 0 } agrees
@@ -146,7 +146,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     simp only [inputCtx] at items details occurrences
     cases data.action with
     | completeUserTask values => simp [items]
-    | retryIncident generation => simp [details]
+    | retryIncident generation retries dueMs => simp [details]
     | cancelIncidentProcess generation => simp [details]
     | setVariables values =>
       simp only [occurrences, SeqRight.seqRight, Except.bind]
@@ -187,7 +187,7 @@ theorem step_refusesValues {hooks : Hooks} {program : Program} {before : Option 
   · rw [step_eq]
     cases before with
     | some _ => exact ⟨_, rfl⟩
-    | none => exact ⟨"value-outside-domain", by simp [admittedStartsFired_eq, context_program, refused,
+    | none => exact ⟨"value-outside-domain", by simp [admittedStartsFired_eq, issuerContext_program, refused,
         SeqRight.seqRight, bind, Except.bind]⟩
   · rw [step_eq]
     cases before with
@@ -195,7 +195,7 @@ theorem step_refusesValues {hooks : Hooks} {program : Program} {before : Option 
     | some state =>
       refine onRunning_rejects fun s _ => ⟨"value-outside-domain", ?_⟩
       rw [command_eq]
-      simp [action, context_program, refused, SeqRight.seqRight, Except.bind]
+      simp [action, issuerContext_program, refused, SeqRight.seqRight, Except.bind]
 
 theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state after : State}
     (ran : command hooks ctx data state = .ok after) : Commands hooks ctx state after := by
@@ -210,11 +210,15 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       split at ran
       · exact .completeUserTask (Laws.Hooks.item?_mem found) ‹_› ran
       · simp at ran
-  | retryIncident generation =>
+  | retryIncident generation retries dueMs =>
     simp only [action] at ran
     split at ran
     · simp at ran
-    · exact .retryIncident (Laws.Hooks.itemDetail?_mem ‹_›) (Laws.Hooks.itemDetail?_view ‹_›) ran
+    · split at ran
+      · simp at ran
+      · split at ran
+        · simp at ran
+        · exact .retryIncident (Laws.Hooks.itemDetail?_mem ‹_›) (Laws.Hooks.itemDetail?_view ‹_›) ran
   | cancelIncidentProcess generation =>
     simp only [action] at ran
     split at ran

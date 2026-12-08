@@ -429,10 +429,10 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
     ⟨(runsFramed_occursAlongside program).raise s raised occurrence formed
       (raises.imp fun _ => And.imp_right And.left) kept.1, fun apart =>
       (kept.2 apart).signalPending rfl fun _ inside => absurd inside List.not_mem_nil⟩
-  enterCalled s call variables definition formed member begun role activity unowned kept :=
-    ⟨(runsFramed_occursAlongside program).enterCalled s call variables definition formed member begun role activity
+  enterCalled s call variables definition businessKey formed member begun role activity unowned kept :=
+    ⟨(runsFramed_occursAlongside program).enterCalled s call variables definition businessKey formed member begun role activity
       unowned kept.1,
-      fun apart => (kept.2 apart).enterCalled formed kept.1.owns program call variables definition
+      fun apart => (kept.2 apart).enterCalled formed kept.1.owns program call variables definition businessKey
         (formed.owned.occurrenceScopes call member)⟩
 
 /-- Dropping a record that owns no scope occurrence keeps the numbering beside the slot invariant. -/

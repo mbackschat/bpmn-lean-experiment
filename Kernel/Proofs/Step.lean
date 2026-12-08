@@ -241,8 +241,8 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   openItem _ kind _ formed member begun unstarted role :=
     ⟨Laws.State.openItem_wellFormed formed kind member begun unstarted role, by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]⟩
   arm _ _ element formed member begun _ := queueArm_wellFormed formed member begun element
-  enterCalled _ _ variables definition formed member begun _ _ _ := by
-    refine ⟨Laws.State.enterCalled_wellFormed formed program member begun variables definition, ?_, ?_⟩ <;>
+  enterCalled _ _ variables definition businessKey formed member begun _ _ _ := by
+    refine ⟨Laws.State.enterCalled_wellFormed formed program member begun variables definition businessKey, ?_, ?_⟩ <;>
       rw [Laws.State.enterCalled_eq _ _ _ _ _]
     exact ⟨_, Laws.State.mem_scopeList_insert_self, rfl⟩
   armScope _ _ formed stands := armScope_wellFormed formed stands

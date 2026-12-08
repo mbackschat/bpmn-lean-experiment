@@ -5,7 +5,7 @@
  */
 import { type Bounds, type ElementId, type Value } from "../il/types.js";
 import { instanceText, issueNumber, type OccurrenceName } from "./key.js";
-import { type Binding, InputTag, type MessageChannel, type SignalAddress } from "./wait.js";
+import { type Binding, InputTag, type Issuer, type MessageChannel, type SignalAddress } from "./wait.js";
 /** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
 
@@ -94,6 +94,8 @@ export interface DeliveryInput {
   readonly atMs: number | null;
   /** The input's ranking of competing Conditional items (`Input.conditionChoices`). */
   readonly conditionChoices: readonly ConditionChoice[];
+  /** The input's issuing user (`Input.issuer`). */
+  readonly issuer: Issuer | null;
 }
 
 /**
@@ -118,6 +120,8 @@ export interface StartInput {
   readonly atMs: number | null;
   /** The input's ranking of competing Conditional items (`Input.conditionChoices`). */
   readonly conditionChoices: readonly ConditionChoice[];
+  /** The input's issuing user (`Input.issuer`). */
+  readonly issuer: Issuer | null;
 }
 
 export enum CommandActionTag {
@@ -130,11 +134,13 @@ export enum CommandActionTag {
 
 /**
  * An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a command
- * issued against an incident that has since been resolved or reopened is rejected rather than applied to another one.
+ * issued against an incident that has since been resolved or reopened is rejected rather than applied to another one. A
+ * retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry and no
+ * due date are accepted (`step/inputs.ts`), since the kernel holds no job's retry count or due date (AD8).
  */
 export type CommandAction =
   | { readonly tag: CommandActionTag.CompleteUserTask; readonly values: readonly Binding[] }
-  | { readonly tag: CommandActionTag.RetryIncident; readonly generation: number }
+  | { readonly tag: CommandActionTag.RetryIncident; readonly generation: number; readonly retries: number; readonly dueMs: number | null }
   | { readonly tag: CommandActionTag.CancelIncidentProcess; readonly generation: number }
   | { readonly tag: CommandActionTag.SetVariables; readonly values: readonly Binding[] }
   | { readonly tag: CommandActionTag.RemoveVariables; readonly names: readonly string[] };
@@ -144,6 +150,8 @@ export interface CommandInput {
   readonly action: CommandAction;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];
+  /** The input's issuing user (`Input.issuer`). */
+  readonly issuer: Issuer | null;
 }
 
 export interface TimerInput {
@@ -151,6 +159,8 @@ export interface TimerInput {
   readonly logicalTimeMs: number;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];
+  /** The input's issuing user (`Input.issuer`). */
+  readonly issuer: Issuer | null;
 }
 
 export enum EffectOutcomeTag {
@@ -174,7 +184,7 @@ export type EffectOutcome =
       readonly message: string | null;
       readonly outputs: readonly Binding[];
     }
-  | { readonly tag: EffectOutcomeTag.TechnicalFailure }
+  | { readonly tag: EffectOutcomeTag.TechnicalFailure; readonly message: string | null }
   | { readonly tag: EffectOutcomeTag.Unsupported; readonly code: string };
 
 export interface EffectInput {
@@ -182,6 +192,8 @@ export interface EffectInput {
   readonly outcome: EffectOutcome;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];
+  /** The input's issuing user (`Input.issuer`). */
+  readonly issuer: Issuer | null;
 }
 
 /**
@@ -193,6 +205,8 @@ export interface CancelInstanceInput {
   readonly processInstanceId: string;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];
+  /** The input's issuing user (`Input.issuer`). */
+  readonly issuer: Issuer | null;
 }
 
 /**
@@ -204,6 +218,11 @@ export interface CancelInstanceInput {
  * closure finds true together at one evaluation where firing one withdraws another (SUBSCRIPTIONS-SPEC "Conditions",
  * CIB-LIM-0053): the order of firings is a choice neither BPMN nor CIB makes, so the input states it; `[]` decides no
  * such contest, which stays `unsupported`.
+ *
+ * Every payload also carries `issuer`, the user the call is authenticated as (`Issuer`), `null` for an unauthenticated
+ * call. `step.ts` rejects it on a Timer firing and an effect result (`issuer-not-admitted`): CIB fires a Timer in a job,
+ * which runs unauthenticated, and continues a synchronous delegate in the command that reached it, whose issuer the
+ * effect records (`EffectDetail.issuer`).
  */
 export type Input =
   | { readonly tag: InputTag.Start; readonly payload: StartInput }
@@ -232,4 +251,10 @@ export interface BroadcastIntent {
   readonly variables: readonly Binding[];
   readonly businessKey: string | null;
   readonly origin: OccurrenceName;
+  /**
+   * The issuer of the unit that threw it (`ctxRecordedIssuer`), `null` for an asynchronous Signal, whose receivers CIB
+   * reaches in jobs; the population passes it to the deliveries and starts of its cascade, which CIB runs in the
+   * throwing command.
+   */
+  readonly issuer: Issuer | null;
 }

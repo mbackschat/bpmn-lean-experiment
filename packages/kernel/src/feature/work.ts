@@ -20,11 +20,19 @@ import {
   ResultValues,
   OutputContext,
   SubmissionRule,
+  TaskDescription,
   TechnicalFailure,
   ValueSourceTag,
+  ValueTag,
   WorkTag,
   assertNever,
+  candidateSplit,
   distinctCount,
+  isAscii,
+  parseJavaInt,
+  taskPriority,
+  utcInstant,
+  withinJavaInt,
   elementActivity,
   elementEnvelope,
   multiInstanceCounterNames,
@@ -40,6 +48,7 @@ import {
   type Value,
   type ValueSource,
   workResults,
+  valueSourceLiteral,
 } from "../il/types.js";
 import {
   EffectOutcomeTag,
@@ -72,6 +81,7 @@ import {
   type IncidentDetail,
   type CorrelationMatch,
   type EffectOutcome,
+  type EvalContext,
   type Fired,
   type Occurrence,
   type OpenItem,
@@ -86,10 +96,10 @@ import {
   type UserTaskDetail,
   SemanticCause,
   semanticFailure,
-  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList,
+  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf, marks,
 } from "../state.js";
 import {
-  ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, deliveryTriggerChannel, evalContext, hold,
+  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
   inValueDomain, messageTriggerChannel, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
@@ -159,42 +169,250 @@ function completionOutputs(
   return assertNever(unconsumed);
 }
 
-/** A field's literal value; admission refuses the expression-valued fields until the Task fields JUEL level. */
-function literalOf(source: ValueSource | null): string | null {
-  if (source === null) return null;
+/**
+ * A User Task field's value when the task opens: a literal's text, or an expression's value read from the task's own
+ * scope after its input mappings (`UserTaskActivityBehavior.java:54-63`, `TaskDecorator#decorate`). A failing evaluation
+ * throws in CIB, which rolls back the input that opened the task.
+ */
+function fieldValue(ctx: Ctx, context: EvalContext, source: ValueSource): Result<Value> {
   switch (source.tag) {
     case ValueSourceTag.Literal:
-      return source.value;
-    case ValueSourceTag.Expression:
-      return null;
+      return committed({ tag: ValueTag.String, value: source.value });
+    case ValueSourceTag.Expression: {
+      const evaluation = ctx.evaluate(context, source.body);
+      switch (evaluation.tag) {
+        case EvaluationTag.Value:
+          return committed(evaluation.result);
+        case EvaluationTag.Failure:
+          return failed(FailureTag.RolledBack, evaluation.code);
+        case EvaluationTag.Unsupported:
+          return failed(FailureTag.Unsupported, evaluation.code);
+      }
+      return assertNever(evaluation);
+    }
   }
   return assertNever(source);
 }
 
+/** An optional field read by `field`; an absent one is unset. */
+function declaredField<T>(ctx: Ctx, context: EvalContext, field: (value: Value) => Result<T | null>,
+  source: ValueSource | null): Result<T | null> {
+  if (source === null) return committed(null);
+  const value = fieldValue(ctx, context, source);
+  return value.ok ? field(value.value) : value;
+}
+
 /**
- * What an open User Task publishes, with the inputs it was given: its literal metadata as the model states it, the
- * priority as the `int` CIB parses it into (`TaskDecorator#initializeTaskPriority`), whose decimal form admission
- * checks.
+ * The name or the assignee, which CIB casts to a String (`TaskDecorator.java:66-72`, `:154-158`): `null` leaves it
+ * unset, and another type throws a `ClassCastException`, which rolls back the input that opened the task.
  */
-function userTaskDetail(task: UserWork, inputs: readonly Binding[]): UserTaskDetail {
-  const literals = (sources: readonly ValueSource[]): string[] =>
-    sources.flatMap((source) => {
-      const value = literalOf(source);
-      return value === null ? [] : [value];
-    });
-  const priority = literalOf(task.priority);
-  return {
-    name: task.name,
-    assignee: literalOf(task.assignee),
-    candidateUsers: literals(task.candidateUsers),
-    candidateGroups: literals(task.candidateGroups),
-    formKey: task.formKey,
-    formFields: task.formFields,
-    dueDate: literalOf(task.dueDate),
-    followUpDate: literalOf(task.followUpDate),
-    priority: priority === null ? null : Number.parseInt(priority, 10),
-    inputs,
+function textField(code: string): (value: Value) => Result<string | null> {
+  return (value) => {
+    switch (value.tag) {
+      case ValueTag.String:
+        return committed(value.value);
+      case ValueTag.Null:
+        return committed(null);
+      case ValueTag.Double:
+      case ValueTag.Date:
+        // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+        return failed(FailureTag.Unsupported, "value-kind");
+      case ValueTag.Bool:
+      case ValueTag.Int:
+      case ValueTag.Decimal:
+      case ValueTag.StringList:
+      case ValueTag.List:
+      case ValueTag.Map:
+        return failed(FailureTag.RolledBack, code);
+    }
+    return assertNever(value);
   };
+}
+
+/**
+ * A due or follow-up date (`TaskDecorator.java:82-119`): CIB resolves a String through `DueDateBusinessCalendar`, of
+ * which the kernel publishes only the `utcInstant` form, which CIB reads as that same instant; `null` leaves the date
+ * unset, and a value neither a String nor a `Date` throws, which rolls back the input that opened the task.
+ */
+function dateField(code: string): (value: Value) => Result<string | null> {
+  return (value) => {
+    switch (value.tag) {
+      case ValueTag.String:
+        // dynamic-only: a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
+        // states statically (`work.user.dueDate`, `work.user.followUpDate`)
+        return utcInstant(value.value) ? committed(value.value) : failed(FailureTag.Unsupported, "task-date-text");
+      case ValueTag.Null:
+        return committed(null);
+      case ValueTag.Double:
+      case ValueTag.Date:
+        // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+        return failed(FailureTag.Unsupported, "value-kind");
+      case ValueTag.Bool:
+      case ValueTag.Int:
+      case ValueTag.Decimal:
+      case ValueTag.StringList:
+      case ValueTag.List:
+      case ValueTag.Map:
+        return failed(FailureTag.RolledBack, code);
+    }
+    return assertNever(value);
+  };
+}
+
+/** A Number's priority, which CIB reads through `intValue`. */
+function withinPriority(n: bigint): Result<number | null> {
+  // dynamic-only: CIB's `intValue` keeps the low 32 bits, a wrapped priority the kernel does not publish
+  return withinJavaInt(n) ? committed(Number(n)) : failed(FailureTag.Unsupported, "task-priority-range");
+}
+
+/**
+ * The priority (`TaskDecorator.java:121-143`): CIB reads a String through `Integer.parseInt` (`taskPriority`) and a
+ * Number through `intValue`, which truncates and wraps outside `int`; a failing parse and a value neither a String nor
+ * a Number throw, which rolls back the input that opened the task.
+ */
+function priorityField(value: Value): Result<number | null> {
+  switch (value.tag) {
+    case ValueTag.String: {
+      // dynamic-only: `Integer.parseInt` reads Unicode digits the kernel does not decide
+      if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "task-priority-text");
+      const parsed = taskPriority(value.value);
+      if (parsed !== null) return committed(Number(parsed));
+      // dynamic-only: a `+` sign Java reads and the kernel refuses, as for a literal (`work.user.priority`)
+      if (parseJavaInt(value.value) !== null) return failed(FailureTag.Unsupported, "task-priority-sign");
+      return failed(FailureTag.RolledBack, "task-priority-text");
+    }
+    case ValueTag.Int:
+      return withinPriority(BigInt(value.value));
+    case ValueTag.Decimal: {
+      const unit = 10n ** BigInt(value.scale);
+      // dynamic-only: CIB's `BigDecimal.intValue` truncates a fraction
+      if (value.coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "task-priority-fraction");
+      return withinPriority(value.coefficient / unit);
+    }
+    case ValueTag.Null:
+      // dynamic-only: CIB keeps its own default priority, which the kernel does not publish
+      return failed(FailureTag.Unsupported, "task-priority-default");
+    case ValueTag.Double:
+    case ValueTag.Date:
+      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      return failed(FailureTag.Unsupported, "value-kind");
+    case ValueTag.Bool:
+    case ValueTag.StringList:
+    case ValueTag.List:
+    case ValueTag.Map:
+      return failed(FailureTag.RolledBack, "task-priority-type");
+  }
+  return assertNever(value);
+}
+
+/** One member of a candidate Collection, which CIB casts to a String as it adds it (`TaskEntity.java:797-813`). */
+function candidateMember(value: Value): Result<string> {
+  switch (value.tag) {
+    case ValueTag.String:
+      return committed(value.value);
+    case ValueTag.Null:
+      // dynamic-only: the cast passes `null`, which CIB adds as an identity link naming neither a user nor a group
+      return failed(FailureTag.Unsupported, "task-candidate-null");
+    case ValueTag.Double:
+    case ValueTag.Date:
+      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      return failed(FailureTag.Unsupported, "value-kind");
+    case ValueTag.Bool:
+    case ValueTag.Int:
+    case ValueTag.Decimal:
+    case ValueTag.StringList:
+    case ValueTag.List:
+    case ValueTag.Map:
+      return failed(FailureTag.RolledBack, "task-candidate-type");
+  }
+  return assertNever(value);
+}
+
+/**
+ * One candidate entry's identifiers (`TaskDecorator.java:162-200`): a String split by `candidateSplit`, a Collection
+ * taken member by member; `null` and any other value throw, which rolls back the input that opened the task.
+ */
+function candidateField(value: Value): Result<readonly string[]> {
+  switch (value.tag) {
+    case ValueTag.String:
+      return committed(candidateSplit(value.value));
+    case ValueTag.StringList:
+      return committed(value.items);
+    case ValueTag.List: {
+      const names: string[] = [];
+      for (const item of value.items) {
+        const member = candidateMember(item);
+        if (!member.ok) return member;
+        names.push(member.value);
+      }
+      return committed(names);
+    }
+    case ValueTag.Double:
+    case ValueTag.Date:
+      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      return failed(FailureTag.Unsupported, "value-kind");
+    case ValueTag.Null:
+    case ValueTag.Bool:
+    case ValueTag.Int:
+    case ValueTag.Decimal:
+    case ValueTag.Map:
+      return failed(FailureTag.RolledBack, "task-candidate-type");
+  }
+  return assertNever(value);
+}
+
+/** Every candidate entry's identifiers, in entry order. */
+function candidates(ctx: Ctx, context: EvalContext, entries: readonly ValueSource[]): Result<readonly string[]> {
+  const found: string[] = [];
+  for (const entry of entries) {
+    const value = fieldValue(ctx, context, entry);
+    if (!value.ok) return value;
+    const names = candidateField(value.value);
+    if (!names.ok) return names;
+    found.push(...names.value);
+  }
+  // dynamic-only: CIB publishes an empty entry as a candidate with the empty ID, which the canonical result cannot
+  // hold, as for a literal (`work.user.emptyCandidate`, CIB-EXT-0011)
+  return found.some((name) => name.length === 0) ? failed(FailureTag.Unsupported, "task-candidate-empty") : committed(found);
+}
+
+/**
+ * What an open User Task publishes, with the inputs it was given: each field read in CIB's order
+ * (`TaskDecorator.java:48-64`, `:145-152`), from `context`, the task's own scope. The description is read only where the
+ * profile publishes it (`TaskDescription.Published`, CIB-EXT-0050); an informational one is never evaluated.
+ */
+function userTaskDetail(ctx: Ctx, context: EvalContext, task: UserWork, inputs: readonly Binding[]): Result<UserTaskDetail> {
+  const name = declaredField(ctx, context, textField("task-name-type"), task.name);
+  if (!name.ok) return name;
+  const description = ctx.program.options.taskDescription === TaskDescription.Published
+    ? declaredField(ctx, context, textField("task-description-type"), task.description)
+    : committed(null);
+  if (!description.ok) return description;
+  const dueDate = declaredField(ctx, context, dateField("task-date-type"), task.dueDate);
+  if (!dueDate.ok) return dueDate;
+  const followUpDate = declaredField(ctx, context, dateField("task-date-type"), task.followUpDate);
+  if (!followUpDate.ok) return followUpDate;
+  const priority = declaredField(ctx, context, priorityField, task.priority);
+  if (!priority.ok) return priority;
+  const assignee = declaredField(ctx, context, textField("task-assignee-type"), task.assignee);
+  if (!assignee.ok) return assignee;
+  const candidateUsers = candidates(ctx, context, task.candidateUsers);
+  if (!candidateUsers.ok) return candidateUsers;
+  const candidateGroups = candidates(ctx, context, task.candidateGroups);
+  if (!candidateGroups.ok) return candidateGroups;
+  return committed({
+    name: name.value,
+    assignee: assignee.value,
+    candidateUsers: candidateUsers.value,
+    candidateGroups: candidateGroups.value,
+    formKey: task.form.key === null ? null : valueSourceLiteral(task.form.key),
+    formFields: task.form.fields,
+    dueDate: dueDate.value,
+    followUpDate: followUpDate.value,
+    priority: priority.value,
+    inputs,
+    description: description.value,
+  });
 }
 
 /**
@@ -222,6 +440,14 @@ export const defaultWorkHooks: WorkHooks = {
   criteriaHold: () => semanticFailure(SemanticCause.Invariant, "work-criteria"), // a registry without the hook
   payloadBindings: () => semanticFailure(SemanticCause.Invariant, "work-payload"), // a registry without the hook
 };
+
+/**
+ * Lean's `asyncBefore`: whether the Activity occurrence `occurrence` begins past its own `asyncBefore` boundary (`marks`),
+ * where CIB runs its delegate in a job, so its effect records no issuer (`ctxRecordedIssuer`).
+ */
+function asyncBefore(ctx: Ctx, state: State, occurrence: Occurrence): boolean {
+  return marks(ctx.program, keyOf(state, occurrence))[0];
+}
 
 /**
  * An Activity's occurrence began. An input mapping whose source is unavailable makes the InputSet unavailable, and the
@@ -256,27 +482,41 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
     }
     case WorkTag.Manual:
       return committed(complete(entered));
-    case WorkTag.User:
-      return committed(openWork({ tag: OpenKindTag.UserTask, detail: userTaskDetail(work.payload, inputs) }, header, payload, occurrence, entered));
+    case WorkTag.User: {
+      const detail = userTaskDetail(ctx, evalContext(entered, ctx.program, ownScope(entered, occurrence.id, occurrence.scope)), work.payload, inputs);
+      if (!detail.ok) return failedWith(detail.failure);
+      return committed(openWork({ tag: OpenKindTag.UserTask, detail: detail.value }, header, payload, occurrence, entered));
+    }
     case WorkTag.Receive: {
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
       const channel = messageTriggerChannel(work.payload.message);
       const detail = { channel, payload: work.payload.dataOutputs.length > 0, criteria: [], name: null };
       return committed(openWork({ tag: OpenKindTag.Message, detail }, header, payload, occurrence, entered));
     }
-    case WorkTag.Service:
+    case WorkTag.Service: {
+      const issuer = ctxRecordedIssuer(ctx, entered, asyncBefore(ctx, entered, occurrence));
+      if (!issuer.ok) return issuer;
       return committed(openWork({
         tag: OpenKindTag.Effect,
-        detail: { protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null },
+        detail: {
+          protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null,
+        },
       }, header, payload, occurrence, entered));
+    }
     // Admission refuses it (`work.send`).
     case WorkTag.Send:
       return failed(FailureTag.Unsupported, "work-send");
-    case WorkTag.Script:
+    case WorkTag.Script: {
+      const issuer = ctxRecordedIssuer(ctx, entered, asyncBefore(ctx, entered, occurrence));
+      if (!issuer.ok) return issuer;
       return committed(openWork({
         tag: OpenKindTag.Effect,
-        detail: { protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0, send: null },
+        detail: {
+          protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0,
+          send: null, issuer: issuer.value, retries: null,
+        },
       }, header, payload, occurrence, entered));
+    }
     case WorkTag.Rule:
       return evaluateDecision(hooks, ctx, payload, work.payload, occurrence, entered);
     case WorkTag.Call:
@@ -493,7 +733,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
       }));
     }
     case EffectOutcomeTag.TechnicalFailure:
-      return technicalFailure(ctx, item, state);
+      return technicalFailure(ctx, item, outcome.message, state);
     case EffectOutcomeTag.Unsupported:
       // dynamic-only: what a host could not represent is known only once the effect ran
       return failed(FailureTag.Unsupported, outcome.code);
@@ -557,7 +797,7 @@ export function mappedErrorOutputs(write: WriteOutputs, ctx: Ctx, origin: Origin
   return left.ok ? committed(signal(left.value, completeSignal(host, leaveRaised, [], WriteRule.Outward))) : left;
 }
 
-function technicalFailure(ctx: Ctx, item: OpenItem, state: State): Outcome {
+function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, state: State): Outcome {
   const detail = openKindView(item.kind).effect;
   switch (ctx.program.options.technicalFailure) {
     case TechnicalFailure.HostFailure:
@@ -571,7 +811,7 @@ function technicalFailure(ctx: Ctx, item: OpenItem, state: State): Outcome {
       const cancellable = ctx.program.options.incidentProcessCancellation;
       return committed(rekindItem(state, item.id, {
         tag: OpenKindTag.Incident,
-        detail: { subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures, cancellable },
+        detail: { subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures, cancellable, cause: message },
       }));
     }
   }

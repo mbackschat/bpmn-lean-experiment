@@ -216,9 +216,9 @@ theorem continued_occursAlongside (program : Program) : OccursAlongside program 
   compensate _ _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   raise _ _ _ _ _ kept := kept.signal _
-  enterCalled s call variables definition formed member _ _ _ _ kept := by
+  enterCalled s call variables definition businessKey formed member _ _ _ _ kept := by
     have issued := (Laws.Step.enterCalled_frame formed program (formed.owned.occurrenceScopes call member) variables
-      definition).issued
+      definition businessKey).issued
     rw [Laws.State.enterCalled_eq _ _ _ _ _] at issued ⊢
     exact kept.same issued rfl rfl rfl
 

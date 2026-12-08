@@ -92,22 +92,25 @@
   },
   {
     "evidence": "scenarios/expense-exception-review/abort.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
+    "firstDifference": "trace[2].openWaits[0].detail.description",
     "owners": [
+      "CIB-EXT-0050",
       "CIB-EXT-0030"
     ]
   },
   {
     "evidence": "scenarios/expense-exception-review/approve.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
+    "firstDifference": "trace[2].openWaits[0].detail.description",
     "owners": [
+      "CIB-EXT-0050",
       "CIB-EXT-0030"
     ]
   },
   {
     "evidence": "scenarios/expense-exception-review/request-changes.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
+    "firstDifference": "trace[2].openWaits[0].detail.description",
     "owners": [
+      "CIB-EXT-0050",
       "CIB-EXT-0030"
     ]
   },
@@ -175,10 +178,17 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate.cibseven-evidence.json",
+    "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate-standards.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0051"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.operation",
+    "owners": [
+      "CIB-EXT-0061"
     ]
   },
   {
@@ -965,6 +975,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/due-date-duration.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-EXT-0058"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/priority-long.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-EXT-0058"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/human-task-metadata-composition/task-metadata-condition.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -1046,6 +1070,34 @@
     "firstDifference": "trace[6].openWaits.length",
     "owners": [
       "CIB-DEV-0002"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/inert-extensions/ttl-arabic-indic-digit.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0081"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/inert-extensions/ttl-trailing-line-feed.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0081"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/initiator/reserved-group.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-OP-0020"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/initiator/reserved-user.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-OP-0020"
     ]
   },
   {
@@ -1172,13 +1224,6 @@
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0010"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/juel-core-table/collection-parameter.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0009"
     ]
   },
   {
@@ -2308,6 +2353,13 @@
     "firstDifference": "result.processStates[0].openWaits[0].detail.assignee",
     "owners": [
       "CIB-INT-0035"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/start-forms/not-initial.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0060"
     ]
   },
   {

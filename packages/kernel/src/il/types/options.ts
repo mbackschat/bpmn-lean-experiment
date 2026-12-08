@@ -270,8 +270,8 @@ export enum TaskDescription {
   Informational = "informational",
   /**
    * CIB-EXT-0050: CIB evaluates the joined documentation as an expression and publishes it as the task's description
-   * (`BpmnParse.java:2833-2836`, `TaskDecorator#initializeTaskDescription`); the kernel publishes no description, so
-   * admission refuses a User Task carrying one (`work.user.description`).
+   * (`BpmnParse.java:2833-2836`, `TaskDecorator#initializeTaskDescription`) when the task opens; the kernel evaluates it
+   * after the name as a Task field and publishes it, refusing an expression under Simple Boolean (`work.user.description`).
    */
   Published = "published",
 }
@@ -335,6 +335,76 @@ export enum GatewayFlows {
   MergeOrSplit = "mergeOrSplit",
   /** CIB-EXT-0057: CIB deploys it and runs it by its kind's own rule, a token passing through. */
   PassThrough = "passThrough",
+}
+
+/** What a Call's `camunda:in businessKey` gives its called instance (`CallWork.businessKeys`). */
+export enum CalledBusinessKey {
+  /** BPMN 2.0.2 names no business key for a called instance (§10.3.6), so the copy is refused (`work.call.businessKey`). */
+  Refused = "refused",
+  /**
+   * CIB-EXT-0059: CIB evaluates it in the Call's execution after its inputs, a String the key and `null` none, another
+   * type rolling back (`CallableElementActivityBehavior.java:115-129`, `CallableElement.java:52-63`).
+   */
+  Evaluated = "evaluated",
+}
+
+/** What a declared CIB implementation no binding matches selects (`ServiceWork.keyed`, `MessageThrow.keyed`). */
+export enum ImplementationKeys {
+  /**
+   * No handler: the work is refused as unbound (`work.service.unboundImplementation`,
+   * `throw.message.unboundImplementation`, CIB-LIM-0051).
+   */
+  Refused = "refused",
+  /**
+   * CIB-EXT-0061 (OD1): the declared text is an opaque handler key under its family's protocol, run by a host handler,
+   * never by Java.
+   */
+  Opaque = "opaque",
+}
+
+/**
+ * Whether a process's initial Start Event may carry a form (`StartPayload.form`), which CIB reads there
+ * (`BpmnParse.java:1052-1074`) and applies only through `FormService`; a form on any other start is refused under every
+ * value (`start.form.notInitial`).
+ */
+export enum StartForm {
+  /** Refused (`start.form`), as before the start form was carried. */
+  Refused = "refused",
+  /**
+   * CIB-EXT-0060: admitted as passive metadata of the definition under the User Task form's one rule
+   * (`admission/work.ts` `form`).
+   */
+  InitialMetadata = "initialMetadata",
+}
+
+/**
+ * What a process-level Start Event's `camunda:initiator` names (`StartPayload.initiator`), which CIB keeps on the process
+ * definition from whichever start names it (`BpmnParse.java:1006-1012`).
+ */
+export enum Initiator {
+  /** BPMN 2.0.2 names no starting user, so the name is refused (`start.initiator`). */
+  Refused = "refused",
+  /**
+   * CIB-EXT-0062: CIB sets the named variable of every root instance to the authenticated user, `null` without one,
+   * before the start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`); the kernel reads the
+   * start input's issuer (`StartInput.issuer`). A called process's name and two names in one process stay refused
+   * (`start.initiator.called`, `start.initiator.conflicting`).
+   */
+  InstallsActor = "installsActor",
+}
+
+/**
+ * What a `camunda:inputParameter` or `outputParameter` whose value is a `camunda:list`, `camunda:map` or `camunda:script`
+ * (`MappingSource.structured`) means, which neither BPMN 2.0.2 nor the standards reading defines.
+ */
+export enum StructuredParameters {
+  /** No reading selects one, so it is refused (`mapping.structuredParameter`). */
+  Refused = "refused",
+  /**
+   * CIB-EXT-0063: CIB builds the value from its node table at the parameter's document position
+   * (`BpmnParseUtil.java:152-239`), each leaf read as a scalar parameter (`feature/data.ts` `construct`).
+   */
+  Built = "built",
 }
 
 /** What a Business Rule Task executes. */
@@ -572,8 +642,21 @@ export const defaultBounds: Bounds = {
  */
 export interface QName { readonly namespace: string | null; readonly localName: string; }
 
-/** An extension attribute a profile finds inert (AD1): the BPMN element type it sits on and its expanded name. */
-export interface InertExtension { readonly elementType: string; readonly name: QName; }
+/**
+ * Whether a retained or inert extension is an attribute or an extension element (AD1), so an attribute and an element
+ * of one expanded name never match each other's entry; an element is retained whole, its children with it.
+ */
+export enum ExtensionForm {
+  Attribute = "attribute",
+  Element = "element",
+}
+
+/**
+ * An extension a profile finds inert (AD1) by its expanded name and form, on every BPMN element type but those in
+ * `readOn`, the closed list on which pinned CIB reads it into execution; there it stays retained and refused. An element
+ * type is the reader's `bpmn:` type name, as `RetainedExtension.elementType` carries it.
+ */
+export interface InertExtension { readonly name: QName; readonly form: ExtensionForm; readonly readOn: readonly string[]; }
 
 export interface ProfileOptions {
   readonly relations: readonly string[];
@@ -639,15 +722,23 @@ export interface ProfileOptions {
   readonly levelEnd: LevelEnd;
   readonly linkCatchInflow: LinkCatchInflow;
   readonly gatewayFlows: GatewayFlows;
+  readonly implementationKeys: ImplementationKeys;
+  readonly calledBusinessKey: CalledBusinessKey;
+  readonly startForm: StartForm;
+  readonly initiator: Initiator;
+  readonly structuredParameters: StructuredParameters;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8); admission
    * refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it.
    */
   readonly defaultRetryCycle: string | null;
   /**
-   * AD1's inert table: the retained extension attributes (`Program.retainedExtensions`) admission lets pass; every
-   * other is refused (`extension.retained`). Each item needs its register entry, so admission refuses a non-empty
-   * table (`profile.inertExtensions`) until the extension stage admits the first.
+   * AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass, each on every
+   * element type outside its entry's `readOn`; every other is refused (`extension.retained`). The reader derives it from
+   * the selected relations, each stating why the item has no effect at the observation boundary where it passes:
+   * CIB-AGR-0034 (`historyTimeToLive`), CIB-AGR-0035 (`isStartableInTasklist`), CIB-AGR-0036 (the Camunda Modeler's
+   * `executionPlatform` and its version), CIB-AGR-0037 (`camunda:properties`) and CIB-AGR-0038 (every other Camunda
+   * attribute).
    */
   readonly inertExtensions: readonly InertExtension[];
 }

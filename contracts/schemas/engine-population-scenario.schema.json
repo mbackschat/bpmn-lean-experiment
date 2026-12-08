@@ -201,6 +201,9 @@
             "startOnly"
           ]
         },
+        "issuer": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/issuer"
+        },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
@@ -264,6 +267,9 @@
         "order": {
           "$ref": "#/$defs/order"
         },
+        "issuer": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/issuer"
+        },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
@@ -297,6 +303,9 @@
         },
         "order": {
           "$ref": "#/$defs/order"
+        },
+        "issuer": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/issuer"
         },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",

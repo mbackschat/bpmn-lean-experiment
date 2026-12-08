@@ -111,9 +111,11 @@ final class CibSevenPopulationCommands {
   Answer apply(PopulationCommand command, long atMs, Set<String> activities) {
     try {
       return switch (command) {
-        case PublishStep publish -> publish(publish);
-        case BroadcastStep broadcast -> broadcast(broadcast, activities);
-        case EvaluateConditionsStep evaluation -> evaluate(evaluation);
+        case PublishStep publish -> CibSevenAuthentication.as(engine, publish.issuer(), () -> publish(publish));
+        case BroadcastStep broadcast ->
+            CibSevenAuthentication.as(engine, broadcast.issuer(), () -> broadcast(broadcast, activities));
+        case EvaluateConditionsStep evaluation ->
+            CibSevenAuthentication.as(engine, evaluation.issuer(), () -> evaluate(evaluation));
         case TimerStartStep timer -> timerStart(timer, atMs);
       };
     } catch (MismatchingMessageCorrelationException mismatch) {
@@ -288,7 +290,7 @@ final class CibSevenPopulationCommands {
       return Answer.of(REJECTED);
     }
     var before = starts.rootInstances();
-    management.executeJob(jobs.getFirst().getId());
+    CibSevenAuthentication.executeJob(engine, jobs.getFirst().getId());
     var started = starts.startedSince(before).stream()
         .filter(instance -> timer.startEvent().equals(instance.getStartActivityId()))
         .toList();

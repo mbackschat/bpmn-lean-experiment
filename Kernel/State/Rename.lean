@@ -329,10 +329,11 @@ sets, open items, slots, offer seed, journal, intents and failure. The counters 
 the idle reports' seed unit. The indexes are recounted where the closure issued at least as much as the state holds
 (`bulkRename`, `recountIndexes`), else moved at the touched entries (`renameIndexes`). -/
 def renameState (position : Issue → Issue) (continuation : Continuation → Continuation) (state : State) : State :=
-  let found := touchedFoundOf state
   let renamed := renamedContent r position continuation state
   if bulkRename state then recountIndexes renamed
-  else renameIndexes r found.countedEntries (found.renameFound r position continuation).countedEntries state renamed
+  else
+    let found := touchedFoundOf state
+    renameIndexes r found.countedEntries (found.renameFound r position continuation).countedEntries state renamed
 
 /-- A Multi-Instance record renamed at the scope occurrences `scopes`: its own scope occurrence, and each running
 instance whose scope occurrence moves, in its active index and its instances (`Laws.State.Coherent`), found from the

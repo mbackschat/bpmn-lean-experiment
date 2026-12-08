@@ -7,6 +7,7 @@ import {
   DeploymentFactKind,
   ElementTag,
   EventRoleTag,
+  Placement,
   assertNever,
   elementActivity,
   elementEnvelope,
@@ -35,6 +36,7 @@ import {
   type Element,
   type ElementId,
   type Envelope,
+  type EventEnvelope,
   type ScopePayload,
   type EventPayload,
   type Flow,
@@ -44,10 +46,12 @@ import {
   type MessageTrigger,
   type ProfileOptions,
   type Program,
+  type QName,
   type RetainedExtension,
   type SignalTrigger,
   type Subscription,
   type ThrowView,
+  copiedMappings,
 } from "./il/types.js";
 import * as Data from "./admission/data.js";
 import * as FlowAdmission from "./admission/flow.js";
@@ -171,15 +175,16 @@ function compensationTarget(program: Program, header: Header, target: ElementId)
   };
 }
 
-function throwSite(program: Program, header: Header): Propagation.ThrowSite {
+function throwSite(program: Program, header: Header, envelope: EventEnvelope): Propagation.ThrowSite {
   const reading = subscriptionReading(program, header.id);
   return {
     signalAddress: (signalRef, name) => Subscriptions.signalAddress(program.options, reading, false, signalRef, name),
     eventsExpression: (refusal, expression) => Subscriptions.eventsExpression(program.options, reading, refusal, expression),
-    mappings: (list) => Data.mappings(program.options.evaluator, typed(program, header, [], site(program, header.id)), list) ??
+    mappings: (list) => Data.mappings(program.options, [[typed(program, header, [], site(program, header.id)), list]]) ??
       Data.copies(program.options.deploymentErrors, list),
-    handlerKey: (token) => Work.handlerKey(program, token),
+    delegateRoot: (token) => Work.delegateRoot(program, token),
     reference: (target) => compensationTarget(program, header, target),
+    envelope,
   };
 }
 
@@ -207,14 +212,15 @@ function typed(program: Program, header: Header, outputs: readonly ItemDecl[], h
 function subscriptionData(program: Program, owner: Header, id: ElementId | null, subscription: Subscription): string | null {
   const outputs = subscription.dataOutputs.map((output) => ({ ...output, id: output.name ?? output.id }));
   return Subscriptions.carried(subscription) ?? firstOf(subscription.dataOutputs, Data.declaration) ??
-    Data.mappings(program.options.evaluator, typed(program, owner, outputs, site(program, id)), subscription.outputs) ??
+    Data.mappings(program.options, [[typed(program, owner, outputs, site(program, id)), subscription.outputs]]) ??
     MultiInstance.counterTarget(MultiInstance.countersAt(program, id), targets(subscription.outputs));
 }
 
-/** A boundary belongs to its host's body, so its outputs are in the scope enclosing the host. */
+/** A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope follows its data. */
 function boundaryData(program: Program, host: Header, boundaries: readonly Boundary[]): string | null {
   for (const boundary of boundaries) {
-    const refused = subscriptionData(program, host, host.parent, boundary.subscription);
+    const refused = subscriptionData(program, host, host.parent, boundary.subscription) ??
+      Work.eventEnvelope("job.asynchronous.boundary", false, boundary.envelope);
     if (refused !== null) return refused;
   }
   return null;
@@ -235,7 +241,7 @@ function envelopeData(program: Program, header: Header, envelope: Envelope, data
   const inputs = { ...here, hidden, items: { ...here.items, sources: outside.sources, targets: [] } };
   const outputs = { ...here, items: { ...here.items, targets: outside.targets } };
   const loop = { ...here, items: { ...here.items, sources: outside.sources, targets: outside.targets } };
-  return firstOf(dataOutputs, Data.declaration) ?? Data.envelope(program.options.evaluator, inputs, outputs, loop, envelope);
+  return firstOf(dataOutputs, Data.declaration) ?? Data.envelope(program.options, inputs, outputs, loop, envelope);
 }
 
 function outputTargets(program: Program, header: Header, outputs: readonly Mapping[]): string | null {
@@ -274,7 +280,7 @@ function eventRole(program: Program, header: Header, payload: EventPayload): str
     case EventRoleTag.Catch:
       return Subscriptions.catchEvent(program.options, subscriptionReading(program, header.id), role.subscription) ?? subscriptionData(program, header, header.id, role.subscription);
     case EventRoleTag.Throw:
-      return Propagation.throwRecord(program.options, throwSite(program, header), cancelSite(program, header), payload.placement, role.record,
+      return Propagation.throwRecord(program.options, throwSite(program, header, payload.envelope), cancelSite(program, header), payload.placement, role.record,
         payload.alternativeThrows);
     case EventRoleTag.LinkCatch:
     case EventRoleTag.LinkThrow:
@@ -307,29 +313,22 @@ function eventSubProcessStarts(elements: readonly Element[]): readonly (readonly
 }
 
 /**
- * Every process level, the root's and each called process's, holds a start Event. BPMN 2.0.2 §10.5.2 lets a process
+ * A process level, the root's or a called process's, holds a start Event. BPMN 2.0.2 §10.5.2 lets a process
  * without an End Event start implicitly but requires a start Event beside an End Event; the kernel implements no
  * implicit start of a process level, and pinned CIB refuses deploying any process without a start Event
  * (`BpmnParse.java:966-968`), so admission refuses it under every profile (CIB-LIM-0056). An instantiating Event-Based
  * Gateway or Receive Task, which BPMN lets start a process without one (§10.6.6, §10.3.3), is refused first as itself.
  */
-function processStart(program: Program): string | null {
-  const started = (elements: readonly Element[]): boolean => elements.some((entry) => elementStart(entry) !== null);
-  const level = (children: readonly ElementId[]): readonly Element[] =>
-    children.flatMap((id) => { const found = programElement(program, id); return found === null ? [] : [found]; });
-  return !started(programChildren(program, null)) || program.processes.some((process) => !started(level(process.children)))
-    ? "process.withoutStart"
-    : null;
+function processStart(elements: readonly Element[]): string | null {
+  return elements.some((entry) => elementStart(entry) !== null) ? null : "process.withoutStart";
 }
 
 /**
- * The Event Sub-Processes declared together at the root process level and at each called process's level; a Scope's
- * are taken with the Scope (`element`).
+ * The Event Sub-Processes declared together at one process level, the root's or a called process's; a Scope's are
+ * taken with the Scope (`element`).
  */
-function processEventSubProcesses(program: Program): string | null {
-  const level = (elements: readonly Element[]) => Subscriptions.eventSubProcessDeclarations(eventSubProcessStarts(elements));
-  return level(programChildren(program, null)) ?? firstOf(program.processes, (process) =>
-    level(process.children.flatMap((id) => { const found = programElement(program, id); return found === null ? [] : [found]; })));
+function processEventSubProcesses(elements: readonly Element[]): string | null {
+  return Subscriptions.eventSubProcessDeclarations(eventSubProcessStarts(elements));
 }
 
 /** The process level holding the parentless element `id`: the root (`null`) or a called process's definition. */
@@ -448,16 +447,17 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         () => Work.jobs(payload.envelope),
         () => (call === null
           ? null
-          : Data.mappings(program.options.evaluator, site(program, header.id), call.inputs) ??
-            Data.mappings(program.options.evaluator, site(program, header.id), call.outputs) ??
-            Data.copies(program.options.deploymentErrors, [...call.inputs, ...call.outputs])),
-        () => Work.activity(program, header, payload),
+          : Data.mappings(program.options, [[site(program, header.id), copiedMappings(call.inputs)],
+            [site(program, header.id), copiedMappings(call.outputs)]]) ??
+            firstOf(call.businessKeys, (key) => Data.valueSource(program.options.evaluator, site(program, header.id), true, key)) ??
+            Data.copies(program.options.deploymentErrors, copiedMappings([...call.inputs, ...call.outputs]))),
+        () => Work.activity(program, header, payload, (expression) => Data.loopAt(site(program, header.id), expression)),
         () => activityOrigin(program, header, payload),
         () => handlerPlacement(program, header, payload.envelope, false),
         () => (loop === null ? null
           : MultiInstance.activityLoop(program.options, Data.loopExpression, Data.loopCardinality, Work.instanceBody(payload.work),
             payload.envelope, loop)),
-        () => outputTargets(program, header, [...payload.envelope.outputs, ...(call?.outputs ?? [])]),
+        () => outputTargets(program, header, [...payload.envelope.outputs, ...copiedMappings(call?.outputs ?? [])]),
         () => Subscriptions.boundaries(program.options, subscriptionReading(program, header.parent),
           { transaction: false, escalation: workIsUser(payload.work) || call !== null }, payload.envelope.boundaries),
         () => boundaryData(program, header, payload.envelope.boundaries),
@@ -496,20 +496,26 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       );
     }
     case ElementTag.Event:
-      return Data.origin(program, header) ?? FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload);
+      return Data.origin(program, header) ?? FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
+        Work.eventEnvelope("job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
     case ElementTag.Gateway:
-      return Data.origin(program, header) ?? FlowAdmission.gateway(program, entry.payload);
+      return Data.origin(program, header) ?? FlowAdmission.gateway(program, entry.payload) ??
+        Work.eventEnvelope("job.asynchronous.gateway", false, entry.payload.envelope);
     case ElementTag.Start: {
       const subscription = entry.payload.subscription;
       return first(
         () => Data.origin(program, header),
-        () => Work.startExtensions(entry.payload),
+        () => Work.startExtensions(program.options, {
+          processLevel: header.parent === null, called: programInCalledProcess(program, header.id),
+          named: FlowAdmission.siblingStarts(program, header).flatMap(([, payload]) => (payload.initiator === null ? [] : [payload.initiator])),
+        }, FlowAdmission.initialStart(program, header), entry.payload),
         () => FlowAdmission.startCombination(program, header),
         () => Scopes.subProcessStart(program, header, entry.payload),
         () => (subscription === null
           ? null
           : Starts.start(program.options, subscriptionReading(program, header.id), header.parent !== null, subscription) ??
             subscriptionData(program, header, header.id, subscription)),
+        () => Work.eventEnvelope("job.asynchronous.start", false, entry.payload.envelope),
         () => FlowAdmission.startFlows(program, header, entry.payload),
       );
     }
@@ -558,8 +564,11 @@ const neutralSite: Propagation.ThrowSite = {
   signalAddress: () => null,
   eventsExpression: () => null,
   mappings: () => null,
-  handlerKey: () => null,
+  delegateRoot: () => null,
   reference: () => ({ level: Propagation.ReferenceLevel.Elsewhere, activity: false }),
+  envelope: {
+    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [],
+  },
 };
 
 /**
@@ -655,17 +664,18 @@ function calledProcessBinding(process: CalledProcess): string | null {
  * A process not marked executable (BPMN 2.0.2 Table 10.1 `isExecutable`) has no execution meaning; pinned
  * `BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04).
  */
-function executable(program: Program): string | null {
-  return !program.executable || program.processes.some((process) => !process.executable) ? "process.notExecutable" : null;
+function executable(marked: boolean): string | null {
+  return marked ? null : "process.notExecutable";
 }
 
 /**
- * A retained extension attribute passes only where the profile's inert table lists its element type and expanded name
- * (AD1); every other is refused.
+ * A retained extension passes only where the profile's inert table lists its expanded name and form and its element
+ * type is outside the entry's `readOn` (AD1); every other is refused.
  */
 function retainedExtension(options: ProfileOptions, extension: RetainedExtension): string | null {
-  return options.inertExtensions.some((inert) => inert.elementType === extension.elementType &&
-    inert.name.namespace === extension.name.namespace && inert.name.localName === extension.name.localName)
+  return options.inertExtensions.some((inert) => inert.name.namespace === extension.name.namespace &&
+    inert.name.localName === extension.name.localName && inert.form === extension.form &&
+    !inert.readOn.includes(extension.elementType))
     ? null : "extension.retained";
 }
 
@@ -692,87 +702,215 @@ function deploymentFact(errors: DeploymentErrors, kind: DeploymentFactKind): str
     case DeploymentFactKind.FormDataRepeated: return "deployment.formData.repeated";
     case DeploymentFactKind.ValidatorWithoutConfig: return "deployment.formField.validatorWithoutConfig";
     case DeploymentFactKind.ConstraintUnregistered: return "deployment.formField.constraintUnregistered";
+    case DeploymentFactKind.HistoryTimeToLiveInvalid: return "deployment.historyTimeToLive";
   }
   return assertNever(kind);
 }
 
 /**
- * A refusal code, the element or flow it names when that element's or flow's own check refused, and the other elements
- * a refusal of several names: the second subject of a pair (`compensation.unorderedDependency`).
+ * A refusal code, the element or flow it names when that element's or flow's own check refused, the other elements
+ * a refusal of several names: the second subject of a pair (`compensation.unorderedDependency`), and the refused
+ * property of `element` when the refusal is about one of its properties (`extension.retained`).
  */
-export type AdmissionRefusal = Readonly<{ code: string; element: string | null; related: readonly string[] }>;
+export type AdmissionRefusal = Readonly<{ code: string; element: string | null; related: readonly string[]; property: QName | null }>;
 
 /** A check of the whole program, which names no element. */
-function unlocated(check: () => string | null): () => AdmissionRefusal | null {
-  return () => {
-    const code = check();
-    return code === null ? null : { code, element: null, related: [] };
-  };
+function unlocated(code: string | null): AdmissionRefusal[] {
+  return code === null ? [] : [{ code, element: null, related: [], property: null }];
 }
 
-/** The first of `items` whose own check refuses, named by `id`. */
-function located<T>(items: readonly T[], id: (item: T) => string, check: (item: T) => string | null): () => AdmissionRefusal | null {
-  return () => {
-    for (const item of items) {
-      const code = check(item);
-      if (code !== null) return { code, element: id(item), related: [] };
-    }
-    return null;
-  };
+/** Every one of `items` whose own check refuses, named by `id`, in the order of `items`. */
+function located<T>(items: readonly T[], id: (item: T) => string, check: (item: T) => string | null): AdmissionRefusal[] {
+  return items.flatMap((item) => {
+    const code = check(item);
+    return code === null ? [] : [{ code, element: id(item), related: [], property: null }];
+  });
 }
 
 /**
- * The first refusal: references, profile options, a process not marked executable, a process's ItemAwareElement whose
- * `isCollection` differs from its ItemDefinition's (`Data.declaration`), a retained extension attribute
- * outside the profile's inert table, the carried DMN resources, then
- * called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
- * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the instances
- * of each loop, the units each element's run fans out to (`admission/flow/concurrency.ts` `fanOutConflict`), the order of
- * one closure's compensation records (`admission/flow/order.ts` `unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal names of the whole program,
- * and last the deployment facts, so a form another rule refuses keeps that rule's code.
- * A flow's, an element's or a loop's own refusal names it, so a host can point at the refused element; a deployment fact
- * names its source element.
+ * The process levels, each named by its process: the root process by its identifier, then each called process by its
+ * definition's key, with the elements directly at that level and whether the process is marked executable.
  */
-export function admitLocated(program: Program): AdmissionRefusal | null {
-  const throws = program.elements.filter(reading(program).compensates);
+function processLevels(program: Program): ReadonlyArray<readonly [string, readonly Element[], boolean]> {
+  return [
+    [program.identity.processId, programChildren(program, null), program.executable],
+    ...program.processes.map((process) => [process.definition.key, process.children.flatMap((id) => {
+      const found = programElement(program, id);
+      return found === null ? [] : [found];
+    }), process.executable] as const),
+  ];
+}
+
+/** Every process level whose own check refuses, named by its process. */
+function levelRefusals(program: Program, check: (elements: readonly Element[], marked: boolean) => string | null): AdmissionRefusal[] {
+  return processLevels(program).flatMap(([id, elements, marked]) => {
+    const code = check(elements, marked);
+    return code === null ? [] : [{ code, element: id, related: [], property: null }];
+  });
+}
+
+/**
+ * The checks of admission, in the order they run and report: references, membership, profile options, a process not
+ * marked executable, a process's ItemAwareElement whose `isCollection` differs from its ItemDefinition's
+ * (`Data.declaration`), a retained extension attribute outside the profile's inert table, the carried DMN resources,
+ * then called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
+ * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the
+ * instances of each loop, the units each element's run fans out to (`admission/flow/concurrency.ts` `fanOutConflict`),
+ * the order of one closure's compensation records (`admission/flow/order.ts` `unorderedRecords`), the Conditional starts
+ * of each process level, then the Message and the Signal names of the whole program, and last the deployment facts, so a
+ * form another rule refuses reports that rule's code first. `checkSequence` is the one enumeration of the checks;
+ * `prerequisites` and `checkFindings` are their only dispatch.
+ */
+export enum Check {
+  References = "references",
+  Membership = "membership",
+  Options = "options",
+  Executable = "executable",
+  Declarations = "declarations",
+  RetainedExtensions = "retainedExtensions",
+  DecisionResources = "decisionResources",
+  CalledProcesses = "calledProcesses",
+  EventSubProcesses = "eventSubProcesses",
+  Flows = "flows",
+  Elements = "elements",
+  ProcessStarts = "processStarts",
+  LoopInstances = "loopInstances",
+  FanOut = "fanOut",
+  CompensationOrder = "compensationOrder",
+  StartConditions = "startConditions",
+  MessageNames = "messageNames",
+  SignalDeclarations = "signalDeclarations",
+  DeploymentFacts = "deploymentFacts",
+}
+
+/** Every check, in the order admission runs them. */
+export const checkSequence: readonly Check[] = [
+  Check.References, Check.Membership, Check.Options, Check.Executable, Check.Declarations, Check.RetainedExtensions,
+  Check.DecisionResources, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows, Check.Elements,
+  Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions,
+  Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts,
+];
+
+/** The checks before `check` in `checkSequence` that later checks read: every one but the three nothing reads. */
+const before = (check: Check): readonly Check[] => checkSequence.slice(0, checkSequence.indexOf(check))
+  .filter((entry) => entry !== Check.Executable && entry !== Check.RetainedExtensions && entry !== Check.DecisionResources);
+
+/**
+ * The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). References gate every check
+ * that looks an element, a flow or a scope up, since each lookup assumes they resolve; membership and the profile options
+ * gate every check after them, which read admitted scopes and options. A process level's executable mark, the
+ * declarations, the retained extensions and the DMN resources read only their own data, so they need no earlier check.
+ * No later check reads the mark, a retained extension or a resource's admitted shape (an element reads only whether
+ * its decision exists), so their refusals are reported beside the elements'; a later check may read a declaration's
+ * ItemDefinition, so it keeps that prerequisite. The Message and Signal name checks and the deployment facts read only
+ * names and facts the reader recorded, never an element's admitted shape, so they need only the model-wide checks
+ * before `flows`, and report beside an element's refusal.
+ */
+function prerequisites(check: Check): readonly Check[] {
+  switch (check) {
+    case Check.References:
+    case Check.Executable:
+    case Check.Declarations:
+    case Check.RetainedExtensions:
+    case Check.DecisionResources:
+      return [];
+    case Check.Membership:
+    case Check.Options:
+    case Check.CalledProcesses:
+    case Check.EventSubProcesses:
+    case Check.Flows:
+    case Check.Elements:
+    case Check.ProcessStarts:
+    case Check.LoopInstances:
+    case Check.FanOut:
+    case Check.CompensationOrder:
+    case Check.StartConditions:
+      return before(check);
+    case Check.MessageNames:
+    case Check.SignalDeclarations:
+    case Check.DeploymentFacts:
+      return before(Check.Flows);
+  }
+  return assertNever(check);
+}
+
+/** The refusals of one check, each naming its subject; a subject's own check reports its first code. */
+function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
   const elementId = (entry: Element): string => elementHeader(entry).id;
-  for (const check of [
-    unlocated(() => FlowAdmission.references(program)),
-    unlocated(() => Scopes.membership(program)),
-    unlocated(() => Profile.options({
+  switch (check) {
+    case Check.References:
+      return FlowAdmission.references(program).map(([code, element]) => ({ code, element, related: [], property: null }));
+    case Check.Membership: return unlocated(Scopes.membership(program));
+    case Check.Options: return unlocated(Profile.options({
       abnormalScope: abnormalScope(program), loops: loops(program), errorExit: errorExit(program),
       loopedHandler: loopedHandler(program),
-    }, program.options)),
-    unlocated(() => executable(program)),
-    unlocated(() => firstOf([...program.declarations, ...program.processes.flatMap((process) => process.declarations)], Data.declaration)),
-    located(program.retainedExtensions, (entry) => entry.element, (entry) => retainedExtension(program.options, entry)),
-    unlocated(() => Decision.resources(program)),
-    unlocated(() => firstOf(program.processes, calledProcessBinding)),
-    unlocated(() => processEventSubProcesses(program)),
-    located(program.flows, (entry) => entry.id, (entry) => flow(program, entry)),
-    located(program.elements, elementId, (entry) => element(program, throws, entry)),
-    unlocated(() => processStart(program)),
-    located(program.elements, elementId, (entry) => loopInstances(program, entry)),
-    located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(reading(program), program, entry)),
-    () => {
+    }, program.options));
+    case Check.Executable: return levelRefusals(program, (_, marked) => executable(marked));
+    case Check.Declarations:
+      return located([...program.declarations, ...program.processes.flatMap((process) => process.declarations)], (entry) => entry.id, Data.declaration);
+    case Check.RetainedExtensions: return program.retainedExtensions.flatMap((entry) => {
+      const code = retainedExtension(program.options, entry);
+      return code === null ? [] : [{ code, element: entry.element, related: [], property: entry.name }];
+    });
+    case Check.DecisionResources: return unlocated(Decision.resources(program));
+    case Check.CalledProcesses: return located(program.processes, (entry) => entry.definition.key, calledProcessBinding);
+    case Check.EventSubProcesses: return levelRefusals(program, (elements) => processEventSubProcesses(elements));
+    case Check.Flows: return located(program.flows, (entry) => entry.id, (entry) => flow(program, entry));
+    case Check.Elements: {
+      const throws = program.elements.filter(reading(program).compensates);
+      return located(program.elements, elementId, (entry) => element(program, throws, entry));
+    }
+    case Check.ProcessStarts: return levelRefusals(program, (elements) => processStart(elements));
+    case Check.LoopInstances: return located(program.elements, elementId, (entry) => loopInstances(program, entry));
+    case Check.FanOut:
+      return located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(reading(program), program, entry));
+    case Check.CompensationOrder: {
       const refused = Order.unorderedRecords(reading(program), program);
-      return refused === null ? null : { code: refused[0], element: refused[1], related: refused[2] };
-    },
-    unlocated(() => Starts.startConditions(program)),
-    unlocated(() => Subscriptions.messageNames(program.options, program.elements.flatMap((entry) => sites(program, messages, entry)))),
-    unlocated(() => signalDeclarations(program)),
-    () => {
-      for (const fact of program.deploymentFacts) {
-        const code = deploymentFact(program.options.deploymentErrors, fact.kind);
-        if (code !== null) return { code, element: fact.element, related: [] };
-      }
-      return null;
-    },
-  ]) {
-    const refused = check();
-    if (refused !== null) return refused;
+      return refused === null ? [] : [{ code: refused[0], element: refused[1], related: refused[2], property: null }];
+    }
+    case Check.StartConditions: return levelRefusals(program, (elements) => Starts.startConditions(program.options, elements));
+    case Check.MessageNames:
+      return unlocated(Subscriptions.messageNames(program.options, program.elements.flatMap((entry) => sites(program, messages, entry))));
+    case Check.SignalDeclarations: return unlocated(signalDeclarations(program));
+    case Check.DeploymentFacts: return program.deploymentFacts.flatMap((fact) => {
+      const code = deploymentFact(program.options.deploymentErrors, fact.kind);
+      return code === null ? [] : [{ code, element: fact.element, related: [], property: null }];
+    });
   }
-  return null;
+  return assertNever(check);
+}
+
+/**
+ * Every refusal admission reports (AD2), in check order and, within a check, in program order; and the checks it
+ * skipped because a prerequisite refused, so an empty `refusals` with a non-empty `skipped` cannot occur and a host can
+ * tell a complete report from a partial one.
+ */
+export type AdmissionReport = Readonly<{ refusals: readonly AdmissionRefusal[]; skipped: readonly Check[] }>;
+
+/** Every refusal of `program` and the checks skipped (AD2). */
+export function admitAll(program: Program): AdmissionReport {
+  const refusals: AdmissionRefusal[] = [];
+  const skipped: Check[] = [];
+  const refused = new Set<Check>();
+  for (const check of checkSequence) {
+    if (prerequisites(check).some((prerequisite) => refused.has(prerequisite))) {
+      skipped.push(check);
+      continue;
+    }
+    const found = checkFindings(program, check);
+    if (found.length > 0) refused.add(check);
+    refusals.push(...found);
+  }
+  return { refusals, skipped };
+}
+
+/**
+ * The first refusal (`admitAll`'s head): the refusal admission reported when it stopped at the first. A flow's, an
+ * element's or a loop's own refusal names it, so a host can point at the refused element; a deployment fact names its
+ * source element.
+ */
+export function admitLocated(program: Program): AdmissionRefusal | null {
+  return admitAll(program).refusals[0] ?? null;
 }
 
 /** The code of the first refusal (`admitLocated`). */

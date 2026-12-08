@@ -5,7 +5,7 @@
  * Signal's variables write once `feature/subscriptions.ts#admitFiring` admits the firing.
  */
 import {
-  DeliveryVariables, ExpressionTag, SignalDelivery, SignalPayload, assertNever, type Mapping, type Value,
+  DeliveryVariables, ExpressionTag, SignalDelivery, SignalPayload, assertNever, mappingExpression, type Mapping, type Value,
 } from "../../il/types.js";
 import {
   DeliveryTriggerTag,
@@ -63,7 +63,8 @@ export function delivered(ctx: Ctx, data: DeliveryInput, state: State): Result<r
 /** Bind the delivered payload to every data output an output mapping reads, then evaluate the mappings. */
 export function payloadBindings(ctx: Ctx, nowMs: number, outputs: readonly Mapping[], payload: Value): Result<readonly Binding[]> {
   const outputsRead = outputs.flatMap((mapping): Binding[] => {
-    const source = mapping.source;
+    const source = mappingExpression(mapping.source);
+    if (source === null) return [];
     switch (source.tag) {
       case ExpressionTag.Variable:
         return [[source.name, payload]];

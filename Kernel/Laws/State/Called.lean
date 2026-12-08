@@ -21,8 +21,8 @@ open Kernel
 issue as its order position, recording the instance it names and the definition it bound; the other scope occurrences,
 issued before, stay as they were. -/
 theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (variables : List (String × Value))
-    (definition : DefinitionRef) :
-    state.enterCalled program call variables definition =
+    (definition : DefinitionRef) (businessKey : Option String) :
+    state.enterCalled program call variables definition businessKey =
       ({ state with
           issueNext := state.issueNext + 1 + 1
           issued := (state.issued.insert (.fresh state.issuing state.issueNext)
@@ -40,7 +40,8 @@ theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (
             (Variables.ofBindings variables)
           slots := { state.slots with
             instances := state.slots.instances ++
-              [{ root := call.scope.child call.element (.fresh state.issuing state.issueNext), definition := some definition }] }
+              [{ root := call.scope.child call.element (.fresh state.issuing state.issueNext), definition := some definition,
+                 businessKey := businessKey }] }
           busyCount := busyUnmark (busyMark state.busyCount (call.scope.child call.element (.fresh state.issuing state.issueNext)).parent?.toList)
             ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent))
           idled := idleReport state.idled state.issuing (call.scope.child call.element (.fresh state.issuing state.issueNext) ::
@@ -60,11 +61,12 @@ theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (
 /-- A Call's called root calls an instance and has the instance entry recording the definition the Call bound, whatever
 identifiers stood before. -/
 theorem enterCalled_root (state : State) (program : Program) (call : Occurrence) (variables : List (String × Value))
-    (definition : DefinitionRef) :
-    (∃ root ∈ (state.enterCalled program call variables definition).1.scopes,
-      root.id = (state.enterCalled program call variables definition).2 ∧ root.calledInstance.isSome) ∧
-    { root := (state.enterCalled program call variables definition).2, definition := some definition } ∈
-      (state.enterCalled program call variables definition).1.slots.instances := by
+    (definition : DefinitionRef) (businessKey : Option String) :
+    (∃ root ∈ (state.enterCalled program call variables definition businessKey).1.scopes,
+      root.id = (state.enterCalled program call variables definition businessKey).2 ∧ root.calledInstance.isSome) ∧
+    { root := (state.enterCalled program call variables definition businessKey).2, businessKey := businessKey,
+      definition := some definition } ∈
+      (state.enterCalled program call variables definition businessKey).1.slots.instances := by
   simp only [State.enterCalled, enterScope_eq, Keyed.modify_insert_self, scopes_eq]
   refine ⟨⟨_, mem_scopeList.mpr ⟨_, Std.ExtTreeMap.getElem?_insert_self⟩, ?_, ?_⟩, by simp⟩ <;>
     simp

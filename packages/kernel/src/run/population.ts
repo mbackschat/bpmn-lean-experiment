@@ -21,6 +21,7 @@ import {
   channelFromJson,
   decodeBindings,
   decodeCorrelation,
+  decodeOptionalIssuer,
   decodeSignalAddress,
   decodeStrictValue,
   failureCode,
@@ -193,6 +194,7 @@ export function publicationFromJson(json: unknown, where: string): Publication {
     variables: decoded(decodeBindings(json, "variables"), where),
     businessKey: businessKeyOf(json, where),
     mode,
+    issuer: decoded(decodeOptionalIssuer(json), where),
   };
 }
 
@@ -203,6 +205,7 @@ const commands = kindTable<CommandTag, (json: unknown, where: string) => Command
     broadcast: {
       commandId: requiredString(json, "commandId", where), address: decoded(decodeSignalAddress(field(json, "address", where)), where),
       variables: decoded(decodeBindings(json, "variables"), where), order: orderFromJson(json, where),
+      issuer: decoded(decodeOptionalIssuer(json), where),
     },
   }),
   [CommandTag.EvaluateConditions]: (json, where) => ({
@@ -210,6 +213,7 @@ const commands = kindTable<CommandTag, (json: unknown, where: string) => Command
     evaluation: {
       commandId: requiredString(json, "commandId", where), definition: selectorFromJson(optional(json, "definition"), where),
       variables: decoded(decodeBindings(json, "variables"), where), businessKey: businessKeyOf(json, where), order: orderFromJson(json, where),
+      issuer: decoded(decodeOptionalIssuer(json), where),
     },
   }),
   [CommandTag.TimerStart]: (json, where) => ({

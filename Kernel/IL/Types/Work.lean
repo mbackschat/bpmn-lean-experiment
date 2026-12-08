@@ -14,24 +14,40 @@ public section
 namespace Kernel
 
 /-- A `camunda:formRef` and the `formRefBinding` and `formRefVersion` beside it, each the attribute's text
-(`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`). -/
+(`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`): the kernel has no
+deployed form definition to resolve it against (OD6). -/
 -- guard-exception(19): refused whole with its holder (`start.formRef`, `work.user.formRef`), so no field is read.
 structure FormRef where
   key : String
   binding : Option String := none
   version : Option String := none
 
+/-- A form as CIB's one `DefaultFormHandler` reads it on a User Task and on a process's initial Start Event
+(`DefaultFormHandler.java:76-200`, `BpmnParse.java:1052-1074`): its `camunda:formKey` text, its fields' `(id, type)` pairs in
+document order and its `camunda:formRef`. One admission rule reads it for both holders (`Admission.Work.form`); every
+other detail of the form is inert (`bpmn-source`'s `form.ts`). -/
+structure FormMetadata where
+  key : Option ValueSource := none
+  fields : List (String × String) := []
+  ref : Option FormRef := none
+
+/-- Whether a holder declares a form: a key, a field or a reference. -/
+def FormMetadata.declaresForm (form : FormMetadata) : Bool :=
+  form.key.isSome || !form.fields.isEmpty || form.ref.isSome
+
+/-- The name, assignee, candidates, dates and priority are values CIB creates an expression from
+(`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
+read as written, an expression only under `Evaluator.juel` (the Task fields level). Each candidate entry is one entry of
+CIB's comma list (`BpmnParse#parseCommaSeparatedList`), whose String value CIB splits again (`candidateSplit`). -/
 structure UserWork where
-  name : Option String := none
+  name : Option ValueSource := none
   assignee : Option ValueSource := none
   candidateUsers : List ValueSource := []
   candidateGroups : List ValueSource := []
-  formKey : Option String := none
-  formFields : List (String × String) := []
+  form : FormMetadata := {}
   dueDate : Option ValueSource := none
   followUpDate : Option ValueSource := none
   priority : Option ValueSource := none
-  formRef : Option FormRef := none
   /-- The task's `documentation` as CIB joins it (`BpmnParse#parseDocumentation`: each text trimmed, a blank line
   between); what it means is the profile's `TaskDescription`. -/
   description : Option ValueSource := none
@@ -45,25 +61,56 @@ structure ReceiveWork where
   dataOutputs : List ItemDecl := []
   outputSets : Nat := 0
 
-/-- `handlerKey` is the root identifier of the `camunda:delegateExpression` the binding was read from, which CIB
-resolves against process variables before its beans (CIB-LIM-0017); admission compares it with the declared names.
-`taskDefinition` marks the work of a Task that carries the project's `bpmnLean:taskDefinition` extension, which CIB
-ignores (CIB-LIM-0011), so admission can refuse it where a profile selects `ConfiguredTask.refused`. -/
+/-- The CIB implementation family a Service Task-like element declares, in CIB's precedence
+(`BpmnParse#parseServiceTaskLike`, `:2271-2305`): `camunda:type="external"`, then `camunda:class`, `camunda:delegateExpression`
+and `camunda:expression`. -/
+inductive ImplementationFamily where
+  | externalTask
+  | javaClass
+  | delegateExpression
+  | expression
+  deriving DecidableEq
+
+/-- A declared CIB implementation: its family and the exact text that names it, the attribute's own or, for an external
+task, its `camunda:topic` (OD1). -/
+structure DeclaredImplementation where
+  family : ImplementationFamily
+  text : String
+
+/-- `(protocol, operation)` is the effect descriptor: an overlay's or built-in binding's, or else the family's protocol
+and the declared text (OD1), which `keyed` marks and admission admits only under `ImplementationKeys.opaque`. `declared`
+is the CIB implementation the source names. `delegateRoot` is the root
+identifier of a `camunda:delegateExpression` or `camunda:expression`, which CIB resolves against process variables before
+its beans (CIB-LIM-0017); admission compares it with the declared names. `resultVariable` is the name a
+`camunda:expression`'s value is written to (`camunda:resultVariable`, or `resultVariableName` without it), which the
+handler's success result writes; `fields` are the `camunda:field` injections. `taskDefinition` marks the work of a Task
+that carries the project's `bpmnLean:taskDefinition` extension, which CIB ignores (CIB-LIM-0011), so admission can refuse
+it where a profile selects `ConfiguredTask.refused`. `properties` are the element's `camunda:properties`, which CIB reads
+only for an external task; admission refuses them there (`work.service.externalProperties`) and admits them beside
+every other implementation, where they run nothing. -/
 structure ServiceWork where
   protocol : String
   operation : String
-  handlerKey : Option String := none
+  keyed : Bool := false
+  declared : Option DeclaredImplementation := none
+  delegateRoot : Option String := none
+  resultVariable : Option String := none
+  fields : List FieldInjection := []
   taskDefinition : Bool := false
+  properties : List ExtensionProperty := []
 
--- guard-exception(19): a Send Task is refused whole (`work.send`), so only admission's `handlerKey` check reads one.
+-- guard-exception(19): a Send Task is refused whole (`work.send`), so only admission's `delegateRoot` check reads one.
 structure SendWork where
   binding : EffectBinding
-  /-- As `ServiceWork.handlerKey`. -/
-  handlerKey : Option String := none
+  /-- As `ServiceWork.delegateRoot`. -/
+  delegateRoot : Option String := none
+  fields : List FieldInjection := []
   recipient : Option ValueSource := none
   correlation : List CorrelationCriterion := []
   messageRef : Option String := none
   operationRef : Option String := none
+  /-- As `ServiceWork.properties`. -/
+  properties : List ExtensionProperty := []
 
 /-- `source` is the inline `script` element's text, `none` when the element is absent, which CIB refuses at deployment
 unless a resource is given (`ScriptUtil#getScript`); `resource` is the external script a `camunda:resource` names
@@ -137,16 +184,16 @@ def Work.isUser : Work → Bool
   | .rule _ => false
   | .call _ => false
 
-/-- The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script or
-Business Rule Task's result variable. -/
+/-- The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script,
+Business Rule or Service Task's result variable. -/
 def Work.results : Work → List String
-  | .user task => task.formFields.map (·.1)
+  | .user task => task.form.fields.map (·.1)
   | .script work => work.resultVariable.toList
   | .rule work => work.resultVariable.toList
+  | .service work => work.resultVariable.toList
   | Work.none => []
   | .manual => []
   | .receive _ => []
-  | .service _ => []
   | .send _ => []
   | .call _ => []
 

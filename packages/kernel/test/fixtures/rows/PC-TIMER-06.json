@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:timer-boundary-hosts",
     "sourceSha256": "fae4eee5320401362b09e472fd29c55f6e014f7f4e0038cef14a532fdc949e67",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [
@@ -32,6 +34,11 @@
       "CIB-AGR-0024",
       "CIB-AGR-0025",
       "CIB-AGR-0026",
+      "CIB-AGR-0034",
+      "CIB-AGR-0035",
+      "CIB-AGR-0036",
+      "CIB-AGR-0037",
+      "CIB-AGR-0038",
       "CIB-CFG-0001",
       "CIB-CFG-0002",
       "CIB-CFG-0006",
@@ -90,6 +97,13 @@
       "CIB-EXT-0055",
       "CIB-EXT-0056",
       "CIB-EXT-0057",
+      "CIB-EXT-0058",
+      "CIB-EXT-0059",
+      "CIB-EXT-0060",
+      "CIB-EXT-0061",
+      "CIB-EXT-0062",
+      "CIB-EXT-0063",
+      "CIB-EXT-0064",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -142,6 +156,8 @@
       "CIB-LIM-0052",
       "CIB-LIM-0054",
       "CIB-LIM-0075",
+      "CIB-LIM-0084",
+      "CIB-LIM-0085",
       "CIB-OP-0001",
       "CIB-OP-0005",
       "CIB-OP-0006",
@@ -217,8 +233,955 @@
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
+    "implementationKeys": "opaque",
+    "calledBusinessKey": "evaluated",
+    "startForm": "initialMetadata",
+    "initiator": "installsActor",
+    "structuredParameters": "built",
     "defaultRetryCycle": null,
-    "inertExtensions": []
+    "inertExtensions": [
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "isStartableInTasklist"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/modeler/1.0",
+          "localName": "executionPlatform"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/modeler/1.0",
+          "localName": "executionPlatformVersion"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element",
+        "readOn": [
+          "bpmn:ServiceTask",
+          "bpmn:SendTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:EndEvent"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "assignee"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "async"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:IntermediateCatchEvent",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:BoundaryEvent",
+          "bpmn:EndEvent",
+          "bpmn:ExclusiveGateway",
+          "bpmn:InclusiveGateway",
+          "bpmn:ParallelGateway",
+          "bpmn:EventBasedGateway",
+          "bpmn:Task",
+          "bpmn:ManualTask",
+          "bpmn:UserTask",
+          "bpmn:ScriptTask",
+          "bpmn:ServiceTask",
+          "bpmn:SendTask",
+          "bpmn:ReceiveTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SubProcess",
+          "bpmn:Transaction",
+          "bpmn:CallActivity",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:SignalEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "asyncAfter"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:IntermediateCatchEvent",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:BoundaryEvent",
+          "bpmn:EndEvent",
+          "bpmn:ExclusiveGateway",
+          "bpmn:InclusiveGateway",
+          "bpmn:ParallelGateway",
+          "bpmn:EventBasedGateway",
+          "bpmn:Task",
+          "bpmn:ManualTask",
+          "bpmn:UserTask",
+          "bpmn:ScriptTask",
+          "bpmn:ServiceTask",
+          "bpmn:SendTask",
+          "bpmn:ReceiveTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SubProcess",
+          "bpmn:Transaction",
+          "bpmn:CallActivity",
+          "bpmn:MultiInstanceLoopCharacteristics"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "asyncBefore"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:IntermediateCatchEvent",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:BoundaryEvent",
+          "bpmn:EndEvent",
+          "bpmn:ExclusiveGateway",
+          "bpmn:InclusiveGateway",
+          "bpmn:ParallelGateway",
+          "bpmn:EventBasedGateway",
+          "bpmn:Task",
+          "bpmn:ManualTask",
+          "bpmn:UserTask",
+          "bpmn:ScriptTask",
+          "bpmn:ServiceTask",
+          "bpmn:SendTask",
+          "bpmn:ReceiveTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SubProcess",
+          "bpmn:Transaction",
+          "bpmn:CallActivity",
+          "bpmn:MultiInstanceLoopCharacteristics"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "calledElementBinding"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "calledElementTenantId"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "calledElementVersion"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "calledElementVersionTag"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "candidateGroups"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "candidateStarterGroups"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Process"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "candidateStarterUsers"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Process"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "candidateUsers"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "caseBinding"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "caseRef"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "caseTenantId"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "caseVersion"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ServiceTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SendTask",
+          "bpmn:MessageEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "collection"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:MultiInstanceLoopCharacteristics"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "decisionRef"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:BusinessRuleTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "decisionRefBinding"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:BusinessRuleTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "decisionRefTenantId"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:BusinessRuleTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "decisionRefVersion"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:BusinessRuleTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "decisionRefVersionTag"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:BusinessRuleTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ServiceTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SendTask",
+          "bpmn:MessageEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "dst"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Property"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "dstExpr"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Property"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "dueDate"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "elementVariable"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:MultiInstanceLoopCharacteristics"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "errorCodeVariable"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ErrorEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "errorMessage"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Error"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "errorMessageVariable"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ErrorEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "escalationCodeVariable"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:EscalationEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "exclusive"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:IntermediateCatchEvent",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:BoundaryEvent",
+          "bpmn:EndEvent",
+          "bpmn:ExclusiveGateway",
+          "bpmn:InclusiveGateway",
+          "bpmn:ParallelGateway",
+          "bpmn:EventBasedGateway",
+          "bpmn:Task",
+          "bpmn:ManualTask",
+          "bpmn:UserTask",
+          "bpmn:ScriptTask",
+          "bpmn:ServiceTask",
+          "bpmn:SendTask",
+          "bpmn:ReceiveTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SubProcess",
+          "bpmn:Transaction",
+          "bpmn:CallActivity",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:TimerEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ServiceTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SendTask",
+          "bpmn:MessageEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "followUpDate"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "formHandlerClass"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "formKey"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "formRef"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "formRefBinding"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "formRefVersion"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "initiator"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "jobPriority"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:StartEvent",
+          "bpmn:IntermediateCatchEvent",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:BoundaryEvent",
+          "bpmn:EndEvent",
+          "bpmn:ExclusiveGateway",
+          "bpmn:InclusiveGateway",
+          "bpmn:ParallelGateway",
+          "bpmn:EventBasedGateway",
+          "bpmn:Task",
+          "bpmn:ManualTask",
+          "bpmn:UserTask",
+          "bpmn:ScriptTask",
+          "bpmn:ServiceTask",
+          "bpmn:SendTask",
+          "bpmn:ReceiveTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SubProcess",
+          "bpmn:Transaction",
+          "bpmn:CallActivity",
+          "bpmn:Process"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "link"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Property"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "linkExpr"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Property"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "mapDecisionResult"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:BusinessRuleTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "priority"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:UserTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resource"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ScriptTask",
+          "bpmn:Expression",
+          "bpmn:FormalExpression"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ServiceTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SendTask",
+          "bpmn:MessageEventDefinition",
+          "bpmn:ScriptTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ServiceTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SendTask",
+          "bpmn:MessageEventDefinition",
+          "bpmn:ScriptTask"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "src"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Property"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "srcExpr"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Property"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ServiceTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SendTask",
+          "bpmn:MessageEventDefinition",
+          "bpmn:Process"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ServiceTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SendTask",
+          "bpmn:MessageEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ServiceTask",
+          "bpmn:BusinessRuleTask",
+          "bpmn:SendTask",
+          "bpmn:MessageEventDefinition",
+          "bpmn:Property"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "variableEvents"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ConditionalEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "variableMappingClass"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "variableMappingDelegateExpression"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:CallActivity"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "variableName"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:ConditionalEventDefinition"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "versionTag"
+        },
+        "form": "attribute",
+        "readOn": [
+          "bpmn:Process"
+        ]
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "businessKey"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "config"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "datePattern"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "default"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "defaultValue"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "event"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "id"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "key"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "label"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "local"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "name"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "readable"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "required"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "source"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "sourceExpression"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "stringValue"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "target"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "value"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "variable"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "variables"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "writeable"
+        },
+        "form": "attribute",
+        "readOn": []
+      }
+    ]
   },
   "elements": [
     {
@@ -238,7 +1201,19 @@
             "Flow_Start_Hosts_Fork_Hosts"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -264,7 +1239,15 @@
             "Flow_Fork_Hosts_Host_Call",
             "Flow_Fork_Hosts_Host_Scope",
             "Flow_Fork_Hosts_Merge_Loop"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -283,16 +1266,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review the application",
+                "name": {
+                  "literal": {
+                    "value": "Review the application"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -331,13 +1320,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": false,
                 "outgoing": [
                   "Flow_Soft_User_Nudge_User"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               },
               {
                 "id": "Hard_User",
@@ -363,13 +1359,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": true,
                 "outgoing": [
                   "Flow_Hard_User_Escalate_User"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               },
               {
                 "id": "Final_User",
@@ -395,13 +1398,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": true,
                 "outgoing": [
                   "Flow_Final_User_Abandon_User"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               }
             ],
             "multiInstance": null,
@@ -413,8 +1423,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -435,16 +1443,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Send a nudge",
+                "name": {
+                  "literal": {
+                    "value": "Send a nudge"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -468,8 +1482,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -498,7 +1510,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -517,16 +1537,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Escalate the review",
+                "name": {
+                  "literal": {
+                    "value": "Escalate the review"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -550,8 +1576,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -580,7 +1604,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -599,16 +1631,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Abandon the review",
+                "name": {
+                  "literal": {
+                    "value": "Abandon the review"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -632,8 +1670,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -662,7 +1698,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -681,16 +1725,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "File the review",
+                "name": {
+                  "literal": {
+                    "value": "File the review"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -714,8 +1764,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -744,7 +1792,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -815,13 +1871,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": false,
                 "outgoing": [
                   "Flow_Remind_Receive_Ping_Receive"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               },
               {
                 "id": "Late_Receive",
@@ -847,13 +1910,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": true,
                 "outgoing": [
                   "Flow_Late_Receive_Chase_Receive"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               }
             ],
             "multiInstance": null,
@@ -865,8 +1935,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -887,16 +1955,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Ping the sender",
+                "name": {
+                  "literal": {
+                    "value": "Ping the sender"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -920,8 +1994,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -950,7 +2022,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -969,16 +2049,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Chase the sender",
+                "name": {
+                  "literal": {
+                    "value": "Chase the sender"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1002,8 +2088,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1032,7 +2116,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1059,7 +2151,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1089,13 +2189,9 @@
                 },
                 "binding": "latest",
                 "tenant": null,
-                "businessKey": null,
+                "businessKeys": [],
                 "inputs": [],
-                "outputs": [],
-                "propagateAllInputs": false,
-                "propagateAllOutputs": false,
-                "propagateAllInputsLocal": false,
-                "propagateAllOutputsLocal": false
+                "outputs": []
               }
             }
           },
@@ -1134,13 +2230,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": false,
                 "outgoing": [
                   "Flow_Remind_Call_Ping_Call"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               },
               {
                 "id": "Late_Call",
@@ -1166,13 +2269,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": true,
                 "outgoing": [
                   "Flow_Late_Call_Chase_Call"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               }
             ],
             "multiInstance": null,
@@ -1184,8 +2294,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1206,16 +2314,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Ping the checker",
+                "name": {
+                  "literal": {
+                    "value": "Ping the checker"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1239,8 +2353,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1269,7 +2381,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1288,16 +2408,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Chase the checker",
+                "name": {
+                  "literal": {
+                    "value": "Chase the checker"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1321,8 +2447,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1351,7 +2475,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1370,16 +2502,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "File the check",
+                "name": {
+                  "literal": {
+                    "value": "File the check"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1403,8 +2541,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1433,7 +2569,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1494,13 +2638,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": false,
                 "outgoing": [
                   "Flow_Soft_Scope_Nudge_Scope"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               },
               {
                 "id": "Hard_Scope",
@@ -1526,13 +2677,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": true,
                 "outgoing": [
                   "Flow_Hard_Scope_Escalate_Scope"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               }
             ],
             "multiInstance": null,
@@ -1544,8 +2702,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1568,7 +2724,19 @@
             "Flow_Start_Inner_Fork_Inner"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1591,7 +2759,15 @@
           "outgoing": [
             "Flow_Fork_Inner_Scope_A",
             "Flow_Fork_Inner_Scope_B"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1610,16 +2786,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect the north wing",
+                "name": {
+                  "literal": {
+                    "value": "Inspect the north wing"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1643,8 +2825,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1665,16 +2845,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect the south wing",
+                "name": {
+                  "literal": {
+                    "value": "Inspect the south wing"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1698,8 +2884,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1728,7 +2912,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1755,7 +2947,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1774,16 +2974,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Nudge the inspectors",
+                "name": {
+                  "literal": {
+                    "value": "Nudge the inspectors"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1807,8 +3013,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1837,7 +3041,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1856,16 +3068,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Escalate the inspection",
+                "name": {
+                  "literal": {
+                    "value": "Escalate the inspection"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1889,8 +3107,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1919,7 +3135,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1938,16 +3162,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "File the inspection",
+                "name": {
+                  "literal": {
+                    "value": "File the inspection"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1971,8 +3201,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -2001,7 +3229,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -2031,7 +3267,15 @@
           ],
           "outgoing": [
             "Flow_Merge_Loop_Host_Loop"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -2050,16 +3294,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Collect the signature",
+                "name": {
+                  "literal": {
+                    "value": "Collect the signature"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -2098,13 +3348,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": true,
                 "outgoing": [
                   "Flow_Deadline_Loop_Late_Loop"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               }
             ],
             "multiInstance": null,
@@ -2116,8 +3373,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -2138,16 +3393,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Chase the signature",
+                "name": {
+                  "literal": {
+                    "value": "Chase the signature"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -2171,8 +3432,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -2201,7 +3460,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -2220,16 +3487,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Check the signature",
+                "name": {
+                  "literal": {
+                    "value": "Check the signature"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -2253,8 +3526,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -2286,7 +3557,15 @@
           "outgoing": [
             "Flow_Gateway_Loop_Merge_Loop",
             "Flow_Gateway_Loop_End_Loop"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -2313,7 +3592,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -2334,7 +3621,19 @@
             "Flow_Start_Child_Child_Work"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -2353,16 +3652,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Carry out the check",
+                "name": {
+                  "literal": {
+                    "value": "Carry out the check"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -2386,8 +3691,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -2416,7 +3719,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     }

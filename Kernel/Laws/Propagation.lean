@@ -86,9 +86,11 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     · cases ran
     · cases ran; rw [named]; exact ops.raise _ _ _ holds member begun ⟨state, begunFrom, .inl rfl⟩
   | message record =>
-    cases ran
-    unfold Feature.Propagation.throwMessage
-    split
+    dsimp only at ran
+    unfold Feature.Propagation.throwMessage at ran
+    simp only [bind, Except.bind] at ran
+    repeat' split at ran
+    all_goals try cases ran
     · exact complete
     · exact ops.openItem _ _ _ holds member begun unstarted role
   | signal record =>

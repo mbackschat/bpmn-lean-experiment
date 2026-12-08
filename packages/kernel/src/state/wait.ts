@@ -3,13 +3,14 @@
  * one typed detail per `OpenKind`, and `WaitView`, the uniform reading of an open wait. Part of `state.ts`, which
  * re-exports it.
  */
-import { assertNever, type QName, type Value } from "../il/types.js";
+import { assertNever, type QName, type TimerRecurrence, type Value } from "../il/types.js";
 
 export type Binding = readonly [string, Value];
 
 /**
  * What an open User Task publishes besides its identity. Metadata is published only when the task carries candidate
- * groups; form fields are `(key, type)` pairs.
+ * groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which only a profile publishing
+ * it fills (`TaskDescription.Published`, CIB-EXT-0050), and a task without one publishes no `description` member.
  */
 export interface UserTaskDetail {
   readonly name: string | null;
@@ -22,6 +23,7 @@ export interface UserTaskDetail {
   readonly followUpDate: string | null;
   readonly priority: number | null;
   readonly inputs: readonly Binding[];
+  readonly description: string | null;
 }
 
 /**
@@ -94,25 +96,39 @@ export interface ConditionalWaitDetail {
   readonly lastValue: boolean | null;
 }
 
-/** How a Timer repeats after it fires; `remaining = null` is unbounded (PC-TIMER-02). A cycle is captured once armed (PC-TIMER-03). */
-export interface TimerRecurrence {
-  readonly periodMs: number | null;
-  readonly cron: string | null;
-  readonly remaining: number | null;
-}
-
-export interface TimerDetail { readonly deadlineMs: number; readonly recurrence: TimerRecurrence | null; }
+/**
+ * `retries` is the executions left once the Timer's job failed, as CIB counts a timer job's retries; nothing fills it.
+ */
+export interface TimerDetail { readonly deadlineMs: number; readonly recurrence: TimerRecurrence | null; readonly retries: number | null; }
 
 /** What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). */
 export interface SendDescriptor { readonly recipient: string | null; readonly correlation: readonly Binding[]; }
 
-/** `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. */
+/**
+ * The user a CIB call is authenticated as (`IdentityService#setAuthentication`): its user and, when the caller states
+ * them, its groups, where `null` and `[]` differ as CIB's null and empty lists do (`CommandContextFunctions.java:31-46`).
+ * An input carries one as `issuer`, `null` for an unauthenticated call; `step.ts` rejects one it does not admit
+ * (`admitHeadThen`).
+ */
+export interface Issuer {
+  readonly userId: string;
+  readonly groupIds: readonly string[] | null;
+}
+
+/**
+ * `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. `issuer`
+ * is the issuer of the unit that opened it (`ctxRecordedIssuer`), as CIB runs a synchronous delegate and its
+ * continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
+ * `retries` is the executions left once one failed, as CIB counts an external job's retries; nothing fills it.
+ */
 export interface EffectDetail {
   readonly protocol: string;
   readonly operation: string;
   readonly arguments: readonly Binding[];
   readonly failures: number;
   readonly send: SendDescriptor | null;
+  readonly issuer: Issuer | null;
+  readonly retries: number | null;
 }
 
 /**
@@ -151,11 +167,15 @@ export type IncidentSubject =
   | { readonly tag: IncidentSubjectTag.Effect; readonly detail: EffectDetail }
   | { readonly tag: IncidentSubjectTag.Job; readonly job: JobSubject };
 
-/** `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. */
+/**
+ * `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's message
+ * as its host reported it (`EffectOutcome` technical failure), CIB's incident message; nothing publishes it.
+ */
 export interface IncidentDetail {
   readonly subject: IncidentSubject;
   readonly generation: number;
   readonly cancellable: boolean;
+  readonly cause: string | null;
 }
 
 /**

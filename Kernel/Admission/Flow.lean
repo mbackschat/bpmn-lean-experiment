@@ -116,18 +116,22 @@ def gatewayReference (payload : GatewayPayload) : Bool :=
 resolves where it is used: a dangling or misplaced reference would be read as no reference at all (`il.reference`).
 Once they resolve, a compensation Association declared where CIB does not link it is `compensation.associationScope`
 (`associationScope`), and a compensation handler outside its subject's place and children is
-`compensation.handlerPlacement`, a placement restriction on a well-formed program rather than malformed IL. Scope
+`compensation.handlerPlacement`, a placement restriction on a well-formed program rather than malformed IL. Each is
+one refusal: malformed IL names no element, since no source reads to it, and a placement refusal names each element
+refused, the handler placements only once every Association is in scope, which `handlerReference` reads. Scope
 membership is `Kernel.Admission.Scopes.membership`. -/
-def references (program : Program) : Option String :=
+def references (program : Program) : List (String × Option String) :=
   let elements := program.elements.map (·.header.id)
   let boundaries := program.elements.flatMap fun element => (element.envelope?.map (·.boundaries.map (·.id))).getD []
   if distinct (elements ++ boundaries) && distinct (program.flows.map (·.id)) &&
       program.flows.all (flowReference program) && program.elements.all (listReference program) &&
       program.elements.all (handlerResolves program) &&
       program.elements.all fun element => element.gateway?.all fun (_, payload) => gatewayReference payload then
-    if !program.elements.all (associationScope program) then some "compensation.associationScope"
-    else if program.elements.all (handlerReference program) then none else some "compensation.handlerPlacement"
-  else some "il.reference"
+    let named (code : String) (elements : List Element) := elements.map fun element => (code, some element.header.id.value)
+    let unscoped := program.elements.filter fun element => !associationScope program element
+    if !unscoped.isEmpty then named "compensation.associationScope" unscoped
+    else named "compensation.handlerPlacement" (program.elements.filter fun element => !handlerReference program element)
+  else [("il.reference", none)]
 
 /-! ## Gateways -/
 
@@ -196,9 +200,13 @@ def gatewayKind (program : Program) (payload : GatewayPayload) : Option String :
 selects nothing rolls back (CIB-INT-0012). One without an outgoing flow would consume every token it takes, where CIB
 deploys it and rolls back each activation (`InclusiveGatewayActivityBehavior#execute`, `stuckExecutionException`), so it
 is refused (PC-CF-04). An instantiating Event-Based Gateway starts its Process (BPMN 2.0.2 §10.6.6), which pinned CIB
-never reads (CIB-LIM-0008) (PC-BASIC-04). A kind's own refusal comes before `mergeOrSplit`. -/
+never reads (CIB-LIM-0008) (PC-BASIC-04). CIB refuses deploying an Event-Based Gateway marked `asyncAfter`
+(`BpmnParse.java:2103-2105`), refused under every profile (`gateway.eventBased.asyncAfter`). A kind's own refusal comes
+before `mergeOrSplit`. -/
 def gateway (program : Program) (payload : GatewayPayload) : Option String :=
-  gatewayKind program payload <|> mergeOrSplit program.options payload
+  gatewayKind program payload <|>
+    (if (routing payload).waits && payload.envelope.asyncAfter then some "gateway.eventBased.asyncAfter" else none) <|>
+    mergeOrSplit program.options payload
 
 /-- A condition is read on a conditional Gateway's candidates and on an Activity's or Scope's flows other than its
 default (BPMN 2.0.2 §13.3.1). Elsewhere it is refused: BPMN gives it no meaning on a default (§10.3.1 "SHALL be
@@ -259,17 +267,36 @@ def startFlows (program : Program) (header : Header) (payload : StartPayload) : 
   else if program.options.levelEnd == .required && !ends then some "start.withoutEnd"
   else none
 
+/-- The starts at `header`'s process level or in its Sub-Process, `header`'s own included, in program order. -/
+def siblingStarts (program : Program) (header : Header) : List (Header × StartPayload) :=
+  let here := place program header.id
+  program.elements.filterMap fun element =>
+    element.start?.bind fun (other, payload) => if place program other.id == here then some (other, payload) else none
+
+/-- Whether CIB's `selectInitial` can take a start of this kind as its process's initial: a None or a Timer start
+(`BpmnParse.java:984-995`; probe 2026-12-07: a Timer start beside an earlier Message start is the initial). -/
+def initialKind (payload : StartPayload) : Bool := payload.subscription.all (·.trigger.timer?.isSome)
+
 /-- Pinned CIB parses one initial start per process, a None or Timer Start (`BpmnParse#selectInitial`), and one start
 per Sub-Process (`BpmnParse#parseScopeStartEvent`); BPMN 2.0.2 §10.5.2 admits several, which lie outside the target
 (PC-BASIC-01). -/
 def startCombination (program : Program) (header : Header) : Option String :=
-  let here := place program header.id
-  let siblings := program.elements.filterMap fun element =>
-    element.start?.bind fun (other, payload) => if place program other.id == here then some payload else none
-  let initial (payload : StartPayload) : Bool := payload.subscription.all (·.trigger.timer?.isSome)
+  let siblings := siblingStarts program header
   if header.parent.isSome then (if siblings.length ≥ 2 then some "start.subProcessCombination" else none)
-  else if (siblings.filter initial).length ≥ 2 then some "start.rootCombination"
+  else if (siblings.filter (initialKind ·.2)).length ≥ 2 then some "start.rootCombination"
   else none
+
+/-- Whether `header` is the start CIB treats as its process level's initial (`BpmnParse#selectInitial`,
+`BpmnParse.java:984-1003`), the one start whose form it reads (`parseStartFormHandlers`, `:1052-1074`): the level's
+None or Timer start, else its only start. A Sub-Process's or an Event Sub-Process's start never is
+(`parseScopeStartEvent` reads no form). -/
+def initialStart (program : Program) (header : Header) : Bool :=
+  let siblings := siblingStarts program header
+  header.parent.isNone &&
+    match siblings.filter (initialKind ·.2), siblings with
+    | [(initial, _)], _ => initial.id == header.id
+    | [], [(only, _)] => only.id == header.id
+    | _, _ => false
 
 /-! ## Links -/
 

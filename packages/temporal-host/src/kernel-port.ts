@@ -132,7 +132,7 @@ function effectOutcome(result: EffectResult): EffectOutcome {
     case EffectResultKind.BusinessFailure:
       return { tag: EffectOutcomeTag.BusinessFailure, code: result.code, message: result.message, outputs: bindings(result.outputs) };
     case EffectResultKind.TechnicalFailure:
-      return { tag: EffectOutcomeTag.TechnicalFailure };
+      return { tag: EffectOutcomeTag.TechnicalFailure, message: null };
     case EffectResultKind.Unsupported:
       return { tag: EffectOutcomeTag.Unsupported, code: result.code };
   }
@@ -264,12 +264,12 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   },
   route: (held) => route(held.input),
   // A host-made input states no ranking, so a Conditional contest it raises stays `unsupported` (CIB-LIM-0053): a
-  // ranking the Workflow chose would be a choice no stimulus made.
+  // ranking the Workflow chose would be a choice no stimulus made. Nor an issuer, which neither input admits.
   timerInput: (timer, deadlineMs, atMs) => ({
-    input: { tag: InputTag.TimerFire, payload: { occurrence: reference(timer), logicalTimeMs: deadlineMs, atMs, conditionChoices: [] } }, firing: null,
+    input: { tag: InputTag.TimerFire, payload: { occurrence: reference(timer), logicalTimeMs: deadlineMs, atMs, conditionChoices: [], issuer: null } }, firing: null,
   }),
   effectInput: (effect, result, atMs) => ({
-    input: { tag: InputTag.EffectResult, payload: { occurrence: reference(effect), outcome: effectOutcome(result), atMs, conditionChoices: [] } }, firing: null,
+    input: { tag: InputTag.EffectResult, payload: { occurrence: reference(effect), outcome: effectOutcome(result), atMs, conditionChoices: [], issuer: null } }, firing: null,
   }),
   // The single-instance run's step, not the bare step: a chain is the degenerate population, so a Timer start that is
   // not on time is refused before the step exactly as the kernel runner refuses it (`Kernel.Run.runStep`).

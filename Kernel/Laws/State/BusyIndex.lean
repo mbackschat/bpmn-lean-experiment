@@ -429,8 +429,8 @@ theorem beginOccurrence_busy {s : State} (counted : BusyCounted s) (keyed : Occu
 /-- Entering a called instance moves the index as entering its root scope occurrence does: the called root's record
 differs only in the instance it calls, and the instance entry keeps nothing alive. -/
 theorem enterCalled_busy {s : State} (counted : BusyCounted s) (keyed : ScopesKeyed s.scopeMap) (program : Program)
-    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) :
-    BusyCounted (s.enterCalled program call variables definition).1 := by
+    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    BusyCounted (s.enterCalled program call variables definition businessKey).1 := by
   rw [enterCalled_eq]
   refine counted.shift _ _ rfl fun x => ?_
   have := count_flatMap_insert (key := ScopeOccurrence.id) keyed (k := call.scope.child call.element (.fresh s.issuing s.issueNext))

@@ -165,10 +165,10 @@ theorem NumberedBy.enterScope {below : Issue → Issue → Prop} {program other 
 
 /-- Entering a Call's called root keeps `Numbered`. -/
 theorem NumberedBy.enterCalled {below : Issue → Issue → Prop} {program other : Program} {s : State} (formed : WellFormed other s) (owns : SlotsOwned s)
-    (called : Program) (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef)
+    (called : Program) (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String)
     (stands : call.scope ∈ Laws.State.scopeIds s) (held : NumberedBy below program s) :
-    NumberedBy below program (s.enterCalled called call variables definition).1 := by
-  have fresh := (Laws.State.enterCalled_fresh formed called stands variables definition).1
+    NumberedBy below program (s.enterCalled called call variables definition businessKey).1 := by
+  have fresh := (Laws.State.enterCalled_fresh formed called stands variables definition businessKey).1
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at fresh ⊢
   exact held.enter formed owns (fun entry inside => (Laws.State.mem_scopeList_insert_cases inside).imp_right fun new => by
     rw [new]; exact fresh) rfl rfl (.of_eq rfl rfl rfl rfl) rfl

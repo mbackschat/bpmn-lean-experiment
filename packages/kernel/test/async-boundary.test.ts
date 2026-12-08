@@ -31,7 +31,7 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
         work: "none",
         envelope: {
           incoming: [flowInto("Task")], outgoing: [outOf("Task")], inputs: [], outputs: [], boundaries: [], multiInstance: null,
-          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: marks.before, asyncAfter: marks.after, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
+          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: marks.before, asyncAfter: marks.after, exclusive: null, retryCycles: [], standardLoop: null,
         },
       },
     },
@@ -42,6 +42,7 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
       payload: {
         kind: { exclusive: { candidates: [outOf("Choice"), "Spare"], default: null } },
         incoming: [flowInto("Choice")], outgoing: [outOf("Choice"), "Spare"],
+        envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] },
       },
     },
   };
@@ -49,10 +50,10 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
   return {
     ...slice,
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [flowInto(first)], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [flowInto(first)], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
       task,
       choice,
-      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [flowInto("End"), "Spare"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
+      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [flowInto("End"), "Spare"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
     ],
     flows: [
       { id: flowInto(first), source: "Start", target: first, condition: null, immediate: true },

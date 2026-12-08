@@ -30,14 +30,15 @@ def ValuesRejectedWhole (hooks : Hooks) : Prop :=
     (∃ binding ∈ values, ¬ Laws.Data.InDomain program.options.bounds binding.2) →
     ∃ code, Step.step hooks program before input = .error (.rejected code)
 
-/-- PC-SCOPE-04 (`CVM-IN-01`, `CVM-OUT-01`): a mapping whose source fails to evaluate reads by its dialect
-(`Laws.Data.FailedSource`): a Data Association's makes its set unavailable, an input or output parameter's rolls the
-command back with the evaluation's code (CIB-EXT-0024), and a Call variable's copies a present null (CIB-EXT-0021).
+/-- PC-SCOPE-04 (`CVM-IN-01`, `CVM-OUT-01`): a mapping whose source fails to evaluate, an expression or a structured
+value (CIB-EXT-0063), reads by its dialect (`Laws.Data.FailedSource`): a Data Association's makes its set unavailable,
+an input or output parameter's rolls the command back with the evaluation's code (CIB-EXT-0024), and a Call variable's
+copies a present null (CIB-EXT-0021).
 Stated of `Ctx.evaluateMappings` for one mapping, read at its target; it is the failed-source half of the former
 snapshot theorem, whose installing half is `Kernel.Proofs.Former.CallInstallsSnapshot`. -/
 def FailedSourcesRead : Prop :=
   ∀ (ctx : Ctx) (context : EvalContext) (mapping : Mapping) (code : String),
-    ctx.evaluate context mapping.source = .failure code →
+    ctx.evaluateSource context mapping.source = .failure code →
     Laws.Data.FailedSource mapping.dialect code
       ((fun read => read.bind (·.lookup mapping.target)) <$> ctx.evaluateMappings context [mapping])
 

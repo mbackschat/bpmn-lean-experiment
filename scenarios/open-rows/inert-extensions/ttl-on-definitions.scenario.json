@@ -1,0 +1,42 @@
+{
+  "kind": "scenario",
+  "id": "inert-extensions-ttl-on-definitions",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "inert-extensions-ttl-on-definitions",
+    "relativePath": "scenarios/open-rows/inert-extensions/ttl-on-definitions.bpmn",
+    "sha256": "f1da77dd985dc632d9d284cf64f0b027d0470ef891a7261d254482b86edb9661",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Request_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-review",
+      "occurrence": {
+        "processInstanceId": "Request_1",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/HistoryTimeToLiveParser.java"
+    ]
+  }
+}

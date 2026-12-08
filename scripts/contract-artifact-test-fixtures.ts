@@ -28,6 +28,7 @@ export type MutableArtifactSet =
 type IntegerSchemaLocation = Readonly<{
   path: string;
   schema: Readonly<{
+    minimum?: unknown;
     maximum?: unknown;
   }>;
 }>;
@@ -60,6 +61,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
 }
 
+/**
+ * Every schema whose JSON type admits an integer, a nullable union such as `["integer", "null"]` included, which a check
+ * of `type === "integer"` alone misses.
+ */
 export function collectIntegerSchemas(
   value: unknown,
   locations: Array<IntegerSchemaLocation> = [],
@@ -71,7 +76,7 @@ export function collectIntegerSchemas(
     return locations;
   }
   if (isRecord(value)) {
-    if (value.type === "integer") {
+    if (value.type === "integer" || (Array.isArray(value.type) && value.type.includes("integer"))) {
       locations.push({ path, schema: value });
     }
     for (const [name, item] of Object.entries(value)) {

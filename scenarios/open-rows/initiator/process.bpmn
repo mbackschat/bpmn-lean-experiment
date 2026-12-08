@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_Initiator"
+  targetNamespace="https://bpmn-lean.local/tests/initiator">
+  <bpmn:message id="Message_Request" name="Request"/>
+  <bpmn:process id="Process_Initiator" name="Initiator installs the starting user" isExecutable="true">
+    <bpmn:startEvent id="Start_Plain" camunda:initiator="starter">
+      <bpmn:outgoing>Flow_PlainToTask</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:startEvent id="Start_Request">
+      <bpmn:outgoing>Flow_RequestToTask</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_Request" messageRef="Message_Request"/>
+    </bpmn:startEvent>
+    <bpmn:userTask id="UserTask_Review" name="Review">
+      <bpmn:incoming>Flow_PlainToTask</bpmn:incoming>
+      <bpmn:incoming>Flow_RequestToTask</bpmn:incoming>
+      <bpmn:outgoing>Flow_TaskToEnd</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Done">
+      <bpmn:incoming>Flow_TaskToEnd</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_PlainToTask" sourceRef="Start_Plain" targetRef="UserTask_Review"/>
+    <bpmn:sequenceFlow id="Flow_RequestToTask" sourceRef="Start_Request" targetRef="UserTask_Review"/>
+    <bpmn:sequenceFlow id="Flow_TaskToEnd" sourceRef="UserTask_Review" targetRef="End_Done"/>
+  </bpmn:process>
+</bpmn:definitions>

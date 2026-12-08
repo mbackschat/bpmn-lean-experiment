@@ -19,8 +19,8 @@ function model(body: string, roots = "", namespaces = `xmlns:tns="${target}"`, p
 ${roots}<bpmn:process id="P" isExecutable="true" ${process}>${body}</bpmn:process></bpmn:definitions>`;
 }
 
-/** The relations that prove both parser-warning exceptions safe, which every catalog profile selects. */
-const exceptions = Object.values(ParserWarningException);
+/** The parser-warning exceptions every catalog profile selects; the cibseven profiles add CIB-EXT-0064's. */
+const exceptions = [ParserWarningException.OpaqueRendering, ParserWarningException.BoundReference];
 
 const read = (xml: string, relations: readonly string[] = exceptions): Promise<KernelRead> => readKernelProgram({
   bytes: new TextEncoder().encode(xml),
@@ -62,7 +62,7 @@ test("a signal reference prefixed with the target namespace's root prefix binds"
     /"signalRef":\{"namespace":"urn:t","localName":"Sg"\},"name":\{"literal":\{"value":"present"\}\}/u);
 });
 
-test("a parser warning is admitted only under the relation that proves it safe, and the two exceptions are the only ones", async () => {
+test("a parser warning is admitted only under the relation that proves it safe, and the three exceptions are the only ones", async () => {
   const qualified = model(catching(`<bpmn:messageEventDefinition messageRef="tns:Msg"/>`), message);
   const lean = `xmlns:tns="${target}" xmlns:bpmnLean="urn:bpmn-lean:bpmn:extensions:v1"`;
   const form = `<bpmn:extensionElements><bpmnLean:structuredForm>{}</bpmnLean:structuredForm></bpmn:extensionElements>`;
@@ -74,8 +74,8 @@ test("a parser warning is admitted only under the relation that proves it safe, 
   assert.ok((await read(qualified, [ParserWarningException.BoundReference])).kind === "read");
   assert.ok((await read(rendered, [ParserWarningException.OpaqueRendering])).kind === "read");
   assert.ok((await read(rendered, [ParserWarningException.BoundReference])).kind === "refused");
-  assert.deepEqual(Object.keys(ParserWarningException).sort(), ["BoundReference", "OpaqueRendering"]);
-  // The same unparsable content outside a rendering refuses with both exceptions selected.
+  assert.deepEqual(Object.keys(ParserWarningException).sort(), ["BoundReference", "OpaqueRendering", "UnreadNotationReference"]);
+  // The same unparsable content outside a rendering refuses with every exception selected.
   const outside = await read(model(`<bpmn:userTask id="U">${form}</bpmn:userTask>`, "", lean));
   assert.ok(outside.kind === "refused" && outside.code === "parser.warning", JSON.stringify(outside));
   // A warning of another kind, a duplicate identifier, also refuses with both selected: the loop has no third skip.
@@ -99,6 +99,52 @@ test("an unresolvable reference is one code, renamed or not", async () => {
   await refused(await witness("typo-message-ref"), "source.reference", "Message_Rply");
   await refused(await witness("typo-message-ref-renamed"), "source.reference", "Message_Rply");
   await refused(await witness("dangling-signal-ref"), "source.reference", "Signal_Missing");
+});
+
+/** `S -> E` in Process `P` under a Collaboration whose Participant names `processRef`, then one diagram of `plane`. */
+function notation(processRef: string, plane: string, shown: string): string {
+  const di = `xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI"`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="${bpmn}" ${di} id="D" targetNamespace="${target}">`
+    + `<bpmn:collaboration id="C"><bpmn:participant id="Pa" processRef="${processRef}"/></bpmn:collaboration>`
+    + `<bpmn:process id="P" isExecutable="true"><bpmn:startEvent id="S"/><bpmn:endEvent id="E"/>`
+    + `<bpmn:sequenceFlow id="f" sourceRef="S" targetRef="E"/></bpmn:process>`
+    + `<bpmndi:BPMNDiagram id="Di"><bpmndi:BPMNPlane id="Pl" bpmnElement="${plane}">${shown}</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>`;
+}
+const shapeOf = (element: string): string =>
+  `<bpmndi:BPMNShape id="Sh" bpmnElement="${element}"><dc:Bounds x="0" y="0" width="10" height="10"/><bpmndi:BPMNLabel id="Lb" labelStyle="Missing_Style"/></bpmndi:BPMNShape>`;
+const edgeOf = (element: string, ends: string): string =>
+  `<bpmndi:BPMNEdge id="Ed" bpmnElement="${element}"${ends}><di:waypoint x="0" y="0"/><di:waypoint x="1" y="0"/></bpmndi:BPMNEdge>`;
+const unread = ParserWarningException.UnreadNotationReference;
+
+test("a notation reference CIB never resolves may name no element only under the relation that proves it safe", async () => {
+  // CIB ignores a Plane or Participant naming no Process (`BpmnParse.java:4547-4552`, `:587-600`) and never reads an
+  // edge's `sourceElement`/`targetElement` or a label's `labelStyle` (CIB-EXT-0064's probes).
+  const dangling = [
+    notation("Missing_Process", "C", ""),
+    notation("P", "Missing_Process", ""),
+    notation("P", "C", edgeOf("f", ` sourceElement="Missing_Shape" targetElement="Missing_Shape"`)),
+    notation("P", "C", shapeOf("S")),
+  ];
+  for (const xml of dangling) {
+    await refused(xml, "source.reference", "Missing_");
+    const proved = await read(xml, [...exceptions, unread]);
+    assert.equal(proved.kind, "read", JSON.stringify(proved));
+    assert.deepEqual((proved as unknown as { program: { deploymentFacts: unknown } }).program.deploymentFacts, [],
+      "a Plane whose reference names no element still carries one");
+  }
+});
+
+test("the references CIB checks stay refused under the notation relation: a shape's or edge's element, and an empty plane", async () => {
+  // A shape or edge naming no element fails CIB's deployment (`BpmnParse.java:4601`, `:4644`), as the probe of a shape
+  // confirms; an empty Plane reference fails it too (`:4548`).
+  const relations = [...exceptions, unread];
+  for (const xml of [notation("P", "C", shapeOf("Missing_Element")), notation("P", "C", edgeOf("Missing_Flow", ""))]) {
+    const result = await read(xml, relations);
+    assert.ok(result.kind === "refused" && result.code === "source.reference", JSON.stringify(result));
+  }
+  const empty = await read(notation("P", "", ""), relations);
+  assert.ok(empty.kind === "refused" && empty.element === "Pl", JSON.stringify(empty));
 });
 
 test("a prefix bound to another namespace names an import, which the target excludes", async () => {

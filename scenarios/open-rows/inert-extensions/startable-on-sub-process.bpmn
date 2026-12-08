@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_StartableOnSubProcess" targetNamespace="urn:bpmn-lean:scenarios:inert-extensions:startable-on-sub-process">
+  <process id="Process_StartableOnSubProcess" name="Review inside a Sub-Process marked not startable" isExecutable="true">
+    <startEvent id="RequestReceived" name="Request received" />
+    <subProcess id="Handling" name="Handle request" camunda:isStartableInTasklist="false">
+      <startEvent id="HandlingStarted" name="Handling started" />
+      <userTask id="Review" name="Review request" />
+      <endEvent id="HandlingDone" name="Handling done" />
+      <sequenceFlow id="Flow_Started" sourceRef="HandlingStarted" targetRef="Review" />
+      <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="HandlingDone" />
+    </subProcess>
+    <endEvent id="RequestClosed" name="Request closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="RequestReceived" targetRef="Handling" />
+    <sequenceFlow id="Flow_Handled" sourceRef="Handling" targetRef="RequestClosed" />
+  </process>
+</definitions>

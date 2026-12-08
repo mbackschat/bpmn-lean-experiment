@@ -1,0 +1,38 @@
+{
+  "kind": "scenario",
+  "id": "human-task-field-expressions-assignee-integer",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "human-task-field-expressions-assignee-integer",
+    "relativePath": "scenarios/open-rows/human-task-field-expressions/assignee-integer.bpmn",
+    "sha256": "eadaa4ebaefb4bede631c1083c2571466ad3ad800f56710f271251bf54f6c05e",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Request_1",
+      "variables": [
+        {
+          "name": "rank",
+          "value": {
+            "kind": "integer",
+            "value": 7
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/task/TaskDecorator.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/UserTaskActivityBehavior.java"
+    ]
+  }
+}

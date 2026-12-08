@@ -13,7 +13,9 @@ public section
 namespace Kernel
 
 /-- What an open User Task publishes besides its identity. Metadata is published only when the task carries
-candidate groups; form fields are `(key, type)` pairs. -/
+candidate groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which only a profile
+publishing it fills (`TaskDescription.published`, CIB-EXT-0050), and a task without one publishes no `description`
+member. -/
 structure UserTaskDetail where
   name : Option String
   assignee : Option String := none
@@ -25,6 +27,7 @@ structure UserTaskDetail where
   followUpDate : Option String := none
   priority : Option Int := none
   inputs : List (String × Value) := []
+  description : Option String := none
 
 /-- A Message address: the Message's identifier and, when the model routes it through an Operation, that
 Operation. `messageId = none` is an unspecified Message. -/
@@ -69,29 +72,39 @@ structure ConditionalWaitDetail where
   variableEvents : List String := []
   lastValue : Option Bool := none
 
-/-- How a Timer repeats after it fires; `remaining = none` is unbounded (PC-TIMER-02). A cycle is captured once armed
-(PC-TIMER-03). -/
-structure TimerRecurrence where
-  periodMs : Option Nat := none
-  cron : Option String := none
-  remaining : Option Nat := none
-
+/-- `retries` is the executions left once the Timer's job failed, as CIB counts a timer job's retries; nothing fills it.
+-/
 structure TimerDetail where
   deadlineMs : Nat
   recurrence : Option TimerRecurrence := none
+  retries : Option Nat := none
 
 /-- What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). -/
 structure SendDescriptor where
   recipient : Option String := none
   correlation : List (String × Value) := []
 
-/-- `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. -/
+/-- The user a CIB call is authenticated as (`IdentityService#setAuthentication`): its user and, when the caller states
+them, its groups, where `none` and `[]` differ as CIB's null and empty lists do (`CommandContextFunctions.java:31-46`).
+An input carries one as `issuer`, absent for an unauthenticated call; `Kernel.Step` rejects one it does not admit
+(`admitHead`). -/
+structure Issuer where
+  userId : String
+  groupIds : Option (List String) := none
+  deriving DecidableEq
+
+/-- `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation.
+`issuer` is the issuer of the unit that opened it (`Ctx.recordedIssuer`), as CIB runs a synchronous delegate and its
+continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
+`retries` is the executions left once one failed, as CIB counts an external job's retries; nothing fills it. -/
 structure EffectDetail where
   protocol : String
   operation : String
   arguments : List (String × Value) := []
   failures : Nat := 0
   send : Option SendDescriptor := none
+  issuer : Option Issuer := none
+  retries : Option Nat := none
 
 /-- The job of an `asyncBefore` continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 due at `dueMs`, with `retries` the executions left once one failed and `failures` its incidents. No feature opens a job
@@ -114,11 +127,13 @@ inductive IncidentSubject where
   | effect (detail : EffectDetail)
   | job (job : JobSubject)
 
-/-- `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. -/
+/-- `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's
+message as its host reported it (`EffectOutcome.technicalFailure`), CIB's incident message; nothing publishes it. -/
 structure IncidentDetail where
   subject : IncidentSubject
   generation : Nat := 1
   cancellable : Bool := false
+  cause : Option String := none
 
 /-- Guarded type: only `OpenKind.view` and the codec match on it. Each kind carries the typed detail its public
 observation needs, filled by the feature that opens the item. -/

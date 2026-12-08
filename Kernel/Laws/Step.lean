@@ -11,6 +11,7 @@ public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
 import all Kernel.Step
 import all Kernel.Step.Inputs
+import all Kernel.Step.Context
 
 /-! # Laws of the step function
 
@@ -427,7 +428,7 @@ ran without opening `Kernel.Step`. -/
 
 theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
     step hooks program before input =
-      let ctx := { context hooks program with conditionChoices := (inputHead input).2.2 }
+      let ctx := { issuerContext hooks program (inputHead input).2.2.2 with conditionChoices := (inputHead input).2.2.1 }
       match input with
       | .start payload =>
         match before with
@@ -435,9 +436,9 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
         | none => do
           let start ← chooseStart payload.startEvent (← admittedStartsFired hooks ctx payload)
           let initial ← advanceClock payload.atMs
-            (((State.initial payload.instanceId payload.variables payload.businessKey).signal (.armScope State.root)).queueBatch
+            (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
               (.ofRoot .seed))
-          admitChoices hooks ctx
+          admitHead hooks ctx .start
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
             (settleFrom hooks ctx closureBound closureWorkBound unit initial (← microStep hooks ctx unit
@@ -473,7 +474,7 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
         else do
           let (tag, at?, _) := inputHead input
           let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion }
-          admitChoices hooks ctx
+          admitHead hooks ctx tag
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
             (settleFrom hooks ctx closureBound closureWorkBound unit start
@@ -499,7 +500,10 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
           match (ctx.program.element? item.element).bind (·.activity?) with
           | some (header, payload) => hooks.completeUserTask ctx header payload item values state
           | none => .error (.semanticFailure .invariant "activity-item-without-activity")
-      | .retryIncident generation => incident fun item detail => hooks.retryIncident ctx item detail generation state
+      | .retryIncident generation retries dueMs => incident fun item detail =>
+        if retries != 1 then .error (.rejected "incident-retry-count")
+        else if dueMs.isSome then .error (.rejected "incident-retry-due")
+        else hooks.retryIncident ctx item detail generation state
       | .cancelIncidentProcess generation => incident fun _ detail => hooks.cancelIncidentProcess ctx detail generation state
       | .setVariables values =>
         admitValues ctx.program.options.bounds (values.map (·.2)) *> variables fun scope => .write scope values .outward
@@ -536,12 +540,27 @@ theorem advanceClock_error {at? : Option Nat} {state : State} {failure : Failure
   unfold advanceClock at ran
   split at ran <;> (try split at ran) <;> first | simp at ran; done | exact ⟨_, (Except.error.inj ran).symm⟩
 
-/-- An input's ranking of competing Conditional items fails only by being rejected. -/
-theorem admitChoices_error {hooks : Hooks} {ctx : Ctx} {failure : Failure}
-    (ran : admitChoices hooks ctx = .error failure) : ∃ code, failure = .rejected code := by
-  unfold admitChoices at ran
-  dsimp only at ran
-  split at ran <;> (try split at ran) <;> first | simp at ran; done | exact ⟨_, (Except.error.inj ran).symm⟩
+/-- An input's issuing user fails only by being rejected. -/
+theorem admitIssuer_error {bounds : Bounds} {tag : InputTag} {issuer : Option Issuer} {failure : Failure}
+    (ran : admitIssuer bounds tag issuer = .error failure) : ∃ code, failure = .rejected code := by
+  unfold admitIssuer at ran
+  cases issuer with
+  | none => cases ran
+  | some issuer =>
+    cases tag <;> dsimp only at ran <;> (repeat' split at ran) <;>
+      first | (cases ran; done) | exact ⟨_, (Except.error.inj ran).symm⟩
+
+/-- What an input states besides its payload, its issuing user and its ranking of competing Conditional items, fails
+only by being rejected. -/
+theorem admitHead_error {hooks : Hooks} {ctx : Ctx} {tag : InputTag} {failure : Failure}
+    (ran : admitHead hooks ctx tag = .error failure) : ∃ code, failure = .rejected code := by
+  unfold admitHead at ran
+  simp only [bind, Except.bind] at ran
+  split at ran
+  · rename_i issued
+    cases ran
+    exact admitIssuer_error issued
+  · split at ran <;> (try split at ran) <;> first | simp at ran; done | exact ⟨_, (Except.error.inj ran).symm⟩
 
 /-- A committed absorb left the micro-step's state as it was, or ran the micro-step's sole completion after taking it
 off the queue. -/
@@ -1065,17 +1084,21 @@ Multi-Instance envelope, which with `Laws.State.BodyRoles` makes it one of the e
 
 theorem inputCtx_program {hooks : Hooks} {program : Program} {input : Input} :
     (inputCtx hooks program input).program = program := by
-  simp only [inputCtx, context]
+  simp only [inputCtx, issuerContext, context]
 
 theorem context_program (hooks : Hooks) (program : Program) : (context hooks program).program = program := by
   simp only [context]
+
+theorem issuerContext_program (hooks : Hooks) (program : Program) (issuer : Option Issuer) :
+    (issuerContext hooks program issuer).program = program := by
+  simp only [issuerContext, context]
 
 /-- The context `Step.step` gives every hook answers how a catch trigger catches, an Event Sub-Process's start and what
 a scope occurrence is as the hooks record and `Step.scopeRole` do. -/
 theorem inputCtx_queries (hooks : Hooks) (program : Program) (input : Input) :
     (inputCtx hooks program input).catches = hooks.catches ∧ (inputCtx hooks program input).eventStart = hooks.eventStart ∧
       (inputCtx hooks program input).scopeRole = scopeRole := by
-  simp only [inputCtx, context, and_self]
+  simp only [inputCtx, issuerContext, context, and_self]
 
 /-- A committed dispatch ran a start Event's or a Multi-Instance body's hook, or the hook of its element (`Arrives`),
 which is no start Event and declares no Multi-Instance envelope if the occurrence is numbered as a body. -/

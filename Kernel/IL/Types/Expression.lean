@@ -91,6 +91,50 @@ inductive MappingDialect where
   | callVariable
   deriving DecidableEq
 
+/-- A `camunda:script` value of a structured parameter (`BpmnParseUtil.java:224-239`): its `scriptFormat`, `""` when
+absent, its inline text, `none` when absent, and the `resource` it names instead, as `ScriptWork` carries a Script Task's.
+-/
+-- guard-exception(19): refused at its node (`mapping.parameter.script`); `scriptFormat` read by deployment.
+structure ParameterScript where
+  format : String
+  source : Option String := none
+  resource : Option String := none
+
+/-- A `camunda:map` entry: its `key` attribute's raw text, by which CIB orders and de-duplicates the entries
+(`BpmnParseUtil.java:182-190`, `ElValueProvider.java:51-54`), the key's reading as the EL expression CIB evaluates
+(`keyValue`), and the index of the node holding its value. A missing `key` attribute is carried as `""`, which CIB
+refuses deploying as it refuses an empty one (`BpmnParseUtil.java:185-188`). -/
+structure ParameterEntry where
+  key : String
+  keyValue : Expression
+  value : Nat
+
+/-- One node of a structured parameter value, the value provider CIB parses (`BpmnParseUtil.java:152-222`): a flat table
+in post-order, each child the index of an earlier node, the root last. A `value` is a text leaf read as a scalar
+parameter's text is; list items and map entries keep document order. `several` is a parameter or map entry holding
+more than one child element, each read as a list item is, which CIB refuses deploying ("Nested parameter can at most
+have one child element", `BpmnParseUtil.java:152-163`). -/
+inductive ParameterNode where
+  | value (body : Expression)
+  | list (items : List Nat)
+  | map (entries : List ParameterEntry)
+  | script (payload : ParameterScript)
+  | several (values : List Nat)
+
+/-- What a mapping's target receives: an expression's value, or, for a `camunda:inputParameter` or `outputParameter`
+whose value is a `camunda:list`, `map` or `script`, the value built from its node table, root last. Both share one
+parameter list in document order (`BpmnParseUtil.java:89-110`). `Kernel.Admission.Data.structured` decides which
+structured sources run; outside `ioParameter`, where no syntax writes one, it refuses every one
+(`mapping.structuredParameter.dialect`). -/
+inductive MappingSource where
+  | expression (body : Expression)
+  | structured (nodes : List ParameterNode)
+
+/-- The expression a mapping's source evaluates, `none` for a structured source. -/
+def MappingSource.expression? : MappingSource → Option Expression
+  | .expression body => some body
+  | .structured _ => none
+
 /-- `target := source`, evaluated in the scope the owning element names. `sources` are a Data Association's `sourceRef`
 items in document order, `[]` for any other dialect: `source` reads the one source, or is the transformation, or, with
 neither, is `unread .unsourced` (BPMN 2.0.2 §10.4.2). `scopeLocal` marks a `camunda:in` or `camunda:out` copy written
@@ -99,41 +143,30 @@ neither, is `unread .unsourced` (BPMN 2.0.2 §10.4.2). `scopeLocal` marks a `cam
 (`BpmnParse.java:4107-4108`, `CallableElementActivityBehavior.java:136-139`). Admission refuses it (`mapping.local`). -/
 structure Mapping where
   target : String
-  source : Expression
+  source : MappingSource
   dialect : MappingDialect := .dataAssociation
   sources : List String := []
   scopeLocal : Bool := false
 
-/-- A `camunda:script` value of a structured parameter (`BpmnParseUtil.java:224-239`): its `scriptFormat`, its inline
-text, `none` when absent, and the `resource` it names instead, as `ScriptWork` carries a Script Task's. -/
--- guard-exception(19): held only by a structured parameter, refused whole (`mapping.structuredParameter`).
-structure ParameterScript where
-  format : String
-  source : Option String := none
-  resource : Option String := none
+/-- One entry of a Call's or a Signal throw's copy list in document order: a copy of one value (a Data Association or a
+`camunda:in`/`out` entry), or a `variables="all"` entry copying every variable, only the source execution's own
+variables (input) or each written local to the Call's execution (output) when `scopeLocal` (`BpmnParse.java:4070-4093`).
+CIB applies the entries in order, each `variables="all"` one where it stands with its own flag
+(`CallableElement.java:127-135`, `CallableElementParameter.java:54-64`), so repeated entries are kept. -/
+inductive VariableCopy where
+  | copy (mapping : Mapping)
+  | allVariables (scopeLocal : Bool)
 
-/-- A `camunda:map` entry: its `key` attribute's text and the index of the node holding its value. -/
--- guard-exception(19): held only by a structured parameter, refused whole (`mapping.structuredParameter`).
-structure ParameterEntry where
-  key : String
-  value : Nat
+/-- The value copies of a copy list, in order, without its `variables="all"` entries. -/
+def copiedMappings (copies : List VariableCopy) : List Mapping :=
+  copies.filterMap fun
+    | .copy mapping => some mapping
+    | .allVariables _ => none
 
-/-- One node of a structured parameter value, the value provider CIB parses (`BpmnParseUtil.java:152-222`): a flat table
-in post-order, each child the index of an earlier node, the root last. A `value` is a text leaf read as a scalar
-parameter's text is (`Mapping.source`); list items and map entries keep document order. -/
-inductive ParameterNode where
-  | value (body : Expression)
-  | list (items : List Nat)
-  | map (entries : List ParameterEntry)
-  | script (payload : ParameterScript)
-
-/-- A `camunda:inputParameter` or `outputParameter` whose value is a `camunda:list`, `map` or `script`, beside the
-scalar ones its direction's mappings carry: `position` is the index among those mappings before which it runs, in
-document order (`BpmnParseUtil.java:89-110`). Admission refuses every one (`mapping.structuredParameter`). -/
--- guard-exception(19): refused whole (`mapping.structuredParameter`, `Kernel.Admission.Data.structuredParameters`).
-structure StructuredParameter where
-  target : String
-  position : Nat
-  nodes : List ParameterNode
+/-- The `scopeLocal` flag of each `variables="all"` entry of a copy list, in order. -/
+def allVariables (copies : List VariableCopy) : List Bool :=
+  copies.filterMap fun
+    | .copy _ => none
+    | .allVariables scopeLocal => some scopeLocal
 
 end Kernel

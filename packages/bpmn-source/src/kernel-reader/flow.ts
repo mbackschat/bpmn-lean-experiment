@@ -1,6 +1,6 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { defaultFlowOf, fixed, headerOf } from "./build.js";
+import { defaultFlowOf, eventEnvelope, fixed, headerOf } from "./build.js";
 import { FlowElementKind, requireId } from "./model.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
 import { assertNever, ctor } from "./wire.js";
@@ -72,6 +72,9 @@ export function readGateway(ctx: ReadContext, node: ModelNode, kind: GatewayKind
   const id = requireId(node.element);
   return fixed(id, ctor("gateway", {
     header: headerOf(node, kind),
-    payload: { kind: gatewayKind(ctx, id, node, kind), incoming: ctx.incoming(id), outgoing: ctx.outgoing(id) },
+    payload: {
+      kind: gatewayKind(ctx, id, node, kind), incoming: ctx.incoming(id), outgoing: ctx.outgoing(id),
+      envelope: eventEnvelope(ctx, node.element, null),
+    },
   }));
 }

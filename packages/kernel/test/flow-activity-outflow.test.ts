@@ -26,7 +26,7 @@ const routeIs = (value: string): Json => ({ simpleBoolean: { body: { stringEqual
 
 const envelope = (incoming: string[], outgoing: string[], defaultFlow: string | null = null, outputs: Json[] = []): Json => ({
   incoming, outgoing, inputs: [], outputs, boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow,
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
 });
 
 const userTask = (id: string, incoming: string[], outgoing: string[], defaultFlow: string | null = null, outputs: Json[] = []): Json => ({
@@ -36,8 +36,8 @@ const userTask = (id: string, incoming: string[], outgoing: string[], defaultFlo
       work: {
         user: {
           payload: {
-            name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [["route", "string"]],
-            dueDate: null, followUpDate: null, priority: null, formRef: null, description: null,
+            name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [["route", "string"]], ref: null },
+            dueDate: null, followUpDate: null, priority: null, description: null,
           },
         },
       },
@@ -67,15 +67,15 @@ function program(shape: Shape): Json {
       conditionOrder: shape.conditionOrder ?? "afterOutputs",
     },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
       userTask("Review", ["To_Review"], branches.map((branch) => `To_${branch}`), shape.defaultD === true ? "To_D" : null,
-        shape.routeOutput === undefined ? [] : [{ target: "route", source: { literal: { value: { kind: "string", value: shape.routeOutput } } }, dialect: "ioParameter", sources: [], scopeLocal: false }]),
+        shape.routeOutput === undefined ? [] : [{ target: "route", source: { expression: { body: { literal: { value: { kind: "string", value: shape.routeOutput } } } } }, dialect: "ioParameter", sources: [], scopeLocal: false }]),
       ...branches.flatMap((branch) => [
         userTask(branch, [`To_${branch}`], [`End_${branch}_In`]),
         {
           event: {
             header: header(`End_${branch}`, "endEvent"),
-            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [] },
+            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
           },
         },
       ]),

@@ -57,7 +57,7 @@ export function effectContinuation(ctx: Ctx, data: EffectInput, run: (data: Effe
   const retried = !result.ok && result.failure.tag === FailureTag.RolledBack &&
     ctx.program.options.continuationFailure === ContinuationFailure.Incident &&
     (data.outcome.tag === EffectOutcomeTag.Success || data.outcome.tag === EffectOutcomeTag.BusinessFailure);
-  return retried ? run({ ...data, outcome: { tag: EffectOutcomeTag.TechnicalFailure } }) : result;
+  return retried ? run({ ...data, outcome: { tag: EffectOutcomeTag.TechnicalFailure, message: null } }) : result;
 }
 
 /**

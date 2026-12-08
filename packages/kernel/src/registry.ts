@@ -81,7 +81,11 @@ export const hooks: Hooks = {
   instanceCompleted: MultiInstance.instanceCompleted,
   handlerCompleted: Compensation.handlerCompleted,
   handlerEnded: Compensation.handlerEnded,
-  evaluate: Data.evaluate,
+  // The evaluators read no issuer: admission refuses JUEL's readers of it (`expression.juel.engineContext`,
+  // `expression.juel.function`).
+  evaluate: (_issuer, context, expression) => Data.evaluate(context, expression),
+  // A structured value's leaves and keys are read by the same evaluator.
+  construct: (_issuer, context, nodes) => Data.construct(Data.evaluate, context, nodes),
   catches: Subscriptions.catches,
   competes: Subscriptions.competes,
   correlates: Correlation.correlates,

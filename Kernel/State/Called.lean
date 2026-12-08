@@ -15,18 +15,19 @@ namespace Kernel
 namespace State
 
 /-- Enter the called process instance of the Call occurrence `call`, with the given variables: a scope occurrence
-that is the called instance's root, recording the definition the Call bound for this instance. The instance is named by
+that is the called instance's root, recording the definition the Call bound for this instance and the business key
+its `camunda:in businessKey` gave it, if any. The instance is named by
 the Call's authored identifier (`Program.publicId`), so a Call in another deployment's process that a program carries
 as a renamed copy names its instance as that process's own deployment does (PC-SCOPE-03). -/
 def enterCalled (state : State) (program : Program) (call : Occurrence) (variables : List (String × Value))
-    (definition : DefinitionRef) : State × ScopeOccurrenceId :=
+    (definition : DefinitionRef) (businessKey : Option String := none) : State × ScopeOccurrenceId :=
   let caller := state.instanceOf call.scope
   let (state, id) := state.enterScope call.element call.scope variables (some call.id)
   let name := caller.calledBy (program.publicId call.element) call.activation
   ({ state with
       scopeMap := state.scopeMap.modify id fun occurrence => { occurrence with calledInstance := some name }
       calledIn := countMark state.calledIn [name]
-      slots := { state.slots with instances := state.slots.instances ++ [{ root := id, definition := some definition }] } }, id)
+      slots := { state.slots with instances := state.slots.instances ++ [{ root := id, businessKey := businessKey, definition := some definition }] } }, id)
 
 end State
 

@@ -36,19 +36,19 @@ function program(shape: Shape = {}): Json {
     behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [], ...shape.loop,
   };
   const work = shape.user === true
-    ? { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [],
-      dueDate: null, followUpDate: null, priority: null, formRef: null, description: null } } }
-    : { service: { payload: { protocol: "urn:p", operation: "urn:o", handlerKey: null, taskDefinition: false } } };
+    ? { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
+      dueDate: null, followUpDate: null, priority: null, description: null } } }
+    : { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [] } } };
   return {
     ...slice,
     options: { ...(slice["options"] as Json), ...cib, ...shape.options },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
       { activity: { header: header("T", shape.user === true ? "userTask" : "serviceTask"), payload: { work, envelope: {
         incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: loop,
-        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null } } } },
+        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
     ],
     flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true }],
   };

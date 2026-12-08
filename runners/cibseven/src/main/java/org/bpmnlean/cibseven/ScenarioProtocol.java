@@ -244,6 +244,35 @@ public final class ScenarioProtocol {
      * host woke at.
      */
     Long at();
+
+    /**
+     * The user the input's call is authenticated as (`scenario.schema.json#/$defs/issuer`); absent, the call is
+     * unauthenticated. The runner authenticates only the call itself ({@link CibSevenAuthentication}).
+     */
+    Issuer issuer();
+  }
+
+  /**
+   * An issuing user: CIB's `IdentityService#setAuthentication(userId, groupIds)`, whose absent group list
+   * (`groupIds` null) differs from an empty one.
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record Issuer(String userId, List<String> groupIds) {
+    public Issuer {
+      Objects.requireNonNull(userId, "userId");
+      groupIds = groupIds == null ? null : List.copyOf(groupIds);
+    }
+  }
+
+  /**
+   * Refuses an issuer on an input CIB runs as its job executor, which authenticates no user (`ExecuteJobsCmd.java:92-123`
+   * clears the authentication after every job it runs): a Timer firing, and an effect result, whose continuation is a
+   * job (CIB-EXT-0001). The input has no CIB form, so the scenario fails as a harness failure rather than as an answer.
+   */
+  static void requireNoIssuer(Issuer issuer, String input) {
+    if (issuer != null) {
+      throw new IllegalArgumentException("CIB runs a " + input + " as its job executor, which authenticates no user");
+    }
   }
 
   /** A logical time as the wire states it: absent, or a non-negative safe integer. */
@@ -262,7 +291,8 @@ public final class ScenarioProtocol {
       StartTrigger trigger,
       String businessKey,
       List<VariableBinding> variables,
-      Long at) implements Stimulus {
+      Long at,
+      Issuer issuer) implements Stimulus {
     public Start {
       Objects.requireNonNull(commandId, "commandId");
       Objects.requireNonNull(instanceId, "instanceId");
@@ -324,7 +354,7 @@ public final class ScenarioProtocol {
   public record ConditionStart() implements StartTrigger {}
 
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public record Command(String commandId, OccurrenceId occurrence, CommandAction action, Long at)
+  public record Command(String commandId, OccurrenceId occurrence, CommandAction action, Long at, Issuer issuer)
       implements Stimulus {
     public Command {
       Objects.requireNonNull(commandId, "commandId");
@@ -378,7 +408,8 @@ public final class ScenarioProtocol {
       List<CorrelationMatch> correlation,
       VariableValue payload,
       List<VariableBinding> variables,
-      Long at) implements Stimulus {
+      Long at,
+      Issuer issuer) implements Stimulus {
     public Deliver {
       Objects.requireNonNull(commandId, "commandId");
       Objects.requireNonNull(occurrence, "occurrence");
@@ -451,7 +482,8 @@ public final class ScenarioProtocol {
       String commandId,
       OccurrenceId occurrence,
       long logicalTimeMs,
-      @JsonInclude(JsonInclude.Include.NON_NULL) Long at)
+      @JsonInclude(JsonInclude.Include.NON_NULL) Long at,
+      @JsonInclude(JsonInclude.Include.NON_NULL) Issuer issuer)
       implements Stimulus {
     public TimerFire {
       Objects.requireNonNull(commandId, "commandId");
@@ -460,10 +492,11 @@ public final class ScenarioProtocol {
         throw new IllegalArgumentException("logicalTimeMs must be a non-negative safe wire integer");
       }
       requireLogicalTime(at);
+      requireNoIssuer(issuer, "Timer firing");
     }
 
     public TimerFire(String commandId, OccurrenceId occurrence, long logicalTimeMs) {
-      this(commandId, occurrence, logicalTimeMs, null);
+      this(commandId, occurrence, logicalTimeMs, null, null);
     }
 
     /** The logical time the firing runs at. */
@@ -473,13 +506,14 @@ public final class ScenarioProtocol {
   }
 
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public record EffectResult(String commandId, OccurrenceId occurrence, EffectOutcome outcome, Long at)
+  public record EffectResult(String commandId, OccurrenceId occurrence, EffectOutcome outcome, Long at, Issuer issuer)
       implements Stimulus {
     public EffectResult {
       Objects.requireNonNull(commandId, "commandId");
       Objects.requireNonNull(occurrence, "occurrence");
       Objects.requireNonNull(outcome, "outcome");
       requireLogicalTime(at);
+      requireNoIssuer(issuer, "effect result");
     }
   }
 
@@ -710,8 +744,10 @@ public final class ScenarioProtocol {
 
   public record FormField(String key, String type) {}
 
+  /** `description` is omitted when null, as the kernel publishes a description only where its profile selects one. */
   public record UserTaskDetail(
       String name,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String description,
       String assignee,
       List<String> candidateUsers,
       List<String> candidateGroups,
@@ -719,7 +755,7 @@ public final class ScenarioProtocol {
       List<FormField> formFields,
       String dueDate,
       String followUpDate,
-      Long priority,
+      String priority,
       List<VariableBinding> inputs)
       implements WaitDetail {
     public UserTaskDetail {

@@ -1,0 +1,52 @@
+{
+  "kind": "scenario",
+  "id": "human-task-field-expressions-assignee-local-input",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "human-task-field-expressions-assignee-local-input",
+    "relativePath": "scenarios/open-rows/human-task-field-expressions/assignee-local-input.bpmn",
+    "sha256": "1feefe38a4885d0b7ca3eb3b7aef5f774cace16df87fff05284694d643d5ed9e",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Request_1",
+      "variables": [
+        {
+          "name": "requester",
+          "value": {
+            "kind": "string",
+            "value": "ada"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-review",
+      "occurrence": {
+        "processInstanceId": "Request_1",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/task/TaskDecorator.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/UserTaskActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/InputParameter.java"
+    ]
+  }
+}

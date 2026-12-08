@@ -18,15 +18,31 @@ namespace Kernel.Laws.Population
 
 open Kernel Kernel.Population
 
+/-- The exact time a calendar period spans once its years and months are taken, in milliseconds
+(`DurationImpl.java:1790-1803`). -/
+def SpanMs (period : Timer.Duration) : Nat :=
+  period.days * 86400000 + period.hours * 3600000 + period.minutes * 60000 + period.seconds * 1000 + period.millis
+
+/-- A cycle the kernel computes: no repeat offset, and for an interval no anchors, years or months. -/
+def Computed (recurrence : TimerRecurrence) : Prop :=
+  recurrence.repeatOffsetMs = 0 ∧
+    match recurrence.rule with
+    | .interval value => value.start = none ∧ value.finish = none ∧ value.period.years = 0 ∧ value.period.months = 0
+    | .cron _ => True
+
 /-- `dueMs` is an occurrence of a start resolved as `resolved` whose schedule counts from `originMs`, its deployment's
-deploy time: a duration `originMs + d`; a date its own instant, also before the origin; the `k`-th period after the
-origin for `1 ≤ k ≤ n`, every `k ≥ 1` when unbounded (CIB-INT-0008); a Cron match strictly after the origin. -/
+deploy time: a duration `originMs + d`; a date its own instant, also before the origin; for a computed interval, the
+`k`-th period after the origin for `1 ≤ k ≤ n`, every `k ≥ 1` when unbounded (CIB-INT-0008); for a computed Cron
+expression, a match strictly after the origin; no instant of any other cycle, which no host is offered. -/
 def DueInstant (cronMatch : String → Nat → Nat → Prop) (originMs dueMs : Nat) : Timer.Resolved → Prop
   | .duration ms => dueMs = originMs + ms
   | .date instantMs => dueMs = instantMs
-  | .cycle periodMs repetitions =>
-    0 < periodMs ∧ ∃ k, 1 ≤ k ∧ (∀ count, repetitions = some count → k ≤ count) ∧ dueMs = originMs + k * periodMs
-  | .cron text => originMs < dueMs ∧ cronMatch text originMs dueMs
+  | .cycle recurrence =>
+    Computed recurrence ∧
+      match recurrence.rule with
+      | .interval value => 0 < SpanMs value.period ∧ ∃ k, 1 ≤ k ∧ (∀ count, recurrence.remaining = some count → k ≤ count) ∧
+          dueMs = originMs + k * SpanMs value.period
+      | .cron text => originMs < dueMs ∧ cronMatch text originMs dueMs
 
 /-- An occurrence fires at `atMs` exactly when it is a due instant not later than `atMs`; one the schedule does not name
 is `timer-occurrence-unknown`, a firing before its instant `timer-not-due`. -/
@@ -84,8 +100,8 @@ def TimerResolves (fired : TimerStart) (verdict : Option String) (before after :
 
 /-! ## Non-vacuity
 
-A duration `PT0.5S` deployed at 1000, a cycle of period 100 with two repetitions deployed at 0, a Cron start whose
-matches are a parameter, and two deployments 1 and 2 of the key `k`, each with the Timer start `T` (`PT1M`). -/
+A duration `PT0.5S` deployed at 1000, a cycle of period 100 with two repetitions deployed at 0 (`cycleOf`), a Cron start
+whose matches are a parameter, and two deployments 1 and 2 of the key `k`, each with the Timer start `T` (`PT1M`). -/
 
 theorem duration_due (cronMatch : String → Nat → Nat → Prop) :
     FiringVerdict cronMatch 1000 1500 1600 (.duration 500) none :=
@@ -100,28 +116,34 @@ theorem unnamed_instant_rejected (cronMatch : String → Nat → Nat → Prop) :
     ¬ FiringVerdict cronMatch 1000 1700 2000 (.duration 500) none := fun ⟨due, _⟩ => by
   simp [DueInstant] at due
 
+def cycleOf (remaining : Option Nat) : Timer.Resolved :=
+  .cycle { rule := .interval { period := { millis := 100 } }, remaining }
+
 theorem cycle_second_period (cronMatch : String → Nat → Nat → Prop) :
-    DueInstant cronMatch 0 200 (.cycle 100 (some 2)) :=
-  ⟨by omega, 2, by omega, fun count same => by cases same; omega, by omega⟩
+    DueInstant cronMatch 0 200 (cycleOf (some 2)) :=
+  ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, by decide +kernel, 2, by omega, fun count same => by cases same; omega, by decide +kernel⟩
 
 /-- A third period of a cycle of two repetitions is no occurrence. -/
 theorem cycle_third_rejected (cronMatch : String → Nat → Nat → Prop) :
-    ¬ DueInstant cronMatch 0 300 (.cycle 100 (some 2)) := fun ⟨_, period⟩ => by
+    ¬ DueInstant cronMatch 0 300 (cycleOf (some 2)) := fun ⟨_, _, period⟩ => by
   obtain ⟨k, _, bounded, due⟩ := period
   have := bounded 2 rfl
+  simp only [SpanMs] at due
   omega
 
 /-- The origin is no occurrence of a cycle. -/
 theorem cycle_origin_rejected (cronMatch : String → Nat → Nat → Prop) (repetitions : Option Nat) :
-    ¬ DueInstant cronMatch 0 0 (.cycle 100 repetitions) := fun ⟨_, period⟩ => by
+    ¬ DueInstant cronMatch 0 0 (cycleOf repetitions) := fun ⟨_, _, period⟩ => by
   obtain ⟨k, positive, _, due⟩ := period
+  simp only [SpanMs] at due
   omega
 
 theorem date_before_origin (cronMatch : String → Nat → Nat → Prop) : DueInstant cronMatch 5000 1000 (.date 1000) := rfl
 
 /-- A Cron match at or before the origin is no occurrence. -/
-theorem cron_at_origin_rejected (text : String) : ¬ DueInstant (fun _ _ _ => True) 1000 1000 (.cron text) :=
-  fun ⟨after, _⟩ => by omega
+theorem cron_at_origin_rejected (text : String) :
+    ¬ DueInstant (fun _ _ _ => True) 1000 1000 (.cycle { rule := .cron text }) :=
+  fun ⟨_, after, _⟩ => by omega
 
 def summaryOf (deploymentId : Nat) : DeploymentSummary :=
   { deploymentId, key := "k", keys := ["k"], namesAddress := false, messageCorrelation := .modeledKey

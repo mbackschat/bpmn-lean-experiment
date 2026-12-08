@@ -64,6 +64,8 @@ structure Publication where
   variables : List (String × Value)
   businessKey : Option String
   mode : PublishMode
+  /-- The publisher's issuing user (`Input.issuer`), which every delivery and start the publication causes carries. -/
+  issuer : Option Issuer := none
 
 /-- A receiver of a fan-out: a waiting occurrence, or a start Event of a deployment. -/
 inductive Receiver where
@@ -76,6 +78,8 @@ structure Broadcast where
   address : SignalAddress
   variables : List (String × Value)
   order : Option (List Receiver)
+  /-- The broadcaster's issuing user (`Input.issuer`), which every delivery and start of the broadcast carries. -/
+  issuer : Option Issuer := none
 
 structure ConditionEvaluation where
   commandId : String
@@ -83,6 +87,8 @@ structure ConditionEvaluation where
   variables : List (String × Value)
   businessKey : Option String
   order : Option (List Receiver)
+  /-- The evaluator's issuing user (`Input.issuer`), which every start of the evaluation carries. -/
+  issuer : Option Issuer := none
 
 /-- A Timer-start occurrence, named by its due instant; the command's logical time is its firing time. -/
 structure TimerStart where

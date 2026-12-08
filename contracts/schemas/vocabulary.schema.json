@@ -494,6 +494,36 @@
             "mergeOrSplit",
             "passThrough"
           ]
+        },
+        "implementationKeys": {
+          "enum": [
+            "refused",
+            "opaque"
+          ]
+        },
+        "calledBusinessKey": {
+          "enum": [
+            "refused",
+            "evaluated"
+          ]
+        },
+        "startForm": {
+          "enum": [
+            "refused",
+            "initialMetadata"
+          ]
+        },
+        "initiator": {
+          "enum": [
+            "refused",
+            "installsActor"
+          ]
+        },
+        "structuredParameters": {
+          "enum": [
+            "refused",
+            "built"
+          ]
         }
       }
     },
@@ -564,9 +594,13 @@
         "deployment.formData.repeated",
         "deployment.formField.constraintUnregistered",
         "deployment.formField.validatorWithoutConfig",
+        "deployment.historyTimeToLive",
         "deployment.inputOutput.eventSubProcess",
         "deployment.inputOutput.repeated",
         "deployment.message.nameSyntax",
+        "deployment.parameter.entryKey",
+        "deployment.parameter.scriptFormat",
+        "deployment.parameter.severalValues",
         "deployment.signal.nameRepeated",
         "deployment.signal.nameSyntax",
         "deployment.signal.unnamed",
@@ -589,6 +623,8 @@
         "event.error.codeVariable",
         "event.error.messageVariable",
         "event.escalation.codeVariable",
+        "event.inputOutput",
+        "event.inputOutput.endOutput",
         "event.multipleDefinitions",
         "event.outputs",
         "event.parallelMultiple",
@@ -616,6 +652,7 @@
         "flow.eventSubProcess",
         "flow.notImmediate",
         "flow.soleConditionalOutflow",
+        "gateway.eventBased.asyncAfter",
         "gateway.eventBased.fewerArms",
         "gateway.eventBased.instantiate",
         "gateway.eventBased.linkArm",
@@ -627,6 +664,10 @@
         "gateway.inclusive.noOutgoingFlow",
         "gateway.neitherMergeNorSplit",
         "il.reference",
+        "job.asynchronous.boundary",
+        "job.asynchronous.event",
+        "job.asynchronous.gateway",
+        "job.asynchronous.start",
         "job.exclusive",
         "job.retryCycle",
         "job.retryCycleRepeated",
@@ -636,7 +677,14 @@
         "link.throwWithOutgoing",
         "mapping.expression",
         "mapping.local",
+        "mapping.parameter.script",
         "mapping.structuredParameter",
+        "mapping.structuredParameter.bounds",
+        "mapping.structuredParameter.dialect",
+        "mapping.structuredParameter.entryKey",
+        "mapping.structuredParameter.keyExpression",
+        "mapping.structuredParameter.malformed",
+        "mapping.structuredParameter.severalValues",
         "message.correlation",
         "message.correlation.channel",
         "message.correlation.keys",
@@ -680,7 +728,6 @@
         "profile.errorExitCompensation.compensatesContained",
         "profile.handlerEscalation.reentersHandler",
         "profile.inclusiveJoinReach.outgoingOnly.orderInvariant",
-        "profile.inertExtensions",
         "profile.messageNames.addresses.orderInvariant",
         "profile.multiInstanceCollection.sequentialReread",
         "profile.multiInstanceCompensation.perInstance",
@@ -737,8 +784,16 @@
         "start.error",
         "start.error.nonInterrupting",
         "start.escalation",
+        "start.form",
+        "start.form.notInitial",
+        "start.formField",
+        "start.formKey",
         "start.formRef",
         "start.initiator",
+        "start.initiator.blank",
+        "start.initiator.called",
+        "start.initiator.conflicting",
+        "start.initiatorScope",
         "start.link",
         "start.messageNameExpression",
         "start.rootCombination",
@@ -764,6 +819,7 @@
         "throw.link",
         "throw.message.asynchronous",
         "throw.message.bound",
+        "throw.message.field",
         "throw.message.implementation",
         "throw.message.ioMapping",
         "throw.message.listener",
@@ -788,6 +844,7 @@
         "work.call.binding",
         "work.call.bindingExpression",
         "work.call.businessKey",
+        "work.call.businessKeyRepeated",
         "work.call.calledElementExpression",
         "work.call.calledElementUnbound",
         "work.call.calledProcessMissing",
@@ -800,6 +857,7 @@
         "work.call.rootProcess",
         "work.call.tenant",
         "work.configuredTask",
+        "work.field",
         "work.handlerKeyName",
         "work.receive.correlation",
         "work.receive.dataOutputItem",
@@ -820,6 +878,11 @@
         "work.script.source",
         "work.script.sourceExpression",
         "work.send",
+        "work.service.blankImplementation",
+        "work.service.externalProperties",
+        "work.service.implementationTooLong",
+        "work.service.resultVariable",
+        "work.service.topicExpression",
         "work.service.unboundImplementation",
         "work.user.assignee",
         "work.user.candidateGroupExpression",

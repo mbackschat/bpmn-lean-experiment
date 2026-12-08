@@ -9,6 +9,7 @@
  */
 import {
   MappingDialect,
+  MappingSourceTag,
   OutputContext,
   type Bounds,
   ValueTag,
@@ -32,7 +33,9 @@ import {
   type GatewayPayload,
   type Header,
   type Mapping,
+  type MappingSource,
   type MessageTrigger,
+  type ParameterNode,
   type MultiInstance,
   type Program,
   type ScopePayload,
@@ -50,6 +53,7 @@ import {
   committed,
   failed,
   failedWith,
+  crossed,
   instanceOf, instanceText,
   keyOf,
   keyed,
@@ -60,6 +64,7 @@ import {
   visible,
   type Binding,
   type IncidentDetail,
+  type Issuer,
   type JobDetail,
   type ConditionChoice,
   type CorrelationMatch,
@@ -383,6 +388,12 @@ export interface Catch {
 export interface Ctx {
   readonly program: Program;
   readonly evaluate: (context: EvalContext, expression: Expression) => Evaluation;
+  /**
+   * The value a structured mapping source builds from its node table (`MappingSource`), which `ctxEvaluateSource`
+   * reads; `Hooks.construct`'s default is `unsupported` `mapping.structuredParameter`, the answer of a registry that
+   * builds none.
+   */
+  readonly construct: (context: EvalContext, nodes: readonly ParameterNode[]) => Evaluation;
   /** Subscriptions: how a catch trigger catches a raised event, or `null` when it does not catch it. */
   readonly catches: (raised: Raised, trigger: Trigger) => Catch | null;
   /** Scopes: the start subscription and interrupting flag of an Event Sub-Process, `null` for another scope. */
@@ -400,6 +411,11 @@ export interface Ctx {
    */
   readonly conditionChoices: readonly ConditionChoice[];
   /**
+   * `step.ts`: the running input's issuing user (`Input.issuer`), whose evaluator `evaluate` is (`issuerContext`); an
+   * effect and a thrown Signal record it (`ctxRecordedIssuer`).
+   */
+  readonly issuer: Issuer | null;
+  /**
    * `step.ts`: the closure's order of units, which orders the pending positions its units issued (DC13,
    * `issueNotAfter`): breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only
    * through `ctxPositionLe`.
@@ -411,6 +427,21 @@ export interface Ctx {
    * `orderInvariant` (`unitCtx`). A read checks each place against the parked map.
    */
   readonly parkedRuns: ParkedIndex;
+}
+
+/**
+ * Lean's `Ctx.recordedIssuer`: the issuer an effect or a thrown Signal's intent records (`EffectDetail.issuer`,
+ * `BroadcastIntent.issuer`): the running input's, or `null` when `behind` says its own unit runs past a transaction
+ * boundary (an `asyncBefore` on the effect's Activity, an asynchronous Signal), as CIB's job executor runs a job
+ * unauthenticated (`ExecuteJobsCmd.java:92-99`). Behind an earlier boundary the input crossed (`crossed`), CIB runs the
+ * unit in a job when the boundary lies on its path and in the issuer's command when on a parallel one; the kernel does
+ * not track the path, so an input carrying an issuer is `unsupported` there rather than recording either.
+ */
+export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Result<Issuer | null> {
+  if (ctx.issuer === null || behind) return committed(null);
+  // dynamic-only: whether a closure crossed a boundary before the unit depends on the run's data and order
+  if (crossed(ctx.program, state)) return failed(FailureTag.Unsupported, "issuer-after-async-boundary");
+  return committed(ctx.issuer);
 }
 
 /**
@@ -494,15 +525,24 @@ export function lastWrites(bindings: readonly Binding[]): readonly Binding[] {
   return mergeSort(keyed(bindings), (left, right) => compareStrings(left[0], right[0]) <= 0);
 }
 
+/** A mapping source's evaluation: an expression's by the profile's evaluator, a structured value's by `Ctx.construct`. */
+export function ctxEvaluateSource(ctx: Ctx, context: EvalContext, source: MappingSource): Evaluation {
+  switch (source.tag) {
+    case MappingSourceTag.Expression: return ctx.evaluate(context, source.body);
+    case MappingSourceTag.Structured: return ctx.construct(context, source.nodes);
+  }
+  return assertNever(source);
+}
+
 /**
  * Evaluate each mapping's source in document order, as CIB runs a parameter list one at a time (`IoMapping.java:38-48`),
  * against `reads(earlier)`, the context given the bindings `earlier` the mappings before it made. A failed source is
  * read by the mapping's dialect: a Data Association's source is unavailable (`null`, BPMN 2.0.2 §10.4.2, which the
- * caller decides on) and the later sources are still evaluated, an `ioParameter` expression rolls the command back with
- * the evaluation's own code (CIB-EXT-0024), and a `callVariable` copy reads null (CIB-EXT-0021). The first rollback or
- * `unsupported` ends the evaluation, so a later mapping is never reached, as in CIB, where the first throwing parameter
- * ends the command. A target bound twice keeps its last value (`lastWrites`). Features share it here because they
- * never import each other.
+ * caller decides on) and the later sources are still evaluated, an `ioParameter` source, an expression or a structured
+ * value, rolls the command back with the evaluation's own code (CIB-EXT-0024), and a `callVariable` copy reads null
+ * (CIB-EXT-0021). The first rollback or `unsupported` ends the evaluation, so a later mapping is never reached, as in
+ * CIB, where the first throwing parameter ends the command. A target bound twice keeps its last value (`lastWrites`).
+ * Features share it here because they never import each other.
  */
 export function ctxEvaluateMappingsWith(
   ctx: Ctx,
@@ -512,12 +552,56 @@ export function ctxEvaluateMappingsWith(
   const made: Binding[] = [];
   let available = true;
   for (const mapping of mappings) {
-    const next = mappingStep(mapping, ctx.evaluate(reads(made), mapping.source));
+    const next = mappingStep(mapping, ctxEvaluateSource(ctx, reads(made), mapping.source));
     if (!next.ok) return next;
     if (next.value === null) available = false;
     else made.push([mapping.target, next.value]);
   }
   return committed(available ? lastWrites(made) : null);
+}
+
+/**
+ * A CIB business key, a Signal throw's (CIB-EXT-0040) or a called instance's (`camunda:in businessKey`): a String,
+ * `null` being none; another type is CIB's failed cast (`CallableElement.getBusinessKey`), which rolls back with
+ * `castFailure`. Features share it here because they never import each other.
+ */
+export function ctxEvaluateBusinessKey(
+  ctx: Ctx,
+  context: EvalContext,
+  castFailure: string,
+  expression: Expression | null,
+): Result<string | null> {
+  if (expression === null) return committed(null);
+  const evaluation = ctx.evaluate(context, expression);
+  switch (evaluation.tag) {
+    case EvaluationTag.Value: {
+      const result = evaluation.result;
+      switch (result.tag) {
+        case ValueTag.String:
+          return committed(result.value);
+        case ValueTag.Null:
+          return committed(null);
+        case ValueTag.Double:
+        case ValueTag.Date:
+          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+          return failed(FailureTag.Unsupported, "value-kind");
+        case ValueTag.Bool:
+        case ValueTag.Int:
+        case ValueTag.Decimal:
+        case ValueTag.StringList:
+        case ValueTag.List:
+        case ValueTag.Map:
+          // dynamic-only: a key's value type is the run's data.
+          return failed(FailureTag.RolledBack, castFailure);
+      }
+      return assertNever(result);
+    }
+    case EvaluationTag.Failure:
+      return failed(FailureTag.RolledBack, evaluation.code);
+    case EvaluationTag.Unsupported:
+      return failed(FailureTag.Unsupported, evaluation.code);
+  }
+  return assertNever(evaluation);
 }
 
 /** `ctxEvaluateMappingsWith` where every mapping reads `context`, which no earlier mapping changes. */
@@ -784,7 +868,10 @@ export interface Hooks {
   /** Subscriptions: variables were written (PC-CONDITION-01). */
   readonly written: (ctx: Ctx, writes: readonly WriteEvent[], state: State) => Outcome;
   // Queries and the evaluator
-  readonly evaluate: (context: EvalContext, expression: Expression) => Evaluation;
+  /** The evaluator, given the running input's issuer (`Ctx.issuer`), which `step.ts` fixes for the input's closure as `Ctx.evaluate`. */
+  readonly evaluate: (issuer: Issuer | null, context: EvalContext, expression: Expression) => Evaluation;
+  /** `Ctx.construct`, given the issuer as `evaluate` is: a structured value's leaves are expressions, which read the authenticated user. */
+  readonly construct: (issuer: Issuer | null, context: EvalContext, nodes: readonly ParameterNode[]) => Evaluation;
   /** Subscriptions: `Ctx.catches`. */
   readonly catches: (raised: Raised, trigger: Trigger) => Catch | null;
   /** Scopes: `Ctx.eventStart`. */
@@ -849,6 +936,8 @@ export const defaultHooks: Hooks = {
   cancelled: (_ctx, _occurrence, state) => committed(state),
   written: (_ctx, _writes, state) => committed(state),
   evaluate: () => ({ tag: EvaluationTag.Failure, code: "no-evaluator" }),
+  // dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
+  construct: () => ({ tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter" }),
   catches: () => null,
   eventStart: () => null,
   competes: () => false,

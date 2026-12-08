@@ -53,6 +53,7 @@ public import Kernel.IL.Types.Lexical
 public import Kernel.IL.Types.Message
 public import Kernel.IL.Types.MultiInstance
 public import Kernel.IL.Types.Options
+public import Kernel.IL.Types.Recurrence
 public import Kernel.IL.Types.Reference
 public import Kernel.IL.Types.Work
 public import Kernel.Laws.Admission.Profile
@@ -298,6 +299,7 @@ public import Kernel.State.Variables
 public import Kernel.State.Wait
 public import Kernel.Step
 public import Kernel.Step.Commit
+public import Kernel.Step.Context
 public import Kernel.Step.Finish
 public import Kernel.Step.Idle
 public import Kernel.Step.Inputs

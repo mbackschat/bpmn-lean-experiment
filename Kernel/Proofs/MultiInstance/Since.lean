@@ -354,9 +354,9 @@ theorem since_occursAlongside (b : State) (program : Program) :
   raise s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩
-  enterCalled s call variables definition formed member _ _ _ _ kept := by
+  enterCalled s call variables definition businessKey formed member _ _ _ _ kept := by
     refine ⟨kept.1.move (.ofEnds (Laws.Step.enterCalled_frame formed program (formed.owned.occurrenceScopes call member)
-      variables definition) ?_), ?_⟩ <;>
+      variables definition businessKey) ?_), ?_⟩ <;>
       rw [Laws.State.enterCalled_eq _ _ _ _ _]
     exact kept.2.same rfl
 

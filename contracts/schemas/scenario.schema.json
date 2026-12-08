@@ -621,6 +621,9 @@
         },
         "conditionChoices": {
           "$ref": "#/$defs/conditionChoices"
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
         }
       }
     },
@@ -758,6 +761,9 @@
         },
         "conditionChoices": {
           "$ref": "#/$defs/conditionChoices"
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
         }
       }
     },
@@ -894,6 +900,9 @@
         },
         "conditionChoices": {
           "$ref": "#/$defs/conditionChoices"
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
         }
       }
     },
@@ -1073,6 +1082,9 @@
         },
         "conditionChoices": {
           "$ref": "#/$defs/conditionChoices"
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
         }
       }
     },
@@ -1103,6 +1115,9 @@
         },
         "conditionChoices": {
           "$ref": "#/$defs/conditionChoices"
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
         }
       }
     },
@@ -1130,6 +1145,9 @@
         },
         "conditionChoices": {
           "$ref": "#/$defs/conditionChoices"
+        },
+        "issuer": {
+          "$ref": "#/$defs/issuer"
         }
       }
     },
@@ -1243,6 +1261,25 @@
         "properties": {
           "elementId": {
             "$ref": "#/$defs/nonEmptyString"
+          }
+        }
+      }
+    },
+    "issuer": {
+      "description": "The user the stimulus's call is authenticated as (CIB's IdentityService#setAuthentication); absent means no authentication. groupIds absent is CIB's null group list, distinct from an empty one. The kernel rejects an issuer on a Timer firing or an effect result (issuer-not-admitted), one naming the reserved identifier * (issuer-reserved-id) and one outside the profile's text and member bounds (issuer-outside-domain).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "userId"
+      ],
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "groupIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       }

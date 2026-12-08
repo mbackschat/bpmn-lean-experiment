@@ -18,7 +18,9 @@ import {
   assertNever,
   CalledElementResolution,
   ConfiguredTask,
+  Initiator,
   ScriptTask,
+  StartForm,
   TaskDescription,
   callWorkNamesDefinition,
   definitionRefEligibleFor,
@@ -33,14 +35,27 @@ import {
   elementActivity,
   elementEnvelope,
   multiInstanceCounterNames,
-  parseJavaInt,
+  candidateSplit,
+  taskPriority,
+  utcInstant,
+  Evaluator,
+  utf8ByteSize,
+  ImplementationFamily,
+  ImplementationKeys,
+  CalledBusinessKey,
   type ActivityPayload,
+  type Bounds,
+  type DeclaredImplementation,
   type CallBinding,
   type CalledProcess,
   type CallWork,
   type DefinitionRef,
   type Header,
   type Envelope,
+  type EventEnvelope,
+  type ExtensionProperty,
+  type FormMetadata,
+  formMetadataDeclaresForm,
   type Mapping,
   type Program,
   type ProfileOptions,
@@ -50,8 +65,13 @@ import {
   type StartPayload,
   type UserWork,
   type ValueSource,
+  type Expression,
   type Work,
+  allVariables,
+  copiedMappings,
   itemRefEquals,
+  mappingExpression,
+  valueSourceLiteral,
 } from "../il/types.js";
 import * as Decision from "./work/decision.js";
 
@@ -72,11 +92,11 @@ export interface Traits {
   readonly instanceBody: boolean | null;
   readonly beginsWithoutToken: boolean;
   readonly raises: boolean;
-  readonly handlerKey: string | null;
+  readonly delegateRoot: string | null;
 }
 
 const noTraits: Traits = {
-  mapsData: false, plainTask: false, compensable: false, instanceBody: null, beginsWithoutToken: false, raises: false, handlerKey: null,
+  mapsData: false, plainTask: false, compensable: false, instanceBody: null, beginsWithoutToken: false, raises: false, delegateRoot: null,
 };
 
 /** The targets of the mappings CIB itself performs: every one except a BPMN Data Association, which it never runs. */
@@ -101,9 +121,9 @@ export function traits(work: Work): Traits {
       return { ...noTraits, mapsData: true, instanceBody: false };
     case WorkTag.Service:
       return { ...noTraits, mapsData: true, compensable: true, instanceBody: false, beginsWithoutToken: true, raises: true,
-        handlerKey: work.payload.handlerKey };
+        delegateRoot: work.payload.delegateRoot };
     case WorkTag.Send:
-      return { ...noTraits, raises: true, handlerKey: work.payload.handlerKey };
+      return { ...noTraits, raises: true, delegateRoot: work.payload.delegateRoot };
     case WorkTag.Script:
       return { ...noTraits, instanceBody: false };
     case WorkTag.Rule:
@@ -120,7 +140,7 @@ export function traits(work: Work): Traits {
  */
 export function workNames(work: Work): readonly string[] {
   const call = workCall(work);
-  return [...workResults(work), ...(call === null ? [] : writtenTargets([...call.inputs, ...call.outputs]))];
+  return [...workResults(work), ...(call === null ? [] : writtenTargets(copiedMappings([...call.inputs, ...call.outputs])))];
 }
 
 /** The work one instance of a Multi-Instance Activity may do: whether it submits the output data item, else `null`. */
@@ -173,13 +193,22 @@ export function jobs(fields: Envelope): string | null {
 }
 
 /**
- * A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
- * (`BpmnParse.java:1009-1012`), and its start form's `camunda:formRef` (`BpmnParse.java:1050-1075`); the kernel has no
- * starting user or form reference, so both are refused while carried.
+ * What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads, so each is refused
+ * while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
+ * (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable
+ * scope (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it; then
+ * the job settings in `jobs`' order; then an asynchronous continuation, refused as `asynchronous` names it for the
+ * element's position (`job.asynchronous.<position>`).
  */
-export function startExtensions(payload: StartPayload): string | null {
-  if (payload.initiator !== null) return "start.initiator";
-  if (payload.formRef !== null) return "start.formRef";
+export function eventEnvelope(asynchronous: string, finish: boolean, envelope: EventEnvelope): string | null {
+  if (finish && envelope.outputs.length > 0) return "event.inputOutput.endOutput";
+  if (envelope.inputs.length + envelope.outputs.length > 0) {
+    return "event.inputOutput";
+  }
+  if (envelope.retryCycles.length > 1) return "job.retryCycleRepeated";
+  if (envelope.exclusive !== null) return "job.exclusive";
+  if (envelope.retryCycles.length > 0) return "job.retryCycle";
+  if (envelope.asyncBefore || envelope.asyncAfter) return asynchronous;
   return null;
 }
 
@@ -205,7 +234,7 @@ function declaredNames(program: Program): string[] {
  * CIB resolves a delegate token against the variables before its beans (`JuelExpressionManager.java:144-150`), so a
  * declared name equal to it shadows the handler and the job fails (CIB-LIM-0017).
  */
-export function handlerKey(program: Program, token: string | null): string | null {
+export function delegateRoot(program: Program, token: string | null): string | null {
   return token !== null && declaredNames(program).includes(token) ? "work.handlerKeyName" : null;
 }
 
@@ -230,8 +259,8 @@ function receive(options: ProfileOptions, work: ReceiveWork, envelope: Envelope)
   if (work.dataOutputs.length > 1 || work.outputSets > 1) return "work.receive.dataOutputs";
   if (envelope.inputs.length > 0) return "activity.inputMappings";
   const readsDataOutput = (mapping: Mapping): boolean => {
-    const source = mapping.source;
-    return mapping.dialect === MappingDialect.DataAssociation && source.tag === ExpressionTag.Variable &&
+    const source = mappingExpression(mapping.source);
+    return mapping.dialect === MappingDialect.DataAssociation && source?.tag === ExpressionTag.Variable &&
       work.dataOutputs.some((output) => output.id === source.name);
   };
   if (!envelope.outputs.every(readsDataOutput)) return "activity.outputMappings";
@@ -254,8 +283,10 @@ function receive(options: ProfileOptions, work: ReceiveWork, envelope: Envelope)
  */
 function dataCorrespondence(work: CallWork): string | null {
   const isData = (mapping: Mapping): boolean => mapping.dialect === MappingDialect.DataAssociation;
-  const mappings = [...work.inputs, ...work.outputs];
-  const exact = work.inputs.length === 1 && work.outputs.length === 1 && mappings.every(isData);
+  const inputs = copiedMappings(work.inputs);
+  const outputs = copiedMappings(work.outputs);
+  const mappings = [...inputs, ...outputs];
+  const exact = inputs.length === 1 && outputs.length === 1 && mappings.every(isData);
   return mappings.some(isData) && !exact ? "work.call.dataCorrespondence" : null;
 }
 
@@ -358,7 +389,7 @@ function cycle(program: Program, header: Header, work: CallWork): string | null 
  */
 function dataAcrossDeployments(program: Program, header: Header, work: CallWork): string | null {
   const callee = boundProcess(program, header, work);
-  const data = [...work.inputs, ...work.outputs].some((mapping) => mapping.dialect === MappingDialect.DataAssociation);
+  const data = copiedMappings([...work.inputs, ...work.outputs]).some((mapping) => mapping.dialect === MappingDialect.DataAssociation);
   return data && callee !== null && callee.definition.deployment !== programCallerDeployment(program, header)
     ? "work.call.dataAcrossDeployments" : null;
 }
@@ -379,11 +410,13 @@ function call(program: Program, header: Header, work: CallWork): string | null {
   const refused = calledElement(program, header, work) ?? callBinding(program.options.calledElementResolution, work.binding) ??
     calledProcess(program, header, work) ?? cycle(program, header, work);
   if (refused !== null) return refused;
-  if (work.outputs.some((mapping) => multiInstanceCounters.includes(mapping.target))) return "work.call.multiInstanceCounterOutput";
-  if (work.businessKey !== null) return "work.call.businessKey";
+  if (copiedMappings(work.outputs).some((mapping) => multiInstanceCounters.includes(mapping.target))) return "work.call.multiInstanceCounterOutput";
+  if (work.businessKeys.length > 0 && program.options.calledBusinessKey === CalledBusinessKey.Refused) return "work.call.businessKey";
+  if (work.businessKeys.length > 1) return "work.call.businessKeyRepeated";
   if (work.tenant !== null) return "work.call.tenant";
-  if (work.propagateAllInputsLocal || work.propagateAllOutputsLocal) return "mapping.local";
-  if (work.propagateAllInputs || work.propagateAllOutputs) return "work.call.propagateAll";
+  const everything = allVariables([...work.inputs, ...work.outputs]);
+  if (everything.some((scopeLocal) => scopeLocal)) return "mapping.local";
+  if (everything.length > 0) return "work.call.propagateAll";
   return dataCorrespondence(work) ?? dataAcrossDeployments(program, header, work);
 }
 
@@ -396,55 +429,19 @@ function ruleAcrossDeployments(program: Program, header: Header): string | null 
   return deployment !== null && deployment !== program.identity.deployment ? "work.rule.acrossDeployments" : null;
 }
 
-/** A model string CIB evaluates as an expression: it holds `${` or `#{`, the reader's own marker. */
-function expressionText(value: string): boolean {
-  return value.includes("${") || value.includes("#{");
-}
-
-/** The number the `count` decimal digits of `chars` from `start` spell, when they are all digits. */
-function digitsAt(chars: readonly string[], start: number, count: number): number | null {
-  const part = chars.slice(start, start + count);
-  if (part.length !== count || !part.every((char) => char >= "0" && char <= "9")) return null;
-  return part.reduce((number, char) => number * 10 + (char.charCodeAt(0) - 48), 0);
-}
-
-function daysIn(year: number, month: number): number {
-  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
-  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
-}
-
 /**
- * `YYYY-MM-DDTHH:MM:SSZ`, a calendar instant in UTC: the one date form CIB reads as the same instant on every engine,
- * since it reads a form without offset in the JVM's zone and one starting with `P` as a duration from now
- * (`DueDateBusinessCalendar#resolveDuedate`, `DateTimeUtil#parseDate`), and its projection prints it back unchanged.
+ * A User Task field under the profile's evaluator: a literal `admitted` reads, or under `Evaluator.Juel` an expression the
+ * Task fields level reads (`reading`), which `userTaskDetail` in `feature/work.ts` evaluates when the task opens; under
+ * Simple Boolean an expression is refused as `refusal`.
  */
-function utcInstant(value: string): boolean {
-  const chars = [...value];
-  const charAt = (index: number, char: string): boolean => chars[index] === char;
-  const [year, month, day, hour, minute, second] = [[0, 4], [5, 2], [8, 2], [11, 2], [14, 2], [17, 2]]
-    .map(([start, count]) => digitsAt(chars, start!, count!));
-  if (year == null || month == null || day == null || hour == null || minute == null || second == null) return false;
-  return chars.length === 20 && charAt(4, "-") && charAt(7, "-") && charAt(10, "T") && charAt(13, ":") && charAt(16, ":") &&
-    charAt(19, "Z") && 0 < year && 0 < month && month <= 12 && 0 < day && day <= daysIn(year, month) && hour < 24 &&
-    minute < 60 && second < 60;
-}
-
-/**
- * A decimal Java `int`, optionally negative: CIB parses a literal priority with `Integer.parseInt`
- * (`TaskDecorator#initializeTaskPriority`); a `+` sign, which Java also reads, is refused rather than carried.
- */
-function javaInt(value: string): boolean {
-  return !value.startsWith("+") && parseJavaInt(value) !== null;
-}
-
-/** A field's literal value satisfies `admitted`; an expression waits for the Task fields JUEL level. */
-function literalField(admitted: (value: string) => boolean, source: ValueSource | null): boolean {
-  if (source === null) return true;
+function taskField(options: ProfileOptions, reading: (expression: Expression) => string | null, refusal: string,
+  admitted: (value: string) => boolean, source: ValueSource | null): string | null {
+  if (source === null) return null;
   switch (source.tag) {
     case ValueSourceTag.Literal:
-      return admitted(source.value);
+      return admitted(source.value) ? null : refusal;
     case ValueSourceTag.Expression:
-      return false;
+      return options.evaluator === Evaluator.Juel ? reading(source.body) : refusal;
   }
   return assertNever(source);
 }
@@ -456,30 +453,109 @@ function literalField(admitted: (value: string) => boolean, source: ValueSource 
  */
 const formFieldTypes: readonly string[] = ["string", "long", "boolean", "date"];
 
+/** The codes one form holder's refusals carry. */
+type FormCodes = Readonly<{ key: string; ref: string; field: string }>;
+
+const userFormCodes: FormCodes = { key: "work.user.formKey", ref: "work.user.formRef", field: "work.user.formField" };
+const startFormCodes: FormCodes = { key: "start.formKey", ref: "start.formRef", field: "start.formField" };
+
 /**
- * The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task fields
- * JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
- * evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written. A candidate entry that Java's
- * `trim` leaves empty CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
+ * The one rule for a form, on a User Task and on an initial start alike, since CIB reads both with one
+ * `DefaultFormHandler` (`DefaultFormHandler.java:76-200`): an expression-valued key waits for the Task fields JUEL level,
+ * a reference names a deployed form the kernel has none of (OD6), and a field needs an id and one of `formFieldTypes`.
+ */
+function form(codes: FormCodes, metadata: FormMetadata): string | null {
+  if (metadata.key !== null && valueSourceLiteral(metadata.key) === null) return codes.key;
+  if (metadata.ref !== null) return codes.ref;
+  if (metadata.fields.some(([key, type]) => key.length === 0 || !formFieldTypes.includes(type))) return codes.field;
+  return null;
+}
+
+/**
+ * Where a start's `camunda:initiator` sits: on a process-level start (`processLevel`), of a process only a Call starts
+ * (`called`, a carried process), beside the names its level's starts give (`named`).
+ */
+export type InitiatorPlace = Readonly<{ processLevel: boolean; called: boolean; named: readonly string[] }>;
+
+/**
+ * A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user and keeps on the process
+ * definition from whichever start names it (`BpmnParse.java:1006-1012`). An empty name is refused first, under every
+ * profile (`start.initiator.blank`): CIB reads the attribute untrimmed and would install a variable named `""`, which no
+ * witness shows. CIB reads it on a process-level start only and ignores it on a Sub-Process's or an Event Sub-Process's
+ * (`BpmnParse.java:955-959`), which every profile refuses (`start.initiatorScope`); on a process-level start it is
+ * admitted only under `Initiator.InstallsActor` (`start.initiator`). A called process's is refused
+ * (`start.initiator.called`): CIB installs the user of whichever command reaches the Call, which the kernel splits across
+ * inputs. Two starts of one process naming different variables are refused (`start.initiator.conflicting`), since CIB
+ * keeps whichever it parses last.
+ */
+export function initiator(options: ProfileOptions, place: InitiatorPlace, name: string | null): string | null {
+  if (name === null) return null;
+  if (name === "") return "start.initiator.blank";
+  if (!place.processLevel) return "start.initiatorScope";
+  if (options.initiator === Initiator.Refused) return "start.initiator";
+  if (place.called) return "start.initiator.called";
+  if (place.named.some((other) => other !== name)) return "start.initiator.conflicting";
+  return null;
+}
+
+/**
+ * A Start Event's `camunda:initiator` (`initiator`) and its form. CIB reads a start's form only on its process's initial
+ * start (`initial`, `initialStart` in `flow.ts`) and drops any other without a trace, which every profile refuses
+ * (`start.form.notInitial`). An initial start's form follows the User Task form's rule (`form`) and is admitted only under
+ * `StartForm.InitialMetadata` (`start.form`).
+ */
+export function startExtensions(options: ProfileOptions, place: InitiatorPlace, initial: boolean, payload: StartPayload): string | null {
+  const named = initiator(options, place, payload.initiator);
+  if (named !== null) return named;
+  if (formMetadataDeclaresForm(payload.form) && !initial) return "start.form.notInitial";
+  const refused = form(startFormCodes, payload.form);
+  if (refused !== null) return refused;
+  if (formMetadataDeclaresForm(payload.form) && options.startForm === StartForm.Refused) return "start.form";
+  return null;
+}
+
+/**
+ * The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a literal
+ * date outside `utcInstant` and a literal priority outside `taskPriority` stay refused. The name is one of them: pinned
+ * CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.Published`
+ * (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim`
+ * left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
  * (CIB-EXT-0011).
  */
-function userTask(options: ProfileOptions, task: UserWork): string | null {
+function userTask(options: ProfileOptions, reading: (expression: Expression) => string | null, task: UserWork): string | null {
   const always = (): boolean => true;
-  if (!literalField(always, task.assignee)) return "work.user.assignee";
-  if ([...task.candidateUsers, ...task.candidateGroups].some((entry) => literalField((value) => value.length === 0, entry))) {
-    return "work.user.emptyCandidate";
-  }
-  if (!task.candidateUsers.every((user) => literalField(always, user))) return "work.user.candidateUsers";
-  if (task.formKey !== null && expressionText(task.formKey)) return "work.user.formKey";
-  if (task.formRef !== null) return "work.user.formRef";
-  if (!literalField(utcInstant, task.dueDate)) return "work.user.dueDate";
-  if (!literalField(utcInstant, task.followUpDate)) return "work.user.followUpDate";
-  if (!literalField(javaInt, task.priority)) return "work.user.priority";
-  if (!task.candidateGroups.every((group) => literalField(always, group))) return "work.user.candidateGroupExpression";
-  if (task.formFields.some(([key, type]) => key.length === 0 || !formFieldTypes.includes(type))) return "work.user.formField";
-  if (options.taskDescription === TaskDescription.Published && task.description !== null) return "work.user.description";
-  if (task.name !== null && expressionText(task.name)) return "work.user.name";
-  return null;
+  const field = (refusal: string, admitted: (value: string) => boolean, source: ValueSource | null): string | null =>
+    taskField(options, reading, refusal, admitted, source);
+  const splitsEmpty = (entry: ValueSource): boolean => {
+    switch (entry.tag) {
+      case ValueSourceTag.Literal:
+        return candidateSplit(entry.value).some((name) => name.length === 0);
+      case ValueSourceTag.Expression:
+        return false;
+    }
+    return assertNever(entry);
+  };
+  const assignee = field("work.user.assignee", always, task.assignee);
+  const users = task.candidateUsers.reduce<string | null>((found, user) => found ?? field("work.user.candidateUsers", always, user), null);
+  const dueDate = field("work.user.dueDate", utcInstant, task.dueDate);
+  const followUpDate = field("work.user.followUpDate", utcInstant, task.followUpDate);
+  const priority = field("work.user.priority", (value) => taskPriority(value) !== null, task.priority);
+  const groups = task.candidateGroups.reduce<string | null>(
+    (found, group) => found ?? field("work.user.candidateGroupExpression", always, group), null);
+  const description = options.taskDescription === TaskDescription.Published
+    ? field("work.user.description", always, task.description)
+    : null;
+  if (assignee !== null) return assignee;
+  if ([...task.candidateUsers, ...task.candidateGroups].some(splitsEmpty)) return "work.user.emptyCandidate";
+  if (users !== null) return users;
+  const refusedForm = form(userFormCodes, task.form);
+  if (refusedForm !== null) return refusedForm;
+  if (dueDate !== null) return dueDate;
+  if (followUpDate !== null) return followUpDate;
+  if (priority !== null) return priority;
+  if (groups !== null) return groups;
+  if (description !== null) return description;
+  return field("work.user.name", always, task.name);
 }
 
 /**
@@ -522,12 +598,51 @@ function script(options: ProfileOptions, work: ScriptWork): string | null {
 }
 
 /**
- * Service work without a binding has no handler to invoke (CIB-LIM-0051). The work of a Task carrying the
+ * A declared implementation's text, which OD1 makes the opaque handler key: one Java's `trim` leaves empty names no
+ * handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when
+ * it runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; a topic
+ * written as an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`, `StringUtil.java:58-61`), a
+ * routing the host does not model, a forward-compatible restriction.
+ */
+function declaredImplementation(bounds: Bounds, declared: DeclaredImplementation): string | null {
+  if (/^[\u0000-\u0020]*$/u.test(declared.text)) return "work.service.blankImplementation";
+  if (utf8ByteSize(declared.text) > bounds.textBytes) return "work.service.implementationTooLong";
+  if (declared.family === ImplementationFamily.ExternalTask && sourceExpression(declared.text)) return "work.service.topicExpression";
+  return null;
+}
+
+/** A declared implementation's `camunda:properties`, read only by an external task's worker. */
+function externalProperties(family: ImplementationFamily, properties: readonly ExtensionProperty[]): string | null {
+  switch (family) {
+    case ImplementationFamily.ExternalTask:
+      return properties.length === 0 ? null : "work.service.externalProperties";
+    case ImplementationFamily.JavaClass:
+    case ImplementationFamily.DelegateExpression:
+    case ImplementationFamily.Expression:
+      return null;
+  }
+  return assertNever(family);
+}
+
+/**
+ * Service work without a binding has no handler to invoke (CIB-LIM-0051), and so has one whose descriptor the declared
+ * implementation keys unless the profile selects `ImplementationKeys.Opaque` (OD1). The work of a Task carrying the
  * `bpmnLean:taskDefinition` extension is refused under `ConfiguredTask.Refused`, since CIB ignores the extension and
- * passes the Task through (CIB-LIM-0011).
+ * passes the Task through (CIB-LIM-0011). A result variable is read only beside a `camunda:expression`: CIB refuses one
+ * beside a class or delegate expression and drops one beside an external task (`BpmnParse.java:2287-2297`,
+ * `2553-2561`). Field injection is not modeled (scope row 76). CIB hands an external task's `camunda:properties` to its
+ * worker (`LockedExternalTaskImpl.java:184`), an input the handler contract does not carry (O-A2-1), so an external
+ * task with properties is refused (`work.service.externalProperties`); beside every other family CIB reads them
+ * nowhere, so they are admitted and run nothing (CIB-AGR-0037).
  */
 function service(options: ProfileOptions, work: ServiceWork): string | null {
   if (work.taskDefinition && options.configuredTask === ConfiguredTask.Refused) return "work.configuredTask";
+  if (work.keyed && options.implementationKeys === ImplementationKeys.Refused) return "work.service.unboundImplementation";
+  const declared = work.declared === null ? null
+    : declaredImplementation(options.bounds, work.declared) ?? externalProperties(work.declared.family, work.properties);
+  if (declared !== null) return declared;
+  if (work.resultVariable !== null && work.declared?.family !== ImplementationFamily.Expression) return "work.service.resultVariable";
+  if (work.fields.length > 0) return "work.field";
   return work.protocol.length === 0 || work.operation.length === 0 ? "work.service.unboundImplementation" : null;
 }
 
@@ -539,19 +654,19 @@ function service(options: ProfileOptions, work: ServiceWork): string | null {
  * (CIB-LIM-0013).
  */
 function loopedCallInputs(envelope: Envelope, work: CallWork): string | null {
-  return envelope.multiInstance !== null && work.inputs.some((mapping) => mapping.dialect === MappingDialect.DataAssociation)
+  return envelope.multiInstance !== null && copiedMappings(work.inputs).some((mapping) => mapping.dialect === MappingDialect.DataAssociation)
     ? "work.call.multiInstanceDataInput"
     : null;
 }
 
-function work(program: Program, header: Header, payload: ActivityPayload): string | null {
+function work(program: Program, header: Header, payload: ActivityPayload, reading: (expression: Expression) => string | null): string | null {
   const assigned = payload.work;
   switch (assigned.tag) {
     case WorkTag.None:
     case WorkTag.Manual:
       return null;
     case WorkTag.User:
-      return userTask(program.options, assigned.payload);
+      return userTask(program.options, reading, assigned.payload);
     case WorkTag.Receive:
       return receive(program.options, assigned.payload, payload.envelope);
     case WorkTag.Service:
@@ -568,7 +683,12 @@ function work(program: Program, header: Header, payload: ActivityPayload): strin
   return assertNever(assigned);
 }
 
-export function activity(program: Program, header: Header, payload: ActivityPayload): string | null {
+/**
+ * `reading` is how the Task fields level reads an expression at the element's site (`loopAt` in `admission/data.ts`),
+ * which the admission registry passes, since admission modules do not import each other.
+ */
+export function activity(program: Program, header: Header, payload: ActivityPayload,
+  reading: (expression: Expression) => string | null): string | null {
   const read = traits(payload.work);
-  return work(program, header, payload) ?? handlerKey(program, read.handlerKey) ?? workEnvelope(program.options, read, payload.envelope);
+  return work(program, header, payload, reading) ?? delegateRoot(program, read.delegateRoot) ?? workEnvelope(program.options, read, payload.envelope);
 }

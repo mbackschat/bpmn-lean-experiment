@@ -4,11 +4,11 @@ This file is generated from `manifest.json` by the executable corpus guard. Edit
 
 ## Current result
 
-The first tranche contains 113 retained executable models and 7 exact external candidates. The kernel admits 113 and refuses 7; 0 differ from their recorded admission, and 12 are eligible for the browser catalog.
+The first tranche contains 113 retained executable models and 7 exact external candidates. The kernel admits 114 and refuses 6; 0 differ from their recorded admission, and 12 are eligible for the browser catalog.
 The retained MVP suite covers all 74 registered executable BPMN element or semantic variants.
 Browser eligibility separates 3 human-work journeys from 9 guided simulations with explicit host participants.
 107 of the 120 models bind at least one coverage row through the kernel status map's scenario links, and 13 bind none.
-61 of the 115 coverage rows bind at least one retained model, 43 link scenarios but bind no model, and 11 link no scenario.
+61 of the 116 coverage rows bind at least one retained model, 44 link scenarios but bind no model, and 11 link no scenario.
 
 ## Coverage rows
 
@@ -27,18 +27,18 @@ Each row of the kernel status map's Row status table, in its order, with its ker
 | PC-DATA-02 | accepted | 109 | — | — | expression.juel.division |
 | PC-DATA-03 | accepted | 21 | employee-onboarding-root-fork, loan-assessment-concurrent-expert-reviews, order-fulfilment-concurrent-structured-data | callActivityVariableMappings, embeddedSubProcess, noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | — |
 | PC-DATA-04 | accepted | 29 | claim-assessment-rework, claim-damage-assessment-concurrent-pricing, contract-revision-legal-review, facility-inspection-concurrent-checks, supplier-onboarding-call-data, supplier-onboarding-concurrent-expert-calls, travel-request-concurrent-checks | callActivityScalarData, callActivityVariableMappings, directDataInputOutputUserTask, embeddedSubProcess, exclusiveGateway, noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | — |
-| PC-DATA-05 | accepted | 78 | claim-assessment-with-input-and-decision, employee-onboarding-root-fork, invoice-review-with-context, invoice-validation-classification, loan-assessment-concurrent-expert-reviews, order-fulfilment-concurrent-structured-data, supplier-onboarding-concurrent-expert-calls, travel-request-concurrent-checks | callActivityVariableMappings, directDataInputOutputUserTask, directDataInputUserTask, embeddedSubProcess, noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | expression.juel.division, expression.juel.engineContext, expression.juel.function, expression.juel.method, multiInstance.ownInputReadsInstance, scope.eventSubProcess.ioParameter |
+| PC-DATA-05 | accepted | 87 | claim-assessment-with-input-and-decision, employee-onboarding-root-fork, invoice-review-with-context, invoice-validation-classification, loan-assessment-concurrent-expert-reviews, order-fulfilment-concurrent-structured-data, supplier-onboarding-concurrent-expert-calls, travel-request-concurrent-checks | callActivityVariableMappings, directDataInputOutputUserTask, directDataInputUserTask, embeddedSubProcess, noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | deployment.parameter.entryKey, deployment.parameter.scriptFormat, deployment.parameter.severalValues, expression.juel.division, expression.juel.engineContext, expression.juel.function, expression.juel.method, multiInstance.ownInputReadsInstance, scope.eventSubProcess.ioParameter |
 | PC-DATA-06 | accepted | 47 | claim-assessment-with-input-and-decision, employee-onboarding-root-fork, invoice-validation-classification, loan-assessment-concurrent-expert-reviews, order-fulfilment-concurrent-structured-data, supplier-onboarding-concurrent-expert-calls, travel-request-concurrent-checks, underwriting-decision-recorded | callActivityVariableMappings, directDataInputOutputUserTask, directDataOutputUserTask, embeddedSubProcess, noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | — |
-| PC-DATA-07 | accepted | 182 | boolean-decision-routing | exclusiveGateway, noneEndEvent, noneStartEvent, process, sequenceFlow, userTask | expression.informal, expression.juel.computedMethod, expression.juel.division, expression.juel.engineContext, expression.juel.floatLiteral, expression.juel.function, expression.juel.method, expression.juel.multiInstanceCounter, expression.juel.syntax, flow.condition.foreign, mapping.structuredParameter |
-| PC-DATA-08 | accepted | 123 | — | — | expression.juel.computedMethod, expression.juel.floatLiteral, expression.juel.multiInstanceCounter, mapping.structuredParameter, multiInstance.ownInputReadsInstance, source.loopBodyWhitespace |
-| PC-DATA-09 | accepted | 221 | structured-invoice-handoff, structured-serial-handoff | directDataInputOutputUserTask, exclusiveGateway, noneEndEvent, noneStartEvent, process, sequenceFlow, userTask | expression.juel.computedMethod, expression.juel.division, expression.juel.floatLiteral, expression.juel.multiInstanceCounter, mapping.structuredParameter, multiInstance.ownInputReadsInstance, source.loopBodyWhitespace |
+| PC-DATA-07 | accepted | 182 | boolean-decision-routing | exclusiveGateway, noneEndEvent, noneStartEvent, process, sequenceFlow, userTask | expression.informal, expression.juel.computedMethod, expression.juel.division, expression.juel.engineContext, expression.juel.floatLiteral, expression.juel.function, expression.juel.method, expression.juel.multiInstanceCounter, expression.juel.syntax, flow.condition.foreign |
+| PC-DATA-08 | accepted | 123 | — | — | expression.juel.computedMethod, expression.juel.floatLiteral, expression.juel.multiInstanceCounter, multiInstance.ownInputReadsInstance, source.loopBodyWhitespace |
+| PC-DATA-09 | accepted | 221 | structured-invoice-handoff, structured-serial-handoff | directDataInputOutputUserTask, exclusiveGateway, noneEndEvent, noneStartEvent, process, sequenceFlow, userTask | expression.juel.computedMethod, expression.juel.division, expression.juel.floatLiteral, expression.juel.multiInstanceCounter, multiInstance.ownInputReadsInstance, source.loopBodyWhitespace |
 | PC-HUM-01 | accepted | 22 | claim-assessment-rework, contract-revision-legal-review, request-review-rework | callActivityVariableMappings, directDataOutputUserTask, embeddedSubProcess, exclusiveGateway, noneEndEvent, noneStartEvent, process, sequenceFlow, serviceTask, userTask | multiInstance.ownInputReadsInstance |
-| PC-HUM-02 | accepted | 17 | parallel-content-and-risk-review, request-review-with-form | noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, userTask | expression.juel.engineContext, work.handlerKeyName, work.user.emptyCandidate, work.user.formField |
+| PC-HUM-02 | accepted | 33 | parallel-content-and-risk-review, request-review-with-form | noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, userTask | expression.juel.engineContext, start.form.notInitial, work.handlerKeyName, work.user.emptyCandidate, work.user.formField |
 | PC-HUM-03 | accepted | 13 | invoice-receipt-wait | noneEndEvent, noneStartEvent, process, receiveTask, sequenceFlow | — |
 | PC-HUM-04 | accepted | 14 | document-intake-triage, employee-offboarding-terminal-fork, equipment-return-inspection, expense-claim-settlement, invoice-clearing-single-scope, invoice-settlement-parallel-recording, office-move-clearing, office-relocation-parallel-handover, purchase-request-single-scope | abstractTask, embeddedSubProcess, exclusiveGateway, manualTask, noneEndEvent, noneIntermediateThrowEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | — |
 | PC-HUM-05 | accepted | 20 | claim-archiving, document-intake-triage, employee-offboarding-terminal-fork, equipment-dispatch, equipment-return-inspection, expense-claim-settlement, invoice-clearing-single-scope, invoice-settlement-parallel-recording, office-move-clearing, office-relocation-parallel-handover, purchase-request-single-scope | abstractTask, embeddedSubProcess, exclusiveGateway, manualTask, noneEndEvent, noneIntermediateThrowEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | — |
 | PC-HUM-06 | accepted | 7 | parcel-handover-wait | noneEndEvent, noneStartEvent, process, receiveTask, sequenceFlow | — |
-| PC-AUTO-01 | accepted | 10 | configured-integration-review, external-service-recording, invoice-validation-classification, mapped-service-result | configuredTask, noneEndEvent, noneStartEvent, process, sequenceFlow, serviceTask, userTask | work.service.unboundImplementation |
+| PC-AUTO-01 | accepted | 11 | configured-integration-review, external-service-recording, invoice-validation-classification, mapped-service-result | configuredTask, noneEndEvent, noneStartEvent, process, sequenceFlow, serviceTask, userTask | work.service.unboundImplementation |
 | PC-AUTO-02 | accepted | 18 | invoice-business-error-recovery, mapped-business-error-review | errorBoundaryEvent, exclusiveGateway, noneEndEvent, noneStartEvent, process, sequenceFlow, serviceTask, serviceTaskBoundaryErrorEvent, userTask | — |
 | PC-AUTO-03 | accepted | 10 | — | — | — |
 | PC-AUTO-04 | accepted | 13 | claim-acknowledgement-send-task, shipping-notice-send-task | embeddedSubProcess, noneEndEvent, noneStartEvent, parallelGateway, process, sendTask, sequenceFlow, userTask | work.send |
@@ -49,7 +49,7 @@ Each row of the kernel status map's Row status table, in its order, with its ker
 | PC-SCOPE-01 | accepted | 22 | bulk-quote-capacity, claim-damage-assessment-concurrent-pricing, employee-onboarding-nested-setup, employee-onboarding-scope-host, expense-claim-patch-allowance, facility-inspection-concurrent-checks, internal-audit-nested-fieldwork, purchase-order-nested-approval, scoped-parallel-work | embeddedSubProcess, exclusiveGateway, noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | scope.withoutStart |
 | PC-SCOPE-02 | accepted | 17 | audit-remediation-concurrent-findings, claim-assessment-rework, claim-damage-assessment-concurrent-pricing, contract-revision-legal-review, credit-intake-concurrent-assessments, facility-inspection-concurrent-checks, scoped-parallel-work | callActivityVariableMappings, embeddedSubProcess, exclusiveGateway, noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | — |
 | PC-SCOPE-03 | accepted | 25 | called-process-fulfilment | callActivity, noneEndEvent, noneStartEvent, process, sequenceFlow, userTask | source.schema, start.condition, work.call.calledProcessMissing, work.call.cycle, work.call.tenant |
-| PC-SCOPE-04 | accepted | 6 | loan-application-identity-check, supplier-onboarding-call-data | callActivityScalarData, callActivityVariableMappings, directDataInputOutputUserTask, embeddedSubProcess, noneEndEvent, noneStartEvent, process, sequenceFlow, serviceTask, userTask | work.call.multiInstanceCounterOutput |
+| PC-SCOPE-04 | accepted | 9 | loan-application-identity-check, supplier-onboarding-call-data | callActivityScalarData, callActivityVariableMappings, directDataInputOutputUserTask, embeddedSubProcess, noneEndEvent, noneStartEvent, process, sequenceFlow, serviceTask, userTask | work.call.multiInstanceCounterOutput |
 | PC-SCOPE-05 | accepted | 6 | guarantor-loan-embedded-mapped-calls, supplier-onboarding-call-data, supplier-onboarding-repeated-nested-calls | callActivity, callActivityScalarData, callActivityVariableMappings, directDataInputOutputUserTask, embeddedSubProcess, noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | — |
 | PC-SCOPE-06 | accepted | 18 | supplier-onboarding-call-data | callActivityScalarData, directDataInputOutputUserTask, noneEndEvent, noneStartEvent, process, sequenceFlow, userTask | — |
 | PC-SCOPE-07 | accepted | 5 | — | — | — |
@@ -107,10 +107,11 @@ Each row of the kernel status map's Row status table, in its order, with its ker
 | PC-TX-01 | accepted | 14 | — | — | compensation.implicit, scope.withoutStart |
 | PC-TX-02 | accepted | 37 | reservation-withdrawal | cancelEndEvent, compensationBoundaryEvent, compensationHandlerServiceTask, noneEndEvent, noneStartEvent, parallelGateway, process, sequenceFlow, transaction, transactionCancelBoundaryEvent, userTask | boundary.cancel.duplicate, boundary.cancel.host, boundary.cancel.nonInterrupting, throw.cancel.outsideTransaction, throw.cancel.uncaught |
 | PC-TX-03 | accepted | 22 | — | — | boundary.cancel.duplicate, boundary.cancel.host, boundary.cancel.nonInterrupting, throw.cancel.outsideTransaction, throw.cancel.uncaught |
-| PC-BASIC-01 | accepted | 21 | claim-archiving, employee-offboarding-terminal-fork, employee-onboarding-milestones, equipment-dispatch, expense-claim-settlement, invoice-clearing-single-scope, office-move-clearing, purchase-request-single-scope, warranty-repair-milestones | abstractTask, embeddedSubProcess, exclusiveGateway, manualTask, noneEndEvent, noneIntermediateThrowEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | start.rootCombination, start.subProcessCombination |
+| PC-BASIC-01 | accepted | 27 | claim-archiving, employee-offboarding-terminal-fork, employee-onboarding-milestones, equipment-dispatch, expense-claim-settlement, invoice-clearing-single-scope, office-move-clearing, purchase-request-single-scope, warranty-repair-milestones | abstractTask, embeddedSubProcess, exclusiveGateway, manualTask, noneEndEvent, noneIntermediateThrowEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | start.rootCombination, start.subProcessCombination |
 | PC-BASIC-02 | accepted | 17 | employee-onboarding-links, warranty-repair-links | embeddedSubProcess, exclusiveGateway, linkIntermediateEventPair, noneEndEvent, noneIntermediateThrowEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | gateway.eventBased.linkArm, link.catch, link.duplicateCatch |
 | PC-BASIC-03 | accepted | 102 | — | — | flow.concurrentInterference, flow.concurrentWrite, gateway.eventBased.instantiate, gateway.eventBased.linkArm, gateway.eventBased.receiveArm, gateway.exclusive.singleConditionWithoutDefault, gateway.exclusive.unconditionedFlow, link.catch, link.duplicateCatch, multiInstance.concurrentInstances |
-| PC-BASIC-04 | accepted | 15 | — | — | event.definitionRef, event.multipleDefinitions, event.parallelMultiple, source.reference, work.receive.instantiate |
+| PC-BASIC-04 | accepted | 18 | — | — | event.definitionRef, event.multipleDefinitions, event.parallelMultiple, source.reference, work.receive.instantiate |
+| PC-BASIC-05 | accepted | 15 | — | — | deployment.historyTimeToLive |
 | PC-DELIVERY-01 | accepted | 16 | invoice-business-error-recovery, invoice-validation-classification, invoice-validation-rework | errorBoundaryEvent, exclusiveGateway, noneEndEvent, noneStartEvent, process, sequenceFlow, serviceTask, serviceTaskBoundaryErrorEvent, userTask | — |
 | PC-JOURNEY-01 | accepted | 8 | — | — | — |
 | PC-JOURNEY-02 | accepted | 7 | — | — | — |
@@ -239,7 +240,7 @@ Each row of the kernel status map's Row status table, in its order, with its ker
 | Review and rework an invoice | retainedScenario | invoice-validation-rework | accepted | invoice-rework | PC-CF-02, PC-CF-06, PC-DELIVERY-01 | retainedEvidence | notCatalogReady |
 | Recover from invoice business Errors | retainedScenario | invoice-business-error-recovery | accepted | invoice-business-error-recovery | PC-AUTO-02, PC-DELIVERY-01, PC-ERROR-01 | retainedEvidence | notCatalogReady |
 | Debounce an alarm before paging | retainedScenario | timer-then-human-review | accepted | intermediate-catch-timer-alarm-debounce | PC-TIMER-01 | retainedEvidence | notCatalogReady |
-| CIB Seven order goods | externalGit | cib-order-goods | rejected | none | — | notApplicable | notCatalogReady |
+| CIB Seven order goods | externalGit | cib-order-goods | accepted | none | — | notApplicable | notCatalogReady |
 | CIB Seven review invoice | externalGit | cib-review-invoice | rejected | none | — | notApplicable | notCatalogReady |
 | CIB Seven invoice receipt version 1 | externalGit | cib-invoice-receipt | rejected | none | — | notApplicable | notCatalogReady |
 | CIB Seven invoice receipt version 2 | externalGit | cib-invoice-receipt | rejected | none | — | notApplicable | notCatalogReady |
@@ -342,13 +343,10 @@ This ranking compares external candidates with the reusable mechanisms exercised
 
 | Rank | Reusable mechanism | Clone families | Model files |
 |---:|---|---:|---:|
-| 1 | `diagramInterchange` | 4 | 5 |
-| 2 | `vendorRuntimeMetadata` | 4 | 5 |
-| 3 | `collaborationPresentation` | 3 | 4 |
-| 4 | `taskMetadata` | 3 | 4 |
-| 5 | `lanePresentation` | 2 | 3 |
-| 6 | `resourceAssignment` | 1 | 1 |
-| 7 | `sendTaskDelivery` | 1 | 1 |
+| 1 | `taskMetadata` | 3 | 4 |
+| 2 | `lanePresentation` | 2 | 3 |
+| 3 | `resourceAssignment` | 1 | 1 |
+| 4 | `sendTaskDelivery` | 1 | 1 |
 
 ## Deduplicated admission blockers
 
@@ -356,7 +354,7 @@ Blockers are ranked by independent clone families first and physical model files
 
 | Rank | Refusal code | Clone families | Model files |
 |---:|---|---:|---:|
-| 1 | `reader.unknownExtension` | 3 | 3 |
-| 2 | `reader.unknownProperty` | 1 | 2 |
+| 1 | `reader.unknownProperty` | 2 | 3 |
+| 2 | `expression.juel.function` | 1 | 1 |
 | 3 | `flow.condition.foreign` | 1 | 1 |
 | 4 | `source.encoding` | 1 | 1 |

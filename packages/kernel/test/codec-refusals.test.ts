@@ -80,7 +80,7 @@ for (const [description, stimulus, expected] of stimuli) {
   test(`stimulus codec: ${description} is ${expected}`, () => assert.equal(stimulusCode(stimulus), expected));
 }
 
-const formFields = (fields: unknown): Json => replace(base(), "T", activity("T", userWork({ formFields: fields })));
+const formFields = (fields: unknown): Json => replace(base(), "T", activity("T", userWork({ form: { key: null, fields, ref: null } })));
 const elements = (element: unknown): Json => ({ ...base(), elements: [element] });
 
 const programs: ReadonlyArray<readonly [string, Json, string]> = [

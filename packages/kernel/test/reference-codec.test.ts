@@ -1,6 +1,6 @@
 /**
  * The wire forms of references between definitions and of Signal addresses: a program carrying a QName on a Call and on
- * a Signal, a namespaced and deployed identity and definition, a `propagateAll` position, every profile option at its
+ * a Signal, a namespaced and deployed identity and definition, a `variables="all"` copy entry, every profile option at its
  * non-default value, a retained extension attribute and a literal Double and Date (the largest bit pattern, a negative
  * epoch) encodes back to the JSON it decoded from; a stimulus addresses a Signal by exactly one of `name` and
  * `signalRef`.
@@ -21,20 +21,50 @@ const signalTrigger: Json = { signal: { payload: { signalRef: qName("Sig", names
 const signalThrow: Json = {
   signal: {
     payload: {
-      signalRef: qName("Sig", namespace), name: null, payload: [], propagateAll: 1, localOnly: false, businessKey: null,
+      signalRef: qName("Sig", namespace), name: null, payload: [{ allVariables: { scopeLocal: false } }], businessKey: null,
       asynchronous: false,
     },
   },
 };
 
+/**
+ * Every profile option, each away from the base program's value, so a codec that drops or defaults one fails the
+ * round trip.
+ */
+const everyOption: Json = {
+  relations: ["CIB-EXT-0063"], evaluator: "juel", submission: "installsVariables", scopeChainSubmissionBytes: 4096,
+  bounds: {
+    containerLevels: 5, containerMembers: 33, valueNodes: 257, canonicalBytes: 16385, textBytes: 1025,
+    instanceIdentityBytes: 1025,
+  },
+  undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot",
+  technicalFailure: "incident", incidentProcessCancellation: true, continuationFailure: "incident",
+  conditionOrder: "beforeOutputs", messageCorrelation: "apiCriteria", deliveryVariables: "installs",
+  multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none", compensationOrder: "allAtOnce",
+  compensationHandlerFailure: { selected: { code: "E1" } }, implicitCompensation: "everySubProcess",
+  errorExitCompensation: "compensatesContained", multiInstanceCompensation: "perInstance",
+  transactionMethods: "compatibilityAsCompensate", compensationReferenceScope: "eventSubProcessParent",
+  abnormalScopeEnd: "completesNormally", unhandledError: "endsThrowingPath", errorCatchVariables: "eventScope",
+  callBindingTime: "invocation", timerZone: "Europe/Berlin", multiInstanceBinding: "loopReferences",
+  effectResultValues: "activityLocals", outputContext: "activityScope", multiInstanceCounters: "cibLocals",
+  multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
+  businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused",
+  inclusiveJoinReach: "outgoingOnly", branchSchedule: "declarationDepthFirst", conditionalRetrigger: "eachWrite",
+  malformedTimer: "rollsBackArming", messageNames: "addresses", scopeStart: "required", signalNames: "addresses",
+  signalPayload: "variables", signalDelivery: "occurrenceTargeted", conditionalStart: "submittedContext",
+  calledElementResolution: "cibKey", messageThrowForms: "cibForms", deploymentErrors: "cibDeployment",
+  handlerEscalation: "reentersHandler", taskDescription: "published", soleConditionalOutflow: "evaluated",
+  startOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
+  implementationKeys: "opaque", calledBusinessKey: "evaluated", startForm: "initialMetadata",
+  initiator: "installsActor", structuredParameters: "built", defaultRetryCycle: "R3/PT5M",
+  inertExtensions: [
+    { name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), form: "attribute", readOn: ["bpmn:ServiceTask"] },
+  ],
+};
+
 /** The base program with every new field away from its default. */
 function referencing(): Json {
-  const program = withOptions(base(), {
-    signalNames: "addresses", branchSchedule: "declarationDepthFirst", signalPayload: "variables", signalDelivery: "occurrenceTargeted",
-    conditionalStart: "submittedContext", calledElementResolution: "cibKey", messageThrowForms: "cibForms",
-    deploymentErrors: "cibDeployment", handlerEscalation: "reentersHandler", defaultRetryCycle: "R3/PT5M",
-    inertExtensions: [{ elementType: "bpmn:Process", name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn") }],
-  });
+  const program = withOptions(base(), everyOption);
   const called = append(program, start("CS"), catchEvent("CC", signalTrigger), end("CE", signalThrow),
     activity("CT", callWork({ calledQName: qName("Called", namespace) }), { incoming: [], outgoing: [], inputs: [
       mapping("x", literalValue({ kind: "list", value: [{ kind: "double", bits: "18446744073709551615" }, { kind: "date", epochMs: "-1" }] })),
@@ -43,7 +73,7 @@ function referencing(): Json {
     ...called,
     identity: { ...(called.identity as Json), namespace: "urn:example:root", deployment: 3 },
     retainedExtensions: [{
-      name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), elementType: "bpmn:Process", element: "P", value: "P180D",
+      name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), elementType: "bpmn:Process", element: "P", form: "attribute",
     }],
     processes: [{
       definition: definitionRef("Called", { namespace, deployment: 2 }), children: ["CS", "CC", "CE", "CT"], variables: [],
@@ -53,11 +83,18 @@ function referencing(): Json {
   });
 }
 
-test("a program's QNames, namespaces, deploy ordinals, propagateAll position and new options encode back unchanged", () => {
+test("a program's QNames, namespaces, deploy ordinals, copy entries and new options encode back unchanged", () => {
   const program = referencing();
   const decoded = decodeProgram(program);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.deepEqual(encodeProgram(decoded.value), program);
+});
+
+test("the round trip sets every profile option the base program carries away from its value there", () => {
+  // The strict codec requires every option, so the base program's options are the codec's whole option set.
+  const baseOptions = base().options as Json;
+  assert.deepEqual(Object.keys(everyOption).sort(), Object.keys(baseOptions).sort());
+  for (const [name, value] of Object.entries(everyOption)) assert.notDeepEqual(value, baseOptions[name], name);
 });
 
 test("a definition's namespace and deploy ordinal are required members", () => {

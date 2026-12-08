@@ -25,7 +25,7 @@ function program(target: string, declared: readonly string[]): Json {
     ...slice,
     variables: declared,
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Task"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Task"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
       {
         activity: {
           header: header("Task", "userTask"),
@@ -33,20 +33,20 @@ function program(target: string, declared: readonly string[]): Json {
             work: {
               user: {
                 payload: {
-                  name: "Decide", assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-                  followUpDate: null, priority: null, formRef: null, description: null,
+                  name: { literal: { value: "Decide" } }, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
+                  followUpDate: null, priority: null, description: null,
                 },
               },
             },
             envelope: {
               incoming: ["To_Task"], outgoing: ["To_End"], inputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-              outputs: [{ target, source: { variable: { name: "Output_Decision" } }, dialect: "dataAssociation", sources: ["Output_Decision"], scopeLocal: false }],
-              defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
+              outputs: [{ target, source: { expression: { body: { variable: { name: "Output_Decision" } } } }, dialect: "dataAssociation", sources: ["Output_Decision"], scopeLocal: false }],
+              defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
             },
           },
         },
       },
-      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
+      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
     ],
     flows: [
       { id: "To_Task", source: "Start", target: "Task", condition: null, immediate: true },

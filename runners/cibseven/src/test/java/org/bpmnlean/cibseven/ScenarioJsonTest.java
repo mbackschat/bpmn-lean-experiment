@@ -149,7 +149,7 @@ public class ScenarioJsonTest {
     var effect = new Effect("protocol", "operation", List.of(), 1, null);
     var details = List.of(
         new UserTaskDetail(
-            "Approve", null, List.of(), List.of("reviewers"), null, List.of(new FormField("approved", "boolean")),
+            "Approve", null, null, List.of(), List.of("reviewers"), null, List.of(new FormField("approved", "boolean")),
             null, null, null, List.of(new VariableBinding("input", new StringValue("value")))),
         new MessageDetail(new OperationMessageChannel("Interface_1", "Operation_1", "Message_1"), false, List.of()),
         new MessageDetail(new DirectMessageChannel("Message_1"), true, List.of()),
@@ -158,7 +158,9 @@ public class ScenarioJsonTest {
         new ConditionalDetail("amount", List.of("update"), null),
         new TimerDetail(1000, new Recurrence(60000L, null, 3L)),
         new EffectDetail(effect),
-        new IncidentDetail(effect, 1, true));
+        new IncidentDetail(effect, 1, true),
+        new UserTaskDetail(
+            "Review", "Review the claim.", null, List.of(), List.of(), null, List.of(), null, null, null, List.of()));
     var waits = details.stream()
         .map(detail -> new OpenWait(id, new DefinitionRef("Called", null, null, null, null, null), detail))
         .toList();
@@ -172,6 +174,8 @@ public class ScenarioJsonTest {
     var tree = new ObjectMapper().readTree(json).at("/trace/0/openWaits");
     assertEquals("command", tree.get(0).get("input").asText());
     assertEquals(true, tree.get(5).get("input").isNull());
+    assertEquals(false, tree.get(0).get("detail").has("description"));
+    assertEquals("Review the claim.", tree.get(9).get("detail").get("description").asText());
   }
 
   @Test

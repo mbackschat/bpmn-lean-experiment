@@ -245,8 +245,8 @@ theorem PlacedLane.entered (refs : ReferencesPlaced program) (formed : WellForme
 instance entry of the definition it binds, and an Activity is no Scope element. -/
 theorem PlacedLane.calledEntered (formed : WellFormed program s) (lane : PlacedLane program s) {call : Occurrence}
     (member : call ∈ s.occurrences) (activity : ((program.element? call.element).bind (·.activity?)).isSome)
-    (variables : List (String × Value)) (definition : DefinitionRef) :
-    PlacedLane program (s.enterCalled program call variables definition).1 := by
+    (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    PlacedLane program (s.enterCalled program call variables definition businessKey).1 := by
   have notScope : ((program.element? call.element).bind (·.scope?)).isNone := by
     revert activity
     cases program.element? call.element with
@@ -256,11 +256,11 @@ theorem PlacedLane.calledEntered (formed : WellFormed program s) (lane : PlacedL
       show element.scope?.isNone = true
       rw [Laws.Step.activity?_scope? activity]
       rfl
-  have fresh := Laws.State.enterCalled_fresh formed program (formed.owned.occurrenceScopes call member) variables definition
+  have fresh := Laws.State.enterCalled_fresh formed program (formed.owned.occurrenceScopes call member) variables definition businessKey
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at fresh ⊢
   exact lane.grown formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ })
     (added := some { root := call.scope.child call.element (.fresh s.issuing s.issueNext)
-                     definition := some definition }) rfl fresh rfl
+                     definition := some definition, businessKey := businessKey }) rfl fresh rfl
     (fun _ same => by cases same; exact ⟨rfl, rfl⟩) (fun _ => rfl)
     (fun _ link => by simp only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child, Option.some.injEq] at link; exact link ▸ present_issued formed (formed.owned.occurrenceScopes call member))
     (fun _ _ named link _ => by simp only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child, Option.some.injEq] at link; cases named; subst link; exact occurrence_placed lane member)
@@ -518,8 +518,8 @@ theorem placedOccursAlongside (program : Program) : OccursAlongside program (Pla
       · rw [Laws.State.signal_eq]; exact made
     exact ⟨fun _ => occurrence_placed (held refs) member,
       present_issued formed (formed.owned.occurrenceScopes _ member)⟩))
-  enterCalled _ _ variables definition formed member _ _ activity _ held refs :=
-    (held refs).calledEntered formed member activity variables definition
+  enterCalled _ _ variables definition businessKey formed member _ _ activity _ held refs :=
+    (held refs).calledEntered formed member activity variables definition businessKey
 
 /-- `Step`'s own phases keep the placement lane under its premise; cancelling is
 `Proofs.Frame.FrameAlongside.cancelOccurrence`. -/

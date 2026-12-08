@@ -11,7 +11,7 @@
  */
 import {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
-  TimerScheduleTag, TriggerTag, WorkTag, assertNever, elementScope,
+  TimerScheduleTag, TriggerTag, WorkTag, allVariables, assertNever, copiedMappings, elementScope,
 } from "@bpmn-lean/kernel";
 import type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,
@@ -128,10 +128,11 @@ function activityVariant(
     case WorkTag.Rule:
       return "businessRuleTask";
     case WorkTag.Call: {
-      const mappings = [...work.payload.inputs, ...work.payload.outputs];
+      const copies = [...work.payload.inputs, ...work.payload.outputs];
+      const mappings = copiedMappings(copies);
       if (mappings.some(isDataAssociation)) return "callActivityScalarData";
-      return mappings.length > 0 || work.payload.propagateAllInputs || work.payload.propagateAllOutputs ||
-          work.payload.businessKey !== null
+      return mappings.length > 0 || allVariables(copies).length > 0 ||
+          work.payload.businessKeys.length > 0
         ? "callActivityVariableMappings"
         : "callActivity";
     }

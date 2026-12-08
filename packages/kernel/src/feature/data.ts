@@ -7,13 +7,18 @@
  */
 import {
   ExpressionTag,
+  ParameterNodeTag,
   SimpleBooleanTag,
   UndeclaredWrite,
   ValueTag,
   assertNever,
+  compareStrings,
+  mergeSort,
   programDeclares,
   programItemScope,
   type Expression,
+  type ParameterEntry,
+  type ParameterNode,
   type SimpleBoolean,
   type Value,
   unreadExpressionRefusal,
@@ -31,7 +36,7 @@ import {
   type ScopeOccurrenceId,
   type State,
 } from "../state.js";
-import { EvaluationTag, type Ctx, type Evaluation } from "../hooks.js";
+import { EvaluationTag, inValueDomain, type Ctx, type Evaluation } from "../hooks.js";
 import { declaring, owner, removeVariable, setVariable } from "../state/variables.js";
 
 export function lookup(variables: readonly Binding[], name: string): Value | null {
@@ -107,6 +112,138 @@ export function evaluate(context: EvalContext, expression: Expression): Evaluati
       return { tag: EvaluationTag.Unsupported, code: unreadExpressionRefusal(expression.form) };
   }
   return assertNever(expression);
+}
+
+/**
+ * A member of a built List or Map: a String List is the `ArrayList` of Strings CIB nests, a `list`, as the value domain
+ * has no String List below the root (DATA-SEMANTICS-SPEC "Values").
+ */
+function memberValue(value: Value): Value {
+  switch (value.tag) {
+    case ValueTag.StringList:
+      return { tag: ValueTag.List, items: value.items.map((item) => ({ tag: ValueTag.String, value: item })) };
+    case ValueTag.Null:
+    case ValueTag.Bool:
+    case ValueTag.Int:
+    case ValueTag.Decimal:
+    case ValueTag.Double:
+    case ValueTag.Date:
+    case ValueTag.String:
+    case ValueTag.List:
+    case ValueTag.Map:
+      return value;
+  }
+  return assertNever(value);
+}
+
+/**
+ * A map's entries as CIB's parse keeps them in its `TreeMap` (`BpmnParseUtil.java:182-190`): one per key text, the last
+ * in document order, since `put` replaces an equal key's value, ordered by Java's `String.compareTo` of the key texts
+ * (`ElValueProvider.java:51-54`), UTF-16 code-unit order, which JavaScript's `<` on strings is.
+ */
+export function evaluationOrder(entries: readonly ParameterEntry[]): readonly ParameterEntry[] {
+  const kept = entries.filter((entry, index) => !entries.slice(index + 1).some((later) => later.key === entry.key));
+  return mergeSort(kept, (left, right) => !(right.key < left.key));
+}
+
+/** `TreeMap.put` on String keys: an equal key's value is replaced in place, another key is added. */
+function putEntry(entries: readonly (readonly [string, Value])[], key: string, value: Value): readonly (readonly [string, Value])[] {
+  return entries.some(([name]) => name === key)
+    ? entries.map((entry) => (entry[0] === key ? [key, value] as const : entry))
+    : [...entries, [key, value] as const];
+}
+
+type Built = { readonly ok: true; readonly value: Value } | { readonly ok: false; readonly stop: Evaluation };
+
+const malformedTable: Built = { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.malformed" } };
+
+/** An evaluation as a construction step: a failure or `unsupported` ends the construction with its own code. */
+function fromEvaluation(evaluation: Evaluation): Built {
+  switch (evaluation.tag) {
+    case EvaluationTag.Value:
+      return { ok: true, value: evaluation.result };
+    case EvaluationTag.Failure:
+    case EvaluationTag.Unsupported:
+      return { ok: false, stop: evaluation };
+  }
+  return assertNever(evaluation);
+}
+
+/** A built Map's key: a String; admission admits a literal String key alone (`mapping.structuredParameter.keyExpression`). */
+function mapKey(key: Value): string | null {
+  switch (key.tag) {
+    case ValueTag.String:
+      return key.value;
+    case ValueTag.Null:
+    case ValueTag.Bool:
+    case ValueTag.Int:
+    case ValueTag.Decimal:
+    case ValueTag.Double:
+    case ValueTag.Date:
+    case ValueTag.StringList:
+    case ValueTag.List:
+    case ValueTag.Map:
+      return null;
+  }
+  return assertNever(key);
+}
+
+/**
+ * Node `position` of a structured value's table, built as CIB's providers build it: a leaf by the evaluator, a List's
+ * items in document order (`ListValueProvider.java:36-42`), a Map's entries in `evaluationOrder`, each key before its
+ * value (`MapValueProvider.java:37-43`), so an earlier duplicate's value is never evaluated. The first failure ends the
+ * construction. Every child is an earlier node, so the recursion ends.
+ */
+function parameterNode(evaluate: Ctx["evaluate"], context: EvalContext, nodes: readonly ParameterNode[], position: number): Built {
+  const node = nodes[position];
+  if (node === undefined) return malformedTable;
+  const child = (index: number): Built => (index < position ? parameterNode(evaluate, context, nodes, index) : malformedTable);
+  switch (node.tag) {
+    case ParameterNodeTag.Value:
+      return fromEvaluation(evaluate(context, node.body));
+    case ParameterNodeTag.List: {
+      const items: Value[] = [];
+      for (const index of node.items) {
+        const item = child(index);
+        if (!item.ok) return item;
+        items.push(memberValue(item.value));
+      }
+      return { ok: true, value: { tag: ValueTag.List, items } };
+    }
+    case ParameterNodeTag.Map: {
+      let built: readonly (readonly [string, Value])[] = [];
+      for (const entry of evaluationOrder(node.entries)) {
+        const key = fromEvaluation(evaluate(context, entry.keyValue));
+        if (!key.ok) return key;
+        const value = child(entry.value);
+        if (!value.ok) return value;
+        const name = mapKey(key.value);
+        // dynamic-only: admission admits a literal String key alone (`mapping.structuredParameter.keyExpression`).
+        if (name === null) return { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.keyExpression" } };
+        built = putEntry(built, name, memberValue(value.value));
+      }
+      return { ok: true, value: { tag: ValueTag.Map, entries: mergeSort(built, (left, right) => compareStrings(left[0], right[0]) <= 0) } };
+    }
+    case ParameterNodeTag.Script:
+      return { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.parameter.script" } };
+    case ParameterNodeTag.Several:
+      return { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.severalValues" } };
+  }
+  return assertNever(node);
+}
+
+/**
+ * `Hooks.construct`: the value a structured mapping source builds (CIB-EXT-0063), its root the table's last node,
+ * which must lie in the value domain under the program's bounds as every variable value does.
+ */
+export function construct(evaluate: Ctx["evaluate"], context: EvalContext, nodes: readonly ParameterNode[]): Evaluation {
+  if (nodes.length === 0) return { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.malformed" };
+  const built = parameterNode(evaluate, context, nodes, nodes.length - 1);
+  if (!built.ok) return built.stop;
+  // dynamic-only: a leaf embedding a context List or Map can carry the built value past the bounds (CIB-LIM-0084).
+  return inValueDomain(context.bounds, built.value)
+    ? { tag: EvaluationTag.Value, result: built.value }
+    : { tag: EvaluationTag.Unsupported, code: "mapping.valueOutsideDomain" };
 }
 
 /**

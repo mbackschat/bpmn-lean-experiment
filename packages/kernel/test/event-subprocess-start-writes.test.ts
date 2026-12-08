@@ -94,8 +94,8 @@ test("a Signal's variables at a process-level start land at the root", () => {
   const thrown: Json = {
     signal: {
       payload: {
-        signalRef: qName("Sig"), name: text("S"), payload: [mapping("note", literalValue(str("delivered")))], propagateAll: null,
-        localOnly: false, businessKey: null, asynchronous: false,
+        signalRef: qName("Sig"), name: text("S"), payload: [{ copy: { mapping: mapping("note", literalValue(str("delivered"))) } }],
+        businessKey: null, asynchronous: false,
       },
     },
   };
@@ -118,8 +118,8 @@ test("a handler that an interrupting sibling removes before its first wait refus
   const thrown: Json = {
     signal: {
       payload: {
-        signalRef: qName("Sig"), name: text("S"), payload: [mapping("note", literalValue(str("x")))], propagateAll: null,
-        localOnly: false, businessKey: null, asynchronous: false,
+        signalRef: qName("Sig"), name: text("S"), payload: [{ copy: { mapping: mapping("note", literalValue(str("x"))) } }],
+        businessKey: null, asynchronous: false,
       },
     },
   };

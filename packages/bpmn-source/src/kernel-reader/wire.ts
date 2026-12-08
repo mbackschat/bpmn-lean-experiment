@@ -3,6 +3,8 @@
  * every field, a nullary constructor a string, any other constructor `{"<name>": {<arguments>}}`. The reader builds
  * this form directly so `@bpmn-lean/bpmn-source` needs no dependency on the kernel package.
  */
+import type { BpmnElementType } from "./element-types.js";
+
 export type KernelJson = null | boolean | number | string | KernelJson[] | { [key: string]: KernelJson };
 
 /** Exhaustiveness witness for every `switch` over a reader enum; no such switch has a `default:` arm. */
@@ -48,6 +50,7 @@ export enum DeploymentForm {
   FormDataRepeated = "formDataRepeated",
   ValidatorWithoutConfig = "validatorWithoutConfig",
   ConstraintUnregistered = "constraintUnregistered",
+  HistoryTimeToLiveInvalid = "historyTimeToLiveInvalid",
 }
 
 /** One `Kernel.DeploymentFact`: the form and the source identifier of the element it is about, `null` without one. */
@@ -55,8 +58,12 @@ export type DeploymentFactJson = Readonly<{ kind: DeploymentForm; element: strin
 
 /** An expression the kernel reads no text of (`Kernel.UnreadExpression`), which admission refuses. */
 export const unread = (form: KernelJson): KernelJson => ctor("unread", { form });
-export const mapping = (target: string, source: KernelJson, dialect: MappingSyntax, sources: readonly string[] = [],
-  scopeLocal = false): KernelJson => ({ target, source, dialect, sources: [...sources], scopeLocal });
+/** A mapping whose source is the expression `body` (`Kernel.MappingSource.expression`). */
+export const mapping = (target: string, body: KernelJson, dialect: MappingSyntax, sources: readonly string[] = [],
+  scopeLocal = false): KernelJson => ({ target, source: ctor("expression", { body }), dialect, sources: [...sources], scopeLocal });
+/** A `camunda:inputParameter` or `outputParameter` whose value is built from the node table `nodes`, root last. */
+export const structuredMapping = (target: string, nodes: KernelJson[]): KernelJson =>
+  ({ target, source: ctor("structured", { nodes }), dialect: MappingSyntax.IoParameter, sources: [], scopeLocal: false });
 export const subscription = (trigger: KernelJson, outputs: KernelJson[] = [], alternatives: KernelJson[] = [],
   parallelMultiple = false, definitionRefs: readonly string[] = []): KernelJson =>
   ({ trigger, outputs, alternatives, parallelMultiple, definitionRefs: [...definitionRefs] });
@@ -135,8 +142,13 @@ export type KernelProfileOptions = Readonly<{
   levelEnd: "required" | "implicit";
   linkCatchInflow: "refused" | "passesOn";
   gatewayFlows: "mergeOrSplit" | "passThrough";
+  implementationKeys: "refused" | "opaque";
+  calledBusinessKey: "refused" | "evaluated";
+  startForm: "refused" | "initialMetadata";
+  initiator: "refused" | "installsActor";
+  structuredParameters: "refused" | "built";
   defaultRetryCycle: string | null;
-  inertExtensions: { elementType: string; name: { namespace: string | null; localName: string } }[];
+  inertExtensions: { name: { namespace: string | null; localName: string }; form: "attribute" | "element"; readOn: string[] }[];
 }>;
 
 /** The kernel IL's `Bounds` in its wire form. */
@@ -157,6 +169,140 @@ export type KernelBounds = Readonly<{
 const valueBounds: KernelBounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
 };
+
+/** CIB's extension namespace (`BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS`). */
+export const camundaNamespace = "http://camunda.org/schema/1.0/bpmn";
+/** The Camunda Modeler's namespace, which CIB never reads (`util/xml/Element.java:130-136`). */
+const modelerNamespace = "http://camunda.org/schema/modeler/1.0";
+
+type InertExtensionJson = KernelProfileOptions["inertExtensions"][number];
+/** The entry of an item inert on every element type but those CIB reads it on (`readOn`). */
+const inertEntry = (form: InertExtensionJson["form"], namespace: string, localName: string, readOn: readonly BpmnElementType[]): InertExtensionJson =>
+  ({ name: { namespace, localName }, form, readOn: [...readOn] });
+
+/**
+ * The flow nodes CIB parses into an activity (`BpmnParse#parseActivity`, `BpmnParse.java:1374-1417`, the start and boundary
+ * Events by their own parsers): each reads its `jobPriority` (`createActivityOnScope`, `:1915`) and its asynchronous
+ * continuation (`parseAsynchronousContinuation`, `:2435-2443`, through `:2412-2427` or `:3281`). CIB ignores an Ad-Hoc
+ * Sub-Process and a Complex Gateway with a warning (`:1416-1417`), reading neither.
+ */
+const parsedFlowNodes: readonly BpmnElementType[] = [
+  "bpmn:StartEvent", "bpmn:IntermediateCatchEvent", "bpmn:IntermediateThrowEvent", "bpmn:BoundaryEvent", "bpmn:EndEvent",
+  "bpmn:ExclusiveGateway", "bpmn:InclusiveGateway", "bpmn:ParallelGateway", "bpmn:EventBasedGateway", "bpmn:Task",
+  "bpmn:ManualTask", "bpmn:UserTask", "bpmn:ScriptTask", "bpmn:ServiceTask", "bpmn:SendTask", "bpmn:ReceiveTask",
+  "bpmn:BusinessRuleTask", "bpmn:SubProcess", "bpmn:Transaction", "bpmn:CallActivity",
+];
+
+/**
+ * The elements `parseServiceTaskLike` reads an implementation from (`:2264-2275`): a Service Task (`:2240`), a Business
+ * Rule Task (`:2331`, without `decisionRef`), a Send Task (`:2508-2514`) and the Message Event Definition of a Message
+ * intermediate throw or end Event (`:1630-1653`, `:3137-3184`). The table reads the element type alone, so a Business Rule
+ * Task with `decisionRef`, a Send Task without an implementation and a catch's Message Event Definition stay read too.
+ */
+const implementationElements: readonly BpmnElementType[] = [
+  "bpmn:ServiceTask", "bpmn:BusinessRuleTask", "bpmn:SendTask", "bpmn:MessageEventDefinition",
+];
+
+/**
+ * The `bpmn:property` CIB reads (`parseProperties`, `:4195-4283`), only a User Task's (`:2801`); the table reads the element
+ * type alone, so every Property stays read.
+ */
+const propertyElement: readonly BpmnElementType[] = ["bpmn:Property"];
+
+/**
+ * CIB's read map of the Camunda attributes (CIB-AGR-0038): every attribute name of the Camunda extension schema and every
+ * other name `BpmnParse` reads from a BPMN element, with the element types it reads it on, at pinned `834a9874`. The
+ * attribute is inert on every other element type. CIB reads an attribute only in the Camunda namespace or its Activiti
+ * alternative (`util/xml/Element.java:130-136`). The register's table cites each read site; `historyTimeToLive`,
+ * `isStartableInTasklist` and the Modeler's names are their own entries'.
+ */
+const camundaReadMap: ReadonlyArray<readonly [localName: string, readOn: readonly BpmnElementType[]]> = [
+  ["assignee", ["bpmn:UserTask"]],
+  ["async", [...parsedFlowNodes, "bpmn:MultiInstanceLoopCharacteristics", "bpmn:SignalEventDefinition"]],
+  ["asyncAfter", [...parsedFlowNodes, "bpmn:MultiInstanceLoopCharacteristics"]],
+  ["asyncBefore", [...parsedFlowNodes, "bpmn:MultiInstanceLoopCharacteristics"]],
+  ["calledElementBinding", ["bpmn:CallActivity"]],
+  ["calledElementTenantId", ["bpmn:CallActivity"]],
+  ["calledElementVersion", ["bpmn:CallActivity"]],
+  ["calledElementVersionTag", ["bpmn:CallActivity"]],
+  ["candidateGroups", ["bpmn:UserTask"]],
+  ["candidateStarterGroups", ["bpmn:Process"]],
+  ["candidateStarterUsers", ["bpmn:Process"]],
+  ["candidateUsers", ["bpmn:UserTask"]],
+  ["caseBinding", ["bpmn:CallActivity"]],
+  ["caseRef", ["bpmn:CallActivity"]],
+  ["caseTenantId", ["bpmn:CallActivity"]],
+  ["caseVersion", ["bpmn:CallActivity"]],
+  ["class", implementationElements],
+  ["collection", ["bpmn:MultiInstanceLoopCharacteristics"]],
+  ["decisionRef", ["bpmn:BusinessRuleTask"]],
+  ["decisionRefBinding", ["bpmn:BusinessRuleTask"]],
+  ["decisionRefTenantId", ["bpmn:BusinessRuleTask"]],
+  ["decisionRefVersion", ["bpmn:BusinessRuleTask"]],
+  ["decisionRefVersionTag", ["bpmn:BusinessRuleTask"]],
+  ["delegateExpression", implementationElements],
+  ["dst", propertyElement],
+  ["dstExpr", propertyElement],
+  ["dueDate", ["bpmn:UserTask"]],
+  ["elementVariable", ["bpmn:MultiInstanceLoopCharacteristics"]],
+  ["errorCodeVariable", ["bpmn:ErrorEventDefinition"]],
+  ["errorMessage", ["bpmn:Error"]],
+  ["errorMessageVariable", ["bpmn:ErrorEventDefinition"]],
+  ["escalationCodeVariable", ["bpmn:EscalationEventDefinition"]],
+  ["exclusive", [...parsedFlowNodes, "bpmn:MultiInstanceLoopCharacteristics", "bpmn:TimerEventDefinition"]],
+  ["expression", implementationElements],
+  ["followUpDate", ["bpmn:UserTask"]],
+  ["formHandlerClass", ["bpmn:StartEvent", "bpmn:UserTask"]],
+  ["formKey", ["bpmn:StartEvent", "bpmn:UserTask"]],
+  ["formRef", ["bpmn:StartEvent", "bpmn:UserTask"]],
+  ["formRefBinding", ["bpmn:StartEvent", "bpmn:UserTask"]],
+  ["formRefVersion", ["bpmn:StartEvent", "bpmn:UserTask"]],
+  ["initiator", ["bpmn:StartEvent"]],
+  ["jobPriority", [...parsedFlowNodes, "bpmn:Process"]],
+  ["link", propertyElement],
+  ["linkExpr", propertyElement],
+  ["mapDecisionResult", ["bpmn:BusinessRuleTask"]],
+  ["priority", ["bpmn:UserTask"]],
+  ["resource", ["bpmn:ScriptTask", "bpmn:Expression", "bpmn:FormalExpression"]],
+  ["resultVariable", [...implementationElements, "bpmn:ScriptTask"]],
+  ["resultVariableName", [...implementationElements, "bpmn:ScriptTask"]],
+  ["src", propertyElement],
+  ["srcExpr", propertyElement],
+  ["taskPriority", [...implementationElements, "bpmn:Process"]],
+  ["topic", implementationElements],
+  ["type", [...implementationElements, ...propertyElement]],
+  ["variableEvents", ["bpmn:ConditionalEventDefinition"]],
+  ["variableMappingClass", ["bpmn:CallActivity"]],
+  ["variableMappingDelegateExpression", ["bpmn:CallActivity"]],
+  ["variableName", ["bpmn:ConditionalEventDefinition"]],
+  ["versionTag", ["bpmn:Process"]],
+  // The schema gives these only Camunda extension elements, where CIB reads them without a namespace
+  // (`BpmnParseUtil.java:119-248`, `BpmnParse.java`); it reads none from a BPMN element.
+  ...["businessKey", "config", "datePattern", "default", "defaultValue", "event", "id", "key", "label", "local", "name",
+    "readable", "required", "source", "sourceExpression", "stringValue", "target", "value", "variable", "variables",
+    "writeable"].map((localName) => [localName, []] as const),
+];
+
+/**
+ * AD1's inert table of the selected relations, one register entry per item: each names the items, by expanded name and
+ * form, CIB gives no effect at the observation boundary on every element type outside their `readOn`.
+ */
+function inertExtensions(selects: (id: string) => boolean): InertExtensionJson[] {
+  return [
+    // CIB reads it on the Process for history alone, and nowhere else.
+    ...(selects("CIB-AGR-0034") ? [inertEntry("attribute", camundaNamespace, "historyTimeToLive", [])] : []),
+    // CIB reads it on the Process for the repository's start list alone, and nowhere else.
+    ...(selects("CIB-AGR-0035") ? [inertEntry("attribute", camundaNamespace, "isStartableInTasklist", [])] : []),
+    ...(selects("CIB-AGR-0036") ? [inertEntry("attribute", modelerNamespace, "executionPlatform", []),
+      inertEntry("attribute", modelerNamespace, "executionPlatformVersion", [])] : []),
+    // CIB reads it only as an external task's handler input, from these types (`:2553-2561`, `:1648-1652`, `:3178-3182`);
+    // the reader carries it there as a typed field, so it stays retained, and refused, only on a Business Rule Task with
+    // `decisionRef` or a throw of no Message, which CIB ignores too but the element type cannot tell apart.
+    ...(selects("CIB-AGR-0037") ? [inertEntry("element", camundaNamespace, "properties",
+      ["bpmn:ServiceTask", "bpmn:SendTask", "bpmn:BusinessRuleTask", "bpmn:IntermediateThrowEvent", "bpmn:EndEvent"])] : []),
+    ...(selects("CIB-AGR-0038") ? camundaReadMap.map(([localName, readOn]) => inertEntry("attribute", camundaNamespace, localName, readOn)) : []),
+  ];
+}
 
 /**
  * The kernel options a profile selects, derived from its CIB relation identifiers
@@ -218,9 +364,14 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     calledElementResolution: selects("CIB-EXT-0045") ? "cibKey" : "qualifiedName",
     messageThrowForms: selects("CIB-EXT-0039", "CIB-INT-0027") ? "cibForms" : "refused",
     deploymentErrors: selects("CIB-LIM-0075") ? "cibDeployment" : "bpmnValidity",
-    // No relation selects these yet: A4 the handler escalation reading, and the job model's stage the engine-wide default
+    // No relation selects these yet: A4 the handler escalation reading and the job model's stage the engine-wide default
     // cycle (AD8); each alternative is refused at admission until then.
     handlerEscalation: "passesHandler",
+    implementationKeys: selects("CIB-EXT-0061") ? "opaque" : "refused",
+    calledBusinessKey: selects("CIB-EXT-0059") ? "evaluated" : "refused",
+    startForm: selects("CIB-EXT-0060") ? "initialMetadata" : "refused",
+    initiator: selects("CIB-EXT-0062") ? "installsActor" : "refused",
+    structuredParameters: selects("CIB-EXT-0063") ? "built" : "refused",
     taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
     soleConditionalOutflow: selects("CIB-EXT-0053") ? "evaluated" : "refused",
     startOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",
@@ -228,7 +379,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     linkCatchInflow: selects("CIB-EXT-0056") ? "passesOn" : "refused",
     gatewayFlows: selects("CIB-EXT-0057") ? "passThrough" : "mergeOrSplit",
     defaultRetryCycle: null,
-    inertExtensions: [],
+    inertExtensions: inertExtensions(selects),
   };
 }
 

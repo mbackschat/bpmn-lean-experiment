@@ -94,7 +94,7 @@ test("a fan-out machine of 10,000 pending items crosses the wire flat and comes 
     tag: PendingTag.Intent,
     emitter: "I",
     intent: { address: { tag: SignalAddressTag.Named, name: "S" }, variables: [], businessKey: null,
-      origin: { processInstanceId: "I", element: "Throw", activation: index + 1 } },
+      origin: { processInstanceId: "I", element: "Throw", activation: index + 1 }, issuer: null },
   } as const));
   const machine = fanOutBegin("c", intents, populationCapacity.receivers);
   const wire = binding.machineToWire(machine);

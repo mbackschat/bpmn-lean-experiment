@@ -362,7 +362,7 @@ theorem runsFramed_occursAlongside (program : Program) : OccursAlongside program
   raise s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.carry (.equal rfl rfl rfl rfl)
-  enterCalled s call variables definition formed _ _ _ _ _ kept := by
+  enterCalled s call variables definition businessKey formed _ _ _ _ _ kept := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]
     refine kept.carry (.grow (fun entry inside => ?_)
       (fun _ inside => Laws.State.mem_scopeList_insert_of formed.distinct.scopesKeyed inside

@@ -3,7 +3,7 @@
  * process is bound to, a program's identity and a Call Activity's selector, with the one query that says which carried
  * definitions a selector admits. Part of `il/types.ts`, which re-exports it.
  */
-import { type Expression, type Mapping, type ValueSource, ValueSourceTag } from "./expression.js";
+import { type Expression, type ValueSource, ValueSourceTag, type VariableCopy } from "./expression.js";
 import { parseJavaInt } from "./lexical.js";
 import { CalledElementResolution, type QName } from "./options.js";
 
@@ -22,25 +22,19 @@ export type CallBinding =
 
 /**
  * `calledElement` is the attribute's text, `calledQName` the QName the reader resolved it to: `null` for an expression
- * or a prefix without a namespace binding (`Semantic.xsd` types `calledElement` as `xsd:QName`, PC-SCOPE-03).
+ * or a prefix without a namespace binding (`Semantic.xsd` types `calledElement` as `xsd:QName`, PC-SCOPE-03). `inputs`
+ * and `outputs` are each direction's copy list in document order, its Data Associations, then its `camunda:in` or
+ * `camunda:out` entries (`VariableCopy`); admission refuses a `variables="all"` entry (`work.call.propagateAll`), a
+ * `local="true"` one first (`mapping.local`).
  */
 export interface CallWork {
   readonly calledElement: ValueSource;
   readonly calledQName: QName | null;
   readonly binding: CallBinding;
   readonly tenant: ValueSource | null;
-  readonly businessKey: Expression | null;
-  readonly inputs: readonly Mapping[];
-  readonly outputs: readonly Mapping[];
-  readonly propagateAllInputs: boolean;
-  readonly propagateAllOutputs: boolean;
-  /**
-   * A `variables="all"` copy written `local="true"`: an input copies only the calling execution's own variables, an
-   * output writes every variable local to the Call Activity's execution (`BpmnParse.java:4088-4090`, `:4107-4108`);
-   * admission refuses either (`mapping.local`).
-   */
-  readonly propagateAllInputsLocal: boolean;
-  readonly propagateAllOutputsLocal: boolean;
+  readonly businessKeys: readonly Expression[];
+  readonly inputs: readonly VariableCopy[];
+  readonly outputs: readonly VariableCopy[];
 }
 
 /**
@@ -60,7 +54,9 @@ export interface DefinitionRef {
 
 /**
  * `namespace` is the root process's Definitions' `targetNamespace`, so that a Call resolved by QName can tell the root
- * process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal.
+ * process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal. `version` is the
+ * version a host's deployment gives the root's process definition and `versionTag` its `camunda:versionTag`, as
+ * `DefinitionRef` carries a called process's; the kernel reads neither.
  */
 export interface ProgramIdentity {
   readonly processId: string;
@@ -68,6 +64,8 @@ export interface ProgramIdentity {
   readonly sourceSha256: string;
   readonly profile: string;
   readonly deployment: number | null;
+  readonly version: number | null;
+  readonly versionTag: string | null;
 }
 
 /** Lean's derived `DecidableEq DefinitionRef`. */

@@ -167,7 +167,7 @@ def fromValue : Value → Eval JVal
   | .bool value => .ok (.bool value)
   | .int value => .ok (.int value .unknown)
   | .decimal coefficient scale => .ok (.decimal coefficient scale)
-  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => limit "value-kind"
   | .string value => .ok (.string value)
   | .stringList items => .ok (.list (items.map Value.string))

@@ -555,11 +555,11 @@ theorem logged_start
     obtain ⟨clocked, _, _, rest⟩ := rest
     obtain ⟨byBody, stepped, settling, made⟩ := rest
     have seeded : WellFormed (Laws.Step.inputCtx hooks program (.start payload)).program
-          (((State.initial payload.instanceId payload.variables payload.businessKey).signal
+          (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal
             (.armScope State.root)).queueBatch (.ofRoot .seed)) ∧
         BeginsKept (Laws.Step.inputCtx hooks program (.start payload)).program ∅ {}
-          (State.initial payload.instanceId payload.variables payload.businessKey).issuing
-          (((State.initial payload.instanceId payload.variables payload.businessKey).signal
+          (State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).issuing
+          (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal
             (.armScope State.root)).queueBatch (.ofRoot .seed)) := by
       rw [Laws.Step.inputCtx_program]
       exact ⟨formed.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) Laws.Step.groupsApart_none (Laws.State.Journalled.seed _) (initial _ _ _ _),

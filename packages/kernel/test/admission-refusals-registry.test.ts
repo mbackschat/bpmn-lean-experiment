@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admitLocated, decodeProgram } from "./lean-paired.ts";
+import { admitAll, admitLocated, Check, decodeProgram } from "./lean-paired.ts";
 import {
   activity, append, base, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
   refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
@@ -55,6 +55,10 @@ const recording = (kind: string, element: string | null, deploymentErrors: strin
   withOptions({ ...program, deploymentFacts: [{ kind, element }] }, { deploymentErrors });
 
 /** One row per deployment fact: refused under `cibDeployment`, admitted under `bpmnValidity` (CIB-LIM-0075). */
+const ttlName = { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "historyTimeToLive" };
+const ttlInert = (form: string, readOn: readonly string[] = []): Json => ({ name: ttlName, form, readOn: [...readOn] });
+const ttlRetained: Json = { name: ttlName, elementType: "bpmn:Process", element: "Process_SimpleBooleanChoice", form: "attribute" };
+
 const deploymentRow = (code: string, kind: string, description: string): Row => ({
   code,
   description: `${description}, under CIB's deployment errors`,
@@ -138,12 +142,18 @@ export const rows: readonly Row[] = [
     control: calledProcess({}, true, [activity("QT", "manual")]),
   },
   {
-    // AD1: no profile-selected inert table exists yet, so every retained extension attribute is refused.
+    // AD1: an inert entry matches its expanded name and form; an element of the same name stays refused.
     code: "extension.retained",
-    description: "a retained extension attribute",
-    mutate: (program) => ({ ...program, retainedExtensions: [{ name: { namespace: "http://camunda.org/schema/1.0/bpmn",
-      localName: "historyTimeToLive" }, elementType: "bpmn:Process", element: "Process_SimpleBooleanChoice", value: "P180D" }] }),
-    control: (program) => ({ ...program, retainedExtensions: [] }),
+    description: "a retained extension attribute the inert table lists only as an element",
+    mutate: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("element")] }), retainedExtensions: [ttlRetained] }),
+    control: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("attribute")] }), retainedExtensions: [ttlRetained] }),
+  },
+  {
+    // AD1: an entry is inert on every element type but those CIB reads it on (`readOn`), where it stays refused.
+    code: "extension.retained",
+    description: "a retained extension attribute on an element type its inert entry's readOn lists",
+    mutate: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("attribute", ["bpmn:Process"])] }), retainedExtensions: [ttlRetained] }),
+    control: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("attribute", ["bpmn:SubProcess"])] }), retainedExtensions: [ttlRetained] }),
   },
   {
     code: "event.multipleDefinitions",
@@ -167,6 +177,7 @@ export const rows: readonly Row[] = [
   deploymentRow("deployment.formData.repeated", "formDataRepeated", "a second camunda:formData of one element"),
   deploymentRow("deployment.formField.validatorWithoutConfig", "validatorWithoutConfig", "a form field's validator constraint without a config"),
   deploymentRow("deployment.formField.constraintUnregistered", "constraintUnregistered", "a form field constraint no default validator has"),
+  deploymentRow("deployment.historyTimeToLive", "historyTimeToLiveInvalid", "a Process historyTimeToLive CIB's parse refuses"),
 ];
 
 refusalTests("registry", rows);
@@ -198,7 +209,7 @@ test("registry: a deployment fact is refused last and names its source element",
   const recorded = recording("collaborationRepeated", "C2", "cibDeployment");
   const decoded = decodeProgram(wired(recorded(base())));
   assert.ok(decoded.ok);
-  assert.deepEqual(admitLocated(decoded.value), { code: "deployment.collaboration.repeated", element: "C2", related: [] });
+  assert.deepEqual(admitLocated(decoded.value), { code: "deployment.collaboration.repeated", element: "C2", related: [], property: null });
   assert.equal(refusalOf(recorded(task(activity("T", sendWork()))(base()))), refusalOf(task(activity("T", sendWork()))(base())));
 });
 
@@ -233,4 +244,83 @@ test("registry: the first refused element in program order is reported", () => {
   assert.equal(refusalOf(append(task(send)(base()), script)), "work.send");
   assert.equal(refusalOf(withFlows(append(replace(base(), "T", script), activity("Y", sendWork(), { incoming: [], outgoing: [] })),
     flow("sx", "S", "X"), flow("xe", "X", "E"))), "work.script");
+});
+
+/** The decoded program of `json`, wired unless `raw`. */
+function decoded(json: Json, raw = false) {
+  const result = decodeProgram(raw ? json : wired(json));
+  assert.ok(result.ok, result.ok ? "" : result.refusal);
+  return result.value;
+}
+
+/** `S -> T -> U -> E`, where `T` and `U` are Send Tasks, which no profile admits. */
+const twoSends = (program: Json): Json => ({ ...program,
+  elements: [start("S"), activity("T", sendWork()), activity("U", sendWork()), end("E")],
+  flows: [flow("f1", "S", "T"), flow("fu", "T", "U"), flow("f2", "U", "E")] });
+
+test("registry: an admitted program's report holds no refusal and skips no check", () => {
+  assert.deepEqual(admitAll(decoded(base())), { refusals: [], skipped: [] });
+});
+
+test("registry: every refused element is reported in program order, and the first is the located refusal", () => {
+  const program = decoded(twoSends(base()));
+  const report = admitAll(program);
+  assert.deepEqual(report.refusals.map((refusal) => refusal.element), ["T", "U"]);
+  assert.equal(report.refusals[0]!.code, report.refusals[1]!.code);
+  assert.deepEqual(admitLocated(program), report.refusals[0]);
+});
+
+test("registry: a refused check skips every check that reads its guarantee, and the report says which", () => {
+  // An element's refusal skips the start, loop, fan-out, order and Conditional checks, which read admitted element
+  // shapes, but not the name checks and deployment facts.
+  const report = admitAll(decoded(twoSends(base())));
+  assert.deepEqual(report.skipped, [Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions]);
+});
+
+test("registry: a retained extension, a process not marked executable and a refused DMN resource skip no element check", () => {
+  // Nothing after those checks reads their guarantee, so each refusal is reported beside the elements' refusals.
+  const planted = { ...twoSends(base()), executable: false, retainedExtensions: [ttlRetained],
+    decisionResources: [{ sourceSha256: "0".repeat(64), namespace: "urn:other", expressionLanguage: null, decisions: [] }] };
+  const report = admitAll(decoded(planted));
+  assert.deepEqual(report.refusals.map((refusal) => [refusal.code, refusal.element]), [
+    ["process.notExecutable", (base().identity as Json).processId as string],
+    ["extension.retained", "Process_SimpleBooleanChoice"], ["decision.namespace", null],
+    ["work.send", "T"], ["work.send", "U"]]);
+  assert.deepEqual(report.skipped, [Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions]);
+});
+
+test("registry: a dangling reference skips every check that looks anything up", () => {
+  // Every lookup a later check makes assumes the references resolve; the executable marks, declarations, retained
+  // extensions and DMN resources look nothing up, so they still run.
+  const dangling = { ...base(), flows: [...(base().flows as Json[]), flow("fx", "T", "Nowhere")] };
+  const report = admitAll(decoded(dangling, true));
+  assert.equal(report.refusals.length, 1);
+  assert.deepEqual(report.skipped, [Check.Membership, Check.Options, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows,
+    Check.Elements, Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions,
+    Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts]);
+});
+
+test("registry: a deployment fact is reported beside an element's refusal, after it", () => {
+  // The planted element refusal would skip the facts if they kept the default prerequisite.
+  const program = decoded(recording("collaborationRepeated", "C2", "cibDeployment")(twoSends(base())));
+  const report = admitAll(program);
+  assert.deepEqual(report.refusals.map((refusal) => [refusal.code, refusal.element]).slice(2),
+    [["deployment.collaboration.repeated", "C2"]]);
+  assert.equal(admitLocated(program)!.element, "T");
+});
+
+test("registry: every deployment fact is reported, in the order the reader recorded them", () => {
+  const recorded = withOptions({ ...base(), deploymentFacts: [{ kind: "collaborationRepeated", element: "C2" },
+    { kind: "signalWithoutName", element: "G1" }] }, { deploymentErrors: "cibDeployment" });
+  assert.deepEqual(admitAll(decoded(recorded)).refusals.map((refusal) => refusal.code),
+    ["deployment.collaboration.repeated", "deployment.signal.unnamed"]);
+});
+
+test("registry: each process level's refusal names its process, the root's by its identifier and a called one's by its key", () => {
+  const both = { ...calledProcess({}, false)(base()), executable: false };
+  const root = (base().identity as Json).processId as string;
+  assert.deepEqual(admitAll(decoded(both)).refusals.map((refusal) => [refusal.code, refusal.element]),
+    [["process.notExecutable", root], ["process.notExecutable", "Q"]]);
+  const startless = admitAll(decoded(calledWithoutStart(base()))).refusals;
+  assert.deepEqual(startless.map((refusal) => [refusal.code, refusal.element]), [["process.withoutStart", "Q"]]);
 });

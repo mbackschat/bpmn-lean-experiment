@@ -145,8 +145,9 @@ test("a decision task names its decision literally and carries its tenant; a del
   const task = ((result as Extract<KernelRead, { kind: "read" }>).program as Json).elements
     .find((entry: Json) => entry.activity?.header.id === "R");
   assert.deepEqual(task.activity.payload.work.rule.payload.tenant, { literal: { value: "t" } });
-  assert.equal(await refusal(dmn(scoreTable(["-"])), `<bpmn:businessRuleTask id="R" camunda:decisionRef="d" camunda:class="x.Y"/>`),
-    ReadRefusalCode.UnknownExtension);
+  const delegate = await read(dmn(scoreTable(["-"])), `<bpmn:businessRuleTask id="R" camunda:decisionRef="d" camunda:class="x.Y"/>`);
+  assert.deepEqual(delegate.kind === "read" && (delegate.program as Json).retainedExtensions.map((entry: Json) => entry.name.localName),
+    ["class"]);
 });
 
 test("what the reader cannot read faithfully is refused with its stable code", async () => {

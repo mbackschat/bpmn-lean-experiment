@@ -32,7 +32,7 @@ structure Traits where
   instanceBody : Option Bool := none
   beginsWithoutToken : Bool := false
   raises : Bool := false
-  handlerKey : Option String := none
+  delegateRoot : Option String := none
 
 /-- The targets of the mappings CIB itself performs: every one except a BPMN Data Association, which it never runs. -/
 def writtenTargets (mappings : List Mapping) : List String :=
@@ -52,8 +52,8 @@ def traits : Work → Traits
   | .receive _ => { mapsData := true, instanceBody := some false }
   | .service work =>
     { mapsData := true, compensable := true, instanceBody := some false, beginsWithoutToken := true, raises := true
-      handlerKey := work.handlerKey }
-  | .send work => { raises := true, handlerKey := work.handlerKey }
+      delegateRoot := work.delegateRoot }
+  | .send work => { raises := true, delegateRoot := work.delegateRoot }
   | .script _ => { instanceBody := some false }
   | .rule _ => { mapsData := true }
   | .call _ => { compensable := true, instanceBody := some false, raises := true }
@@ -61,7 +61,7 @@ def traits : Work → Traits
 /-- The names CIB installs from a work: its results (`Work.results`) and a Call's mapping targets, those of its input
 mappings among them, which the called instance receives. -/
 def workNames (work : Work) : List String :=
-  work.results ++ ((work.call?).map fun call => writtenTargets (call.inputs ++ call.outputs)).getD []
+  work.results ++ ((work.call?).map fun call => writtenTargets (copiedMappings (call.inputs ++ call.outputs))).getD []
 
 /-- The work one instance of a Multi-Instance Activity may do: `some submits`, where `submits` says whether its
 completion submits the loop's output data item, or `none` for work no instance may do. -/
@@ -102,12 +102,19 @@ def jobs (envelope : Envelope) : Option String :=
   else if cycles.any (!·.isEmpty) then some "job.retryCycle"
   else none
 
-/-- A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
-(`BpmnParse.java:1009-1012`), and its start form's `camunda:formRef` (`BpmnParse.java:1050-1075`); the kernel has no
-starting user or form reference, so both are refused while carried. -/
-def startExtensions (payload : StartPayload) : Option String :=
-  if payload.initiator.isSome then some "start.initiator"
-  else if payload.formRef.isSome then some "start.formRef"
+/-- What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads, so each is refused
+while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
+(`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable scope
+(`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it; then the job
+settings in `jobs`' order; then an asynchronous continuation, refused as `asynchronous` names it for the element's
+position (`job.asynchronous.<position>`). -/
+def eventEnvelope (asynchronous : String) (finish : Bool) (envelope : EventEnvelope) : Option String :=
+  if finish && !envelope.outputs.isEmpty then some "event.inputOutput.endOutput"
+  else if !(envelope.inputs.isEmpty && envelope.outputs.isEmpty) then some "event.inputOutput"
+  else if envelope.retryCycles.length > 1 then some "job.retryCycleRepeated"
+  else if envelope.exclusive.isSome then some "job.exclusive"
+  else if !envelope.retryCycles.isEmpty then some "job.retryCycle"
+  else if envelope.asyncBefore || envelope.asyncAfter then some asynchronous
   else none
 
 /-- The names CIB installs from the model as variables an expression may read: every element's parameter targets and
@@ -123,7 +130,7 @@ def declaredNames (program : Program) : List String :=
 
 /-- CIB resolves a delegate token against the variables before its beans (`JuelExpressionManager.java:144-150`), so a
 declared name equal to it shadows the handler and the job fails (CIB-LIM-0017). -/
-def handlerKey (program : Program) : Option String → Option String
+def delegateRoot (program : Program) : Option String → Option String
   | none => none
   | some token => if (declaredNames program).contains token then some "work.handlerKeyName" else none
 
@@ -140,7 +147,7 @@ so a missing or blank name is refused (CIB-LIM-0022). -/
 def receive (options : ProfileOptions) (work : ReceiveWork) (envelope : Envelope) : Option String :=
   let unnamed := options.messageNames == .addresses && work.message.messageRef.isSome
   let readsDataOutput (mapping : Mapping) : Bool :=
-    mapping.dialect == .dataAssociation && match mapping.source with
+    mapping.dialect == .dataAssociation && mapping.source.expression?.any fun
       | .variable name => work.dataOutputs.any (·.id == name)
       | .juel _ => false
       | .simpleBoolean _ => false
@@ -165,8 +172,10 @@ exactly one input and one output Data Association, the scalar interface the read
 with CIB variable mappings, has no correspondence it could read. -/
 def dataCorrespondence (work : CallWork) : Option String :=
   let isData (mapping : Mapping) : Bool := mapping.dialect == .dataAssociation
-  let mappings := work.inputs ++ work.outputs
-  if mappings.any isData && (work.inputs.length != 1 || work.outputs.length != 1 || !mappings.all isData) then
+  let inputs := copiedMappings work.inputs
+  let outputs := copiedMappings work.outputs
+  let mappings := inputs ++ outputs
+  if mappings.any isData && (inputs.length != 1 || outputs.length != 1 || !mappings.all isData) then
     some "work.call.dataCorrespondence"
   else none
 
@@ -224,7 +233,7 @@ only within the caller's document; a callee of another deployment has no corresp
 (CIB-LIM-0035). -/
 def dataAcrossDeployments (program : Program) (header : Header) (work : CallWork) : Option String :=
   let deployment := program.callerDeployment header
-  if (work.inputs ++ work.outputs).any (·.dialect == .dataAssociation) &&
+  if (copiedMappings (work.inputs ++ work.outputs)).any (·.dialect == .dataAssociation) &&
       ((boundProcess program header work).map (·.definition.deployment)).any (· != deployment) then
     some "work.call.dataAcrossDeployments"
   else none
@@ -253,11 +262,13 @@ def call (program : Program) (header : Header) (work : CallWork) : Option String
     | [] => some "work.call.calledProcessMissing"
     | _ :: _ :: _ => some "work.call.ambiguous"
   element <|> callBinding resolution work.binding <|> selected <|> cycle program header work <|>
-    (if work.outputs.any (multiInstanceCounters.contains ·.target) then some "work.call.multiInstanceCounterOutput"
-     else if work.businessKey.isSome then some "work.call.businessKey"
+    (if (copiedMappings work.outputs).any (multiInstanceCounters.contains ·.target) then
+       some "work.call.multiInstanceCounterOutput"
+     else if !work.businessKeys.isEmpty && program.options.calledBusinessKey == .refused then some "work.call.businessKey"
+     else if work.businessKeys.length > 1 then some "work.call.businessKeyRepeated"
      else if work.tenant.isSome then some "work.call.tenant"
-     else if work.propagateAllInputsLocal || work.propagateAllOutputsLocal then some "mapping.local"
-     else if work.propagateAllInputs || work.propagateAllOutputs then some "work.call.propagateAll"
+     else if (allVariables (work.inputs ++ work.outputs)).any id then some "mapping.local"
+     else if !(allVariables (work.inputs ++ work.outputs)).isEmpty then some "work.call.propagateAll"
      else dataCorrespondence work <|> dataAcrossDeployments program header work)
 
 /-- A Business Rule Task names a decision among the DMN resources deployed with its own document, which a copy of
@@ -267,76 +278,103 @@ def ruleAcrossDeployments (program : Program) (header : Header) : Option String 
     some "work.rule.acrossDeployments"
   else none
 
-/-- A model string CIB evaluates as an expression: it holds `${` or `#{`, the reader's own marker. -/
-def expressionText (value : String) : Bool :=
-  let rec go : List Char → Bool
-    | marker :: rest@('{' :: _) => marker == '$' || marker == '#' || go rest
-    | _ :: rest => go rest
-    | [] => false
-  go value.toList
-
-/-- The number the `count` decimal digits of `chars` from `start` spell, when they are all digits. -/
-def digitsAt (chars : List Char) (start count : Nat) : Option Nat :=
-  let part := (chars.drop start).take count
-  if part.length == count && part.all Char.isDigit then some (part.foldl (fun n c => n * 10 + (c.toNat - '0'.toNat)) 0)
-  else none
-
-def daysIn (year month : Nat) : Nat :=
-  if month == 2 then (if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) then 29 else 28)
-  else if month == 4 || month == 6 || month == 9 || month == 11 then 30
-  else 31
-
-/-- `YYYY-MM-DDTHH:MM:SSZ`, a calendar instant in UTC: the one date form CIB reads as the same instant on every
-engine, since it reads a form without offset in the JVM's zone and one starting with `P` as a duration from now
-(`DueDateBusinessCalendar#resolveDuedate`, `DateTimeUtil#parseDate`), and its projection prints it back unchanged. -/
-def utcInstant (value : String) : Bool :=
-  let chars := value.toList
-  let charAt (index : Nat) (char : Char) : Bool := chars[index]? == some char
-  match digitsAt chars 0 4, digitsAt chars 5 2, digitsAt chars 8 2, digitsAt chars 11 2, digitsAt chars 14 2,
-      digitsAt chars 17 2 with
-  | some year, some month, some day, some hour, some minute, some second =>
-    chars.length == 20 && charAt 4 '-' && charAt 7 '-' && charAt 10 'T' && charAt 13 ':' && charAt 16 ':' && charAt 19 'Z' &&
-      0 < year &&
-      0 < month && month ≤ 12 && 0 < day && day ≤ daysIn year month && hour < 24 && minute < 60 && second < 60
-  | _, _, _, _, _, _ => false
-
-/-- A decimal Java `int`, optionally negative: CIB parses a literal priority with `Integer.parseInt`
-(`TaskDecorator#initializeTaskPriority`); a `+` sign, which Java also reads, is refused rather than carried. -/
-def javaInt (value : String) : Bool :=
-  !value.startsWith "+" && (parseJavaInt? value).isSome
-
-/-- A field's literal value satisfies `admitted`; an expression waits for the Task fields JUEL level. -/
-def literalField (admitted : String → Bool) : Option ValueSource → Bool
-  | none => true
-  | some (.literal value) => admitted value
-  | some (.expression _) => false
+/-- A User Task field under the profile's evaluator: a literal `admitted` reads, or under `Evaluator.juel` an expression
+the Task fields level reads (`reading`), which `Kernel.Feature.Work.userTaskDetail` evaluates when the task opens; under
+Simple Boolean an expression is refused as `refusal`. -/
+def taskField (options : ProfileOptions) (reading : Expression → Option String) (refusal : String)
+    (admitted : String → Bool) : Option ValueSource → Option String
+  | none => none
+  | some (.literal value) => if admitted value then none else some refusal
+  | some (.expression body) => if options.evaluator == .juel then reading body else some refusal
 
 /-- CIB's built-in form field types without configuration (`ProcessEngineConfigurationImpl#initFormTypes`); an `enum`
 field's values are not carried. CIB refuses a field without an id or type at deployment
 (`DefaultFormHandler#parseFormField`, `FormTypes#parseFormPropertyType`). -/
 def formFieldTypes : List String := ["string", "long", "boolean", "date"]
 
-/-- The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task
-fields JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
-evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written. A candidate entry that Java's `trim`
-leaves empty CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011). -/
-def userTask (options : ProfileOptions) (task : UserWork) : Option String :=
-  let always (_ : String) : Bool := true
-  if !literalField always task.assignee then some "work.user.assignee"
-  else if (task.candidateUsers ++ task.candidateGroups).any (literalField String.isEmpty ∘ some) then
-    some "work.user.emptyCandidate"
-  else if !task.candidateUsers.all (literalField always ∘ some) then some "work.user.candidateUsers"
-  else if (task.formKey.map expressionText).getD false then some "work.user.formKey"
-  else if task.formRef.isSome then some "work.user.formRef"
-  else if !literalField utcInstant task.dueDate then some "work.user.dueDate"
-  else if !literalField utcInstant task.followUpDate then some "work.user.followUpDate"
-  else if !literalField javaInt task.priority then some "work.user.priority"
-  else if !task.candidateGroups.all (literalField always ∘ some) then some "work.user.candidateGroupExpression"
-  else if task.formFields.any (fun (key, type) => key.isEmpty || !formFieldTypes.contains type) then
-    some "work.user.formField"
-  else if options.taskDescription == .published && task.description.isSome then some "work.user.description"
-  else if (task.name.map expressionText).getD false then some "work.user.name"
+/-- The codes one form holder's refusals carry. -/
+structure FormCodes where
+  key : String
+  ref : String
+  field : String
+
+def userFormCodes : FormCodes := { key := "work.user.formKey", ref := "work.user.formRef", field := "work.user.formField" }
+def startFormCodes : FormCodes := { key := "start.formKey", ref := "start.formRef", field := "start.formField" }
+
+/-- The one rule for a form, on a User Task and on an initial start alike, since CIB reads both with one
+`DefaultFormHandler` (`DefaultFormHandler.java:76-200`): an expression-valued key waits for the Task fields JUEL level, a
+reference names a deployed form the kernel has none of (OD6), and a field needs an id and one of `formFieldTypes`. -/
+def form (codes : FormCodes) (metadata : FormMetadata) : Option String :=
+  if metadata.key.any (·.literal?.isNone) then some codes.key
+  else if metadata.ref.isSome then some codes.ref
+  else if metadata.fields.any (fun (key, type) => key.isEmpty || !formFieldTypes.contains type) then some codes.field
   else none
+
+/-- Where a start's `camunda:initiator` sits: on a process-level start (`processLevel`), of a process only a Call starts
+(`called`, a carried process), beside the names its level's starts give (`named`). -/
+structure InitiatorPlace where
+  processLevel : Bool
+  called : Bool
+  named : List String
+
+/-- A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user and keeps on the process
+definition from whichever start names it (`BpmnParse.java:1006-1012`). An empty name is refused first, under every
+profile (`start.initiator.blank`): CIB reads the attribute untrimmed and would install a variable named `""`, which no
+witness shows. CIB reads it on a process-level start only and ignores it on a Sub-Process's or an Event Sub-Process's
+(`BpmnParse.java:955-959`), which every profile refuses (`start.initiatorScope`); on a process-level start it is admitted
+only under `Initiator.installsActor` (`start.initiator`). A called process's is refused (`start.initiator.called`): CIB
+installs the user of whichever command reaches the Call, which the kernel splits across inputs. Two starts of one process
+naming different variables are refused (`start.initiator.conflicting`), since CIB keeps whichever it parses last. -/
+def initiator (options : ProfileOptions) (place : InitiatorPlace) : Option String → Option String
+  | none => none
+  | some name =>
+    if name.isEmpty then some "start.initiator.blank"
+    else if !place.processLevel then some "start.initiatorScope"
+    else if options.initiator == .refused then some "start.initiator"
+    else if place.called then some "start.initiator.called"
+    else if place.named.any (· != name) then some "start.initiator.conflicting"
+    else none
+
+/-- A Start Event's `camunda:initiator` (`initiator`) and its form. CIB reads a start's form only on its process's initial
+start (`initial`, `Admission.Flow.initialStart`) and drops any other without a trace, which every profile refuses
+(`start.form.notInitial`). An initial start's form follows the User Task form's rule (`form`) and is admitted only under
+`StartForm.initialMetadata` (`start.form`). -/
+def startExtensions (options : ProfileOptions) (place : InitiatorPlace) (initial : Bool) (payload : StartPayload) : Option String :=
+  if let some code := initiator options place payload.initiator then some code
+  else if payload.form.declaresForm && !initial then some "start.form.notInitial"
+  else if let some code := form startFormCodes payload.form then some code
+  else if payload.form.declaresForm && options.startForm == .refused then some "start.form"
+  else none
+
+/-- The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a
+literal date outside `utcInstant` and a literal priority outside `taskPriority?` stay refused. The name is one of them:
+pinned CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.published`
+(CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim` left
+empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011). -/
+def userTask (options : ProfileOptions) (reading : Expression → Option String) (task : UserWork) : Option String :=
+  let always (_ : String) : Bool := true
+  let field := taskField options reading
+  let splitsEmpty : ValueSource → Bool := fun
+    | .literal value => (candidateSplit value).any String.isEmpty
+    | .expression _ => false
+  let assignee := field "work.user.assignee" always task.assignee
+  let users := task.candidateUsers.findSome? (field "work.user.candidateUsers" always ∘ some)
+  let dueDate := field "work.user.dueDate" utcInstant task.dueDate
+  let followUpDate := field "work.user.followUpDate" utcInstant task.followUpDate
+  let priority := field "work.user.priority" (fun value => (taskPriority? value).isSome) task.priority
+  let groups := task.candidateGroups.findSome? (field "work.user.candidateGroupExpression" always ∘ some)
+  let description := if options.taskDescription == .published then
+    field "work.user.description" always task.description else none
+  if assignee.isSome then assignee
+  else if (task.candidateUsers ++ task.candidateGroups).any splitsEmpty then some "work.user.emptyCandidate"
+  else if users.isSome then users
+  else if let some code := form userFormCodes task.form then some code
+  else if dueDate.isSome then dueDate
+  else if followUpDate.isSome then followUpDate
+  else if priority.isSome then priority
+  else if groups.isSome then groups
+  else if description.isSome then description
+  else field "work.user.name" always task.name
 
 /-- The `scriptFormat` names CIB runs on its JavaScript engine, compared ignoring ASCII case: `javascript` and `ecmascript`
 by name (`DefaultScriptEngineResolver.java:76-89`), `js` by the engine's own (probe P1, 2026-11-12). -/
@@ -365,12 +403,42 @@ def script (options : ProfileOptions) (work : ScriptWork) : Option String :=
         | none => some "work.script.source"
         | some source => if sourceExpression source then some "work.script.sourceExpression" else none
 
-/-- Service work without a binding has no handler to invoke (CIB-LIM-0051). The work of a Task carrying the
+/-- A declared implementation's text, which OD1 makes the opaque handler key: one Java's `trim` leaves empty names no
+handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when it
+runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; a topic written as
+an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`, `StringUtil.java:58-61`), a routing the host does
+not model, a forward-compatible restriction. -/
+def declaredImplementation (bounds : Bounds) (declared : DeclaredImplementation) : Option String :=
+  if declared.text.toList.all (· ≤ ' ') then some "work.service.blankImplementation"
+  else if declared.text.utf8ByteSize > bounds.textBytes then some "work.service.implementationTooLong"
+  else if declared.family == .externalTask && sourceExpression declared.text then some "work.service.topicExpression"
+  else none
+
+/-- A declared implementation's `camunda:properties`, read only by an external task's worker. -/
+def externalProperties (family : ImplementationFamily) (properties : List ExtensionProperty) : Option String :=
+  match family with
+  | .externalTask => if properties.isEmpty then none else some "work.service.externalProperties"
+  | .javaClass => none
+  | .delegateExpression => none
+  | .expression => none
+
+/-- Service work without a binding has no handler to invoke (CIB-LIM-0051), and so has one whose descriptor the
+declared implementation keys unless the profile selects `ImplementationKeys.opaque` (OD1). The work of a Task carrying the
 `bpmnLean:taskDefinition` extension is refused under `ConfiguredTask.refused`, since CIB ignores the extension and passes
-the Task through (CIB-LIM-0011). -/
+the Task through (CIB-LIM-0011). A result variable is read only beside a `camunda:expression`: CIB refuses one beside a
+class or delegate expression and drops one beside an external task (`BpmnParse.java:2287-2297`, `2553-2561`). Field
+injection is not modeled (scope row 76). CIB hands an external task's `camunda:properties` to its worker
+(`LockedExternalTaskImpl.java:184`), an input the handler contract does not carry (O-A2-1), so an external task with
+properties is refused (`work.service.externalProperties`); beside every other family CIB reads them nowhere, so they are
+admitted and run nothing (CIB-AGR-0037). -/
 def service (options : ProfileOptions) (work : ServiceWork) : Option String :=
   if work.taskDefinition && options.configuredTask == .refused then some "work.configuredTask"
-  else if work.protocol.isEmpty || work.operation.isEmpty then some "work.service.unboundImplementation" else none
+  else if work.keyed && options.implementationKeys == .refused then some "work.service.unboundImplementation"
+  else (work.declared.bind (declaredImplementation options.bounds)) <|>
+    (work.declared.bind fun declared => externalProperties declared.family work.properties) <|>
+    (if work.resultVariable.isSome && (work.declared.map (·.family)) != some .expression then some "work.service.resultVariable"
+    else if !work.fields.isEmpty then some "work.field"
+    else if work.protocol.isEmpty || work.operation.isEmpty then some "work.service.unboundImplementation" else none)
 
 /-- A looping Call's input Data Associations: the reader reads the loop's item association as the Call's own input from
 the `inputDataItem`, while each instance holds the item under the Data Input that association feeds (BPMN 2.0.2
@@ -378,16 +446,19 @@ Table 10.29, §10.3.6), and it reads the collection's association as a second in
 receive the item (`call-input-unavailable`). A forward-compatible restriction; CIB performs no Data Association
 (CIB-LIM-0013). -/
 def loopedCallInputs (envelope : Envelope) (work : CallWork) : Option String :=
-  if envelope.multiInstance.isSome && work.inputs.any (·.dialect == .dataAssociation) then
+  if envelope.multiInstance.isSome && (copiedMappings work.inputs).any (·.dialect == .dataAssociation) then
     some "work.call.multiInstanceDataInput"
   else none
 
-def activity (program : Program) (header : Header) (payload : ActivityPayload) : Option String :=
+/-- `reading` is how the Task fields level reads an expression at the element's site (`Kernel.Admission.Data.loopAt`),
+which `Kernel.AdmissionRegistry` passes, since admission modules do not import each other. -/
+def activity (program : Program) (header : Header) (payload : ActivityPayload) (reading : Expression → Option String) :
+    Option String :=
   let work : Option String :=
     match payload.work with
     | .none => none
     | .manual => none
-    | .user task => userTask program.options task
+    | .user task => userTask program.options reading task
     | .receive work => receive program.options work payload.envelope
     | .service work => service program.options work
     | .send _ => some "work.send"
@@ -395,6 +466,6 @@ def activity (program : Program) (header : Header) (payload : ActivityPayload) :
     | .rule work => ruleAcrossDeployments program header <|> Decision.task program work payload.envelope
     | .call work => loopedCallInputs payload.envelope work <|> call program header work
   let read := traits payload.work
-  work <|> handlerKey program read.handlerKey <|> workEnvelope program.options read payload.envelope
+  work <|> delegateRoot program read.delegateRoot <|> workEnvelope program.options read payload.envelope
 
 end Kernel.Admission.Work

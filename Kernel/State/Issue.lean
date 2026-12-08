@@ -169,28 +169,28 @@ inductive ClaimSlot where
 namespace ClaimSlot
 
 /-- The counter map a slot counts in. -/
-def claimRank : ClaimSlot → Nat
+@[inline] def claimRank : ClaimSlot → Nat
   | .scope _ => 0
   | .occurrence _ => 1
   | .item _ => 2
   | .position => 3
   | .activation _ => 4
 
-def scopeSlot? : ClaimSlot → Option ScopeSlot
+@[inline] def scopeSlot? : ClaimSlot → Option ScopeSlot
   | .scope slot => some slot
   | .occurrence slot => some slot
   | .item _ => none
   | .position => none
   | .activation _ => none
 
-def claimItem : ClaimSlot → Option OccurrenceId
+@[inline] def claimItem : ClaimSlot → Option OccurrenceId
   | .item owner => some owner
   | .scope _ => none
   | .occurrence _ => none
   | .position => none
   | .activation _ => none
 
-def claimActivation : ClaimSlot → Option ActivationSlot
+@[inline] def claimActivation : ClaimSlot → Option ActivationSlot
   | .activation slot => some slot
   | .scope _ | .occurrence _ | .item _ | .position => none
 

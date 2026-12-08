@@ -1,5 +1,6 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
+import type { ParameterMappings } from "./data.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
 import { optionalId, requireId } from "./model.js";
 import type { KernelJson } from "./wire.js";
@@ -36,18 +37,23 @@ export function jobSettings(ctx: ReadContext, element: ElementRecord): Readonly<
  * The texts of an element's `camunda:failedJobRetryTimeCycle` elements in document order; a second, which CIB's
  * `elementNS` refuses (`Element.java:109-111`), is carried for admission to refuse (`job.retryCycleRepeated`).
  */
-export function retryCycles(ctx: ReadContext, element: ElementRecord): string[] {
+function retryCycles(ctx: ReadContext, element: ElementRecord): string[] {
   return ctx.extensions(element, "failedJobRetryTimeCycle").map((cycle) => typeof cycle.$body === "string" ? cycle.$body : "");
 }
 
 /**
- * A `camunda:formRef` with its `formRefBinding` and `formRefVersion`, each as written (`BpmnParse.java:2851-2886`); the two
- * are read only beside a `formRef`, so without one they stay unconsumed and the reader refuses them.
+ * An Event's or Gateway's `EventEnvelope`: its asynchronous continuations and job settings, which CIB parses on every
+ * Event and Gateway (`BpmnParse#parseAsynchronousContinuation`), and `parameters`, its `camunda:inputOutput` where CIB
+ * parses one, an intermediate catch or throw and an End (`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`); `null`
+ * elsewhere, where CIB ignores the block or refuses it at deployment and it stays unconsumed for admission's inert table.
  */
-export function formRef(ctx: ReadContext, element: ElementRecord): KernelJson {
-  const key = ctx.attribute(element, "formRef");
-  if (key === null) return null;
-  return { key, binding: ctx.attribute(element, "formRefBinding"), version: ctx.attribute(element, "formRefVersion") };
+export function eventEnvelope(ctx: ReadContext, element: ElementRecord, parameters: ParameterMappings | null): KernelJson {
+  return {
+    ...asyncContinuations(ctx, element),
+    ...jobSettings(ctx, element),
+    inputs: parameters?.inputs ?? [],
+    outputs: parameters?.outputs ?? [],
+  };
 }
 
 /** An Activity's or Scope's envelope around its flow lists; `extra` overrides the empty mapping defaults. */
@@ -74,8 +80,6 @@ export function envelopeFor(
     defaultFlow: defaultFlowOf(element),
     ...asyncContinuations(ctx, element),
     ...jobSettings(ctx, element),
-    structuredInputs: [],
-    structuredOutputs: [],
     standardLoop: null,
     ...extra,
     boundaries,

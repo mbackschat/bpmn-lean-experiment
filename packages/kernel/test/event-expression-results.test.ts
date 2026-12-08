@@ -28,7 +28,7 @@ const addresses: Json = { signalNames: "addresses", branchSchedule: "declaration
 
 const gateway = (condition: Json): Json => underJuel()(conditionOn(choice(["f2"])(base()), "f2", condition));
 const signalThrow = (over: Json): Json => ({
-  signal: { payload: { signalRef: qName("Sig"), name: text("S"), payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false, ...over } },
+  signal: { payload: { signalRef: qName("Sig"), name: text("S"), payload: [], businessKey: null, asynchronous: false, ...over } },
 });
 const throwing = (over: Json): Json => underJuel(addresses)(replace(base(), "E", end("E", signalThrow(over))));
 const catching = (trigger: Json, over: Json = {}): Json => underJuel(over)(task(catchEvent("T", trigger))(base()));

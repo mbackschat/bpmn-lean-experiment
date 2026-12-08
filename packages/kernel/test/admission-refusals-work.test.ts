@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, callWork, computed, criterion, definitionRef, end, flow, itemDecl, itemRef, loop, mapping, qName, receiveWork, refusalOf,
-  refusalTests, ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
+  activity, allVariables, append, base, callWork, computed, criterion, definitionRef, end, flow, foreign, form, itemDecl, itemRef, juel, loop, mapping, qName, receiveWork,
+  refusalOf, refusalTests, ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -37,6 +37,8 @@ const withCalled = (child: Json = calledChild) => (program: Json): Json =>
 const calling = (over: Json = {}, child?: Json) => (program: Json): Json =>
   withCalled(child)(withTask(callWork(over))(program));
 
+/** The profile selection that gives a called instance the business key its Call evaluates. */
+const evaluatedKey = { calledBusinessKey: "evaluated" };
 const foreignNamespace = "urn:example:foreign";
 const cibKey = { calledElementResolution: "cibKey" };
 
@@ -90,7 +92,13 @@ const copiedCallee = (program: Json): Json => {
 /** The profile option that selects JavaScript Script Tasks. */
 const javascript = { scriptTask: "javascript" };
 
-export const rows: readonly Row[] = [
+export /** Service work with the given fields over the default binding. */
+const service = (fields: Json): Json => {
+  const work = serviceWork() as { service: { payload: Json } };
+  return { service: { payload: { ...work.service.payload, ...fields } } };
+};
+
+const rows: readonly Row[] = [
   {
     code: "activity.inputMappings",
     description: "an input mapping on a Task without work",
@@ -131,8 +139,8 @@ export const rows: readonly Row[] = [
     // CIB evaluates a User Task's name as an expression (`BpmnParse.java:2829-2831`); the kernel publishes it as written.
     code: "work.user.name",
     description: "a User Task whose name is an expression",
-    mutate: user({ name: "Review ${applicant}" }),
-    control: user({ name: "Review $ {applicant}" }),
+    mutate: user({ name: computed(variable("applicant")) }),
+    control: user({ name: text("Review $ {applicant}") }),
   },
   {
     // BPMN 2.0.2 §10.3.3, Table 10.10; pinned CIB never reads the attribute (CIB-LIM-0008).
@@ -351,9 +359,21 @@ export const rows: readonly Row[] = [
   },
   {
     code: "work.call.businessKey",
-    description: "a Call Activity with a business key",
-    mutate: calling({ businessKey: variable("key") }),
-    control: calling(),
+    description: "a Call Activity with a business key, under a profile that gives a called instance none",
+    mutate: calling({ businessKeys: [variable("key")] }),
+    control: (program) => withOptions(calling({ businessKeys: [variable("key")] })(program), evaluatedKey),
+  },
+  {
+    code: "work.call.businessKeyRepeated",
+    description: "a Call Activity with two business keys, of which CIB keeps the last",
+    mutate: (program) => withOptions(calling({ businessKeys: [variable("key"), variable("other")] })(program), evaluatedKey),
+    control: (program) => withOptions(calling({ businessKeys: [variable("other")] })(program), evaluatedKey),
+  },
+  {
+    code: "mapping.expression",
+    description: "a Call Activity's business key in a language its profile's evaluator does not read",
+    mutate: (program) => withOptions(calling({ businessKeys: [foreign()] })(program), evaluatedKey),
+    control: (program) => withOptions(calling({ businessKeys: [variable("key")] })(program), evaluatedKey),
   },
   {
     code: "work.call.tenant",
@@ -364,27 +384,27 @@ export const rows: readonly Row[] = [
   {
     code: "work.call.propagateAll",
     description: "a Call Activity propagating all input variables",
-    mutate: calling({ propagateAllInputs: true }),
+    mutate: calling({ inputs: [allVariables()] }),
     control: calling(),
   },
   {
     code: "work.call.propagateAll",
     description: "a Call Activity propagating all output variables",
-    mutate: calling({ propagateAllOutputs: true }),
+    mutate: calling({ outputs: [allVariables()] }),
     control: calling(),
   },
   {
     // `BpmnParse.java:4088-4090` and `CallableElementParameter.java:54-55`: only the caller's own variables are copied.
     code: "mapping.local",
     description: "a Call Activity propagating all its local input variables",
-    mutate: calling({ propagateAllInputs: true, propagateAllInputsLocal: true }),
+    mutate: calling({ inputs: [allVariables(true)] }),
     control: calling(),
   },
   {
     // `BpmnParse.java:4107-4108` and `CallableElementActivityBehavior.java:136-139`: the outputs are written locally.
     code: "mapping.local",
     description: "a Call Activity propagating all output variables locally",
-    mutate: calling({ propagateAllOutputs: true, propagateAllOutputsLocal: true }),
+    mutate: calling({ outputs: [allVariables(true)] }),
     control: calling(),
   },
   {
@@ -402,8 +422,8 @@ export const rows: readonly Row[] = [
   {
     code: "work.user.formKey",
     description: "a User Task whose form key is an expression",
-    mutate: user({ formKey: "embedded:app:${form}.html" }),
-    control: user({ formKey: "embedded:app:forms/review.html" }),
+    mutate: user({ form: form({ key: computed(variable("form")) }) }),
+    control: user({ form: form({ key: text("embedded:app:forms/review.html") }) }),
   },
   {
     code: "work.user.dueDate",
@@ -462,32 +482,32 @@ export const rows: readonly Row[] = [
   {
     code: "work.user.formField",
     description: "a User Task form field without a type",
-    mutate: user({ formFields: [["route", ""]] }),
-    control: user({ formFields: [["route", "string"], ["urgent", "boolean"], ["count", "long"], ["due", "date"]] }),
+    mutate: user({ form: form({ fields: [["route", ""]] }) }),
+    control: user({ form: form({ fields: [["route", "string"], ["urgent", "boolean"], ["count", "long"], ["due", "date"]] }) }),
   },
   {
     code: "work.user.formField",
     description: "a User Task form field of an enumeration type, whose values the kernel does not carry",
-    mutate: user({ formFields: [["route", "enum"]] }),
-    control: user({ formFields: [["route", "string"]] }),
+    mutate: user({ form: form({ fields: [["route", "enum"]] }) }),
+    control: user({ form: form({ fields: [["route", "string"]] }) }),
   },
   {
     code: "work.user.formField",
     description: "a User Task form field without an id",
-    mutate: user({ formFields: [["", "string"]] }),
-    control: user({ formFields: [["route", "string"]] }),
+    mutate: user({ form: form({ fields: [["", "string"]] }) }),
+    control: user({ form: form({ fields: [["route", "string"]] }) }),
   },
   {
     code: "work.user.description",
-    description: "a User Task with documentation under a profile that publishes it as the task's description",
-    mutate: (program) => withOptions(user({ description: text("Review the claim.") })(program), published),
-    control: (program) => withOptions(user({})(program), published),
+    description: "under Simple Boolean, a published User Task description that is an expression, which CIB evaluates",
+    mutate: (program) => withOptions(user({ description: computed(variable("summary")) })(program), published),
+    control: (program) => withOptions(user({ description: text("Review the claim.") })(program), published),
   },
   {
     code: "work.user.description",
-    description: "a User Task's documentation is refused only where a profile publishes it",
-    mutate: (program) => withOptions(user({ description: text("Review the claim.") })(program), published),
-    control: user({ description: text("Review the claim.") }),
+    description: "a User Task's documentation expression is refused only where a profile publishes it",
+    mutate: (program) => withOptions(user({ description: computed(variable("summary")) })(program), published),
+    control: user({ description: computed(variable("summary")) }),
   },
   {
     code: "work.user.candidateGroupExpression",
@@ -517,6 +537,49 @@ export const rows: readonly Row[] = [
     description: "a Service Task without an operation under configuredTask = refused, which refuses only the extension's work",
     mutate: (program) => withOptions(withTask(serviceWork("http", ""))(program), { configuredTask: "refused" }),
     control: (program) => withOptions(withTask(serviceWork())(program), { configuredTask: "refused" }),
+  },
+  ...([
+    ["work.service.blankImplementation", "a Service Task whose class Java's trim leaves empty", { family: "javaClass", text: " \t" }],
+    ["work.service.implementationTooLong", "a Service Task whose delegate expression exceeds the text bound",
+      { family: "delegateExpression", text: `\${${"h".repeat(1022)}}` }],
+    ["work.service.topicExpression", "an external Service Task whose topic is an expression", { family: "externalTask", text: " ${topic}" }],
+  ] as const).map(([code, description, declared]): Row => ({
+    code, description,
+    mutate: withTask(service({ declared })),
+    control: withTask(service({ declared: { family: declared.family, text: "invoices" } })),
+  })),
+  {
+    code: "work.service.unboundImplementation",
+    description: "a Service Task its declared class keys, under a profile that selects no handler keys",
+    mutate: withTask(service({ keyed: true, declared: { family: "javaClass", text: "org.example.Notify" } })),
+    control: (program) => withOptions(withTask(service({ keyed: true, declared: { family: "javaClass", text: "org.example.Notify" } }))(program),
+      { implementationKeys: "opaque" }),
+  },
+  {
+    code: "work.service.resultVariable",
+    description: "a Service Task writing its delegate's result to a variable, which CIB refuses beside a delegate expression",
+    mutate: withTask(service({ declared: { family: "delegateExpression", text: "${notifier}" }, resultVariable: "r" })),
+    control: withTask(service({ declared: { family: "expression", text: "${calc.total()}" }, resultVariable: "r" })),
+  },
+  // CIB hands `camunda:properties` only to an external task's worker (`BpmnParse.java:2553-2561`); beside any other
+  // family it reads them nowhere, so they are admitted there and run nothing.
+  ...(["javaClass", "delegateExpression", "expression"] as const).map((family): Row => ({
+    code: "work.service.externalProperties",
+    description: `an external Service Task with camunda:properties, against a ${family} one with the same properties`,
+    mutate: withTask(service({ declared: { family: "externalTask", text: "invoices" }, properties: [{ name: "k", value: "v" }] })),
+    control: withTask(service({ declared: { family, text: "${notifier}" }, properties: [{ name: "k", value: "v" }, { name: "k", value: null }] })),
+  })),
+  {
+    code: "work.service.externalProperties",
+    description: "an external Service Task with one camunda:property, against one with none",
+    mutate: withTask(service({ declared: { family: "externalTask", text: "invoices" }, properties: [{ name: null, value: null }] })),
+    control: withTask(service({ declared: { family: "externalTask", text: "invoices" } })),
+  },
+  {
+    code: "work.field",
+    description: "a Service Task injecting a field into its delegate",
+    mutate: withTask(service({ fields: [{ name: "to", stringValue: null, expression: "${recipient}" }] })),
+    control: withTask(service({})),
   },
   { code: "work.send", description: "a Send Task", mutate: withTask(sendWork()) },
   {
@@ -550,7 +613,7 @@ export const rows: readonly Row[] = [
   // Carried and refused (AD3, E12).
   {
     code: "work.user.formRef", description: "a User Task whose form is a camunda:formRef",
-    mutate: withTask(userWork({ formRef: { key: "invoice", binding: "latest", version: null } })),
+    mutate: withTask(userWork({ form: form({ ref: { key: "invoice", binding: "latest", version: null } }) })),
     control: withTask(userWork()),
   },
   {
@@ -625,4 +688,41 @@ test("work: a compensation handler on a Multi-Instance User Task is admitted, it
 test("work: a compensation handler on a Call Activity is admitted, the Call retained like a Task", () => {
   const handled = (program: Json): Json => task(activity("T", callWork(), { compensationHandlers: ["H"] }))(program);
   assert.equal(refusalOf(append(withCalled()(handled(base())), handlerTask)), null);
+});
+
+/** `Review ${caseId}`: a composite JUEL text, which the Task fields level reads like a mapping's. */
+const reviewCase = computed(juel({ text: { value: "Review " } }, { identifier: { name: "caseId" } }, { composite: { parts: [0, 1] } }));
+
+/** Each User Task field CIB evaluates (`TaskDecorator#decorate`), written as an expression, with the code Simple Boolean refuses it with. */
+const expressionFields: ReadonlyArray<readonly [string, Json]> = [
+  ["work.user.assignee", { assignee: computed(variable("owner")) }],
+  ["work.user.candidateUsers", { candidateUsers: [text("bob"), computed(variable("reviewers"))] }],
+  ["work.user.candidateGroupExpression", { candidateGroups: [computed(variable("groups"))] }],
+  ["work.user.dueDate", { dueDate: computed(variable("due")) }],
+  ["work.user.followUpDate", { followUpDate: computed(variable("followUp")) }],
+  ["work.user.priority", { priority: computed(variable("rank")) }],
+  ["work.user.name", { name: reviewCase }],
+];
+
+for (const [code, fields] of expressionFields) {
+  test(`work: ${code} does not fire for an expression at the Task fields level of Evaluator.juel, and fires under Simple Boolean`, () => {
+    const program = user(fields)(base());
+    assert.equal(refusalOf(withOptions(program, { evaluator: "juel" })), null);
+    assert.equal(refusalOf(program), code);
+  });
+}
+
+test("work: a published description expression does not fire work.user.description under Evaluator.juel, and fires under Simple Boolean", () => {
+  const program = withOptions(user({ description: reviewCase })(base()), published);
+  assert.equal(refusalOf(withOptions(program, { evaluator: "juel" })), null);
+  assert.equal(refusalOf(program), "work.user.description");
+});
+
+test("work: a task field expression is read as JUEL at the Task fields level, so an engine-context name is refused", () => {
+  assert.equal(refusalOf(withOptions(user({ assignee: computed(variable("task")) })(base()), { evaluator: "juel" })), "expression.juel.engineContext");
+});
+
+test("work: a literal candidate entry CIB splits into an empty entry is refused, a comma kept after `$` included", () => {
+  assert.equal(refusalOf(user({ candidateGroups: [text("$cost,,finance")] })(base())), "work.user.emptyCandidate");
+  assert.equal(refusalOf(user({ candidateGroups: [text("cost$center , finance")] })(base())), null);
 });

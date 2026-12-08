@@ -61,6 +61,10 @@ export const stageBudgets: readonly StageBudget[] = [
     stage: "K0", approved: "2026-12-02", baselineRun: 46871279475, baselineSeconds: 181.3, budgetSeconds: 18.7,
     note: "DC21's indexes are bounded by this row's calibrated seconds alone, which replaced their paired-instruction cap (owner, 2026-12-06): hosted readings put the cap's seconds per G 3-9x too high, and one whole-library pair's noise (about 3 G) matched a unit's cost",
   },
+  {
+    stage: "A2", approved: "2026-12-07", baselineRun: 47759832526, baselineSeconds: 200, budgetSeconds: 15,
+    note: "the owner set 200 s plus 15 s, the baseline at K0's bound rather than A1's closing run (196.0 and 196.7 s): five A2 heads within 0.5% more Lean lines read means of 192.1-202.2 s, a mean of two readings spreading about 3.9 s, so A1 and A2 never had a row of their own and K0's bound failed on noise",
+  },
 ];
 
 /** The clean-build bound of the open stage of `budgets`: its baseline plus its budget, in reference-runner seconds. */

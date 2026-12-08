@@ -45,7 +45,7 @@ test("a raised event that reaches a called root writes its Call's outputs outwar
   assert.ok(route !== undefined, JSON.stringify(scopeList(after.scopes)));
 
   const { raisedOutputs } = await kernelModule("feature/work/call.js");
-  const { context } = await kernelModule("step.js");
+  const { context } = await kernelModule("step/context.js");
   assert.equal(typeof raisedOutputs, "function", "Work.Call.raisedOutputs is missing");
   const outcome = raisedOutputs!(context!(hooks, decoded.value), route, after) as Json;
   assert.deepEqual(JSON.parse(JSON.stringify(outcome)), {
@@ -56,7 +56,7 @@ test("a raised event that reaches a called root writes its Call's outputs outwar
 
 test("a scope occurrence that is no called root is a semantic failure", async () => {
   const { raisedOutputs } = await kernelModule("feature/work/call.js");
-  const { context } = await kernelModule("step.js");
+  const { context } = await kernelModule("step/context.js");
   assert.equal(typeof raisedOutputs, "function", "Work.Call.raisedOutputs is missing");
   const program = JSON.parse(await readFile(path.join(projectRoot, "packages/kernel/test/fixtures/simple-boolean.program.json"), "utf8"));
   const decoded = decodeProgram(program);

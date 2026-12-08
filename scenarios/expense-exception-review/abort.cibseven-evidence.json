@@ -6,7 +6,7 @@
   },
   "profile": {
     "id": "bpmn-2.0.2",
-    "sha256": "bee91d8fccc90f7843a35b671a43cff62c0eaf75520fd5d343053f998f0c6974"
+    "sha256": "f4c53493bc01dadbbc913baa75b427c460151f8a2828f5f2b650f61197bbaa5e"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -124,6 +124,7 @@
             "detail": {
               "kind": "userTask",
               "name": "Review exception",
+              "description": "Review the expense exception and choose a resolution.",
               "assignee": null,
               "candidateUsers": [],
               "candidateGroups": [
@@ -162,6 +163,7 @@
             "detail": {
               "kind": "userTask",
               "name": "Review exception",
+              "description": "Review the expense exception and choose a resolution.",
               "assignee": null,
               "candidateUsers": [],
               "candidateGroups": [

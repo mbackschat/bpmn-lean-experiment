@@ -40,9 +40,16 @@ const readSources = (source: Json, dialect: string): string[] => {
   return typeof read === "object" && read !== null && "name" in read && typeof read.name === "string" ? [read.name] : [];
 };
 
-/** A mapping; `sources` are a Data Association's `sourceRef` items, `[]` for a CIB mapping. */
+/** A mapping of the expression `source`; `sources` are a Data Association's `sourceRef` items, `[]` for a CIB mapping. */
 export const mapping = (target: string, source: Json, dialect = "ioParameter", sources = readSources(source, dialect), scopeLocal = false): Json =>
-  ({ target, source, dialect, sources, scopeLocal });
+  ({ target, source: { expression: { body: source } }, dialect, sources, scopeLocal });
+/** A mapping whose source is the structured value `nodes` (`Kernel.MappingSource.structured`), root last. */
+export const structuredMapping = (target: string, nodes: Json[], dialect = "ioParameter"): Json =>
+  ({ target, source: { structured: { nodes } }, dialect, sources: [], scopeLocal: false });
+/** A `variables="all"` entry of a copy list (`Kernel.VariableCopy`). */
+export const allVariables = (scopeLocal = false): Json => ({ allVariables: { scopeLocal } });
+/** A copy list: each mapping as a value copy, each `allVariables` entry as it is. */
+export const copies = (entries: Json[]): Json[] => entries.map((entry) => "allVariables" in entry ? entry : { copy: { mapping: entry } });
 
 // Subscriptions.
 
@@ -70,7 +77,7 @@ export const itemDecl = (id: string, item: Json | null = null, collection: boole
   ({ id, name, itemRef: item, collection, unboundReference: false, unassociated: false });
 /** `alternatives` are a Multiple Event's definitions after the first; `parallelMultiple` its Parallel Multiple mark. */
 export const subscription = (trigger: Json | string, outputs: Json[] = [], alternatives: Array<Json | string> = [], parallelMultiple = false): Json =>
-  ({ trigger, outputs, alternatives, parallelMultiple, definitionRefs: [], dataOutputs: [], retryCycles: [] });
+  ({ trigger, outputs, alternatives, parallelMultiple, definitionRefs: [], dataOutputs: [] });
 export const criterion = (key: string, value: Json): Json => ({ key, value });
 /** A message trigger an Operation carries, the channel a correlated catch needs. */
 export const channel = (over: Json = {}): Json => ({ messageRef: "M", name: text("M"), interfaceRef: "I", operationRef: "O", ...over });
@@ -82,23 +89,31 @@ const header = (id: string, sourceType: string, parent: string | null): Json =>
 
 export const envelope = (over: Json = {}): Json => ({
   incoming: ["f1"], outgoing: ["f2"], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, ...over,
+});
+
+/** An Event's or Gateway's `EventEnvelope` with `over` merged into the empty one. */
+export const eventEnvelope = (over: Json = {}): Json => ({
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], ...over,
 });
 
 export const boundary = (id: string, trigger: Json | string, over: Json = {}, outputs: Json[] = []): Json =>
-  ({ id, sourceId: id, subscription: subscription(trigger, outputs), interrupting: true, outgoing: [], ...over });
+  ({ id, sourceId: id, subscription: subscription(trigger, outputs), interrupting: true, outgoing: [], envelope: eventEnvelope(), ...over });
+
+/** A `FormMetadata` with `over` merged into the empty form. */
+export const form = (over: Json = {}): Json => ({ key: null, fields: [], ref: null, ...over });
 
 export const userWork = (over: Json = {}): Json => ({
   user: {
     payload: {
-      name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-      followUpDate: null, priority: null, formRef: null, description: null, ...over,
+      name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
+      followUpDate: null, priority: null, description: null, ...over,
     },
   },
 });
 /** Service work; `taskDefinition` marks a Task's `bpmnLean:taskDefinition` extension. */
-export const serviceWork = (protocol = "http", operation = "get", handlerKey: string | null = null, taskDefinition = false): Json =>
-  ({ service: { payload: { protocol, operation, handlerKey, taskDefinition } } });
+export const serviceWork = (protocol = "http", operation = "get", delegateRoot: string | null = null, taskDefinition = false): Json =>
+  ({ service: { payload: { protocol, operation, keyed: false, declared: null, delegateRoot, resultVariable: null, fields: [], taskDefinition, properties: [] } } });
 export const receiveWork = (over: Json = {}, instantiate = false, data: Json = {}): Json =>
   ({ receive: { payload: { message: messageBody(over), instantiate, dataOutputs: [], outputSets: 0, ...data } } });
 /**
@@ -112,14 +127,13 @@ export const callWork = (over: Json = {}): Json => {
     call: {
       payload: {
         calledElement, calledQName: typeof literal === "string" ? qName(literal) : null, binding: "latest", tenant: null,
-        businessKey: null, inputs: [], outputs: [], propagateAllInputs: false, propagateAllOutputs: false,
-        propagateAllInputsLocal: false, propagateAllOutputsLocal: false, ...over,
+        businessKeys: [], ...over, inputs: copies((over.inputs ?? []) as Json[]), outputs: copies((over.outputs ?? []) as Json[]),
       },
     },
   };
 };
 
-export const sendWork = (): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, handlerKey: null, recipient: null, correlation: [], messageRef: null, operationRef: null } } });
+export const sendWork = (): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, delegateRoot: null, fields: [], recipient: null, correlation: [], messageRef: null, operationRef: null, properties: [] } } });
 export const scriptWork = (over: Json = {}): Json =>
   ({ script: { payload: { format: "js", source: "1", resultVariable: null, resource: null, ...over } } });
 export const ruleWork = (over: Json = {}): Json =>
@@ -144,13 +158,16 @@ export const activity = (id: string, work: Json | string, env: Json = {}, parent
 export const start = (id: string, trigger: Json | string | null = null, outputs: Json[] = [], parent: string | null = null): Json => ({
   start: {
     header: header(id, "startEvent", parent),
-    payload: { subscription: trigger === null ? null : subscription(trigger, outputs), outgoing: ["f1"], initiator: null, formRef: null },
+    payload: {
+      subscription: trigger === null ? null : subscription(trigger, outputs), outgoing: ["f1"], initiator: null, form: { key: null, fields: [], ref: null },
+      envelope: eventEnvelope(),
+    },
   },
 });
 
 const event = (id: string, sourceType: string, role: Json, placement: string, parent: string | null, incoming: string[],
   alternativeThrows: Array<Json | string> = []): Json =>
-  ({ event: { header: header(id, sourceType, parent), payload: { role, placement, incoming, outgoing: [], alternativeThrows, definitionRefs: [] } } });
+  ({ event: { header: header(id, sourceType, parent), payload: { role, placement, incoming, outgoing: [], alternativeThrows, definitionRefs: [], envelope: eventEnvelope() } } });
 
 /** An End Event throwing `record` (a `Throw` value), and `alternativeThrows` besides it as a Multiple End Event. */
 export const end = (id: string, record: Json | string = "none", parent: string | null = null, alternativeThrows: Array<Json | string> = []): Json =>
@@ -167,7 +184,7 @@ export const link = (id: string, role: "linkCatch" | "linkThrow", name: string, 
 export const eventBased = (instantiation = "none"): Json => ({ eventBased: { instantiation } });
 
 export const gateway = (id: string, kind: Json | string, over: Json = {}, parent: string | null = null): Json =>
-  ({ gateway: { header: header(id, "gateway", parent), payload: { kind, incoming: ["f1"], outgoing: ["f2"], ...over } } });
+  ({ gateway: { header: header(id, "gateway", parent), payload: { kind, incoming: ["f1"], outgoing: ["f2"], envelope: eventEnvelope(), ...over } } });
 
 /** A Scope; `kind` is `"embedded"`, a transaction or an Event Sub-Process kind. */
 export const scope = (id: string, kind: Json | string, over: Json = {}, env: Json = {}, parent: string | null = null): Json => ({
@@ -184,13 +201,13 @@ export const flow = (id: string, source: string, target: string, conditionExpres
 
 /** The throw record of a Signal `signal()` names, sent to every receiver. */
 export const signalThrow: Json = { signal: { payload: { ...(signal() as { signal: { payload: Json } }).signal.payload,
-  payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false } } };
+  payload: [], businessKey: null, asynchronous: false } } };
 
 /** An intermediate throw Event `id` in `parent` throwing `record`. */
 export const throwing = (id: string, record: Json | string, parent: string | null = null): Json => ({
   event: {
     header: header(id, "intermediateThrowEvent", parent),
-    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] },
+    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: eventEnvelope() },
   },
 });
 
@@ -220,6 +237,13 @@ export function base(): Json {
 export function withOrigin(element: Json, origin: Json): Json {
   const [tag, body] = Object.entries(element)[0] as [string, Json];
   return { [tag]: { ...body, header: { ...(body.header as Json), origin } } };
+}
+
+/** An Event, Gateway or start element with `over` merged into its `EventEnvelope`. */
+export function withEventEnvelope(element: Json, over: Json): Json {
+  const [tag, body] = Object.entries(element)[0] as [string, Json];
+  const payload = body.payload as Json;
+  return { [tag]: { ...body, payload: { ...payload, envelope: { ...(payload.envelope as Json), ...over } } } };
 }
 
 /** The header identifier of an element. */
@@ -306,7 +330,7 @@ export function wired(program: Json): Json {
     const payload = body.payload as Json;
     const children = elements.filter((child) => ((Object.values(child)[0] as Json).header as Json).parent === id).map(elementId);
     const lists = (over: Json): Json => {
-      const envelope = over.envelope as Json | undefined;
+      const envelope = tag === "activity" || tag === "scope" ? over.envelope as Json : undefined;
       if (envelope === undefined) return tag === "start" ? { ...over, outgoing: from(id) } : { ...over, incoming: into(id), outgoing: from(id) };
       const boundaries = (envelope.boundaries as Json[]).map((entry) => ({ ...entry, outgoing: from(entry.id as string) }));
       return { ...over, envelope: { ...envelope, incoming: into(id), outgoing: from(id), boundaries } };

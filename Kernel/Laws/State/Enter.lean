@@ -444,10 +444,10 @@ theorem enterScope_size {s : State} (formed : WellFormed program s) (element : E
 /-- A Call entering its called root below its own scope occurrence, which stands, takes a key no history of the state
 held, and every history grows into one that holds it. -/
 theorem enterCalled_fresh {s : State} (formed : WellFormed program s) (called : Program) {call : Occurrence}
-    (stands : call.scope ∈ scopeIds s) (variables : List (String × Value)) (definition : DefinitionRef) :
-    ScopeFresh s (s.enterCalled called call variables definition).1 (s.enterCalled called call variables definition).2 := by
+    (stands : call.scope ∈ scopeIds s) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    ScopeFresh s (s.enterCalled called call variables definition businessKey).1 (s.enterCalled called call variables definition businessKey).2 := by
   have ⟨grows, entered⟩ := ScopeGrows.enter (element := call.element)
-    (t := (s.enterCalled called call variables definition).1) stands formed.issuer.next
+    (t := (s.enterCalled called call variables definition businessKey).1) stands formed.issuer.next
     (keys_insert (by rw [enterCalled_eq _ _ _ _ _]) rfl)
     (by simp [enterCalled_eq _ _ _ _ _])
     (.insert_insert (first := .scope { parent := call.scope, element := call.element }) (second := .position) formed.issuer
@@ -458,9 +458,9 @@ theorem enterCalled_fresh {s : State} (formed : WellFormed program s) (called : 
 
 /-- A Call entering its called root below its own scope occurrence, which stands, issues no fewer occurrence keys. -/
 theorem enterCalled_occurrenceGrows {s : State} (formed : WellFormed program s) (called : Program) {call : Occurrence}
-    (stands : call.scope ∈ scopeIds s) (variables : List (String × Value)) (definition : DefinitionRef) :
-    OccurrenceGrows s (s.enterCalled called call variables definition).1 := by
-  obtain ⟨unissued, _, grows⟩ := enterCalled_fresh formed called stands variables definition
+    (stands : call.scope ∈ scopeIds s) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    OccurrenceGrows s (s.enterCalled called call variables definition businessKey).1 := by
+  obtain ⟨unissued, _, grows⟩ := enterCalled_fresh formed called stands variables definition businessKey
   refine .enter grows (fun x standing => ?_) (by rw [enterCalled_eq _ _ _ _ _])
     (.insert_insert (first := .scope { parent := call.scope, element := call.element }) (second := .position) formed.issuer
       (by rw [enterCalled_eq _ _ _ _ _]))
@@ -482,19 +482,19 @@ theorem Counted.tabled {s : State} {k : OccurrenceKey} (counted : Counted s k) :
 instance names no occurrence, item or queued begin, since all were issued before it. -/
 theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (called : Program) {call : Occurrence}
     (member : call ∈ s.occurrences) (begun : call.begun = true) (variables : List (String × Value))
-    (definition : DefinitionRef) : WellFormed program (s.enterCalled called call variables definition).1 := by
+    (definition : DefinitionRef) (businessKey : Option String) : WellFormed program (s.enterCalled called call variables definition businessKey).1 := by
   have stands := formed.owned.occurrenceScopes call member
   have ⟨grows, entered⟩ := ScopeGrows.enter (element := call.element)
-    (t := (s.enterCalled called call variables definition).1) stands formed.issuer.next
+    (t := (s.enterCalled called call variables definition businessKey).1) stands formed.issuer.next
     (keys_insert (by rw [enterCalled_eq _ _ _ _ _]) rfl)
     (by simp [enterCalled_eq _ _ _ _ _])
     (.insert_insert (first := .scope { parent := call.scope, element := call.element }) (second := .position) formed.issuer
       (by simp [enterCalled_eq _ _ _ _ _]))
     (by rw [enterCalled_eq _ _ _ _ _]; exact getElem?_insert_insert_first _ _ _ _ _)
-  have busy := enterCalled_busy formed.busy formed.distinct.scopesKeyed called call variables definition
-  have reach := enterCalled_reach formed.reach formed.distinct.scopesKeyed called call variables definition
-  have owners := enterCalled_owners formed.owners called call variables definition
-  have indexed := enterCalled_called formed.called formed.distinct.scopesKeyed called call variables definition
+  have busy := enterCalled_busy formed.busy formed.distinct.scopesKeyed called call variables definition businessKey
+  have reach := enterCalled_reach formed.reach formed.distinct.scopesKeyed called call variables definition businessKey
+  have owners := enterCalled_owners formed.owners called call variables definition businessKey
+  have indexed := enterCalled_called formed.called formed.distinct.scopesKeyed called call variables definition businessKey
   rw [enterCalled_eq _ _ _ _ _] at grows entered busy reach owners indexed ⊢
   exact Enters.wellFormed (entry := { id := call.scope.child call.element (.fresh s.issuing s.issueNext), element := some call.element, position := .fresh s.issuing (s.issueNext + 1), occurrence := some call.id, calledInstance := some ((s.instanceOf call.scope).calledBy (called.publicId call.element) call.activation) }) formed {
       unissued := entered_unissued call.scope call.element formed.issuer.next, freshId := by simp, scopeGrows := grows,
@@ -518,17 +518,17 @@ own element, gives them distinct keys: the two draw on the one counter of that p
 was never issued while the locals' stands. The state stays well-formed, its standing keys apart (`Unique.scopes`). -/
 theorem localsCalled_apart {s : State} (formed : WellFormed program s) (called : Program) {call : Occurrence}
     (member : call ∈ s.occurrences) (begun : call.begun = true) (locals variables : List (String × Value))
-    (definition : DefinitionRef) :
-    ((s.enterScope call.element call.scope locals (some call.id)).1.enterCalled called call variables definition).2 ≠
+    (definition : DefinitionRef) (businessKey : Option String) :
+    ((s.enterScope call.element call.scope locals (some call.id)).1.enterCalled called call variables definition businessKey).2 ≠
         (s.enterScope call.element call.scope locals (some call.id)).2 ∧
       WellFormed program
-        ((s.enterScope call.element call.scope locals (some call.id)).1.enterCalled called call variables definition).1 := by
+        ((s.enterScope call.element call.scope locals (some call.id)).1.enterCalled called call variables definition businessKey).1 := by
   have first := enterScope_wellFormed formed call.element (formed.owned.occurrenceScopes call member) locals
     (owner := some call.id) fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩
   have kept : call ∈ (s.enterScope call.element call.scope locals (some call.id)).1.occurrences := by
     rw [enterScope_eq]; exact member
-  refine ⟨fun same => ?_, enterCalled_wellFormed first called kept begun variables definition⟩
-  apply (enterCalled_fresh first called (first.owned.occurrenceScopes call kept) variables definition).1
+  refine ⟨fun same => ?_, enterCalled_wellFormed first called kept begun variables definition businessKey⟩
+  apply (enterCalled_fresh first called (first.owned.occurrenceScopes call kept) variables definition businessKey).1
   rw [same]
   exact first.historic.issued_key (by rw [enterScope_eq]; exact keys_insert_self rfl rfl)
 

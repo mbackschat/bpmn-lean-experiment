@@ -71,7 +71,7 @@ def Quiescent (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Prop 
 
 /-- The context `Step.step` gives every hook of `input`'s closure. -/
 def inputCtx (hooks : Hooks) (program : Program) (input : Input) : Ctx :=
-  { context hooks program with conditionChoices := (inputHead input).2.2 }
+  { issuerContext hooks program (inputHead input).2.2.2 with conditionChoices := (inputHead input).2.2.1 }
 
 
 /-- What a start input runs: its start Event's begin in a fresh instance whose root's Event Sub-Process starts are
@@ -80,7 +80,7 @@ one `chooseStart` picked among the starts the input fired (`admittedStartsFired`
 structure StartRan (hooks : Hooks) (program : Program) (payload : StartInput) (after : State) : Prop where
   ran : ∃ start initial moved settled,
     advanceClock payload.atMs
-      (((State.initial payload.instanceId payload.variables payload.businessKey).signal (.armScope State.root)).queueBatch
+      (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
     microStep hooks (inputCtx hooks program (.start payload)) (.ofRoot .input) (.input .start) (some start) State.root
       (begin hooks (inputCtx hooks program (.start payload)) { element := start, scope := State.root, trigger := payload.trigger })

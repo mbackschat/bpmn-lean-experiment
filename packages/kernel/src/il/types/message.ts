@@ -60,3 +60,28 @@ export interface ItemDecl {
 }
 
 export interface EffectBinding { readonly protocol: string; readonly operation: string; }
+
+/**
+ * A `camunda:field` CIB injects into the delegate a `camunda:class` or `camunda:delegateExpression` names
+ * (`BpmnParse.java:2612-2700`): its `name` and the text of its `stringValue` or `expression`, each read from the
+ * attribute or else from the child element of that name.
+ */
+export interface FieldInjection {
+  // guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`), so no field is read.
+  readonly name: string;
+  readonly stringValue: string | null; // guard-exception(19): refused whole with its holder.
+  readonly expression: string | null; // guard-exception(19): refused whole with its holder.
+}
+
+/**
+ * One `camunda:property` of a `camunda:properties` block on a Service Task-like element: its `name` and `value`
+ * attributes, `null` when absent. CIB hands them to an external task's worker as a map (`BpmnParse.java:2553-2561`,
+ * `BpmnParseUtil.java:242-253`, `LockedExternalTaskImpl.java:184`) and reads them nowhere else; a holder keeps every one
+ * in document order, repeats included, since the handler input contract that would read them is not settled (O-A2-1).
+ */
+export interface ExtensionProperty {
+  // guard-exception(19): admission refuses an external task with properties (`work.service.externalProperties`), and no
+  // other family's reading has effect, so no field is read.
+  readonly name: string | null;
+  readonly value: string | null; // guard-exception(19): as `name`.
+}

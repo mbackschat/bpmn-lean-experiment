@@ -32,7 +32,9 @@ export {
   stimulusFromJson,
   type TimerFiring,
 } from "./il/codec/stimulus.js";
-export { admit, admitLocated, closureReach, type AdmissionRefusal } from "./admission-registry.js";
+export {
+  admit, admitAll, admitLocated, Check, checkSequence, closureReach, type AdmissionRefusal, type AdmissionReport,
+} from "./admission-registry.js";
 export { VisitTag, conditionalCatches, type Closure, type Visit } from "./admission/flow/closure.js";
 export { hooks } from "./registry.js";
 export { integerBound } from "./hooks.js";
@@ -42,7 +44,7 @@ export { step } from "./step.js";
 export { definitionCapabilities, hostRequirements, hostView, refusesSignalVariables, rootStarts } from "./host.js";
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
-  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, assertNever, elementActivity, elementHeader, elementScope, programBoundary,
+  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, copiedMappings, elementActivity, elementHeader, elementScope, programBoundary,
   programElement, programTarget, utf8ByteSize,
 } from "./il/types.js";
 export type {
@@ -62,7 +64,7 @@ export { activationsOf, type ActivationSlot } from "./state/issue.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
 export { recountBusy, restoreIndexes } from "./state/rename.js";
 export type {
-  Binding, BroadcastIntent, ConditionChoice, CorrelationMatch, EffectOutcome, Failure, Input, Leave, MessageChannel, OccurrenceRef,
+  Binding, BroadcastIntent, ConditionChoice, CorrelationMatch, EffectOutcome, Failure, Input, Issuer, Leave, MessageChannel, OccurrenceRef,
   Outcome, RecordedFailure, ScopeOccurrenceId, SignalAddress, StartInput, StartTrigger, State,
 } from "./state.js";
 export { leastRefusal, messageReceivers, messageStartCandidates } from "./population/messages.js";

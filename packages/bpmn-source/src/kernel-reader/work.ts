@@ -1,10 +1,13 @@
-import { asElement, asElementArray } from "../moddle-graph.js";
+import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { envelopeFor, formRef, headerOf } from "./build.js";
-import { activityProtocol, declaredImplementation, effectBinding, handlerKey, operation } from "./binding.js";
+import { envelopeFor, headerOf } from "./build.js";
+import { formMetadata } from "./form.js";
+import {
+  activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operation,
+} from "./binding.js";
 import {
   associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
-  valueSource, variableCopies,
+  valueCopy, valueSource, variableCopies,
 } from "./data.js";
 import { messageTrigger } from "./events.js";
 import {
@@ -13,14 +16,29 @@ import {
 } from "./model.js";
 import type { Built, ModelNode, QualifiedName, ReadContext } from "./model.js";
 import { readMultiInstance } from "./multi-instance.js";
-import { assertNever, ctor, DeploymentForm } from "./wire.js";
+import { assertNever, ctor } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
 const configuredHandlers: ReadonlyMap<string, string> = new Map([["urn:bpmn-lean:task-handler:probe-v1", operation("probe")]]);
 
-const serviceWork = (ctx: ReadContext, element: ElementRecord): KernelJson => ctor("service", {
-  payload: { ...(effectBinding(ctx, element) as Record<string, KernelJson>), handlerKey: handlerKey(ctx, element), taskDefinition: false },
-});
+/**
+ * Service work. `camunda:resultVariableName` is the older spelling CIB reads only when `camunda:resultVariable` is absent
+ * (`BpmnParse#parseResultVariable`).
+ */
+function serviceWork(ctx: ReadContext, element: ElementRecord): KernelJson {
+  const resultVariable = ctx.attribute(element, "resultVariable");
+  const legacyResultVariable = ctx.attribute(element, "resultVariableName");
+  return ctor("service", { payload: {
+    ...(effectBinding(ctx, element) as Record<string, KernelJson>),
+    keyed: keyed(ctx, element),
+    declared: declaredJson(ctx, element),
+    delegateRoot: delegateRoot(ctx, element),
+    resultVariable: resultVariable ?? legacyResultVariable,
+    fields: fieldInjections(ctx, element),
+    taskDefinition: false,
+    properties: extensionProperties(ctx, element),
+  } });
+}
 
 /**
  * A Task's `bpmnLean:taskDefinition` extension, read under every profile and marked as such: CIB ignores it (CIB-LIM-0011),
@@ -31,62 +49,41 @@ function configuredTaskWork(element: ElementRecord): KernelJson | null {
   if (definition === undefined) return null;
   const handler = text(definition, "type") ?? "";
   return ctor("service", {
-    payload: { protocol: activityProtocol, operation: configuredHandlers.get(handler) ?? handler, handlerKey: null, taskDefinition: true },
+    payload: {
+      protocol: activityProtocol, operation: configuredHandlers.get(handler) ?? handler, keyed: false, declared: null, delegateRoot: null, resultVariable: null,
+      fields: [], taskDefinition: true, properties: [],
+    },
   });
 }
 
 /**
- * The entries of a CIB candidate list as `BpmnParse.parseCommaSeparatedList` reads them: split at commas, each trimmed
- * by Java's `String.trim`, so U+00A0 stays, and a bare last comma ends the list rather than opening an entry. An entry
- * that trims to empty is carried empty; admission refuses it (`work.user.emptyCandidate`, CIB-EXT-0011).
+ * The entries of a CIB candidate list as `BpmnParse.parseCommaSeparatedList` reads them (`BpmnParse.java:3006-3040`): a
+ * comma separates unless a `$` or `{` opened an expression no `}` closed since, each entry is trimmed by Java's
+ * `String.trim`, so U+00A0 stays, and a bare last comma ends the list rather than opening an entry. A comma kept inside
+ * an entry is split again from the entry's value when the task opens (`TaskDecorator.java:204-206`). An entry that
+ * trims to empty is carried empty; admission refuses it (`work.user.emptyCandidate`, CIB-EXT-0011).
  */
 function candidateList(ctx: ReadContext, element: ElementRecord, attribute: "candidateUsers" | "candidateGroups"): KernelJson[] {
   const value = ctx.attribute(element, attribute);
   if (value === null || value === "") return [];
-  const segments = value.split(",");
-  if (segments.at(-1) === "") segments.pop();
-  return segments.map((segment) => valueSource(javaTrim(segment)));
+  const entries: string[] = [];
+  let entry = "";
+  let insideExpression = false;
+  // Java walks UTF-16 code units; every character the walk compares is one unit, so code points read alike.
+  for (const char of value) {
+    if (char === "{" || char === "$") insideExpression = true;
+    else if (char === "}") insideExpression = false;
+    else if (char === "," && !insideExpression) {
+      entries.push(javaTrim(entry));
+      entry = "";
+    }
+    if (char !== "," || insideExpression) entry += char;
+  }
+  if (entry.length > 0) entries.push(javaTrim(entry));
+  return entries.map(valueSource);
 }
 
 const optionalSource = (value: string | null): KernelJson => (value === null ? null : valueSource(value));
-
-/** The validators the pinned engine registers by default (`ProcessEngineConfigurationImpl.java:2645-2654`). */
-const registeredValidators: ReadonlySet<string> = new Set(["min", "max", "minlength", "maxlength", "required", "readonly"]);
-
-const localTag = (element: ElementRecord): string => String(element.$type).slice(String(element.$type).indexOf(":") + 1);
-
-/**
- * Records the constraints of a form field CIB refuses at deployment (`FormValidators.java:47-90`): a `validator` one
- * without a `config`, or with an empty one, and one whose `name` no default validator has, an absent name included.
- */
-function noteConstraints(ctx: ReadContext, owner: string | null, field: ElementRecord): void {
-  const validations = (asElementArray(field.$children) ?? []).filter((child) => localTag(child) === "validation");
-  for (const constraint of validations.flatMap((validation) => asElementArray(validation.$children) ?? [])) {
-    if (localTag(constraint) !== "constraint") continue;
-    if (constraint.name === "validator") {
-      if (typeof constraint.config !== "string" || constraint.config.length === 0) {
-        ctx.noteDeploymentFact(DeploymentForm.ValidatorWithoutConfig, owner);
-      }
-    } else if (typeof constraint.name !== "string" || !registeredValidators.has(constraint.name)) {
-      ctx.noteDeploymentFact(DeploymentForm.ConstraintUnregistered, owner);
-    }
-  }
-}
-
-function formFields(ctx: ReadContext, element: ElementRecord): KernelJson[] {
-  const blocks = ctx.extensions(element, "formData");
-  // CIB reads one block and refuses a second at deployment (`DefaultFormHandler.java:95`, `util/xml/Element.java:109-111`).
-  if (blocks.length > 1) ctx.noteDeploymentFact(DeploymentForm.FormDataRepeated, optionalId(element));
-  return blocks.flatMap((formData) => asElementArray(formData.$children) ?? [])
-    .map((field) => {
-      if (asElementArray(field.$children) !== undefined) {
-        ctx.noteNotCarried({ element: optionalId(element), fact: `camunda:formField ${String(field.id)} children` });
-        noteConstraints(ctx, optionalId(element), field);
-      }
-      // An absent id or type reads as empty, which admission refuses as CIB's deployment does (`work.user.formField`).
-      return [typeof field.id === "string" ? field.id : "", typeof field.type === "string" ? field.type : ""];
-    });
-}
 
 /**
  * The User Task's `documentation` joined as CIB joins it (`BpmnParse#parseDocumentation`): each text trimmed, a blank
@@ -102,16 +99,14 @@ function description(element: ElementRecord): KernelJson {
 
 function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   return ctor("user", { payload: {
-    name: text(element, "name"),
+    name: optionalSource(text(element, "name")),
     assignee: optionalSource(ctx.attribute(element, "assignee")),
     candidateUsers: candidateList(ctx, element, "candidateUsers"),
     candidateGroups: candidateList(ctx, element, "candidateGroups"),
-    formKey: ctx.attribute(element, "formKey"),
-    formFields: formFields(ctx, element),
+    form: formMetadata(ctx, element),
     dueDate: optionalSource(ctx.attribute(element, "dueDate")),
     followUpDate: optionalSource(ctx.attribute(element, "followUpDate")),
     priority: optionalSource(ctx.attribute(element, "priority")),
-    formRef: formRef(ctx, element),
     description: description(element),
   } });
 }
@@ -181,13 +176,9 @@ function callWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     calledQName: name,
     binding: callableBinding(ctx, element, "calledElementBinding", "calledElementVersion", "calledElementVersionTag"),
     tenant: tenantSource(ctx, element, "calledElementTenantId"),
-    businessKey: inCopies.businessKey,
-    inputs: [...dataInputs, ...inCopies.mappings],
-    outputs: [...dataOutputs, ...outCopies.mappings],
-    propagateAllInputs: inCopies.propagateAll,
-    propagateAllOutputs: outCopies.propagateAll,
-    propagateAllInputsLocal: inCopies.localOnly,
-    propagateAllOutputsLocal: outCopies.localOnly,
+    businessKeys: inCopies.businessKeys,
+    inputs: [...dataInputs.map(valueCopy), ...inCopies.copies],
+    outputs: [...dataOutputs.map(valueCopy), ...outCopies.copies],
   } });
 }
 
@@ -208,11 +199,13 @@ function receiveWork(ctx: ReadContext, element: ElementRecord): KernelJson {
 function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   return ctor("send", { payload: {
     binding: effectBinding(ctx, element),
-    handlerKey: handlerKey(ctx, element),
+    delegateRoot: delegateRoot(ctx, element),
+    fields: fieldInjections(ctx, element),
     recipient: null,
     correlation: [],
     messageRef: optionalId(reference(element, "messageRef", "bpmn:Message") ?? {}),
     operationRef: optionalId(reference(element, "operationRef", "bpmn:Operation") ?? {}),
+    properties: extensionProperties(ctx, element),
   } });
 }
 
@@ -274,7 +267,7 @@ type ActivityKind = FlowElementKind.Task | FlowElementKind.ManualTask | FlowElem
 const configuredSendHandler = (ctx: ReadContext, element: ElementRecord): boolean =>
   declaredImplementation(ctx, element)?.name === "delegateExpression" &&
   reference(element, "messageRef", "bpmn:Message") === null && reference(element, "operationRef", "bpmn:Operation") === null &&
-  inputOutputParameters(ctx, element).outputs.length === 0 && inputOutputParameters(ctx, element).structuredOutputs.length === 0 &&
+  inputOutputParameters(ctx, element).outputs.length === 0 &&
   ctx.attribute(element, "resultVariable") === null;
 
 /**
@@ -322,16 +315,9 @@ export function readActivityData(ctx: ReadContext, element: ElementRecord, withA
   const open = (key: string): ElementRecord[] => withAssociations ? list(element, key).filter((association) => !loop.folded.has(association)) : [];
   const inputs = associationMappings(ctx, open("dataInputAssociations"));
   const outputs = associationMappings(ctx, open("dataOutputAssociations"));
-  // A structured parameter's position counts the Data Associations, which run before the parameters.
-  const after = (associations: readonly KernelJson[]) => (parameter: KernelJson): KernelJson => {
-    const record = parameter as Readonly<{ position: number }>;
-    return { ...(parameter as Record<string, KernelJson>), position: associations.length + record.position };
-  };
   return {
     inputs: [...inputs, ...parameters.inputs],
     outputs: [...outputs, ...parameters.outputs],
-    structuredInputs: parameters.structuredInputs.map(after(inputs)),
-    structuredOutputs: parameters.structuredOutputs.map(after(outputs)),
     multiInstance: loop.multiInstance,
     standardLoop: loop.standardLoop,
   };

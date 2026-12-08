@@ -196,17 +196,15 @@ def unlisted (codes : UnlistedCodes) : UnlistedTrigger → String
   | .link => codes.link
   | .timerWithoutTime => "timer.withoutTime"
 
-/-- A catching Event's carried job settings and Data Outputs (AD3). A Timer's `camunda:exclusive`
-(`BpmnParse.java:3602`) and the Event's `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:49-80`)
-are refused. A Data Output of a catch with a Message must be equivalent to the Message's ItemDefinition (BPMN 2.0.2
+/-- A catching Event's carried Timer job setting and Data Outputs (AD3). A Timer's `camunda:exclusive`
+(`BpmnParse.java:3602`) is refused; the Event's own job settings are its envelope's (`Admission.Work.eventEnvelope`).
+A Data Output of a catch with a Message must be equivalent to the Message's ItemDefinition (BPMN 2.0.2
 §10.4.1, §10.5.1); as a Receive Task's (`work.receive.dataOutputItem`), equivalence is read narrowly as the same
 ItemDefinition identifier, both absent included, and any other pair is refused (#114). -/
 def carried (subscription : Subscription) : Option String :=
   let mismatched (trigger : MessageTrigger) : Bool :=
     trigger.messageRef.isSome && subscription.dataOutputs.any (·.itemRef != trigger.itemRef)
   if ((subscription.trigger.timer?).bind (·.exclusive)).isSome then some "job.exclusive"
-  else if subscription.retryCycles.length > 1 then some "job.retryCycleRepeated"
-  else if !subscription.retryCycles.isEmpty then some "job.retryCycle"
   else if (subscription.trigger.message?).any mismatched then some "event.dataOutputItem"
   else none
 

@@ -25,7 +25,6 @@ import {
   optionalId,
   requireId,
   requireInertRoot,
-  requireCarried,
   targetNamespaceOf,
   text,
 } from "./model.js";
@@ -47,12 +46,8 @@ export type { SourceFactNotCarried } from "./model.js";
 export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
 
-/**
- * `versionTag` is the root process's `camunda:versionTag`, which `ProgramIdentity` has no field for; `assembly.ts`
- * stamps it on a copy of the root another deployment's program carries (PC-SCOPE-03).
- */
 export type KernelRead =
-  | Readonly<{ kind: "read"; program: KernelJson; notCarried: ReadonlyArray<SourceFactNotCarried>; versionTag: string | null }>
+  | Readonly<{ kind: "read"; program: KernelJson; notCarried: ReadonlyArray<SourceFactNotCarried> }>
   | Readonly<{ kind: "refused"; code: ReadRefusalCode; element: string | null; evidence: string }>;
 
 type Scan = Readonly<{
@@ -132,6 +127,30 @@ const stringAttribute = (element: ElementRecord, key: string): string | null =>
  * or Escalation without an identifier, a Signal without a name, a Message or Signal name no JUEL parse reads, which
  * `JuelExpressionManager#createExpression` rejects, and a second Collaboration.
  */
+/** The largest Java `int`, the bound of `Integer.parseInt`. */
+const javaIntMax = 2n ** 31n - 1n;
+
+/**
+ * Whether CIB's `ParseUtil.parseHistoryTimeToLive` (`:37-74`) accepts `text` under `enforceHistoryTimeToLive`: `P<n>D`
+ * or `n`, where `n` parses as a Java `int` of 0 or more (an optional sign, leading zeros allowed). Only ASCII digits and no
+ * line terminator after `P<n>D` are read, so the further spellings CIB accepts through Unicode digits or Java's `$` are
+ * refused as a declared kernel restriction.
+ */
+function historyTimeToLiveAccepted(text: string): boolean {
+  const days = /^P([0-9]+)D$/u.exec(text)?.[1] ?? text;
+  if (!/^[+-]?[0-9]+$/u.test(days)) return false;
+  const value = BigInt(days.replace(/^\+/u, ""));
+  return value >= 0n && value <= javaIntMax;
+}
+
+/** A Process CIB deploys whose `camunda:historyTimeToLive` its parse refuses (`HistoryTimeToLiveParser.java:75-78,104-117`). */
+function processDeploymentFacts(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): void {
+  for (const process of processes) {
+    const ttl = process.isExecutable === true ? ctx.peekAttribute(process, "historyTimeToLive") : null;
+    if (ttl !== null && !historyTimeToLiveAccepted(ttl)) ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
+  }
+}
+
 function rootDeploymentFacts(rootElements: ReadonlyArray<ElementRecord>, note: ReadContext["noteDeploymentFact"]): void {
   const signalNames: string[] = [];
   let collaborations = 0;
@@ -162,13 +181,15 @@ function rootDeploymentFacts(rootElements: ReadonlyArray<ElementRecord>, note: R
 /**
  * The Diagram Interchange elements CIB refuses deploying although `BPMNDI.xsd` leaves `bpmnElement` optional: a
  * `BPMNPlane`, a `BPMNShape` or a `BPMNEdge` without one (`BpmnParse.java:4528-4654`). The reader reads nothing else of
- * the diagrams (CIB-AGR-0028).
+ * the diagrams (CIB-AGR-0028). A Plane in `unresolved` has one that names no element (CIB-EXT-0064), which the parser
+ * left unset.
  */
-function diagramDeploymentFacts(definitions: ElementRecord, note: ReadContext["noteDeploymentFact"]): void {
+function diagramDeploymentFacts(definitions: ElementRecord, unresolved: ReadonlySet<ElementRecord>,
+  note: ReadContext["noteDeploymentFact"]): void {
   for (const diagram of asElementArray(definitions.diagrams) ?? []) {
     const plane = asElement(diagram.plane);
     if (plane === undefined) continue;
-    if (plane.bpmnElement === undefined) note(DeploymentForm.PlaneWithoutElement, stringAttribute(plane, "id"));
+    if (plane.bpmnElement === undefined && !unresolved.has(plane)) note(DeploymentForm.PlaneWithoutElement, stringAttribute(plane, "id"));
     for (const shown of asElementArray(plane.planeElement) ?? []) {
       if (shown.bpmnElement !== undefined) continue;
       if (shown.$type === "bpmndi:BPMNShape") note(DeploymentForm.ShapeWithoutElement, stringAttribute(shown, "id"));
@@ -310,6 +331,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const extensionNamespaces = extensionNamespacesOf(options.relations);
     const ctx = createContext(parsed.definitions, parsed, scan, processes, notCarried, extensionNamespaces, deploymentFacts);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
+    processDeploymentFacts(ctx, processes);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
     const elements = buildProgramElements(ctx);
     // Read before the classification check, which refuses what no reading consumed (a condition's `camunda:resource`).
@@ -320,12 +342,14 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
         declarations: processDeclarations(process) }));
-    requireClassified({ definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes, extensionNamespaces });
-    diagramDeploymentFacts(ctx.definitions, ctx.noteDeploymentFact);
+    const retainedExtensions = requireClassified({
+      definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes, extensionNamespaces,
+    });
+    diagramDeploymentFacts(ctx.definitions, parsed.unresolvedNotation, ctx.noteDeploymentFact);
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,
-        deployment: null,
+        deployment: null, version: null, versionTag,
       },
       options,
       elements,
@@ -335,12 +359,11 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       // Table 10.1 `isExecutable`; admission refuses a process not marked executable (`process.notExecutable`).
       executable: ctx.rootProcess.isExecutable === true,
       decisionResources: await readDecisionResources(source),
-      // AD1: the reader still refuses every unconsumed extension attribute, so it retains none for admission.
-      retainedExtensions: [],
+      retainedExtensions: retainedExtensions.map((extension) => ({ ...extension, name: { ...extension.name } })),
       declarations: processDeclarations(ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
     };
-    return { kind: "read", program, notCarried, versionTag };
+    return { kind: "read", program, notCarried };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };
     throw error;

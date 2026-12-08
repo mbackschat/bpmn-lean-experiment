@@ -162,7 +162,7 @@ def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
   | .integer =>
     match value with
     | .int count => counted count
-    -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+    -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
     | .null | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => notANumber
   | .javaInt =>
@@ -179,7 +179,7 @@ def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
         | some parsed => counted parsed
         | none => notANumber
     | .null | .bool _ | .stringList _ | .list _ | .map _ => notANumber
-    -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+    -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
 
 /-- One entry input, read before the domain predicate, under the profile's `MultiInstanceInputFailure`
@@ -314,7 +314,7 @@ def stops (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : N
       | .value result =>
         match result with
         | .bool holds => .ok holds
-        -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+        -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
         | .double _ | .date _ => .error (.unsupported "value-kind")
         | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
           .error (.rolledBack "multiInstance.completionNotBoolean")

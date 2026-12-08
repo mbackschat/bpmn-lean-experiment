@@ -286,7 +286,7 @@ final class CibSevenCommandExecutor {
       throw new IllegalStateException("Timer job was not executable when the controlled clock reached its due date");
     }
     var before = timerJobs(job);
-    management.executeJob(job.jobId());
+    CibSevenAuthentication.executeJob(engine, job.jobId());
     var successors = timerJobs(job).stream().filter(id -> !before.contains(id)).toList();
     projector.occurrences().timerFired(job.engineInstanceId(), job.elementId(), job.jobId(), successors);
     return Execution.of(COMMITTED);
@@ -351,7 +351,7 @@ final class CibSevenCommandExecutor {
     var management = engine.getManagementService();
     Long retriesAfterFirstFailure = null;
     try {
-      management.executeJob(job.jobId());
+      CibSevenAuthentication.executeJob(engine, job.jobId());
     } catch (RuntimeException failure) {
       if (schedule != CibEffectExecutionSchedule.FAIL_AFTER_MUTATION_ONCE) {
         throw failure;
@@ -361,7 +361,7 @@ final class CibSevenCommandExecutor {
         throw new IllegalStateException("CIB did not retain and decrement the failed Service Task job", failure);
       }
       retriesAfterFirstFailure = (long) failed.getRetries();
-      management.executeJob(job.jobId());
+      CibSevenAuthentication.executeJob(engine, job.jobId());
     }
     if (management.createJobQuery().jobId(job.jobId()).count() != 0) {
       throw new IllegalStateException("CIB retained the Service Task job after its result");
@@ -380,7 +380,7 @@ final class CibSevenCommandExecutor {
       }
       var before = current.getRetries();
       try {
-        management.executeJob(job.jobId());
+        CibSevenAuthentication.executeJob(engine, job.jobId());
       } catch (RuntimeException expected) {
         CibSevenEngineScenarioRunner.requireNoIntegrityViolation(expected);
         var failed = management.createJobQuery().jobId(job.jobId()).singleResult();

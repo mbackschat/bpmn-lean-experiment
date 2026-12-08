@@ -236,7 +236,7 @@ refusal is conservative there. An Error End Event has left before its raise; an 
 still stand and are no other path. -/
 def busyCalledRoot (ctx : Ctx) (origin : Origin) (occurrence : ScopeOccurrence) (state : State) : Bool :=
   let mapsOutputs := (((occurrence.element.bind ctx.program.element?).bind (·.activity?)).bind (·.2.work.call?)).any
-    fun work => !work.outputs.isEmpty || work.propagateAllOutputs
+    fun work => !work.outputs.isEmpty
   let otherPath := state.occurrences.any (fun standing => standing.scope == occurrence.id && standing.id != origin.thrower) ||
     state.tokensBusy occurrence.id
   origin.scope == occurrence.id && mapsOutputs && otherPath

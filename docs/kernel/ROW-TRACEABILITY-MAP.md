@@ -1,6 +1,6 @@
 # Row traceability
 
-Data for guard 21 ([kernel architecture](ARCHITECTURE-SPEC.md#guardrails-against-degradation)). It maps the 115 rows of the [coverage target](../PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list) onto the kernel shape and freezes after the shape commit. Measured on 2026-11-08 against `Kernel/IL/Types.lean`, `Kernel/State.lean` and `Kernel/Hooks.lean` in the uncommitted working tree on `ee0bb468`, which already carries most of the lifecycle seam, and against the root's W0.1 correction design for Occurrence, Continuation, Leave and `Signal.complete`.
+Data for guard 21 ([kernel architecture](ARCHITECTURE-SPEC.md#guardrails-against-degradation)). It maps the 116 rows of the [coverage target](../PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list) onto the kernel shape and freezes after the shape commit; a row a visible amendment of the target adds gains its line with it (PC-BASIC-05, A2, 2026-12-07). Measured on 2026-11-08 against `Kernel/IL/Types.lean`, `Kernel/State.lean` and `Kernel/Hooks.lean` in the uncommitted working tree on `ee0bb468`, which already carries most of the lifecycle seam, and against the root's W0.1 correction design for Occurrence, Continuation, Leave and `Signal.complete`.
 
 ## Lifecycle fit
 
@@ -99,13 +99,13 @@ Each cell is a comma-separated token list; `-` means empty. A token is a Lean na
 | PC-DATA-02 | PC-DATA-02.json | Value | State.variables | StartInput.variables, CommandAction.completeUserTask | OpenKind.userTask | L.writeOutputs | O.submission+ | - | no |
 | PC-DATA-03 | PC-DATA-03.json | Value, Mapping.source | State.variables | StartInput.variables, CommandAction.completeUserTask, EffectOutcome.success | OpenKind.userTask, OpenKind.effect | L.writeOutputs | - | - | no |
 | PC-DATA-04 | PC-DATA-04.json | ScopePayload.localVariables, Envelope.inputs, Envelope.outputs | State.variables, ScopeOccurrence.occurrence, State.occurrences | CommandAction.completeUserTask, EffectOutcome.success | OpenKind.userTask, OpenKind.effect | L.begin, L.activityScope+, L.dispose+, L.writeOutputs | O.undeclaredWrite+, O.scopeChainSubmissionBytes | - | no |
-| PC-DATA-05 | PC-DATA-05.json | Envelope.inputs, Mapping.dialect+, Mapping.source | State.variables, ScopeOccurrence.occurrence, EffectDetail.arguments | Input.start, Input.command | OpenKind.userTask, OpenKind.effect | L.begin, L.activityScope+ | - | mapping.dialect+, expression.outsideSimpleBoolean+ | yes: literal/reference/structured/expression input mappings |
+| PC-DATA-05 | PC-DATA-05.json | Envelope.inputs, Mapping.dialect+, Mapping.source, MappingSource.structured | State.variables, ScopeOccurrence.occurrence, EffectDetail.arguments | Input.start, Input.command | OpenKind.userTask, OpenKind.effect | L.begin, L.activityScope+ | - | mapping.dialect+, expression.outsideSimpleBoolean+ | yes: literal/reference/structured/expression input mappings |
 | PC-DATA-06 | PC-DATA-06.json | Envelope.outputs, Mapping.target, Mapping.dialect+ | State.variables, ScopeOccurrence.occurrence | CommandAction.completeUserTask, EffectOutcome.success | OpenKind.userTask, OpenKind.effect | L.activityScope+, L.writeOutputs, L.complete.outgoing | O.undeclaredWrite+ | - | no |
 | PC-DATA-07 | PC-DATA-07.json | Expression.foreign | - | - | - | L.begin | - | expression.outsideSimpleBoolean+ | yes: Implement the adopted bounded read-only CIB/JUEL execution binding |
 | PC-DATA-08 | PC-DATA-08.json | Flow.condition+, InstanceCount.collection, InstanceCount.cardinality, MultiInstance.completionCondition | MultiInstanceRun.collection | - | - | L.outflow, L.instanceCompleted | - | expression.outsideSimpleBoolean+ | yes: Useful bounded branch, collection/cardinality and MI completion expressions |
 | PC-DATA-09 | PC-DATA-09.json | Mapping.dialect+, Mapping.source | Failure.rolledBack, FeatureSlots.held | Input.effectResult | - | L.begin, L.writeOutputs | O.continuationFailure+ | expression.outsideSimpleBoolean+ | yes: wrong result type and throwing evaluator |
 | PC-HUM-01 | PC-HUM-01.json | UserWork.name, Envelope.inputs, Envelope.outputs | UserTaskDetail.inputs, State.occurrences, ScopeOccurrence.occurrence | CommandAction.completeUserTask, CommandInput.occurrence | OpenKind.userTask | L.begin, L.activityScope+, L.writeOutputs, L.complete.outgoing | O.submission+, O.scopeChainSubmissionBytes | - | no |
-| PC-HUM-02 | PC-HUM-02.json | UserWork.assignee, UserWork.candidateUsers, UserWork.candidateGroups, UserWork.formKey, UserWork.formFields, UserWork.dueDate, UserWork.followUpDate, UserWork.priority | UserTaskDetail.assignee+, UserTaskDetail.candidateUsers+, UserTaskDetail.candidateGroups, UserTaskDetail.formKey+, UserTaskDetail.formFields, UserTaskDetail.dueDate+, UserTaskDetail.followUpDate+, UserTaskDetail.priority+ | CommandAction.completeUserTask | OpenKind.userTask | L.begin | - | work.user.candidateGroupExpression, work.user.assignee+, work.user.formKey+, work.user.dueDate+, work.user.followUpDate+, work.user.priority+ | no |
+| PC-HUM-02 | PC-HUM-02.json | UserWork.assignee, UserWork.candidateUsers, UserWork.candidateGroups, UserWork.form, UserWork.dueDate, UserWork.followUpDate, UserWork.priority | UserTaskDetail.assignee+, UserTaskDetail.candidateUsers+, UserTaskDetail.candidateGroups, UserTaskDetail.formKey+, UserTaskDetail.formFields, UserTaskDetail.dueDate+, UserTaskDetail.followUpDate+, UserTaskDetail.priority+ | CommandAction.completeUserTask | OpenKind.userTask | L.begin | - | work.user.candidateGroupExpression, work.user.assignee+, work.user.formKey+, work.user.dueDate+, work.user.followUpDate+, work.user.priority+ | no |
 | PC-HUM-03 | PC-HUM-03.json | ReceiveWork.message, MessageTrigger.correlation, Envelope.outputs, ReceiveWork.dataOutputs~, ReceiveWork.outputSets~, ItemDecl.itemRef~, MessageTrigger.itemRef~ | MessageWaitDetail.channel, MessageWaitDetail.payload | Input.deliver, DeliveryInput.payload | OpenKind.message | L.begin, L.writeOutputs, L.complete.outgoing | O.messageCorrelation+ | work.receive.correlation, work.receive.messageExpression, work.receive.dataOutputs, work.receive.dataOutputItem | no |
 | PC-HUM-04 | PC-HUM-04.json | Work.none | State.tokens | - | - | L.begin, L.complete.outgoing | - | - | no |
 | PC-HUM-05 | PC-HUM-05.json | Work.manual, Header.sourceType | State.tokens | - | - | L.begin, L.complete.outgoing | - | - | no |
@@ -154,7 +154,7 @@ Each cell is a comma-separated token list; `-` means empty. A token is a Lean na
 | PC-MESSAGE-07 | PC-MESSAGE-07.json | ScopeKind.eventSubProcess, MultiInstance.mode | Occurrence.begun, OpenItem.passive, State.scopes | Input.deliver, Input.command | OpenKind.message, OpenKind.userTask | L.ownerSubscription+, L.entry+, L.completeScope, X.eventStart | - | - | no |
 | PC-MESSAGE-08 | PC-MESSAGE-08.json | MessageTrigger.correlation, CorrelationCriterion.key, CorrelationCriterion.value | MessageWaitDetail.criteria+, InstanceData.businessKey+ | Input.deliver, DeliveryInput.correlation~ | OpenKind.message | P.correlate, P.correlateCriteria+, L.writeOutputs | O.messageCorrelation+ | message.correlation, message.correlation.keys, message.correlation.value | no |
 | PC-MESSAGE-09 | PC-MESSAGE-09.json | Throw.message, MessageThrow.binding~, MessageThrow.payload | EffectDetail.send+ | Input.effectResult | OpenKind.effect | L.begin, L.effectAtEvent+, L.complete.outgoing | - | throw.message | no |
-| PC-SIGNAL-01 | PC-SIGNAL-01.json | Throw.signal, SignalThrow.name, SignalThrow.payload, SignalThrow.propagateAll+, SignalThrow.localOnly+, SignalThrow.businessKey+, SignalThrow.asynchronous+ | State.intents+ | - | - | L.begin, L.complete.outgoing, P.broadcast+ | - | throw.signal, throw.signal.asynchronous+, expression.outsideSimpleBoolean+ | yes: selected expression-derived Signal names |
+| PC-SIGNAL-01 | PC-SIGNAL-01.json | Throw.signal, SignalThrow.name, SignalThrow.payload, SignalThrow.businessKey+, SignalThrow.asynchronous+ | State.intents+ | - | - | L.begin, L.complete.outgoing, P.broadcast+ | - | throw.signal, throw.signal.asynchronous+, expression.outsideSimpleBoolean+ | yes: selected expression-derived Signal names |
 | PC-SIGNAL-02 | PC-SIGNAL-02.json | StartPayload.subscription, EventRole.catch, SignalTrigger.name, GatewayKind.eventBased | Occurrence.begun, SignalWaitDetail.name+, State.intents+ | Input.start, StartInput.trigger+, Input.deliver | OpenKind.signal+ | L.ownerSubscription+, L.entry+, L.leave, P.broadcast+, P.start+ | - | event.catch.signal, start.signal | no |
 | PC-SIGNAL-03 | PC-SIGNAL-03.json | Envelope.boundaries, ScopeKind.eventSubProcess, SignalTrigger.name, MultiInstance.mode | Occurrence.begun, OpenItem.passive, SignalWaitDetail.name+ | Input.deliver, DeliveryInput.trigger+ | OpenKind.signal+ | L.ownerSubscription+, L.entry+, L.armBody+, L.stale+, L.clearInside | - | boundary.signal | no |
 | PC-SIGNAL-04 | PC-SIGNAL-04.json | SignalThrow.name, SignalThrow.payload, StartPayload.subscription | State.intents+, BroadcastIntent.name+ | Input.deliver, DeliveryInput.trigger+ | OpenKind.signal+ | P.broadcast+, P.start+ | - | - | no |
@@ -183,6 +183,7 @@ Each cell is a comma-separated token list; `-` means empty. A token is a Lean na
 | PC-BASIC-02 | PC-BASIC-02.json | EventRole.linkCatch, EventRole.linkThrow | State.tokens, State.occurrences | - | - | L.begin, L.entry+, L.complete.flows | - | link.catch+, link.duplicateCatch+, gateway.eventBased.linkArm+ | no |
 | PC-BASIC-03 | PC-BASIC-03.json | Header.origin+, Header.id, MessageTrigger.messageRef, MessageTrigger.name, SignalTrigger.name, EventRole.linkThrow, ServiceWork.operation | State.tokens | - | - | - | O.branchSchedule+ | flow.concurrentWrite+ | no |
 | PC-BASIC-04 | PC-BASIC-04.json | Header.origin+, Header.sourceType, ReceiveWork.instantiate, Subscription.alternatives, Subscription.parallelMultiple, EventPayload.alternativeThrows, GatewayKind.eventBased, Program.executable, CalledProcess.executable | - | - | - | - | - | work.receive.instantiate+, event.multipleDefinitions+, event.parallelMultiple+, gateway.eventBased.instantiate+, process.notExecutable+ | no |
+| PC-BASIC-05 | PC-BASIC-05.json | Program.retainedExtensions, RetainedExtension.elementType, RetainedExtension.form | - | - | - | - | O.inertExtensions | extension.retained, deployment.historyTimeToLive | no |
 | PC-DELIVERY-01 | PC-DELIVERY-01.json | Work.user, Work.service, GatewayKind.exclusive~, Envelope.boundaries | State.variables | Input.command, Input.effectResult | OpenKind.userTask, OpenKind.effect | L.consumes | O.errorPathOutputs+ | - | no |
 | PC-JOURNEY-01 | PC-JOURNEY-01.json | Value, Work.user, Work.service, Work.rule, Work.send, GatewayKind.exclusive~ | State.variables | Input.command, Input.effectResult | OpenKind.userTask, OpenKind.effect | L.consumes | - | - | no |
 | PC-JOURNEY-02 | PC-JOURNEY-02.json | Work.call, CallWork.outputs, ErrorTrigger.code | ScopeOccurrence.calledInstance | Input.command, Input.effectResult | OpenKind.userTask, OpenKind.effect | L.consumes | O.errorPathOutputs+ | - | no |
@@ -309,9 +310,7 @@ structure MessageThrow where
 
 structure SignalThrow where
   name : ValueSource
-  payload : List Mapping := []
-  propagateAll : Bool := false                      -- PC-SIGNAL-01
-  localOnly : Bool := false                         -- PC-SIGNAL-01
+  payload : List VariableCopy := []                 -- PC-SIGNAL-01; copies and variables="all" entries in document order
   businessKey : Option Expression := none           -- PC-SIGNAL-01
   asynchronous : Bool := false                      -- PC-SIGNAL-01; refused: throw.signal.asynchronous
   deriving Repr
@@ -348,10 +347,8 @@ structure CallWork where
   binding : CallBinding := .latest
   tenant : Option ValueSource := none               -- PC-SCOPE-03
   businessKey : Option Expression := none
-  inputs : List Mapping := []
-  outputs : List Mapping := []
-  propagateAllInputs : Bool := false
-  propagateAllOutputs : Bool := false
+  inputs : List VariableCopy := []                  -- copies and variables="all" entries in document order
+  outputs : List VariableCopy := []
   deriving Repr
 
 structure MultiInstance where

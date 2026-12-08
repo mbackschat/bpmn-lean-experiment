@@ -48,12 +48,19 @@ function requireCount(caseCount: number, what: string): void {
 }
 
 /**
- * Deadline for one Lean driver batch. The 10-second floor keeps hang detection useful for a single scenario without
- * racing a process start on a loaded host.
+ * The floor of every Lean driver deadline: one run must fit a closure at the kernel's declared bounds, since a witness
+ * of `Step.closureBound` (`signal-broadcast-population/kernel-cascade-bound`, 100,000 deliveries) is an admitted run.
+ * It took 3.9 s user locally (2026-12-07) and 11.1 s on a hosted runner (Verify 47968084389, 2026-12-08), after
+ * exceeding the former 10 s floor five times during A2, so the floor is about 2.7 hosted readings; a hang still ends
+ * within it. The oracle reports its slowest run on every pass, the measurement a later change of this floor starts
+ * from. Changes only by owner decision (O-A2-4, PLAN's owner-blocked work, delegated to the root 2026-12-08).
  */
+export const leanDriverRunFloorMs = 30_000;
+
+/** Deadline for one Lean driver batch: the per-scenario bound, never below {@link leanDriverRunFloorMs}. */
 export function leanDriverBatchTimeoutMsFor(caseCount: number): number {
   requireCount(caseCount, "Lean driver batch count");
-  return Math.max(10_000, caseCount * budgetPerScenarioMs);
+  return Math.max(leanDriverRunFloorMs, caseCount * budgetPerScenarioMs);
 }
 
 /** The pipeline ceiling for `caseCount` scenarios. */

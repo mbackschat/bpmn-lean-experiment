@@ -29,6 +29,8 @@ import {
   ContinuationFailure,
   CycleDialect,
   DeploymentFactKind,
+  ImplementationFamily,
+  ExtensionForm,
   DecisionResultMapping,
   DeliveryVariables,
   ElementTag,
@@ -45,6 +47,8 @@ import {
   MappingDialect,
   MessageCorrelation,
   ParameterNodeTag,
+  MappingSourceTag,
+  VariableCopyTag,
   MultiInstanceBinding,
   MultiInstanceCompensation,
   MultiInstanceCount,
@@ -55,6 +59,11 @@ import {
   LevelEnd,
   LinkCatchInflow,
   GatewayFlows,
+  ImplementationKeys,
+  CalledBusinessKey,
+  StartForm,
+  Initiator,
+  StructuredParameters,
   ScriptTask,
   ConfiguredTask,
   InclusiveJoinReach,
@@ -98,6 +107,7 @@ import {
   assertNever,
   compareStrings,
   type Boundary,
+  type EventEnvelope,
   type CallBinding,
   type AssociationContainer,
   type CompensationAssociation,
@@ -106,6 +116,8 @@ import {
   type CorrelationCriterion,
   type DefinitionRef,
   type EffectBinding,
+  type ExtensionProperty,
+  type FieldInjection,
   type Element,
   type Envelope,
   type EventRole,
@@ -115,6 +127,7 @@ import {
   type GatewayKind,
   type Header,
   type InstanceCount,
+  type FormMetadata,
   type FormRef,
   type Mapping,
   type MessageThrow,
@@ -122,7 +135,8 @@ import {
   type ParameterEntry,
   type ParameterNode,
   type ParameterScript,
-  type StructuredParameter,
+  type MappingSource,
+  type VariableCopy,
   type ItemDecl,
   type ItemRef,
   type MultiInstance,
@@ -237,27 +251,34 @@ const valueSource = inductive<ValueSource>("ValueSource", {
   [ValueSourceTag.Expression]: { body: expression },
 });
 
+const parameterNode = inductive<ParameterNode>("ParameterNode", {
+  [ParameterNodeTag.Value]: { body: expression },
+  [ParameterNodeTag.List]: { items: list(nat) },
+  [ParameterNodeTag.Map]: {
+    entries: list(struct<ParameterEntry>("ParameterEntry", { key: string, keyValue: expression, value: nat })),
+  },
+  [ParameterNodeTag.Script]: {
+    payload: struct<ParameterScript>("ParameterScript", { format: string, source: option(string), resource: option(string) }),
+  },
+  [ParameterNodeTag.Several]: { values: list(nat) },
+});
+
+const mappingSource = inductive<MappingSource>("MappingSource", {
+  [MappingSourceTag.Expression]: { body: expression },
+  [MappingSourceTag.Structured]: { nodes: list(parameterNode) },
+});
+
 const mapping = struct<Mapping>("Mapping", {
   target: string,
-  source: expression,
+  source: mappingSource,
   dialect: members("MappingDialect", MappingDialect),
   sources: list(string),
   scopeLocal: bool,
 });
 
-const parameterNode = inductive<ParameterNode>("ParameterNode", {
-  [ParameterNodeTag.Value]: { body: expression },
-  [ParameterNodeTag.List]: { items: list(nat) },
-  [ParameterNodeTag.Map]: { entries: list(struct<ParameterEntry>("ParameterEntry", { key: string, value: nat })) },
-  [ParameterNodeTag.Script]: {
-    payload: struct<ParameterScript>("ParameterScript", { format: string, source: option(string), resource: option(string) }),
-  },
-});
-
-const structuredParameter = struct<StructuredParameter>("StructuredParameter", {
-  target: string,
-  position: nat,
-  nodes: list(parameterNode),
+const variableCopy = inductive<VariableCopy>("VariableCopy", {
+  [VariableCopyTag.Copy]: { mapping },
+  [VariableCopyTag.AllVariables]: { scopeLocal: bool },
 });
 
 const timerSchedule = inductive<TimerSchedule>("TimerSchedule", {
@@ -308,7 +329,15 @@ const subscription = struct<Subscription>("Subscription", {
   parallelMultiple: bool,
   definitionRefs: list(string),
   dataOutputs: list(itemDecl),
+});
+
+const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
+  asyncBefore: bool,
+  asyncAfter: bool,
+  exclusive: option(bool),
   retryCycles: list(string),
+  inputs: list(mapping),
+  outputs: list(mapping),
 });
 
 const boundary = struct<Boundary>("Boundary", {
@@ -317,35 +346,33 @@ const boundary = struct<Boundary>("Boundary", {
   subscription,
   interrupting: bool,
   outgoing: list(string),
+  envelope: eventEnvelope,
 });
 
 const effectBinding = struct<EffectBinding>("EffectBinding", { protocol: string, operation: string });
+const fieldInjection = struct<FieldInjection>("FieldInjection", { name: string, stringValue: option(string), expression: option(string) });
+const extensionProperty = struct<ExtensionProperty>("ExtensionProperty", { name: option(string), value: option(string) });
 
 const throwRecord = inductive<Throw>("Throw", {
   [ThrowTag.None]: {},
   [ThrowTag.Message]: {
     payload: struct<MessageThrow>("MessageThrow", {
       binding: option(effectBinding),
-      handlerKey: option(string),
+      keyed: bool,
+      delegateRoot: option(string),
+      fields: list(fieldInjection),
       payload: list(mapping),
       implementation: option(string),
       resultVariable: option(string),
-      inputs: list(mapping),
-      outputs: list(mapping),
-      structuredInputs: list(structuredParameter),
-      structuredOutputs: list(structuredParameter),
-      asyncBefore: bool,
-      asyncAfter: bool,
       listeners: list(struct<ExecutionListener>("ExecutionListener", { event: option(string), implementation: option(string) })),
+      properties: list(extensionProperty),
     }),
   },
   [ThrowTag.Signal]: {
     payload: struct("SignalThrow", {
       signalRef: option(qName),
       name: option(valueSource),
-      payload: list(mapping),
-      propagateAll: option(nat),
-      localOnly: bool,
+      payload: list(variableCopy),
       businessKey: option(expression),
       asynchronous: bool,
     }),
@@ -366,22 +393,21 @@ const callBinding = inductive<CallBinding>("CallBinding", {
 });
 
 const formRef = struct<FormRef>("FormRef", { key: string, binding: option(string), version: option(string) });
+const formMetadata = struct<FormMetadata>("FormMetadata", { key: option(valueSource), fields: list(pair(string, string)), ref: option(formRef) });
 
 const work = inductive<Work>("Work", {
   [WorkTag.None]: {},
   [WorkTag.Manual]: {},
   [WorkTag.User]: {
     payload: struct("UserWork", {
-      name: option(string),
+      name: option(valueSource),
       assignee: option(valueSource),
       candidateUsers: list(valueSource),
       candidateGroups: list(valueSource),
-      formKey: option(string),
-      formFields: list(pair(string, string)),
+      form: formMetadata,
       dueDate: option(valueSource),
       followUpDate: option(valueSource),
       priority: option(valueSource),
-      formRef: option(formRef),
       description: option(valueSource),
     }),
   },
@@ -389,16 +415,30 @@ const work = inductive<Work>("Work", {
     payload: struct("ReceiveWork", { message: messageTrigger, instantiate: bool, dataOutputs: list(itemDecl), outputSets: nat }),
   },
   [WorkTag.Service]: {
-    payload: struct("ServiceWork", { protocol: string, operation: string, handlerKey: option(string), taskDefinition: bool }),
+    payload: struct("ServiceWork", {
+      protocol: string,
+      operation: string,
+      keyed: bool,
+      declared: option(struct("DeclaredImplementation", {
+        family: members("ImplementationFamily", ImplementationFamily), text: string,
+      })),
+      delegateRoot: option(string),
+      resultVariable: option(string),
+      fields: list(fieldInjection),
+      taskDefinition: bool,
+      properties: list(extensionProperty),
+    }),
   },
   [WorkTag.Send]: {
     payload: struct("SendWork", {
       binding: effectBinding,
-      handlerKey: option(string),
+      delegateRoot: option(string),
+      fields: list(fieldInjection),
       recipient: option(valueSource),
       correlation: list(correlationCriterion),
       messageRef: option(string),
       operationRef: option(string),
+      properties: list(extensionProperty),
     }),
   },
   [WorkTag.Script]: {
@@ -419,13 +459,9 @@ const work = inductive<Work>("Work", {
       calledQName: option(qName),
       binding: callBinding,
       tenant: option(valueSource),
-      businessKey: option(expression),
-      inputs: list(mapping),
-      outputs: list(mapping),
-      propagateAllInputs: bool,
-      propagateAllOutputs: bool,
-      propagateAllInputsLocal: bool,
-      propagateAllOutputsLocal: bool,
+      businessKeys: list(expression),
+      inputs: list(variableCopy),
+      outputs: list(variableCopy),
     }),
   },
 });
@@ -483,8 +519,6 @@ const envelope = struct<Envelope>("Envelope", {
   asyncAfter: bool,
   exclusive: option(bool),
   retryCycles: list(string),
-  structuredInputs: list(structuredParameter),
-  structuredOutputs: list(structuredParameter),
   standardLoop: option(standardLoop),
 });
 
@@ -549,11 +583,12 @@ const element = inductive<Element>("Element", {
       outgoing: list(string),
       alternativeThrows: list(throwRecord),
       definitionRefs: list(string),
+      envelope: eventEnvelope,
     }),
   },
   [ElementTag.Gateway]: {
     header,
-    payload: struct("GatewayPayload", { kind: gatewayKind, incoming: list(string), outgoing: list(string) }),
+    payload: struct("GatewayPayload", { kind: gatewayKind, incoming: list(string), outgoing: list(string), envelope: eventEnvelope }),
   },
   [ElementTag.Start]: {
     header,
@@ -561,7 +596,8 @@ const element = inductive<Element>("Element", {
       subscription: option(subscription),
       outgoing: list(string),
       initiator: option(string),
-      formRef: option(formRef),
+      form: formMetadata,
+      envelope: eventEnvelope,
     }),
   },
 });
@@ -635,13 +671,19 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   levelEnd: members("LevelEnd", LevelEnd),
   linkCatchInflow: members("LinkCatchInflow", LinkCatchInflow),
   gatewayFlows: members("GatewayFlows", GatewayFlows),
+  implementationKeys: members("ImplementationKeys", ImplementationKeys),
+  calledBusinessKey: members("CalledBusinessKey", CalledBusinessKey),
+  startForm: members("StartForm", StartForm),
+  initiator: members("Initiator", Initiator),
+  structuredParameters: members("StructuredParameters", StructuredParameters),
   defaultRetryCycle: option(string),
-  inertExtensions: list(struct("InertExtension", { elementType: string, name: qName })),
+  inertExtensions: list(struct("InertExtension", { name: qName, form: members("ExtensionForm", ExtensionForm), readOn: list(string) })),
 });
 
 const program = struct<Program>("Program", {
   identity: struct("ProgramIdentity", {
     processId: string, namespace: option(string), sourceSha256: string, profile: string, deployment: option(nat),
+    version: option(nat), versionTag: option(string),
   }),
   options: profileOptions,
   elements: list(element),
@@ -656,7 +698,9 @@ const program = struct<Program>("Program", {
   })),
   executable: bool,
   decisionResources: list(decisionResource),
-  retainedExtensions: list(struct("RetainedExtension", { name: qName, elementType: string, element: string, value: string })),
+  retainedExtensions: list(struct("RetainedExtension", {
+    name: qName, elementType: string, element: string, form: members("ExtensionForm", ExtensionForm),
+  })),
   declarations: list(itemDecl),
   deploymentFacts: list(struct("DeploymentFact", { kind: members("DeploymentFactKind", DeploymentFactKind), element: option(string) })),
 });

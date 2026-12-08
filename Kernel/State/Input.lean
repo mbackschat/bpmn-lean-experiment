@@ -82,6 +82,8 @@ structure DeliveryInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
+  /-- The input's issuing user (`Input.issuer`). -/
+  issuer : Option Issuer := none
 
 /-- What a Signal firing hands the item it fires: the delivery's trigger, payload and variables. The item is the
 firing's own (`Signal.fire`), so the firing names no occurrence, and a throw within a closure stores no number its commit
@@ -103,13 +105,16 @@ structure StartInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
+  /-- The input's issuing user (`Input.issuer`). -/
+  issuer : Option Issuer := none
 
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
-one. -/
+one. A retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry
+and no due date are accepted (`Step.command`), since the kernel holds no job's retry count or due date (AD8). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
-  | retryIncident (generation : Nat)
+  | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)
   | cancelIncidentProcess (generation : Nat)
   | setVariables (values : List (String × Value))
   | removeVariables (names : List String)
@@ -121,6 +126,8 @@ structure CommandInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
+  /-- The input's issuing user (`Input.issuer`). -/
+  issuer : Option Issuer := none
 
 structure TimerInput where
   occurrence : OccurrenceRef
@@ -129,6 +136,8 @@ structure TimerInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
+  /-- The input's issuing user (`Input.issuer`). -/
+  issuer : Option Issuer := none
 
 /-- An effect's result as its host reports it. `unsupported` reports a value or behavior the effect produced or needed that
 the portable domain cannot represent, such as a result outside the value domain; the kernel ends the input as the
@@ -137,7 +146,7 @@ reports a transport or infrastructure failure through it: those are host outcome
 inductive EffectOutcome where
   | success (outputs : List (String × Value))
   | businessFailure (code : String) (message : Option String) (outputs : List (String × Value))
-  | technicalFailure
+  | technicalFailure (message : Option String := none)
   | unsupported (code : String)
 
 structure EffectInput where
@@ -147,6 +156,8 @@ structure EffectInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
+  /-- The input's issuing user (`Input.issuer`). -/
+  issuer : Option Issuer := none
 
 /-- General cancellation of the process instance `processInstanceId` names (HD4): an input of its own, since an
 instance holding no published wait has no occurrence a command could address. `Kernel.Step` refuses it until the
@@ -157,6 +168,8 @@ structure CancelInstanceInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
+  /-- The input's issuing user (`Input.issuer`). -/
+  issuer : Option Issuer := none
 
 /-- Guarded type: `Kernel.Step` owns matching on it. Every payload carries `atMs`, the input's logical time in
 milliseconds: the clock advances to it before the input's transition, so a timer armed by the input counts from it, and
@@ -165,7 +178,12 @@ milliseconds: the clock advances to it before the input's transition, so a timer
 Every payload also carries `conditionChoices`, the explicit ranking by which the input decides Conditional items its
 closure finds true together at one evaluation where firing one withdraws another (SUBSCRIPTIONS-SPEC "Conditions",
 CIB-LIM-0053): the order of firings is a choice neither BPMN nor CIB makes, so the input states it; `[]` decides no such
-contest, which stays `unsupported`. -/
+contest, which stays `unsupported`.
+
+Every payload also carries `issuer`, the user the call is authenticated as (`Issuer`), `none` for an unauthenticated
+call. `Kernel.Step` rejects it on a Timer firing and an effect result (`issuer-not-admitted`): CIB fires a Timer in a
+job, which runs unauthenticated, and continues a synchronous delegate in the command that reached it, whose issuer the
+effect records (`EffectDetail.issuer`). -/
 inductive Input where
   | start (payload : StartInput)
   | command (payload : CommandInput)
@@ -190,5 +208,9 @@ structure BroadcastIntent where
   variables : List (String × Value) := []
   businessKey : Option String := none
   origin : OccurrenceName
+  /-- The issuer of the unit that threw it (`Ctx.recordedIssuer`), `none` for an asynchronous Signal, whose receivers
+  CIB reaches in jobs; the population passes it to the deliveries and starts of its cascade, which CIB runs in the
+  throwing command. -/
+  issuer : Option Issuer := none
 
 end Kernel

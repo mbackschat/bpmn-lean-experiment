@@ -45,6 +45,9 @@ structure Emission where
   businessKey : Option String
   origin : Option OccurrenceRef := none
   emitter : Option String := none
+  /-- The issuing user every delivery and start of the Signal carries: the broadcaster's, or the thrower's
+  (`BroadcastIntent.issuer`), as CIB reaches a thrown Signal's receivers in the throwing command. -/
+  issuer : Option Issuer := none
 
 /-- The identity of the instance `emission` starts at `startEvent` of `deploymentId` in the fan-out `commandId` began. -/
 def Emission.startedId (emission : Emission) (commandId : String) (deploymentId : Nat) (startEvent : String) : String :=
@@ -55,7 +58,7 @@ def Emission.startedId (emission : Emission) (commandId : String) (deploymentId 
 /-- The emission of an intent a committed step of the instance `emitter` left, its origin by public identifier. -/
 def intentEmission (emitter : String) (intent : BroadcastIntent) : Emission :=
   { address := intent.address, variables := intent.variables, businessKey := intent.businessKey
-    origin := some intent.origin.toRef, emitter := some emitter }
+    origin := some intent.origin.toRef, emitter := some emitter, issuer := intent.issuer }
 
 /-- The open Signal items of `address` in one instance's `state` of `program`, by process instance identifier (a called
 instance's own), then arming order: none unless the instance is running, and none for the `emitter`'s own State. A
@@ -69,6 +72,12 @@ def signalReceiversOf (program : Program) (state : State) (address : SignalAddre
       -- A committed state holds committed positions only, which every unit order orders alike.
       decide (leftInstance < rightInstance) || (leftInstance == rightInstance && Issue.notAfter UnitKey.breadth.val leftItem rightItem)
     ordered.map (·.2.2)
+
+/-- Whether `target` is one of `signalReceiversOf program state address none`, read without linearizing them: a
+delivery asks after its one target, which the order of the others cannot change. -/
+def isSignalReceiver (program : Program) (state : State) (address : SignalAddress) (target : OccurrenceRef) : Bool :=
+  state.status == .running && (itemList state.openItems).any fun item =>
+    item.kind.view.signal.any (address.matches ·.address) && occurrence program state item == target
 
 /-- The root Signal starts of `program`, deployed as `deploymentId`, that a delivery of `address` carrying `variables`
 fires (`Hooks.startsFired`), in document order. A start whose firing fails is a receiver too, so its start step records
@@ -117,10 +126,10 @@ inductive OccurrenceReach where
 /-- Reach `target` in `state`, an instance of `program`, with a broadcast delivery of `address` at `atMs`: the only
 place a delivery takes the `broadcast` reach. -/
 def reachOccurrence (hooks : Hooks) (program : Program) (state : State) (address : SignalAddress)
-    (variables : List (String × Value)) (target : OccurrenceRef) (atMs : Nat) : OccurrenceReach :=
-  if (signalReceiversOf program state address none).contains target then
+    (variables : List (String × Value)) (issuer : Option Issuer) (target : OccurrenceRef) (atMs : Nat) : OccurrenceReach :=
+  if isSignalReceiver program state address target then
     .stepped (Step.step hooks program (some state)
-      (.deliver { occurrence := target, trigger := .signal address .broadcast, variables, atMs := some atMs }))
+      (.deliver { occurrence := target, trigger := .signal address .broadcast, variables, atMs := some atMs, issuer }))
   else .skipped
 
 /-- What a fan-out still has to do, first item first: reach a receiver, of a Signal's `emission` or, without one, one
@@ -242,7 +251,8 @@ def reachReceiver (hooks : Hooks) (registry : List Deployment) (atMs : Nat) (com
     (instances : List Instance) (emission : Emission) : Receiver → Except String Reached
   | .occurrence target =>
     let found : Option (Instance × Nat × Outcome) := instances.zipIdx.findSome? fun (member, index) =>
-      match reachOccurrence hooks member.deployment.program member.state emission.address emission.variables target atMs with
+      match reachOccurrence hooks member.deployment.program member.state emission.address emission.variables emission.issuer
+          target atMs with
       | .skipped => none
       | .stepped outcome => some (member, index, outcome)
     match found with
@@ -254,7 +264,8 @@ def reachReceiver (hooks : Hooks) (registry : List Deployment) (atMs : Nat) (com
     let (deployment, header) ← rootStart registry deploymentId startEvent
     let (started, entry) ← startInstance hooks deployment startEvent
       { instanceId := emission.startedId commandId deploymentId startEvent, startEvent := some header.id
-        trigger := .signal emission.address emission.variables, businessKey := emission.businessKey, atMs := some atMs }
+        trigger := .signal emission.address emission.variables, businessKey := emission.businessKey, atMs := some atMs
+        issuer := emission.issuer }
     pure (instances ++ started.toList, some entry, started.map fun member => (member.state, deployment.program))
 
 /-- The reach of a receiver the command names itself, in a fan-out whose every receiver is a Signal's: there is none,
@@ -339,7 +350,7 @@ def cascadeCommitted (hooks : Hooks) (registry : List Deployment) (commandId : S
 permutation of the snapshot `rejected discovery-order-mismatch`. -/
 def broadcast (hooks : Hooks) (registry : List Deployment) (instances : List Instance) (atMs : Nat) (sent : Broadcast) :
     Except String (List Instance × Resolution) := do
-  let emission : Emission := { address := sent.address, variables := sent.variables, businessKey := none }
+  let emission : Emission := { address := sent.address, variables := sent.variables, businessKey := none, issuer := sent.issuer }
   let (snapshot, programs) := receiversOf hooks registry instances emission
   if !sent.variables.isEmpty && programs.any (·.options.signalPayload == SignalPayload.none) then
     return (instances, .rejected "broadcast-variables-not-admitted")

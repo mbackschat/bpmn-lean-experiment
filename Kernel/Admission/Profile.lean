@@ -129,7 +129,12 @@ def orderClasses : List OrderClass := [
   ⟨(·.startOutflow == .endsPath), none⟩,
   ⟨(·.levelEnd == .implicit), none⟩,
   ⟨(·.linkCatchInflow == .passesOn), none⟩,
-  ⟨(·.gatewayFlows == .passThrough), none⟩]
+  ⟨(·.gatewayFlows == .passThrough), none⟩,
+  ⟨(·.implementationKeys == .opaque), none⟩,
+  ⟨(·.calledBusinessKey == .evaluated), none⟩,
+  ⟨(·.startForm == .initialMetadata), none⟩,
+  ⟨(·.initiator == .installsActor), none⟩,
+  ⟨(·.structuredParameters == .built), none⟩]
 
 /-- The first selected option value whose meaning needs another run order than `selected.branchSchedule`. -/
 def orderDependent (selected : ProfileOptions) : Option String :=
@@ -149,7 +154,6 @@ def options (reach : Reach) (selected : ProfileOptions) : Option String :=
   (if reach.abnormalScope && selected.abnormalScopeEnd == .withoutOutflow then some "profile.abnormalScopeEnd.withoutOutflow" else none) <|>
   (if selected.handlerEscalation == .reentersHandler then some "profile.handlerEscalation.reentersHandler" else none) <|>
   (if selected.defaultRetryCycle.isSome then some "profile.defaultRetryCycle" else none) <|>
-  (if selected.inertExtensions.isEmpty then none else some "profile.inertExtensions") <|>
   multiInstance reach.loops selected <|>
   orderDependent selected
 

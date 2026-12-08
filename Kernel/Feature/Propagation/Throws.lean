@@ -49,34 +49,21 @@ Signal's address in its own State, the root instance tree, before it leaves, and
 other States (CIB-OP-0019): receivers are listed before any is delivered, so one armed during the delivery is not, an
 item gone by its turn is skipped (`Step`'s `fire`), and the thrower leaves before any receiver's cancellation (#151). -/
 
-/-- A business key (CIB-EXT-0040): a String, `null` being none; another type is CIB's failed cast, which rolls back. -/
-def signalBusinessKey (ctx : Ctx) (context : EvalContext) : Option Expression → Except Failure (Option String)
-  | none => .ok none
-  | some expression =>
-    match ctx.evaluate context expression with
-    | .value value =>
-      match value with
-      | .string key => .ok (some key)
-      | .null => .ok none
-      -- dynamic-only: a key's value type is the run's data.
-      -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
-      | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
-        .error (.rolledBack "signal-business-key-type")
-    | .failure code => .error (.rolledBack code)
-    | .unsupported code => .error (.unsupported code)
-
-/-- The payload (CIB-EXT-0040): the `camunda:in` copies in document order, `variables="all"` copying every variable
-`visible` from the throw at its position, a later target replacing an earlier (`VariableMap.put`). `visible` lists the
-innermost frame first, and CIB collects a name from the nearest frame that holds it
+/-- The payload (CIB-EXT-0040): the copy list in document order, a `variables="all"` entry copying every variable
+`visible` from the throw where it stands, a later target replacing an earlier (`VariableMap.put`). Every such entry
+copies the same names (a `local="true"` one is refused, `throw.signal.localVariables`), so only the last one's place
+decides what stays. `visible` lists the innermost frame first, and CIB collects a name from the nearest frame that holds it
 (`AbstractVariableScope.java:110-125`), so the copy is reversed: a shadowed name's innermost binding comes last and
 `lastWrites` keeps it. -/
 def signalPayload (ctx : Ctx) (context : EvalContext) (visible : List (String × Value)) (record : SignalThrow) :
     Except Failure (List (String × Value)) := do
-  let position := record.propagateAll.getD record.payload.length
-  let before ← ctx.requireMappings context (record.payload.take position)
-  let after ← ctx.requireMappings context (record.payload.drop position)
-  pure (lastWrites (before ++ (if record.propagateAll.isSome then visible.reverse else []) ++ after))
+  let last := (record.payload.zipIdx.filterMap fun
+    | (.allVariables _, index) => some index
+    | (.copy _, _) => none).getLast?
+  let position := last.getD record.payload.length
+  let before ← ctx.requireMappings context (copiedMappings (record.payload.take position))
+  let after ← ctx.requireMappings context (copiedMappings (record.payload.drop position))
+  pure (lastWrites (before ++ (if last.isSome then visible.reverse else []) ++ after))
 
 /-- The address a throw broadcasts to: its `signalRef` under `SignalNames.identifier`, else its name (CIB-INT-0028),
 an expression's evaluated at the throw (CIB-EXT-0041). A `null` name matches nothing in CIB or fails on an earlier
@@ -92,7 +79,7 @@ def thrownAddress (ctx : Ctx) (context : EvalContext) (record : SignalThrow) : E
       | .string text => .ok (.named text)
       -- dynamic-only: the evaluated name is the run's data.
       | .null => .error (.unsupported "signal-name-null")
-      -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
@@ -124,22 +111,28 @@ def thrownFiring (address : SignalAddress) (variables : List (String × Value)) 
 def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (origin : Origin) (occurrence : Occurrence)
     (state : State) : Outcome := do
   let context := state.evalContext ctx.program occurrence.scope
-  let businessKey ← signalBusinessKey ctx context record.businessKey
+  let businessKey ← ctx.evaluateBusinessKey context "signal-business-key-type" record.businessKey
   let variables ← signalPayload ctx context (state.visible ctx.program occurrence.scope) record
   let address ← thrownAddress ctx context record
+  let issuer ← ctx.recordedIssuer state record.asynchronous
   let fired := (ownReceivers ctx state address).foldl (fun state item =>
     state.signal (.fire item.id (.signal (thrownFiring address variables)))) state
-  let intent : BroadcastIntent := { address, variables, businessKey, origin := throwerRef state origin }
+  let intent : BroadcastIntent := { address, variables, businessKey, origin := throwerRef state origin, issuer }
   .ok ({ fired with batchIntents := fired.batchIntents ++ [intent] }.signal (.complete occurrence.id (throwLeave payload) [] .outward))
 
 /-- A Message throw under `MessageThrowForms.cibForms` (PC-MESSAGE-09): unbound, it passes its token on, as CIB's
 `IntermediateThrowNoneEventActivityBehavior` does (CIB-INT-0027); bound, it opens one effect item, as CIB runs its
 delegate as a Service Task's (CIB-EXT-0039), and `Kernel.Feature.Work.effectResult` answers it: a throw Event has no
-envelope, so a success leaves with no outputs and a business failure raises from the throw's occurrence. -/
-def throwMessage (record : MessageThrow) (occurrence : Occurrence) (leave : State → State) (state : State) : State :=
+envelope, so a success leaves with no outputs and a business failure raises from the throw's occurrence. The effect
+records the thrower's issuer (`Ctx.recordedIssuer`); admission refuses the throw's asynchronous continuations
+(`throw.message.asynchronous`). -/
+def throwMessage (ctx : Ctx) (record : MessageThrow) (occurrence : Occurrence) (leave : State → State) (state : State) :
+    Outcome :=
   match record.binding with
-  | none => leave state
-  | some binding => state.openItem (.effect { protocol := binding.protocol, operation := binding.operation }) occurrence
+  | none => .ok (leave state)
+  | some binding => do
+    let issuer ← ctx.recordedIssuer state false
+    .ok (state.openItem (.effect { protocol := binding.protocol, operation := binding.operation, issuer }) occurrence)
 
 def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown : Throw) (occurrence : Occurrence)
     (state : State) : Outcome :=
@@ -160,7 +153,7 @@ def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown :
     match record.code with
     | none => .error (.unsupported "throw-escalation-without-code")
     | some code => .ok (state.signal (.raise (.escalation code) origin))
-  | .message record => .ok (throwMessage record occurrence leave state)
+  | .message record => throwMessage ctx record occurrence leave state
   | .signal record => throwSignal ctx payload record origin occurrence state
   | .compensation record => throwCompensation header payload record occurrence state
   | .cancel => .ok ((leave state).signal (.raise .cancel origin))

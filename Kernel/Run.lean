@@ -46,6 +46,9 @@ a harness error with a stable `fixture-` code.
 its `entry` names over inline documents (`batchAnswer`), so the TypeScript kernel's unit cases replay against this kernel
 in one process. Besides the modes above it answers `ungated` (`ungatedRun`), `evaluate` (`evaluationAnswer`) and
 `stimulus` (the stimulus codec's refusal).
+
+`kernelRun --key-order` prints, per scope-led key order, whether a map keyed by it lists its keys in the opposite of the
+order as written (`keyOrderProbe`): only the opposite-key-order test build answers `true`.
 -/
 
 public section
@@ -81,7 +84,7 @@ def jobFields (job : JobDetail) : List (String × Json) :=
 def timerFields (deadlineMs : Nat) (recurrence : Option TimerRecurrence) : List (String × Json) :=
   [("deadlineMs", toJson deadlineMs),
     ("recurrence", nullable recurrence fun recurrence => Json.mkObj [
-      ("periodMs", nullable recurrence.periodMs toJson), ("cron", nullable recurrence.cron Json.str),
+      ("periodMs", nullable (Timer.periodMs? recurrence) toJson), ("cron", nullable (Timer.cron? recurrence) Json.str),
       ("remaining", nullable recurrence.remaining toJson)])]
 
 /-- What an incident's failure belongs to, published under its own member: `effect`, `job` or `timer`. -/
@@ -91,13 +94,16 @@ def subjectFields : IncidentSubject → List (String × Json)
   | .job (.timer timer) => [("timer", Json.mkObj (timerFields timer.deadlineMs timer.recurrence))]
 
 def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
-  [("name", nullable task.name Json.str), ("assignee", nullable task.assignee Json.str),
+  [("name", nullable task.name Json.str)] ++ (task.description.map fun text => ("description", Json.str text)).toList ++
+  [("assignee", nullable task.assignee Json.str),
     ("candidateUsers", toJson task.candidateUsers), ("candidateGroups", toJson task.candidateGroups),
     ("formKey", nullable task.formKey Json.str),
     ("formFields", Json.arr (task.formFields.map fun (key, type) =>
       Json.mkObj [("key", Json.str key), ("type", Json.str type)]).toArray),
     ("dueDate", nullable task.dueDate Json.str), ("followUpDate", nullable task.followUpDate Json.str),
-    ("priority", nullable task.priority toJson), ("inputs", Codec.bindingsToJson task.inputs)]
+    -- A Java `int` may be negative, which no wire number is (`contracts/README.md`, exact scalar boundary).
+    ("priority", nullable task.priority fun priority => Json.str (toString priority)),
+    ("inputs", Codec.bindingsToJson task.inputs)]
 
 /-- A wait's detail kind and fields, read from the one view field its kind sets (`OpenKind.view`). -/
 def detail (view : WaitView) : Option (String × List (String × Json)) :=
@@ -160,10 +166,9 @@ def scopeJson (scope : Publish.PublishedScope) : Json :=
 
 /-- The state observation; `failure` appears only in a failed state, `broadcasts` only after an input that threw a
 Signal to the population. A state whose scopes cannot be published (`Publish.publishedScopes`) has none: its invariant
-failure is the answer. -/
-def observationJson (program : Program) (state : State) : Except Failure Json := do
+failure is the answer. `view` is `Host.hostView program state`, which a host-view run keeps (`observedStep`). -/
+def observationOf (program : Program) (state : State) (view : Host.View) : Except Failure Json := do
   let scopes ← Publish.publishedScopes program state
-  let view := Host.hostView program state
   let waits := (view.openWaits.map renderWait).mergeSort PublishedWait.canonicalLe
   let fields : List (String × Json) := [("kind", "state"), ("instanceId", Json.str state.instanceId),
     ("status", Json.str (Publish.statusName view.status)), ("logicalTimeMs", toJson state.logicalTimeMs),
@@ -172,6 +177,9 @@ def observationJson (program : Program) (state : State) : Except Failure Json :=
     ("openWaits", Json.arr (waits.map (·.json)).toArray)]
   .ok (Json.mkObj (fields ++
     (view.failure.map fun failure => ("failure", failureJson failure)).toList ++ broadcastsJson view.broadcasts))
+
+def observationJson (program : Program) (state : State) : Except Failure Json :=
+  observationOf program state (Host.hostView program state)
 
 /-- `code` appears only on an input that did not commit. -/
 def commandJson (commandId outcome : String) (code : Option String) : Json :=
@@ -193,44 +201,53 @@ def runStep (program : Program) (state : Option State) (input : Input) (firing :
 /-- A scenario stimulus: its command identifier, its input and the Timer firing it states. -/
 abbrev RunStimulus := String × Input × Option Codec.TimerFiring
 
-/-- `runStep`, then the committed state's observation, whose failure (`observationJson`) fails the input as the step's
-would. -/
+/-- `runStep`, then the committed state's observation and host view, whose failure (`observationOf`) fails the input as
+the step's would. -/
 def observedStep (program : Program) (state : Option State) (input : Input) (firing : Option Codec.TimerFiring) :
-    Except Failure (State × Json) := do
+    Except Failure (State × Json × Host.View) := do
   let next ← runStep program state input firing
-  .ok (next, ← observationJson program next)
+  let view := Host.hostView program next
+  .ok (next, ← observationOf program next view, view)
 
-/-- The trace after deployment and the scenario outcome; `shown` is the observation of the state reached so far, which a
-rejected input repeats. -/
-def execute (program : Program) : Option State → List Json → List RunStimulus → List Json × String
-  | _, _, [] => ([], "committed")
+/-- The trace after deployment, the scenario outcome and every committed input's host view; `shown` is the observation
+of the state reached so far, which a rejected input repeats. One pass yields the trace and the views, so a host-view
+run steps each input once (2026-12-07: stepping twice took `automatic-loop-tail-at-closure-bound` from 2.3 s to 4.4 s
+user). -/
+def execute (program : Program) : Option State → List Json → List RunStimulus → List Json × String × List Host.View
+  | _, _, [] => ([], "committed", [])
   | state, shown, (commandId, input, firing) :: rest =>
     match observedStep program state input firing with
-    | .ok (next, observed) =>
-      let (trace, outcome) := execute program (some next) [observed] rest
-      (commandJson commandId "committed" none :: observed :: trace, outcome)
+    | .ok (next, observed, view) =>
+      let (trace, outcome, views) := execute program (some next) [observed] rest
+      (commandJson commandId "committed" none :: observed :: trace, outcome, view :: views)
     | .error failure =>
       let name := Codec.failureName failure
       let observed := commandJson commandId name (some (Codec.failureCode failure)) :: shown
       match failure, rest with
       | .rejected _ _, _ :: _ =>
-        let (trace, outcome) := execute program state shown rest
-        (observed ++ trace, outcome)
-      | _, _ => (observed, name)
+        let (trace, outcome, views) := execute program state shown rest
+        (observed ++ trace, outcome, views)
+      | _, _ => (observed, name, [])
 
 /-- `code` appears only on a refused deployment. -/
 def deploymentJson (outcome : String) (code : Option String) : Json :=
   let fields : List (String × Json) := [("kind", "deployment"), ("outcome", Json.str outcome)]
   Json.mkObj (fields ++ code.toList.map fun code => ("code", Json.str code))
 
-def result (program : Program) (stimuli : List RunStimulus) : Json :=
+/-- The result and every committed input's host view, none when admission refuses the program. -/
+def resultAndViews (program : Program) (stimuli : List RunStimulus) : Json × List Host.View :=
   let semantic (outcome : String) := Json.mkObj [("kind", "semantic"), ("outcome", Json.str outcome)]
   match AdmissionRegistry.admit program with
   | some code =>
-    Json.mkObj [("outcome", semantic "unsupported"), ("trace", Json.arr #[deploymentJson "unsupported" (some code)])]
+    (Json.mkObj [("outcome", semantic "unsupported"), ("trace", Json.arr #[deploymentJson "unsupported" (some code)])],
+      [])
   | none =>
-    let (trace, outcome) := execute program none [] stimuli
-    Json.mkObj [("outcome", semantic outcome), ("trace", Json.arr (deploymentJson "committed" none :: trace).toArray)]
+    let (trace, outcome, views) := execute program none [] stimuli
+    (Json.mkObj [("outcome", semantic outcome), ("trace", Json.arr (deploymentJson "committed" none :: trace).toArray)],
+      views)
+
+def result (program : Program) (stimuli : List RunStimulus) : Json :=
+  (resultAndViews program stimuli).1
 
 /-- A scenario's stimuli, decoded by the stimulus codec with the Timer firing each states. -/
 def stimuliFromJson (json : Json) : Except String (List RunStimulus) := do
@@ -282,7 +299,7 @@ def waitJson (wait : Host.OpenWait) : Json :=
     optional "definition" wait.definition toJson ++
     optional "input" view.input (fun tag => Json.str (inputTagName tag)) ++
     optional "deadlineMs" view.deadlineMs toJson ++
-    optional "period" (view.recurrence.bind (·.periodMs)) toJson ++
+    optional "period" (view.recurrence.bind Timer.periodMs?) toJson ++
     optional "channel" view.channel Codec.channelToJson ++
     (if view.criteria.isEmpty then [] else [("criteria", Json.arr (view.criteria.map Json.str).toArray)]) ++
     optional "effect" view.effect (fun effect => Json.mkObj [("protocol", Json.str effect.protocol),
@@ -290,9 +307,10 @@ def waitJson (wait : Host.OpenWait) : Json :=
       ("failures", toJson effect.failures)]) ++
     optional "incident" view.incident (fun incident => Json.mkObj [("generation", toJson incident.generation),
       ("cancellable", toJson incident.cancellable)]) ++
-    optional "userTask" view.userTask (fun task => Json.mkObj [
-      ("name", match task.name with | some name => Json.str name | none => Json.null),
-      ("inputs", Codec.bindingsToJson task.inputs)]))
+    optional "userTask" view.userTask (fun task => Json.mkObj (
+      [("name", match task.name with | some name => Json.str name | none => Json.null)] ++
+      optional "description" task.description Json.str ++
+      [("inputs", Codec.bindingsToJson task.inputs)])))
 
 def failureViewJson (failure : InstanceFailure) : Json :=
   Json.mkObj [("code", Json.str failure.code),
@@ -314,30 +332,23 @@ def hostViewJson (view : Host.View) : Json :=
     (view.failure.map fun failure => ("failure", failureViewJson failure)).toList ++ broadcastsJson view.broadcasts ++
     (if view.addresses.isEmpty then [] else [("addresses", Json.arr (view.addresses.map addressJson).toArray)]))
 
-/-- Every committed input's host view, up to where `execute`'s trace stops: the first input that neither commits nor is
-rejected, an input whose committed state's observation fails included (`observedStep`). -/
-def hostViews (program : Program) : Option State → List RunStimulus → List Host.View
-  | _, [] => []
-  | state, (_, input, firing) :: rest =>
-    match observedStep program state input firing with
-    | .ok (next, _) => Host.hostView program next :: hostViews program (some next) rest
-    | .error (.rejected _ _) => hostViews program state rest
-    | .error _ => []
-
 def requirementsJson (requirements : Host.Requirements) : Json :=
   Json.mkObj [("timers", toJson requirements.timers), ("messages", toJson requirements.messages),
     ("effects", toJson requirements.effects), ("userTasks", toJson requirements.userTasks),
     ("calls", toJson requirements.calls),
     ("maxConcurrentWaits", match requirements.maxConcurrentWaits with | some value => toJson value | none => Json.null)]
 
-/-- A resolved Timer schedule: `{durationMs}` or `{cycle: {periodMs, repetitions}}`, `repetitions` null when
-unbounded. -/
+/-- A resolved Timer schedule: `{durationMs}`, `{instantMs}`, `{cron}`, or `{cycle: {periodMs, repetitions}}`,
+`repetitions` null when unbounded; `periodMs` is null only for an interval the kernel does not compute
+(`Timer.periodMs?`), which `Timer.resolve` never offers. -/
 def resolvedTimerJson : Timer.Resolved → Json
   | .duration ms => Json.mkObj [("durationMs", toJson ms)]
   | .date instantMs => Json.mkObj [("instantMs", toJson instantMs)]
-  | .cycle periodMs repetitions =>
-    Json.mkObj [("cycle", Json.mkObj [("periodMs", toJson periodMs), ("repetitions", nullable repetitions toJson)])]
-  | .cron text => Json.mkObj [("cron", Json.str text)]
+  | .cycle recurrence =>
+    match Timer.cron? recurrence with
+    | some text => Json.mkObj [("cron", Json.str text)]
+    | none => Json.mkObj [("cycle", Json.mkObj [("periodMs", nullable (Timer.periodMs? recurrence) toJson),
+        ("repetitions", nullable recurrence.remaining toJson)])]
 
 def correlatedChannelJson (group : Host.CorrelatedChannel) : Json :=
   Json.mkObj [("channel", Codec.channelToJson group.channel),
@@ -365,8 +376,8 @@ def capabilitiesJson (capabilities : Host.Capabilities) : Json :=
 /-- The host-view run of `stimuli` over `program`: its result, host requirements, definition capabilities and the host
 view of every committed input, none when admission refuses the program. -/
 def hostViewRun (program : Program) (stimuli : List RunStimulus) : Json :=
-  let views := if (AdmissionRegistry.admit program).isSome then [] else hostViews program none stimuli
-  Json.mkObj [("result", result program stimuli),
+  let (outcome, views) := resultAndViews program stimuli
+  Json.mkObj [("result", outcome),
     ("hostRequirements", requirementsJson (Host.hostRequirements program)),
     ("definitionCapabilities", capabilitiesJson (Host.definitionCapabilities program)),
     ("hostViews", Json.arr (views.map hostViewJson).toArray)]
@@ -463,16 +474,28 @@ def occurrenceAnswers (programs : List Program) (input : Json) : Except String J
     Json.arr (startEvents.map fun startEvent =>
       toJson (Population.timerOccurrences summary startEvent fromMs limit)).toArray).toArray)
 
+/-- One refusal as a fixture answers it: its code, element, related elements and refused property. -/
+def refusalJson (refusal : AdmissionRegistry.AdmissionRefusal) : Json :=
+  Json.mkObj [("code", Json.str refusal.code), ("element", (refusal.element.map Json.str).getD Json.null),
+    ("related", Json.arr (refusal.related.map Json.str).toArray),
+    ("property", (refusal.property.map fun name => Json.mkObj [("namespace", (name.namespace.map Json.str).getD Json.null),
+      ("localName", Json.str name.localName)]).getD Json.null)]
+
 /-- The located refusal (`AdmissionRegistry.admitLocated`) of a fixture's one program, decoded but not admitted, since
-the refusal is the answer: `null` when admitted, else its code, element and related elements. -/
+the refusal is the answer: `null` when admitted, else the refusal (`refusalJson`). -/
 def admitLocatedAnswer (fixture : Json) : Except String Json := do
   let programs ← (← fixture.getObjValAs? (Array Json) "programs").toList.mapM Codec.programFromJson
-  pure <| match AdmissionRegistry.admitLocated (← onlyProgram programs) with
-    | none => Json.null
-    | some refusal => Json.mkObj [("code", Json.str refusal.code), ("element", (refusal.element.map Json.str).getD Json.null),
-        ("related", Json.arr (refusal.related.map Json.str).toArray)]
+  pure <| ((AdmissionRegistry.admitLocated (← onlyProgram programs)).map refusalJson).getD Json.null
 
-/-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `rootStarts`, `refusesSignalVariables`,
+/-- Every refusal of a fixture's one program (`AdmissionRegistry.admitAll`), and the skipped checks as their positions
+in `Check.sequence`, so the answer names no check by a second spelling. -/
+def admitAllAnswer (fixture : Json) : Except String Json := do
+  let programs ← (← fixture.getObjValAs? (Array Json) "programs").toList.mapM Codec.programFromJson
+  let report := AdmissionRegistry.admitAll (← onlyProgram programs)
+  pure <| Json.mkObj [("refusals", Json.arr (report.refusals.map refusalJson).toArray),
+    ("skipped", Json.arr (report.skipped.map fun check => Json.num (AdmissionRegistry.Check.sequence.idxOf check)).toArray)]
+
+/-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `admitAll`, `rootStarts`, `refusesSignalVariables`,
 `registerSummary` or
 `definitionCapabilities` (as the host view renders it) or `timerOccurrences`, or one of the population functions of
 `Kernel.Run.Fixture`, the Signal address codec's round trip (`signalAddress`) and the ranking a stimulus decodes to
@@ -481,6 +504,7 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
   let input ← fixture.getObjVal? "input"
   match ← fixture.getObjValAs? String "entry" with
   | "admitLocated" => admitLocatedAnswer fixture
+  | "admitAll" => admitAllAnswer fixture
   | "rootStarts" =>
     let starts := Host.rootStarts (← onlyProgram (← fixturePrograms fixture))
     pure (Json.arr (starts.map fun (publicId, own) => Json.arr #[Json.str publicId, Json.str own.value]).toArray)
@@ -512,7 +536,7 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
   | "signalAddress" => signalAddressJson <$> Codec.signalAddressFromJson (← input.getObjVal? "address")
   | "conditionChoices" =>
     let (_, decoded, _) ← Codec.firingStimulusFromJson (← input.getObjVal? "stimulus")
-    pure (Codec.conditionChoicesToJson (Step.inputHead decoded).2.2)
+    pure (Codec.conditionChoicesToJson (Step.inputHead decoded).2.2.1)
   | other => throw s!"fixture-entry-unknown: {other}"
 
 def runFixtures (paths : List String) : IO Json := do
@@ -526,17 +550,17 @@ def runFixtures (paths : List String) : IO Json := do
 only to pair the TypeScript kernel's unit cases that step a program admission refuses (a profile option admission does
 not admit yet); no product path runs a refused program. It steps through the one `runStep`. -/
 def ungatedRun (program : Program) (stimuli : List RunStimulus) : Json :=
-  let (trace, outcome) := execute program none [] stimuli
+  let (trace, outcome, views) := execute program none [] stimuli
   Json.mkObj [("admission", nullable (AdmissionRegistry.admit program) Json.str), ("outcome", Json.str outcome),
     ("trace", Json.arr trace.toArray),
-    ("hostViews", Json.arr ((hostViews program none stimuli).map hostViewJson).toArray)]
+    ("hostViews", Json.arr (views.map hostViewJson).toArray)]
 
 /-- The registry's evaluator, the one `Step` uses, applied to an IL expression over wire bindings. -/
 def evaluationAnswer (case : Json) : Except String Json := do
   let expression ← Codec.strictly (Lean.fromJson? (α := Expression)) toJson (← case.getObjVal? "expression")
   let variables ← Codec.bindingsFromJson (← case.getObjVal? "variables")
   let context : EvalContext := { variables, nowMs := ← case.getObjValAs? Nat "nowMs", bounds := {} }
-  pure <| match Registry.hooks.evaluate context expression with
+  pure <| match Registry.hooks.evaluate none context expression with
     | .value result => Json.mkObj [("value", Codec.valueToJson result)]
     | .failure code => Json.mkObj [("failure", Json.str code)]
     | .unsupported code => Json.mkObj [("unsupported", Json.str code)]
@@ -573,6 +597,30 @@ def runBatch (path : String) : IO Json := do
     | .ok answer => Json.mkObj [("answer", answer)]
     | .error message => Json.mkObj [("error", Json.str message)]))
 
+/-! ## Key-order probe -/
+
+/-- Whether a map keyed by `α` holding `earlier` and `later` alone lists `later` first, though `α`'s order as written puts
+`earlier` first. -/
+def listsReversed {α : Type} [Ord α] [Std.TransOrd α] [DecidableEq α] (earlier later : α) : Bool :=
+  (((∅ : TreeMap α Unit compare).insert earlier ()).insert later ()).keys.head? == some later
+
+/-- Each scope-led key order and whether a map keyed by it lists two keys reversed (`listsReversed`), the keys differing
+in the part the order orients (`orientCmp`). It reads maps and comparisons as this module and the key modules compiled
+them, never `keyOrderOpposite`, so the opposite-key-order test build (`checkKeyOrientation` in
+`packages/differential/test/kernel-targets.ts`) answers an order reversed only if its change reached that order's
+compiled comparison, which an executable that merely differs does not show. Nothing a scenario, result or observation
+reads. -/
+def keyOrderProbe : Json :=
+  let root : ScopeOccurrenceId := default
+  let occurrence : OccurrenceId := { scope := root, element := ⟨"a"⟩, ordinal := 0 }
+  let name (activation : Issue) : OccurrenceName := { processInstanceId := default, element := ⟨"a"⟩, activation }
+  Json.mkObj [
+    ("scopeOccurrence", Json.bool (listsReversed root (root.child ⟨"a"⟩ 0))),
+    ("scopeSlot", Json.bool (listsReversed ({ parent := root, element := ⟨"a"⟩ } : ScopeSlot) { parent := root, element := ⟨"b"⟩ })),
+    ("occurrence", Json.bool (listsReversed occurrence { occurrence with ordinal := 1 })),
+    ("item", Json.bool (listsReversed ({ occurrence, role := .wait, ordinal := 0 } : ItemKey) { occurrence, role := .wait, ordinal := 1 })),
+    ("run", Json.bool (listsReversed ({ scope := root, trigger := name 0 } : RunKey) { scope := root, trigger := name 1 }))]
+
 end Kernel.Run
 
 def main (args : List String) : IO UInt32 := do
@@ -592,6 +640,9 @@ def main (args : List String) : IO UInt32 := do
   | ["--host-view", programPath, scenarioPath] =>
     IO.println (← Kernel.Run.runHostView programPath scenarioPath).compress
     pure 0
+  | ["--key-order"] =>
+    IO.println Kernel.Run.keyOrderProbe.compress
+    pure 0
   | [programPath, scenarioPath] =>
     IO.println (← Kernel.Run.run programPath scenarioPath).compress
     pure 0
@@ -601,5 +652,6 @@ def main (args : List String) : IO UInt32 := do
       "       kernelRun --population <digests.json> <source.json>... <population-scenario.json>\n" ++
       "       kernelRun --decode <program.json>...\n" ++
       "       kernelRun --fixture <fixture.json>...\n" ++
-      "       kernelRun --batch <cases.json>")
+      "       kernelRun --batch <cases.json>\n" ++
+      "       kernelRun --key-order")
     pure 64

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_TtlOnSubProcess" targetNamespace="urn:bpmn-lean:scenarios:inert-extensions:ttl-on-sub-process">
+  <process id="Process_TtlOnSubProcess" name="Review inside a Sub-Process with a history time to live" isExecutable="true">
+    <startEvent id="RequestReceived" name="Request received" />
+    <subProcess id="Handling" name="Handle request" camunda:historyTimeToLive="P-1D">
+      <startEvent id="HandlingStarted" name="Handling started" />
+      <userTask id="Review" name="Review request" />
+      <endEvent id="HandlingDone" name="Handling done" />
+      <sequenceFlow id="Flow_Started" sourceRef="HandlingStarted" targetRef="Review" />
+      <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="HandlingDone" />
+    </subProcess>
+    <endEvent id="RequestClosed" name="Request closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="RequestReceived" targetRef="Handling" />
+    <sequenceFlow id="Flow_Handled" sourceRef="Handling" targetRef="RequestClosed" />
+  </process>
+</definitions>

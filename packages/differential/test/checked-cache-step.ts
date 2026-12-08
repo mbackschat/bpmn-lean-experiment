@@ -7,7 +7,7 @@ import { enter, leave } from "./checked-cache-observe.ts";
 
 const real = await import(new URL("./step.js", import.meta.resolve("@bpmn-lean/kernel")).href) as typeof Step;
 
-export const { admittedStartsFired, closureBound, closureWorkBound, context, signalName } = real;
+export const { admittedStartsFired, closureBound, closureWorkBound, signalName } = real;
 
 export const stepUnder: typeof real.stepUnder = (hooks, program, before, input, choice) => {
   enter(before);

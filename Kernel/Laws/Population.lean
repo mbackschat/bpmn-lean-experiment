@@ -534,8 +534,9 @@ theorem startInstance_held (keeps : StepsKeep hooks good) {deployment : Deployme
   · cases ran
 
 theorem reachOccurrence_held (keeps : StepsKeep hooks good) {member : Instance} {address : SignalAddress}
-    {variables : List (String × Value)} {target : OccurrenceRef} {atMs : Nat} {state : State}
-    (stepped : reachOccurrence hooks member.deployment.program member.state address variables target atMs = .stepped (.ok state))
+    {variables : List (String × Value)} {issuer : Option Issuer} {target : OccurrenceRef} {atMs : Nat} {state : State}
+    (stepped : reachOccurrence hooks member.deployment.program member.state address variables issuer target atMs =
+      .stepped (.ok state))
     (held : good member.deployment.program member.state) : good member.deployment.program state := by
   unfold reachOccurrence at stepped
   split at stepped

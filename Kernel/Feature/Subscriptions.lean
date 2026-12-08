@@ -57,7 +57,7 @@ def resolveName (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
       -- dynamic-only: the resolved name is the run's data.
       | .string "" | .null => .error (.unsupported "message-name-empty")
       | .string text => .ok (some text)
-      -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
     | .failure code => .error (.rolledBack code)
@@ -78,7 +78,7 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
       -- dynamic-only: the resolved name is the run's data.
       | .string "" | .null => .error (.unsupported "signal-name-empty")
       | .string text => .ok (.named text)
-      -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
@@ -98,7 +98,7 @@ def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failu
       match value with
       | .string text => .ok (text, true)
       -- dynamic-only: a value's type is the run's data.
-      -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .null | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
         .error (.rolledBack "timer-value-type")
@@ -119,8 +119,7 @@ def timerDetail (ctx : Ctx) (arming : Arming) (trigger : TimerTrigger) : Except 
   | .admitted parsed =>
     match Timer.armAt arming.values.nowMs parsed with
     | some armed =>
-      .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence.map fun recurrence =>
-        { periodMs := recurrence.periodMs, cron := recurrence.cron, remaining := recurrence.remaining } else none }
+      .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence else none }
     -- dynamic-only: the deadline depends on the arming instant.
     | none => .error (.unsupported "timer-deadline")
   | .outside code => .error (.unsupported code.dynamic)
@@ -341,8 +340,7 @@ def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId
   match view.deadlineMs, view.recurrence with
   | some deadlineMs, some recurrence =>
     let closed := state.closeItem item.id
-    match Timer.successor deadlineMs
-        { periodMs := recurrence.periodMs, cron := recurrence.cron, remaining := recurrence.remaining } with
+    match Timer.successor deadlineMs recurrence with
     | none => (closed, some item.id.occurrence)
     | some (next, followed) =>
       let (state, _) := closed.openSubscription

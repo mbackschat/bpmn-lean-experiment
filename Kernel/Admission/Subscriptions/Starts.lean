@@ -63,15 +63,10 @@ CIB-LIM-0027): CIB refuses two with one condition text (`BpmnParse.java:1289-129
 predicate's parsed form, not its text. Parsed forms compare by their derived `Repr`: every IL type below `Expression`
 derives it and none holds a `Float`, so this is exact structural equality without a `DecidableEq` on the guarded JUEL
 types or a dispatch over them (guards 2 and 18). -/
-def startConditions (program : Program) : Option String :=
-  let predicates (elements : List Element) : List String :=
-    elements.filterMap fun element => (element.start?.bind (·.2.subscription)).bind fun subscription =>
-      ((triggered program.options {} false subscription.trigger).predicate).map reprStr
-  let level (elements : List Element) : Option String :=
-    let seen := predicates elements
-    if seen.eraseDups.length == seen.length then none else some "start.condition.duplicate"
-  if program.options.conditionalStart == .refused then none
-  else level (program.children none) <|> program.processes.findSome? fun process =>
-    level (process.children.filterMap program.element?)
+def startConditions (options : ProfileOptions) (elements : List Element) : Option String :=
+  let seen := elements.filterMap fun element => (element.start?.bind (·.2.subscription)).bind fun subscription =>
+    ((triggered options {} false subscription.trigger).predicate).map reprStr
+  if options.conditionalStart == .refused || seen.eraseDups.length == seen.length then none
+  else some "start.condition.duplicate"
 
 end Kernel.Admission.Subscriptions

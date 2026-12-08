@@ -818,10 +818,10 @@ theorem formed_occursAlongside (program : Program) (precedes : Compensable → C
       · have stands : occurrence.scope ∈ scopeIds s := List.mem_map.mpr ⟨entry, inside, named⟩
         simp only [queuedTrigger, stands, ite_true, Option.some.injEq] at found
         exact found ▸ fresh
-  enterCalled s call variables definition well member _ _ _ _ kept := by
+  enterCalled s call variables definition businessKey well member _ _ _ _ kept := by
     have fresh := Laws.State.enterCalled_fresh well program (well.owned.occurrenceScopes call member) variables
-      definition
-    rw [Laws.State.enterCalled_eq s program call variables definition] at fresh ⊢
+      definition businessKey
+    rw [Laws.State.enterCalled_eq s program call variables definition businessKey] at fresh ⊢
     exact kept.enter (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) well rfl fresh
       rfl rfl rfl rfl rfl rfl rfl (.insert_insert well.issuer rfl)
 

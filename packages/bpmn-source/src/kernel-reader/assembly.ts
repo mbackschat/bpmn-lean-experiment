@@ -13,8 +13,8 @@
 import { assertNever, compareIds } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
-/** One deployment of the population: its deploy ordinal, its reader program and its root process's version tag. */
-export type AssemblyDeployment = Readonly<{ deploymentId: number; program: KernelJson; versionTag: string | null }>;
+/** One deployment of the population: its deploy ordinal and its reader program, whose identity holds its root's version tag. */
+export type AssemblyDeployment = Readonly<{ deploymentId: number; program: KernelJson }>;
 
 type Fields = { [key: string]: KernelJson };
 type Rename = (id: string) => string;
@@ -217,7 +217,7 @@ function sourceProcess(deployment: AssemblyDeployment, key: string): Source | nu
       .filter((header) => header["parent"] === null && !called.has(string(header["id"], "element id")))
       .map((header) => string(header["id"], "element id"));
     return {
-      definition: stamp(deployment.versionTag), topLevel, variables: program["variables"] ?? [], executable: program["executable"] ?? false,
+      definition: stamp(identity["versionTag"] ?? null), topLevel, variables: program["variables"] ?? [], executable: program["executable"] ?? false,
       declarations: program["declarations"] ?? [],
     };
   }
@@ -247,9 +247,10 @@ function copyOf(deployment: AssemblyDeployment, source: Source): Copy {
   };
   const members = elements.filter((element) => topLevel.has(top(string(headerFields(element)["id"], "element id"))));
   const owned = new Set(members.flatMap((element) => {
-    const [, args] = variant(element, "element");
-    const envelope = fields(args["payload"], "payload")["envelope"];
-    const boundaries = envelope === undefined ? [] : jsonList(fields(envelope, "envelope")["boundaries"], "boundaries");
+    const [tag, args] = variant(element, "element");
+    // Only an Activity's or a Sub-Process's envelope holds boundaries; an Event's or Gateway's is an `EventEnvelope`.
+    const bounded = tag === ElementKind.Activity || tag === ElementKind.Scope;
+    const boundaries = bounded ? jsonList(fields(fields(args["payload"], "payload")["envelope"], "envelope")["boundaries"], "boundaries") : [];
     const boundaryIds = boundaries.map((entry) => string(fields(entry, "boundary")["id"], "boundary id"));
     return [string(headerFields(element)["id"], "element id"), ...boundaryIds];
   }));

@@ -9,11 +9,12 @@
  * `ElementId`/`FlowId` are plain strings as on the wire. A Lean query `T.f` is exported as `tF`, `?` dropped.
  */
 
-import { CalledElementResolution, type ProfileOptions, type QName } from "./types/options.js";
+import { CalledElementResolution, type ExtensionForm, type ProfileOptions, type QName } from "./types/options.js";
 import {
-  ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
-  type Expression, type Mapping, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
-  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource, unreadExpressionRefusal,
+  ExpressionTag, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  VariableCopyTag, allVariables, copiedMappings, mappingExpression,
+  type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
+  type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,
 } from "./types/expression.js";
 import type { Decision, DecisionResource } from "./types/decision.js";
 import {
@@ -22,9 +23,9 @@ import {
 } from "./types/reference.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
-import type { EffectBinding, ItemDecl, MessageTrigger } from "./types/message.js";
-import { type FormRef, type Work, workIsService, workIsUser, workReader, workReceive } from "./types/work.js";
-export { integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, withinJavaInt } from "./types/lexical.js";
+import type { EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger } from "./types/message.js";
+import { type FormMetadata, type Work, workIsService, workIsUser, workReader, workReceive } from "./types/work.js";
+export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
   type ComplexBehavior, type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceBehavior, MultiInstanceMode,
 } from "./types/multi-instance.js";
@@ -37,24 +38,26 @@ export {
   MultiInstanceBinding, ResultValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount,
   CollectionRead, multiInstanceCounterNames, BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames,
   ScopeStart, SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms,
-  DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows,
-  defaultBounds, type Bounds, type InertExtension, type QName,
+  DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows, ImplementationKeys, CalledBusinessKey, StartForm, Initiator, StructuredParameters,
+  defaultBounds, ExtensionForm, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {
-  ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
-  type Expression, type Mapping, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
-  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource, unreadExpressionRefusal,
+  ExpressionTag, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  VariableCopyTag, allVariables, copiedMappings, mappingExpression,
+  type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
+  type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,
 };
 export {
   type CallBinding, CallBindingTag, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,
   definitionRefEligibleFor, type ProgramIdentity,
 } from "./types/reference.js";
 export { assertNever };
-export type { CorrelationCriterion, EffectBinding, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
+export type { CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
 export { itemRefEquals } from "./types/message.js";
+export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {
-  DecisionResultMapping, type FormRef, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
-  WorkTag, workCall, workIsService, workIsUser, workReceive, workResults,
+  DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
+  WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workResults,
 } from "./types/work.js";
 
 export type ElementId = string;
@@ -223,9 +226,8 @@ export type Trigger =
  * Parallel Multiple mark, also on an Event written without a definition (BPMN 2.0.2 §10.5.1); admission refuses both
  * (CIB-LIM-0008). `definitionRefs` name the reusable EventDefinitions the Event references (`eventDefinitionRef`,
  * §10.5.1), which `trigger` and `alternatives` read after its own definitions and admission refuses (CIB-LIM-0008).
- * `dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114), and `retryCycles` the texts of its
- * `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:49-80`), which admission refuses
- * (`job.retryCycle`, `job.retryCycleRepeated`).
+ * `dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114). The Event's job settings live on its
+ * `EventEnvelope`.
  */
 export interface Subscription {
   readonly trigger: Trigger;
@@ -234,7 +236,28 @@ export interface Subscription {
   readonly parallelMultiple: boolean;
   readonly definitionRefs: readonly string[];
   readonly dataOutputs: readonly ItemDecl[];
+}
+
+/**
+ * What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
+ * (`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
+ * intermediate throw's `:1628`, an End's `:3220`, a boundary's `:3281`, a Gateway's `:2069`, `:2086`, `:2101`, `:2155`),
+ * the `camunda:exclusive` of their jobs (`:4750-4752`) and the texts of its `camunda:failedJobRetryTimeCycle` elements
+ * (`DefaultFailedJobParseListener.java:49-80`, `:83-102`), with the types `Envelope` gives an Activity's; and its
+ * `camunda:inputOutput` parameters, which CIB parses only on an intermediate catch or throw and an End
+ * (`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`), refusing an End's outputs at deployment (`:4851-4853`), and with
+ * which the Event becomes a variable scope (`:4800-4815`), each list in document order with a structured parameter as a
+ * mapping whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them.
+ * Admission refuses each (`admission/work.ts` `eventEnvelope`); a Message throw refuses its own parameters and
+ * continuations first (`throw.message.ioMapping`, `throw.message.asynchronous`).
+ */
+export interface EventEnvelope {
+  readonly asyncBefore: boolean;
+  readonly asyncAfter: boolean;
+  readonly exclusive: boolean | null;
   readonly retryCycles: readonly string[];
+  readonly inputs: readonly Mapping[];
+  readonly outputs: readonly Mapping[];
 }
 
 /** `sourceId` as `ElementOrigin.sourceId`: the identifier the author wrote; `id` is unique in the program. */
@@ -244,6 +267,7 @@ export interface Boundary {
   readonly subscription: Subscription;
   readonly interrupting: boolean;
   readonly outgoing: readonly FlowId[];
+  readonly envelope: EventEnvelope;
 }
 
 // Throws
@@ -259,39 +283,39 @@ export interface ExecutionListener {
 }
 
 /**
- * `binding = null` is an unbound pass-through (PC-MESSAGE-09); `handlerKey` as `ServiceWork.handlerKey`. CIB runs a
+ * `binding = null` is an unbound pass-through (PC-MESSAGE-09); `delegateRoot` as `ServiceWork.delegateRoot`. CIB runs a
  * bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
  * `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
  * `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable`
- * as `ScriptWork.resultVariable`; the `camunda:inputOutput` parameters and asynchronous continuations as `Envelope`'s;
- * and its execution listeners. Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
- * `.asynchronous`, `.listener`).
+ * as `ScriptWork.resultVariable`; and its execution listeners, and the `camunda:field` injections beside a delegate
+ * expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
+ * (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
+ * `.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
+ * external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing.
  */
 export interface MessageThrow {
   readonly binding: EffectBinding | null;
-  readonly handlerKey: string | null;
+  /** As `ServiceWork.keyed`, for `binding`. */
+  readonly keyed: boolean;
+  readonly delegateRoot: string | null;
+  readonly fields: readonly FieldInjection[];
   readonly payload: readonly Mapping[];
   readonly implementation: string | null;
   readonly resultVariable: string | null;
-  readonly inputs: readonly Mapping[];
-  readonly outputs: readonly Mapping[];
-  readonly structuredInputs: readonly StructuredParameter[];
-  readonly structuredOutputs: readonly StructuredParameter[];
-  readonly asyncBefore: boolean;
-  readonly asyncAfter: boolean;
   readonly listeners: readonly ExecutionListener[];
+  // guard-exception(19): read by CIB only for an external task, which `throw.message.implementation` refuses whole.
+  readonly properties: readonly ExtensionProperty[];
 }
 
 /**
- * `signalRef` and `name` as `SignalTrigger`'s; `propagateAll` is the position among `payload` at which
- * `camunda:in variables="all"` copies every visible variable (PC-SIGNAL-01).
+ * `signalRef` and `name` as `SignalTrigger`'s; `payload` is the throw's copy list in document order, its Data Input
+ * Associations, then the `camunda:in` entries of its definition, a `variables="all"` one copying every visible
+ * variable where it stands (PC-SIGNAL-01).
  */
 export interface SignalThrow {
   readonly signalRef: QName | null;
   readonly name: ValueSource | null;
-  readonly payload: readonly Mapping[];
-  readonly propagateAll: number | null;
-  readonly localOnly: boolean;
+  readonly payload: readonly VariableCopy[];
   readonly businessKey: Expression | null;
   readonly asynchronous: boolean;
 }
@@ -396,9 +420,6 @@ export interface Envelope {
    */
   readonly exclusive: boolean | null;
   readonly retryCycles: readonly string[];
-  /** The parameters of `camunda:inputOutput` with a structured value, which `inputs` and `outputs` cannot hold. */
-  readonly structuredInputs: readonly StructuredParameter[];
-  readonly structuredOutputs: readonly StructuredParameter[];
   /** The element's Standard Loop, beside which `multiInstance` is `null`. */
   readonly standardLoop: StandardLoop | null;
 }
@@ -461,6 +482,7 @@ export interface EventPayload {
   readonly outgoing: readonly FlowId[];
   readonly alternativeThrows: readonly Throw[];
   readonly definitionRefs: readonly string[];
+  readonly envelope: EventEnvelope;
 }
 
 /**
@@ -490,17 +512,20 @@ export interface GatewayPayload {
   readonly kind: GatewayKind;
   readonly incoming: readonly FlowId[];
   readonly outgoing: readonly FlowId[];
+  readonly envelope: EventEnvelope;
 }
 
 /**
- * `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`) and `formRef` the start form's
- * reference (`BpmnParse.java:1050-1075`); admission refuses both (`start.initiator`, `start.formRef`).
+ * `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`), which admission refuses
+ * (`start.initiator`), and `form` the start's form, which CIB reads only on its process's initial start
+ * (`BpmnParse.java:1052-1074`); admission refuses it on any other start (`start.form.notInitial`).
  */
 export interface StartPayload {
   readonly subscription: Subscription | null;
   readonly outgoing: readonly FlowId[];
   readonly initiator: string | null;
-  readonly formRef: FormRef | null;
+  readonly form: FormMetadata;
+  readonly envelope: EventEnvelope;
 }
 
 /**
@@ -563,17 +588,17 @@ export interface CalledProcess {
 }
 
 /**
- * An extension attribute the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
- * `elementType` it sits on, the source identifier of that `element` (a process's own included) and its `value` text.
- * Only an item whose register entry finds it without effect at the observation boundary may ever pass; the profile's
- * inert table (`ProfileOptions.inertExtensions`) decides per element type and name, and admission refuses every other
- * (`extension.retained`).
+ * An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
+ * `elementType` it sits on, the source identifier of that `element` (a process's own included) and its `form`. Only an
+ * item whose register entry finds it without effect at the observation boundary may ever pass, so no value text is
+ * carried: an item with effect is a typed field. The profile's inert table (`ProfileOptions.inertExtensions`) decides by name,
+ * form and element type, and admission refuses every other (`extension.retained`).
  */
 export interface RetainedExtension {
   readonly name: QName;
   readonly elementType: string;
   readonly element: string;
-  readonly value: string;
+  readonly form: ExtensionForm;
 }
 
 /**
@@ -618,6 +643,11 @@ export enum DeploymentFactKind {
    * (`FormValidators.java:79-82`, `ProcessEngineConfigurationImpl.java:2645-2654`).
    */
   ConstraintUnregistered = "constraintUnregistered",
+  /**
+   * A Process's `camunda:historyTimeToLive` that CIB's parse refuses under `enforceHistoryTimeToLive`: empty, negative,
+   * or neither a Java `int` nor `P<int>D` (`HistoryTimeToLiveParser.java:104-134`, `ParseUtil.java:37-74`).
+   */
+  HistoryTimeToLiveInvalid = "historyTimeToLiveInvalid",
 }
 
 /**
@@ -754,7 +784,7 @@ export function eventPayloadLinkCatch(payload: EventPayload): string | null {
 
 /**
  * A throw as read outside its owners, the IL's one match on `Throw`; `installs` and `installsAll` are what a Signal's
- * receivers install (its payload targets, and every visible name under `propagateAll`), `effect` is a bound Message
+ * receivers install (its payload's copy targets, and every visible name under a `variables="all"` entry), `effect` is a bound Message
  * throw's (PC-MESSAGE-09).
  */
 export interface ThrowView { readonly terminates: boolean; readonly signal: SignalTrigger | null;
@@ -767,7 +797,8 @@ export function throwView(thrown: Throw): ThrowView {
     case ThrowTag.Signal:
       return {
         ...none, signal: { signalRef: thrown.payload.signalRef, name: thrown.payload.name },
-        installs: thrown.payload.payload.map((mapping) => mapping.target), installsAll: thrown.payload.propagateAll !== null,
+        installs: copiedMappings(thrown.payload.payload).map((mapping) => mapping.target),
+        installsAll: allVariables(thrown.payload.payload).length > 0,
       };
     case ThrowTag.Message: return { ...none, effect: thrown.payload.binding };
     case ThrowTag.None: case ThrowTag.Error: case ThrowTag.Escalation: case ThrowTag.Compensation: case ThrowTag.Cancel:

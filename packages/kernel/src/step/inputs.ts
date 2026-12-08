@@ -1,13 +1,18 @@
 /**
- * What an input states besides its payload, transcribed from `Kernel/Step/Inputs.lean`: the clock it advances, its ranking
- * of competing Conditional items, and the transitions of a command and an effect result on a running instance. `step.ts`
- * runs them. Lean's `inputHead` has no counterpart: an input's payload carries its time and ranking.
+ * What an input states besides its payload, transcribed from `Kernel/Step/Inputs.lean`: the clock it advances, its issuer
+ * and ranking of competing Conditional items, the variables a start's root instance begins with, and the transitions of a
+ * command and an effect result on a running instance. `step.ts` runs them. Lean's `inputHead` has no counterpart: an
+ * input's payload carries its time, ranking and issuer.
  */
-import { assertNever, elementActivity, programElement, programPublicId } from "../il/types.js";
 import {
-  ActivationRole, CommandActionTag, FailureTag, SignalTag, WriteRule, committed, failed, instanceOf, instanceText, ownScope,
-  semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Occurrence, type OccurrenceRef,
-  type OpenItem, type IncidentDetail, type Outcome, type ScopeOccurrenceId, type Signal, type State,
+  assertNever, type Bounds, elementActivity, elementStart, Initiator, type Program, programChildren, programElement, programPublicId, utf8ByteSize,
+  type Value, ValueTag,
+} from "../il/types.js";
+import {
+  ActivationRole, CommandActionTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, ownScope,
+  semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
+  type Binding, type StartInput,
+  type OpenItem, type IncidentDetail, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
 } from "../state.js";
 import { admitThen, itemDetailOf, itemOf, ownItems, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
 /** The begun occurrence with the public identity `ref`, the instance rather than the body of a Multi-Instance element. */
@@ -42,7 +47,12 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
       return hooks.completeUserTask(ctx, activity[0], activity[1], item, action.values, state);
     }
     case CommandActionTag.RetryIncident:
-      return incident((item, detail) => hooks.retryIncident(ctx, item, detail, action.generation, state));
+      return incident((item, detail) => {
+        // The kernel holds no job's retry count or due date (AD8): a retry runs the failed work once more, at once.
+        if (action.retries !== 1) return failed(FailureTag.Rejected, "incident-retry-count");
+        if (action.dueMs !== null) return failed(FailureTag.Rejected, "incident-retry-due");
+        return hooks.retryIncident(ctx, item, detail, action.generation, state);
+      });
     case CommandActionTag.CancelIncidentProcess:
       return incident((_item, detail) => hooks.cancelIncidentProcess(ctx, detail, action.generation, state));
     case CommandActionTag.SetVariables:
@@ -58,8 +68,59 @@ export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, 
   return item === null ? failed(FailureTag.Rejected, "unknown-effect") : hooks.effectResult(ctx, item, input.outcome, state);
 }
 
-/** `Kernel.Step.admitChoices *> next`: `next` runs only on a ranking that repeats no element and names only competing ones. */
-export function admitChoicesThen(hooks: Hooks, ctx: Ctx, next: () => Outcome): Outcome {
+/**
+ * The `camunda:initiator` the root process names, from whichever of its starts names it, as CIB keeps it on the process
+ * definition (`BpmnParse.java:1006-1012`); admission admits one name per process (`start.initiator.conflicting`).
+ */
+function rootInitiator(program: Program): string | null {
+  for (const element of programChildren(program, null)) {
+    const start = elementStart(element);
+    if (start !== null && start[1].initiator !== null) return start[1].initiator;
+  }
+  return null;
+}
+
+/**
+ * The bindings a start input's root instance begins with (`initial`): under `Initiator.InstallsActor` the root process's
+ * initiator variable bound to the issuing user, `null` without one, first, so a start variable of that name replaces it,
+ * as CIB sets it before the start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`). A
+ * Conditional start's predicate reads the submitted variables alone (`admittedStartsFired`), never this one.
+ */
+export function startVariables(program: Program, input: StartInput): readonly Binding[] {
+  if (program.options.initiator !== Initiator.InstallsActor) return input.variables;
+  const name = rootInitiator(program);
+  if (name === null) return input.variables;
+  const actor: Value = input.issuer === null ? { tag: ValueTag.Null } : { tag: ValueTag.String, value: input.issuer.userId };
+  return [[name, actor], ...input.variables];
+}
+
+/**
+ * Lean's `admitIssuer`: reject an input's issuing user (`Ctx.issuer`) before its transition: any on an input whose kind
+ * admits none (`issuer-not-admitted`; a Timer firing or an effect result, which CIB runs in a job or in the command that
+ * reached the effect); one naming CIB's reserved identifier `*` as its user or a group (`issuer-reserved-id`,
+ * `EnsureUtil.java:339-345`, which `IdentityService#setAuthentication` applies); and one whose identifiers or groups
+ * exceed the text and member bounds a variable's String List has (`issuer-outside-domain`), rejected whole, never
+ * truncated. Lean reads the kind off the input's tag; `stepUnder`'s arm states it here, which keeps the tag's one match
+ * site.
+ */
+function admitIssuer(bounds: Bounds, admitted: boolean, issuer: Issuer | null): Result<null> {
+  if (issuer === null) return committed(null);
+  if (!admitted) return failed(FailureTag.Rejected, "issuer-not-admitted");
+  const groups = issuer.groupIds ?? [];
+  const ids = [issuer.userId, ...groups];
+  if (ids.includes("*")) return failed(FailureTag.Rejected, "issuer-reserved-id");
+  return ids.every((id) => utf8ByteSize(id) <= bounds.textBytes) && groups.length <= bounds.containerMembers
+    ? committed(null)
+    : failed(FailureTag.Rejected, "issuer-outside-domain");
+}
+
+/**
+ * `Kernel.Step.admitHead *> next`: `next` runs only on an admitted issuer (`admitIssuer`) and a ranking that repeats no
+ * element and names only competing ones.
+ */
+export function admitHeadThen(hooks: Hooks, ctx: Ctx, issuerAdmitted: boolean, next: () => Outcome): Outcome {
+  const issued = admitIssuer(ctx.program.options.bounds, issuerAdmitted, ctx.issuer);
+  if (!issued.ok) return failedWith(issued.failure);
   const elements = ctx.conditionChoices.map((choice) => choice.element);
   if (new Set(elements).size !== elements.length) return failed(FailureTag.Rejected, "condition-choice-duplicate");
   return elements.every((element) => hooks.competes(ctx, element)) ? next() : failed(FailureTag.Rejected, "condition-choice-not-candidate");

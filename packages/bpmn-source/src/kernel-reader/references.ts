@@ -22,6 +22,27 @@ const qualified: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * The notation references pinned CIB deploys without resolving, each as `type#property` (CIB-EXT-0064): every BPMN DI
+ * reference attribute but a shape's or edge's `bpmnElement`, which CIB looks up and refuses unresolved
+ * (`BpmnParse.java:4601`, `:4644`), and a Participant's `processRef`, read only when it names a parsed Process
+ * (`:587-600`). A Plane's `bpmnElement` is one only when not empty: CIB refuses an empty one (`:4548`).
+ */
+const unreadNotation: ReadonlySet<string> = new Set([
+  "bpmndi:BPMNPlane#bpmndi:bpmnElement",
+  "bpmndi:BPMNShape#bpmndi:choreographyActivityShape",
+  "bpmndi:BPMNEdge#bpmndi:sourceElement",
+  "bpmndi:BPMNEdge#bpmndi:targetElement",
+  "bpmndi:BPMNLabel#bpmndi:labelStyle",
+  "bpmn:Participant#bpmn:processRef",
+]);
+
+/** Whether pinned CIB deploys `reference` unresolved, so that naming no element changes nothing it deploys. */
+export function isUnreadNotationReference(reference: UnresolvedReference): boolean {
+  if (!unreadNotation.has(`${String(reference.element.$type)}#${reference.property}`)) return false;
+  return reference.element.$type !== "bpmndi:BPMNPlane" || reference.value !== "";
+}
+
+/**
  * Binds `reference` on its element when it is `p:local` with `p` declared on the root Definitions (the only
  * declarations CIB reads, `BpmnParse:388-397`), bound there to the `targetNamespace`, not rebound below, and `local`
  * the identifier of an element of the expected type; refuses it otherwise.

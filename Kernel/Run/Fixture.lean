@@ -27,29 +27,38 @@ def nullableAt {α : Type} (json : Json) (key : String) (decode : Json → Excep
 
 def signalAddressJson (address : SignalAddress) : Json := Json.mkObj (Codec.signalAddressToJson address)
 
-/-- A Signal emission: `{address, variables, businessKey, origin, emitter}`, the last three nullable. -/
+/-- An `issuer` member when there is one: absent for an unauthenticated call, so a fixture without one reads as before. -/
+def issuerMember (issuer : Option Issuer) : Json :=
+  Json.mkObj (issuer.map fun issuer => ("issuer", Codec.issuerToJson issuer)).toList
+
+/-- A Signal emission: `{address, variables, businessKey, origin, emitter, issuer?}`, `businessKey`, `origin` and
+`emitter` nullable, an absent `issuer` an unauthenticated one. -/
 def emissionFromJson (json : Json) : Except String Population.Emission := do
   pure { address := ← Codec.signalAddressFromJson (← json.getObjVal? "address")
          variables := ← Codec.bindingsAt json "variables"
          businessKey := ← nullableAt json "businessKey" (·.getStr?)
          origin := ← nullableAt json "origin" Codec.occurrenceFromJson
-         emitter := ← nullableAt json "emitter" (·.getStr?) }
+         emitter := ← nullableAt json "emitter" (·.getStr?)
+         issuer := ← Codec.optionalIssuer json }
 
 def emissionJson (emission : Population.Emission) : Json :=
   Json.mkObj [("address", signalAddressJson emission.address), ("variables", Codec.bindingsToJson emission.variables),
     ("businessKey", nullable emission.businessKey Json.str), ("origin", nullable emission.origin referenceJson),
-    ("emitter", nullable emission.emitter Json.str)]
+    ("emitter", nullable emission.emitter Json.str)] |>.mergeObj (issuerMember emission.issuer)
 
-/-- A Signal an instance threw: `{address, variables, businessKey, origin}`, `businessKey` nullable. -/
+/-- A Signal an instance threw: `{address, variables, businessKey, origin, issuer?}`, `businessKey` nullable, an absent
+`issuer` an unauthenticated one. -/
 def intentFromJson (json : Json) : Except String BroadcastIntent := do
   pure { address := ← Codec.signalAddressFromJson (← json.getObjVal? "address")
          variables := ← Codec.bindingsAt json "variables"
          businessKey := ← nullableAt json "businessKey" (·.getStr?)
-         origin := (← Codec.occurrenceFromJson (← json.getObjVal? "origin")).toName }
+         origin := (← Codec.occurrenceFromJson (← json.getObjVal? "origin")).toName
+         issuer := ← Codec.optionalIssuer json }
 
 def intentJson (intent : BroadcastIntent) : Json :=
   Json.mkObj [("address", signalAddressJson intent.address), ("variables", Codec.bindingsToJson intent.variables),
-    ("businessKey", nullable intent.businessKey Json.str), ("origin", referenceJson intent.origin.toRef)]
+    ("businessKey", nullable intent.businessKey Json.str), ("origin", referenceJson intent.origin.toRef)] |>.mergeObj
+    (issuerMember intent.issuer)
 
 /-- Work a fan-out still has: `{receiver, emission}` (`emission` nullable for a root receiver) or `{intent, emitter}`. -/
 def pendingFromJson (json : Json) : Except String Population.Pending := do
@@ -125,15 +134,16 @@ def signalReceiversAnswer (program : Program) (state : State) (input : Json) : E
   let emitter ← nullableAt input "emitter" (·.getStr?)
   pure (Json.arr ((Population.signalReceiversOf program state address emitter).map referenceJson).toArray)
 
-/-- Each of `targets` reached in turn with the broadcast `{address, variables, atMs}`, a committed reach advancing the
+/-- Each of `targets` reached in turn with the broadcast `{address, variables, atMs, issuer?}`, a committed reach advancing the
 state: `{skipped: true}`, `{outcome: "committed"}` or the failure's `{outcome, code}`. -/
 def reachAnswers (hooks : Hooks) (program : Program) (state : State) (input : Json) : Except String Json := do
   let address ← Codec.signalAddressFromJson (← input.getObjVal? "address")
   let variables ← Codec.bindingsAt input "variables"
   let atMs ← input.getObjValAs? Nat "atMs"
+  let issuer ← Codec.optionalIssuer input
   let targets ← (← input.getObjValAs? (Array Json) "targets").toList.mapM Codec.occurrenceFromJson
   let (_, answers) := targets.foldl (init := (state, ([] : List Json))) fun (state, answers) target =>
-    match Population.reachOccurrence hooks program state address variables target atMs with
+    match Population.reachOccurrence hooks program state address variables issuer target atMs with
     | .skipped => (state, answers ++ [Json.mkObj [("skipped", Json.bool true)]])
     | .stepped (.ok next) => (next, answers ++ [Json.mkObj [("outcome", "committed")]])
     | .stepped (.error failure) => (state, answers ++ [Json.mkObj (failureFields failure)])

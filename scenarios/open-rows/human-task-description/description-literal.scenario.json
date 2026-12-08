@@ -1,0 +1,43 @@
+{
+  "kind": "scenario",
+  "id": "human-task-description-description-literal",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "human-task-description-description-literal",
+    "relativePath": "scenarios/open-rows/human-task-description/description-literal.bpmn",
+    "sha256": "7cbe9d8836e0d4101b9db295f414aea6b2a1ee5a18d7514470f82dbeca9561fb",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Request_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-review",
+      "occurrence": {
+        "processInstanceId": "Request_1",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a78.3.1",
+      "BPMN 2.0.2 \u00a710.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/task/TaskDecorator.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

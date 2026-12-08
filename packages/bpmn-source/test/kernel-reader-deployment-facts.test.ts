@@ -162,3 +162,17 @@ test("deployment facts: a Shape whose bpmnElement is empty is refused by the rea
     assert.equal(read.kind === "refused" ? read.element : read.kind, "Sh");
   }
 });
+
+test("deployment facts: a Process's historyTimeToLive CIB's parse refuses under enforcement is recorded on that Process", async () => {
+  // `ParseUtil.java:37-74`: `P<int>D` or a Java `Integer.parseInt` of 0 or more; the kernel reads ASCII digits only and no
+  // line terminator after `P<int>D`, refusing the further spellings CIB accepts under the same code.
+  const ttl = (value: string, executable = "true"): string =>
+    model(plain).replace(`<bpmn:process id="P" isExecutable="true">`, `<bpmn:process id="P" isExecutable="${executable}" camunda:historyTimeToLive="${value}">`);
+  const refused = [{ kind: "historyTimeToLiveInvalid", element: "P" }];
+  for (const value of ["", "P-1D", "P+5D", "-1", "P5d", " 5", "P99999999999D", "2147483648", "+", "٣", "5.0", "P5D&#10;"]) {
+    assert.deepEqual(await factsOf(ttl(value)), refused, JSON.stringify(value));
+  }
+  for (const value of ["P5D", "5", "+5", "-0", "007", "P007D", "2147483647", "P2147483647D"]) {
+    assert.deepEqual(await factsOf(ttl(value)), [], value);
+  }
+});

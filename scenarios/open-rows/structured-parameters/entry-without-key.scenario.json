@@ -1,0 +1,32 @@
+{
+  "kind": "scenario",
+  "id": "structured-parameters-entry-without-key",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "structured-parameters-entry-without-key",
+    "relativePath": "scenarios/open-rows/structured-parameters/entry-without-key.bpmn",
+    "sha256": "08f820bca22a4ce15fc31afe23995e008a7daa5bf819e45eb91f559878d9760e",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.3.3",
+      "BPMN 2.0.2 Clause 10.4.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParseUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/value/ListValueProvider.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/value/MapValueProvider.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/ElValueProvider.java"
+    ]
+  }
+}

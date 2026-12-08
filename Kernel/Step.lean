@@ -10,6 +10,7 @@ public import Kernel.Step.Inputs
 public import Kernel.Step.Offer
 public import Kernel.Step.OfferQueue
 public import Kernel.Step.Finish
+public import Kernel.Step.Context
 
 /-! # Step
 
@@ -31,7 +32,8 @@ completion pipeline disposes of it with its Activity.
 How a micro-step's draft becomes a journalled transition is `Kernel.Step.Commit`; how a closure's failure becomes its
 input's outcome where CIB runs the work in a job is `Kernel.Step.Jobs`; what becomes of a queued signal whose target an
 interruption removed is `Kernel.Step.Stale`; what an input states besides its payload, and the transitions of a command
-and an effect result, are `Kernel.Step.Inputs`; which parked join a quiescent closure fires is `Kernel.Step.Offer`.
+and an effect result, are `Kernel.Step.Inputs`; which parked join a quiescent closure fires is `Kernel.Step.Offer`; the
+context a hook reads is `Kernel.Step.Context`.
 -/
 
 public section
@@ -553,24 +555,11 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
     else do
       let (tag, at?, _) := inputHead input
       let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion }
-      admitChoices hooks ctx
+      admitHead hooks ctx tag
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
         (settleFrom hooks ctx closureBound closureWorkBound unit start (← microStep hooks ctx unit (.input tag) none
           State.root transition start))
-
-/-- `Ctx.scopeRole`: read from the slots, since the occurrences that ended there may be gone when an event arrives. -/
-def scopeRole (state : State) (scope : ScopeOccurrenceId) : ScopeRole :=
-  let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
-    owner.continuation.body?.isSome
-  if state.slots.compensation.held scope then .compensationHandler
-  else if ownedByInstance || instanceRunning (fun body => (state.scopeOf? body).bind (·.occurrence))
-      state.slots.multiInstanceMap scope then .multiInstanceInstance
-  else .ordinary
-
-/-- The context every hook of `program` reads, its queries filled from `hooks`. -/
-def context (hooks : Hooks) (program : Program) : Ctx :=
-  { program, evaluate := hooks.evaluate, catches := hooks.catches, eventStart := hooks.eventStart, scopeRole }
 
 /-- The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first: values are admitted
 before any transition reads them, and a Conditional start's predicate reads the submitted variables
@@ -583,9 +572,9 @@ def admittedStartsFired (hooks : Hooks) (ctx : Ctx) (input : StartInput) : Excep
 
 /-- One input. `none` is the state before the instance starts; only a start applies to it. The root's Event
 Sub-Process starts are armed before the start Event's tokens move. Every hook of the input's closure reads its
-ranking of competing Conditional items. -/
+ranking of competing Conditional items and evaluates as its issuer. -/
 def step (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Outcome :=
-  let ctx := { context hooks program with conditionChoices := (inputHead input).2.2 }
+  let ctx := { issuerContext hooks program (inputHead input).2.2.2 with conditionChoices := (inputHead input).2.2.1 }
   match input with
   | .start payload =>
     match before with
@@ -593,9 +582,9 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
     | none => do
       let start ← chooseStart payload.startEvent (← admittedStartsFired hooks ctx payload)
       let initial ← advanceClock payload.atMs
-        (((State.initial payload.instanceId payload.variables payload.businessKey).signal (.armScope State.root)).queueBatch
+        (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
           (.ofRoot .seed))
-      admitChoices hooks ctx
+      admitHead hooks ctx .start
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
         (settleFrom hooks ctx closureBound closureWorkBound

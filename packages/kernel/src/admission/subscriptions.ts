@@ -334,9 +334,9 @@ export function unlisted(codes: UnlistedCodes, form: UnlistedTrigger): string {
 }
 
 /**
- * A catching Event's carried job settings and Data Outputs (AD3). A Timer's `camunda:exclusive`
- * (`BpmnParse.java:3602`) and the Event's `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:49-80`)
- * are refused. A Data Output of a catch with a Message must be equivalent to the Message's ItemDefinition (BPMN 2.0.2
+ * A catching Event's carried Timer job setting and Data Outputs (AD3). A Timer's `camunda:exclusive`
+ * (`BpmnParse.java:3602`) is refused; the Event's own job settings are its envelope's (`admission/work.ts`
+ * `eventEnvelope`). A Data Output of a catch with a Message must be equivalent to the Message's ItemDefinition (BPMN 2.0.2
  * §10.4.1, §10.5.1); as a Receive Task's (`work.receive.dataOutputItem`), equivalence is read narrowly as the same
  * ItemDefinition identifier, both absent included, and any other pair is refused (#114).
  */
@@ -344,8 +344,6 @@ export function carried(subscription: Subscription): string | null {
   const timer = triggerTimer(subscription.trigger);
   const message = triggerMessage(subscription.trigger);
   if (timer !== null && timer.exclusive !== null) return "job.exclusive";
-  if (subscription.retryCycles.length > 1) return "job.retryCycleRepeated";
-  if (subscription.retryCycles.length > 0) return "job.retryCycle";
   if (message !== null && message.messageRef !== null &&
     subscription.dataOutputs.some((output) => !itemRefEquals(output.itemRef, message.itemRef))) return "event.dataOutputItem";
   return null;

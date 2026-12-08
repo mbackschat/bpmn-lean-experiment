@@ -5,7 +5,7 @@
  */
 import {
   activity, append, boundary, callWork, catchEvent, choice, conditionOn, definitionRef, duration, elementId, end, flow, foreign, itemDecl,
-  itemRef, juel, literalValue, bool, loop, mapping, message, receiveWork, refusalTests, scope, simpleBoolean, start, task, text, userWork,
+  itemRef, juel, literalValue, bool, loop, mapping, message, structuredMapping, receiveWork, refusalTests, scope, simpleBoolean, start, task, text, userWork,
   variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -25,6 +25,8 @@ const informal = { unread: { form: { informal: { body: "the order is approved" }
 const resource = { unread: { form: { resource: { payload: { language: "javascript", resource: "approved.js", body: "" } } } } };
 const unsourced = { unread: { form: "unsourced" } };
 const juelInput = (...nodes: Json[]) => underJuel(userTaskMapping(juel(...nodes)));
+/** The same construct where the profile builds structured parameters (CIB-EXT-0063). */
+const built = (mutate: (program: Json) => Json) => (program: Json): Json => withOptions(mutate(program), { structuredParameters: "built" });
 
 /**
  * `T` calls `Q`, carried as the copy of deployment 2 that assembly renamed with `suffix`: `QS → QT → QE`, where `QT`
@@ -58,6 +60,34 @@ const declaring = (items: string[], inner: Json, env: Json = {}) => (program: Js
   withFlows(append(task(scope("T", "embedded", { items }, env))(program), start("TS", null, [], "T"), inner, end("TE", "none", "T")),
     flow("t1", "TS", elementId(inner)), flow("t2", elementId(inner), "TE"));
 const association = (target: string, source: string, dialect = "dataAssociation"): Json => mapping(target, variable(source), dialect);
+/** A structured value: a `camunda:list` of the one leaf `true`. */
+const listOfTrue: Json[] = [{ value: { body: literalValue(bool(true)) } }, { list: { items: [0] } }];
+const trueLeaf: Json = { value: { body: literalValue(bool(true)) } };
+const scriptNode: Json = { script: { payload: { format: "javascript", source: "1", resource: null } } };
+/** A `camunda:map` with the one entry `sum` naming node 0. */
+const sumMap: Json = { map: { entries: [{ key: "sum", keyValue: literalValue({ kind: "string", value: "sum" }), value: 0 }] } };
+/** A holder of two `true` leaves (`ParameterNode.several`). */
+const severalTrue: Json[] = [trueLeaf, trueLeaf, { several: { values: [0, 1] } }];
+/** A `camunda:map` of the one entry `key ↦ true`, its key read as `keyValue`. */
+const keyed = (keyValue: Json, key = "k"): Json[] => [trueLeaf, { map: { entries: [{ key, keyValue, value: 0 }] } }];
+/** A `camunda:list` of `count` `true` leaves. */
+const listOf = (count: number): Json[] =>
+  [...Array.from({ length: count }, () => trueLeaf), { list: { items: Array.from({ length: count }, (_, index) => index) } }];
+/** `levels` Lists nested in one another around one `true` leaf. */
+const nestedLists = (levels: number): Json[] =>
+  [trueLeaf, ...Array.from({ length: levels }, (_, index) => ({ list: { items: [index] } }))];
+/** A `camunda:map` of `count` entries with `distinct` key texts, the later ones repeating the last text. */
+const mapOf = (count: number, distinct: number): Json[] => [trueLeaf, { map: { entries: Array.from({ length: count }, (_, index) => {
+  const key = `k${String(Math.min(index, distinct - 1))}`;
+  return { key, keyValue: literalValue({ kind: "string", value: key }), value: 0 };
+}) } }];
+/** `T` becomes a catch of `M` whose one output parameter is structured as `nodes`, built, under `deploymentErrors`. */
+const caught = (nodes: Json[], deploymentErrors = "bpmnValidity") => built((program: Json): Json =>
+  withOptions(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", nodes)]))(program), { deploymentErrors }));
+/** `T` becomes a Sub-Process whose inputs are `inputs`, their targets its local variables, running `TS → W → TE`. */
+const inputScope = (inputs: Json[]) => (program: Json): Json =>
+  withFlows(append(task(scope("T", "embedded", { localVariables: inputs.map((input) => String(input.target)) }, { inputs }))(program),
+    start("TS", null, [], "T"), activity("W", userWork(), {}, "T"), end("TE", "none", "T")), flow("t1", "TS", "W"), flow("t2", "W", "TE"));
 const reviewWith = (env: Json): Json => activity("W", userWork(), env, "T");
 const review = reviewWith({});
 const collection = (name: string): Json =>
@@ -314,21 +344,189 @@ export const rows: readonly Row[] = [
       sourceId: "T",
     })),
   },
-  // A structured parameter value is carried and refused (AD3, E12).
   {
     code: "mapping.structuredParameter",
-    description: "an input parameter whose value is a camunda:list",
-    mutate: task(activity("T", userWork(), { structuredInputs: [{ target: "items", position: 0, nodes: [
-      { value: { body: literalValue(bool(true)) } }, { list: { items: [0] } },
-    ] }] })),
-    control: task(activity("T", userWork(), { inputs: [mapping("items", literalValue(bool(true)))] })),
+    description: "a structured input parameter where the profile builds none",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("items", listOfTrue)] })),
+    control: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", listOfTrue)] }))),
   },
   {
     code: "mapping.structuredParameter",
+    description: "a catch Event's structured output parameter where the profile builds none",
+    mutate: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", listOfTrue)])),
+    control: built(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", listOfTrue)]))),
+  },
+  // Where the profile builds them, a structured parameter is admitted where each leaf passes the scalar parameter rule
+  // and each key is literal text (CIB-EXT-0063); what it cannot build is refused at its own mapping.
+  {
+    code: "mapping.parameter.script",
     description: "an output parameter whose value is a camunda:map holding a camunda:script",
-    mutate: task(activity("T", userWork(), { structuredOutputs: [{ target: "totals", position: 0, nodes: [
-      { script: { payload: { format: "javascript", source: "1", resource: null } } }, { map: { entries: [{ key: "sum", value: 0 }] } },
-    ] }] })),
+    mutate: built(task(activity("T", userWork(), { outputs: [structuredMapping("totals", [scriptNode, sumMap])] }))),
+    control: built(task(activity("T", userWork(), { outputs: [structuredMapping("totals", [{ value: { body: literalValue(bool(true)) } }, sumMap])] }))),
+  },
+  {
+    code: "mapping.parameter.script",
+    description: "an input parameter whose whole value is a camunda:script, a one-node table",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("total", [scriptNode])] }))),
+    control: built(task(activity("T", userWork(), { inputs: [structuredMapping("total", [{ value: { body: literalValue(bool(true)) } }])] }))),
+  },
+  {
+    // R-A Q1: the Sub-Process's local variable is its one input's target, structured or not.
+    code: "mapping.parameter.script",
+    description: "a Sub-Process whose only input parameter is structured and holds a camunda:script",
+    mutate: built(inputScope([structuredMapping("items", [scriptNode, { list: { items: [0] } }])])),
+    control: built(inputScope([structuredMapping("items", listOfTrue)])),
+  },
+  {
+    // The refusal sits at the structured mapping's place: a refused input before it decides first.
+    code: "mapping.local",
+    description: "a structured input parameter after an input refused on its own",
+    mutate: built(task(activity("T", userWork(), { inputs: [mapping("a", variable("x"), "ioParameter", [], true), structuredMapping("items", listOfTrue)] }))),
+    control: built(task(activity("T", userWork(), { inputs: [mapping("a", variable("x")), structuredMapping("items", listOfTrue)] }))),
+  },
+  {
+    code: "mapping.structuredParameter.keyExpression",
+    description: "a camunda:map entry whose key is an expression",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(variable("k")))] }))),
+    control: built(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" })))] }))),
+  },
+  {
+    code: "expression.juel.engineContext",
+    description: "a structured leaf reading what no scalar parameter may read",
+    mutate: built(underJuel(task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ value: { body: variable("execution") } }, { list: { items: [0] } }])] })))),
+    control: built(underJuel(task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ value: { body: variable("order") } }, { list: { items: [0] } }])] })))),
+  },
+  {
+    code: "mapping.expression",
+    description: "a structured JUEL leaf under the Simple Boolean evaluator",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ value: { body: admittedJuel } }, { list: { items: [0] } }])] }))),
+    control: built(underJuel(task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ value: { body: admittedJuel } }, { list: { items: [0] } }])] })))),
+  },
+  {
+    code: "mapping.structuredParameter.malformed",
+    description: "a structured value whose list names a later node",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ list: { items: [1] } }, { value: { body: literalValue(bool(true)) } }])] }))),
+    control: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", listOfTrue)] }))),
+  },
+  {
+    code: "mapping.structuredParameter.malformed",
+    description: "a structured value without nodes",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", [])] }))),
+  },
+  {
+    code: "mapping.structuredParameter.severalValues",
+    description: "a parameter holding two values under the standards reading",
+    mutate: built((program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("items", severalTrue)] }))(program), { deploymentErrors: "bpmnValidity" })),
+  },
+  {
+    code: "deployment.parameter.severalValues",
+    description: "a parameter holding two values, which CIB refuses deploying",
+    mutate: built((program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("items", severalTrue)] }))(program), { deploymentErrors: "cibDeployment" })),
+  },
+  {
+    code: "deployment.parameter.entryKey",
+    description: "a camunda:map entry without a key, which CIB refuses deploying",
+    mutate: built((program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "" }), ""))] }))(program), { deploymentErrors: "cibDeployment" })),
+    control: built((program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" })))] }))(program), { deploymentErrors: "cibDeployment" })),
+  },
+  {
+    // The Camunda extension declares `camunda:key` required (`CamundaEntryImpl.java:46-48`), so no profile reads a
+    // keyless entry; the reader carries a missing key as `""`, which CIB refuses alike.
+    code: "mapping.structuredParameter.entryKey",
+    description: "a camunda:map entry without a key under the standards reading",
+    mutate: built((program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "" }), ""))] }))(program), { deploymentErrors: "bpmnValidity" })),
+    control: built((program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" })))] }))(program), { deploymentErrors: "bpmnValidity" })),
+  },
+  {
+    code: "mapping.structuredParameter.entryKey",
+    description: "a keyless camunda:map entry nested in a catch Event's structured output under the standards reading",
+    mutate: built(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [...keyed(literalValue({ kind: "string", value: "" }), ""), { list: { items: [1] } }])]))),
+    control: built(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [...keyed(literalValue({ kind: "string", value: "k" })), { list: { items: [1] } }])]))),
+  },
+  {
+    // The deployment rule decides before the script refusal every profile makes.
+    code: "deployment.parameter.scriptFormat",
+    description: "a camunda:script value without a scriptFormat, which CIB refuses deploying",
+    mutate: built((program) => withOptions(task(activity("T", userWork(), { outputs: [structuredMapping("totals", [{ script: { payload: { format: "", source: "1", resource: null } } }, sumMap])] }))(program), { deploymentErrors: "cibDeployment" })),
+  },
+  {
+    code: "mapping.structuredParameter.bounds",
+    description: "a list with one member more than the bounds admit",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", listOf(33))] }))),
+    control: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", listOf(32))] }))),
+  },
+  {
+    code: "mapping.structuredParameter.bounds",
+    description: "lists nested one level deeper than the bounds admit",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", nestedLists(5))] }))),
+    control: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", nestedLists(4))] }))),
+  },
+  {
+    // A repeated key text is one entry, so 33 entries with one repeat are 32 members.
+    code: "mapping.structuredParameter.bounds",
+    description: "a map with one distinct key more than the bounds admit",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("m", mapOf(33, 33))] }))),
+    control: built(task(activity("T", userWork(), { inputs: [structuredMapping("m", mapOf(33, 32))] }))),
+  },
+  {
+    code: "mapping.structuredParameter.bounds",
+    description: "a map key text over the bounds' text bytes",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" }), "k".repeat(1025)))] }))),
+    control: built(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" }), "k".repeat(1024)))] }))),
+  },
+  {
+    code: "mapping.parameter.script",
+    description: "a catch Event's structured output parameter holding a camunda:script",
+    mutate: built(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [scriptNode, { list: { items: [0] } }])]))),
+    control: built(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", listOfTrue)]))),
+  },
+  // A catch Event's output parameters pass the same parameter checks as an Activity's, in the same order.
+  {
+    code: "mapping.structuredParameter.bounds",
+    description: "a catch Event's structured output with one list member more than the bounds admit",
+    mutate: caught(listOf(33)),
+    control: caught(listOf(32)),
+  },
+  {
+    code: "mapping.structuredParameter.severalValues",
+    description: "a catch Event's structured output holding two values under the standards reading",
+    mutate: caught(severalTrue),
+    control: caught(listOfTrue),
+  },
+  {
+    code: "deployment.parameter.severalValues",
+    description: "a catch Event's structured output holding two values, which CIB refuses deploying",
+    mutate: caught(severalTrue, "cibDeployment"),
+    control: caught(listOfTrue, "cibDeployment"),
+  },
+  {
+    code: "deployment.parameter.scriptFormat",
+    description: "a catch Event's structured output holding a camunda:script without a scriptFormat, which CIB refuses deploying",
+    mutate: caught([{ script: { payload: { format: "", source: "1", resource: null } } }, sumMap], "cibDeployment"),
+  },
+  {
+    code: "mapping.structuredParameter.keyExpression",
+    description: "a catch Event's structured output with a camunda:map entry whose key is an expression",
+    mutate: caught(keyed(variable("k"))),
+    control: caught(keyed(literalValue({ kind: "string", value: "k" }))),
+  },
+  {
+    code: "deployment.parameter.entryKey",
+    description: "a catch Event's structured output with a keyless camunda:map entry, which CIB refuses deploying",
+    mutate: caught(keyed(literalValue({ kind: "string", value: "" }), ""), "cibDeployment"),
+    control: caught(keyed(literalValue({ kind: "string", value: "k" })), "cibDeployment"),
+  },
+  // No syntax writes a structured source outside `ioParameter`; the IL carries the shape and refuses it.
+  {
+    code: "mapping.structuredParameter.dialect",
+    description: "a Data Association whose source is structured",
+    mutate: built(task(activity("T", userWork(), { inputs: [structuredMapping("items", listOfTrue, "dataAssociation")] }))),
+  },
+  {
+    code: "mapping.structuredParameter.dialect",
+    description: "a Call's camunda:in copy whose source is structured",
+    mutate: built(copying({ inputs: [structuredMapping("items", listOfTrue, "callVariable")] }, "bpmnValidity")),
+    control: copying({ inputs: [mapping("items", literalValue(bool(true)), "callVariable")] }, "bpmnValidity"),
   },
   // BPMN 2.0.2 Tables 10.52, 10.59, 10.60: an ItemAwareElement's `isCollection` equals its ItemDefinition's.
   {

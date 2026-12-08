@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             xmlns:modeler="http://camunda.org/schema/modeler/1.0"
+             id="Definitions_InertEveryItem" targetNamespace="urn:bpmn-lean:scenarios:inert-extensions:every-item"
+             modeler:executionPlatform="Camunda Platform" modeler:executionPlatformVersion="7.21.0">
+  <process id="Process_InertEveryItem" name="Review carrying every inert extension" isExecutable="true"
+           camunda:historyTimeToLive="P180D" camunda:isStartableInTasklist="false">
+    <extensionElements>
+      <camunda:properties>
+        <camunda:property name="owner" value="claims" />
+      </camunda:properties>
+    </extensionElements>
+    <startEvent id="RequestReceived" name="Request received">
+      <extensionElements>
+        <camunda:properties>
+          <camunda:property name="channel" value="portal" />
+        </camunda:properties>
+      </extensionElements>
+    </startEvent>
+    <userTask id="Review" name="Review request">
+      <extensionElements>
+        <camunda:properties>
+          <camunda:property name="KPI-Cycle-Start" value="Review time" />
+        </camunda:properties>
+      </extensionElements>
+    </userTask>
+    <endEvent id="RequestClosed" name="Request closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="RequestReceived" targetRef="Review">
+      <extensionElements>
+        <camunda:properties>
+          <camunda:property name="probability" value="100" />
+        </camunda:properties>
+      </extensionElements>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="RequestClosed" />
+  </process>
+</definitions>

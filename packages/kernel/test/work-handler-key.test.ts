@@ -2,7 +2,7 @@
  * PC-HUM-02, the writable handler key (WORK-SEMANTICS-SPEC "Writable handler key", CIB-LIM-0017): CIB resolves a
  * delegate token such as `${bpmnLeanEffectHandler}` against process variables before its beans
  * (`JuelExpressionManager.java:144-150`), so a variable of the token's name shadows the handler. The IL carries the
- * token of a Service or Send binding (`handlerKey`), and admission refuses a program in which a name CIB installs from
+ * token of a Service or Send binding (`delegateRoot`), and admission refuses a program in which a name CIB installs from
  * the model equals it (`work.handlerKeyName`): form field ids, parameter targets, result variables, loop item names and
  * Call targets. Process-level items are no such names, since CIB installs none of them (`BpmnParse.java:726`). The
  * oracle is the retained `writable-handler-key` answer, where CIB fails the job; a name of another spelling is admitted.
@@ -39,7 +39,7 @@ const called = (name: string) => (program: Json): Json => ({
 });
 
 const declarations: ReadonlyArray<readonly [string, (name: string) => (program: Json) => Json]> = [
-  ["a form field id", user(() => ({}), (name) => ({ formFields: [[name, "string"]] }))],
+  ["a form field id", user(() => ({}), (name) => ({ form: { key: null, fields: [[name, "string"]], ref: null } }))],
   ["an input parameter target", user((name) => ({ inputs: [mapping(name, variable("y"))] }))],
   ["an output parameter target", user((name) => ({ outputs: [mapping(name, variable("y"))] }))],
   ["an input data item", user((name) => ({ multiInstance: loop({ inputDataItem: name }) }))],
@@ -54,8 +54,8 @@ const declarations: ReadonlyArray<readonly [string, (name: string) => (program: 
  * Service Task's; `T` declares `name` as a form field id.
  */
 const messageEnd = (name: string) => (program: Json): Json => withOptions(replace(
-  user(() => ({}), (field) => ({ formFields: [[field, "string"]] }))(name)(program), "E",
-  end("E", { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, handlerKey: token, payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } })),
+  user(() => ({}), (field) => ({ form: { key: null, fields: [[field, "string"]], ref: null } }))(name)(program), "E",
+  end("E", { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, keyed: false, delegateRoot: token, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } })),
 { messageThrowForms: "cibForms" });
 
 const rows: Row[] = [

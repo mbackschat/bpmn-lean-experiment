@@ -9,6 +9,7 @@ public import Kernel.IL.Types.Reference
 public import Kernel.IL.Types.MultiInstance
 public import Kernel.IL.Types.Message
 public import Kernel.IL.Types.Work
+public import Kernel.IL.Types.Recurrence
 
 /-! # Kernel IL
 
@@ -118,9 +119,8 @@ inductive Trigger where
 Parallel Multiple mark, also on an Event written without a definition (BPMN 2.0.2 §10.5.1); admission refuses both
 (CIB-LIM-0008). `definitionRefs` name the reusable EventDefinitions the Event references (`eventDefinitionRef`,
 §10.5.1), which `trigger` and `alternatives` read after its own definitions and admission refuses (CIB-LIM-0008).
-`dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114), and `retryCycles` the texts of its
-`camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:49-80`), which admission refuses
-(`job.retryCycle`, `job.retryCycleRepeated`). -/
+`dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114). The Event's job settings live on its
+`EventEnvelope`. -/
 structure Subscription where
   trigger : Trigger
   outputs : List Mapping := []
@@ -128,7 +128,25 @@ structure Subscription where
   parallelMultiple : Bool := false
   definitionRefs : List String := []
   dataOutputs : List ItemDecl := []
+
+/-- What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
+(`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
+intermediate throw's `:1628`, an End's `:3220`, a boundary's `:3281`, a Gateway's `:2069`, `:2086`, `:2101`, `:2155`),
+the `camunda:exclusive` of their jobs (`:4750-4752`) and the texts of its `camunda:failedJobRetryTimeCycle` elements
+(`DefaultFailedJobParseListener.java:49-80`, `:83-102`), with the types `Envelope` gives an Activity's; and its
+`camunda:inputOutput` parameters, which CIB parses only on an intermediate catch or throw and an End
+(`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`), refusing an End's outputs at deployment (`:4851-4853`), and with which
+the Event becomes a variable scope (`:4800-4815`), each list in document order with a structured parameter as a mapping
+whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them.
+Admission refuses each (`Kernel.Admission.Work.eventEnvelope`); a Message throw refuses its own parameters and
+continuations first (`throw.message.ioMapping`, `throw.message.asynchronous`). -/
+structure EventEnvelope where
+  asyncBefore : Bool := false
+  asyncAfter : Bool := false
+  exclusive : Option Bool := none
   retryCycles : List String := []
+  inputs : List Mapping := []
+  outputs : List Mapping := []
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows; `id` is unique in the program, as
 `Header.id` is. -/
@@ -138,6 +156,7 @@ structure Boundary where
   subscription : Subscription
   interrupting : Bool
   outgoing : List FlowId
+  envelope : EventEnvelope := {}
 
 /-! ## Throws -/
 
@@ -149,35 +168,35 @@ structure ExecutionListener where
   event : Option String := none
   implementation : Option String := none
 
-/-- `binding = none` is an unbound pass-through (PC-MESSAGE-09); `handlerKey` as `ServiceWork.handlerKey`. CIB runs a
+/-- `binding = none` is an unbound pass-through (PC-MESSAGE-09); `delegateRoot` as `ServiceWork.delegateRoot`. CIB runs a
 bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
 `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
 `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable` as
-`ScriptWork.resultVariable`; the `camunda:inputOutput` parameters and asynchronous continuations as `Envelope`'s; and
-its execution listeners. Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
-`.asynchronous`, `.listener`). -/
+`ScriptWork.resultVariable`; and its execution listeners, and the `camunda:field` injections beside a delegate
+expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
+(`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
+`.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
+external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing. -/
 structure MessageThrow where
   binding : Option EffectBinding := none
-  handlerKey : Option String := none
+  /-- As `ServiceWork.keyed`, for `binding`. -/
+  keyed : Bool := false
+  delegateRoot : Option String := none
+  fields : List FieldInjection := []
   payload : List Mapping := []
   implementation : Option String := none
   resultVariable : Option String := none
-  inputs : List Mapping := []
-  outputs : List Mapping := []
-  structuredInputs : List StructuredParameter := []
-  structuredOutputs : List StructuredParameter := []
-  asyncBefore : Bool := false
-  asyncAfter : Bool := false
   listeners : List ExecutionListener := []
+  -- guard-exception(19): read by CIB only for an external task, which `throw.message.implementation` refuses whole.
+  properties : List ExtensionProperty := []
 
-/-- `signalRef` and `name` as `SignalTrigger`'s; `propagateAll` is the position among `payload` at which
-`camunda:in variables="all"` copies every visible variable (PC-SIGNAL-01). -/
+/-- `signalRef` and `name` as `SignalTrigger`'s; `payload` is the throw's copy list in document order, its Data Input
+Associations, then the `camunda:in` entries of its definition, a `variables="all"` one copying every visible variable
+where it stands (PC-SIGNAL-01). -/
 structure SignalThrow where
   signalRef : Option QName := none
   name : Option ValueSource := none
-  payload : List Mapping := []
-  propagateAll : Option Nat := none
-  localOnly : Bool := false
+  payload : List VariableCopy := []
   businessKey : Option Expression := none
   asynchronous : Bool := false
 
@@ -266,9 +285,6 @@ structure Envelope where
   (`job.exclusive`, `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`). -/
   exclusive : Option Bool := none
   retryCycles : List String := []
-  /-- The parameters of `camunda:inputOutput` with a structured value, which `inputs` and `outputs` cannot hold. -/
-  structuredInputs : List StructuredParameter := []
-  structuredOutputs : List StructuredParameter := []
   /-- The element's Standard Loop, beside which `multiInstance` is `none`. -/
   standardLoop : Option StandardLoop := none
 
@@ -325,6 +341,7 @@ structure EventPayload where
   outgoing : List FlowId := []
   alternativeThrows : List Throw := []
   definitionRefs : List String := []
+  envelope : EventEnvelope := {}
 
 /-- How an Event-Based Gateway begins (BPMN 2.0.2 §10.6.6): `instantiate="false"` is `none`; `instantiate="true"` is
 `exclusive`, or `parallel` with `eventGatewayType="Parallel"`, which also reads `parallel` without `instantiate`. -/
@@ -345,14 +362,17 @@ structure GatewayPayload where
   kind : GatewayKind
   incoming : List FlowId := []
   outgoing : List FlowId := []
+  envelope : EventEnvelope := {}
 
-/-- `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`) and `formRef` the start form's
-reference (`BpmnParse.java:1050-1075`); admission refuses both (`start.initiator`, `start.formRef`). -/
+/-- `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`), which admission refuses
+(`start.initiator`), and `form` the start's form, which CIB reads only on its process's initial start
+(`BpmnParse.java:1052-1074`); admission refuses it on any other start (`start.form.notInitial`). -/
 structure StartPayload where
   subscription : Option Subscription
   outgoing : List FlowId := []
   initiator : Option String := none
-  formRef : Option FormRef := none
+  form : FormMetadata := {}
+  envelope : EventEnvelope := {}
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows. `Header.id` is unique in the
 program, so that two versions of one called definition can coexist. -/
@@ -400,17 +420,16 @@ structure CalledProcess where
   their records (`Subscription.dataOutputs`, `ReceiveWork.dataOutputs`). -/
   declarations : List ItemDecl := []
 
-/-- An extension attribute the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
-`elementType` it sits on, the source identifier of that `element` (a process's own included) and its `value` text. Only
-an item whose register entry finds it without effect at the observation boundary may ever pass; the profile's
-inert table (`ProfileOptions.inertExtensions`) decides per element type and name, and admission refuses every other
-(`extension.retained`). -/
+/-- An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
+`elementType` it sits on, the source identifier of that `element` (a process's own included) and its `form`. Only an
+item whose register entry finds it without effect at the observation boundary may ever pass, so no value text is
+carried: an item with effect is a typed field. The profile's inert table (`ProfileOptions.inertExtensions`) decides by name,
+form and element type, and admission refuses every other (`extension.retained`). -/
 structure RetainedExtension where
   name : QName
   elementType : String
   element : String
-  -- guard-exception(19): only an inert extension passes admission, and an inert one's text has no effect.
-  value : String
+  form : ExtensionForm
 
 /-- A form of the source that CIB Seven refuses deploying although BPMN 2.0.2 or the Camunda extension schema allows it,
 in content the IL deliberately carries nothing else of (AD7): inert root declarations, a second single-valued element,
@@ -451,6 +470,9 @@ inductive DeploymentFactKind where
   /-- A form field's constraint whose `name` the pinned engine's default validator registry lacks
   (`FormValidators.java:79-82`, `ProcessEngineConfigurationImpl.java:2645-2654`). -/
   | constraintUnregistered
+  /-- A Process's `camunda:historyTimeToLive` that CIB's parse refuses under `enforceHistoryTimeToLive`: empty, negative,
+  or neither a Java `int` nor `P<int>D` (`HistoryTimeToLiveParser.java:104-134`, `ParseUtil.java:37-74`). -/
+  | historyTimeToLiveInvalid
 
 /-- One recorded `DeploymentFactKind` and the source identifier of the element it is about: the Signal, Error,
 Escalation, Message, Collaboration or diagram element itself, the element holding the extension block, or the form's
@@ -568,7 +590,7 @@ def EventPayload.linkCatch? (payload : EventPayload) : Option String :=
 
 /-- What a throw is read for outside its owners: whether it terminates its scope, the Signal it
 references, whose name `Kernel.Admission.Subscriptions.signalDefinitionNames` compares, what that Signal's receivers
-install (its payload targets, and every visible name under `propagateAll`), and the effect a bound Message throw opens
+install (its payload's copy targets, and every visible name under a `variables="all"` entry), and the effect a bound Message throw opens
 (PC-MESSAGE-09). The IL's one match on `Throw`. -/
 structure ThrowView where
   terminates : Bool := false
@@ -581,8 +603,8 @@ def throwView : Throw → ThrowView
   | .terminate => { terminates := true }
   | .compensation _ => {}
   | .signal record =>
-    { signal := some { signalRef := record.signalRef, name := record.name }, installs := record.payload.map (·.target)
-      installsAll := record.propagateAll.isSome }
+    { signal := some { signalRef := record.signalRef, name := record.name },
+      installs := (copiedMappings record.payload).map (·.target), installsAll := !(allVariables record.payload).isEmpty }
   | .message record => { effect := record.binding }
   | .none => {}
   | .error _ => {}

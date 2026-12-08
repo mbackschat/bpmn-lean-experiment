@@ -18,10 +18,10 @@ import {
 } from "./il/types.js";
 import { type Binding, type OpenKind } from "./state/wait.js";
 export {
-  type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type MessageChannel,
+  type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type Issuer, type MessageChannel,
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
-  type TimerRecurrence, type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, type JobSubject, JobSubjectTag,
+  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, type JobSubject, JobSubjectTag,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
 export {
@@ -47,7 +47,7 @@ import {
   type Cause, CauseTag, marks, type StartedFact, Terminal, type Transition,
 } from "./state/journal.js";
 export {
-  type Cause, CauseTag, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, marks, type StartedFact, Terminal, type Transition,
 };
 export {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
@@ -82,7 +82,7 @@ export { busyMark, busyUnmark, idleReport, idleReportedScopes, idleSeedOf, occur
 import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./state/reach.js";
 export { reachKey, reachKeyParts, reachKeys, ReachKeyTag, type ReachEntry, type ReachIndex, type ReachKey, reachMark, reachUnmark } from "./state/reach.js";
 export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.js";
-import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareOccurrenceKey, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
+import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareOccurrenceKey, type IssuingUnit, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
 } from "./state/items.js";
@@ -99,7 +99,7 @@ export {
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, sameInstanceName,
 } from "./state/key.js";
 export {
-  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, compareOccurrenceKey, committedScope, finishUnit, idleUnit, type Issued, type Issuer, issuerFor, issuerUnit,
+  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, compareOccurrenceKey, committedScope, finishUnit, idleUnit, type Issued, type IssuingUnit, issuerFor, issuerUnit,
   type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, positionUnit, offerBase, offerUnit, readyUnit, scopeFresh, seedUnit,
 } from "./state/issue.js";
 export {
@@ -267,7 +267,7 @@ export interface State {
    * micro-steps Lean's reads the seed's key, which no micro-step runs under; this one reads `null`, which `issue` reads as
    * the seed's, so a state carries no unit key between micro-steps.
    */
-  readonly issuing: Issuer | null;
+  readonly issuing: IssuingUnit | null;
   readonly issueNext: number;
   /**
    * Every identity issued in the closure in progress, with the slot it takes its committed ordinal in and its issuer:
@@ -363,8 +363,8 @@ export type RefIndex = OrderedMap<OccurrenceKey, OccurrenceId>;
 
 /**
  * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
- * completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader
- * of the marks.
+ * completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel reads the
+ * marks only here and where an effect records its issuer (`asyncBefore` in `feature/work.ts`).
  */
 export function crossed(program: Program, state: State): boolean {
   const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>

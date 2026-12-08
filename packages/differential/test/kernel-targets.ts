@@ -18,13 +18,22 @@ const kernelDriver = "Kernel/Run.lean";
  * opposite-key-order build's); the deadline covers execution only, never the build.
  */
 async function runKernelDriver(args: ReadonlyArray<string>, caseCount: number, binary?: string): Promise<string> {
-  const execution = await runProcess(
-    binary ?? await prepareNativeLeanDriver(kernelDriver),
-    args,
-    leanDriverBatchTimeoutMsFor(caseCount),
-    "utf8Fatal",
-  );
+  const driver = binary ?? await prepareNativeLeanDriver(kernelDriver);
+  const started = performance.now();
+  const execution = await runProcess(driver, args, leanDriverBatchTimeoutMsFor(caseCount), "utf8Fatal");
+  const elapsedMs = performance.now() - started;
+  if (caseCount === 1 && elapsedMs > slowest.elapsedMs) slowest = { elapsedMs, args: args.join(" ") };
   return execution.stdout;
+}
+
+let slowest: Readonly<{ elapsedMs: number; args: string }> = { elapsedMs: 0, args: "" };
+
+/**
+ * The slowest single-scenario `kernelRun` of this process, which the oracle reports on every pass: the hosted reading
+ * that `leanDriverRunFloorMs` in `scripts/pipeline-budget.ts` is re-derived from.
+ */
+export function slowestKernelRun(): Readonly<{ elapsedMs: number; args: string }> {
+  return slowest;
 }
 
 /** What a copy of the checkout needs to build `kernelRun` with its wrapper: the Lean sources, Lake's configuration, the wrapper and what it reads. */
@@ -39,8 +48,8 @@ const normalKeyOrder = "def keyOrderOpposite : Bool := false";
  * The opposite-key-order build of `kernelRun` (KD7): the checkout's Lean inputs and `.lake/build` copied to `directory`,
  * `Kernel/State/KeyOrder.lean`'s constant set to `true`, and `kernelRun` built there. The constant's body is hidden from
  * its importers, so Lake rebuilds that module alone and relinks (4 s, 2026-11-24). Resolves to the built executable,
- * after checking that the constant occurred exactly once and that the executable differs from the checkout's, so a
- * build that did not take never reads as agreement.
+ * after checking that the constant occurred exactly once and that the checkout's build keeps every scope-led key order
+ * and this one reverses each (`checkKeyOrientation`), so a build that did not take never reads as agreement.
  */
 export async function oppositeKeyOrderKernelRun(directory: string): Promise<string> {
   for (const input of leanInputs) cpSync(path.join(projectRoot, input), path.join(directory, input), { recursive: true });
@@ -52,10 +61,27 @@ export async function oppositeKeyOrderKernelRun(directory: string): Promise<stri
   await writeFile(constantPath, source.replace(normalKeyOrder, "def keyOrderOpposite : Bool := true"), "utf8");
   await runCommand("./scripts/lake.sh", ["build", "kernelRun"], { cwd: directory, env: process.env, timeoutMs: nativeLeanDriverBuildTimeoutMs });
   const binary = path.join(directory, ".lake", "build", "bin", "kernelRun");
-  if ((await readFile(binary)).equals(await readFile(await prepareNativeLeanDriver(kernelDriver)))) {
-    throw new Error("the opposite-key-order build's kernelRun is the checkout's");
-  }
+  await checkKeyOrientation(false);
+  await checkKeyOrientation(true, binary);
   return binary;
+}
+
+/**
+ * Throws unless `binary`'s kernel (the checkout's when absent) lists the keys of a map under every scope-led key order
+ * `reversed` or not, as `kernelRun --key-order` answers: from maps and comparisons as the importing modules compiled
+ * them, never from the constant. A different executable is not enough: a flipped constant that no order reads, or an
+ * importer that keeps a folded `false` without being rebuilt, changes the executable and reverses nothing, and every
+ * answer would then agree whatever the outputs read from storage.
+ */
+export async function checkKeyOrientation(reversed: boolean, binary?: string): Promise<void> {
+  const answer = parseStrictJson<Readonly<Record<string, unknown>>>(
+    await runKernelDriver(["--key-order"], 1, binary), "kernelRun --key-order");
+  const orders = Object.entries(answer);
+  if (orders.length === 0) throw new Error("kernelRun --key-order answered no key order");
+  const wrong = orders.flatMap(([order, listed]) => listed === reversed ? [] : [order]);
+  if (wrong.length > 0) {
+    throw new Error(`${binary ?? "the checkout's kernelRun"} ${reversed ? "did not reverse" : "reversed"}: ${wrong.join(", ")}`);
+  }
 }
 
 /** The Lean kernel's result for one single-instance scenario file. */

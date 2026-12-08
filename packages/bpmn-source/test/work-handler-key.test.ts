@@ -1,8 +1,8 @@
 /**
  * PC-HUM-02, the writable handler key (WORK-SEMANTICS-SPEC "Writable handler key", CIB-LIM-0017): the reader carries
- * the root identifier of a Service or Send Task's `camunda:delegateExpression` as the work's `handlerKey` and refuses
- * nothing for it; `Kernel.Admission` compares it with the names the program declares (`work.handlerKeyName`, the kernel's
- * `work-handler-key.test.ts`). A task without a delegate expression carries none.
+ * the root identifier of a Service or Send Task's `camunda:delegateExpression` or `camunda:expression` as the work's
+ * `delegateRoot` and refuses nothing for it; `Kernel.Admission` compares it with the names the program declares
+ * (`work.handlerKeyName`, the kernel's `work-handler-key.test.ts`). A task without either carries none.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -40,10 +40,15 @@ async function notifyWork(notify: string): Promise<Json> {
 
 test("a bound delegate's token is carried, not refused, even where a form field shares its name", async () => {
   const work = await notifyWork(`<bpmn:serviceTask id="Notify" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="\${${token}}" camunda:asyncBefore="true" />`);
-  assert.equal((work.payload as Json).handlerKey, token);
+  assert.equal((work.payload as Json).delegateRoot, token);
+});
+
+test("an expression's root identifier is carried as its token, which CIB resolves the same way", async () => {
+  const work = await notifyWork(`<bpmn:serviceTask id="Notify" camunda:expression="\${${token}.send()}" />`);
+  assert.equal((work.payload as Json).delegateRoot, token);
 });
 
 test("a task without a delegate expression carries no token", async () => {
   const work = await notifyWork(`<bpmn:serviceTask id="Notify" implementation="urn:bpmn-lean:effect:probe-v1" camunda:asyncBefore="true" />`);
-  assert.equal((work.payload as Json).handlerKey, null);
+  assert.equal((work.payload as Json).delegateRoot, null);
 });

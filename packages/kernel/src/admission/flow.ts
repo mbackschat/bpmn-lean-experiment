@@ -203,7 +203,7 @@ function associationScope(program: Program, element: Element): boolean {
  * `compensation.handlerPlacement`, a placement restriction on a well-formed program rather than malformed IL. Scope
  * membership is `scopes.ts` `membership`.
  */
-export function references(program: Program): string | null {
+export function references(program: Program): ReadonlyArray<readonly [string, string | null]> {
   const elements = program.elements.map((element) => elementHeader(element).id);
   const boundaries = program.elements.flatMap((element) => (elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.id));
   const resolved = distinct([...elements, ...boundaries]) && distinct(program.flows.map((flow) => flow.id)) &&
@@ -214,10 +214,11 @@ export function references(program: Program): string | null {
       const gateway = elementGateway(element);
       return gateway === null || gatewayReference(gateway[1]);
     });
-  if (!resolved) return "il.reference";
-  if (!program.elements.every((element) => associationScope(program, element))) return "compensation.associationScope";
-  const placed = program.elements.every((element) => handlerReference(program, element));
-  return placed ? null : "compensation.handlerPlacement";
+  if (!resolved) return [["il.reference", null]];
+  const named = (code: string, elements: readonly Element[]) => elements.map((element) => [code, elementHeader(element).id] as const);
+  const unscoped = program.elements.filter((element) => !associationScope(program, element));
+  if (unscoped.length > 0) return named("compensation.associationScope", unscoped);
+  return named("compensation.handlerPlacement", program.elements.filter((element) => !handlerReference(program, element)));
 }
 
 // Gateways.
@@ -320,10 +321,14 @@ function gatewayKind(program: Program, payload: GatewayPayload): string | null {
  * nothing rolls back (CIB-INT-0012). One without an outgoing flow would consume every token it takes, where CIB deploys
  * it and rolls back each activation (`InclusiveGatewayActivityBehavior#execute`, `stuckExecutionException`), so it is
  * refused (PC-CF-04). An instantiating Event-Based Gateway starts its Process (BPMN 2.0.2 §10.6.6), which pinned CIB
- * never reads (CIB-LIM-0008) (PC-BASIC-04). A kind's own refusal comes before `mergeOrSplit`.
+ * never reads (CIB-LIM-0008) (PC-BASIC-04). CIB refuses deploying an Event-Based Gateway marked `asyncAfter`
+ * (`BpmnParse.java:2103-2105`), refused under every profile (`gateway.eventBased.asyncAfter`). A kind's own refusal comes
+ * before `mergeOrSplit`.
  */
 export function gateway(program: Program, payload: GatewayPayload): string | null {
-  return gatewayKind(program, payload) ?? mergeOrSplit(program.options, payload);
+  return gatewayKind(program, payload) ??
+    (routing(payload).waits && payload.envelope.asyncAfter ? "gateway.eventBased.asyncAfter" : null) ??
+    mergeOrSplit(program.options, payload);
 }
 
 /**
@@ -403,21 +408,45 @@ export function startFlows(program: Program, header: Header, payload: StartPaylo
   return program.options.levelEnd === LevelEnd.Required && !ends ? "start.withoutEnd" : null;
 }
 
+/** The starts at `header`'s process level or in its Sub-Process, `header`'s own included, in program order. */
+export function siblingStarts(program: Program, header: Header): (readonly [Header, StartPayload])[] {
+  const here = place(program, header.id);
+  return program.elements.flatMap((element): (readonly [Header, StartPayload])[] => {
+    const other = elementStart(element);
+    return other !== null && place(program, other[0].id) === here ? [other] : [];
+  });
+}
+
+/**
+ * Whether CIB's `selectInitial` can take a start of this kind as its process's initial: a None or a Timer start
+ * (`BpmnParse.java:984-995`; probe 2026-12-07: a Timer start beside an earlier Message start is the initial).
+ */
+export const initialKind = (payload: StartPayload): boolean =>
+  payload.subscription === null || triggerTimer(payload.subscription.trigger) !== null;
+
 /**
  * Pinned CIB parses one initial start per process, a None or Timer Start (`BpmnParse#selectInitial`), and one start per
  * Sub-Process (`BpmnParse#parseScopeStartEvent`); BPMN 2.0.2 §10.5.2 admits several, which lie outside the target
  * (PC-BASIC-01).
  */
 export function startCombination(program: Program, header: Header): string | null {
-  const here = place(program, header.id);
-  const siblings = program.elements.flatMap((element): StartPayload[] => {
-    const other = elementStart(element);
-    return other !== null && place(program, other[0].id) === here ? [other[1]] : [];
-  });
-  const initial = (payload: StartPayload): boolean =>
-    payload.subscription === null || triggerTimer(payload.subscription.trigger) !== null;
+  const siblings = siblingStarts(program, header);
   if (header.parent !== null) return siblings.length >= 2 ? "start.subProcessCombination" : null;
-  return siblings.filter(initial).length >= 2 ? "start.rootCombination" : null;
+  return siblings.filter(([, payload]) => initialKind(payload)).length >= 2 ? "start.rootCombination" : null;
+}
+
+/**
+ * Whether `header` is the start CIB treats as its process level's initial (`BpmnParse#selectInitial`,
+ * `BpmnParse.java:984-1003`), the one start whose form it reads (`parseStartFormHandlers`, `:1052-1074`): the level's
+ * None or Timer start, else its only start. A Sub-Process's or an Event Sub-Process's start never is
+ * (`parseScopeStartEvent` reads no form).
+ */
+export function initialStart(program: Program, header: Header): boolean {
+  if (header.parent !== null) return false;
+  const siblings = siblingStarts(program, header);
+  const initial = siblings.filter(([, payload]) => initialKind(payload));
+  if (initial.length === 1) return initial[0]![0].id === header.id;
+  return initial.length === 0 && siblings.length === 1 && siblings[0]![0].id === header.id;
 }
 
 // Links.

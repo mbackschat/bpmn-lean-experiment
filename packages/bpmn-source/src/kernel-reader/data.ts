@@ -6,7 +6,7 @@ import {
 } from "./model.js";
 import type { ReadContext } from "./model.js";
 import {
-  compareIds, ctor, DeploymentForm, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, unread,
+  compareIds, ctor, DeploymentForm, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, structuredMapping, unread,
   variable,
 } from "./wire.js";
 import type { KernelJson } from "./wire.js";
@@ -150,41 +150,68 @@ function parameterText(element: ElementRecord): KernelJson {
 const childrenOf = (element: ElementRecord): readonly ElementRecord[] => asElementArray(element.$children) ?? [];
 const tagOf = (element: ElementRecord): string => String(element.$type).slice(String(element.$type).indexOf(":") + 1);
 
+/** Refuses content of a structured parameter that CIB ignores, naming the element holding the parameters. */
+function ignoredContent(owner: string | null, parameter: string, what: string): never {
+  throw new ReadRefusal(ReadRefusalCode.UnknownExtension, owner, `camunda parameter ${parameter}: ${what}, which CIB ignores`);
+}
+
+/** Refuses non-blank text beside an element's child elements, which CIB's `getText` of a provider never reads. */
+function refuseTextBeside(owner: string | null, parameter: string, element: ElementRecord): void {
+  if (typeof element.$body === "string" && javaTrim(element.$body).length > 0) {
+    ignoredContent(owner, parameter, `text beside the child elements of ${String(element.$type)}`);
+  }
+}
+
 /**
  * Appends the value provider `provider` to `nodes` in post-order and returns its index: a `list` of nested providers, a
- * `map` of `entry` elements, each holding its text or one nested provider, a `script`, or any other element's text
- * (`BpmnParseUtil.java:152-239`). Map keys and script attributes stay their texts; CIB refuses a nested parameter with
- * more than one child element, and so does the reader.
+ * `map` of `entry` elements, each holding its text or its nested providers, a `script`, or any other element's text
+ * (`BpmnParseUtil.java:152-239`). Map keys and script attributes stay their texts. A holder (a parameter or an entry)
+ * with more than one child element is carried as `several`, which CIB refuses deploying (`:152-163`). What CIB ignores, a
+ * map's child other than `entry`, a text leaf's child elements and non-blank text beside a container's or a holder's
+ * child elements, is refused rather than dropped (AD1).
  */
-function parameterNode(parameter: string, provider: ElementRecord, nodes: KernelJson[]): number {
+function parameterNode(owner: string | null, parameter: string, provider: ElementRecord, nodes: KernelJson[]): number {
   const append = (node: KernelJson): number => nodes.push(node) - 1;
-  const nested = (holder: ElementRecord): number => {
-    const children = childrenOf(holder);
-    if (children.length > 1) {
-      throw new ReadRefusal(ReadRefusalCode.UnknownExtension, null, `camunda parameter ${parameter} with several values`);
-    }
-    const only = children[0];
-    return only === undefined ? append(ctor("value", { body: parameterText(holder) })) : parameterNode(parameter, only, nodes);
-  };
+  const ignored = (what: string): never => ignoredContent(owner, parameter, what);
+  const textBeside = (element: ElementRecord): void => refuseTextBeside(owner, parameter, element);
   switch (tagOf(provider)) {
     case "list": {
-      const items = childrenOf(provider).map((item) => parameterNode(parameter, item, nodes));
+      textBeside(provider);
+      const items = childrenOf(provider).map((item) => parameterNode(owner, parameter, item, nodes));
       return append(ctor("list", { items }));
     }
     case "map": {
-      const entries = childrenOf(provider).filter((entry) => tagOf(entry) === "entry")
-        .map((entry) => ({ key: typeof entry.key === "string" ? entry.key : "", value: nested(entry) }));
+      textBeside(provider);
+      // CIB evaluates the key as EL, untrimmed (`BpmnParseUtil.java:185-190`); the raw text stays beside its reading.
+      const entries = childrenOf(provider).map((entry) => {
+        if (tagOf(entry) !== "entry") ignored(`the map child ${String(entry.$type)}`);
+        const key = typeof entry.key === "string" ? entry.key : "";
+        return { key, keyValue: valueExpression(key), value: holderNode(owner, parameter, entry, nodes) };
+      });
       return append(ctor("map", { entries }));
     }
     case "script":
+      if (childrenOf(provider).length > 0) ignored(`the child elements of ${String(provider.$type)}`);
       return append(ctor("script", { payload: {
         format: typeof provider.scriptFormat === "string" ? provider.scriptFormat : "",
         source: typeof provider.$body === "string" ? provider.$body : null,
         resource: typeof provider.resource === "string" ? provider.resource : null,
       } }));
     default:
+      if (childrenOf(provider).length > 0) ignored(`the child elements of ${String(provider.$type)}`);
       return append(ctor("value", { body: parameterText(provider) }));
   }
+}
+
+/** A holder's value (`BpmnParseUtil#parseNestedParamValueProvider`): its text, its one child, or `several` children. */
+function holderNode(owner: string | null, parameter: string, holder: ElementRecord, nodes: KernelJson[]): number {
+  const children = childrenOf(holder);
+  const [only] = children;
+  if (only === undefined) return nodes.push(ctor("value", { body: parameterText(holder) })) - 1;
+  refuseTextBeside(owner, parameter, holder);
+  if (children.length === 1) return parameterNode(owner, parameter, only, nodes);
+  const values = children.map((child) => parameterNode(owner, parameter, child, nodes));
+  return nodes.push(ctor("several", { values })) - 1;
 }
 
 /** Whether a parameter's value is a nested provider (`BpmnParseUtil#parseNestedParamValueProvider`) rather than its text. */
@@ -199,43 +226,32 @@ function parameterName(owner: string | null, parameter: ElementRecord): string {
   throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, owner, `${String(parameter.$type)} without a name`);
 }
 
-/** A structured parameter: its target, its index among its direction's scalar parameters, and its node table. */
-function structuredParameter(target: string, parameter: ElementRecord, position: number): KernelJson {
-  const children = childrenOf(parameter);
-  const only = children[0];
-  if (children.length !== 1 || only === undefined) {
-    throw new ReadRefusal(ReadRefusalCode.UnknownExtension, null, `camunda parameter ${target} with several values`);
-  }
+/** A structured parameter: a mapping of its target from its node table. */
+function structuredParameter(owner: string | null, target: string, parameter: ElementRecord): KernelJson {
   const nodes: KernelJson[] = [];
-  parameterNode(target, only, nodes);
-  return { target, position, nodes };
+  holderNode(owner, target, parameter, nodes);
+  return structuredMapping(target, nodes);
 }
 
 export type ParameterMappings = Readonly<{
   inputs: KernelJson[];
   outputs: KernelJson[];
-  structuredInputs: KernelJson[];
-  structuredOutputs: KernelJson[];
   targets: string[];
 }>;
 
-/** One direction's scalar mappings and, apart, its structured parameters, each at the scalar position it precedes. */
-function direction(owner: string | null, parameters: ReadonlyArray<ElementRecord>): Readonly<{ scalar: KernelJson[]; structured: KernelJson[] }> {
-  const scalar: KernelJson[] = [];
-  const nested: KernelJson[] = [];
-  for (const parameter of parameters) {
+/** One direction's parameters in document order, scalar and structured alike. */
+function direction(owner: string | null, parameters: ReadonlyArray<ElementRecord>): KernelJson[] {
+  return parameters.map((parameter) => {
     const target = parameterName(owner, parameter);
-    if (structured(parameter)) nested.push(structuredParameter(target, parameter, scalar.length));
-    else scalar.push(mapping(target, parameterText(parameter), MappingSyntax.IoParameter));
-  }
-  return { scalar, structured: nested };
+    return structured(parameter) ? structuredParameter(owner, target, parameter) : mapping(target, parameterText(parameter), MappingSyntax.IoParameter);
+  });
 }
 
 /**
  * `camunda:inputOutput`, each direction in document order: CIB runs the parameters one at a time in that order
  * (`BpmnParseUtil.java:89-110`, `IoMapping.java:38-48`), so which failure ends an entry, which value a repeated target
  * keeps and what a later output reads of an earlier one depend on it (`Ctx.evaluateMappingsWith`). A parameter with a
- * structured value keeps its place among them by its position.
+ * structured value is one of them, its source the node table (`MappingSource.structured`).
  */
 export function inputOutputParameters(ctx: ReadContext, element: ElementRecord): ParameterMappings {
   const blocks = ctx.extensions(element, "inputOutput");
@@ -245,13 +261,9 @@ export function inputOutputParameters(ctx: ReadContext, element: ElementRecord):
   const named = (localName: string): ElementRecord[] => parameters
     .filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
   const owner = optionalId(element);
-  const inputs = direction(owner, named("inputParameter"));
-  const outputs = direction(owner, named("outputParameter"));
   return {
-    inputs: inputs.scalar,
-    outputs: outputs.scalar,
-    structuredInputs: inputs.structured,
-    structuredOutputs: outputs.structured,
+    inputs: direction(owner, named("inputParameter")),
+    outputs: direction(owner, named("outputParameter")),
     targets: named("inputParameter").map((parameter) => parameterName(owner, parameter)),
   };
 }
@@ -414,33 +426,28 @@ export const businessKeyExpression = (source: string): KernelJson =>
   expressionMarkerPattern.test(source) ? valueExpression(source) : stringLiteral(source);
 
 export type VariableCopies = Readonly<{
-  mappings: KernelJson[];
-  /** A `variables="all"` entry copies every variable. */
-  propagateAll: boolean;
   /**
-   * The number of `mappings` before the last `variables="all"` entry, `null` without one: a later copy of every
-   * variable re-copies what an earlier one did, so the last one's position is the copy's place in the order.
+   * The copy list (`Kernel.VariableCopy`) in document order: each value copy, and each `variables="all"` entry with its
+   * own `local` flag, repeated entries kept, as CIB applies them (`BpmnParse.java:4070-4093`, `CallableElement.java:127-135`).
    */
-  propagateAllAt: number | null;
-  /** That entry also carries `local="true"`, so it copies only the local variables. */
-  localOnly: boolean;
-  businessKey: KernelJson | null;
+  copies: KernelJson[];
+  /** Each nonempty `businessKey` entry in document order; CIB keeps the last (`BpmnParse.java:4078-4083`). */
+  businessKeys: KernelJson[];
 }>;
+
+/** A value copy in a copy list. */
+export const valueCopy = (mapping: KernelJson): KernelJson => ctor("copy", { mapping });
 
 /** CIB `camunda:in`/`camunda:out` copies (`BpmnParse#parseInputParameter`, `#parseCallableElementProvider`). */
 export function variableCopies(element: ElementRecord, entries: ReadonlyArray<ElementRecord>): VariableCopies {
-  const mappings: KernelJson[] = [];
-  let propagateAll = false;
-  let propagateAllAt: number | null = null;
-  let localOnly = false;
-  let businessKey: KernelJson | null = null;
+  const copies: KernelJson[] = [];
+  const businessKeys: KernelJson[] = [];
   for (const entry of entries) {
     if (entry.variables === "all") {
-      propagateAll = true;
-      propagateAllAt = mappings.length;
-      localOnly ||= entry.local === "true";
-    } else if (typeof entry.businessKey === "string") {
-      businessKey = businessKeyExpression(entry.businessKey);
+      copies.push(ctor("allVariables", { scopeLocal: entry.local === "true" }));
+    } else if (typeof entry.businessKey === "string" && entry.businessKey.length > 0) {
+      // An empty one is an ordinary copy to CIB, which reads it for its source and target (`BpmnParse.java:4080-4086`).
+      businessKeys.push(businessKeyExpression(entry.businessKey));
     } else if (typeof entry.target === "string") {
       // A `sourceExpression` fails on an absent name like any CIB expression (`ElValueProvider`); a `source` copy reads
       // null (CIB-EXT-0021). CIB reads `source` whenever it is present, the expression only without it
@@ -449,9 +456,9 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
       // copy is carried as `scopeLocal` for admission to refuse.
       const local = entry.local === "true";
       if (typeof entry.source === "string") {
-        mappings.push(mapping(entry.target, variable(entry.source), MappingSyntax.CallVariable, [], local));
+        copies.push(valueCopy(mapping(entry.target, variable(entry.source), MappingSyntax.CallVariable, [], local)));
       } else if (typeof entry.sourceExpression === "string") {
-        mappings.push(mapping(entry.target, valueExpression(entry.sourceExpression), MappingSyntax.IoParameter, [], local));
+        copies.push(valueCopy(mapping(entry.target, valueExpression(entry.sourceExpression), MappingSyntax.IoParameter, [], local)));
       } else {
         throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, optionalId(element), "camunda variable copy without a source");
       }
@@ -459,5 +466,5 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
       throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, optionalId(element), "camunda variable copy without a target");
     }
   }
-  return { mappings, propagateAll, propagateAllAt, localOnly, businessKey };
+  return { copies, businessKeys };
 }

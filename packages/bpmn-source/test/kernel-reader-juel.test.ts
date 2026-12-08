@@ -47,11 +47,14 @@ async function inputSource(text: string): Promise<KernelJson> {
   const xml = model(`<bpmn:userTask id="U"><bpmn:extensionElements><camunda:inputOutput>
 <camunda:inputParameter name="value">${escapeXml(text)}</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements></bpmn:userTask>`);
   const payload = elementOf(await program(xml), "U").payload as Record<string, Record<string, unknown>>;
-  const inputs = payload.envelope?.inputs as Array<Record<string, KernelJson>>;
-  return inputs[0]?.source ?? null;
+  const inputs = payload.envelope?.inputs as Array<{ source: { expression: { body: KernelJson } } }>;
+  return inputs[0]?.source.expression.body ?? null;
 }
 
 const nodes = (...table: KernelJson[]): KernelJson => ({ juel: { nodes: table } });
+/** A mapping source reading `body`, and a mapping as a Call's value copy. */
+const expression = (body: KernelJson): KernelJson => ({ expression: { body } });
+const copied = (mapping: KernelJson): KernelJson => ({ copy: { mapping } });
 const id = (name: string): KernelJson => ({ identifier: { name } });
 const int = (digits: string): KernelJson => ({ integer: { digits } });
 const str = (value: string): KernelJson => ({ stringLiteral: { value } });
@@ -116,8 +119,8 @@ test("juel reader: a Call sourceExpression is an ioParameter mapping, a source c
   const payload = elementOf(await program(xml), "C").payload as Record<string, Record<string, unknown>>;
   const work = (payload.work as Record<string, Record<string, unknown>>).call?.payload as Record<string, unknown>;
   assert.deepEqual(work.inputs, [
-    { target: "x", source: nodes(id("missing"), int("1"), bin("add", 0, 1)), dialect: "ioParameter", sources: [], scopeLocal: false },
-    { target: "z", source: { variable: { name: "y" } }, dialect: "callVariable", sources: [], scopeLocal: false },
+    copied({ target: "x", source: expression(nodes(id("missing"), int("1"), bin("add", 0, 1))), dialect: "ioParameter", sources: [], scopeLocal: false }),
+    copied({ target: "z", source: expression({ variable: { name: "y" } }), dialect: "callVariable", sources: [], scopeLocal: false }),
   ]);
 });
 
@@ -131,11 +134,11 @@ test("juel reader: a Call copy with both a source and a sourceExpression copies 
   const payload = elementOf(await program(xml), "C").payload as Record<string, Record<string, unknown>>;
   const work = (payload.work as Record<string, Record<string, unknown>>).call?.payload as Record<string, unknown>;
   assert.deepEqual(work.inputs, [
-    { target: "z", source: { variable: { name: "y" } }, dialect: "callVariable", sources: [], scopeLocal: false },
-    { target: "e", source: { variable: { name: "" } }, dialect: "callVariable", sources: [], scopeLocal: false },
+    copied({ target: "z", source: expression({ variable: { name: "y" } }), dialect: "callVariable", sources: [], scopeLocal: false }),
+    copied({ target: "e", source: expression({ variable: { name: "" } }), dialect: "callVariable", sources: [], scopeLocal: false }),
   ]);
   assert.deepEqual(work.outputs, [
-    { target: "", source: { literal: { value: { kind: "string", value: "" } } }, dialect: "ioParameter", sources: [], scopeLocal: false },
+    copied({ target: "", source: expression({ literal: { value: { kind: "string", value: "" } } }), dialect: "ioParameter", sources: [], scopeLocal: false }),
   ]);
 });
 
@@ -190,7 +193,7 @@ test("juel reader: a condition's camunda:resource and a Call copy's local flag a
     Array<{ activity?: { header: { id: string }; payload: { work: { call: { payload: { inputs: unknown } } } } } }>;
   const call = elements.find((entry) => entry.activity?.header.id === "C");
   assert.deepEqual(call?.activity?.payload.work.call.payload.inputs,
-    [{ target: "z", source: { variable: { name: "y" } }, dialect: "callVariable", sources: [], scopeLocal: true }]);
+    [copied({ target: "z", source: expression({ variable: { name: "y" } }), dialect: "callVariable", sources: [], scopeLocal: true })]);
 });
 
 /** The Multi-Instance loop of a User Task `T` whose characteristics are `body`, or the refusal code and evidence. */

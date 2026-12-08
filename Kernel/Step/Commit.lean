@@ -175,7 +175,7 @@ def activationStep (base : ClaimSlot → Nat) (acc : TreeMap Issue Nat compare �
 /-- Every issue's committed ordinal, per slot in issue order above the slot's base, and each advanced slot's next
 ordinal: the identities keyed by the slot as issued, then the activations by their resolved slot (`activationStep`).
 Within one resolved slot the activations keep issue order, so the depth order changes no ordinal. -/
-def assign (schedule : BranchSchedule) (start : State) (log : RunLog) (state : State) :
+@[inline] def assign (schedule : BranchSchedule) (start : State) (log : RunLog) (state : State) :
     TreeMap Issue Nat compare × TreeMap ClaimSlot Nat compare :=
   (activationOrder (taggedActivations schedule state (issueOrder schedule log state))).foldl (activationStep (slotBase start))
     ((identityClaims (issueOrder schedule log state)).foldl (assignStep (slotBase start)) (∅, ∅))
@@ -189,8 +189,10 @@ def positionStep (acc : TreeMap Issue Nat compare × Nat) (claim : Issue × Clai
   | .scope _ | .item _ | .activation _ => acc
 
 /-- The order position each occurrence issue of the closure commits to (DC25): in issue order from `start`'s position
-counter, counted with the position slot's own issues, as `assignStep` counts them. -/
-def positionsOf (schedule : BranchSchedule) (start : State) (log : RunLog) (state : State) : TreeMap Issue Nat compare :=
+counter, counted with the position slot's own issues, as `assignStep` counts them. Inlined into `compact` with
+`assign`, so the compiler shares their one `issueOrder` and the commit sorts the closure's issues once, not twice. -/
+@[inline] def positionsOf (schedule : BranchSchedule) (start : State) (log : RunLog) (state : State) :
+    TreeMap Issue Nat compare :=
   ((issueOrder schedule log state).foldl positionStep (∅, start.nextOrder)).1
 
 /-- The counters after the commit: each advanced slot's next ordinal under its renamed slot, where its renamed owner

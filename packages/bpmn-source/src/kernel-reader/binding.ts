@@ -1,6 +1,7 @@
-import { asElement } from "../moddle-graph.js";
+import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { optionalId, text } from "./model.js";
+import { classify, content } from "./form.js";
+import { extensionNamespaceOf, optionalId, text } from "./model.js";
 import type { EffectBinding, ReadContext } from "./model.js";
 import type { KernelJson } from "./wire.js";
 
@@ -18,19 +19,91 @@ const compensationEffectImplementation = "urn:bpmn-lean:effect:compensation-sing
 /** CIB attributes that select a Java or external implementation (`BpmnParse#isServiceTaskLike`, :4763-4771). */
 const implementationAttributes = ["delegateExpression", "class", "expression", "type"] as const;
 
+/** The IL's `ImplementationFamily`. */
+type ImplementationFamily = "externalTask" | "javaClass" | "delegateExpression" | "expression";
+
+/**
+ * Each family's effect protocol (OD1): project-owned and versioned, never one a built-in binding uses, with the declared
+ * text as the operation, unnormalized, as CIB-EXT-0001 keys a binding by its exact token.
+ */
+const familyProtocols: Readonly<Record<ImplementationFamily, string>> = {
+  externalTask: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1",
+  javaClass: "urn:bpmn-lean:effect-protocol:camunda-class-v1",
+  delegateExpression: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1",
+  expression: "urn:bpmn-lean:effect-protocol:camunda-expression-v1",
+};
+
+/** A declared implementation attribute, and its family and handler-key text where it names one (the IL's `DeclaredImplementation`). */
+export type Declared = Readonly<{ name: string; value: string; family: ImplementationFamily | null; text: string | null }>;
+
 /**
  * The first CIB implementation the element declares. An external implementation (`type="external"`, matched without
- * case as `BpmnParse.java:2282` does) also reads its `topic` (`:2558`), which selects nothing on its own; a `topic`
- * beside any other declaration stays unread and refused, as CIB reads it nowhere else.
+ * case as `BpmnParse.java:2282` does) also reads its `topic` (`:2558`), its handler-key text; a `topic` beside any other
+ * declaration stays unread and refused, as CIB reads it nowhere else. Another `type`, or an external one without a topic,
+ * names no family: CIB's mail and shell tasks are deferred and every other value fails its deployment (`:2276-2285`,
+ * `:2471-2473`).
  */
-export function declaredImplementation(ctx: ReadContext, element: ElementRecord): Readonly<{ name: string; value: string }> | null {
+export function declaredImplementation(ctx: ReadContext, element: ElementRecord): Declared | null {
   for (const name of implementationAttributes) {
     const value = ctx.attribute(element, name);
     if (value === null) continue;
-    if (name === "type" && value.toLowerCase() === "external") ctx.attribute(element, "topic");
-    return { name, value };
+    switch (name) {
+      case "delegateExpression": return { name, value, family: "delegateExpression", text: value };
+      case "class": return { name, value, family: "javaClass", text: value };
+      case "expression": return { name, value, family: "expression", text: value };
+      case "type": {
+        const topic = value.toLowerCase() === "external" ? ctx.attribute(element, "topic") : null;
+        return { name, value, family: topic === null ? null : "externalTask", text: topic };
+      }
+    }
   }
   return null;
+}
+
+/** The IL's `DeclaredImplementation` of the element, `null` where its declaration names no family. */
+export function declaredJson(ctx: ReadContext, element: ElementRecord): KernelJson {
+  const declared = declaredImplementation(ctx, element);
+  return declared === null || declared.family === null || declared.text === null ? null : { family: declared.family, text: declared.text };
+}
+
+/**
+ * The `camunda:field` injections CIB reads for a `camunda:class` or `camunda:delegateExpression` (`BpmnParse.java:2277-2298`,
+ * `2612-2700`), each value from its attribute or else from its child element's text; beside any other declaration a field
+ * stays unread and refused, as CIB ignores it.
+ */
+export function fieldInjections(ctx: ReadContext, element: ElementRecord): KernelJson[] {
+  const family = declaredImplementation(ctx, element)?.family;
+  if (family !== "javaClass" && family !== "delegateExpression") return [];
+  const child = (field: ElementRecord, tag: string): string | null => {
+    const found = (asElementArray(field.$children) ?? []).find((entry) => String(entry.$type).endsWith(`:${tag}`));
+    return found === undefined ? null : typeof found.$body === "string" ? found.$body : "";
+  };
+  return ctx.extensions(element, "field").map((field) => ({
+    name: text(field, "name") ?? "",
+    stringValue: text(field, "stringValue") ?? child(field, "string"),
+    expression: text(field, "expression") ?? child(field, "expression"),
+  }));
+}
+
+/** A `camunda:properties` block: `camunda:property` elements with the Camunda model's `id`, `name` and `value`. */
+const propertiesBlock = content([], [["property", content(["id", "name", "value"])]]);
+
+/**
+ * The element's `camunda:properties` (the IL's `ExtensionProperty`): each `camunda:property`'s `name` and `value`, `null`
+ * when absent, in document order with repeats, across every block. CIB reads them only for an external task, from its
+ * one block into a map (`BpmnParse.java:2553-2561`, `BpmnParseUtil.java:242-253`), refusing a second block at deployment
+ * there (`util/xml/Element.java:109-111`); admission refuses an external task with any, so the IL keeps what the source
+ * says rather than CIB's map. Anything else in a block is refused, `reader.unknownAttribute` or `reader.unknownExtension`,
+ * although CIB ignores it, as the form reader refuses it (`form.ts`).
+ */
+export function extensionProperties(ctx: ReadContext, element: ElementRecord): KernelJson[] {
+  const owner = optionalId(element);
+  const blocks = ctx.extensions(element, "properties");
+  for (const block of blocks) classify(ctx, owner, block, propertiesBlock, extensionNamespaceOf(block, ctx.definitions));
+  return blocks.flatMap((block) => asElementArray(block.$children) ?? []).map((property) => ({
+    name: typeof property.name === "string" ? property.name : null,
+    value: typeof property.value === "string" ? property.value : null,
+  }));
 }
 
 /**
@@ -39,7 +112,7 @@ export function declaredImplementation(ctx: ReadContext, element: ElementRecord)
  */
 function boundBy(ctx: ReadContext, element: ElementRecord): EffectBinding | undefined {
   const declared = declaredImplementation(ctx, element);
-  const delegate = declared?.name === "delegateExpression" ? declared.value : null;
+  const delegate = declared?.family === "delegateExpression" ? declared.value : null;
   const implementation = text(element, "implementation");
   const eventDefinition = String(element.$type).endsWith("EventDefinition");
   return [...ctx.bindings, ...builtInBindings].find((binding) =>
@@ -47,23 +120,32 @@ function boundBy(ctx: ReadContext, element: ElementRecord): EffectBinding | unde
 }
 
 /**
- * The root identifier of the element's `camunda:delegateExpression`, which CIB resolves against process variables before
- * its beans (`JuelExpressionManager.java:144-150`); `Kernel.Admission` compares it with the declared names
- * (`work.handlerKeyName`, CIB-LIM-0017).
+ * The root identifier of the element's `camunda:delegateExpression` or `camunda:expression`, which CIB resolves against
+ * process variables before its beans (`JuelExpressionManager.java:144-150`); `Kernel.Admission` compares it with the
+ * declared names (`work.handlerKeyName`, CIB-LIM-0017).
  */
-export function handlerKey(ctx: ReadContext, element: ElementRecord): string | null {
+export function delegateRoot(ctx: ReadContext, element: ElementRecord): string | null {
   const declared = declaredImplementation(ctx, element);
-  if (declared?.name !== "delegateExpression") return null;
+  if (declared?.family !== "delegateExpression" && declared?.family !== "expression") return null;
   return /^[$#]\{\s*([A-Za-z_$][\w$]*)/u.exec(declared.value)?.[1] ?? null;
 }
 
 /**
- * The `EffectBinding` an element selects: an overlay or built-in binding when its source attributes match one;
- * otherwise BPMN's `implementation` (`##WebService` by default) with the `operationRef`, which `Kernel.Admission`
- * refuses when no host implements that protocol. A declared CIB implementation that no binding matches reads as no
- * operation, refused as `work.service.unboundImplementation`: its delegate, class, expression or topic names product
- * code, which stays out of the program; CIB reads only that implementation (`BpmnParse#parseServiceTaskLike`) and
- * deploys the task (CIB-LIM-0051).
+ * Whether the element's descriptor is its declared implementation's own (OD1): a family and its text, and neither a
+ * binding nor the project's compensation effect.
+ */
+export function keyed(ctx: ReadContext, element: ElementRecord): boolean {
+  const declared = declaredImplementation(ctx, element);
+  return declared !== null && declared.family !== null && declared.text !== null && boundBy(ctx, element) === undefined &&
+    text(element, "implementation") !== compensationEffectImplementation;
+}
+
+/**
+ * The `EffectBinding` an element selects: an overlay or built-in binding when its source attributes match one; else, for
+ * a declared CIB implementation, its family's protocol with the declared text as the opaque handler key (OD1), which no
+ * Java runs; otherwise BPMN's `implementation` (`##WebService` by default) with the `operationRef`. A declaration that
+ * names no family, a mail, shell or unknown `type` or an external one without a topic, reads as no operation, refused as
+ * `work.service.unboundImplementation` (CIB-LIM-0051).
  */
 export function effectBinding(ctx: ReadContext, element: ElementRecord): KernelJson {
   const declared = declaredImplementation(ctx, element);
@@ -72,6 +154,9 @@ export function effectBinding(ctx: ReadContext, element: ElementRecord): KernelJ
   if (bound !== undefined) return { protocol: bound.protocol, operation: bound.operation };
   if (implementation === compensationEffectImplementation) {
     return { protocol: activityProtocol, operation: operation("compensation-single-effect") };
+  }
+  if (keyed(ctx, element) && declared !== null && declared.family !== null && declared.text !== null) {
+    return { protocol: familyProtocols[declared.family], operation: declared.text };
   }
   const operationRef = optionalId(asElement(element.operationRef) ?? {});
   return { protocol: implementation ?? "##WebService", operation: declared === null ? operationRef ?? "" : "" };

@@ -192,6 +192,11 @@ which `Step` fills from the `Hooks` field of the same name. -/
 structure Ctx where
   program : Program
   evaluate : EvalContext → Expression → Evaluation
+  /-- The value a structured mapping source builds from its node table (`MappingSource`), which `evaluateSource` reads;
+  by default `unsupported` (`mapping.structuredParameter`), the answer of a registry that builds none. -/
+  construct : EvalContext → List ParameterNode → Evaluation :=
+    -- dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
+    fun _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: how a catch trigger catches a raised event (an exact Error or Escalation code before a catch-all),
   or `none` when it does not catch it. -/
   catches : Raised → Trigger → Option Catch
@@ -205,6 +210,9 @@ structure Ctx where
   /-- `Step`: the running input's ranking of competing Conditional items (`ConditionChoice`), which only
   `Feature.Subscriptions` reads. -/
   conditionChoices : List ConditionChoice := []
+  /-- `Step`: the running input's issuing user (`Input.issuer`), whose evaluator `evaluate` is
+  (`Step.issuerContext`); an effect and a thrown Signal record it (`Ctx.recordedIssuer`). -/
+  issuer : Option Issuer := none
   /-- `Step`: the closure's order of units, which orders the pending positions its units issued (DC13, `Issue.notAfter`):
   breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only through
   `positionLe`. -/
@@ -213,6 +221,21 @@ structure Ctx where
   its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
   parkedRuns : ParkedIndex := ∅
+
+/-- The issuer an effect or a thrown Signal's intent records (`EffectDetail.issuer`, `BroadcastIntent.issuer`): the
+running input's, or `none` when `behind` says its own unit runs past a transaction boundary (an `asyncBefore` on the
+effect's Activity, an asynchronous Signal), as CIB's job executor runs a job unauthenticated
+(`ExecuteJobsCmd.java:92-99`). Behind an earlier boundary the input crossed (`crossed`), CIB runs the unit in a job
+when the boundary lies on its path and in the issuer's command when on a parallel one; the kernel does not track the
+path, so an input carrying an issuer is `unsupported` there rather than recording either. -/
+def Ctx.recordedIssuer (ctx : Ctx) (state : State) (behind : Bool) : Except Failure (Option Issuer) :=
+  match ctx.issuer with
+  | none => .ok none
+  | some issuer =>
+    if behind then .ok none
+    -- dynamic-only: whether a closure crossed a boundary before the unit depends on the run's data and order
+    else if crossed ctx.program state then .error (.unsupported "issuer-after-async-boundary")
+    else .ok (some issuer)
 
 /-- Whether the order position `a` comes no later than `b` in the closure in progress (DC13): every site that orders
 open items or other positions reads this. -/
@@ -266,18 +289,23 @@ a publication shows them in. -/
 def lastWrites (bindings : List (String × Value)) : List (String × Value) :=
   (keyed bindings).mergeSort fun left right => decide (left.1 ≤ right.1)
 
+/-- A mapping source's evaluation: an expression's by the profile's evaluator, a structured value's by `construct`. -/
+def Ctx.evaluateSource (ctx : Ctx) (context : EvalContext) : MappingSource → Evaluation
+  | .expression body => ctx.evaluate context body
+  | .structured nodes => ctx.construct context nodes
+
 /-- Evaluate each mapping's source in document order, as CIB runs a parameter list one at a time
 (`IoMapping.java:38-48`), against `reads earlier`, the context given the bindings `earlier` the mappings before it
 made. A failed source is read by the mapping's dialect: a Data Association's source is unavailable (`none`,
 BPMN 2.0.2 §10.4.2, which the caller decides on) and the later sources are still evaluated, an `ioParameter`
-expression rolls the command back with the evaluation's own code (CIB-EXT-0024), and a `callVariable` copy reads null
-(CIB-EXT-0021). The first rollback or `unsupported` ends the evaluation, so a later mapping is never reached, as in
+source, an expression or a structured value, rolls the command back with the evaluation's own code (CIB-EXT-0024),
+and a `callVariable` copy reads null (CIB-EXT-0021). The first rollback or `unsupported` ends the evaluation, so a later mapping is never reached, as in
 CIB, where the first throwing parameter ends the command. A target bound twice keeps its last value (`lastWrites`).
 Features share it here because they never import each other. -/
 def Ctx.evaluateMappingsWith (ctx : Ctx) (reads : List (String × Value) → EvalContext) (mappings : List Mapping) :
     Except Failure (Option (List (String × Value))) := do
   let (made, available) ← mappings.foldlM (init := ([], true)) fun (made, available) mapping =>
-    match ctx.evaluate (reads made) mapping.source with
+    match ctx.evaluateSource (reads made) mapping.source with
     | .value value => .ok (made ++ [(mapping.target, value)], available)
     | .unsupported code => .error (.unsupported code)
     | .failure code =>
@@ -286,6 +314,26 @@ def Ctx.evaluateMappingsWith (ctx : Ctx) (reads : List (String × Value) → Eva
       | .ioParameter => .error (.rolledBack code)
       | .callVariable => .ok (made ++ [(mapping.target, Value.null)], available)
   return if available then some (lastWrites made) else none
+
+/-- A CIB business key, a Signal throw's (CIB-EXT-0040) or a called instance's (`camunda:in businessKey`): a String,
+`null` being none; another type is CIB's failed cast (`CallableElement.getBusinessKey`), which rolls back with
+`castFailure`. Features share it here because they never import each other. -/
+def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : String) :
+    Option Expression → Except Failure (Option String)
+  | none => .ok none
+  | some expression =>
+    match ctx.evaluate context expression with
+    | .value value =>
+      match value with
+      | .string key => .ok (some key)
+      | .null => .ok none
+      -- dynamic-only: a key's value type is the run's data.
+      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      | .double _ | .date _ => .error (.unsupported "value-kind")
+      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+        .error (.rolledBack castFailure)
+    | .failure code => .error (.rolledBack code)
+    | .unsupported code => .error (.unsupported code)
 
 /-- `evaluateMappingsWith` where every mapping reads `context`, which no earlier mapping changes. -/
 def Ctx.evaluateMappings (ctx : Ctx) (context : EvalContext) (mappings : List Mapping) :
@@ -478,7 +526,14 @@ structure Hooks where
   /-- Subscriptions: variables were written (PC-CONDITION-01). -/
   written : Ctx → List WriteEvent → State → Outcome := fun _ _ state => .ok state
   -- Queries and the evaluator
-  evaluate : EvalContext → Expression → Evaluation := fun _ _ => .failure "no-evaluator"
+  /-- The evaluator, given the running input's issuer (`Ctx.issuer`), which `Step` fixes for the input's closure as
+  `Ctx.evaluate`. -/
+  evaluate : Option Issuer → EvalContext → Expression → Evaluation := fun _ _ _ => .failure "no-evaluator"
+  /-- `Ctx.construct`, given the issuer as `evaluate` is: a structured value's leaves are expressions, which read the
+  authenticated user as any other expression does. -/
+  construct : Option Issuer → EvalContext → List ParameterNode → Evaluation :=
+    -- dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
+    fun _ _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: `Ctx.catches`. -/
   catches : Raised → Trigger → Option Catch := fun _ _ => none
   /-- Scopes: `Ctx.eventStart`. -/

@@ -68,3 +68,21 @@ test("a null optional member or a mistyped value is refused as codec.malformed",
   assert.equal(stimulusRefusal({ ...command, commandId: 7 }), "codec.malformed");
   assert.equal(programRefusal({ ...program, flows: {} }), "codec.malformed");
 });
+
+test("an incident retry's count and due date and a technical failure's message are optional, each strictly typed", () => {
+  const retry = (extra: Json): Json => ({ ...command, action: { kind: "retryIncident", generation: 1, ...extra } });
+  const failure = (outcome: Json): Json => ({ kind: "effectResult", commandId: "e-1", occurrence, outcome });
+  const decoded = stimulusFromJson(retry({}));
+  assert.ok(decoded.ok);
+  assert.deepEqual((decoded.value[1] as { payload: { action: Json } }).payload.action,
+    { tag: "retryIncident", generation: 1, retries: 1, dueMs: null });
+  const set = stimulusFromJson(retry({ retries: 3, dueMs: 5000 }));
+  assert.ok(set.ok);
+  assert.deepEqual((set.value[1] as { payload: { action: Json } }).payload.action,
+    { tag: "retryIncident", generation: 1, retries: 3, dueMs: 5000 });
+  assert.equal(stimulusRefusal(retry({ retries: null })), "codec.malformed");
+  assert.equal(stimulusRefusal(retry({ retries: -1 })), "codec.malformed");
+  assert.equal(stimulusRefusal(retry({ dueMs: "soon" })), "codec.malformed");
+  assert.ok(stimulusFromJson(failure({ kind: "technicalFailure", message: "refused" })).ok);
+  assert.equal(stimulusRefusal(failure({ kind: "technicalFailure", message: null })), "codec.malformed");
+});

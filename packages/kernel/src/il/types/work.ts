@@ -3,26 +3,46 @@
  * Part of `il/types.ts`, which re-exports it.
  */
 import { assertNever, type ValueSource } from "./expression.js";
-import type { CorrelationCriterion, EffectBinding, ItemDecl, MessageTrigger } from "./message.js";
+import type { CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger } from "./message.js";
 import type { CallBinding, CallWork } from "./reference.js";
 
 /**
  * A `camunda:formRef` and the `formRefBinding` and `formRefVersion` beside it, each the attribute's text
- * (`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`).
+ * (`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`): the kernel has no
+ * deployed form definition to resolve it against (OD6).
  */
 export interface FormRef { readonly key: string; readonly binding: string | null; readonly version: string | null; }
 
+/**
+ * A form as CIB's one `DefaultFormHandler` reads it on a User Task and on a process's initial Start Event
+ * (`DefaultFormHandler.java:76-200`, `BpmnParse.java:1052-1074`): its `camunda:formKey` text, its fields' `(id, type)`
+ * pairs in document order and its `camunda:formRef`. One admission rule reads it for both holders
+ * (`Admission.Work.form`); every other detail of the form is inert (`bpmn-source`'s `form.ts`).
+ */
+export interface FormMetadata {
+  readonly key: ValueSource | null;
+  readonly fields: readonly (readonly [string, string])[];
+  readonly ref: FormRef | null;
+}
+
+/** Whether a holder declares a form: a key, a field or a reference. */
+export const formMetadataDeclaresForm = (form: FormMetadata): boolean => form.key !== null || form.fields.length > 0 || form.ref !== null;
+
+/**
+ * The name, assignee, candidates, dates and priority are values CIB creates an expression from
+ * (`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
+ * read as written, an expression only under `Evaluator.Juel` (the Task fields level). Each candidate entry is one entry
+ * of CIB's comma list (`BpmnParse#parseCommaSeparatedList`), whose String value CIB splits again (`candidateSplit`).
+ */
 export interface UserWork {
-  readonly name: string | null;
+  readonly name: ValueSource | null;
   readonly assignee: ValueSource | null;
   readonly candidateUsers: readonly ValueSource[];
   readonly candidateGroups: readonly ValueSource[];
-  readonly formKey: string | null;
-  readonly formFields: readonly (readonly [string, string])[];
+  readonly form: FormMetadata;
   readonly dueDate: ValueSource | null;
   readonly followUpDate: ValueSource | null;
   readonly priority: ValueSource | null;
-  readonly formRef: FormRef | null;
   /**
    * The task's `documentation` as CIB joins it (`BpmnParse#parseDocumentation`: each text trimmed, a blank line between);
    * what it means is the profile's `TaskDescription`.
@@ -43,29 +63,61 @@ export interface ReceiveWork {
 }
 
 /**
- * `handlerKey` is the root identifier of the `camunda:delegateExpression` the binding was read from, which CIB resolves
- * against process variables before its beans (CIB-LIM-0017); admission compares it with the declared names.
- * `taskDefinition` marks the work of a Task that carries the project's `bpmnLean:taskDefinition`
- * extension, which CIB ignores (CIB-LIM-0011), so admission can refuse it where a profile selects
- * `ConfiguredTask.Refused`.
+ * The CIB implementation family a Service Task-like element declares, in CIB's precedence
+ * (`BpmnParse#parseServiceTaskLike`, `:2271-2305`): `camunda:type="external"`, then `camunda:class`,
+ * `camunda:delegateExpression` and `camunda:expression`.
+ */
+export enum ImplementationFamily {
+  ExternalTask = "externalTask",
+  JavaClass = "javaClass",
+  DelegateExpression = "delegateExpression",
+  Expression = "expression",
+}
+
+/**
+ * A declared CIB implementation: its family and the exact text that names it, the attribute's own or, for an external
+ * task, its `camunda:topic` (OD1).
+ */
+export interface DeclaredImplementation { readonly family: ImplementationFamily; readonly text: string; }
+
+/**
+ * `(protocol, operation)` is the effect descriptor: an overlay's or built-in binding's, or else the family's protocol
+ * and the declared text (OD1), which `keyed` marks and admission admits only under `ImplementationKeys.Opaque`. `declared`
+ * is the CIB implementation the source names. `delegateRoot` is the root
+ * identifier of a `camunda:delegateExpression` or `camunda:expression`, which CIB resolves against process variables
+ * before its beans (CIB-LIM-0017); admission compares it with the declared names. `resultVariable` is the name a
+ * `camunda:expression`'s value is written to (`camunda:resultVariable`, or `resultVariableName` without it), which the
+ * handler's success result writes; `fields` are the `camunda:field` injections. `taskDefinition` marks the work of a
+ * Task that carries the project's `bpmnLean:taskDefinition` extension, which CIB ignores (CIB-LIM-0011), so admission
+ * can refuse it where a profile selects `ConfiguredTask.Refused`. `properties` are the element's `camunda:properties`,
+ * which CIB reads only for an external task; admission refuses them there (`work.service.externalProperties`) and
+ * admits them beside every other implementation, where they run nothing.
  */
 export interface ServiceWork {
   readonly protocol: string;
   readonly operation: string;
-  readonly handlerKey: string | null;
+  readonly keyed: boolean;
+  readonly declared: DeclaredImplementation | null;
+  readonly delegateRoot: string | null;
+  readonly resultVariable: string | null;
+  readonly fields: readonly FieldInjection[];
   readonly taskDefinition: boolean;
+  readonly properties: readonly ExtensionProperty[];
 }
 
 export interface SendWork {
   readonly binding: EffectBinding;
-  /** As `ServiceWork.handlerKey`. */
-  readonly handlerKey: string | null;
+  /** As `ServiceWork.delegateRoot`. */
+  readonly delegateRoot: string | null;
+  readonly fields: readonly FieldInjection[];
   // guard-exception(19): a Send Task is refused whole (`work.send`, admission/work.ts).
   readonly recipient: ValueSource | null;
   readonly correlation: readonly CorrelationCriterion[];
   // guard-exception(19): refused with its Send Task, as `recipient` above.
   readonly messageRef: string | null;
   readonly operationRef: string | null;
+  /** As `ServiceWork.properties`. */
+  readonly properties: readonly ExtensionProperty[];
 }
 
 export interface ScriptWork {
@@ -195,17 +247,17 @@ export function workIsUser(work: Work): boolean {
 }
 
 /**
- * The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script or Business
- * Rule Task's result variable.
+ * The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script, Business
+ * Rule or Service Task's result variable.
  */
 export function workResults(work: Work): readonly string[] {
   switch (work.tag) {
-    case WorkTag.User: return work.payload.formFields.map(([name]) => name);
-    case WorkTag.Script: case WorkTag.Rule: return work.payload.resultVariable === null ? [] : [work.payload.resultVariable];
+    case WorkTag.User: return work.payload.form.fields.map(([name]) => name);
+    case WorkTag.Script: case WorkTag.Rule: case WorkTag.Service:
+      return work.payload.resultVariable === null ? [] : [work.payload.resultVariable];
     case WorkTag.None:
     case WorkTag.Manual:
     case WorkTag.Receive:
-    case WorkTag.Service:
     case WorkTag.Send:
     case WorkTag.Call:
       return [];

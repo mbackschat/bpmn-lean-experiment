@@ -628,6 +628,10 @@
             "null"
           ]
         },
+        "description": {
+          "description": "Present exactly when the task has a description, which only a profile selecting CIB-EXT-0050 publishes.",
+          "type": "string"
+        },
         "assignee": {
           "type": [
             "string",
@@ -686,10 +690,13 @@
           ]
         },
         "priority": {
+          "description": "A Java int as a canonical decimal string, since a wire number is never negative (contracts README, Exact scalar and JSON boundary).",
           "type": [
-            "integer",
+            "string",
             "null"
-          ]
+          ],
+          "maxLength": 11,
+          "pattern": "^(0|-?[1-9][0-9]*)$"
         },
         "inputs": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings"

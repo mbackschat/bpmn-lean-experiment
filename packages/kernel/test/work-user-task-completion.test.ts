@@ -24,7 +24,7 @@ const header = (id: string, sourceType: string): Json => ({ id, origin: { defini
 const equals = (name: string, value: string): Json => ({ simpleBoolean: { body: { stringEquals: { name, value } } } });
 const text = (value: string): Json => ({ literal: { value: { kind: "string", value } } });
 const read = (name: string): Json => ({ variable: { name } });
-const mapping = (target: string, source: Json): Json => ({ target, source, dialect: "ioParameter", sources: [], scopeLocal: false });
+const mapping = (target: string, source: Json): Json => ({ target, source: { expression: { body: source } }, dialect: "ioParameter", sources: [], scopeLocal: false });
 
 type Shape = Readonly<{ inputs?: Json[]; outputs?: Json[]; toA?: Json | null }>;
 
@@ -35,14 +35,14 @@ const userTask = (id: string, incoming: string[], outgoing: string[], over: Shap
       work: {
         user: {
           payload: {
-            name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-            followUpDate: null, priority: null, formRef: null, description: null,
+            name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
+            followUpDate: null, priority: null, description: null,
           },
         },
       },
       envelope: {
         incoming, outgoing, inputs: over.inputs ?? [], outputs: over.outputs ?? [], boundaries: [], multiInstance: null,
-        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
+        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
       },
     },
   },
@@ -56,14 +56,14 @@ function program(shape: Shape): Json {
       ...(slice["options"] as Json), submission: "installsVariables", undeclaredWrite: "atInstanceRoot", conditionOrder: "beforeOutputs",
     },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
       userTask("Review", ["To_Review"], ["To_A", "To_D"], shape),
       ...branches.flatMap((branch) => [
         userTask(branch, [`To_${branch}`], [`End_${branch}_In`]),
         {
           event: {
             header: header(`End_${branch}`, "endEvent"),
-            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [] },
+            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
           },
         },
       ]),

@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import { parseWireJson } from "../../../scripts/strict-json.ts";
+import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 import { activity, base, task, text, userWork, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -27,24 +28,33 @@ function published(fields: Json): unknown {
 
 test("a User Task publishes its literal assignment and form metadata", () => {
   assert.deepEqual(published({
-    name: "Triage case", assignee: text("alice"), candidateUsers: [text("bob"), text("carol")],
-    candidateGroups: [text("triagers"), text("leads")], formKey: "embedded:app:forms/triage.html",
-    formFields: [["route", "string"], ["urgent", "boolean"]], dueDate: text("2026-12-31T00:00:00Z"),
-    followUpDate: text("2026-12-24T00:00:00Z"), priority: text("070"), formRef: null, description: null,
+    name: text("Triage case"), assignee: text("alice"), candidateUsers: [text("bob"), text("carol")],
+    candidateGroups: [text("triagers"), text("leads")],
+    form: { key: text("embedded:app:forms/triage.html"), fields: [["route", "string"], ["urgent", "boolean"]], ref: null },
+    dueDate: text("2026-12-31T00:00:00Z"), followUpDate: text("2026-12-24T00:00:00Z"), priority: text("070"), description: null,
   }), {
     name: "Triage case", assignee: "alice", candidateUsers: ["bob", "carol"], candidateGroups: ["triagers", "leads"],
     formKey: "embedded:app:forms/triage.html", formFields: [["route", "string"], ["urgent", "boolean"]],
-    dueDate: "2026-12-31T00:00:00Z", followUpDate: "2026-12-24T00:00:00Z", priority: 70, inputs: [],
+    dueDate: "2026-12-31T00:00:00Z", followUpDate: "2026-12-24T00:00:00Z", priority: 70, inputs: [], description: null,
   });
 });
 
 test("a metadata-free User Task publishes no metadata", () => {
   assert.deepEqual(published({}), {
     name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-    followUpDate: null, priority: null, inputs: [],
+    followUpDate: null, priority: null, inputs: [], description: null,
   });
 });
 
 test("a negative priority is published as parsed", () => {
   assert.equal((published({ priority: text("-5") }) as { priority: number }).priority, -5);
+});
+
+test("a negative priority crosses the wire as its decimal text, since no wire number is negative", () => {
+  const stimuli = [{ kind: "start", commandId: "start", instanceId: "I", variables: [] }];
+  const result = runScenario(wired(task(activity("T", userWork({ priority: text("-5") })))(base())),
+    { kind: "scenario", id: "negative-priority", profile: "p", stimuli });
+  const { trace } = parseWireJson<{ trace: Json[] }>(JSON.stringify(result));
+  const [wait] = trace.find((entry) => entry["kind"] === "state")!["openWaits"] as Json[];
+  assert.equal((wait!["detail"] as Json)["priority"], "-5");
 });

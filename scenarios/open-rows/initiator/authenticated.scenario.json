@@ -1,0 +1,36 @@
+{
+  "kind": "scenario",
+  "id": "initiator-authenticated",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "initiator-process",
+    "relativePath": "scenarios/open-rows/initiator/process.bpmn",
+    "sha256": "a1723b97b3c35696681d5b9d9c24ee7adb03c5728a910420e75a87dcb92bcd5b",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Initiated_1",
+      "variables": [],
+      "issuer": {
+        "userId": "alice",
+        "groupIds": [
+          "clerks"
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.5.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExecutionEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java"
+    ]
+  }
+}

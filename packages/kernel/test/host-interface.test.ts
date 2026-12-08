@@ -102,7 +102,7 @@ test("each waiting kind asks the host for exactly the service that serves it and
 
 test("a bound Message throw needs the host to serve effects, as a Service Task does, and an unbound one does not", () => {
   const throwing = (binding: Json | null): Program => admitted(withOptions(
-    replace(base(), "E", end("E", { message: { payload: { binding, handlerKey: null, payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } })),
+    replace(base(), "E", end("E", { message: { payload: { binding, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } })),
     { messageThrowForms: "cibForms" }));
   assert.deepEqual(hostRequirements(throwing({ protocol: "urn:p", operation: "urn:send" })), serves({ effects: true }, null));
   assert.deepEqual(hostRequirements(throwing(null)), serves({}, 0));

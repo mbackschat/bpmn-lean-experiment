@@ -4,7 +4,9 @@
     "namespace": null,
     "sourceSha256": "a57b7fe4919ff3cf0806f22e16fc05f4c37ecd326ffc97d8d66cbf693b53c21b",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [
@@ -75,6 +77,11 @@
     "levelEnd": "required",
     "linkCatchInflow": "refused",
     "gatewayFlows": "mergeOrSplit",
+    "implementationKeys": "refused",
+    "calledBusinessKey": "refused",
+    "startForm": "refused",
+    "initiator": "refused",
+    "structuredParameters": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -107,7 +114,15 @@
             "Flow_Default",
             "Flow_First",
             "Flow_Second"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -134,7 +149,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -161,7 +184,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -188,7 +219,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -209,7 +248,19 @@
             "Flow_Start"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -228,16 +279,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Default branch",
+                "name": {
+                  "literal": {
+                    "value": "Default branch"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -261,8 +318,6 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "boundaries": []
           }
         }
@@ -283,16 +338,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "First branch",
+                "name": {
+                  "literal": {
+                    "value": "First branch"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -316,8 +377,6 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "boundaries": []
           }
         }
@@ -338,16 +397,22 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Second branch",
+                "name": {
+                  "literal": {
+                    "value": "Second branch"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -371,8 +436,6 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "boundaries": []
           }
         }

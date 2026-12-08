@@ -28,8 +28,8 @@ theorem enterScope_owners {s : State} (indexed : OwnersIndexed s) (element : Ele
   exact indexed.enter _ ⟨_, _, _, owner, _⟩
 
 theorem enterCalled_owners {s : State} (indexed : OwnersIndexed s) (program : Program) (call : Occurrence)
-    (variables : List (String × Value)) (definition : DefinitionRef) :
-    OwnersIndexed (s.enterCalled program call variables definition).1 := by
+    (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    OwnersIndexed (s.enterCalled program call variables definition businessKey).1 := by
   rw [enterCalled_eq]
   dsimp only [OwnersIndexed]
   exact indexed.enter _ ⟨_, _, _, some call.id, _⟩

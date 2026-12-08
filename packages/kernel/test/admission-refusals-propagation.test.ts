@@ -8,9 +8,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, boundary, compensationTrigger, computed, duration, end, eventSubProcess, flow, literalValue, mapping, qName,
+  activity, allVariables, append, base, boundary, compensationTrigger, computed, copies, duration, end, structuredMapping, eventSubProcess, flow, literalValue, mapping, qName,
   refusalOf, refusalTests, replace, scope, start, task, terminateThrow, text, throwing as intermediateThrow, unlisted, variable,
-  withFlows, withOptions,
+  withEventEnvelope, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import { UnlistedThrow } from "./lean-paired.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -42,13 +42,14 @@ const cancelledOnTheWay = (program: Json): Json =>
 /** A Signal throw with `over` replacing its fields. */
 const signalThrow = (over: Json): Json => ({
   signal: {
-    payload: { signalRef: qName("Sig"), name: text("S"), payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false, ...over },
+    payload: { signalRef: qName("Sig"), name: text("S"), businessKey: null, asynchronous: false, ...over,
+      payload: copies((over.payload ?? []) as Json[]) },
   },
 });
 
 /** A Message throw bound to `binding`, or unbound, with `payload` as its Data Input Associations. */
 const messageThrow = (binding: Json | null, payload: Json[] = [], over: Json = {}): Json =>
-  ({ message: { payload: { binding, handlerKey: null, payload, implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [], ...over } } });
+  ({ message: { payload: { binding, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, listeners: [], properties: [], ...over } } });
 const binding: Json = { protocol: "urn:p", operation: "urn:send" };
 /** The profile selection that runs CIB's Message throw forms (CIB-EXT-0039, CIB-INT-0027). */
 const cibForms: Json = { messageThrowForms: "cibForms" };
@@ -135,20 +136,39 @@ export const rows: readonly Row[] = [
     mutate: (program) => withOptions(throwing(messageThrow({ protocol: "##WebService", operation: "" }))(program), cibForms),
     control: (program) => withOptions(throwing(messageThrow(binding))(program), cibForms),
   },
+  {
+    code: "throw.message.unboundImplementation",
+    description: "a Message throw its delegate expression keys, under CIB's forms without handler keys",
+    mutate: (program) => withOptions(throwing(messageThrow(binding, [], { keyed: true }))(program), cibForms),
+    control: (program) => withOptions(throwing(messageThrow(binding, [], { keyed: true }))(program), { ...cibForms, implementationKeys: "opaque" }),
+  },
   ...([
-    ["throw.message.implementation", "a Message throw implemented by a Java class", { implementation: "class" }],
-    ["throw.message.resultVariable", "a Message throw writing its delegate's result to a variable", { resultVariable: "r" }],
-    ["throw.message.ioMapping", "a Message throw with CIB input parameters", { inputs: [mapping("a", literalValue({ kind: "string", value: "1" }), "ioParameter")] }],
-    ["throw.message.ioMapping", "a Message throw with CIB output parameters", { outputs: [mapping("a", variable("b"), "ioParameter")] }],
-    ["throw.message.asynchronous", "a Message throw with an asynchronous continuation before it", { asyncBefore: true }],
-    ["throw.message.asynchronous", "a Message throw with an asynchronous continuation after it", { asyncAfter: true }],
-    ["throw.message.listener", "a Message throw with an execution listener", { listeners: [{ event: "start", implementation: "delegateExpression" }] }],
-  ] as const).map(([code, description, fact]): Row => ({
+    ["throw.message.implementation", "a Message throw implemented by a Java class", { implementation: "class" }, {}],
+    ["throw.message.resultVariable", "a Message throw writing its delegate's result to a variable", { resultVariable: "r" }, {}],
+    ["throw.message.ioMapping", "a Message throw with CIB input parameters", {}, { inputs: [mapping("a", literalValue({ kind: "string", value: "1" }), "ioParameter")] }],
+    ["throw.message.ioMapping", "a Message throw with CIB output parameters", {}, { outputs: [mapping("a", variable("b"), "ioParameter")] }],
+    // The structured parameter is one of the Event's outputs, so its parameters are not empty (R-A Q1).
+    ["throw.message.ioMapping", "a Message throw whose only output parameter is structured", {}, {
+      outputs: [structuredMapping("totals", [{ value: { body: variable("b") } }, { list: { items: [0] } }])],
+    }],
+    ["throw.message.asynchronous", "a Message throw with an asynchronous continuation before it", {}, { asyncBefore: true }],
+    ["throw.message.asynchronous", "a Message throw with an asynchronous continuation after it", {}, { asyncAfter: true }],
+    ["throw.message.listener", "a Message throw with an execution listener", { listeners: [{ event: "start", implementation: "delegateExpression" }] }, {}],
+    ["throw.message.field", "a Message throw injecting a field into its delegate", { fields: [{ name: "to", stringValue: "ops", expression: null }] }, {}],
+  ] as const).map(([code, description, fact, event]): Row => ({
     code,
     description: `${description}, which CIB would run, under CIB's forms too`,
-    mutate: (program) => withOptions(throwing(messageThrow(binding, [], fact))(program), cibForms),
+    mutate: (program) => withOptions(replace(program, "E", withEventEnvelope(end("E", messageThrow(binding, [], fact)), event)), cibForms),
     control: (program) => withOptions(throwing(messageThrow(binding))(program), cibForms),
   })),
+  {
+    // CIB hands a Message throw's `camunda:properties` only to an external task's worker (`BpmnParse.java:2553-2561`),
+    // and a throw declaring a `camunda:type` is refused whole; beside a delegate expression they are read nowhere.
+    code: "throw.message.implementation",
+    description: "a Message throw declaring camunda:type, with camunda:properties, against a delegate-bound one with them",
+    mutate: (program) => withOptions(throwing(messageThrow(binding, [], { implementation: "type", properties: [{ name: "k", value: "v" }] }))(program), cibForms),
+    control: (program) => withOptions(throwing(messageThrow(binding, [], { properties: [{ name: "k", value: "v" }] }))(program), cibForms),
+  },
   {
     code: "throw.message.payload",
     description: "a Message throw's Data Input Associations, under CIB's forms too",
@@ -170,8 +190,8 @@ export const rows: readonly Row[] = [
   {
     code: "throw.signal.localVariables",
     description: "a Signal throw copying only local variables",
-    mutate: throwing(signalThrow({ propagateAll: 0, localOnly: true })),
-    control: (program) => throwing(signalThrow({ propagateAll: 0 }))(withOptions(program, carrying)),
+    mutate: throwing(signalThrow({ payload: [allVariables(true)] })),
+    control: (program) => throwing(signalThrow({ payload: [allVariables()] }))(withOptions(program, carrying)),
   },
   {
     code: "throw.signal.dataInput",
@@ -196,8 +216,8 @@ export const rows: readonly Row[] = [
   {
     code: "throw.signal.payload",
     description: "a Signal throw copying every variable where a Signal carries no data",
-    mutate: throwing(signalThrow({ propagateAll: 0 })),
-    control: (program) => throwing(signalThrow({ propagateAll: 0 }))(withOptions(program, carrying)),
+    mutate: throwing(signalThrow({ payload: [allVariables()] })),
+    control: (program) => throwing(signalThrow({ payload: [allVariables()] }))(withOptions(program, carrying)),
   },
   {
     code: "throw.signal.businessKey",

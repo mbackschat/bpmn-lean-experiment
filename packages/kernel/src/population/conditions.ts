@@ -7,7 +7,8 @@
 import { assertNever, elementStart, programChildren, programPublicId, triggerCondition, type Header, type Program } from "../il/types.js";
 import type { Hooks } from "../hooks.js";
 import { StartTriggerTag, recorded, type Result, type StartInput } from "../state.js";
-import { admittedStartsFired, context } from "../step.js";
+import { admittedStartsFired } from "../step.js";
+import { issuerContext } from "../step/context.js";
 import {
   FanOutEntryTag,
   PendingTag,
@@ -61,7 +62,7 @@ export type ConditionalStartVerdict = Result<boolean>;
  * reads it, whether or not the predicate would hold.
  */
 export function conditionalStartVerdict(hooks: Hooks, program: Program, input: StartInput): ConditionalStartVerdict {
-  const fired = admittedStartsFired(hooks, context(hooks, program), input);
+  const fired = admittedStartsFired(hooks, issuerContext(hooks, program, input.issuer), input);
   return fired.ok ? { ok: true, value: fired.value.length > 0 } : fired;
 }
 
@@ -90,7 +91,7 @@ export function evaluateStart(
       const input: StartInput = {
         instanceId: startedInstanceId(evaluation.commandId, receiver.deploymentId, receiver.startEvent), startEvent: header.id,
         variables: evaluation.variables, trigger: { tag: StartTriggerTag.Condition }, businessKey: evaluation.businessKey, atMs,
-        conditionChoices: [],
+        conditionChoices: [], issuer: evaluation.issuer,
       };
       const verdict = conditionalStartVerdict(hooks, deployment.program, input);
       if (!verdict.ok) return { ok: true, value: [instances, { tag: FanOutEntryTag.Failed, target: receiver, failure: recorded(verdict.failure) }, null] };

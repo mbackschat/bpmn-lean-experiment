@@ -17,6 +17,7 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 
 const str = (value: string): Json => ({ kind: "string", value });
+const copy = (mapping: Json): Json => ({ copy: { mapping } });
 
 /**
  * `S → R → E` with the process variable `x`, where the Sub-Process `R` declares the local input `x` and runs
@@ -26,7 +27,10 @@ const str = (value: string): Json => ({ kind: "string", value });
 function shadowing(payload: Json[], position: number): Program {
   const thrown: Json = {
     signal: {
-      payload: { signalRef: qName("Sig"), name: text("S"), payload, propagateAll: position, localOnly: false, businessKey: null, asynchronous: false },
+      payload: {
+        signalRef: qName("Sig"), name: text("S"), businessKey: null, asynchronous: false,
+        payload: [...payload.slice(0, position).map(copy), { allVariables: { scopeLocal: false } }, ...payload.slice(position).map(copy)],
+      },
     },
   };
   const shaped = append(replace(base(), "T", scope("R", "embedded", {}, { inputs: [mapping("x", literalValue(str("inner")))] })),

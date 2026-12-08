@@ -7,7 +7,7 @@ import { firstContainmentCardinalityMismatch } from "../singleton-containment-ad
 import { parseStrictJson } from "../source-overlay-json.js";
 import { ReadRefusal, ReadRefusalCode } from "./model.js";
 import type { EffectBinding } from "./model.js";
-import { bindReference } from "./references.js";
+import { bindReference, isUnreadNotationReference } from "./references.js";
 import { firstSchemaViolation } from "./schema.js";
 import { droppedLoopWhitespace } from "./multi-instance.js";
 
@@ -30,6 +30,8 @@ export type ParsedSource = Readonly<{
   definitions: ElementRecord;
   bindings: ReadonlyArray<EffectBinding>;
   inertAttributes: ReadonlySet<string>;
+  /** The elements whose notation reference names no element and was left unresolved under CIB-EXT-0064. */
+  unresolvedNotation: ReadonlySet<ElementRecord>;
 }>;
 
 const refuse = (code: ReadRefusalCode, evidence: string): never => {
@@ -123,6 +125,11 @@ function readBinding(value: unknown): EffectBinding | undefined {
 
 type InertAttribute = Readonly<{ elementType: string; namespaceUri: string; localName: string }>;
 
+/** The namespaces whose names the profile's inert table classifies: BPMN's, Camunda's and Activiti's. */
+const profileNamespaces: ReadonlySet<string> = new Set([
+  "http://www.omg.org/spec/BPMN/20100524/MODEL", "http://camunda.org/schema/1.0/bpmn", "http://activiti.org/bpmn",
+]);
+
 function readInertAttribute(value: ElementRecord): InertAttribute | undefined {
   const name = asElement(value.expandedName);
   return hasExactly(value, ["elementType", "expandedName"]) && hasExactly(name, ["namespaceUri", "localName"]) &&
@@ -205,7 +212,13 @@ async function readOverlay(source: KernelSource): Promise<OverlayFacts> {
   if (artifact?.semanticProfile !== source.profile) {
     refuse(ReadRefusalCode.SourceOverlay, `overlay semanticProfile is not the selected profile ${JSON.stringify(source.profile)}`);
   }
-  return { bindings: bound, inertAttributes: new Set(inert.map((entry) => `${entry.namespaceUri}#${entry.localName}`)) };
+  // Names BPMN, CIB or the Activiti alias define are classified by the profile's register-backed inert table (AD1), which an
+  // overlay must not bypass; an overlay declares only a foreign product's names inert, per element type.
+  const classified = inert.find((entry) => profileNamespaces.has(entry.namespaceUri));
+  if (classified !== undefined) {
+    refuse(ReadRefusalCode.SourceOverlay, `overlay inert attribute ${classified.namespaceUri}#${classified.localName} is in a namespace the profile classifies`);
+  }
+  return { bindings: bound, inertAttributes: new Set(inert.map((entry) => `${entry.elementType}#${entry.namespaceUri}#${entry.localName}`)) };
 }
 
 /**
@@ -217,6 +230,8 @@ export const ParserWarningException = {
   OpaqueRendering: "CIB-AGR-0025",
   /** A prefixed `messageRef` or `signalRef` the reader binds to an in-document element (`bindReference`, CIB-AGR-0026). */
   BoundReference: "CIB-AGR-0026",
+  /** A notation reference CIB deploys unresolved, left naming no element (`isUnreadNotationReference`, CIB-EXT-0064). */
+  UnreadNotationReference: "CIB-EXT-0064",
 } as const;
 
 /**
@@ -247,9 +262,14 @@ export async function parseKernelSource(source: KernelSource, relations: readonl
   const definitions = asElement(imported.rootElement);
   if (definitions === undefined) return refuse(ReadRefusalCode.ParserFailure, "no root element");
   const proves = (relation: string): boolean => relations.includes(relation);
+  const unresolvedNotation = new Set<ElementRecord>();
   for (const warning of imported.warnings) {
     if (proves(ParserWarningException.OpaqueRendering) && isOpaqueRenderingWarning(xml, warning.evidence)) continue;
     const reference = imported.references.get(warning);
+    if (reference !== undefined && proves(ParserWarningException.UnreadNotationReference) && isUnreadNotationReference(reference)) {
+      unresolvedNotation.add(reference.element);
+      continue;
+    }
     if (reference === undefined || !proves(ParserWarningException.BoundReference)) {
       throw new ReadRefusal(ReadRefusalCode.ParserWarning, warning.element?.id ?? null, warning.evidence);
     }
@@ -263,5 +283,5 @@ export async function parseKernelSource(source: KernelSource, relations: readonl
   if (schema !== undefined) throw new ReadRefusal(ReadRefusalCode.SourceSchema, schema.element, schema.evidence);
   const whitespace = droppedLoopWhitespace(xml);
   if (whitespace !== undefined) throw new ReadRefusal(ReadRefusalCode.SourceLoopBodyWhitespace, whitespace.element, whitespace.evidence);
-  return { sha256, definitions, ...overlay };
+  return { sha256, definitions, unresolvedNotation, ...overlay };
 }

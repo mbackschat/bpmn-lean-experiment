@@ -78,3 +78,22 @@ test("cancelling an incident's process is rejected under a profile that does not
   const outcome = apply(runOn(uncancellable, start, fail), cancel, uncancellable);
   assert.deepEqual(outcome, { ok: false, failure: { tag: "rejected", code: "incident-process-cancellation-unavailable" } });
 });
+
+test("a retry setting more than one retry or a due date is rejected, as the kernel holds no job retry count or due date", () => {
+  const failed = run(start, fail);
+  const retrying = (extra: Record<string, unknown>) =>
+    ({ kind: "command", occurrence, action: { kind: "retryIncident", generation: 1, ...extra } });
+  assert.deepEqual(apply(failed, retrying({ retries: 3 })), { ok: false, failure: { tag: "rejected", code: "incident-retry-count" } });
+  assert.deepEqual(apply(failed, retrying({ retries: 0 })), { ok: false, failure: { tag: "rejected", code: "incident-retry-count" } });
+  assert.deepEqual(apply(failed, retrying({ dueMs: 5000 })), { ok: false, failure: { tag: "rejected", code: "incident-retry-due" } });
+  assert.deepEqual(itemOfT(runOn(program, start, fail, retrying({ retries: 1 }))), { incident: null, failures: 1 });
+});
+
+test("an incident keeps the message its host reported with the technical failure as its cause", () => {
+  const causeOf = (state: State): unknown => {
+    const [item] = valuesOf(state.openItems).filter((entry) => entry.element === "T");
+    return (item!.kind as unknown as { detail: { cause: unknown } }).detail.cause;
+  };
+  assert.equal(causeOf(run(start, { ...fail, outcome: { kind: "technicalFailure", message: "connection refused" } })), "connection refused");
+  assert.equal(causeOf(run(start, fail)), null);
+});
