@@ -342,7 +342,7 @@ export function machineAdd(machine: FanOutMachine, entry: FanOutEntry): FanOutMa
 
 /** Stop at `receiver`: the cascade bound is reached, receivers already committed stay committed. */
 function machineStop(machine: FanOutMachine, receiver: Receiver): FanOutMachine {
-  // dynamic-only: how far a cascade runs depends on the population and its run
+  // dynamic-only(capacity): how far a cascade runs depends on the population and its run
   const failure: RecordedFailure = { tag: FailureTag.Unsupported, code: "population-cascade-bound" };
   return { ...machineAdd(machine, { tag: FanOutEntryTag.Failed, target: receiver, failure }), stopped: true, pending: null };
 }

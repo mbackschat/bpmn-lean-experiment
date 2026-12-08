@@ -146,15 +146,15 @@ function resolveName(ctx: Ctx, context: EvalContext, name: ValueSource | null): 
         case EvaluationTag.Value:
           switch (evaluation.result.tag) {
             case ValueTag.Null:
-              // dynamic-only: the resolved name is the run's data.
+              // dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
               return failed(FailureTag.Unsupported, "message-name-empty");
             case ValueTag.String:
               if (evaluation.result.value !== "") return committed(evaluation.result.value);
-              // dynamic-only: the resolved name is the run's data.
+              // dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
               return failed(FailureTag.Unsupported, "message-name-empty");
             case ValueTag.Double:
             case ValueTag.Date:
-              // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+              // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
               return failed(FailureTag.Unsupported, "value-kind");
             case ValueTag.Bool:
             case ValueTag.Int:
@@ -204,15 +204,15 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
             case EvaluationTag.Value:
               switch (evaluation.result.tag) {
                 case ValueTag.Null:
-                  // dynamic-only: the resolved name is the run's data.
+                  // dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
                   return failed(FailureTag.Unsupported, "signal-name-empty");
                 case ValueTag.String:
                   if (evaluation.result.value !== "") return committed({ tag: SignalAddressTag.Named, name: evaluation.result.value });
-                  // dynamic-only: the resolved name is the run's data.
+                  // dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
                   return failed(FailureTag.Unsupported, "signal-name-empty");
                 case ValueTag.Double:
                 case ValueTag.Date:
-                  // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+                  // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
                   return failed(FailureTag.Unsupported, "value-kind");
                 case ValueTag.Bool:
                 case ValueTag.Int:
@@ -266,7 +266,7 @@ function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<r
               return committed([evaluation.result.value, true]);
             case ValueTag.Double:
             case ValueTag.Date:
-              // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+              // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
               return failed(FailureTag.Unsupported, "value-kind");
             case ValueTag.Null:
             case ValueTag.Bool:
@@ -275,7 +275,6 @@ function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<r
             case ValueTag.StringList:
             case ValueTag.List:
             case ValueTag.Map:
-              // dynamic-only: a value's type is the run's data.
               return failed(FailureTag.RolledBack, "timer-value-type");
           }
           return assertNever(evaluation.result);
@@ -309,15 +308,17 @@ function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<Ti
   switch (classified.tag) {
     case ClassifiedTag.Admitted: {
       const armedTimer = armTimer(arming.values.nowMs, classified.parsed);
-      // dynamic-only: the deadline depends on the arming instant.
+      // dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
       if (armedTimer === null) return failed(FailureTag.Unsupported, "timer-deadline");
       return committed({ deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null, retries: null });
     }
     case ClassifiedTag.Outside:
+      // dynamic-only(via dynamicCode): an evaluated lexeme's code is the run-time twin of its admission refusal
       return failed(FailureTag.Unsupported, dynamicCode(classified.code));
     case ClassifiedTag.Malformed:
       return evaluated || ctx.program.options.malformedTimer === MalformedTimer.RollsBackArming
         ? failed(FailureTag.RolledBack, dynamicCode(classified.code))
+        // dynamic-only(via dynamicCode): an evaluated lexeme's code is the run-time twin of its admission refusal
         : failed(FailureTag.Unsupported, dynamicCode(classified.code));
   }
   return assertNever(classified);

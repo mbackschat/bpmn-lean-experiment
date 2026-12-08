@@ -176,17 +176,17 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
   Result<readonly [Boundary, readonly Binding[]] | null> {
   const [handlers, attached] = contextCandidates(ctx, state, record, raising);
   if (best(ctx, raised, ([, subscription]) => subscription.trigger, handlers) !== null) {
-    return failed(FailureTag.Unsupported, "compensation-context-event-subprocess"); // dynamic-only: what a running handler raises
+    return failed(FailureTag.Unsupported, "compensation-context-event-subprocess"); // dynamic-only(interpretation CIB-LIM-0095): what a running handler raises
   }
   const caught = best(ctx, raised, (boundary) => boundary.subscription.trigger, attached);
   if (caught === null) return { ok: true, value: null };
   const [boundary, writes] = caught;
   if (boundary.interrupting || raisedIsCancel(raised)) {
-    return failed(FailureTag.Unsupported, "compensation-context-interrupting-boundary"); // dynamic-only: what a running handler raises
+    return failed(FailureTag.Unsupported, "compensation-context-interrupting-boundary"); // dynamic-only(interpretation CIB-LIM-0095): what a running handler raises
   }
   if (!(stands(state, record.scope) && ctx.scopeRole(state, record.scope) !== ScopeRole.CompensationHandler &&
     childrenOf(state, ctx.program, record.scope).some((child) => child.header.id === record.subject))) {
-    return failed(FailureTag.Unsupported, "compensation-context-boundary-unplaced"); // dynamic-only: where the record was retained
+    return failed(FailureTag.Unsupported, "compensation-context-boundary-unplaced"); // dynamic-only(interpretation CIB-LIM-0095): where the record was retained
   }
   return { ok: true, value: [boundary, writes] };
 }

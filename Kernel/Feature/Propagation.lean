@@ -98,7 +98,7 @@ def unhandledError (ctx : Ctx) (code : String) (message : Option String) (origin
   | .failsInstance => .ok (state.signal (.endInstance .failed (some { code, message, occurrence := throwerRef state origin })))
   | .endsThrowingPath =>
     if ctx.runsAsInstance state origin.element origin.scope then
-      .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only: what its effect reports
+      .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only(extension CIB-INT-0013): what its effect reports
     else if !ctx.rerunsOutputs state origin.element origin.scope origin.thrower then .ok state
     else .error (.rolledBack "instance-end-reruns-outputs")
 

@@ -74,7 +74,7 @@ export function predicateHolds(ctx: Ctx, state: State, scope: ScopeOccurrenceId,
           return committed(result.value);
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Null:
         case ValueTag.Int:
@@ -217,7 +217,9 @@ function withdrawnBy(ctx: Ctx, state: State, item: OpenItem): readonly string[] 
 /** The refusal of a contest the ranking leaves undecided: the Event-Based Gateway code when it holds an arm. */
 function contestCode(ctx: Ctx, contest: readonly OpenItem[]): string {
   return contest.some((item) => withdrawal(ctx, item)?.tag === WithdrawalTag.Arms)
+    // dynamic-only(capacity CIB-LIM-0053): the ranking an input carries can leave a contest undecided
     ? "gateway-arms-simultaneous"
+    // dynamic-only(capacity CIB-LIM-0053): the ranking an input carries can leave a contest undecided
     : "conditions-simultaneous";
 }
 
@@ -253,11 +255,11 @@ function walk(
   for (const member of pending) if (live.some((other) => sameItemKey(other.id, member.id))) fire(member);
   for (const choice of ctx.conditionChoices) {
     const listed = live.filter((member) => programPublicId(ctx.program, member.element) === choice.element);
-    // dynamic-only: which Conditions hold at one evaluation is the run's data
+    // dynamic-only(via contestCode): which Conditions hold at one evaluation is the run's data
     if (listed.some((member) => listed.some((other) => withdraws(member, other)))) return failed(FailureTag.Unsupported, contestCode(ctx, contest));
     for (const member of listed) fire(member);
   }
-  // dynamic-only: which Conditions hold at one evaluation is the run's data
+  // dynamic-only(via contestCode): which Conditions hold at one evaluation is the run's data
   return live.length === 0 ? committed(firings) : failed(FailureTag.Unsupported, contestCode(ctx, contest));
 }
 
@@ -308,7 +310,7 @@ export function resolveContests(
     firings.push(...walked.value);
     handled.push(...contest.map((member) => itemKeyText(member.id)));
   }
-  // dynamic-only: which Conditions hold at one evaluation is the run's data
+  // dynamic-only(mechanism CIB-LIM-0055): which Conditions hold at one evaluation is the run's data
   if (overtakes(ctx, state, [...earlier, ...firings])) return failed(FailureTag.Unsupported, "interrupted-before-wait");
   return committed(firings);
 }

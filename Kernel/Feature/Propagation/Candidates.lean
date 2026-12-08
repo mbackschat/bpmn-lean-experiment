@@ -120,15 +120,15 @@ def contextCatcher (ctx : Ctx) (raised : Raised) (state : State) (record : Compe
     Except Failure (Option (Boundary × List (String × Value))) :=
   let candidates := contextCandidates ctx state record raising
   if (best? ctx raised (·.2.1.trigger) candidates.1).isSome then
-    .error (.unsupported "compensation-context-event-subprocess") -- dynamic-only: what a running handler raises
+    .error (.unsupported "compensation-context-event-subprocess") -- dynamic-only(interpretation CIB-LIM-0095): what a running handler raises
   else match best? ctx raised (·.subscription.trigger) candidates.2 with
     | none => .ok none
     | some (boundary, writes) =>
       if boundary.interrupting || raised.isCancel then
-        .error (.unsupported "compensation-context-interrupting-boundary") -- dynamic-only: what a running handler raises
+        .error (.unsupported "compensation-context-interrupting-boundary") -- dynamic-only(interpretation CIB-LIM-0095): what a running handler raises
       else if !(state.stands record.scope && ctx.scopeRole state record.scope != .compensationHandler &&
           (state.childrenOf ctx.program record.scope).any (·.header.id == record.subject)) then
-        .error (.unsupported "compensation-context-boundary-unplaced") -- dynamic-only: where the record was retained
+        .error (.unsupported "compensation-context-boundary-unplaced") -- dynamic-only(interpretation CIB-LIM-0095): where the record was retained
       else .ok (some (boundary, writes))
 
 /-- The Event Sub-Processes of `occurrence`, the scope occurrence holding a compensated subject's record, that a search

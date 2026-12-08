@@ -169,7 +169,7 @@ function unhandledError(ctx: Ctx, code: string, message: string | null, origin: 
       }));
     case UnhandledError.EndsThrowingPath:
       if (ctxRunsAsInstance(ctx, state, origin.element, origin.scope)) {
-        return failed(FailureTag.Unsupported, "unhandled-error-leaves-multi-instance-instance"); // dynamic-only: what its effect reports
+        return failed(FailureTag.Unsupported, "unhandled-error-leaves-multi-instance-instance"); // dynamic-only(extension CIB-INT-0013): what its effect reports
       }
       return ctxRerunsOutputs(ctx, state, origin.element, origin.scope, origin.thrower)
         ? failed(FailureTag.RolledBack, "instance-end-reruns-outputs")

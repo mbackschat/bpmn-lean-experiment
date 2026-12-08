@@ -272,7 +272,7 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
           | some owner => .ok (holdEnd ctx context owner state)
           | none => release ctx context state fuel
         | none => .ok state
-    -- Dynamic-only: a dependency cycle needs the retained set, which depends on the run.
+    -- dynamic-only(interpretation CIB-INT-0047): a dependency cycle needs the retained set, which depends on the run.
     else if ready.isEmpty && run.running.isEmpty && run.readied.isEmpty then .error (.unsupported "compensation-dependency-cycle")
     else
       let ordered := ready.mergeSort fun left right =>

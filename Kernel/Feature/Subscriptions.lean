@@ -54,10 +54,10 @@ def resolveName (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
     match ctx.evaluate context body with
     | .value value =>
       match value with
-      -- dynamic-only: the resolved name is the run's data.
+      -- dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
       | .string "" | .null => .error (.unsupported "message-name-empty")
       | .string text => .ok (some text)
-      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
     | .failure code => .error (.rolledBack code)
@@ -76,10 +76,10 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
     match ctx.evaluate context body with
     | .value value =>
       match value with
-      -- dynamic-only: the resolved name is the run's data.
+      -- dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
       | .string "" | .null => .error (.unsupported "signal-name-empty")
       | .string text => .ok (.named text)
-      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
@@ -99,8 +99,7 @@ def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failu
     | .value value =>
       match value with
       | .string text => .ok (text, true)
-      -- dynamic-only: a value's type is the run's data.
-      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .null | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
         .error (.rolledBack "timer-value-type")
@@ -123,11 +122,13 @@ def timerDetail (ctx : Ctx) (arming : Arming) (trigger : TimerTrigger) : Except 
     match Timer.armAt arming.values.nowMs parsed with
     | some armed =>
       .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence else none }
-    -- dynamic-only: the deadline depends on the arming instant.
+    -- dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
     | none => .error (.unsupported "timer-deadline")
+  -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
   | .outside code => .error (.unsupported code.dynamic)
   | .malformed code =>
     if evaluated || ctx.program.options.malformedTimer == .rollsBackArming then .error (.rolledBack code.dynamic)
+    -- dynamic-only(via Code.dynamic): an evaluated lexeme's code is the run-time twin of its admission refusal
     else .error (.unsupported code.dynamic)
 
 /-- The item a subscription opens, or `none` for a trigger that propagation delivers. -/

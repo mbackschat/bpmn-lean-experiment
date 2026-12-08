@@ -400,7 +400,7 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, st
     const left = run.leave === null ? ended : signal(ended, { tag: SignalTag.Cancel, occurrence: run.leave });
     return resumeRun(ctx, left, run.resume, fuel - 1);
   }
-  // Dynamic-only: a dependency cycle needs the retained set, which depends on the run.
+  // dynamic-only(interpretation CIB-INT-0047): a dependency cycle needs the retained set, which depends on the run.
   if (ready.length === 0 && run.running.length === 0 && run.readied.length === 0) return failed(FailureTag.Unsupported, "compensation-dependency-cycle");
   const ordered = mergeSort(ready, (left, right) =>
     position(ctx, left.subject) < position(ctx, right.subject) ||
