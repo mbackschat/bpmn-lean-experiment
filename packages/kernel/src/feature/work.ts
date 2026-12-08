@@ -215,7 +215,7 @@ function textField(code: string): (value: Value) => Result<string | null> {
         return committed(null);
       case ValueTag.Double:
       case ValueTag.Date:
-        // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+        // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
         return failed(FailureTag.Unsupported, "value-kind");
       case ValueTag.Bool:
       case ValueTag.Int:
@@ -245,7 +245,7 @@ function dateField(code: string): (value: Value) => Result<string | null> {
         return committed(null);
       case ValueTag.Double:
       case ValueTag.Date:
-        // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+        // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
         return failed(FailureTag.Unsupported, "value-kind");
       case ValueTag.Bool:
       case ValueTag.Int:
@@ -294,7 +294,7 @@ function priorityField(value: Value): Result<number | null> {
       return failed(FailureTag.Unsupported, "task-priority-default");
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
     case ValueTag.Bool:
     case ValueTag.StringList:
@@ -315,7 +315,7 @@ function candidateMember(value: Value): Result<string> {
       return failed(FailureTag.Unsupported, "task-candidate-null");
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
     case ValueTag.Bool:
     case ValueTag.Int:
@@ -349,7 +349,7 @@ function candidateField(value: Value): Result<readonly string[]> {
     }
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
     case ValueTag.Null:
     case ValueTag.Bool:

@@ -106,7 +106,7 @@ unset, and another type throws a `ClassCastException`, which rolls back the inpu
 def textField (code : String) : Value → Except Failure (Option String)
   | .string text => .ok (some text)
   | .null => .ok none
-  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
 
@@ -119,7 +119,7 @@ def dateField (code : String) : Value → Except Failure (Option String)
     -- states statically (`work.user.dueDate`, `work.user.followUpDate`)
     if utcInstant text then .ok (some text) else .error (.unsupported "task-date-text")
   | .null => .ok none
-  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
 
@@ -146,7 +146,7 @@ def priorityField (value : Value) : Except Failure (Option Int) :=
     else within (coefficient / 10 ^ scale)
   -- dynamic-only: CIB keeps its own default priority, which the kernel does not publish
   | .null => .error (.unsupported "task-priority-default")
-  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .bool _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-priority-type")
 
@@ -155,7 +155,7 @@ def candidateMember : Value → Except Failure String
   | .string text => .ok text
   -- dynamic-only: the cast passes `null`, which CIB adds as an identity link naming neither a user nor a group
   | .null => .error (.unsupported "task-candidate-null")
-  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-candidate-type")
 
@@ -166,7 +166,7 @@ def candidateField (value : Value) : Except Failure (List String) :=
   | .string text => .ok (candidateSplit text)
   | .stringList items => .ok items
   | .list items => items.mapM candidateMember
-  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .null | .bool _ | .int _ | .decimal _ _ | .map _ => .error (.rolledBack "task-candidate-type")
 

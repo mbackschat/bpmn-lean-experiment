@@ -494,7 +494,7 @@ export interface Armed {
 
 /**
  * The exact period of a recurrence the kernel computes: an undated interval without years or months and without a repeat
- * offset, the only interval `classify` admits; `null` for any other, which nothing arms yet.
+ * offset, the only interval `classify` admits; `null` for any other, which no armed Timer holds.
  */
 export function periodMs(recurrence: TimerRecurrence): number | null {
   const rule = recurrence.rule;

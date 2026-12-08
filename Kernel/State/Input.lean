@@ -111,7 +111,7 @@ structure StartInput where
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
 one. A retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry
-and no due date are accepted until the job model's stage reads them (`Step.command`). -/
+and no due date are accepted (`Step.command`), since the kernel holds no job's retry count or due date (AD8). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
   | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)

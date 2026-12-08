@@ -86,7 +86,7 @@ def hooks : Hooks :=
     instanceCompleted := Feature.MultiInstance.instanceCompleted
     handlerCompleted := Feature.Compensation.handlerCompleted
     handlerEnded := Feature.Compensation.handlerEnded
-    -- The evaluators read no issuer yet: JUEL's readers of it stay refused (`expression.juel.engineContext`,
+    -- The evaluators read no issuer: admission refuses JUEL's readers of it (`expression.juel.engineContext`,
     -- `expression.juel.function`).
     evaluate := fun _ => Feature.Data.evaluate
     -- A structured value's leaves and keys are read by the same evaluator.

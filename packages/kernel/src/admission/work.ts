@@ -193,11 +193,12 @@ export function jobs(fields: Envelope): string | null {
 }
 
 /**
- * What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads yet, so each is refused
+ * What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads, so each is refused
  * while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
- * (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable scope
- * (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it; then the job settings in `jobs`' order; then an asynchronous continuation, refused as `asynchronous`
- * names it for the element's position (`job.asynchronous.<position>`).
+ * (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable
+ * scope (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it; then
+ * the job settings in `jobs`' order; then an asynchronous continuation, refused as `asynchronous` names it for the
+ * element's position (`job.asynchronous.<position>`).
  */
 export function eventEnvelope(asynchronous: string, finish: boolean, envelope: EventEnvelope): string | null {
   if (finish && envelope.outputs.length > 0) return "event.inputOutput.endOutput";
@@ -630,7 +631,7 @@ function externalProperties(family: ImplementationFamily, properties: readonly E
  * passes the Task through (CIB-LIM-0011). A result variable is read only beside a `camunda:expression`: CIB refuses one
  * beside a class or delegate expression and drops one beside an external task (`BpmnParse.java:2287-2297`,
  * `2553-2561`). Field injection is not modeled (scope row 76). CIB hands an external task's `camunda:properties` to its
- * worker (`LockedExternalTaskImpl.java:184`), an input the handler contract does not carry yet (O-A2-1), so an external
+ * worker (`LockedExternalTaskImpl.java:184`), an input the handler contract does not carry (O-A2-1), so an external
  * task with properties is refused (`work.service.externalProperties`); beside every other family CIB reads them
  * nowhere, so they are admitted and run nothing (CIB-AGR-0037).
  */

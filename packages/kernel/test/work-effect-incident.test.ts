@@ -79,7 +79,7 @@ test("cancelling an incident's process is rejected under a profile that does not
   assert.deepEqual(outcome, { ok: false, failure: { tag: "rejected", code: "incident-process-cancellation-unavailable" } });
 });
 
-test("a retry setting more than one retry or a due date is rejected until the job model reads them", () => {
+test("a retry setting more than one retry or a due date is rejected, as the kernel holds no job retry count or due date", () => {
   const failed = run(start, fail);
   const retrying = (extra: Record<string, unknown>) =>
     ({ kind: "command", occurrence, action: { kind: "retryIncident", generation: 1, ...extra } });

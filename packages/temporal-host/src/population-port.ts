@@ -278,7 +278,7 @@ function parts(resolution: ResolutionParts): Resolution {
 
 /**
  * The emission of an API broadcast: no business key, origin or emitter (`Kernel.Population.Signals.broadcast`), and no
- * issuer: the host makes every call unauthenticated until the platform supplies the actor (PD1, H3).
+ * issuer: the host makes every call unauthenticated, since its port carries no actor (PD1, H3).
  */
 function broadcastEmission(command: Wire): Emission {
   const issued = decode<Command>(command);
@@ -470,7 +470,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   populationReach: (program, state, delivery, atMs) => {
     const sent = decode<Delivery>(delivery);
     if ("signal" in sent) {
-      // Unauthenticated until the platform supplies the actor (PD1, H3), as every host-made delivery and start below.
+      // Unauthenticated, since the port carries no actor (PD1, H3), as every host-made delivery and start below.
       const reached = reachOccurrence(hooks, program, state, sent.signal.address, sent.signal.variables, null, sent.signal.target, atMs);
       return reached.skipped ? { kind: "skipped" } : populationStep(reached.outcome);
     }

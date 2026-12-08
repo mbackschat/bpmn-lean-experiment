@@ -115,7 +115,7 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
     | some item => atActivity ctx item fun header payload =>
       hooks.completeUserTask ctx header payload item values state
   | .retryIncident generation retries dueMs => incident fun item detail =>
-    -- Until the job model's stage (AD8): a retry runs the failed work once more, at once.
+    -- The kernel holds no job's retry count or due date (AD8): a retry runs the failed work once more, at once.
     if retries != 1 then .error (.rejected "incident-retry-count")
     else if dueMs.isSome then .error (.rejected "incident-retry-due")
     else hooks.retryIncident ctx item detail generation state

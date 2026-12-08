@@ -464,7 +464,7 @@ structure Armed where
   recurrence : Option TimerRecurrence := none
 
 /-- The exact period of a recurrence the kernel computes: an undated interval without years or months and without a
-repeat offset, the only interval `classify` admits; `none` for any other, which nothing arms yet. -/
+repeat offset, the only interval `classify` admits; `none` for any other, which no armed Timer holds. -/
 def periodMs? (recurrence : TimerRecurrence) : Option Nat :=
   match recurrence.rule with
   | .interval { period, start := none, finish := none } =>

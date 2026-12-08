@@ -1,7 +1,7 @@
 /**
  * Refusal tests of an Event's or Gateway's `EventEnvelope` (`admission/work.ts` `eventEnvelope`): CIB's asynchronous
  * continuations, job settings and `camunda:inputOutput` parameters on a start, an intermediate catch or throw, an End, a
- * boundary or a Gateway, none of which the kernel reads yet, so each is refused where it sits; and an asynchronous
+ * boundary or a Gateway, none of which the kernel reads, so each is refused where it sits; and an asynchronous
  * continuation after an Event-Based Gateway, which CIB refuses at deployment. A parameter is refused as the Event's
  * whatever its source, so a structured one gets the Event's code before the mapping rule's `mapping.structuredParameter`.
  */

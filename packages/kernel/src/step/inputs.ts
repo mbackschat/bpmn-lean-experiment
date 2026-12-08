@@ -48,7 +48,7 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     }
     case CommandActionTag.RetryIncident:
       return incident((item, detail) => {
-        // Until the job model's stage (AD8): a retry runs the failed work once more, at once.
+        // The kernel holds no job's retry count or due date (AD8): a retry runs the failed work once more, at once.
         if (action.retries !== 1) return failed(FailureTag.Rejected, "incident-retry-count");
         if (action.dueMs !== null) return failed(FailureTag.Rejected, "incident-retry-due");
         return hooks.retryIncident(ctx, item, detail, action.generation, state);

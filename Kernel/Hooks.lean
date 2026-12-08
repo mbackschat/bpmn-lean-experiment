@@ -328,7 +328,7 @@ def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : S
       | .string key => .ok (some key)
       | .null => .ok none
       -- dynamic-only: a key's value type is the run's data.
-      -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
         .error (.rolledBack castFailure)

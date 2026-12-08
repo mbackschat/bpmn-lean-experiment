@@ -97,8 +97,7 @@ export interface ConditionalWaitDetail {
 }
 
 /**
- * `retries` is the executions left once the Timer's job failed, as CIB counts a timer job's retries; nothing fills it until
- * the job model's stage does.
+ * `retries` is the executions left once the Timer's job failed, as CIB counts a timer job's retries; nothing fills it.
  */
 export interface TimerDetail { readonly deadlineMs: number; readonly recurrence: TimerRecurrence | null; readonly retries: number | null; }
 
@@ -119,9 +118,8 @@ export interface Issuer {
 /**
  * `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. `issuer`
  * is the issuer of the unit that opened it (`ctxRecordedIssuer`), as CIB runs a synchronous delegate and its
- * continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it
- * until the stage that reads the issuer does. `retries` is the executions left once one failed, as CIB counts an
- * external job's retries; nothing fills it until the job model's stage does.
+ * continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
+ * `retries` is the executions left once one failed, as CIB counts an external job's retries; nothing fills it.
  */
 export interface EffectDetail {
   readonly protocol: string;
@@ -171,7 +169,7 @@ export type IncidentSubject =
 
 /**
  * `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's message
- * as its host reported it (`EffectOutcome` technical failure), CIB's incident message; nothing publishes it yet.
+ * as its host reported it (`EffectOutcome` technical failure), CIB's incident message; nothing publishes it.
  */
 export interface IncidentDetail {
   readonly subject: IncidentSubject;

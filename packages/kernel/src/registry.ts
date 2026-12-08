@@ -81,7 +81,7 @@ export const hooks: Hooks = {
   instanceCompleted: MultiInstance.instanceCompleted,
   handlerCompleted: Compensation.handlerCompleted,
   handlerEnded: Compensation.handlerEnded,
-  // The evaluators read no issuer yet: JUEL's readers of it stay refused (`expression.juel.engineContext`,
+  // The evaluators read no issuer: admission refuses JUEL's readers of it (`expression.juel.engineContext`,
   // `expression.juel.function`).
   evaluate: (_issuer, context, expression) => Data.evaluate(context, expression),
   // A structured value's leaves and keys are read by the same evaluator.
