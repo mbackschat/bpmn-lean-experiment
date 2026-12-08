@@ -1,6 +1,6 @@
 import { asElement, asElementArray, readNamespaceUriForPrefix } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { camundaNamespace, compareIds } from "./wire.js";
+import { bpmnNamespace, camundaNamespace, compareIds } from "./wire.js";
 import type { DeploymentForm, KernelJson } from "./wire.js";
 
 /** Stable refusal codes of the reader: parse, preservation and unknown or unrepresentable source shapes only. */
@@ -351,8 +351,6 @@ export function createExtensionTracker(definitions: ElementRecord, namespaces: R
     },
   };
 }
-
-const bpmnNamespace = "http://www.omg.org/spec/BPMN/20100524/MODEL";
 
 /** An extension the reader retained for admission's inert table (AD1), as the IL's `RetainedExtension` carries it. */
 export type RetainedExtensionJson = Readonly<{

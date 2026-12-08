@@ -418,6 +418,14 @@ export const rows: readonly Row[] = [
     control: { xml: model(`<bpmn:userTask id="T"/>`) },
   },
   {
+    // BPMN 2.0.2 Table 10.55; a limited Data Store without a capacity states no bound and is inert (CIB-AGR-0041).
+    code: "reader.unknownProperty",
+    description: "a Data Store with a capacity, a bound the IL cannot carry",
+    evidence: "DataStore.capacity",
+    refused: { xml: model(`<bpmn:task id="T"/>`, `<bpmn:dataStore id="DS" capacity="3" isUnlimited="false"/>`) },
+    control: { xml: model(`<bpmn:task id="T"/>`, `<bpmn:dataStore id="DS" isUnlimited="false"/>`) },
+  },
+  {
     code: "reader.unknownProperty",
     description: "a complex behavior's thrown Event with a definition, which no IL field carries",
     evidence: "ImplicitThrowEvent.eventDefinitions",
@@ -477,6 +485,7 @@ export const rows: readonly Row[] = [
 
 const camundaUri = "http://camunda.org/schema/1.0/bpmn";
 const activitiUri = "http://activiti.org/bpmn";
+const bpmnUri = "http://www.omg.org/spec/BPMN/20100524/MODEL";
 const retainedRows: ReadonlyArray<Readonly<{ description: string; source: Case; retained: ReadonlyArray<unknown> }>> = [
   {
     description: "an attribute outside the BPMN and CIB namespaces",
@@ -502,6 +511,13 @@ const retainedRows: ReadonlyArray<Readonly<{ description: string; source: Case; 
     description: "an Activiti attribute the IL has no field for, read under its Camunda name where the profile selects CIB-EXT-0051",
     source: { xml: activitiModel(`<bpmn:userTask id="T" activiti:jobPriority="5"/>`), relations: [activitiAlias] },
     retained: [{ name: { namespace: camundaUri, localName: "jobPriority" }, elementType: "bpmn:UserTask", element: "T", form: "attribute" }],
+  },
+  {
+    // BPMN 2.0.2 Table 10.13; carried for the profile's inert table as AD6 carries a standard property CIB ignores
+    // (CIB-LIM-0097); the declared default `##unspecified` carries no information and is not retained.
+    description: "a User Task's implementation technology, a standard property the IL has no field for",
+    source: { xml: model(`<bpmn:userTask id="T" implementation="##WebService"/><bpmn:userTask id="U" implementation="##unspecified"/>`) },
+    retained: [{ name: { namespace: bpmnUri, localName: "implementation" }, elementType: "bpmn:UserTask", element: "T", form: "attribute" }],
   },
   {
     description: "an Activiti extension element under a profile not selecting CIB-EXT-0051, retained whole",

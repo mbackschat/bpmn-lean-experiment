@@ -173,6 +173,8 @@ const valueBounds: KernelBounds = {
   scriptAnswers: 64,
 };
 
+/** The BPMN 2.0.2 model namespace (`Semantic.xsd`'s target namespace). */
+export const bpmnNamespace = "http://www.omg.org/spec/BPMN/20100524/MODEL";
 /** CIB's extension namespace (`BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS`). */
 export const camundaNamespace = "http://camunda.org/schema/1.0/bpmn";
 /** The Camunda Modeler's namespace, which CIB never reads (`util/xml/Element.java:130-136`). */
@@ -304,6 +306,9 @@ function inertExtensions(selects: (id: string) => boolean): InertExtensionJson[]
     ...(selects("CIB-AGR-0037") ? [inertEntry("element", camundaNamespace, "properties",
       ["bpmn:ServiceTask", "bpmn:SendTask", "bpmn:BusinessRuleTask", "bpmn:IntermediateThrowEvent", "bpmn:EndEvent"])] : []),
     ...(selects("CIB-AGR-0038") ? camundaReadMap.map(([localName, readOn]) => inertEntry("attribute", camundaNamespace, localName, readOn)) : []),
+    // A standard property the reader carries for this table (`PropertyClassTag.Retained`): a User Task's
+    // `implementation`, which pinned CIB reads on no element (no `implementation` read in `engine/src/main/java`).
+    ...(selects("CIB-LIM-0097") ? [inertEntry("attribute", bpmnNamespace, "implementation", [])] : []),
   ];
 }
 
