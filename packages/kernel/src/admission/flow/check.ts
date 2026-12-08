@@ -28,16 +28,18 @@ import {
 import { flowTargets } from "../flow.js";
 import {
   VisitTag,
-  ancestors,
-  callers,
+  callersOf,
   catching,
+  chainOf,
   closureWalk,
   conditionalCatches,
   contribution,
   declaredIn,
   entering,
   handler,
+  holdsId,
   onwardVisits,
+  originsOf,
   runsThrough,
   signalled,
   startingSubProcesses,
@@ -67,23 +69,6 @@ function canonicalVisit(program: Program, visit: Visit): Visit | null {
   }
   return assertNever(visit);
 }
-
-/**
- * The Scopes enclosing `element`, innermost first, when that list is closed: the parent of `element` and of every member
- * is a member or no element of the program.
- */
-function chainOf(program: Program, element: Element): Element[] | null {
-  const chain = ancestors(program, elementHeader(element).parent);
-  const closed = [element, ...chain].every((member) => {
-    const parent = elementHeader(member).parent;
-    return parent === null || chain.some((other) => elementHeader(other).id === parent) || programElement(program, parent) === null;
-  });
-  return closed ? chain : null;
-}
-
-/** Whether `found` holds an element with `element`'s identifier. */
-const holdsId = (found: readonly Element[], element: Element): boolean =>
-  found.some((member) => elementHeader(member).id === elementHeader(element).id);
 
 /**
  * The elements declared in `level` and the Scopes it holds, when that list is closed: every element of `level` and every
@@ -121,33 +106,6 @@ function handlersChecked(reading: Reading, program: Program, thrower: Element): 
   const chain = chainOf(program, thrower);
   if (chain === null) return null;
   return declaredChecked(program, handlerLevel(program, thrower, chain))?.filter((element) => handler(reading, element)) ?? null;
-}
-
-/** The Calls of the called process `element` belongs to, none at the root process's level. */
-function callersOf(program: Program, element: Element): Element[] {
-  const process = programProcessOf(program, elementHeader(element));
-  return process === null ? [] : callers(program, process);
-}
-
-/** `found` and, round by round, the Calls of the called processes its members belong to, until a round adds none. */
-function callerClosure(program: Program, fuel: number, found: readonly Element[]): Element[] {
-  let closure = [...found];
-  for (let left = fuel; left > 0; left -= 1) {
-    const before = closure;
-    const fresh = before.flatMap((member) => callersOf(program, member)).filter((call) => !holdsId(before, call));
-    if (fresh.length === 0) break;
-    closure = [...before, ...fresh];
-  }
-  return closure;
-}
-
-/**
- * `element` and every Call a raise from it passes outward, when that list is closed: every Call of the called process a
- * member belongs to is a member. A call cycle is closed and refuses nothing.
- */
-function originsOf(program: Program, element: Element): Element[] | null {
-  const origins = callerClosure(program, program.elements.length, [element]);
-  return origins.every((member) => callersOf(program, member).every((call) => holdsId(origins, call))) ? origins : null;
 }
 
 /**

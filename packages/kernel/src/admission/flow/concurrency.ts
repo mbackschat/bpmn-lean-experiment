@@ -65,13 +65,14 @@ import {
   handler,
   handlersOf,
   interruption,
+  mayRemove,
   onwardVisits,
   reaches,
   removal,
-  removesElement,
   signalled,
   startingSubProcesses,
   subjectsOf,
+  surelyRemoves,
   toEnter,
   visitKey,
   visitSubscription,
@@ -98,7 +99,7 @@ const wakeClosure = (reading: Reading, program: Program, wakes: readonly Visit[]
  * completes. A removal that ends a Conditional subscription against `other`'s write is a race, not this (`closureWalk`).
  */
 function interferes(program: Program, own: Closure, other: Closure): boolean {
-  return own.withdraws.some((withdrawal) => other.begun.some((id) => removesElement(program, withdrawal, program.elements.length + 1, id))) ||
+  return own.withdraws.some((withdrawal) => other.begun.some((id) => mayRemove(program, withdrawal, id))) ||
     own.resumes.some((id) => other.begun.includes(id)) || own.compensates.some((id) => other.completed.includes(id));
 }
 
@@ -311,7 +312,7 @@ function firstWithdrawals(reading: Reading, program: Program, visit: Visit): Wit
 function preempts(reading: Reading, program: Program, visit: Visit, element: Element): boolean {
   const id = elementHeader(element).id;
   return firstWithdrawals(reading, program, visit).some((withdrawal) =>
-    withdrawal.root !== id && removesElement(program, withdrawal, program.elements.length + 1, id));
+    withdrawal.root !== id && surelyRemoves(program, withdrawal, id));
 }
 
 /**
@@ -322,7 +323,7 @@ function againstHolders(program: Program, held: readonly ElementId[], wake: Clos
   if (held.length === 0) return null;
   if (!wake.checked) return "flow.concurrentInterference";
   if (races(wake.footprint, wake.footprint)) return "flow.concurrentWrite";
-  return wake.withdraws.some((withdrawal) => held.some((id) => removesElement(program, withdrawal, program.elements.length + 1, id)))
+  return wake.withdraws.some((withdrawal) => held.some((id) => mayRemove(program, withdrawal, id)))
     ? "flow.concurrentInterference"
     : null;
 }
@@ -506,7 +507,7 @@ function contested(reading: Reading, program: Program, left: Visit, right: Visit
   const removes = (first: Visit, second: Visit): boolean => {
     const anchor = anchorOf(program, second);
     return anchor !== null && firstWithdrawals(reading, program, first).some((withdrawal) =>
-      removesElement(program, withdrawal, program.elements.length + 1, elementHeader(anchor).id));
+      surelyRemoves(program, withdrawal, elementHeader(anchor).id));
   };
   const rightAnchors = anchors(program, right);
   return removes(left, right) || removes(right, left) || anchors(program, left).some((id) => {
@@ -557,7 +558,7 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
   const [fired, begun] = armedOn(program, element);
   const paths = fired.map((visit) => [visit, pathOf(reading, program, [visit])] as const);
   const clears = (visit: Visit): boolean => firstWithdrawals(reading, program, visit).some((withdrawal) =>
-    begun.every((child) => removesElement(program, withdrawal, program.elements.length + 1, elementHeader(child).id)));
+    begun.every((child) => surelyRemoves(program, withdrawal, elementHeader(child).id)));
   if (begun.length > 0) {
     const entry = pathOf(reading, program, begun.map(toEnter));
     const found = firstOf(paths.filter(([visit]) => !clears(visit)), ([, path]) => conflict(program, path, entry));
@@ -810,7 +811,7 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
   // An instance meets a sibling when it may remove the body, which holds them all, or act on what the sibling opens or
   // completes.
   const meetsSibling = (closure: Closure): boolean =>
-    closure.withdraws.some((withdrawal) => removesElement(program, withdrawal, program.elements.length + 1, id)) ||
+    closure.withdraws.some((withdrawal) => mayRemove(program, withdrawal, id)) ||
     closure.resumes.some((resumedId) => closure.begun.includes(resumedId)) ||
     closure.compensates.some((subject) => closure.completed.includes(subject));
   const conflicts = (closure: Closure): boolean =>

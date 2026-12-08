@@ -25,17 +25,6 @@ def canonicalVisit (program : Program) : Visit → Option Visit
   | .fires boundary => (program.boundary? boundary.id).map fun (_, found) => Visit.fires found
   | .passes element => (program.element? element.header.id).map Visit.passes
 
-/-- The Scopes enclosing `element`, innermost first, when that list is closed: the parent of `element` and of every
-member is a member or no element of the program. -/
-def chainOf (program : Program) (element : Element) : Option (List Element) :=
-  let chain := ancestors program program.elements.length element.header.parent
-  if (element :: chain).all fun member => member.header.parent.all fun parent =>
-      chain.any (·.header.id == parent) || (program.element? parent).isNone then some chain
-  else none
-
-/-- Whether `found` holds an element with `element`'s identifier. -/
-def holdsId (found : List Element) (element : Element) : Bool := found.any (·.header.id == element.header.id)
-
 /-- The elements declared in `level` and the Scopes it holds, when that list is closed: every element of `level` and
 every child of a declared Scope is declared. -/
 def declaredChecked (program : Program) (level : List Element) : Option (List Element) :=
@@ -56,23 +45,6 @@ a closed declared set. -/
 def handlersChecked (reading : Reading) (program : Program) (thrower : Element) : Option (List Element) :=
   (chainOf program thrower).bind fun chain =>
     (declaredChecked program (handlerLevel program thrower chain)).map (·.filter (handler reading))
-
-/-- The Calls of the called process `element` belongs to, none at the root process's level. -/
-def callersOf (program : Program) (element : Element) : List Element :=
-  ((program.processOf element.header).map (callers program)).getD []
-
-/-- `found` and, round by round, the Calls of the called processes its members belong to, until a round adds none. -/
-def callerClosure (program : Program) : Nat → List Element → List Element
-  | 0, found => found
-  | fuel + 1, found =>
-    let fresh := (found.flatMap (callersOf program)).filter (!holdsId found ·)
-    if fresh.isEmpty then found else callerClosure program fuel (found ++ fresh)
-
-/-- `element` and every Call a raise from it passes outward, when that list is closed: every Call of the called process a
-member belongs to is a member. A call cycle is closed and refuses nothing. -/
-def originsOf (program : Program) (element : Element) : Option (List Element) :=
-  let origins := callerClosure program program.elements.length [element]
-  if origins.all fun member => (callersOf program member).all (holdsId origins) then some origins else none
 
 /-- The catchers of `element`'s own process level (`catchers` without its callers), from a closed chain: a catching
 boundary of it or of an enclosing Activity, which also passes its host, and a catching Event Sub-Process of an

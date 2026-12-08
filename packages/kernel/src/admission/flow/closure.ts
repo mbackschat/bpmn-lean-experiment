@@ -569,29 +569,93 @@ function opened(program: Program, element: Element, stops: boolean): Visit[] {
   ];
 }
 
-/** Whether `withdrawal` removes the element `id`: `id` lies in its region, or in a called process a Call in it calls. */
-export function removesElement(program: Program, withdrawal: Withdrawal, fuel: number, id: ElementId): boolean {
-  if (fuel === 0) return false;
+/**
+ * The Scopes enclosing `element`, innermost first, when that list is closed: the parent of `element` and of every member
+ * is a member or no element of the program.
+ */
+export function chainOf(program: Program, element: Element): Element[] | null {
+  const chain = ancestors(program, elementHeader(element).parent);
+  const closed = [element, ...chain].every((member) => {
+    const parent = elementHeader(member).parent;
+    return parent === null || chain.some((other) => elementHeader(other).id === parent) || programElement(program, parent) === null;
+  });
+  return closed ? chain : null;
+}
+
+/** Whether `found` holds an element with `element`'s identifier. */
+export const holdsId = (found: readonly Element[], element: Element): boolean =>
+  found.some((member) => elementHeader(member).id === elementHeader(element).id);
+
+/** The Calls of the called process `element` belongs to, none at the root process's level. */
+export function callersOf(program: Program, element: Element): Element[] {
+  const process = programProcessOf(program, elementHeader(element));
+  return process === null ? [] : callers(program, process);
+}
+
+/** `found` and, round by round, the Calls of the called processes its members belong to, until a round adds none. */
+export function callerClosure(program: Program, fuel: number, found: readonly Element[]): Element[] {
+  let closure = [...found];
+  for (let left = fuel; left > 0; left -= 1) {
+    const before = closure;
+    const fresh = before.flatMap((member) => callersOf(program, member)).filter((call) => !holdsId(before, call));
+    if (fresh.length === 0) break;
+    closure = [...before, ...fresh];
+  }
+  return closure;
+}
+
+/**
+ * `element` and every Call around the called process it belongs to, outward, when that list is closed: every Call of the
+ * called process a member belongs to is a member. A call cycle is closed and refuses nothing.
+ */
+export function originsOf(program: Program, element: Element): Element[] | null {
+  const origins = callerClosure(program, program.elements.length, [element]);
+  return origins.every((member) => callersOf(program, member).every((call) => holdsId(origins, call))) ? origins : null;
+}
+
+/**
+ * Whether `withdrawal`'s region holds `element` itself, read from `chain`, the Scopes enclosing it: its root's own
+ * occurrence when `inclusive`, an element inside its root, or at `root = null` an element of its source's process level.
+ */
+function regionHolds(program: Program, withdrawal: Withdrawal, element: Element, chain: readonly Element[]): boolean {
+  const root = withdrawal.root;
+  if (root !== null) {
+    return (withdrawal.inclusive && elementHeader(element).id === root) || chain.some((enclosing) => elementHeader(enclosing).id === root);
+  }
+  const source = programElement(program, withdrawal.source);
+  if (source === null) return false;
+  const own = programProcessOf(program, elementHeader(source));
+  const there = programProcessOf(program, elementHeader(element));
+  return own === null || there === null ? own === there : definitionRefEquals(own.definition, there.definition);
+}
+
+/**
+ * Whether `withdrawal` removes the element `id`: `id` lies in its region, or in a called process a Call in it calls, read
+ * from the closed set of `id`'s element and the Calls around it (`originsOf`) and each one's closed chain (`chainOf`);
+ * `null` where a set is not closed, so a search cut short settles nothing.
+ */
+export function removesChecked(program: Program, withdrawal: Withdrawal, id: ElementId): boolean | null {
   if (withdrawal.everything) return true;
   const element = programElement(program, id);
   if (element === null) return false;
-  const enclosing = ancestors(program, elementHeader(element).parent);
-  const top = enclosing.at(-1) ?? element;
-  const processOf = (header: Header): CalledProcess | null => programProcessOf(program, header);
-  let inside: boolean;
-  if (withdrawal.root !== null) {
-    const root = withdrawal.root;
-    inside = (withdrawal.inclusive && id === root) || enclosing.some((candidate) => elementHeader(candidate).id === root);
-  } else {
-    const source = programElement(program, withdrawal.source);
-    const own = source === null ? undefined : processOf(elementHeader(source));
-    const there = processOf(elementHeader(top));
-    inside = own !== undefined && (own === null || there === null ? own === there : definitionRefEquals(own.definition, there.definition));
+  const origins = originsOf(program, element);
+  if (origins === null) return null;
+  let removes = false;
+  for (const origin of origins) {
+    const chain = chainOf(program, origin);
+    if (chain === null) return null;
+    removes ||= regionHolds(program, withdrawal, origin, chain);
   }
-  const process = processOf(elementHeader(top));
-  return inside ||
-    (process !== null && callers(program, process).some((call) => removesElement(program, withdrawal, fuel - 1, elementHeader(call).id)));
+  return removes;
 }
+
+/** Whether `withdrawal` may remove `id`: it does, or `removesChecked` cannot settle it. */
+export const mayRemove = (program: Program, withdrawal: Withdrawal, id: ElementId): boolean =>
+  removesChecked(program, withdrawal, id) ?? true;
+
+/** Whether `withdrawal` surely removes `id`: `removesChecked` settles that it does. */
+export const surelyRemoves = (program: Program, withdrawal: Withdrawal, id: ElementId): boolean =>
+  removesChecked(program, withdrawal, id) ?? false;
 
 /** The names of `subscriptions`' conditions (`conditionNames`). */
 const subscriptionNames = (program: Program, opening: boolean, subscriptions: readonly Subscription[]): NameSet =>
@@ -642,7 +706,7 @@ function heldSubscriptions(program: Program, opening: boolean, element: Element)
 function endedBy(program: Program, withdrawals: readonly Withdrawal[]): NameSet {
   if (withdrawals.length === 0) return noNames;
   return program.elements.reduce((found, element) => {
-    if (!withdrawals.some((withdrawal) => removesElement(program, withdrawal, program.elements.length + 1, elementHeader(element).id))) return found;
+    if (!withdrawals.some((withdrawal) => mayRemove(program, withdrawal, elementHeader(element).id))) return found;
     const event = elementEvent(element);
     const caught = event === null ? null : eventPayloadCatch(event[1]);
     const start = eventSubProcessStart(element);

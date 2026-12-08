@@ -34,7 +34,7 @@ completes. A removal that ends a Conditional subscription against `other`'s writ
 (`closureWalk`). -/
 def interferes (program : Program) (own other : Closure) : Bool :=
   own.withdraws.any (fun withdrawal =>
-      other.begun.any (removesElement program withdrawal (program.elements.length + 1))) ||
+      other.begun.any (mayRemove program withdrawal)) ||
     own.resumes.any other.begun.contains || own.compensates.any other.completed.contains
 
 /-- What two closures that may run in either order would answer differently: a name one writes and the other reads or
@@ -189,7 +189,7 @@ itself, whose outflow lies outside it. -/
 def preempts (reading : Reading) (program : Program) (visit : Visit) (element : Element) : Bool :=
   (firstWithdrawals reading program visit).any fun withdrawal =>
     withdrawal.root != some element.header.id &&
-      removesElement program withdrawal (program.elements.length + 1) element.header.id
+      surelyRemoves program withdrawal element.header.id
 
 /-- A path against a second occurrence of itself that the elements `held` tell apart: one occurrence's path may not
 write a name, nor remove an element holding the other occurrence. -/
@@ -198,7 +198,7 @@ def againstHolders (program : Program) (held : List ElementId) (wake : Closure) 
   else if !wake.checked then some "flow.concurrentInterference"
   else if wake.footprint.races wake.footprint then some "flow.concurrentWrite"
   else if wake.withdraws.any (fun withdrawal =>
-      held.any (removesElement program withdrawal (program.elements.length + 1))) then
+      held.any (mayRemove program withdrawal)) then
     some "flow.concurrentInterference"
   else none
 
@@ -322,7 +322,7 @@ def mayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Bool :
 are arms of one Event-Based Gateway. -/
 def contested (reading : Reading) (program : Program) (left right : Visit) : Bool :=
   let removes (first second : Visit) : Bool := (firstWithdrawals reading program first).any fun withdrawal =>
-    (anchorOf program second).any (removesElement program withdrawal (program.elements.length + 1) ·.header.id)
+    (anchorOf program second).any (surelyRemoves program withdrawal ·.header.id)
   removes left right || removes right left ||
     (anchors program left).any fun id => (anchors program right).contains id &&
       (program.element? id).any (·.gateway?.any fun (_, payload) => (routing payload).waits)
@@ -360,7 +360,7 @@ def armingFanOut (reading : Reading) (program : Program) (element : Element) : O
   let paths := fired.map fun visit => (visit, pathOf reading program [visit])
   let entry := pathOf reading program (begun.map Visit.enters)
   let clears (visit : Visit) : Bool := (firstWithdrawals reading program visit).any fun withdrawal =>
-    begun.all fun child => removesElement program withdrawal (program.elements.length + 1) child.header.id
+    begun.all fun child => surelyRemoves program withdrawal child.header.id
   let rec rivals : List (Visit × Closure) → Option String
     | [] => none
     | (visit, path) :: rest =>
@@ -429,7 +429,7 @@ def instanceClosure (reading : Reading) (program : Program) (element : Element) 
   -- An instance meets a sibling when it may remove the body, which holds them all, or act on what the sibling opens or
   -- completes.
   let meetsSibling (closure : Closure) : Bool :=
-    closure.withdraws.any (removesElement program · (program.elements.length + 1) element.header.id) ||
+    closure.withdraws.any (mayRemove program · element.header.id) ||
       closure.resumes.any closure.begun.contains || closure.compensates.any closure.completed.contains
   let conflicts (closure : Closure) : Bool :=
     !closure.checked || closure.footprint.races closure.footprint || meetsSibling closure
