@@ -812,22 +812,51 @@ theorem paired_enabled (steps : GhostSteps hooks ctx cover) {log : Step.RunLog} 
     (unordered d log' state lineage' x y parting.left parting.right parting.a parting.b reach holds' together
       parting.inLeft parting.inRight parting.parts)⟩
 
+/-- The `exposed` half of the `withdraws` bridge for every pair of units enabled together at a state the closure
+relation reaches (K5b, from the scope tree's agreement with the IL nesting): for two items whose lineages part at the
+siblings `a` and `b`, a removal the first makes within a region its account against `b` withdraws reaches the second's
+work only at an element the second's account exposes. -/
+def ExposedPairs (hooks : Hooks) (ctx : Ctx) (bounded : State → Region → (Place → Prop) → Prop)
+    (effect : State → Item → Effect) (log : Step.RunLog) (start : State) : Prop :=
+  ∀ d log' state (lineage : Item → List (Branch ctx.program) → Prop) x y lx ly (a b : Branch ctx.program),
+    Reaches hooks ctx none log start d log' state →
+    Holds ctx.program (Live ctx state) (fun account item => Sound ctx.program (bounded state) account (effect state item))
+      lineage →
+    Together hooks ctx d state x y → lineage x lx → lineage y ly → Parts lx ly a b →
+    ExposedApart ctx.program (bounded state) (a.against b) (b.against a) (effect state x) (effect state y)
+
+theorem Together.symm {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {state : State} {x y : Item}
+    (together : Together hooks ctx d state x y) : Together hooks ctx d state y x :=
+  ⟨fun same => together.1 same.symm, together.2.2, together.2.1⟩
+
 /-- **The diamond's premise for every pair of units enabled together** (KD8): under `Laws.Flow.Apart`, when each
-item's cover is K5b's footprint-soundness bound of its run-time effect, what two units enabled together at a reachable
-state do meets `Apart'`, through the seven `Account` bridges. -/
-theorem apart'_enabled {bounded : Region → (Place → Prop) → Prop} {effect : State → Item → Effect} (laws : NameLaws)
-    (steps : GhostSteps hooks ctx fun state account item => Sound ctx.program bounded account (effect state item))
+item's cover is K5b's footprint-soundness bound of its run-time effect, read at the state through `bounded`, and the
+pair meets `ExposedPairs`, what two units enabled together at a reachable state do meets `Apart'`, through the seven
+`Account` bridges. -/
+theorem apart'_enabled {bounded : State → Region → (Place → Prop) → Prop} {effect : State → Item → Effect}
+    (laws : NameLaws)
+    (steps : GhostSteps hooks ctx fun state account item => Sound ctx.program (bounded state) account (effect state item))
     (apart : Apart ctx.program) {log : Step.RunLog} {start : State}
     {lineage : Item → List (Branch ctx.program) → Prop}
     (holds : Holds ctx.program (Live ctx start)
-      (fun account item => Sound ctx.program bounded account (effect start item)) lineage)
-    (unordered : Unordered hooks ctx (fun state account item => Sound ctx.program bounded account (effect state item))
-      log start)
+      (fun account item => Sound ctx.program (bounded start) account (effect start item)) lineage)
+    (unordered : Unordered hooks ctx
+      (fun state account item => Sound ctx.program (bounded state) account (effect state item)) log start)
+    (exposed : ExposedPairs hooks ctx bounded effect log start)
     {d : Option UnitKey} {log' : Step.RunLog} {state : State} (reach : Reaches hooks ctx none log start d log' state)
     {x y : Item} (together : Together hooks ctx d state x y) : Apart' (effect state x) (effect state y) := by
-  obtain ⟨a, b, ⟨soundX, soundY⟩, concurrent⟩ := paired_enabled steps holds unordered reach together
-  rcases concurrent with forward | backward
-  · exact apart'_of_concurrent laws apart forward soundX soundY
-  · exact (apart'_of_concurrent laws apart backward soundY soundX).symm
+  obtain ⟨lineage', holds'⟩ := holds_reachable steps reach holds
+  obtain ⟨parting⟩ :=
+    holds'.parted x y (live_of_enabled together.2.1) (live_of_enabled together.2.2) together.1
+  have paired := parting.paired
+    (unordered d log' state lineage' x y parting.left parting.right parting.a parting.b reach holds' together
+      parting.inLeft parting.inRight parting.parts)
+  have forth := exposed d log' state lineage' x y parting.left parting.right parting.a parting.b reach holds' together
+    parting.inLeft parting.inRight parting.parts
+  have back := exposed d log' state lineage' y x parting.right parting.left parting.b parting.a reach holds'
+    together.symm parting.inRight parting.inLeft parting.parts.symm
+  rcases paired with forward | backward
+  · exact apart'_of_concurrent laws apart forward parting.coverLeft parting.coverRight forth back
+  · exact (apart'_of_concurrent laws apart backward parting.coverRight parting.coverLeft back forth).symm
 
 end Kernel.Proofs.Concurrency.Paired

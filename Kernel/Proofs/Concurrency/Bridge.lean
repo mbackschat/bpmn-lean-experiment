@@ -14,10 +14,12 @@ A unit's run-time `Effect` is what K5b's footprint-soundness lemmas (KD2′) rea
 and writes by scope occurrence and name, the elements whose occurrences it begins and completes, the removals it makes,
 each as the set of places it removes, the anchors of the subscriptions it resumes, the subjects of the records it
 compensates, and the places its work lies at. `Sound` is the bound K5b proves of each unit against the account its ghost
-lineage gives it (`Ghost.Holds`), one clause per account field. The removal clauses go through `bounded`, the run-time
-reading of a region over the scope tree: that a removal bounded by a region removes a place only when the region removes an
-element the other unit exposes is the scope tree's agreement with the IL nesting (T55's `Placed` and `NestedKey`), K5b's
-discharge of `Sound.exposed`. Nothing executable imports this module.
+lineage gives it (`Ghost.Holds`), one clause per account field but `exposed`. The removal clauses go through `bounded`,
+the run-time reading of a region over the scope tree at the state the units run on. That a removal one unit
+makes within a region it withdraws reaches a place of the other unit's work only at an element the other exposes is a
+fact of the pair, not of either unit (`ExposedApart`): an account that exposes only the holders telling two occurrences
+of one work apart (`Laws.Flow.itselfHeld`) is reached by its own removals inside its own holder occurrence, which remove
+no holder, so no per-unit clause bounds it. Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -67,8 +69,14 @@ structure Sound (program : Program) (bounded : Region → (Place → Prop) → P
   withdraws : ∀ removed, effect.removes removed → ∃ region, account.withdraws region ∧ bounded region removed
   resumes : ∀ id, effect.resumes id → account.resumes id
   compensates : ∀ id, effect.compensates id → account.compensates id
-  exposed : ∀ region removed place, bounded region removed → effect.places place → removed place →
-    ∃ id, account.exposed id ∧ Removes program region id
+
+/-- **A removal `own`'s effect `e` makes within a region its account withdraws reaches a place of `other`'s work only at
+an element `other`'s account exposes and the region removes** (K5b, per pair of units enabled together): the `exposed`
+half of the `withdraws` bridge, stated of the pair since `bounded` reads where a removal lies, not which unit made it. -/
+def ExposedApart (program : Program) (bounded : Region → (Place → Prop) → Prop) (own other : Account) (e e' : Effect) :
+    Prop :=
+  ∀ region removed place, own.withdraws region → e.removes removed → bounded region removed → e'.places place →
+    removed place → ∃ id, other.exposed id ∧ Removes program region id
 
 /-! ## Name sets
 
@@ -129,12 +137,13 @@ theorem bridge_compensates {program : Program} {bounded : Region → (Place → 
     account.compensates id :=
   sound.compensates id undone
 
-/-- **exposed**: a bounded removal reaching a place of the effect's work removes an element the account exposes. -/
-theorem bridge_exposed {program : Program} {bounded : Region → (Place → Prop) → Prop} {account : Account}
-    {effect : Effect} (sound : Sound program bounded account effect) {region : Region} {removed : Place → Prop}
-    {place : Place} (within : bounded region removed) (lies : effect.places place) (reached : removed place) :
-    ∃ id, account.exposed id ∧ Removes program region id :=
-  sound.exposed region removed place within lies reached
+/-- **exposed**: a removal `own` makes within a region it withdraws, reaching a place of `other`'s work, removes an
+element `other` exposes. -/
+theorem bridge_exposed {program : Program} {bounded : Region → (Place → Prop) → Prop} {own other : Account}
+    {e e' : Effect} (exposed : ExposedApart program bounded own other e e') {region : Region} {removed : Place → Prop}
+    {place : Place} (withdrawn : own.withdraws region) (removes : e.removes removed) (within : bounded region removed)
+    (lies : e'.places place) (reached : removed place) : ∃ id, other.exposed id ∧ Removes program region id :=
+  exposed region removed place withdrawn removes within lies reached
 
 /-! ## Assembly -/
 
@@ -142,7 +151,7 @@ theorem bridge_exposed {program : Program} {bounded : Region → (Place → Prop
 nothing `other`'s begins, compensates nothing it completes and removes no place of its work. -/
 theorem quiet_of_not_interferes {program : Program} {bounded : Region → (Place → Prop) → Prop} {left right : Account}
     {own other : Effect} (apart : ¬ Interferes program left right) (sound : Sound program bounded left own)
-    (sound' : Sound program bounded right other) :
+    (sound' : Sound program bounded right other) (exposed : ExposedApart program bounded left right own other) :
     (∀ id, ¬ (own.resumes id ∧ other.begins id)) ∧ (∀ id, ¬ (own.compensates id ∧ other.completes id)) ∧
       ∀ removed place, ¬ (own.removes removed ∧ other.places place ∧ removed place) := by
   refine ⟨fun id ⟨resumed, begun⟩ => apart (.inr (.inl ⟨id, bridge_resumes sound resumed, bridge_begins sound' begun⟩)),
@@ -150,17 +159,18 @@ theorem quiet_of_not_interferes {program : Program} {bounded : Region → (Place
       apart (.inr (.inr ⟨id, bridge_compensates sound undone, bridge_completes sound' done⟩)),
     fun removed place ⟨removes, lies, reached⟩ => ?_⟩
   obtain ⟨region, withdrawn, within⟩ := bridge_withdraws sound removes
-  obtain ⟨id, exposed, removing⟩ := bridge_exposed sound' within lies reached
-  exact apart (.inl ⟨region, id, withdrawn, exposed, removing⟩)
+  obtain ⟨id, exposes, removing⟩ := bridge_exposed exposed withdrawn removes within lies reached
+  exact apart (.inl ⟨region, id, withdrawn, exposes, removing⟩)
 
 /-- **The bridge**: two accounts that neither race nor interfere either way bound effects that meet the diamond's
-premise. -/
+premise, given the pair's `exposed` half in each direction. -/
 theorem apart'_of_accounts {program : Program} {bounded : Region → (Place → Prop) → Prop} {left right : Account}
     {own other : Effect} (laws : NameLaws) (races : ¬ Races left right) (acts : ¬ Interferes program left right)
     (acts' : ¬ Interferes program right left) (sound : Sound program bounded left own)
-    (sound' : Sound program bounded right other) : Apart' own other := by
-  obtain ⟨resumes, compensates, withdraws⟩ := quiet_of_not_interferes acts sound sound'
-  obtain ⟨resumes', compensates', withdraws'⟩ := quiet_of_not_interferes acts' sound' sound
+    (sound' : Sound program bounded right other) (exposed : ExposedApart program bounded left right own other)
+    (exposed' : ExposedApart program bounded right left other own) : Apart' own other := by
+  obtain ⟨resumes, compensates, withdraws⟩ := quiet_of_not_interferes acts sound sound' exposed
+  obtain ⟨resumes', compensates', withdraws'⟩ := quiet_of_not_interferes acts' sound' sound exposed'
   exact ⟨bridge_footprint laws races sound sound', fun id => ⟨resumes id, resumes' id⟩,
     fun id => ⟨compensates id, compensates' id⟩, fun removed place => ⟨withdraws removed place, withdraws' removed place⟩⟩
 
@@ -180,8 +190,9 @@ theorem Apart'.symm {own other : Effect} (apart : Apart' own other) : Apart' oth
 theorem apart'_of_concurrent {program : Program} {bounded : Region → (Place → Prop) → Prop} {mechanism : QueuingMechanism}
     {left right : Account} {own other : Effect} (laws : NameLaws) (apart : Apart program)
     (concurrent : Concurrent program mechanism left right) (sound : Sound program bounded left own)
-    (sound' : Sound program bounded right other) : Apart' own other :=
+    (sound' : Sound program bounded right other) (exposed : ExposedApart program bounded left right own other)
+    (exposed' : ExposedApart program bounded right left other own) : Apart' own other :=
   have separate := apart mechanism (mechanism_mem_all mechanism) left right concurrent
-  apart'_of_accounts laws separate.1 separate.2.1 separate.2.2 sound sound'
+  apart'_of_accounts laws separate.1 separate.2.1 separate.2.2 sound sound' exposed exposed'
 
 end Kernel.Proofs.Concurrency.Bridge
