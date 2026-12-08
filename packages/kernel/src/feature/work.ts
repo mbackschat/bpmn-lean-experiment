@@ -218,7 +218,7 @@ function textField(code: string): (value: Value) => Result<string | null> {
         return committed(null);
       case ValueTag.Double:
       case ValueTag.Date:
-        // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+        // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
         return failed(FailureTag.Unsupported, "value-kind");
       case ValueTag.Bool:
       case ValueTag.Int:
@@ -241,14 +241,14 @@ function dateField(code: string): (value: Value) => Result<string | null> {
   return (value) => {
     switch (value.tag) {
       case ValueTag.String:
-        // dynamic-only: a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
+        // dynamic-only(extension CIB-LIM-0092): a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
         // states statically (`work.user.dueDate`, `work.user.followUpDate`)
         return utcInstant(value.value) ? committed(value.value) : failed(FailureTag.Unsupported, "task-date-text");
       case ValueTag.Null:
         return committed(null);
       case ValueTag.Double:
       case ValueTag.Date:
-        // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+        // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
         return failed(FailureTag.Unsupported, "value-kind");
       case ValueTag.Bool:
       case ValueTag.Int:
@@ -264,7 +264,7 @@ function dateField(code: string): (value: Value) => Result<string | null> {
 
 /** A Number's priority, which CIB reads through `intValue`. */
 function withinPriority(n: bigint): Result<number | null> {
-  // dynamic-only: CIB's `intValue` keeps the low 32 bits, a wrapped priority the kernel does not publish
+  // dynamic-only(extension CIB-LIM-0093): CIB's `intValue` keeps the low 32 bits, a wrapped priority the kernel does not publish
   return withinJavaInt(n) ? committed(Number(n)) : failed(FailureTag.Unsupported, "task-priority-range");
 }
 
@@ -276,11 +276,11 @@ function withinPriority(n: bigint): Result<number | null> {
 function priorityField(value: Value): Result<number | null> {
   switch (value.tag) {
     case ValueTag.String: {
-      // dynamic-only: `Integer.parseInt` reads Unicode digits the kernel does not decide
+      // dynamic-only(extension CIB-LIM-0093): `Integer.parseInt` reads Unicode digits the kernel does not decide
       if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "task-priority-text");
       const parsed = taskPriority(value.value);
       if (parsed !== null) return committed(Number(parsed));
-      // dynamic-only: a `+` sign Java reads and the kernel refuses, as for a literal (`work.user.priority`)
+      // dynamic-only(extension CIB-LIM-0093): a `+` sign Java reads and the kernel refuses, as for a literal (`work.user.priority`)
       if (parseJavaInt(value.value) !== null) return failed(FailureTag.Unsupported, "task-priority-sign");
       return failed(FailureTag.RolledBack, "task-priority-text");
     }
@@ -288,16 +288,16 @@ function priorityField(value: Value): Result<number | null> {
       return withinPriority(BigInt(value.value));
     case ValueTag.Decimal: {
       const unit = 10n ** BigInt(value.scale);
-      // dynamic-only: CIB's `BigDecimal.intValue` truncates a fraction
+      // dynamic-only(extension CIB-LIM-0093): CIB's `BigDecimal.intValue` truncates a fraction
       if (value.coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "task-priority-fraction");
       return withinPriority(value.coefficient / unit);
     }
     case ValueTag.Null:
-      // dynamic-only: CIB keeps its own default priority, which the kernel does not publish
+      // dynamic-only(extension CIB-LIM-0093): CIB keeps its own default priority, which the kernel does not publish
       return failed(FailureTag.Unsupported, "task-priority-default");
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
     case ValueTag.Bool:
     case ValueTag.StringList:
@@ -314,11 +314,11 @@ function candidateMember(value: Value): Result<string> {
     case ValueTag.String:
       return committed(value.value);
     case ValueTag.Null:
-      // dynamic-only: the cast passes `null`, which CIB adds as an identity link naming neither a user nor a group
+      // dynamic-only(interpretation CIB-LIM-0094): the cast passes `null`, which CIB adds as an identity link naming neither a user nor a group
       return failed(FailureTag.Unsupported, "task-candidate-null");
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
     case ValueTag.Bool:
     case ValueTag.Int:
@@ -352,7 +352,7 @@ function candidateField(value: Value): Result<readonly string[]> {
     }
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
     case ValueTag.Null:
     case ValueTag.Bool:
@@ -374,7 +374,7 @@ function candidates(ctx: Ctx, context: EvalContext, entries: readonly ValueSourc
     if (!names.ok) return names;
     found.push(...names.value);
   }
-  // dynamic-only: CIB publishes an empty entry as a candidate with the empty ID, which the canonical result cannot
+  // dynamic-only(interpretation CIB-LIM-0094): CIB publishes an empty entry as a candidate with the empty ID, which the canonical result cannot
   // hold, as for a literal (`work.user.emptyCandidate`, CIB-EXT-0011)
   return found.some((name) => name.length === 0) ? failed(FailureTag.Unsupported, "task-candidate-empty") : committed(found);
 }
@@ -622,7 +622,7 @@ export function completeUserTask(
   const submission = ctx.program.options.submission;
   switch (submission) {
     case SubmissionRule.InstallsVariables: {
-      // Dynamic-only: a submission's names are the run's data.
+      // dynamic-only(extension CIB-LIM-0020): a submission's names are the run's data.
       if (shadowsCounter(ctx, payload.envelope, values)) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
       const written = completionOutputs(ctx, state.logicalTimeMs, ResultValues.ActivityLocals, payload.envelope.outputs, outputScope(ctx, state, item), values, []);
       if (!written.ok) return failedWith(written.failure);
@@ -738,7 +738,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
     case EffectOutcomeTag.TechnicalFailure:
       return technicalFailure(ctx, item, outcome.message, state);
     case EffectOutcomeTag.Unsupported:
-      // dynamic-only: what a host could not represent is known only once the effect ran
+      // what a host could not represent is known only once the effect ran
       return failed(FailureTag.Unsupported, outcome.code);
   }
   return assertNever(outcome);
@@ -804,7 +804,7 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
   const detail = openKindView(item.kind).effect;
   switch (ctx.program.options.technicalFailure) {
     case TechnicalFailure.HostFailure:
-      // Dynamic-only: a host failure is an input; no admission can tell whether it will arrive.
+      // dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
       return failed(FailureTag.Unsupported, "effect-technical-failure");
     case TechnicalFailure.Incident: {
       if (detail === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-effect");
@@ -849,10 +849,10 @@ export function retryIncident(_ctx: Ctx, item: OpenItem, incident: IncidentDetai
 function retryJob(job: JobSubject): Outcome {
   switch (job.tag) {
     case JobSubjectTag.Continuation:
-      // dynamic-only: no feature opens a job's incident until the job model's stage (AD8) retries it
+      // dynamic-only(mechanism PLAN:J): no feature opens a job's incident until the job model's stage (AD8) retries it
       return failed(FailureTag.Unsupported, "job-incident-retry");
     case JobSubjectTag.Timer:
-      // dynamic-only: no feature opens a Timer's incident until the job model's stage (AD8) retries it
+      // dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident until the job model's stage (AD8) retries it
       return failed(FailureTag.Unsupported, "timer-incident-retry");
   }
   return assertNever(job);
@@ -904,7 +904,7 @@ export function triggerActivity(
       const accepted = ctx.program.options.messageCorrelation === MessageCorrelation.ModeledKey
         ? (delivery.correlation.length === 0
           ? committed(true)
-          : failed<boolean>(FailureTag.Unsupported, "profile-message-correlation-api-criteria")) // dynamic-only: a delivery's criteria are its caller's
+          : failed<boolean>(FailureTag.Unsupported, "profile-message-correlation-api-criteria")) // dynamic-only(capacity): a delivery's criteria are its caller's
         : hooks.criteriaHold(state, ownScope(state, item.id.occurrence, item.scope), delivery.correlation);
       if (!accepted.ok) return failedWith(accepted.failure);
       if (!accepted.value) return failed(FailureTag.Rejected, "message-correlation-mismatch");

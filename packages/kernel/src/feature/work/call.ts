@@ -61,12 +61,12 @@ import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, evalContext, 
  * Evaluate a Call's copy list against `variables`, each value copy by its dialect (`ctxEvaluateMappings`); its
  * `variables="all"` entries are refused at admission (`work.call.propagateAll`). A Data Association's unavailable source
  * makes the set unavailable, which the state cannot hold at a Call yet, so the step is refused as `unsupported` with
- * `unavailable` (dynamic-only: whether a source variable is set depends on the run).
+ * `unavailable` (dynamic-only, since whether a source variable is set depends on the run).
  */
 function copy(ctx: Ctx, unavailable: string, context: EvalContext, copies: readonly VariableCopy[]): Result<readonly Binding[]> {
   const evaluated = ctxEvaluateMappings(ctx, context, copiedMappings(copies));
   if (!evaluated.ok) return evaluated;
-  // dynamic-only: whether a source is set is the run's data
+  // dynamic-only(via copy): whether a source is set is the run's data
   return evaluated.value === null ? failed(FailureTag.Unsupported, unavailable) : committed(evaluated.value);
 }
 
@@ -105,11 +105,12 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
 export function invoke(ctx: Ctx, header: Header, payload: ActivityPayload, work: CallWork, occurrence: Occurrence, state: State): Outcome {
   const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
   if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
-    return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only: an identifier grows with its chain of Calls
+    return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): an identifier grows with its chain of Calls
   }
   const process = calledProcess(ctx, header, work);
   if (!process.ok) return process;
   const children = programProcessChildren(ctx.program, process.value);
+  // dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
   const inputs = copy(ctx, "call-input-unavailable", evalContext(state, ctx.program, occurrence.scope), work.inputs);
   if (!inputs.ok) return inputs;
   const businessKey = ctxEvaluateBusinessKey(
@@ -135,6 +136,7 @@ export function returnFromCall(
   owner: Occurrence,
   state: State,
 ): Outcome {
+  // dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
   const outputs = copy(ctx, "call-output-unavailable", evalContext(state, ctx.program, root.id), work.outputs);
   if (!outputs.ok) return outputs;
   return committed(signal(state, completeSignal(owner.id, leaveOutgoing, outputs.value, WriteRule.Outward)));
@@ -155,6 +157,7 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
   if (work === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-call");
   const caller = scopeOccurrenceParent(root);
   if (caller === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-caller");
+  // dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
   const outputs = copy(ctx, "call-output-unavailable", evalContext(state, ctx.program, root.id), work.outputs);
   if (!outputs.ok) return outputs;
   return committed([caller, outputs.value] as const);

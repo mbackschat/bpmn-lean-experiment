@@ -326,10 +326,10 @@ step empties the reach reports first, which only `settleIndexed` reads, once the
 micro-step runs from a state that reports nothing (`Laws.Step.Unreported`), and a state settles as it does with its
 reports emptied (`Laws.Step.settle_unreport`). -/
 def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Except Failure (State × RunLog)
-  | 0, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
+  | 0, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
   | fuel + 1, work, log, entered =>
     let state := { entered with reporting := [] }
-    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only: so does its size
+    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
     else if state.status != .running then .ok (state, log)
     else
       let work := work - state.entryCount
@@ -390,10 +390,10 @@ runs it, `batch` naming the signal batch it is draining, and otherwise the closu
 (`schedule-sweep.integration-test.ts`) runs the TypeScript transcription under `choose`. -/
 def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
     Option UnitKey → Nat → Nat → RunLog → State → Except Failure (State × RunLog)
-  | _, 0, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
+  | _, 0, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
   | batch, fuel + 1, work, log, entered =>
     let state := { entered with reporting := [] }
-    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only: so does its size
+    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
     else if state.status != .running then .ok (state, log)
     else
       let work := work - state.entryCount
@@ -468,9 +468,9 @@ the arrivals it reported (`rereadRuns`). It runs as `settle` runs from a state t
 def settleIndexed (hooks : Hooks) (ctx : Ctx) :
     Nat → Nat → RunLog → TokenQueue → IdleRanked → ParkedIndex → OfferQueue → State →
       Except Failure (State × RunLog)
-  | 0, _, _, _, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
+  | 0, _, _, _, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
   | fuel + 1, work, log, queue, idle, runs, offers, state =>
-    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only: so does its size
+    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only(capacity CIB-LIM-0016): so does its size
     else if state.status != .running then .ok (state, log)
     else
       let work := work - state.entryCount
@@ -603,7 +603,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
   | .effectResult data =>
     effectContinuation ctx data fun data =>
       onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
-  -- dynamic-only: an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
+  -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
   | .cancelInstance _ => .error (.unsupported "cancel-instance")
 
 end Kernel.Step

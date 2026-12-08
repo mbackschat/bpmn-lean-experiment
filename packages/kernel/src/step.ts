@@ -464,9 +464,9 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   let work = closureWorkBound;
   let batch: UnitKey | null = null;
   for (let fuel = bound; ; fuel -= 1) {
-    if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: a closure's length depends on the run
+    if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
     work -= entryCount(state);
-    if (work < 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: so does its size
+    if (work < 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): so does its size
     const schedule = ctx.program.options.branchSchedule;
     if (state.status !== InstanceStatus.Running) return orderJournal(schedule, opening, state, log);
     // every unit's body orders the closure's pending positions by the units `log` records (DC13)
@@ -607,8 +607,9 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
     case InputTag.EffectResult:
       return effectContinuation(ctx, input.payload, (data) =>
         onRunning(hooks, ctx, InputTag.EffectResult, false, data.atMs, before, (state) => deliverEffectResult(hooks, ctx, data, state), choice));
-    case InputTag.CancelInstance: // HD4's general cancellation, refused until its stage fills it
-      return failed(FailureTag.Unsupported, "cancel-instance"); // dynamic-only: an input, which no admission sees
+    case InputTag.CancelInstance:
+      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
+      return failed(FailureTag.Unsupported, "cancel-instance");
   }
   return assertNever(input);
 }

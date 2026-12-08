@@ -198,7 +198,7 @@ structure Ctx where
   /-- The value a structured mapping source builds from its node table (`MappingSource`), which `evaluateSource` reads;
   by default `unsupported` (`mapping.structuredParameter`), the answer of a registry that builds none. -/
   construct : EvalContext → List ParameterNode → Evaluation :=
-    -- dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
+    -- a registry that builds no structured value answers this for a source admission admitted.
     fun _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: how a catch trigger catches a raised event (an exact Error or Escalation code before a catch-all),
   or `none` when it does not catch it. -/
@@ -236,7 +236,7 @@ def Ctx.recordedIssuer (ctx : Ctx) (state : State) (behind : Bool) : Except Fail
   | none => .ok none
   | some issuer =>
     if behind then .ok none
-    -- dynamic-only: whether a closure crossed a boundary before the unit depends on the run's data and order
+    -- dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the unit depends on the run's data and order
     else if crossed ctx.program state then .error (.unsupported "issuer-after-async-boundary")
     else .ok (some issuer)
 
@@ -363,8 +363,7 @@ def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : S
       match value with
       | .string key => .ok (some key)
       | .null => .ok none
-      -- dynamic-only: a key's value type is the run's data.
-      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
         .error (.rolledBack castFailure)
@@ -569,7 +568,7 @@ structure Hooks where
   /-- `Ctx.construct`, given the issuer as `evaluate` is: a structured value's leaves are expressions, which read the
   authenticated user as any other expression does. -/
   construct : Option Issuer → EvalContext → List ParameterNode → Evaluation :=
-    -- dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
+    -- a registry that builds no structured value answers this for a source admission admitted.
     fun _ _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: `Ctx.catches`. -/
   catches : Raised → Trigger → Option Catch := fun _ _ => none

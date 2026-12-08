@@ -908,7 +908,7 @@ def f (x : Nat) : Except Failure Nat := .error (.unsupported "work-user-assignee
 def g (x : Nat) : Except Failure Nat := .error (.unsupported "not-admitted")
 `,
   "packages/kernel/src/hooks.ts": `export const a = failed(FailureTag.Unsupported, "also-not-admitted");
-// dynamic-only: a host evaluator answers after admission.
+// dynamic-only(capacity): a host evaluator answers after admission.
 export const b = failed(FailureTag.Unsupported, "marked-dynamic");
 `,
 }, /Kernel\/Feature\/Flow\.lean:3: runtime unsupported "not-admitted"[\s\S]*"also-not-admitted"/u);
@@ -917,7 +917,7 @@ test("guard 20 matches admission codes across spellings and honours the dynamic-
   const findings = refusalParityFindings(fixture({
     "Kernel/Feature/Flow.lean": `module
 def f : Except Failure Nat := .error (.unsupported "work-user-assignee")
--- dynamic-only: the host answers this after admission.
+-- dynamic-only(capacity): the host answers this after admission.
 def g : Except Failure Nat := .error (.unsupported "marked-dynamic")
 `,
   }));

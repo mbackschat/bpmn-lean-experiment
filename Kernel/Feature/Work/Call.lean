@@ -21,12 +21,12 @@ namespace Kernel.Feature.Work.Call
 /-- Evaluate a Call's copy list against `variables`, each value copy by its dialect (`Ctx.evaluateMappings`); its
 `variables="all"` entries are refused at admission (`work.call.propagateAll`). A Data Association's unavailable source
 makes the set unavailable, which the state cannot hold at a Call yet, so the step is refused as `unsupported` with
-`unavailable` (dynamic-only: whether a source variable is set depends on the run). -/
+`unavailable` (dynamic-only, since whether a source variable is set depends on the run). -/
 def copy (ctx : Ctx) (unavailable : String) (context : EvalContext) (copies : List VariableCopy) :
     Except Failure (List (String × Value)) := do
   match ← ctx.evaluateMappings context (copiedMappings copies) with
   | some bindings => .ok bindings
-  | none => .error (.unsupported unavailable) -- dynamic-only: whether a source is set is the run's data
+  | none => .error (.unsupported unavailable) -- dynamic-only(via copy): whether a source is set is the run's data
 
 /-- The called process the Call on `header`'s element names, the one its selector admits at its caller's deployment
 (`Program.calledProcessFor`, `Program.callerDeployment`). An expression-named called element, a call of the root process
@@ -52,9 +52,10 @@ def invoke (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : Cal
     (state : State) : Outcome := do
   let called := (state.instanceOf occurrence.scope).calledBy (ctx.program.publicId occurrence.element) occurrence.activation
   if !ctx.nameFits state called ctx.program.options.bounds.instanceIdentityBytes then
-    .error (.unsupported "instance-identity-bound") -- dynamic-only: an identifier grows with its chain of Calls
+    .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): an identifier grows with its chain of Calls
   let process ← calledProcess ctx header work
   let children := ctx.program.processChildren process
+  -- dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
   let inputs ← copy ctx "call-input-unavailable" (state.evalContext ctx.program occurrence.scope) work.inputs
   let businessKey ← ctx.evaluateBusinessKey (state.evalContext ctx.program occurrence.scope) "call-business-key-type"
     work.businessKeys.getLast?
@@ -71,6 +72,7 @@ def invoke (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : Cal
 /-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. -/
 def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
     (owner : Occurrence) (state : State) : Outcome := do
+  -- dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
   let outputs ← copy ctx "call-output-unavailable" (state.evalContext ctx.program root.id) work.outputs
   .ok (state.signal (.complete owner.id .outgoing outputs .outward))
 
@@ -85,6 +87,7 @@ def raisedOutputs (ctx : Ctx) (root : ScopeOccurrence) (state : State) :
   let some work := ((root.element.bind ctx.program.element?).bind (·.activity?)).bind (·.2.work.call?)
     | .error (.semanticFailure .invariant "called-root-without-call")
   let some caller := root.parent | .error (.semanticFailure .invariant "called-root-without-caller")
+  -- dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
   let outputs ← copy ctx "call-output-unavailable" (state.evalContext ctx.program root.id) work.outputs
   .ok (caller, outputs)
 

@@ -278,7 +278,7 @@ def compact (schedule : BranchSchedule) (start : State) (log : RunLog) (state : 
   if state.issued.isEmpty then .ok state
   else if state.issued.any (fun issue _ => issue.unit? == some (.ofRoot .seed)) then
     .error (.semanticFailure .invariant "issue-outside-unit")
-  -- dynamic-only: a 64-bit fingerprint collision between two units of one closure, which no model property predicts
+  -- dynamic-only(capacity): a 64-bit fingerprint collision between two units of one closure, which no model property predicts
   else if issuerCollision state.issued then .error (.unsupported "unit-fingerprint-collision")
   else
     let (assigned, next) := assign schedule start log state
@@ -303,7 +303,7 @@ def boundIdentities (bound : Nat) (state : State) : Outcome :=
   if !state.calledIn.isEmpty && state.journal.any fun transition => transition.started.any fun fact =>
       state.calledIn.getD fact.occurrence.processInstanceId 0 != 0 &&
         fact.occurrence.processInstanceId.text.utf8ByteSize > bound then
-    .error (.unsupported "instance-identity-bound") -- dynamic-only: a Call's activation number grows with its closure
+    .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): a Call's activation number grows with its closure
   else .ok state
 
 /-- The scope occurrences a settled closure may leave idle: those `state` reports under any unit and those its queued

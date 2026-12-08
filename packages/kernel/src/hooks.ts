@@ -450,7 +450,7 @@ export interface Ctx {
  */
 export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Result<Issuer | null> {
   if (ctx.issuer === null || behind) return committed(null);
-  // dynamic-only: whether a closure crossed a boundary before the unit depends on the run's data and order
+  // dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the unit depends on the run's data and order
   if (crossed(ctx.program, state)) return failed(FailureTag.Unsupported, "issuer-after-async-boundary");
   return committed(ctx.issuer);
 }
@@ -637,7 +637,7 @@ export function ctxEvaluateBusinessKey(
           return committed(null);
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Bool:
         case ValueTag.Int:
@@ -645,7 +645,6 @@ export function ctxEvaluateBusinessKey(
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
-          // dynamic-only: a key's value type is the run's data.
           return failed(FailureTag.RolledBack, castFailure);
       }
       return assertNever(result);
@@ -994,7 +993,7 @@ export const defaultHooks: Hooks = {
   cancelled: (_ctx, _occurrence, state) => committed(state),
   written: (_ctx, _writes, state) => committed(state),
   evaluate: () => ({ tag: EvaluationTag.Failure, code: "no-evaluator" }),
-  // dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
+  // a registry that builds no structured value answers this for a source admission admitted.
   construct: () => ({ tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter" }),
   catches: () => null,
   eventStart: () => null,

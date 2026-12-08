@@ -96,7 +96,7 @@ firing of the input started never reaches its first wait, where CIB runs it ther
 (CIB-LIM-0055), so the input is `unsupported` rather than committed without that work. Work a target of which is absent
 is an invariant failure (`gone`). -/
 def SignalWork.perform (work : SignalWork) (state : State) : Outcome :=
-  -- dynamic-only: whether an interruption overtakes queued work depends on the run's data and order
+  -- dynamic-only(mechanism CIB-LIM-0055): whether an interruption overtakes queued work depends on the run's data and order
   if stale state work then .error (.unsupported "interrupted-before-wait")
   else match gone state work with
     | some code => .error (.semanticFailure .invariant code)
