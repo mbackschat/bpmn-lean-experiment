@@ -60,47 +60,48 @@ theorem pending_found (formed : WellFormed program state) {o : Occurrence} (oIn 
     rw [nodup_map_eq formed.distinct.keys otherIn oIn keys]
 
 /-- Under `orderInvariant` a pending instance's activation stands in the tagging with its body and slot index. -/
-theorem instance_tagged (formed : WellFormed program state) (owns : SlotsOwned state) (queued : BeginsQueued program state)
+theorem instance_tagged (formed : WellFormed program state) (owns : SlotsOwned state)
     {run : MultiInstanceRun} (runIn : run ∈ state.slots.multiInstances) {index : Nat} {scope : ScopeOccurrenceId}
     (slot : run.instances[index]? = some (.active scope)) {o : Occurrence} (oIn : o ∈ state.occurrences)
-    (oAt : o.scope = scope) (oOn : o.continuation = .multiInstance run.occurrence) {unit : UnitKey} {k : Nat}
-    (pending : o.activation = .fresh unit k) :
+    (oAt : o.scope = scope) (oOn : o.continuation = .multiInstance run.occurrence) (oRole : o.role = .element)
+    {unit : UnitKey} {k : Nat} (pending : o.activation = .fresh unit k) :
     ∃ p : Nat, (taggedActivations .orderInvariant (ordered log state) (issueOrder .orderInvariant log (ordered log state)))[p]? =
       some ((o.activation, slotOf (key state o)), some (run.occurrence, index)) := by
   obtain ⟨p, at_⟩ := taggedActivations_at (state := ordered log state)
     (claims := issueOrder .orderInvariant log (ordered log state)) (claim := (o.activation, slotOf (key state o)))
     (issueOrder_mem.mpr (pending_tabled formed oIn pending))
   refine ⟨p, at_.trans ?_⟩
-  have continued := queued.continued run runIn o oIn oOn (oAt ▸ List.mem_of_getElem? slot)
-  rw [instanceItem?_of (state := ordered log state) (o := o) (record := run.toRecord) (by simp only [key]; exact continued.2)
+  rw [instanceItem?_of (state := ordered log state) (o := o) (record := run.toRecord) (by simp only [key]; exact oRole)
     (pending_found formed oIn pending) oOn (mem_multiInstanceList.mp runIn)
     (by rw [record_instances, oAt]; exact slot) fun j held =>
       (owns.owned run runIn).ownScopes j index scope (by rw [record_instances, oAt] at held; exact held) slot]
 
 /-- **Two pending instances of one body are numbered in item order under `orderInvariant`** (`Step.activationPlace`,
 KD5): the earlier slot's takes the earlier place among the body's, so the commit's fold numbers it first on their one
-counter. -/
+counter, which they share since the body's instances root no called instance (`uncalled`). It reads no queue and no
+run log, so it holds of whatever state a closure reaches under any schedule (`reaches_instancesNumbered`). -/
 theorem assign_instances (formed : WellFormed program state) (owns : SlotsOwned state)
-    (queued : BeginsQueued program state) {run : MultiInstanceRun} (runIn : run ∈ state.slots.multiInstances)
+    {run : MultiInstanceRun} (runIn : run ∈ state.slots.multiInstances)
+    (uncalled : ∀ scope, Iteration.active scope ∈ run.instances → ∀ entry ∈ state.scopes, entry.id = scope →
+      entry.calledInstance = none)
     {first second : Nat} {fs ss : ScopeOccurrenceId} (lower : first < second)
     (one : run.instances[first]? = some (.active fs)) (two : run.instances[second]? = some (.active ss))
     {e l : Occurrence} (eIn : e ∈ state.occurrences) (lIn : l ∈ state.occurrences) (eAt : e.scope = fs)
     (lAt : l.scope = ss) (eOn : e.continuation = .multiInstance run.occurrence)
-    (lOn : l.continuation = .multiInstance run.occurrence) {ue ul : UnitKey} {ie il : Nat}
+    (lOn : l.continuation = .multiInstance run.occurrence) (eElement : e.element = run.element)
+    (lElement : l.element = run.element) (eRole : e.role = .element) (lRole : l.role = .element) {ue ul : UnitKey} {ie il : Nat}
     (he : e.activation = .fresh ue ie) (hl : l.activation = .fresh ul il) {ne nl : Nat}
     (tookE : (assign .orderInvariant start log (ordered log state)).1[e.activation]? = some ne)
     (tookL : (assign .orderInvariant start log (ordered log state)).1[l.activation]? = some nl) : ne < nl := by
   have slotsNamed : ∀ (issue : Issue) (slot : ActivationSlot), (ordered log state).issued[issue]? = some (.activation slot) →
       NameTabled (ordered log state) slot.processInstance := fun issue slot inside =>
     NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)
-  obtain ⟨pE, atE⟩ := instance_tagged (log := log) formed owns queued runIn one eIn eAt eOn he
-  obtain ⟨pL, atL⟩ := instance_tagged (log := log) formed owns queued runIn two lIn lAt lOn hl
-  have eCont := queued.continued run runIn e eIn eOn (eAt ▸ List.mem_of_getElem? one)
-  have lCont := queued.continued run runIn l lIn lOn (lAt ▸ List.mem_of_getElem? two)
+  obtain ⟨pE, atE⟩ := instance_tagged (log := log) formed owns runIn one eIn eAt eOn eRole he
+  obtain ⟨pL, atL⟩ := instance_tagged (log := log) formed owns runIn two lIn lAt lOn lRole hl
   have named : state.instanceOf e.scope = state.instanceOf l.scope := by
-    rw [eAt, lAt, slot_instance formed owns queued runIn one, slot_instance formed owns queued runIn two]
+    rw [eAt, lAt, slot_instance formed owns runIn uncalled one, slot_instance formed owns runIn uncalled two]
   have slotSame : slotOf (key state e) = slotOf (key state l) := by
-    simp only [slotOf, key, named, eCont.1, eCont.2, lCont.1, lCont.2]
+    simp only [slotOf, key, named, eElement, eRole, lElement, lRole]
   obtain ⟨pre, post, split, later⟩ := activationOrder_before_place atE atL (by rw [slotSame])
     (activationPlace_lt atE atL lower)
   rw [assign_replay slotsNamed] at tookE tookL
@@ -144,7 +145,8 @@ theorem committedBelow_renamed (formed : WellFormed program state) (counted : Co
   have eCont := queued.continued run runIn e eIn eOn (eAt ▸ List.mem_of_getElem? one)
   have lCont := queued.continued run runIn l lIn lOn (lAt ▸ List.mem_of_getElem? two)
   have named : state.instanceOf e.scope = state.instanceOf l.scope := by
-    rw [eAt, lAt, slot_instance formed owns queued runIn one, slot_instance formed owns queued runIn two]
+    rw [eAt, lAt, slot_instance formed owns runIn (queued.uncalled run runIn) one,
+      slot_instance formed owns runIn (queued.uncalled run runIn) two]
   have slotSame : slotOf (key state e) = slotOf (key state l) := by
     simp only [slotOf, key, named, eCont.1, eCont.2, lCont.1, lCont.2]
   intro m renamedL
@@ -175,12 +177,47 @@ theorem committedBelow_renamed (formed : WellFormed program state) (counted : Co
       refine ⟨ne, rfl, ?_⟩
       cases schedule with
       | orderInvariant =>
-        exact assign_instances formed owns queued runIn lower one two eIn lIn eAt lAt eOn lOn ha hb
+        exact assign_instances formed owns runIn (queued.uncalled run runIn) lower one two eIn lIn eAt lAt eOn lOn
+          eCont.1 lCont.1 eCont.2 lCont.2 ha hb
           (by rw [ha]; exact tookE) (by rw [hb]; exact tookL)
       | declarationDepthFirst =>
         refine assign_ranBefore slotsNamed (pending_tabled formed eIn ha) (pending_tabled formed lIn hb)
           (notAfter_ranBefore held.2 ⟨_, _, ha⟩ ⟨_, _, hb⟩) (by rw [slotSame]) (by rw [slotSame])
           (by rw [ha]; exact tookE) (by rw [hb]; exact tookL)
+
+/-- **The commit numbers two pending instances of one body in item order under `orderInvariant`**: each pending
+activation takes the ordinal the commit's fold assigns it (`renamed_cases`), and the earlier slot's the lower one
+(`assign_instances`). It reads `WellFormed`, the counters the commit numbers against, the slot invariant's ownership
+and that no instance roots a called instance, none of which reads a queue or the run log. -/
+theorem renamed_instances (formed : WellFormed program state) (counted : CountersFrom start state)
+    (owns : SlotsOwned state) {run : MultiInstanceRun} (runIn : run ∈ state.slots.multiInstances)
+    (uncalled : ∀ scope, Iteration.active scope ∈ run.instances → ∀ entry ∈ state.scopes, entry.id = scope →
+      entry.calledInstance = none)
+    {first second : Nat} {fs ss : ScopeOccurrenceId} (lower : first < second)
+    (one : run.instances[first]? = some (.active fs)) (two : run.instances[second]? = some (.active ss))
+    {e l : Occurrence} (eIn : e ∈ state.occurrences) (lIn : l ∈ state.occurrences) (eAt : e.scope = fs)
+    (lAt : l.scope = ss) (eOn : e.continuation = .multiInstance run.occurrence)
+    (lOn : l.continuation = .multiInstance run.occurrence) (eElement : e.element = run.element)
+    (lElement : l.element = run.element) (eRole : e.role = .element) (lRole : l.role = .element) {ue ul : UnitKey}
+    {ie il : Nat} (he : e.activation = .fresh ue ie) (hl : l.activation = .fresh ul il) :
+    ∃ ne nl, commitRenaming .orderInvariant start log (ordered log state) e.activation = .committed ne ∧
+      commitRenaming .orderInvariant start log (ordered log state) l.activation = .committed nl ∧ ne < nl := by
+  have slotsNamed : ∀ (issue : Issue) (slot : ActivationSlot), (ordered log state).issued[issue]? = some (.activation slot) →
+      NameTabled (ordered log state) slot.processInstance := fun issue slot inside =>
+    NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)
+  rcases renamed_cases (schedule := .orderInvariant) (log := log) (u := state) (s := ordered log state) counted
+      formed.activations rfl slotsNamed (formed.occurrencesCounted e eIn) with
+    ⟨_, committed, -, -⟩ | ⟨ue', ie', ne, ⟨ha, -, tookE, -⟩⟩
+  · simp only [key, he] at committed; cases committed
+  rcases renamed_cases (schedule := .orderInvariant) (log := log) (u := state) (s := ordered log state) counted
+      formed.activations rfl slotsNamed (formed.occurrencesCounted l lIn) with
+    ⟨_, committed, -, -⟩ | ⟨ul', il', nl, ⟨hb, -, tookL, -⟩⟩
+  · simp only [key, hl] at committed; cases committed
+  simp only [key] at ha hb
+  refine ⟨ne, nl, ?_, ?_, assign_instances formed owns runIn uncalled lower one two eIn lIn eAt lAt eOn lOn eElement
+    lElement eRole lRole ha hb (by rw [ha]; exact tookE) (by rw [hb]; exact tookL)⟩
+  · rw [ha]; simp only [commitRenaming, renameBy_fresh, tookE, Option.map_some, Option.getD_some]
+  · rw [hb]; simp only [commitRenaming, renameBy_fresh, tookL, Option.map_some, Option.getD_some]
 
 /-- A reservation still to be made after the commit was one before it: the commit queues nothing, and a held
 compensation run keeps the element its resume reserves. -/

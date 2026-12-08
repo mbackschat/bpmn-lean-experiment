@@ -390,14 +390,16 @@ theorem slot_run {program : Program} {s : State} (formed : WellFormed program s)
   rw [owns.bodyOwns second two b bIn bNamed] at owner
   exact Laws.State.nodup_map_eq owns.keyed one two (Option.some.inj owner).symm
 
-/-- An active instance's scope occurrence lies in its body's process instance. -/
+/-- An active instance's scope occurrence that roots no called instance lies in its body's process instance. -/
 theorem slot_instance {program : Program} {s : State} (formed : WellFormed program s) (owns : SlotsOwned s)
-    (queued : BeginsQueued program s) {run : MultiInstanceRun} (member : run ∈ s.slots.multiInstances)
+    {run : MultiInstanceRun} (member : run ∈ s.slots.multiInstances)
+    (uncalled : ∀ scope, Iteration.active scope ∈ run.instances → ∀ entry ∈ s.scopes, entry.id = scope →
+      entry.calledInstance = none)
     {index : Nat} {scope : ScopeOccurrenceId} (slot : run.instances[index]? = some (.active scope)) :
     s.instanceOf scope = s.instanceOf run.scope := by
   obtain ⟨e, eIn, eNamed, eLink⟩ := (owns.owned run member).instanceScopes index scope slot
   have := Laws.State.instanceOf_child formed eIn
-    (queued.uncalled run member scope (List.mem_of_getElem? slot) e eIn eNamed) eLink
+    (uncalled scope (List.mem_of_getElem? slot) e eIn eNamed) eLink
     (owns.owned run member).bodyScope
   rwa [eNamed] at this
 

@@ -91,7 +91,8 @@ theorem enterBody_placed {program : Program} {occurrence : Occurrence} {state : 
       fun _ scope slot =>
       absurd (List.mem_of_getElem? slot) (none _ rfl scope), fun _ _ scope one _ =>
       absurd (List.mem_of_getElem? one) (none _ rfl scope)⟩, fun entry inside same => ?_,
-      fun scope active => absurd active (none _ rfl scope), fun scope active => absurd active (none _ rfl scope)⟩
+      fun scope active => absurd active (none _ rfl scope), fun scope active => absurd active (none _ rfl scope),
+      fun scope active => absurd active (none _ rfl scope)⟩
     rcases Laws.State.mem_scopeList_insert_cases inside with old | rfl
     · exact absurd same (Laws.State.scopes_fresh formed entry old)
     · rfl
@@ -923,6 +924,43 @@ theorem registered_beginOrder : BeginOrder Registry.hooks :=
     Proofs.Step.registered_keysAux (fun _ _ _ held => held.1) (fun _ _ formed keys => ⟨formed, .refl _, keys⟩)
     queued_unbatched processInstance apart rest runs.unbegun runs.queued.occurs ran looped
     depthFirst fun _ _ _ held => held.2.1
+
+/-- **One body's instances begun in one closure are numbered in item order on every schedule** (KD5): under
+`orderInvariant`, in every state the closure relation reaches from a closure's start under the registered hooks,
+whichever enabled unit ran at each step, of two pending instances of one running body the one in the earlier slot is
+numbered below the other by the commit's renaming, so by the commit of a complete run (`renamed_instances`), from
+`Framed`, which the registered hooks and `Step`'s phases keep whichever unit runs, and the counters
+`Proofs.State.KeysAux` carries. It reads no journal: under `orderInvariant` the journal lists transitions in the
+schedule's run order, and the order-invariant observation compares its start facts as a multiset
+(`Concurrency.Alike.started`), so `BeginOrder`, which reads journal order, stays a `declarationDepthFirst` statement.
+An instance is stated as `Laws.MultiInstance.numbered_of_placed` states it, an occurrence of the body's element under
+the element role continuing into the body; that every occurrence continuing into the body in an active slot's scope
+occurrence is one is `BeginsQueued.continued`, carried beside clauses that read the queues in `Step.settle`'s order. -/
+theorem reaches_instancesNumbered {ctx : Ctx} {d' : Option UnitKey} {log log' : RunLog} {start state after : State}
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant)
+    (reach : Concurrency.Reaches Registry.hooks ctx none log state d' log' after) (framed : Framed ctx.program state)
+    (keys : Proofs.State.KeysAux start ctx.program state) (between : Laws.Step.Between state) {run : MultiInstanceRun}
+    (runIn : run ∈ after.slots.multiInstances) {first second : Nat} {fs ss : ScopeOccurrenceId} (lower : first < second)
+    (one : run.instances[first]? = some (.active fs)) (two : run.instances[second]? = some (.active ss))
+    {e l : Occurrence} (eIn : e ∈ after.occurrences) (lIn : l ∈ after.occurrences) (eAt : e.scope = fs)
+    (lAt : l.scope = ss) (eOn : e.continuation = .multiInstance run.occurrence)
+    (lOn : l.continuation = .multiInstance run.occurrence) (eElement : e.element = run.element)
+    (lElement : l.element = run.element) (eRole : e.role = .element) (lRole : l.role = .element) {ue ul : UnitKey}
+    {ie il : Nat} (he : e.activation = .fresh ue ie) (hl : l.activation = .fresh ul il) :
+    ∃ ne nl, Laws.Step.commitRenaming ctx.program.options.branchSchedule start log' (Laws.Step.ordered log' after) e.activation =
+        .committed ne ∧
+      Laws.Step.commitRenaming ctx.program.options.branchSchedule start log' (Laws.Step.ordered log' after) l.activation =
+        .committed nl ∧ ne < nl := by
+  have carried := (Concurrency.reaches_carries framed_contract framed_phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps framed_contract framed_phases.toBodyPhases
+      (runsFramed_pipelinePhases Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
+    Proofs.Step.registered_framing (fun _ _ held => held.1) reach framed between).1
+  have counted := (Concurrency.reaches_carries (Proofs.Step.registered_keysAux.contract start)
+    (Proofs.Step.registered_keysAux.phases start) Proofs.State.stateFacts (Proofs.Step.registered_keysAux.pipeline start)
+    Proofs.Step.registered_framing (fun _ _ held => held.1) reach keys between).1.2.1
+  rw [invariant]
+  exact renamed_instances carried.1 counted carried.2.owns runIn (carried.2.framed run runIn).uncalled lower one two eIn
+    lIn eAt lAt eOn lOn eElement lElement eRole lRole he hl
 
 /-- A committed input keeps its well-formed before-state's scope occurrences under the registered hooks. -/
 theorem registered_stepKeepsScopes : Proofs.Cancellation.StepKeepsScopes Registry.hooks :=
