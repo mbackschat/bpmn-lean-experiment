@@ -181,13 +181,15 @@ function rootDeploymentFacts(rootElements: ReadonlyArray<ElementRecord>, note: R
 /**
  * The Diagram Interchange elements CIB refuses deploying although `BPMNDI.xsd` leaves `bpmnElement` optional: a
  * `BPMNPlane`, a `BPMNShape` or a `BPMNEdge` without one (`BpmnParse.java:4528-4654`). The reader reads nothing else of
- * the diagrams (CIB-AGR-0028).
+ * the diagrams (CIB-AGR-0028). A Plane in `unresolved` has one that names no element (CIB-EXT-0064), which the parser
+ * left unset.
  */
-function diagramDeploymentFacts(definitions: ElementRecord, note: ReadContext["noteDeploymentFact"]): void {
+function diagramDeploymentFacts(definitions: ElementRecord, unresolved: ReadonlySet<ElementRecord>,
+  note: ReadContext["noteDeploymentFact"]): void {
   for (const diagram of asElementArray(definitions.diagrams) ?? []) {
     const plane = asElement(diagram.plane);
     if (plane === undefined) continue;
-    if (plane.bpmnElement === undefined) note(DeploymentForm.PlaneWithoutElement, stringAttribute(plane, "id"));
+    if (plane.bpmnElement === undefined && !unresolved.has(plane)) note(DeploymentForm.PlaneWithoutElement, stringAttribute(plane, "id"));
     for (const shown of asElementArray(plane.planeElement) ?? []) {
       if (shown.bpmnElement !== undefined) continue;
       if (shown.$type === "bpmndi:BPMNShape") note(DeploymentForm.ShapeWithoutElement, stringAttribute(shown, "id"));
@@ -343,7 +345,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const retainedExtensions = requireClassified({
       definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes, extensionNamespaces,
     });
-    diagramDeploymentFacts(ctx.definitions, ctx.noteDeploymentFact);
+    diagramDeploymentFacts(ctx.definitions, parsed.unresolvedNotation, ctx.noteDeploymentFact);
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,

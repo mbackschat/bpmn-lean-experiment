@@ -1,0 +1,42 @@
+{
+  "kind": "scenario",
+  "id": "interchange-reference-forms-unread-notation-edge-ends-complete",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "interchange-reference-forms-unread-notation-edge-ends",
+    "relativePath": "scenarios/open-rows/interchange-reference-forms/unread-notation-edge-ends.bpmn",
+    "sha256": "d202028c7d1448f3ca842b9f1b0e7e0db03a10f9b6a4b5e79e9744388f1950d6",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start-preserved-notation",
+      "instanceId": "PreservedNotationInstance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-preserved-notation-user-task",
+      "occurrence": {
+        "processInstanceId": "PreservedNotationInstance_1",
+        "elementId": "UserTask_Approve",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §9.3",
+      "BPMN 2.0.2 §12.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "kind": "scenario",
+  "id": "interchange-reference-forms-unread-notation-participant-complete",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "interchange-reference-forms-unread-notation-participant",
+    "relativePath": "scenarios/open-rows/interchange-reference-forms/unread-notation-participant.bpmn",
+    "sha256": "b4121402ddf13165449a4daa18c839cdb17a1755efa0a1578f98c0db7d077ba7",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start-preserved-notation",
+      "instanceId": "PreservedNotationInstance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-preserved-notation-user-task",
+      "occurrence": {
+        "processInstanceId": "PreservedNotationInstance_1",
+        "elementId": "UserTask_Approve",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §9.3",
+      "BPMN 2.0.2 §12.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}
