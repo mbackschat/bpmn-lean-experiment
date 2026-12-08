@@ -123,7 +123,7 @@ def parameterNode (evaluate : EvalContext → Expression → Evaluation) (contex
         -- dynamic-only: admission admits a literal String key alone (`mapping.structuredParameter.keyExpression`).
         | none => .error (.unsupported "mapping.structuredParameter.keyExpression")
       return .map (built.mergeSort fun left right => decide (left.1 ≤ right.1))
-    | .script _ => .error (.unsupported "mapping.structuredParameter.script")
+    | .script _ => .error (.unsupported "mapping.parameter.script")
     | .several _ => .error (.unsupported "mapping.structuredParameter.severalValues")
 termination_by position
 

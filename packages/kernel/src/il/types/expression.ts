@@ -133,7 +133,7 @@ export enum MappingDialect {
  * absent, its inline text, `null` when absent, and the `resource` it names instead, as `ScriptWork` carries a Script
  * Task's.
  */
-// guard-exception(19): refused at its node (`mapping.structuredParameter.script`); `scriptFormat` read by deployment.
+// guard-exception(19): refused at its node (`mapping.parameter.script`); `scriptFormat` read by deployment.
 export interface ParameterScript { readonly format: string; readonly source: string | null; readonly resource: string | null; }
 
 /**

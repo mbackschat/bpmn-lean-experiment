@@ -285,7 +285,7 @@ def parameterNode (evaluator : Evaluator) (site : Site) (position : Nat) (node :
   | .value body => valueSource evaluator site true body
   | .list items => earlier items
   | .map entries => earlier (entries.map (·.value)) <|> entries.findSome? (parameterKey evaluator site ·.keyValue)
-  | .script _ => some "mapping.structuredParameter.script"
+  | .script _ => some "mapping.parameter.script"
   | .several values => earlier values <|> some "mapping.structuredParameter.severalValues"
 
 /-- A structured source (`MappingSource`, CIB-EXT-0063): one `ioParameter` step whose value CIB builds from its node
@@ -293,7 +293,7 @@ table (`BpmnParseUtil.java:152-239`), admitted where each leaf passes the scalar
 (`valueSource`) and each map key is literal text (`parameterKey`). Refused: one outside `ioParameter`, where no syntax
 writes one (`mapping.structuredParameter.dialect`); a table without a root or with a child that is no earlier node
 (`mapping.structuredParameter.malformed`), which the reader never builds; a `camunda:script` at any depth
-(`mapping.structuredParameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
+(`mapping.parameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
 of several values (`mapping.structuredParameter.severalValues`), which CIB refuses deploying and the deployment rule
 refuses first under `DeploymentErrors.cibDeployment` (`parameterDeployment`). -/
 def structured (evaluator : Evaluator) (site : Site) (entry : Mapping) (nodes : List ParameterNode) : Option String :=

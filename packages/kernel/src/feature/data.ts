@@ -225,7 +225,7 @@ function parameterNode(evaluate: Ctx["evaluate"], context: EvalContext, nodes: r
       return { ok: true, value: { tag: ValueTag.Map, entries: mergeSort(built, (left, right) => compareStrings(left[0], right[0]) <= 0) } };
     }
     case ParameterNodeTag.Script:
-      return { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.script" } };
+      return { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.parameter.script" } };
     case ParameterNodeTag.Several:
       return { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.severalValues" } };
   }

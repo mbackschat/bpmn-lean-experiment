@@ -342,14 +342,20 @@ export const rows: readonly Row[] = [
   // A structured parameter is admitted where each leaf passes the scalar parameter rule and each key is literal text
   // (CIB-EXT-0063); what it cannot build is refused at its own mapping.
   {
-    code: "mapping.structuredParameter.script",
+    code: "mapping.parameter.script",
     description: "an output parameter whose value is a camunda:map holding a camunda:script",
     mutate: task(activity("T", userWork(), { outputs: [structuredMapping("totals", [scriptNode, sumMap])] })),
     control: task(activity("T", userWork(), { outputs: [structuredMapping("totals", [{ value: { body: literalValue(bool(true)) } }, sumMap])] })),
   },
   {
+    code: "mapping.parameter.script",
+    description: "an input parameter whose whole value is a camunda:script, a one-node table",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("total", [scriptNode])] })),
+    control: task(activity("T", userWork(), { inputs: [structuredMapping("total", [{ value: { body: literalValue(bool(true)) } }])] })),
+  },
+  {
     // R-A Q1: the Sub-Process's local variable is its one input's target, structured or not.
-    code: "mapping.structuredParameter.script",
+    code: "mapping.parameter.script",
     description: "a Sub-Process whose only input parameter is structured and holds a camunda:script",
     mutate: inputScope([structuredMapping("items", [scriptNode, { list: { items: [0] } }])]),
     control: inputScope([structuredMapping("items", listOfTrue)]),
@@ -438,7 +444,7 @@ export const rows: readonly Row[] = [
     control: task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" }), "k".repeat(1024)))] })),
   },
   {
-    code: "mapping.structuredParameter.script",
+    code: "mapping.parameter.script",
     description: "a catch Event's structured output parameter holding a camunda:script",
     mutate: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [scriptNode, { list: { items: [0] } }])])),
     control: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", listOfTrue)])),

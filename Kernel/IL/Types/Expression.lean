@@ -94,7 +94,7 @@ inductive MappingDialect where
 /-- A `camunda:script` value of a structured parameter (`BpmnParseUtil.java:224-239`): its `scriptFormat`, `""` when
 absent, its inline text, `none` when absent, and the `resource` it names instead, as `ScriptWork` carries a Script Task's.
 -/
--- guard-exception(19): refused at its node (`mapping.structuredParameter.script`); `scriptFormat` read by deployment.
+-- guard-exception(19): refused at its node (`mapping.parameter.script`); `scriptFormat` read by deployment.
 structure ParameterScript where
   format : String
   source : Option String := none

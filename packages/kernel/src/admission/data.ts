@@ -416,7 +416,7 @@ function parameterNode(evaluator: Evaluator, site: Site, position: number, node:
     case ParameterNodeTag.Map:
       return earlier(node.entries.map((entry) => entry.value)) ?? firstOf(node.entries, (entry) => parameterKey(evaluator, site, entry.keyValue));
     case ParameterNodeTag.Script:
-      return "mapping.structuredParameter.script";
+      return "mapping.parameter.script";
     case ParameterNodeTag.Several:
       return earlier(node.values) ?? "mapping.structuredParameter.severalValues";
   }
@@ -429,7 +429,7 @@ function parameterNode(evaluator: Evaluator, site: Site, position: number, node:
  * (`valueSource`) and each map key is literal text (`parameterKey`). Refused: one outside `ioParameter`, where no syntax
  * writes one (`mapping.structuredParameter.dialect`); a table without a root or with a child that is no earlier node
  * (`mapping.structuredParameter.malformed`), which the reader never builds; a `camunda:script` at any depth
- * (`mapping.structuredParameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
+ * (`mapping.parameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
  * of several values (`mapping.structuredParameter.severalValues`), which CIB refuses deploying and the deployment rule
  * refuses first under `DeploymentErrors.cibDeployment` (`parameterDeployment`).
  */
