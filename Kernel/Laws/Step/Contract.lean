@@ -532,7 +532,10 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     hooks.compensate ctx scope activity trigger leave resume state = .ok after → inv ctx.program after
   failCompensation : ∀ ctx handler code message origin state after, inv ctx.program state → ScopeStands state handler →
     hooks.failCompensation ctx handler code message origin state = .ok after → inv ctx.program after
+  /-- A readiness signal is taken off a queue that kept `inv`, so an invariant over the queued readiness work reads
+  what that queue said of the work it runs (#196 L1b). -/
   compensationReady : ∀ ctx scope trigger ordinal state after, inv ctx.program state → ScopeStands state scope →
+    Laws.State.Popped (inv ctx.program) (.compensationReady scope trigger ordinal) state →
     hooks.compensationReady ctx scope trigger ordinal state = .ok after → inv ctx.program after
   leave : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     hooks.leave ctx occurrence state = .ok after →

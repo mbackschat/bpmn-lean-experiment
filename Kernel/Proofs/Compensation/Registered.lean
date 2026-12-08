@@ -4,6 +4,7 @@ public import Kernel.Laws.Registry
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Compensation.Hooks
 public import Kernel.Proofs.Compensation.Raise
+public import Kernel.Proofs.Compensation.Queued
 
 /-! # Proofs: the Compensation and Transaction lane under the registered hooks
 
@@ -841,5 +842,48 @@ theorem registered_compensationsFormedInPopulation :
     ⟨fun _ _ _ _ holds stepped => registeredFormed_stepKeeps holds.1 holds.2.1 holds.2.2 stepped,
       fun _ _ _ ran => registeredFormed_start ran⟩
     ran member inside).1.2
+
+/-! ## The queued readiness work (#196 L1b) -/
+
+/-- **A closure keeps the pair** (`Step.settle`): from the hooks' obligations and the phases of `WellFormed`, by the
+walk of `settle_carries`. -/
+theorem settle_readied {hooks : Hooks} (obligations : ReadinessHooks hooks) (phases : Laws.Step.Phases WellFormed)
+    (pipeline : Laws.Step.PipelinePhases WellFormed) (facts : Laws.Step.StateFacts)
+    (framing : Laws.Step.Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
+    {after : State × Step.RunLog} (holds : ReadiedInv ctx.program state) (between : Laws.Step.Between state)
+    (ran : Step.settle hooks ctx fuel work log state = .ok after) : ReadiedInv ctx.program after.1 ∧ Laws.Step.Between after.1 :=
+  Laws.Step.settle_carries obligations.contract (phases_readied phases).toClosurePhases facts
+    (Laws.Step.complete_keeps obligations.contract (bodyPhases_readied phases.toBodyPhases)
+      (pipelinePhases_readied pipeline) facts)
+    framing (fun _ _ held => held.1) fuel work log state after holds between ran
+
+/-- **The queued readiness work fits its run at every state the closure relation reaches** under the registered hooks,
+whichever enabled unit runs, from their obligations (`ReadinessHooks`). -/
+theorem reaches_readied (obligations : ReadinessHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : ReadiedInv ctx.program state) (between : Laws.Step.Between state) :
+    ReadiedInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries obligations.contract (phases_readied Proofs.Step.phases).toClosurePhases
+    Proofs.State.stateFacts
+    (Laws.Step.complete_keeps obligations.contract (bodyPhases_readied Proofs.Step.bodyPhases)
+      (pipelinePhases_readied Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
+    Proofs.Step.registered_framing (fun _ _ held => held.1) reach holds between
+
+/-- **A readiness unit any schedule runs finds what its work names** (#196 L1b): at every state the closure relation
+reaches from a registered state whose queued readiness work fits, the work a readiness unit takes off the queue names,
+in the run of its key that `Compensation.ready` finds, a readied join whose record is pending or the run's end while it
+holds one running context (`queued_fits`), so none of `compensation-join-unreadied`, `compensation-join-missing` and
+`compensation-end-unheld` fires. -/
+theorem reaches_ready_fits (obligations : ReadinessHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (formed : RegisteredFormed ctx.program state) (fits : ReadinessFits state) (between : Laws.Step.Between state)
+    {unit : UnitKey} {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
+    (found : after.queuedSignals[unit]? = some (.compensationReady scope trigger ordinal)) {owner : CompensationRun}
+    (member : owner ∈ after.slots.compensation.runs) (keyed : owner.key = { scope, trigger }) :
+    (∃ completion record, owner.joins[ordinal]? = some completion ∧ completion ∈ owner.readied ∧
+        owner.pending.find? (·.completion == completion) = some record) ∨
+      (owner.joins[ordinal]? = none ∧ ∃ context record, owner.running = [(context, record)]) :=
+  queued_fits (reaches_registeredFormed reach formed between).1.2 (reaches_readied obligations reach ⟨formed.1, fits⟩ between).1.2
+    (Laws.State.mem_allSignals_of found) member keyed
 
 end Kernel.Proofs.Compensation
