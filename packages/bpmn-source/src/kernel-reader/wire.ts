@@ -50,6 +50,9 @@ export enum DeploymentForm {
   FormDataRepeated = "formDataRepeated",
   ValidatorWithoutConfig = "validatorWithoutConfig",
   ConstraintUnregistered = "constraintUnregistered",
+  LabelUnparsed = "labelUnparsed",
+  DefaultValueUnparsed = "defaultValueUnparsed",
+  DatePatternRejected = "datePatternRejected",
   HistoryTimeToLiveInvalid = "historyTimeToLiveInvalid",
 }
 

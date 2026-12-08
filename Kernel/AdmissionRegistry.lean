@@ -473,6 +473,9 @@ def deploymentFact (errors : DeploymentErrors) (kind : DeploymentFactKind) : Opt
     | .formDataRepeated => "deployment.formData.repeated"
     | .validatorWithoutConfig => "deployment.formField.validatorWithoutConfig"
     | .constraintUnregistered => "deployment.formField.constraintUnregistered"
+    | .labelUnparsed => "deployment.formField.labelSyntax"
+    | .defaultValueUnparsed => "deployment.formField.defaultValueSyntax"
+    | .datePatternRejected => "deployment.formField.datePattern"
     | .historyTimeToLiveInvalid => "deployment.historyTimeToLive")
 
 /-- A refusal code, and the element or flow it names when that element's or flow's own check refused. -/

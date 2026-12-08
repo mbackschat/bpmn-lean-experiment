@@ -186,6 +186,9 @@ export const rows: readonly Row[] = [
   deploymentRow("deployment.formData.repeated", "formDataRepeated", "a second camunda:formData of one element"),
   deploymentRow("deployment.formField.validatorWithoutConfig", "validatorWithoutConfig", "a form field's validator constraint without a config"),
   deploymentRow("deployment.formField.constraintUnregistered", "constraintUnregistered", "a form field constraint no default validator has"),
+  deploymentRow("deployment.formField.labelSyntax", "labelUnparsed", "a form field whose label JUEL does not parse"),
+  deploymentRow("deployment.formField.defaultValueSyntax", "defaultValueUnparsed", "a form field whose defaultValue JUEL does not parse"),
+  deploymentRow("deployment.formField.datePattern", "datePatternRejected", "a date form field whose datePattern SimpleDateFormat rejects"),
   deploymentRow("deployment.historyTimeToLive", "historyTimeToLiveInvalid", "a Process historyTimeToLive CIB's parse refuses"),
 ];
 

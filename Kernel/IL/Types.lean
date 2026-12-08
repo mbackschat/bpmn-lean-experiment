@@ -470,6 +470,13 @@ inductive DeploymentFactKind where
   /-- A form field's constraint whose `name` the pinned engine's default validator registry lacks
   (`FormValidators.java:79-82`, `ProcessEngineConfigurationImpl.java:2645-2654`). -/
   | constraintUnregistered
+  /-- A form field whose `label` no JUEL parse reads (`DefaultFormHandler.java:127-131`, `JuelExpressionManager.java:71-87`). -/
+  | labelUnparsed
+  /-- A form field whose `defaultValue` no JUEL parse reads (`DefaultFormHandler.java:145-149`). -/
+  | defaultValueUnparsed
+  /-- A `date` form field whose `datePattern` Java's `SimpleDateFormat` rejects (`FormTypes.java:49-50`,
+  `DateFormType.java:42`). -/
+  | datePatternRejected
   /-- A Process's `camunda:historyTimeToLive` that CIB's parse refuses under `enforceHistoryTimeToLive`: empty, negative,
   or neither a Java `int` nor `P<int>D` (`HistoryTimeToLiveParser.java:104-134`, `ParseUtil.java:37-74`). -/
   | historyTimeToLiveInvalid

@@ -645,6 +645,15 @@ export enum DeploymentFactKind {
    * (`FormValidators.java:79-82`, `ProcessEngineConfigurationImpl.java:2645-2654`).
    */
   ConstraintUnregistered = "constraintUnregistered",
+  /** A form field whose `label` no JUEL parse reads (`DefaultFormHandler.java:127-131`, `JuelExpressionManager.java:71-87`). */
+  LabelUnparsed = "labelUnparsed",
+  /** A form field whose `defaultValue` no JUEL parse reads (`DefaultFormHandler.java:145-149`). */
+  DefaultValueUnparsed = "defaultValueUnparsed",
+  /**
+   * A `date` form field whose `datePattern` Java's `SimpleDateFormat` rejects (`FormTypes.java:49-50`,
+   * `DateFormType.java:42`).
+   */
+  DatePatternRejected = "datePatternRejected",
   /**
    * A Process's `camunda:historyTimeToLive` that CIB's parse refuses under `enforceHistoryTimeToLive`: empty, negative,
    * or neither a Java `int` nor `P<int>D` (`HistoryTimeToLiveParser.java:104-134`, `ParseUtil.java:37-74`).

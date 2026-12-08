@@ -10,10 +10,13 @@
  * projection. They are inert under every profile, since the form they belong to is profile-independent metadata
  * (CIB-EXT-0012), so they are not entries of the profile's inert table: that table classifies only the extensions a BPMN
  * element leaves unconsumed (`retainedExtensionsOf`), and a block read here is consumed whole. Anything else in the
- * block is refused, `reader.unknownAttribute` or `reader.unknownExtension`, although CIB ignores it.
+ * block is refused, `reader.unknownAttribute` or `reader.unknownExtension`, although CIB ignores it. Inert content CIB
+ * parses at deployment and refuses when the parse fails, a constraint and a field's label, default and date pattern, is
+ * also recorded as a deployment fact (CIB-LIM-0075).
  */
 import { asElementArray } from "../moddle-graph.js";
 import { valueSource } from "./data.js";
+import { parseJuel } from "./juel.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { ReadRefusal, ReadRefusalCode, extensionLocalName, extensionNamespaceOf, optionalId } from "./model.js";
 import type { ReadContext } from "./model.js";
@@ -81,6 +84,64 @@ function noteConstraints(ctx: ReadContext, owner: string | null, field: ElementR
   }
 }
 
+/** Java 21's `DateFormatSymbols.patternChars`: the letters `SimpleDateFormat` reads as fields. */
+const datePatternLetters = "GyMdkHmsSEDFwWahKzZYuXL";
+
+/**
+ * Whether Java 21's `SimpleDateFormat` constructor accepts `pattern` (`SimpleDateFormat.compile` and `encode`): a quote
+ * opens or closes literal text and two quotes are one literal quote, inside quoted text too; an unterminated quote is
+ * rejected; an ASCII letter outside quotes must be a field letter; and a run of four or more `X` (an ISO 8601 zone) is
+ * rejected. Any other character is literal text.
+ */
+export function datePatternAccepted(pattern: string): boolean {
+  let quoted = false;
+  let run = "";
+  let length = 0;
+  const isoZoneTooLong = (): boolean => run === "X" && length >= 4;
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index]!;
+    if (char === "'") {
+      if (pattern[index + 1] === "'") index += 1;
+      else quoted = !quoted;
+      if (isoZoneTooLong()) return false;
+      run = "";
+      length = 0;
+    } else if (quoted) {
+      continue;
+    } else if (!/^[A-Za-z]$/u.test(char)) {
+      if (isoZoneTooLong()) return false;
+      run = "";
+      length = 0;
+    } else if (!datePatternLetters.includes(char)) {
+      return false;
+    } else if (char === run) {
+      length += 1;
+    } else {
+      if (isoZoneTooLong()) return false;
+      run = char;
+      length = 1;
+    }
+  }
+  return !quoted && !isoZoneTooLong();
+}
+
+/**
+ * Records the details of a form field CIB parses at deployment and refuses when they do not parse (CIB-LIM-0098): its
+ * `label` and `defaultValue`, each a JUEL expression (`DefaultFormHandler.java:127-131`, `:145-149`), and a `date`
+ * field's `datePattern`, a `SimpleDateFormat` (`FormTypes.java:49-50`). The details stay inert otherwise.
+ */
+function noteFieldParses(ctx: ReadContext, owner: string | null, field: ElementRecord): void {
+  if (typeof field.label === "string" && parseJuel(field.label) === null) {
+    ctx.noteDeploymentFact(DeploymentForm.LabelUnparsed, owner);
+  }
+  if (typeof field.defaultValue === "string" && parseJuel(field.defaultValue) === null) {
+    ctx.noteDeploymentFact(DeploymentForm.DefaultValueUnparsed, owner);
+  }
+  if (field.type === "date" && typeof field.datePattern === "string" && !datePatternAccepted(field.datePattern)) {
+    ctx.noteDeploymentFact(DeploymentForm.DatePatternRejected, owner);
+  }
+}
+
 /** The `(id, type)` of each field of `element`'s `camunda:formData`, after classifying the whole block. */
 function formFields(ctx: ReadContext, element: ElementRecord): KernelJson[] {
   const owner = optionalId(element);
@@ -90,6 +151,7 @@ function formFields(ctx: ReadContext, element: ElementRecord): KernelJson[] {
   for (const block of blocks) classify(ctx, owner, block, formData, extensionNamespaceOf(block, ctx.definitions));
   return blocks.flatMap((block) => childrenNamed(block, "formField")).map((field) => {
     noteConstraints(ctx, owner, field);
+    noteFieldParses(ctx, owner, field);
     // An absent id or type reads as empty, which admission refuses as CIB's deployment does (`work.user.formField`).
     return [typeof field.id === "string" ? field.id : "", typeof field.type === "string" ? field.type : ""];
   });

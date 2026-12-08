@@ -47,6 +47,8 @@ const io = (inner = ""): string => `<camunda:inputOutput>${inner}</camunda:input
 const userTask = (inner: string): string => around(`<bpmn:userTask id="T">${extensions(inner)}</bpmn:userTask>`);
 const field = (constraints: string): string =>
   `<camunda:formData><camunda:formField id="f" type="string"><camunda:validation>${constraints}</camunda:validation></camunda:formField></camunda:formData>`;
+const fieldWith = (attributes: string): string =>
+  `<camunda:formData><camunda:formField id="f" ${attributes}/></camunda:formData>`;
 const diagram = (plane: string, shown: string): string =>
   `<bpmndi:BPMNDiagram id="DG"><bpmndi:BPMNPlane id="PL"${plane}>${shown}</bpmndi:BPMNPlane></bpmndi:BPMNDiagram>`;
 const shape = (attributes: string): string =>
@@ -132,6 +134,28 @@ const rows: readonly Row[] = [
     recorded: model(userTask(field(`<camunda:constraint name="pattern" config="x"/>`))),
     control: model(userTask(field(`<camunda:constraint name="maxlength" config="3"/>`))),
   },
+  {
+    // CIB-LIM-0098: the control's label is an expression too, which parses.
+    kind: "labelUnparsed", element: "T", description: "a form field whose label JUEL does not parse",
+    recorded: model(userTask(fieldWith(`type="string" label="\${missing"`))),
+    control: model(userTask(fieldWith(`type="string" label="\${'Decision'}"`))),
+  },
+  {
+    kind: "defaultValueUnparsed", element: "T", description: "a form field whose defaultValue JUEL does not parse",
+    recorded: model(userTask(fieldWith(`type="long" defaultValue="\${1 +}"`))),
+    control: model(userTask(fieldWith(`type="long" defaultValue="\${1 + 1}"`))),
+  },
+  {
+    kind: "datePatternRejected", element: "T", description: "a date form field whose datePattern SimpleDateFormat rejects",
+    recorded: model(userTask(fieldWith(`type="date" datePattern="yyyy-qq"`))),
+    control: model(userTask(fieldWith(`type="date" datePattern="yyyy-MM"`))),
+  },
+  {
+    // CIB compiles a datePattern only on a `date` field (`FormTypes.java:49`), so the same pattern elsewhere is inert.
+    kind: "datePatternRejected", element: "T", description: "a rejected datePattern, recorded on a date field only",
+    recorded: model(userTask(fieldWith(`type="date" datePattern="'open"`))),
+    control: model(userTask(fieldWith(`type="string" datePattern="'open"`))),
+  },
 ];
 
 for (const row of rows) {
@@ -142,6 +166,17 @@ for (const row of rows) {
     assert.deepEqual(await factsOf(row.control), [], "the corrected form records none");
   });
 }
+
+test("deployment facts: a date pattern is rejected exactly where Java 21's SimpleDateFormat.compile throws", async () => {
+  // `SimpleDateFormat.compile` and `encode`: an unquoted ASCII letter outside `patternChars`, an unterminated quote and a
+  // run of four or more `X` throw; two quotes are one literal quote, inside quoted text too; other characters are literal.
+  const rejected = ["yyyy-qq", "b", "'open", "yyyy'", "XXXX", "''''XXXX"];
+  const accepted = ["yyyy-MM-dd", "dd.MM.yyyy HH:mm:ss.SSS", "''", "'o''clock' h", "XXX", "XX-XX", "X'a'XXX", "äöü yyyy", "EEEE, MMMM L u"];
+  const recorded = async (pattern: string): Promise<boolean> =>
+    ((await factsOf(model(userTask(fieldWith(`type="date" datePattern="${pattern}"`))))) as readonly unknown[]).length > 0;
+  for (const pattern of rejected) assert.equal(await recorded(pattern), true, pattern);
+  for (const pattern of accepted) assert.equal(await recorded(pattern), false, pattern);
+});
 
 test("deployment facts: a Signal repeating a name is recorded once per Signal, and only after an earlier Signal with an id", async () => {
   // CIB compares a Signal only with the Signals it stored, each having an id and a name (`BpmnParse.java:478-492`).

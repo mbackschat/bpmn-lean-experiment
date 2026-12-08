@@ -300,6 +300,8 @@ const callWith = (extensions: string): string => start("Start") +
   end("End") + flowsXml("Start", "Call", "End");
 const formField = (constraint: string): string =>
   `<camunda:formData><camunda:formField id="Field" type="string"><camunda:validation>${constraint}</camunda:validation></camunda:formField></camunda:formData>`;
+const fieldWith = (attributes: string): string =>
+  `<camunda:formData><camunda:formField id="Field" ${attributes}/></camunda:formData>`;
 const diagram = (plane: string, shown: string): string =>
   `<bpmndi:BPMNDiagram id="Diagram"><bpmndi:BPMNPlane id="Plane"${plane}>${shown}</bpmndi:BPMNPlane></bpmndi:BPMNDiagram>`;
 const collaboration = (id: string): string =>
@@ -335,6 +337,9 @@ const deploymentVariants: readonly Variant[] = [
   { id: "deployment.formData.repeated", bpmn: "allowed", body: () => taskWith(`<camunda:formData/><camunda:formData/>`) },
   { id: "deployment.formField.validatorWithoutConfig", bpmn: "allowed", body: () => taskWith(formField(`<camunda:constraint name="validator"/>`)) },
   { id: "deployment.formField.constraintUnregistered", bpmn: "allowed", body: () => taskWith(formField(`<camunda:constraint name="pattern" config="x"/>`)) },
+  { id: "deployment.formField.labelSyntax", bpmn: "allowed", body: () => taskWith(fieldWith(`type="string" label="\${missing"`)) },
+  { id: "deployment.formField.defaultValueSyntax", bpmn: "allowed", body: () => taskWith(fieldWith(`type="long" defaultValue="\${1 +}"`)) },
+  { id: "deployment.formField.datePattern", bpmn: "allowed", body: () => taskWith(fieldWith(`type="date" datePattern="yyyy-qq"`)) },
   { id: "deployment.copy.emptySource", bpmn: "allowed", body: () => callWith(`<camunda:in source="" target="x"/>`), roots: calledProcess },
   { id: "deployment.copy.emptySourceExpression", bpmn: "allowed", body: () => callWith(`<camunda:in sourceExpression="" target="x"/>`), roots: calledProcess },
   { id: "deployment.copy.emptyTarget", bpmn: "allowed", body: () => callWith(`<camunda:in source="x" target=""/>`), roots: calledProcess },

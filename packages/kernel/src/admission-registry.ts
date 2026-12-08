@@ -729,6 +729,9 @@ function deploymentFact(errors: DeploymentErrors, kind: DeploymentFactKind): str
     case DeploymentFactKind.FormDataRepeated: return "deployment.formData.repeated";
     case DeploymentFactKind.ValidatorWithoutConfig: return "deployment.formField.validatorWithoutConfig";
     case DeploymentFactKind.ConstraintUnregistered: return "deployment.formField.constraintUnregistered";
+    case DeploymentFactKind.LabelUnparsed: return "deployment.formField.labelSyntax";
+    case DeploymentFactKind.DefaultValueUnparsed: return "deployment.formField.defaultValueSyntax";
+    case DeploymentFactKind.DatePatternRejected: return "deployment.formField.datePattern";
     case DeploymentFactKind.HistoryTimeToLiveInvalid: return "deployment.historyTimeToLive";
   }
   return assertNever(kind);

@@ -3449,6 +3449,69 @@
       }
     },
     {
+      "id": "deployment.formField.labelSyntax",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.formField.labelSyntax"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.formField.labelSyntax"
+        }
+      }
+    },
+    {
+      "id": "deployment.formField.defaultValueSyntax",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.formField.defaultValueSyntax"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.formField.defaultValueSyntax"
+        }
+      }
+    },
+    {
+      "id": "deployment.formField.datePattern",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.formField.datePattern"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.formField.datePattern"
+        }
+      }
+    },
+    {
       "id": "deployment.copy.emptySource",
       "bpmn": "allowed",
       "outcomes": {
