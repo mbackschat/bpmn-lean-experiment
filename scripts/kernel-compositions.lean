@@ -14,10 +14,9 @@ change to either statement that breaks the fit fails this file.
 - Each composition states its consumer's conclusion in full, for every admitted program
   (`AdmissionRegistry.admit program = none`) or, where the discharge holds unconditionally, for every program, and its
   proof is the consumer applied to the discharge alone: a renamed or restated consumer, premise or discharge fails
-  elaboration here. A premise admission enforces without a law proving it, such as `Proofs.Former.PublicIdsApart`,
-  stays a premise of its composition. The contracts a proof takes of its hooks (`Laws.Step.HookContract`, the
-  concurrency ghost's per-unit clauses) are not of this kind: the modules that read `Registry.hooks` discharge them
-  inside the library.
+  elaboration here. A premise admission enforces without a law proving it stays a premise of its composition. The
+  contracts a proof takes of its hooks (`Laws.Step.HookContract`, the concurrency ghost's per-unit clauses) are not of
+  this kind: the modules that read `Registry.hooks` discharge them inside the library.
 - `#compositions` closes the population: every theorem this file declares under `KernelCompositions` is listed there,
   every name listed is such a theorem, each rests on no axiom outside `propext`, `Quot.sound` and `Classical.choice`
   (so `sorry` and `native_decide` cannot close a composition), and an empty list fails (guard 23). The seeded block
@@ -92,10 +91,11 @@ theorem registered_placedInPopulation {admission : Program → Option String} {s
     Proofs.Step.registered_placedInPopulation admission stimuli result ran instance_ member
       (Laws.AdmissionRegistry.referencesPlaced_of_admit admitted)
 
-/-- `Proofs.Step.registered_calledIdentityUnique` on an admitted program; `PublicIdsApart` stays its premise. -/
+/-- `Proofs.Step.registered_calledIdentityUnique` on an admitted program, whose `PublicIdsApart` is
+`Laws.AdmissionRegistry.publicIdsApart_of_admit`. -/
 theorem registered_calledIdentityUnique {program : Program} (admitted : AdmissionRegistry.admit program = none)
-    {input : Input} {before after : State} (apart : Proofs.Former.PublicIdsApart program)
-    (rest : Laws.Step.AtRest Registry.hooks program before) (calls : Proofs.Former.CallsFormed program before)
+    {input : Input} {before after : State} (rest : Laws.Step.AtRest Registry.hooks program before)
+    (calls : Proofs.Former.CallsFormed program before)
     (placed : Proofs.Former.PlacedLane program before)
     (ran : Step.step Registry.hooks program (some before) input = .ok after) :
     (∀ root ∈ after.scopes, root ∉ before.scopes → root.calledInstance.isSome →
@@ -103,7 +103,8 @@ theorem registered_calledIdentityUnique {program : Program} (admitted : Admissio
         some ((after.instanceOf call.scope).calledBy (program.publicId call.element) call.activation)) ∧
     Proofs.Former.CallsFormed program after ∧ Proofs.Former.PlacedLane program after ∧
       Proofs.Former.IdentitiesApart after :=
-  Proofs.Step.registered_calledIdentityUnique program input before after apart
+  Proofs.Step.registered_calledIdentityUnique program input before after
+    (Laws.AdmissionRegistry.publicIdsApart_of_admit admitted)
     (Laws.AdmissionRegistry.referencesPlaced_of_admit admitted) rest calls placed ran
 
 /-! ## `Laws.MultiInstance.IdsUnique`, from `Laws.AdmissionRegistry.referencesPlaced_of_admit`'s `ids`

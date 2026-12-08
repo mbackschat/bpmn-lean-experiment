@@ -5,6 +5,7 @@ public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
+import Kernel.Laws.Admission.Data
 import Kernel.Laws.Admission.MultiInstance
 import Kernel.Laws.Admission.Propagation
 import Kernel.Laws.Admission.Scopes
@@ -273,6 +274,23 @@ theorem element_of_admit {program : Program} (admitted : AdmissionRegistry.admit
   have passed := findings_nil_of_admit admitted .elements (by simp [Check.sequence])
   simp only [Check.findings, located, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
   exact passed element member
+
+/-- Every element of an admitted program passed its origin's check, which comes before its kind's. -/
+theorem origin_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {element : Element}
+    (member : element ∈ program.elements) : Admission.Data.origin program element.header = none := by
+  have passed := element_of_admit admitted member
+  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  exact passed.1
+
+/-- **The authored identifier premise on admitted programs.** Two elements of an admitted program, of processes with
+one definition and with one authored identifier, are one element (`element.origin.sourceId`, with identifiers distinct,
+`il.reference`): `Kernel.Proofs.Former.PublicIdsApart`, which `Kernel.Proofs.Former.CalledIdentityUnique` takes. -/
+theorem publicIdsApart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ first ∈ program.elements, ∀ second ∈ program.elements,
+      (program.processOf first.header).map (·.definition) = (program.processOf second.header).map (·.definition) →
+      first.header.origin.sourceId = second.header.origin.sourceId → first.header.id = second.header.id :=
+  fun _ firstMember _ secondMember process source => Laws.Admission.Data.origin_apart
+    (origin_of_admit admitted firstMember) (origin_of_admit admitted secondMember) process source
 
 /-! Each lemma below names one check of an element's own; it alone reads where the check sits among the others, so a
 reordering breaks one lemma rather than every proof that reads the check. -/
