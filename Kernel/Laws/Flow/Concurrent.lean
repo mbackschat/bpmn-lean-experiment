@@ -342,7 +342,7 @@ two of its regions, stop at the Parallel join that closes it, since that join or
 is what a checker can establish: an element of a closed set the origin's tokens cannot reach gets no token at all, since
 no flow from outside enters a region and none of its elements begins with its level. That a firing of the join consumes
 exactly one activation's tokens, one per region, none foreign, and leaves no descendant of that activation live is the
-runtime provenance obligation, K5b's lemma (`BlockProvenance`, a premise of P6 beside `Apart`), not proved here. -/
+runtime provenance obligation, K5b's lemma (`Proofs.Concurrency.Ghost.Birth.Provenance`), never a premise of P6, not proved here. -/
 
 /-- A token at `first` may reach the element `target` one step around at a time without entering `stops`. -/
 inductive Spread (program : Program) (stops : ElementId → Prop) (first : ElementId) : ElementId → Prop where
