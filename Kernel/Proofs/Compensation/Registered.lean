@@ -4,7 +4,7 @@ public import Kernel.Laws.Registry
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Compensation.Hooks
 public import Kernel.Proofs.Compensation.Raise
-public import Kernel.Proofs.Compensation.Roots
+public import Kernel.Proofs.Compensation.Readied
 
 /-! # Proofs: the Compensation and Transaction lane under the registered hooks
 
@@ -932,6 +932,45 @@ theorem reaches_finished (obligations : FinishHooks Registry.hooks) {ctx : Ctx} 
     Proofs.State.stateFacts
     (Laws.Step.complete_keeps obligations.contract (bodyPhases_finished Proofs.Step.bodyPhases)
       (pipelinePhases_finished Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
+    Proofs.Step.registered_framing (fun _ _ held => held.1) reach holds between
+
+/-! ## The readied joins' readiness work (#196, the closure end) -/
+
+/-- **A closure keeps every readied join's readiness work placed** (`Step.settle`), by the walk of `settle_carries`. -/
+theorem settle_queued {hooks : Hooks} (obligations : ReadiedHooks hooks) (phases : Laws.Step.ClosurePhases WellFormed)
+    (pipeline : Laws.Step.PipelinePhases WellFormed) (facts : Laws.Step.StateFacts)
+    (framing : Laws.Step.Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
+    {after : State × Step.RunLog} (holds : ReadiedQueuedInv ctx.program state) (between : Laws.Step.Between state)
+    (ran : Step.settle hooks ctx fuel work log state = .ok after) :
+    ReadiedQueuedInv ctx.program after.1 ∧ Laws.Step.Between after.1 :=
+  Laws.Step.settle_carries obligations.contract (closurePhases_queued phases) facts
+    (Laws.Step.complete_keeps obligations.contract (bodyPhases_queued phases.toBodyPhases)
+      (pipelinePhases_queued pipeline) facts)
+    framing (fun _ _ held => held.1) fuel work log state after holds between ran
+
+/-- **A closure that settles drained ran the readiness root of every join still readied** (#196): what `settle_queued`
+keeps, read where nothing is queued and the seed issues again (`ReadiedQueued.ran`). -/
+theorem settle_readiedRan {hooks : Hooks} (obligations : ReadiedHooks hooks) (phases : Laws.Step.ClosurePhases WellFormed)
+    (pipeline : Laws.Step.PipelinePhases WellFormed) (facts : Laws.Step.StateFacts)
+    (framing : Laws.Step.Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
+    {after : State × Step.RunLog} (holds : ReadiedQueuedInv ctx.program state) (between : Laws.Step.Between state)
+    (ran : Step.settle hooks ctx fuel work log state = .ok after) (drained : after.1.queuedSignals = ∅)
+    (unbatched : after.1.batchSignals = []) :
+    ∀ run ∈ after.1.slots.compensation.runs, ∀ completion ∈ run.readied, ∀ key,
+      Reaches run (run.joins.idxOf completion) key → after.1.transitions.contains key = true :=
+  have kept := settle_queued obligations phases pipeline facts framing holds between ran
+  kept.1.2.ran (by simp [Laws.State.allSignals, drained, unbatched]) kept.2.seeded
+
+/-- **Every readied join's readiness work stays placed at every state the closure relation reaches** under the
+registered hooks, whichever enabled unit runs, from their obligations (`ReadiedHooks`). -/
+theorem reaches_queued (obligations : ReadiedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : ReadiedQueuedInv ctx.program state) (between : Laws.Step.Between state) :
+    ReadiedQueuedInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries obligations.contract (closurePhases_queued Proofs.Step.phases.toClosurePhases)
+    Proofs.State.stateFacts
+    (Laws.Step.complete_keeps obligations.contract (bodyPhases_queued Proofs.Step.bodyPhases)
+      (pipelinePhases_queued Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
     Proofs.Step.registered_framing (fun _ _ held => held.1) reach holds between
 
 /-- **A conclusion's readiness roots are fresh** (#196 L2, the readiness half): when the queued readiness work fits and
