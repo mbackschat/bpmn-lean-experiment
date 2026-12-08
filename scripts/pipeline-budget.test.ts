@@ -6,6 +6,7 @@ import {
   budgetPerScenarioMs,
   discoveredScenarioCount,
   leanDriverBatchTimeoutMsFor,
+  leanDriverRunFloorMs,
   pipelineBudgetMsFor,
   pipelineCommandTimeoutMs,
   pipelineJobTimeoutMinutes,
@@ -25,9 +26,14 @@ test("every deadline derives from the discovered scenario count, parent above ch
   assert.equal(pipelineCommandTimeoutMs(), pipelineTestTimeoutMs() + 5_000);
 });
 
+test("the Lean driver's floor covers one closure at the kernel's bounds, which only an owner decision changes", () => {
+  // Restated like the bound above; O-A2-4 (PLAN, owner-delegated 2026-12-08) derived it from the heaviest admitted run.
+  assert.equal(leanDriverRunFloorMs, 30_000);
+});
+
 test("scales the Lean driver deadline with its scenario batch above a floor", () => {
-  assert.equal(leanDriverBatchTimeoutMsFor(1), 10_000);
-  assert.equal(leanDriverBatchTimeoutMsFor(8), 10_400);
+  assert.equal(leanDriverBatchTimeoutMsFor(1), leanDriverRunFloorMs);
+  assert.equal(leanDriverBatchTimeoutMsFor(8), leanDriverRunFloorMs);
   assert.equal(leanDriverBatchTimeoutMsFor(72), 93_600);
   for (const count of [0, -1, 1.5, Number.NaN]) {
     assert.throws(() => leanDriverBatchTimeoutMsFor(count), TypeError);
@@ -46,6 +52,7 @@ test("the runner, the oracle and the hosted job all take the derived deadlines",
   assert.doesNotMatch(budget, /from\s*["'`]\.\.\/packages|from\s*["'`]@bpmn-lean\//u);
   assert.match(runner, /pipelineCommandTimeoutMs\(\)/u, "the runner's process deadline must be the derived one");
   assert.match(oracle, /timeout: pipelineTestTimeoutMs\(\)/u, "the oracle's test deadline must be the derived one");
+  assert.match(oracle, /slowestKernelRun\(\)/u, "the oracle must report the reading the Lean driver's floor is re-derived from");
   // Searched inside the job's own block, so a removed timeout cannot borrow a later job's. A job timeout below the
   // pipeline's own deadline would end a pathological run as an anonymous cancellation instead of the budget failure.
   const jobBlock = (name: string): string | undefined =>

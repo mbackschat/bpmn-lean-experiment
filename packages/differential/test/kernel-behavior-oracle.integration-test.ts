@@ -51,7 +51,7 @@ import { pipelineTestTimeoutMs } from "../../../scripts/pipeline-budget.ts";
 import { ledgerViolations, readCibDisagreementLedger } from "./cib-disagreement-ledger.ts";
 import {
   decodeLeanPrograms, runLeanKernelFixtures, runLeanKernelHostView, runLeanKernelPopulation, runLeanKernelScenario,
-  writeProgram,
+  slowestKernelRun, writeProgram,
 } from "./kernel-targets.ts";
 import { projectRoot, scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { populationStepDigests } from "./population-digest.ts";
@@ -209,6 +209,8 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
       `evidence disagreements ${String(evidenceDisagreements.length)}, classified ${String(ledger.length)}, ` +
       `host-view addresses ${String(messageAddresses)} Message and ${String(signalAddresses)} Signal, stable leftovers ${String(leftovers)}`,
   );
+  const { elapsedMs, args } = slowestKernelRun();
+  t.diagnostic(`slowest single kernelRun ${String(Math.round(elapsedMs))} ms: ${path.relative(projectRoot, args.split(" ").at(-1) ?? "")}`);
   assert.deepEqual(
     { kernelDisagreements, refused, unstable, violations },
     { kernelDisagreements: [], refused: [], unstable: [], violations: { unlisted: [], moved: [], agreeing: [], orphaned: [] } },

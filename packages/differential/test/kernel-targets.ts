@@ -18,13 +18,22 @@ const kernelDriver = "Kernel/Run.lean";
  * opposite-key-order build's); the deadline covers execution only, never the build.
  */
 async function runKernelDriver(args: ReadonlyArray<string>, caseCount: number, binary?: string): Promise<string> {
-  const execution = await runProcess(
-    binary ?? await prepareNativeLeanDriver(kernelDriver),
-    args,
-    leanDriverBatchTimeoutMsFor(caseCount),
-    "utf8Fatal",
-  );
+  const driver = binary ?? await prepareNativeLeanDriver(kernelDriver);
+  const started = performance.now();
+  const execution = await runProcess(driver, args, leanDriverBatchTimeoutMsFor(caseCount), "utf8Fatal");
+  const elapsedMs = performance.now() - started;
+  if (caseCount === 1 && elapsedMs > slowest.elapsedMs) slowest = { elapsedMs, args: args.join(" ") };
   return execution.stdout;
+}
+
+let slowest: Readonly<{ elapsedMs: number; args: string }> = { elapsedMs: 0, args: "" };
+
+/**
+ * The slowest single-scenario `kernelRun` of this process, which the oracle reports on every pass: the hosted reading
+ * that `leanDriverRunFloorMs` in `scripts/pipeline-budget.ts` is re-derived from.
+ */
+export function slowestKernelRun(): Readonly<{ elapsedMs: number; args: string }> {
+  return slowest;
 }
 
 /** What a copy of the checkout needs to build `kernelRun` with its wrapper: the Lean sources, Lake's configuration, the wrapper and what it reads. */
