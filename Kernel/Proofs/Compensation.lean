@@ -115,6 +115,24 @@ def CompensationsFresh : Prop :=
     queue.queuedSignals[unit]? = some (.compensate scope activity trigger leave resume) →
     FreshCall { queue with queuedSignals := queue.queuedSignals.erase unit } scope trigger resume
 
+/-- **Multiplicity of the compensation runs at their creation** (K5a): the run a `FreshCall` starts, under its
+`(scope, trigger)`, takes a key no run has, so the runs grow by exactly that one (`Laws.State.startRun_size`); a run
+put under an existing key would replace it and leave the count unchanged. -/
+theorem FreshCall.startRun_size {state : State} {scope : ScopeOccurrenceId} {trigger : OccurrenceName}
+    {resume : Option Resume} (fresh : FreshCall state scope trigger resume) (kept : List Compensable)
+    {run : CompensationRun} (inScope : run.scope = scope) (triggered : run.trigger = trigger) :
+    (state.startRun kept run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
+  refine Laws.State.startRun_size state kept run ?_
+  rw [Std.ExtTreeMap.contains_eq_isSome_getElem?]
+  cases found : state.slots.compensation.runMap[run.key]? with
+  | none => rfl
+  | some record =>
+    have member : record.toRun run.key ∈ state.slots.compensation.runs := by
+      rw [Laws.State.runs_eq, Laws.State.mem_runList]
+      simpa only [Laws.State.key_toRun, Laws.State.toRecord_toRun] using found
+    exact absurd (by rw [Laws.State.trigger_toRun, Laws.State.key_trigger, triggered])
+      (fresh.1 _ member (by rw [Laws.State.scope_toRun, Laws.State.key_scope, inScope]))
+
 /-- A trigger takes into one new run exactly the retained records it selects, the named Activity's only when it names
 one, and leaves every other record retained (`Laws.Compensation.TakesOut`); the run, as taken, then advances once
 (`Laws.Compensation.Advances`), or, holding nothing, ends at once and continues its thrower (COMPH-EXCLUSIVE-01).

@@ -47,6 +47,14 @@ theorem hold_ready (state : State) (occurrence : Occurrence) :
   rw [hold_eq, Laws.State.putHeld_eq]
   exact ⟨rfl, rfl⟩
 
+/-- **Multiplicity of the held occurrences** at their one writer (K5a): holding an occurrence that is not held adds one
+held entry (`Laws.State.putHeld_size`). -/
+theorem hold_size (state : State) (occurrence : Occurrence)
+    (unheld : state.slots.heldMap[occurrence.id]? = none) :
+    (state.hold occurrence).slots.heldMap.size = state.slots.heldMap.size + 1 := by
+  rw [hold_eq]
+  exact Laws.State.putHeld_size state occurrence (by rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, unheld]; rfl)
+
 /-- An occurrence a reference may name is one the state finds by its identity (`Laws.State.occurrence?_some`). -/
 theorem mem_refOccurrences {ctx : Ctx} {state : State} {ref : OccurrenceRef} {occurrence : Occurrence}
     (member : occurrence ∈ ctx.refOccurrences state ref) : ∃ id, state.occurrence? id = some occurrence := by

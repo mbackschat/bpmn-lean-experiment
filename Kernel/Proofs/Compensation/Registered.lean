@@ -782,6 +782,33 @@ theorem registeredFormed_start {program : Program} {input : Input} {after : Stat
       formed_initial _ instanceId variables businessKey⟩)
     (fun _ given => by simp at given) ran
 
+/-- **The lane relation holds at every state the closure relation reaches** under the registered hooks, whichever enabled
+unit runs at each step (`Concurrency.reaches_carries`, `Pick.free`), as `registeredFormed_stepKeeps` gives it over
+`Step.settle`'s order. -/
+theorem reaches_registeredFormed {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : RegisteredFormed ctx.program state) (between : Laws.Step.Between state) :
+    RegisteredFormed ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries registeredFormed_contract registeredFormed_phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps registeredFormed_contract registeredFormed_phases.toBodyPhases
+      (formed_pipelinePhases (fun program => DependsIn Registry.hooks footprintReads footprintWrites program)
+        Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
+    Proofs.Step.registered_framing (fun _ _ held => held.1) reach holds between
+
+/-- **A compensation run is created only for a distinct (scope, trigger)** (K5a), under every schedule: at any state the
+closure relation reaches from a registered state, the compensation taken off the queue starts its run under a key no
+run has (`compensationsFresh`), so the runs grow by exactly one (`FreshCall.startRun_size`). -/
+theorem reaches_startRun_size {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : RegisteredFormed ctx.program state) (between : Laws.Step.Between state) {unit : UnitKey}
+    {scope : ScopeOccurrenceId} {activity : Option ElementId} {trigger : OccurrenceName} {leave : Option OccurrenceId}
+    {resume : Option Resume} (found : after.queuedSignals[unit]? = some (.compensate scope activity trigger leave resume))
+    (kept : List Compensable) {run : CompensationRun} (inScope : run.scope = scope) (triggered : run.trigger = trigger) :
+    ({ after with queuedSignals := after.queuedSignals.erase unit }.startRun kept run).slots.compensation.runMap.size =
+      after.slots.compensation.runMap.size + 1 :=
+  have reached := (reaches_registeredFormed reach holds between).1
+  (compensationsFresh _ _ _ _ _ _ _ _ _ reached.1 reached.2 found).startRun_size kept inScope triggered
+
 /-- A committed input keeps the lane relation under the registered hooks. -/
 theorem registered_commits {program : Program} {before after : State}
     (commits : Commits Registry.hooks footprintReads footprintWrites program before after) :

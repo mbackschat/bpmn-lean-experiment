@@ -19,6 +19,7 @@ public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.PlacedFrame
 public import Kernel.Proofs.Concurrency
 public import Kernel.Laws.Step.Bodied
+public import Kernel.Laws.Step.Held
 
 /-! # Proofs: composition over the registered hooks
 
@@ -774,6 +775,18 @@ theorem reaches_bodied (contract : Laws.Step.HookContract Registry.hooks Laws.St
   Concurrency.reaches_carries contract (Laws.Step.phases_bodied phases).toClosurePhases Proofs.State.stateFacts
     (Laws.Step.complete_keeps contract (Laws.Step.bodyPhases_bodied bodyPhases)
       (Laws.Step.pipelinePhases_bodied pipelinePhases) Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) reach holds between
+
+/-- The held entries' pair holds at every state the closure relation reaches under the registered hooks, from their
+obligations (`Laws.Step.HeldHooks`), so every begin any schedule runs hands its arrival an occurrence no held entry names
+(`Laws.Step.begin_unheld`). -/
+theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.HeldInv ctx.program state) (between : Laws.Step.Between state) :
+    Laws.Step.HeldInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries obligations.contract (Laws.Step.phases_held phases).toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps obligations.contract (Laws.Step.bodyPhases_held bodyPhases)
+      (Laws.Step.pipelinePhases_held pipelinePhases) Proofs.State.stateFacts) registered_framing
     (fun _ _ held => held.1) reach holds between
 
 /-! ## The cancellation lane

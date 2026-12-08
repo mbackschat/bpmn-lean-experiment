@@ -465,6 +465,27 @@ theorem moves_withRun {s : State} (tame : Tame s) (element : ElementId) {parent 
     · exact ⟨other, old, rfl⟩
     · exact source
 
+/-- **Multiplicity of a group's nested run at its creation** (K5a): put in a context entered afresh in a tame state, it
+adds one run, since every run's scope occurrence was issued and the context was not (`entered_fresh`). -/
+theorem withRun_size {s : State} (tame : Tame s) (element : ElementId) {parent : ScopeOccurrenceId}
+    (stands : parent ∈ scopeIds s) (locals : List (String × Value)) {run : CompensationRun}
+    (placed : run.scope = (s.enterScope element parent locals none).2) :
+    (withRun (s.enterScope element parent locals none).1 run).slots.compensation.runMap.size =
+      s.slots.compensation.runMap.size + 1 := by
+  obtain ⟨contextEq, slots, -⟩ := entered_eq s element parent locals
+  obtain ⟨unissued, -, -⟩ := entered_fresh tame element stands locals
+  have unkeyed : (s.enterScope element parent locals none).1.slots.compensation.runMap.contains run.key = false := by
+    rw [slots, Std.ExtTreeMap.contains_eq_isSome_getElem?]
+    cases found : s.slots.compensation.runMap[run.key]? with
+    | none => rfl
+    | some record =>
+      have member : record.toRun run.key ∈ s.slots.compensation.runs := by
+        rw [Laws.State.runs_eq, Laws.State.mem_runList]
+        simpa only [Laws.State.key_toRun, Laws.State.toRecord_toRun] using found
+      exact absurd (tame.runsIssued _ member) (by rw [Laws.State.scope_toRun, Laws.State.key_scope, placed]; exact unissued)
+  simp only [withRun, stored]
+  rw [Laws.State.putRun_size _ run unkeyed, slots]
+
 /-- A handler's context entered afresh, holding records in it, keeps a tame state tame. -/
 theorem tame_withRetained {s : State} (tame : Tame s) (element : ElementId) {parent : ScopeOccurrenceId}
     (stands : parent ∈ scopeIds s) (locals : List (String × Value)) {records : List Compensable}

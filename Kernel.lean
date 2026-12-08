@@ -121,6 +121,7 @@ public import Kernel.Laws.State.Enter
 public import Kernel.Laws.State.Fields
 public import Kernel.Laws.State.Fire
 public import Kernel.Laws.State.Frames
+public import Kernel.Laws.State.Held
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Initial
 public import Kernel.Laws.State.Invariant
@@ -187,6 +188,7 @@ public import Kernel.Laws.Step.Elements
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.Step.EndsFrames
 public import Kernel.Laws.Step.Finish
+public import Kernel.Laws.Step.Held
 public import Kernel.Laws.Step.Idle
 public import Kernel.Laws.Step.Indexed
 public import Kernel.Laws.Step.Inputs
