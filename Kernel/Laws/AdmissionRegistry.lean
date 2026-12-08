@@ -382,18 +382,17 @@ theorem itemApart_of_admit {program : Program} (admitted : AdmissionRegistry.adm
       obtain ⟨_, _, _, passed⟩ := loop_of_admit admitted envelopes (Laws.IL.element?_mem found) has looped
       exact Laws.Admission.MultiInstance.itemApart_of_activityLoop passed counters
 
-/-- Under `SubmissionRule.outputSet` and `MultiInstanceOutputs.aggregates` every loop of an admitted program with an output
-collection names its output data item (`multiInstance.outputDataItem`, `multiInstance.instanceResult`): the shape of
-`Kernel.Proofs.MultiInstance.OutputsNamed`. `outputSet` is a premise because admission does not refuse an installing
-submission (CIB-EXT-0005) beside `aggregates`, which needs no output data item, so `OutputsNamed` fails without it. -/
+/-- **The output premise on admitted programs.** Under `MultiInstanceOutputs.aggregates` every loop of an admitted program
+with an output collection names its output data item (`multiInstance.outputDataItem`, `multiInstance.instanceResult`):
+`Kernel.Proofs.MultiInstance.OutputsNamed` of every loop (`Laws.MultiInstance.LoopOf`), which
+`Kernel.Proofs.MultiInstance.CollectsOnCompletion` takes. -/
 theorem outputsNamed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
       (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
-        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope)
-    (outputSet : program.options.submission = .outputSet) :
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope) :
     ∀ element loop, ((program.element? element).bind (·.envelope?)).bind (·.multiInstance) = some loop →
       program.options.multiInstanceOutputs = .aggregates → loop.outputCollection.isSome → loop.outputDataItem.isSome := by
-  intro id loop looped _ collection
+  intro id loop looped aggregates collection
   cases found : program.element? id with
   | none => simp [found] at looped
   | some element =>
@@ -402,7 +401,7 @@ theorem outputsNamed_of_admit {program : Program} (admitted : AdmissionRegistry.
     | some envelope =>
       simp only [found, has, Option.bind_some] at looped
       obtain ⟨_, _, _, passed⟩ := loop_of_admit admitted envelopes (Laws.IL.element?_mem found) has looped
-      exact Laws.Admission.MultiInstance.outputsNamed_of_activityLoop passed outputSet collection
+      exact Laws.Admission.MultiInstance.outputsNamed_of_activityLoop passed aggregates collection
 
 /-- Every Cancel boundary of an admitted program interrupts and hangs on a Transaction (`boundary.cancel.host`,
 `boundary.cancel.nonInterrupting`): the boundary half of `Kernel.Proofs.Compensation.CancelCatchers`. -/

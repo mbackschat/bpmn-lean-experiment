@@ -180,6 +180,40 @@ theorem registered_countersEnteredOnCompletion {ctx : Ctx} (admitted : Admission
   Proofs.Step.registered_countersEntered.2 ctx body occurrence writes state after formed stands cib
     (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib) ran
 
+/-! ## `Proofs.MultiInstance.OutputsNamed`, from `Laws.AdmissionRegistry.outputsNamed_of_admit` and
+`Laws.Step.envelope?_some`
+
+The output collection's premise under `MultiInstanceOutputs.aggregates`, of every loop of an admitted program. -/
+
+/-- `Proofs.Step.registered_collectsOnCompletion`'s body completion, for a loop of an admitted program. -/
+theorem registered_collectsOnBodyCompletion {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {state after : State}
+    {run : MultiInstanceRun} {name : String} (formed : Proofs.MultiInstance.RunsFormed ctx.program state)
+    (looped : Laws.MultiInstance.LoopOf ctx.program run.element loop) (member : run ∈ state.slots.multiInstances)
+    (owns : run.occurrence = occurrence.id) (collection : loop.outputCollection = some name)
+    (ran : Registry.hooks.completeBody ctx header envelope loop occurrence state = .ok after) :
+    ∃ new, Laws.State.Queues state after new ∧ ∀ queued ∈ new, ∀ writes value, (name, value) ∈ writes →
+      ((∃ id leave rule, queued = .complete id leave writes rule) ∨ ∃ scope rule, queued = .write scope writes rule) →
+      ∃ outputs, collectionItems value = some outputs ∧ Laws.MultiInstance.Collects run (some outputs) :=
+  Proofs.Step.registered_collectsOnCompletion.1 ctx header envelope loop occurrence state after run name formed
+    (Laws.AdmissionRegistry.outputsNamed_of_admit admitted Laws.Step.envelope?_some run.element loop looped) looped
+    member owns collection ran
+
+/-- `Proofs.Step.registered_collectsOnCompletion`'s instance completion, for a loop of an admitted program. -/
+theorem registered_collectsOnInstanceCompletion {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)} {state after : State}
+    {run : MultiInstanceRun} {loop : MultiInstance} {name : String}
+    (formed : Proofs.MultiInstance.RunsFormed ctx.program state)
+    (looped : Laws.MultiInstance.LoopOf ctx.program run.element loop) (member : run ∈ after.slots.multiInstances)
+    (owns : run.occurrence = body) (collection : loop.outputCollection = some name)
+    (ran : Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) :
+    ∃ new, Laws.State.Queues state after new ∧ ∀ id leave written rule, Signal.complete id leave written rule ∈ new →
+      ∀ value, (name, value) ∈ written →
+        ∃ outputs, collectionItems value = some outputs ∧ Laws.MultiInstance.Collects run (some outputs) :=
+  Proofs.Step.registered_collectsOnCompletion.2 ctx body occurrence writes state after run loop name formed
+    (Laws.AdmissionRegistry.outputsNamed_of_admit admitted Laws.Step.envelope?_some run.element loop looped) looped
+    member owns collection ran
+
 /-! ## `Proofs.Compensation.CancelCatchers`, from `Laws.AdmissionRegistry.cancelStarts_of_admit` and
 `Laws.AdmissionRegistry.cancelBoundaries_of_admit`
 
@@ -309,6 +343,7 @@ error: KernelCompositionsSeed.unlisted: declared but not listed
   registered_runsFormed registered_runsFormedAtStart registered_runsFormedInPopulation registered_runsShaped
   registered_beginOrder
   registered_countersEnteredOnArrival registered_countersEnteredOnCompletion
+  registered_collectsOnBodyCompletion registered_collectsOnInstanceCompletion
   registered_cancelRaised
   removes_of_run
   declaredIn_admitted

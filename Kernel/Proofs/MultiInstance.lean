@@ -17,7 +17,8 @@ The model premises are the loop a run's element carries (`LoopOf`), read from th
 statements that read instance identity, the IL contract that the program's identifiers are unique (`IdsUnique`), which
 the codec does not check. Admission enforces `ItemApart` under `MultiInstanceCounters.cibLocals`, the only option the
 statements taking it read it under (`multiInstance.itemNamedLikeCounter`, `Laws.AdmissionRegistry.itemApart_of_admit`),
-and `OutputsNamed` (`multiInstance.outputDataItem`, `multiInstance.instanceResult`). That admission refuses the loops
+and `OutputsNamed` (`multiInstance.outputDataItem`, `multiInstance.instanceResult`,
+`Laws.AdmissionRegistry.outputsNamed_of_admit`). That admission refuses the loops
 the kernel does not run (`multiInstance.*`, `scope.multiInstance`) stays scenario evidence (guard 12's refusal tests):
 no statement here names the admission evaluator. Nothing executable imports this module.
 

@@ -60,12 +60,12 @@ theorem itemApart_of_activityLoop {options : ProfileOptions} {juel : Bool → Ex
   refine ⟨fun same => named ?_, fun same => named ?_, fun same => named ?_⟩ <;>
     simp [same, Laws.IL.multiInstanceCounterNames_eq]
 
-/-- Under `SubmissionRule.outputSet` a loop `activityLoop` admits for work that submits or not, with an output collection,
-names its output data item (`multiInstance.outputDataItem`, `multiInstance.instanceResult`). -/
+/-- Under `MultiInstanceOutputs.aggregates` a loop `activityLoop` admits for work that submits or not, with an output
+collection, names its output data item (`multiInstance.outputDataItem`, `multiInstance.instanceResult`). -/
 theorem outputsNamed_of_activityLoop {options : ProfileOptions} {juel : Bool → Expression → Option String}
     {cardinality : Expression → Option String} {submits : Bool} {envelope : Envelope} {loop : MultiInstance}
     (passed : activityLoop options juel cardinality (some submits) envelope loop = none)
-    (outputSet : options.submission = .outputSet) (collection : loop.outputCollection.isSome) :
+    (aggregates : options.multiInstanceOutputs = .aggregates) (collection : loop.outputCollection.isSome) :
     loop.outputDataItem.isSome := by
   simp only [activityLoop, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   obtain ⟨-, -, -, rest⟩ := passed
