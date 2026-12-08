@@ -22,13 +22,24 @@ change to either statement that breaks the fit fails this file.
   (so `sorry` and `native_decide` cannot close a composition), and an empty list fails (guard 23). The seeded block
   before it shows each of those findings is raised, on every run.
 - `#premises` finds the premises in the built library. A premise is marked by the words `cross-cone premise (guard 15)`
-  in its docstring, and some composition must supply each marked premise: its proof applies a library theorem whose
-  statement carries the premise, directly or through a predicate's body, while its own statement does not. Every
-  theorem under `Laws.AdmissionRegistry` that no library constant applies must be applied by a composition or listed as
-  a law with no consumer, so a new discharge without its composition fails. Every composition must supply a marked
-  premise or apply such a theorem, so the premise of a new composition cannot stay unmarked. An empty mark set fails
-  (guard 23), and a seeded block shows each finding raised. A premise that the importer cap, not the cone, keeps apart
-  from its discharge is found only by its mark, and a premise counts as supplied once one consumer of it is composed.
+  in its docstring, and some composition must supply each marked premise: where a binder of a theorem it applies
+  concludes the premise, its proof passes the premise's discharge, built only of theorems under `Kernel` (through
+  conjunctions, `Prop` structures and projections), while its own statement does not carry the premise; a proof built
+  in the composition, such as `trivial` at its own instance, supplies nothing. Every theorem under
+  `Laws.AdmissionRegistry` that no library constant applies must be applied by a composition or listed as a law with no
+  consumer, so a new discharge without its composition fails. Every composition must supply a marked premise or apply
+  such a theorem, so the premise of a new composition cannot stay unmarked. An empty mark set fails (guard 23), and a
+  seeded block shows each finding raised. Limits:
+  - A premise that the importer cap, not the cone, keeps apart from its discharge is found only by its mark. The
+    unapplied-theorem scan reads only the admission cone, because only there can no proof apply a theorem: the
+    discharges outside it (`Laws.IL.mem_publicNamed_publicId` and `Laws.IL.publicNamed_nodup` for `PublicNaming`,
+    `Laws.Step.scope?_header` for `ScopesHeaded`) sit among importable laws that no library constant applies by design
+    (127 under `Laws.Step` and 13 under `Laws.IL`, 2026-12-08), so the scan would read nothing there.
+  - A premise counts as supplied once one consumer of it is composed.
+  - A mark lives on a `def`'s or inductive's docstring, so a premise stated inline as a theorem's hypothesis cannot be
+    marked; it is found only when its discharge lies in the admission cone. On 2026-12-08 every binder a composition
+    discharges is a named predicate: the nine marked premises and `Laws.Admission.Flow.Canonical` and
+    `Laws.Flow.ChainEnds`, which the admission cone discharges.
 - `#mirrors` ties a classification a proof reads below a cone to the owner's dispatch it mirrors: `Laws.Work.Waits`,
   under which DC18's waiting-Task clause is read, is `true` on exactly the `Work` constructors whose alternative in
   `Feature.Work.arriveActivity` applies `openWork`. It reads the elaborated matchers, so a new constructor or a changed
@@ -96,16 +107,52 @@ partial def carries (env : Environment) (root premise : Name) (expr : Expr) : St
           if ← carries env root premise info.value then return true
   return false
 
-/-- Whether the composition `composition` supplies `premise`: its proof applies a theorem under `root` whose statement
-carries the premise, and its own statement does not, so the premise was discharged here rather than passed on. -/
-def supplies (env : Environment) (root premise composition : Name) : Bool :=
-  match env.find? composition with
-  | some (.thmInfo info) =>
-    !((carries env root premise info.type).run' {}) && info.value.getUsedConstants.any fun used =>
-      root.isPrefixOf used && match env.find? used with
-        | some (.thmInfo consumer) => (carries env root premise consumer.type).run' {}
-        | _ => false
-  | _ => false
+/-- Whether a proof argument is the library's discharge: under its binders, an application of a theorem under `root`,
+or a conjunction, `Prop` structure or projection built only of such. A hypothesis of the composition, or a proof built
+in it (`trivial`, a tactic's term), is not, so a composition cannot supply a premise by proving it at its own
+instance. -/
+partial def discharged (env : Environment) (root : Name) (proof : Expr) : Bool :=
+  match proof.consumeMData with
+  | .lam _ _ body _ => discharged env root body
+  | .proj _ _ inner => discharged env root inner
+  | proof =>
+    let args := proof.getAppArgs
+    match proof.getAppFn.constName? with
+    | some ``And.intro => args.size == 4 && discharged env root args[2]! && discharged env root args[3]!
+    | some name => match env.getProjectionFnInfo? name, env.find? name with
+      | some info, _ => args.size > info.numParams && discharged env root args[info.numParams]!
+      | none, some (.ctorInfo ctor) =>
+        args.size > ctor.numParams && (args.extract ctor.numParams args.size).all (discharged env root)
+      | none, some (.thmInfo _) => root.isPrefixOf name
+      | _, _ => false
+    | none => false
+
+/-- Whether `proof` passes a `discharged` proof as an argument whose binder concludes `premise`: the binder's type,
+after its own binders, applies `premise`. -/
+partial def dischargesAt (env : Environment) (root premise : Name) (proof : Expr) : MetaM Bool := do
+  match proof with
+  | .lam .. => Meta.lambdaTelescope proof fun _ body => dischargesAt env root premise body
+  | .mdata _ inner => dischargesAt env root premise inner
+  | .app .. =>
+    let mut type? : Option Expr := some (← Meta.inferType proof.getAppFn)
+    for arg in proof.getAppArgs do
+      if ← dischargesAt env root premise arg then return true
+      if let some type := type? then
+        let type ← if type.isForall then pure type else Meta.whnf type
+        if let .forallE _ domain body _ := type then
+          if domain.getForallBody.getAppFn.isConstOf premise && discharged env root arg then return true
+          type? := some (body.instantiate1 arg)
+        else type? := none
+    return false
+  | _ => return false
+
+/-- Whether the composition `composition` supplies `premise`: its proof passes the premise's discharge, built of
+theorems under `root` (`discharged`), where a binder concludes the premise, and its own statement does not carry the
+premise, so the premise was discharged here rather than passed on. -/
+def supplies (env : Environment) (root premise composition : Name) : MetaM Bool := do
+  let some (.thmInfo info) := env.find? composition | return false
+  if Id.run ((carries env root premise info.type).run' {}) then return false
+  dischargesAt env root premise info.value
 
 /-- Every finding of the premise check of the library under `root` against the compositions this file declares under
 `space`: a marked premise no composition supplies; a theorem proved under `cone`, which no proof of the library may
@@ -132,7 +179,7 @@ def premiseFindings (env : Environment) (root cone space : Name) (terminal : Lis
   let mut found : List String := []
   if marked.isEmpty then found := found ++ [s!"{root}: marks no cross-cone premise, so the check checks nothing"]
   for premise in marked.mergeSort (·.toString ≤ ·.toString) do
-    unless compositions.any (supplies env root premise) do
+    unless ← compositions.anyM fun composition => (supplies env root premise composition).run' do
       found := found ++ [s!"{premise}: a cross-cone premise that no composition supplies"]
   for name in proved.mergeSort (·.toString ≤ ·.toString) do
     unless library.contains name || composed.contains name || terminal.contains name do
@@ -142,7 +189,7 @@ def premiseFindings (env : Environment) (root cone space : Name) (terminal : Lis
       found := found ++ [s!"{name}: listed as a law with no consumer, but it is no unapplied theorem under {cone}"]
   for composition in compositions.mergeSort (·.toString ≤ ·.toString) do
     let viaCone := proved.any fun name => (usedBy [composition]).contains name
-    unless viaCone || marked.any (supplies env root · composition) do
+    unless viaCone || (← marked.anyM fun premise => (supplies env root premise composition).run') do
       found := found ++ [s!"{composition}: supplies no marked premise and applies nothing under {cone}"]
   return found
 
@@ -508,9 +555,10 @@ error: KernelCompositionsSeed.unlisted: declared but not listed
 
 /-! ## The premise check's seeds
 
-A marked premise one composition supplies and one no composition supplies, a theorem under the seed cone that a
-composition applies, one that nothing applies and one listed as a law with no consumer, a listed law that does not
-exist, and a composition that passes its premise on: each finding is reported, and what passes is not. A seed root
+A marked premise one composition supplies, one no composition supplies and one a composition proves at its own
+instance (`trivial`) instead of applying a discharge, a theorem under the seed cone that a composition applies, one that
+nothing applies and one listed as a law with no consumer, a listed law that does not exist, and a composition that
+passes its premise on: each finding is reported, and what passes is not. A seed root
 that marks nothing fails. -/
 
 namespace KernelPremiseSeed
@@ -535,14 +583,25 @@ theorem Compositions.composed : True := takesSupplied Cone.supplied_of_admit
 
 theorem Compositions.passing (premise : Supplied) : True := takesSupplied premise
 
+/-- A cross-cone premise (guard 15) that a composition proves at its own instance instead of applying a discharge. -/
+def LocallySupplied : Prop := True
+
+theorem takesLocallySupplied (_premise : LocallySupplied) : True := trivial
+
+theorem Compositions.atOwnInstance : True := takesLocallySupplied trivial
+
 end KernelPremiseSeed
 
 /--
+error: KernelPremiseSeed.Compositions.atOwnInstance: supplies no marked premise and applies nothing under KernelPremiseSeed.Cone
+---
 error: KernelPremiseSeed.Compositions.passing: supplies no marked premise and applies nothing under KernelPremiseSeed.Cone
 ---
 error: KernelPremiseSeed.Cone.missing: listed as a law with no consumer, but it is no unapplied theorem under KernelPremiseSeed.Cone
 ---
 error: KernelPremiseSeed.Cone.stray_of_admit: proved across the cone, applied by no proof and composed by none
+---
+error: KernelPremiseSeed.LocallySupplied: a cross-cone premise that no composition supplies
 ---
 error: KernelPremiseSeed.Unsupplied: a cross-cone premise that no composition supplies
 -/
