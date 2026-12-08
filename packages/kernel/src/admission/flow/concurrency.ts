@@ -334,7 +334,7 @@ function crossJoin(program: Program, left: readonly ElementId[], right: readonly
 
 /**
  * A unit's walk to its next wait, passing every join (#162) except `join`, the Parallel join closing the block the unit
- * is a branch of or holds its resumption in two regions of (#163, `block.ts` `closingJoin`).
+ * is a branch of or holds its resumption in two regions of (#163, `closingJoin`).
  */
 const stoppingAt = (join: ElementId | null, ascends = false, ascendsInto: (id: ElementId) => boolean = () => true): Walk =>
   ({ stop: (element) => awaitsStimulus(element) || (join !== null && elementHeader(element).id === join), ascends, ascendsInto });
