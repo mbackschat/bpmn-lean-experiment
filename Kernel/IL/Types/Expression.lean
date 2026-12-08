@@ -65,8 +65,22 @@ def UnreadExpression.refusal : UnreadExpression → String
   | .resource _ => "expression.resource"
   | .unsourced => "data.associationSources"
 
+/-- Where a script's text is: inline, or the name of the deployment resource CIB loads instead, a non-empty
+`camunda:resource` winning over the text (`ScriptUtil.getScript`, `ScriptUtil.java:66-75`). -/
+inductive ScriptSource where
+  | inline (text : String)
+  | resource (name : String)
+  deriving Repr
+
+/-- The refusal of a script at a site that refuses `code`: an inline text the site's own, a resource
+`expression.resource`, which no profile reads. -/
+def ScriptSource.refusal (code : String) : ScriptSource → String
+  | .inline _ => code
+  | .resource _ => "expression.resource"
+
 /-- An expression. `literal`, `simpleBoolean`, `variable` and `juel` are evaluated by the kernel, `juel` only under
-`Evaluator.juel`; admission refuses `foreign`, a text the reader could not read, and `unread`. -/
+`Evaluator.juel`, and `script` through its host's answer; admission refuses `foreign`, a text the reader could not read,
+`unread`, and every `script`. -/
 inductive Expression where
   | literal (value : Value)
   | simpleBoolean (body : SimpleBoolean)
@@ -74,6 +88,10 @@ inductive Expression where
   | juel (nodes : List JuelNode)
   | foreign (language source : String)
   | unread (form : UnreadExpression)
+  /-- A script in `format` that the host evaluates (`HostRequest.script`), which the reader builds only from a
+  condition's own `language` (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 8). A source
+  starting with `${` or `#{` is CIB's dynamic script, which is carried and refused like the rest. -/
+  | script (format : String) (source : ScriptSource)
   deriving Repr
 
 /-- A configuration value given either literally or by an expression. -/

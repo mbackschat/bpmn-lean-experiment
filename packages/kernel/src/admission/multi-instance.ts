@@ -34,6 +34,7 @@ import {
   type MultiInstance,
   type ProfileOptions,
   type Program,
+  scriptSourceRefusal,
 } from "../il/types.js";
 
 function standardCondition(expression: Expression): string | null {
@@ -48,6 +49,8 @@ function standardCondition(expression: Expression): string | null {
       return "expression.outsideSimpleBoolean";
     case ExpressionTag.Unread:
       return unreadExpressionRefusal(expression.form);
+    case ExpressionTag.Script:
+      return scriptSourceRefusal("expression.outsideSimpleBoolean", expression.source);
   }
   return assertNever(expression);
 }
@@ -65,6 +68,8 @@ function standardItems(items: Expression): string | null {
       return "expression.outsideSimpleBoolean";
     case ExpressionTag.Unread:
       return unreadExpressionRefusal(items.form);
+    case ExpressionTag.Script:
+      return scriptSourceRefusal("expression.outsideSimpleBoolean", items.source);
   }
   return assertNever(items);
 }

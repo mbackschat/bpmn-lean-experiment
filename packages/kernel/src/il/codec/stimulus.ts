@@ -523,6 +523,11 @@ function answersFromJson(json: unknown): Answers {
   return answers;
 }
 
+/** An object's optional `answers` (`answersFromJson`), its refusal uncoded, as Lean's `Codec.answersFromJson` reads it. */
+export function decodeAnswers(json: unknown): Decoded<Answers> {
+  return decoding(() => answersFromJson(json));
+}
+
 /**
  * The firing a start stimulus states when its trigger is a Timer: the start it names, if any, and the due instant its
  * trigger's logical time gives. A single-instance run checks it before the step (`runStep`).

@@ -15,6 +15,7 @@ import {
   VariableCopyTag, allVariables, copiedMappings, mappingExpression,
   type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
   type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,
+  type ScriptSource, ScriptSourceTag, scriptSourceRefusal,
 } from "./types/expression.js";
 import type { Decision, DecisionResource } from "./types/decision.js";
 import {
@@ -46,6 +47,7 @@ export {
   VariableCopyTag, allVariables, copiedMappings, mappingExpression,
   type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
   type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,
+  type ScriptSource, ScriptSourceTag, scriptSourceRefusal,
 };
 export {
   type CallBinding, CallBindingTag, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,

@@ -90,8 +90,32 @@ export function unreadExpressionRefusal(form: UnreadExpression): string {
 }
 
 /**
- * An expression; the kernel evaluates every arm but `foreign`, unread text, and `unread`, and `juel` only under
- * `Evaluator.juel`.
+ * Where a script's text is (Lean's `ScriptSource`): inline, or the name of the deployment resource CIB loads instead, a
+ * non-empty `camunda:resource` winning over the text (`ScriptUtil.getScript`, `ScriptUtil.java:66-75`).
+ */
+export enum ScriptSourceTag { Inline = "inline", Resource = "resource" }
+
+export type ScriptSource =
+  | { readonly tag: ScriptSourceTag.Inline; readonly text: string }
+  | { readonly tag: ScriptSourceTag.Resource; readonly name: string };
+
+/**
+ * The refusal of a script at a site that refuses `code` (Lean's `ScriptSource.refusal`): an inline text the site's own,
+ * a resource `expression.resource`, which no profile reads.
+ */
+export function scriptSourceRefusal(code: string, source: ScriptSource): string {
+  switch (source.tag) {
+    case ScriptSourceTag.Inline:
+      return code;
+    case ScriptSourceTag.Resource:
+      return "expression.resource";
+  }
+  return assertNever(source);
+}
+
+/**
+ * An expression; the kernel evaluates every arm but `foreign`, unread text, and `unread`, `juel` only under
+ * `Evaluator.juel` and `script` through its host's answer; admission refuses every `script`.
  */
 export enum ExpressionTag {
   Literal = "literal",
@@ -100,6 +124,7 @@ export enum ExpressionTag {
   Juel = "juel",
   Foreign = "foreign",
   Unread = "unread",
+  Script = "script",
 }
 
 export type Expression =
@@ -108,7 +133,12 @@ export type Expression =
   | { readonly tag: ExpressionTag.Variable; readonly name: string }
   | { readonly tag: ExpressionTag.Juel; readonly nodes: readonly JuelNode[] }
   | { readonly tag: ExpressionTag.Foreign; readonly language: string; readonly source: string }
-  | { readonly tag: ExpressionTag.Unread; readonly form: UnreadExpression };
+  | { readonly tag: ExpressionTag.Unread; readonly form: UnreadExpression }
+  /**
+   * A script in `format` that the host evaluates (`HostRequest.script`), which the reader builds only from a condition's
+   * own `language` (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 8).
+   */
+  | { readonly tag: ExpressionTag.Script; readonly format: string; readonly source: ScriptSource };
 
 /** A configuration value given either literally or by an expression. */
 export enum ValueSourceTag { Literal = "literal", Expression = "expression" }

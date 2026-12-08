@@ -238,9 +238,12 @@ export function refusesSignalVariables(program: Program): boolean {
   return kernel.refusesSignalVariables(program);
 }
 
-/** The registry's evaluator over an IL expression and wire bindings, as `kernelRun --batch` answers `evaluate`. */
-export function evaluate(expression: unknown, variables: readonly unknown[], nowMs = 0): unknown {
-  const batchCase = { entry: "evaluate", expression, variables, nowMs };
+/**
+ * The registry's evaluator over an IL expression, wire bindings and, when given, a stimulus's script `answers`, as
+ * `kernelRun --batch` answers `evaluate`.
+ */
+export function evaluate(expression: unknown, variables: readonly unknown[], nowMs = 0, answers?: readonly unknown[]): unknown {
+  const batchCase = { entry: "evaluate", expression, variables, nowMs, ...(answers === undefined ? {} : { answers }) };
   record(batchCase);
   return kernelTesting.runBatchCase(batchCase);
 }

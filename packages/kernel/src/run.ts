@@ -34,7 +34,7 @@ import {
   type JsonValue,
 } from "./il/codec.js";
 import {
-  channelToJson, conditionChoicesToJson, decodeBindings, decodeSignalAddress, failureCode, failureName, firingStimulusFromJson, hostRequestToJson,
+  channelToJson, conditionChoicesToJson, decodeAnswers, decodeBindings, decodeSignalAddress, failureCode, failureName, firingStimulusFromJson, hostRequestToJson,
   signalAddressToJson, type TimerFiring,
 } from "./il/codec/stimulus.js";
 import {
@@ -791,13 +791,19 @@ function ungatedRun(program: Program, stimuli: readonly RunStimulus[]): JsonValu
   return { admission: admit(program), outcome, trace, hostViews: views.map(hostViewJson) };
 }
 
-/** The registry's evaluator, the one `step` uses, applied to an IL expression over wire bindings. */
+/**
+ * The registry's evaluator, the one `step` uses, applied to an IL expression over wire bindings and the optional script
+ * `answers` a stimulus carries.
+ */
 function evaluationAnswer(batchCase: unknown): JsonValue {
   const expression = decodeExpression(field(batchCase, "expression", "batch"));
   if (!expression.ok) throw new Error(`batch: ${expression.refusal}`);
   const variables = bindingsFromJson(field(batchCase, "variables", "batch"));
   if (!variables.ok) throw new Error(`batch: ${variables.refusal}`);
-  const evaluation = hooks.evaluate(null, { variables: variables.value, nowMs: natField(batchCase, "nowMs"), bounds: defaultBounds }, expression.value);
+  const nowMs = natField(batchCase, "nowMs");
+  const answers = decodeAnswers(batchCase);
+  if (!answers.ok) throw new Error(answers.refusal);
+  const evaluation = hooks.evaluate(null, { variables: variables.value, nowMs, bounds: defaultBounds, answers: answers.value }, expression.value);
   switch (evaluation.tag) {
     case EvaluationTag.Value:
       return { value: valueCodec.encode(evaluation.result) };

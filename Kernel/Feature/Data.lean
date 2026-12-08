@@ -71,6 +71,9 @@ def evaluate (context : EvalContext) : Expression → Evaluation
   -- `unsupported` like every refused shape (guard 20).
   | .foreign _ _ => .unsupported "expression.outsideSimpleBoolean"
   | .unread form => .unsupported form.refusal
+  | .script format (.inline text) => scriptValue context format text
+  -- No profile reads a script resource; admission refuses it alike.
+  | .script _ (.resource _) => .unsupported "expression.resource"
 
 /-! ## Structured parameters (CIB-EXT-0063) -/
 

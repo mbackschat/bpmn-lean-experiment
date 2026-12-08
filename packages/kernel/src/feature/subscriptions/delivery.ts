@@ -74,6 +74,8 @@ export function payloadBindings(ctx: Ctx, nowMs: number, outputs: readonly Mappi
       case ExpressionTag.Foreign:
       case ExpressionTag.Unread:
         return [];
+      case ExpressionTag.Script:
+        return [];
     }
     return assertNever(source);
   });

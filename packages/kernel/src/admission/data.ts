@@ -13,6 +13,7 @@ import {
   utf8ByteSize, type Bounds, type Envelope, type Expression, type Flow, type Header, type ItemDecl, type ItemRef, type Mapping,
   type MultiInstance, type ParameterNode, type ProfileOptions, type Program, type Value, ValueTag, mappingExpression,
   unreadExpressionRefusal,
+  scriptSourceRefusal,
 } from "../il/types.js";
 import {
   JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
@@ -74,6 +75,8 @@ function variableName(expression: Expression): string[] {
     case ExpressionTag.Literal:
     case ExpressionTag.Foreign:
     case ExpressionTag.Unread:
+      return [];
+    case ExpressionTag.Script:
       return [];
   }
   return assertNever(expression);
@@ -176,6 +179,8 @@ function foldedAssociation(entry: Mapping): string | null {
     case ExpressionTag.SimpleBoolean:
     case ExpressionTag.Literal:
       return "mapping.expression";
+    case ExpressionTag.Script:
+      return scriptSourceRefusal("mapping.expression", source.source);
   }
   return assertNever(source);
 }
@@ -282,6 +287,8 @@ export function loopAt(site: Site, expression: Expression): string | null {
       return expression.language === juelLanguage ? "expression.juel.syntax" : "multiInstance.expressionLanguage";
     case ExpressionTag.Unread:
       return unreadExpressionRefusal(expression.form);
+    case ExpressionTag.Script:
+      return scriptSourceRefusal("multiInstance.expressionLanguage", expression.source);
   }
   return assertNever(expression);
 }
@@ -412,6 +419,8 @@ function parameterKey(evaluator: Evaluator, site: Site, key: Expression): string
     case ExpressionTag.Juel:
     case ExpressionTag.SimpleBoolean:
       return "mapping.structuredParameter.keyExpression";
+    case ExpressionTag.Script:
+      return valueSource(evaluator, site, true, key);
   }
   return assertNever(key);
 }
@@ -595,6 +604,8 @@ export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, sour
       return literal(source.value);
     case ExpressionTag.Variable:
       return evaluator === Evaluator.Juel ? juelName(site, source.name) : null;
+    case ExpressionTag.Script:
+      return scriptSourceRefusal("mapping.parameter.script", source.source);
   }
   return assertNever(source);
 }
@@ -637,6 +648,8 @@ function emptyText(expression: Expression): boolean {
     case ExpressionTag.Foreign:
     case ExpressionTag.Unread:
       return false;
+    case ExpressionTag.Script:
+      return false;
   }
   return assertNever(expression);
 }
@@ -651,6 +664,8 @@ function emptyName(expression: Expression): boolean {
     case ExpressionTag.Juel:
     case ExpressionTag.Foreign:
     case ExpressionTag.Unread:
+      return false;
+    case ExpressionTag.Script:
       return false;
   }
   return assertNever(expression);
@@ -711,6 +726,8 @@ export function flowCondition(evaluator: Evaluator, site: Site, flow: Flow): str
       return "flow.condition.foreign";
     case ExpressionTag.Unread:
       return unreadExpressionRefusal(condition.form);
+    case ExpressionTag.Script:
+      return scriptSourceRefusal("flow.condition.foreign", condition.source);
   }
   return assertNever(condition);
 }

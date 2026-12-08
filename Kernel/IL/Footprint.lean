@@ -52,6 +52,7 @@ def expressionReads : Expression → NameSet
   | .juel _ => { all := true }
   | .foreign _ _ => { all := true }
   | .unread _ => { all := true }
+  | .script _ _ => { all := true }
 
 /-- The names through which a write may turn a condition from true to false: none for `isPresent`, since no write of a
 closure removes a name (only a variable command does, `Kernel.Step.Inputs`) and an explicit null counts as present. -/

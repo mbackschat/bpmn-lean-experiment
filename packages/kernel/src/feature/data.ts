@@ -8,6 +8,7 @@
 import {
   ExpressionTag,
   ParameterNodeTag,
+  ScriptSourceTag,
   SimpleBooleanTag,
   UndeclaredWrite,
   ValueTag,
@@ -19,6 +20,7 @@ import {
   type Expression,
   type ParameterEntry,
   type ParameterNode,
+  type ScriptSource,
   type SimpleBoolean,
   type Value,
   unreadExpressionRefusal,
@@ -151,8 +153,24 @@ export function evaluate(context: EvalContext, expression: Expression): Evaluati
       return { tag: EvaluationTag.Unsupported, code: "expression.outsideSimpleBoolean" };
     case ExpressionTag.Unread:
       return { tag: EvaluationTag.Unsupported, code: unreadExpressionRefusal(expression.form) };
+    case ExpressionTag.Script:
+      return scriptExpression(context, expression.format, expression.source);
   }
   return assertNever(expression);
+}
+
+/**
+ * A script expression's value (Lean's `evaluate` at `script`): no profile reads a resource, which admission refuses
+ * alike.
+ */
+function scriptExpression(context: EvalContext, format: string, source: ScriptSource): Evaluation {
+  switch (source.tag) {
+    case ScriptSourceTag.Inline:
+      return scriptValue(context, format, source.text);
+    case ScriptSourceTag.Resource:
+      return { tag: EvaluationTag.Unsupported, code: "expression.resource" };
+  }
+  return assertNever(source);
 }
 
 /**

@@ -549,6 +549,18 @@ export const rows: readonly Row[] = [
     mutate: catching(conditionWith({ condition: foreign() })),
     control: catching(condition()),
   },
+  {
+    code: "event.condition.foreign",
+    description: "a Conditional catch whose predicate is an inline script",
+    mutate: catching(conditionWith({ condition: { script: { format: "javascript", source: { inline: { text: "a > 1" } } } } })),
+    control: catching(condition()),
+  },
+  {
+    code: "expression.resource",
+    description: "a Conditional catch whose predicate is a resource script",
+    mutate: catching(conditionWith({ condition: { script: { format: "javascript", source: { resource: { name: "c.js" } } } } })),
+    control: catching(condition()),
+  },
   // Triggered starts; a root start's own refusals are `admission-refusals-starts.test.ts`'.
   {
     code: "signal.unspecified",

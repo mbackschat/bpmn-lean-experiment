@@ -32,6 +32,7 @@ def eventsExpression (options : ProfileOptions) (reading : Reading) (refusal : S
   | .literal _ => some refusal
   | .foreign _ _ => some refusal
   | .unread form => some form.refusal
+  | .script _ source => some (source.refusal refusal)
 
 /-- A Conditional catch, boundary or Event Sub-Process start. Its predicate is read by the profile's evaluator: Simple
 Boolean, or JUEL at the Events level (CIB-EXT-0030 for a condition without a language). CIB's filters
@@ -158,6 +159,7 @@ def correlatedCatch (options : ProfileOptions) (reading : Reading) (subscription
       | .juel _ => some "expression.juel.site"
       | .foreign _ _ => some "expression.outsideSimpleBoolean"
       | .unread form => eventsExpression options reading "message.correlation.value" (.unread form)
+      | .script _ source => some (source.refusal "expression.outsideSimpleBoolean")
   | _ :: _ :: _ => some "message.correlation.keys"
 
 /-- An Event naming reusable EventDefinitions (`eventDefinitionRef`, BPMN 2.0.2 §10.5.1), which pinned CIB has no reader

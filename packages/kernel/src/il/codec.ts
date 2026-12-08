@@ -153,6 +153,8 @@ import {
   type TransactionMethod,
   type Trigger,
   type ResourceExpression,
+  type ScriptSource,
+  ScriptSourceTag,
   type UnreadExpression,
   type ValueSource,
   type Work,
@@ -237,6 +239,11 @@ const unreadExpression = inductive<UnreadExpression>("UnreadExpression", {
   [UnreadExpressionTag.Unsourced]: {},
 });
 
+const scriptSource = inductive<ScriptSource>("ScriptSource", {
+  [ScriptSourceTag.Inline]: { text: string },
+  [ScriptSourceTag.Resource]: { name: string },
+});
+
 const expression = inductive<Expression>("Expression", {
   [ExpressionTag.Literal]: { value: valueCodec },
   [ExpressionTag.SimpleBoolean]: { body: simpleBoolean },
@@ -244,6 +251,7 @@ const expression = inductive<Expression>("Expression", {
   [ExpressionTag.Juel]: { nodes: list(juelNode) },
   [ExpressionTag.Foreign]: { language: string, source: string },
   [ExpressionTag.Unread]: { form: unreadExpression },
+  [ExpressionTag.Script]: { format: string, source: scriptSource },
 });
 
 const valueSource = inductive<ValueSource>("ValueSource", {

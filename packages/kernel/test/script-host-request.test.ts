@@ -10,10 +10,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, hostViewJson, runStimuli, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, evaluate, hostViewJson, runStimuli, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
-import { activity, append, base, flow, literalValue, mapping, structuredMapping, task, userWork, wired, withFlows, withOptions } from "./admission-refusal-support.ts";
+import { activity, append, base, conditionOn, flow, literalValue, mapping, structuredMapping, task, userWork, wired, withFlows, withOptions } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
 const cibOptions = {
@@ -140,4 +140,50 @@ test("the stimulus codec refuses an answered value outside the Script value doma
   }
   assert.deepEqual(stimulusFromJson(startJson([answer(seen, { kind: "returned", value: integer(1) })])),
     { ok: false, refusal: "codec.malformed: unknown script answer kind returned" });
+});
+
+// `Expression.script`: a Sequence Flow condition whose own element names a language. `T -> E`'s flow `f2` carries it.
+
+const inlineCondition = (text = "a < b"): Json => ({ script: { format: "javascript", source: { inline: { text } } } });
+const conditioned = (condition: Json): Program => {
+  const decoded = decodeProgram(wired(withOptions(conditionOn(base(), "f2", condition), cibOptions)));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+};
+const conditionAnswer = (reply: Json): Json => answer(seen, reply, "a < b");
+
+test("a script condition without an answer ends the input in its request over the leaving execution's variables", () => {
+  assert.deepEqual(step(conditioned(inlineCondition()), null, stimulus(startJson())), { ok: false, failure: { tag: "request", request: {
+    tag: "script", payload: { format: "javascript", source: "a < b", bindings: [["a", kernelInt(1)], ["b", kernelInt(2)]] },
+  } } });
+});
+
+test("a script condition's boolean answer is the flow's verdict", () => {
+  const outcome = step(conditioned(inlineCondition()), null, stimulus(startJson([conditionAnswer({ kind: "value", value: { kind: "boolean", value: true } })])));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+});
+
+test("a script condition's non-boolean answer, null included, rolls the input back as condition-not-boolean", () => {
+  for (const value of [{ kind: "null" }, integer(1), { kind: "string", value: "true" }]) {
+    assert.deepEqual(step(conditioned(inlineCondition()), null, stimulus(startJson([conditionAnswer({ kind: "value", value })]))),
+      { ok: false, failure: { tag: "rolledBack", code: "condition-not-boolean" } }, JSON.stringify(value));
+  }
+});
+
+test("a script condition's thrown answer rolls the input back as script-thrown", () => {
+  assert.deepEqual(step(conditioned(inlineCondition()), null, stimulus(startJson([conditionAnswer({ kind: "thrown", message: "boom" })]))),
+    { ok: false, failure: { tag: "rolledBack", code: "script-thrown" } });
+});
+
+test("a resource script is never requested: it ends unsupported as expression.resource", () => {
+  const resource = { script: { format: "javascript", source: { resource: { name: "c.js" } } } };
+  assert.deepEqual(step(conditioned(resource), null, stimulus(startJson())), { ok: false, failure: { tag: "unsupported", code: "expression.resource" } });
+});
+
+test("the evaluate entry asks for, takes and refuses a script expression's answer", () => {
+  const variables = [wireBinding("a", integer(1))];
+  const request = { format: "javascript", source: "a", bindings: [wireBinding("a", integer(1))] };
+  assert.deepEqual(evaluate(inlineCondition("a"), variables), { request: { kind: "script", request } });
+  assert.deepEqual(evaluate(inlineCondition("a"), variables, 0, [{ request, answer: { kind: "value", value: integer(7) } }]), { value: integer(7) });
+  assert.deepEqual(evaluate(inlineCondition("a"), variables, 0, [{ request, answer: { kind: "thrown", message: "x" } }]), { failure: "script-thrown" });
 });

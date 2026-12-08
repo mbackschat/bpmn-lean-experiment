@@ -142,7 +142,7 @@ test("juel reader: a Call copy with both a source and a sourceExpression copies 
   ]);
 });
 
-test("juel reader: an undeclared condition is JUEL, text alone included; a declared language stays foreign", async () => {
+test("juel reader: an undeclared condition is JUEL, text alone included; a language on the element makes it a script", async () => {
   const condition = (attributes: string, body: string): string => model(`<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/>
 <bpmn:endEvent id="E"/><bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G"/>
 <bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="E"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression"${attributes}>${body}</bpmn:conditionExpression></bpmn:sequenceFlow>`);
@@ -150,7 +150,33 @@ test("juel reader: an undeclared condition is JUEL, text alone included; a decla
     ((await program(xml)).flows as Array<Record<string, KernelJson>>).find((flow) => flow.id === "F1")?.condition ?? null;
   assert.deepEqual(await conditionOf(condition("", "${a &gt; 1}")), nodes(id("a"), int("1"), bin("gt", 0, 1)));
   assert.deepEqual(await conditionOf(condition("", "true")), nodes(text("true")));
-  assert.deepEqual(await conditionOf(condition(` language="javascript"`, "a")), { foreign: { language: "javascript", source: "a" } });
+  assert.deepEqual(await conditionOf(condition(` language="javascript"`, "a")), { script: { format: "javascript", source: { inline: { text: "a" } } } });
+});
+
+test("juel reader: a script condition is the element's own language, trimmed as CIB trims it; the Definitions default stays foreign", async () => {
+  // CIB reads a condition as a script only when its own element names a `language`, trimming the text first
+  // (`BpmnParse.java:4399-4416`); it never reads the Definitions `expressionLanguage` there.
+  const flowModel = (attributes: string, body: string, definitions = ""): string => model(`<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/>
+<bpmn:endEvent id="E"/><bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G"/>
+<bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="E"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression"${attributes}>${body}</bpmn:conditionExpression></bpmn:sequenceFlow>`)
+    .replace(` id="D"`, `${definitions} id="D"`);
+  const conditionOf = async (xml: string): Promise<KernelJson> =>
+    ((await program(xml)).flows as Array<Record<string, KernelJson>>).find((flow) => flow.id === "F1")?.condition ?? null;
+  const inline = (text: string): KernelJson => ({ script: { format: "javascript", source: { inline: { text } } } });
+  assert.deepEqual(await conditionOf(flowModel(` language="javascript"`, "\n  a &gt; 1\t ")), inline("a > 1"));
+  assert.deepEqual(await conditionOf(flowModel(` language="javascript"`, " ${a} ")), inline("${a}"));
+  assert.deepEqual(await conditionOf(flowModel("", " a ", ` expressionLanguage="javascript"`)), { foreign: { language: "javascript", source: " a " } });
+  assert.deepEqual(await conditionOf(flowModel(` language="javascript"`, "a", ` expressionLanguage="urn:x"`)), inline("a"));
+  const event = model(`<bpmn:intermediateCatchEvent id="C"><bpmn:conditionalEventDefinition>
+<bpmn:condition xsi:type="bpmn:tFormalExpression" language="javascript"> a </bpmn:condition></bpmn:conditionalEventDefinition></bpmn:intermediateCatchEvent>`);
+  type Caught = { role: { catch: { subscription: { trigger: { condition: { payload: { condition: KernelJson } } } } } } };
+  const eventCondition = async (xml: string): Promise<KernelJson> =>
+    (elementOf(await program(xml), "C").payload as Caught).role.catch.subscription.trigger.condition.payload.condition;
+  assert.deepEqual(await eventCondition(event), inline("a"));
+  const defaulted = model(`<bpmn:intermediateCatchEvent id="C"><bpmn:conditionalEventDefinition>
+<bpmn:condition xsi:type="bpmn:tFormalExpression"> a </bpmn:condition></bpmn:conditionalEventDefinition></bpmn:intermediateCatchEvent>`)
+    .replace(` id="D"`, ` expressionLanguage="javascript" id="D"`);
+  assert.deepEqual(await eventCondition(defaulted), { foreign: { language: "javascript", source: " a " } });
 });
 
 test("juel reader: a Sequence Flow's undeclared condition is trimmed as CIB trims it; the Multi-Instance loop bodies are not", async () => {
@@ -186,7 +212,13 @@ test("juel reader: a condition's camunda:resource and a Call copy's local flag a
 <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G"/><bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="E">
 <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="javascript" camunda:resource="r.js">\${a}</bpmn:conditionExpression></bpmn:sequenceFlow>`))).flows as Array<Record<string, unknown>>;
   assert.deepEqual(flows.find((flow) => flow.id === "F1")?.condition,
-    { unread: { form: { resource: { payload: { language: "javascript", resource: "r.js", body: "${a}" } } } } });
+    { script: { format: "javascript", source: { resource: { name: "r.js" } } } });
+  // Without a `language` CIB reads the text as UEL and ignores the resource (`BpmnParse.java:4410-4411`).
+  const unnamed = (await program(model(`<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:endEvent id="E"/>
+<bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G"/><bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="E">
+<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" camunda:resource="r.js">\${a}</bpmn:conditionExpression></bpmn:sequenceFlow>`))).flows as Array<Record<string, unknown>>;
+  assert.deepEqual(unnamed.find((flow) => flow.id === "F1")?.condition,
+    { unread: { form: { resource: { payload: { language: null, resource: "r.js", body: "${a}" } } } } });
   const elements = (await program(model(`<bpmn:callActivity id="C" calledElement="Q"><bpmn:extensionElements>
 <camunda:in source="y" target="z" local="true"/></bpmn:extensionElements></bpmn:callActivity>`)
     .replace("</bpmn:process>", `</bpmn:process><bpmn:process id="Q" isExecutable="true"><bpmn:task id="QT"/></bpmn:process>`))).elements as

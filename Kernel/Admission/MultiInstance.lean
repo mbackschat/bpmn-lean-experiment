@@ -25,6 +25,7 @@ def standardCondition : Expression → Option String
   | .juel _ => some "expression.outsideSimpleBoolean"
   | .foreign _ _ => some "expression.outsideSimpleBoolean"
   | .unread form => some form.refusal
+  | .script _ source => some (source.refusal "expression.outsideSimpleBoolean")
 
 /-- A count under the standards profile: a variable-read collection; Simple Boolean expresses no Integer, so a
 cardinality is refused. -/
@@ -35,6 +36,7 @@ def standardCount : InstanceCount → Option String
   | .collection (.juel _) => some "expression.outsideSimpleBoolean"
   | .collection (.foreign _ _) => some "expression.outsideSimpleBoolean"
   | .collection (.unread form) => some form.refusal
+  | .collection (.script _ source) => some (source.refusal "expression.outsideSimpleBoolean")
   | .cardinality _ => some "multiInstance.cardinality"
   | .countAndCollection _ _ => some "multiInstance.countAndCollection"
   | .absent => some "multiInstance.withoutCount"

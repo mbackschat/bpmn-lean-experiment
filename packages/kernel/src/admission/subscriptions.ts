@@ -47,6 +47,7 @@ import {
   type TimerTrigger,
   type ValueSource,
   itemRefEquals,
+  scriptSourceRefusal,
 } from "../il/types.js";
 import type { JuelNode } from "../il/types/juel.js";
 import { ClassifiedTag, TimerCode, TimerKind, classify, resolve } from "../il/timer.js";
@@ -95,6 +96,8 @@ export function eventsExpression(options: ProfileOptions, reading: Reading, refu
       return refusal;
     case ExpressionTag.Unread:
       return unreadExpressionRefusal(expression.form);
+    case ExpressionTag.Script:
+      return scriptSourceRefusal(refusal, expression.source);
   }
   return assertNever(expression);
 }
@@ -273,6 +276,8 @@ function criterionValue(
       return "expression.outsideSimpleBoolean";
     case ExpressionTag.Unread:
       return eventsExpression(options, reading, "message.correlation.value", value);
+    case ExpressionTag.Script:
+      return scriptSourceRefusal("expression.outsideSimpleBoolean", value.source);
   }
   return assertNever(value);
 }

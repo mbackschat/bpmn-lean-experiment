@@ -557,11 +557,13 @@ def ungatedRun (program : Program) (stimuli : List RunStimulus) : Except String 
     ("trace", Json.arr trace.toArray),
     ("hostViews", Json.arr (views.map hostViewJson).toArray)]
 
-/-- The registry's evaluator, the one `Step` uses, applied to an IL expression over wire bindings. -/
+/-- The registry's evaluator, the one `Step` uses, applied to an IL expression over wire bindings and the optional
+script `answers` a stimulus carries. -/
 def evaluationAnswer (case : Json) : Except String Json := do
   let expression ← Codec.strictly (Lean.fromJson? (α := Expression)) toJson (← case.getObjVal? "expression")
   let variables ← Codec.bindingsFromJson (← case.getObjVal? "variables")
-  let context : EvalContext := { variables, nowMs := ← case.getObjValAs? Nat "nowMs", bounds := {} }
+  let context : EvalContext :=
+    { variables, nowMs := ← case.getObjValAs? Nat "nowMs", bounds := {}, answers := ← Codec.answersFromJson case }
   pure <| match Registry.hooks.evaluate none context expression with
     | .value result => Json.mkObj [("value", Codec.valueToJson result)]
     | .failure code => Json.mkObj [("failure", Json.str code)]

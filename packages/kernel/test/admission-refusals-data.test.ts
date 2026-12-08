@@ -24,6 +24,9 @@ const admittedJuel = juel(a, one, { binary: { payload: { op: "add", left: 0, rig
 const informal = { unread: { form: { informal: { body: "the order is approved" } } } };
 const resource = { unread: { form: { resource: { payload: { language: "javascript", resource: "approved.js", body: "" } } } } };
 const unsourced = { unread: { form: "unsourced" } };
+/** A condition whose own element names `javascript`, inline and as a resource (`Kernel.Expression.script`). */
+const inlineScript = { script: { format: "javascript", source: { inline: { text: "a > 1" } } } };
+const resourceScript = { script: { format: "javascript", source: { resource: { name: "approved.js" } } } };
 const juelInput = (...nodes: Json[]) => underJuel(userTaskMapping(juel(...nodes)));
 /** The same construct where the profile builds structured parameters (CIB-EXT-0063). */
 const built = (mutate: (program: Json) => Json) => (program: Json): Json => withOptions(mutate(program), { structuredParameters: "built" });
@@ -624,6 +627,31 @@ export const rows: readonly Row[] = [
     description: "a gateway candidate whose condition is a camunda:resource script under JUEL",
     mutate: underJuel(gatewayWith(resource)),
     control: underJuel(gatewayWith(admittedJuel)),
+  },
+  // Every script site stays refused with its pre-existing code (SCRIPT-SEMANTICS-SPEC item 9).
+  {
+    code: "flow.condition.foreign",
+    description: "a gateway candidate whose condition is an inline script",
+    mutate: gatewayWith(inlineScript),
+    control: gatewayWith(simpleBoolean()),
+  },
+  {
+    code: "flow.condition.foreign",
+    description: "a gateway candidate whose condition is an inline script under JUEL",
+    mutate: underJuel(gatewayWith(inlineScript)),
+    control: underJuel(gatewayWith(admittedJuel)),
+  },
+  {
+    code: "expression.resource",
+    description: "a gateway candidate whose condition is a resource script under JUEL",
+    mutate: underJuel(gatewayWith(resourceScript)),
+    control: underJuel(gatewayWith(admittedJuel)),
+  },
+  {
+    code: "mapping.parameter.script",
+    description: "a User Task input mapping whose source is an inline script expression under JUEL",
+    mutate: underJuel(userTaskMapping(inlineScript)),
+    control: underJuel(userTaskMapping(variable("y"))),
   },
   {
     code: "data.associationSources",

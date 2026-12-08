@@ -4,7 +4,7 @@ import { eventEnvelope, fixed, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
 import { declaredImplementation, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed } from "./binding.js";
 import {
-  conditionExpression, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueCopy, valueSource, variableCopies,
+  eventCondition, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueCopy, valueSource, variableCopies,
 } from "./data.js";
 import { FlowElementKind, ReadRefusal, ReadRefusalCode, list, optionalId, reference, requireId, targetNamespaceOf, text } from "./model.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
@@ -241,7 +241,7 @@ function conditionPayload(ctx: ReadContext, definition: ElementRecord): KernelJs
   if (expression === undefined) throw new TypeError("a schema-valid Conditional definition carries a condition");
   const events = ctx.attribute(definition, "variableEvents");
   return {
-    condition: conditionExpression(ctx, expression),
+    condition: eventCondition(ctx, expression),
     variableName: ctx.attribute(definition, "variableName"),
     variableEvents: events === null ? [] : events.split(",").map((entry) => entry.trim()),
   };
