@@ -179,6 +179,19 @@ test("juel reader: a script condition is the element's own language, trimmed as 
   assert.deepEqual(await eventCondition(defaulted), { foreign: { language: "javascript", source: " a " } });
 });
 
+test("juel reader: a Conditional Event's undeclared condition is trimmed as CIB trims a Sequence Flow's", async () => {
+  // CIB parses the Conditional Event's condition through the Sequence Flow's `parseConditionExpression`
+  // (`BpmnParse.java:3839`), which applies Java `String.trim` (`:4400`), so a pretty-printed condition reads as its
+  // trimmed text rather than as a composite text around the expression.
+  const event = (body: string): string => model(`<bpmn:intermediateCatchEvent id="C"><bpmn:conditionalEventDefinition>
+<bpmn:condition xsi:type="bpmn:tFormalExpression">${body}</bpmn:condition></bpmn:conditionalEventDefinition></bpmn:intermediateCatchEvent>`);
+  type Caught = { role: { catch: { subscription: { trigger: { condition: { payload: { condition: KernelJson } } } } } } };
+  const conditionOf = async (xml: string): Promise<KernelJson> =>
+    (elementOf(await program(xml), "C").payload as Caught).role.catch.subscription.trigger.condition.payload.condition;
+  assert.deepEqual(await conditionOf(event("\n  ${approved}\t ")), await conditionOf(event("${approved}")));
+  assert.deepEqual(await conditionOf(event(" ${a &gt; 1} ")), await conditionOf(event("${a &gt; 1}")));
+});
+
 test("juel reader: a Sequence Flow's undeclared condition is trimmed as CIB trims it; the Multi-Instance loop bodies are not", async () => {
   // CIB applies Java `String.trim` to a Sequence Flow condition (`BpmnParse.java:4394`, `:4400`) but reads
   // `loopCardinality` and `completionCondition` untrimmed (`:1826`, `:1836`). A Simple Boolean body keeps its text: that

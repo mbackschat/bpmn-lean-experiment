@@ -70,11 +70,12 @@ export function conditionExpression(ctx: ReadContext, expression: ElementRecord)
 }
 
 /**
- * A Conditional Event's condition: `conditionExpression`, except that a `language` on the element makes it a script, as
- * CIB parses it with the Sequence Flow's `parseConditionExpression` (`BpmnParse.java:3839`).
+ * A Conditional Event's condition, read as a Sequence Flow's: CIB parses it with the Sequence Flow's
+ * `parseConditionExpression` (`BpmnParse.java:3839`), so a `language` on the element makes it a script and its JUEL text
+ * is trimmed (`:4400`).
  */
 export function eventCondition(ctx: ReadContext, expression: ElementRecord): KernelJson {
-  return readCondition(ctx, expression, (body) => body, true);
+  return readCondition(ctx, expression, javaTrim, true);
 }
 
 /**
