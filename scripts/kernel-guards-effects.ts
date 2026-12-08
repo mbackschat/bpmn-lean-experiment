@@ -645,3 +645,94 @@ export function runLogFindings(tree: KernelTree): string[] {
   });
   return findings;
 }
+
+/** The TypeScript pairs of the raw flag's owners, `Feature.Scopes.eventStart` and `Admission.Scopes.eventSubProcess?`. */
+const rawFlagOwners: Readonly<Record<string, string>> = {
+  [`${kernelPrefix}feature/scopes.ts`]: "eventStart",
+  [`${kernelPrefix}admission/scopes.ts`]: "eventSubProcessOf",
+};
+
+/** The IL definition and the codec, which carry the flag as data. */
+const rawFlagCarriers: ReadonlySet<string> = new Set([`${kernelPrefix}il/types.ts`, `${kernelPrefix}il/codec.ts`]);
+
+/** The opening token index of the innermost bracket of kind `open` still unclosed before `index`, or -1. */
+function unclosedBefore(tokens: readonly Token[], index: number, open: string, close: string): number {
+  let depth = 0;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const text = tokens[i]?.text;
+    if (text === close) depth += 1;
+    else if (text === open) {
+      if (depth === 0) return i;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
+/** The token range `[from, to)` of the `case` clause whose label ends at `colon`: up to the next label of its switch. */
+function caseClause(tokens: readonly Token[], colon: number): readonly [number, number] {
+  let depth = 0;
+  for (let i = colon + 1; i < tokens.length; i += 1) {
+    const text = tokens[i]?.text ?? "";
+    if (["{", "(", "["].includes(text)) depth += 1;
+    else if (["}", ")", "]"].includes(text)) {
+      if (depth === 0) return [colon + 1, i];
+      depth -= 1;
+    } else if (depth === 0 && (text === "case" || text === "default")) return [colon + 1, i];
+  }
+  return [colon + 1, tokens.length];
+}
+
+/**
+ * KD7's raw-flag rule (T4b D3; `rawFlagFindings` in `scripts/kernel-effects.lean` is the Lean half): only the owners'
+ * pairs, `eventStart` in `feature/scopes.ts` and `eventSubProcessOf` in `admission/scopes.ts`, read an Event
+ * Sub-Process's declared `interrupting`; everything else reads it through them, and through `startInterrupts`, which
+ * exempts a Compensation start. The flag is reachable only on a value narrowed to `ScopeKindTag.EventSubProcess`, and
+ * guards 1 and 2 leave a `switch` case the only narrowing, so each such case outside the IL definition and the codec
+ * reads its discriminant only as `.start`, but in an owner, which reads `.interrupting` too; and no other mention of
+ * the variant (a type naming it) lets a narrowed value leave its module. An owner that reads no flag fails, so a rename
+ * cannot read as clean (guard 23).
+ */
+export function rawFlagFindings(tree: KernelTree): string[] {
+  const label = "KD7 raw flag";
+  const owners = Object.entries(rawFlagOwners).map(([file, name]) => `${name} (${file})`).join(" and ");
+  const findings: string[] = [];
+  const read = new Set<string>();
+  for (const source of tree.typeScript) {
+    if (!source.file.startsWith(kernelPrefix) || rawFlagCarriers.has(source.file)) continue;
+    const { tokens } = source;
+    const bodies = functionBodies(source);
+    for (let i = 0; i + 2 < tokens.length; i += 1) {
+      if (tokens[i]?.text !== "ScopeKindTag" || tokens[i + 1]?.text !== "." || tokens[i + 2]?.text !== "EventSubProcess") continue;
+      const line = tokens[i]?.line ?? 0;
+      if (tokens[i - 1]?.text !== "case" || tokens[i + 3]?.text !== ":") {
+        findings.push(`${label} ${source.file}:${line}: names the Event Sub-Process variant outside a switch case, so a value narrowed to it can leave its module`);
+        continue;
+      }
+      const body = unclosedBefore(tokens, i, "{", "}");
+      const close = body - 1;
+      const open = tokens[close]?.text === ")" ? unclosedBefore(tokens, close, "(", ")") : -1;
+      if (open < 1 || tokens[open - 1]?.text !== "switch" || tokens[close - 1]?.text !== "tag" || tokens[close - 2]?.text !== ".") {
+        findings.push(`${label} ${source.file}:${line}: an Event Sub-Process case of a switch over no \`<value>.tag\``);
+        continue;
+      }
+      const discriminant = tokens.slice(open + 1, close - 2).map((token) => token.text);
+      const owner = enclosing(bodies, i) === rawFlagOwners[source.file];
+      const [from, to] = caseClause(tokens, i + 3);
+      for (let j = from; j < to; j += 1) {
+        if (tokens[j - 1]?.text === "." || !discriminant.every((text, k) => tokens[j + k]?.text === text)) continue;
+        const after = j + discriminant.length;
+        const member = tokens[after]?.text === "." ? tokens[after + 1]?.text : undefined;
+        if (member === "start") continue;
+        const at = tokens[j]?.line ?? line;
+        if (member === "interrupting" && owner) read.add(source.file);
+        else if (member === "interrupting") findings.push(`${label} ${source.file}:${at}: reads the interrupting flag outside its owners ${owners}`);
+        else findings.push(`${label} ${source.file}:${at}: hands a value narrowed to the Event Sub-Process variant on, outside reading its start`);
+      }
+    }
+  }
+  for (const [file, name] of Object.entries(rawFlagOwners)) {
+    if (!read.has(file)) findings.push(`${label}: the owner ${name} (${file}) reads no flag, so the rule read nothing`);
+  }
+  return findings;
+}

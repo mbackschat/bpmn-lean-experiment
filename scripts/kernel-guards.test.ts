@@ -31,6 +31,7 @@ import {
   effectWriterFindings,
   fieldLivenessFindings,
   hookDefaultFindings,
+  rawFlagFindings,
   runLogFindings,
   unitKeyFindings,
 } from "./kernel-guards-effects.ts";
@@ -856,6 +857,25 @@ test("the run-log guard (KD7) holds the log to its one reader and a unit-keyed m
   assert.notDeepEqual(runLogFindings(emptyFixture()), [], "an empty tree must fail");
 });
 
+test("the raw-flag guard (KD7) holds an Event Sub-Process's flag to its two owners, and fails on an empty tree", () => {
+  const owners = ["packages/kernel/src/feature/scopes.ts", "packages/kernel/src/admission/scopes.ts"];
+  const real: Record<string, string> = Object.fromEntries(owners.map((file) => [file, readFileSync(path.join(tree.root, file), "utf8")]));
+  assert.deepEqual(rawFlagFindings(fixture(real)), []);
+  const switchOver = (clause: string): string =>
+    `export function peek(payload) {\n  const kind = payload.kind;\n  switch (kind.tag) {\n    case ScopeKindTag.EventSubProcess:\n      ${clause}\n` +
+    "    case ScopeKindTag.Embedded:\n    case ScopeKindTag.Transaction:\n      return null;\n  }\n}\n";
+  for (const [module, text, pattern] of [
+    ["feature/propagation", switchOver("return kind.interrupting;"), /KD7 raw flag packages\/kernel\/src\/feature\/propagation\.ts:5: reads the interrupting flag outside its owners/u],
+    ["admission/flow/closure", switchOver("const { interrupting } = kind;\n      return interrupting;"), /closure\.ts:5: hands a value narrowed to the Event Sub-Process variant on/u],
+    ["feature/scopes/leak", switchOver("return kind;"), /leak\.ts:5: hands a value narrowed to the Event Sub-Process variant on/u],
+    ["admission/types", "type Handler = Extract<ScopeKind, { tag: ScopeKindTag.EventSubProcess }>;", /types\.ts:1: names the Event Sub-Process variant outside a switch case/u],
+  ] as const) seeded(rawFlagFindings, { ...real, [`packages/kernel/src/${module}.ts`]: `${text}\n` }, pattern);
+  const file = "packages/kernel/src/feature/scopes.ts";
+  seeded(rawFlagFindings, { ...real, [file]: (real[file] ?? "").replace("return [kind.start, kind.interrupting];", "return [kind.start, true];") },
+    /the owner eventStart \(packages\/kernel\/src\/feature\/scopes\.ts\) reads no flag/u);
+  assert.notDeepEqual(rawFlagFindings(emptyFixture()), [], "an empty tree must fail");
+});
+
 holdsItsGround("guard 19 (field liveness)", fieldLivenessFindings, {
   "packages/kernel/src/feature/data.ts": `import { setVariable } from "../state.js";\nexport function store(state) { return setVariable(state, "x"); }\n`,
 }, /IL field assignee is read by no non-codec module/u);
@@ -1079,6 +1099,7 @@ for (const [name, guard] of [
   ["the hook-defaults guard (KD7)", hookDefaultFindings],
   ["the unit-key guard (KD7)", unitKeyFindings],
   ["the run-log guard (KD7)", runLogFindings],
+  ["the raw-flag guard (KD7)", rawFlagFindings],
   ["guard 19", fieldLivenessFindings],
   ["guard 20", refusalParityFindings],
   ["the run-order table guard (DC28)", orderClassFindings],
