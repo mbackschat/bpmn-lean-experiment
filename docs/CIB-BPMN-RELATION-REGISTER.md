@@ -964,7 +964,7 @@ The kernel raises first and the thrower leaves afterwards if its occurrence stil
 
 **Evidence:** Pinned `ThrowEscalationEventActivityBehavior.java:41-58` and `EscalationHandler.java:50-75`; only `EscalationHandler#propagateEscalation:38-44`, which no BPMN throw calls, fails without a catcher. The retained witnesses [intermediate-uncaught and end-uncaught-then-ordinary-path](../scenarios/open-rows/escalation-uncaught/README.md) agree (CIB Seven `2.2.0`, 2026-11-10); the kernel's `Propagation.exhausted`.
 
-**Boundary:** Escalations raised by Intermediate and End throw Events. An Escalation that reaches a compensation handler's scope uncaught stays refused (`compensation-handler-escalation`). An uncaught Escalation that leaves a called instance passes the Call's outputs at each called root it reaches (`CIB-EXT-0034`).
+**Boundary:** Escalations raised by Intermediate and End throw Events. An Escalation raised in a compensation handler is searched for through the handler's model scopes under the CIB profiles (`CIB-INT-0038`); the standards profile's reading at the handler's context, where its search stops, is no CIB relation ([propagation semantics](kernel/semantics/PROPAGATION-SEMANTICS-SPEC.md)). An uncaught Escalation that leaves a called instance passes the Call's outputs at each called root it reaches (`CIB-EXT-0034`).
 
 ### CIB-INT-0022 — a rethrown event passes the Event Sub-Process it is raised in
 

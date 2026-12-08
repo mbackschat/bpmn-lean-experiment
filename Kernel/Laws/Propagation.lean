@@ -183,7 +183,6 @@ theorem exhausted_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Prop
         · cases ran
           exact kept
         · simp at ran
-  · simp at ran
   · cases ran
     exact throwerLeaves_keeps ops kept (thrown.steady steady.occurrences)
   · simp at ran
@@ -740,7 +739,6 @@ theorem exhausted_queues {motive : State → Prop} {raised : Raised} {origin : O
         · cases ran
           exact leftQuiet
         · simp at ran
-  · simp at ran
   · cases ran
     exact leftQuiet.trans ((throwerLeaves_quiet facts steps _ _).mono fun _ => Or.inl)
   · simp at ran

@@ -105,18 +105,18 @@ def unhandledError (ctx : Ctx) (code : String) (message : Option String) (origin
 /-- The search found no catcher: it ended at `handler`, the scope occurrence of a compensation handler, which an Error
 fails, or it passed its instance's root. Either way a raising Activity leaves first (`hostLeaves`). An Escalation that
 passed the root changes nothing but its thrower's leave (§10.5.1: "execution continues at the location of throwing";
-CIB-INT-0021). What an Escalation at a compensation handler means is not selected; dynamic-only: whether a raised event
-finds a catcher depends on where its thrower runs. A Cancel always finds one: admission admits a Cancel End only directly
-in a Transaction with a Cancel boundary (`throw.cancel.outsideTransaction`, `throw.cancel.uncaught`), which the search
-reaches first. -/
+CIB-INT-0021), and so does one the search stopped with at a compensation handler's context, a project interpretation
+(A4, cold-reviewed 2026-12-08): the stop is the profile's (COMPH-FAIL-01), past which the search offers nothing, and
+failing the handler would make an Escalation critical; the handler goes on and its run continues when it completes. A
+Cancel always finds a catcher: admission admits a Cancel End only directly in a Transaction with a Cancel boundary
+(`throw.cancel.outsideTransaction`, `throw.cancel.uncaught`), which the search reaches first. -/
 def exhausted (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin)
     (handler : Option ScopeOccurrenceId) (state : State) : Outcome := do
   let state ← hostLeaves hooks ctx origin state
   match raised, handler with
   | .error code message, some context => .ok (state.signal (.compensationFailed context code message origin))
   | .error code message, none => unhandledError ctx code message origin state
-  | .escalation _, some _ => .error (.unsupported "compensation-handler-escalation") -- dynamic-only: what a handler raises
-  | .escalation _, none => .ok (throwerLeaves ctx origin state)
+  | .escalation _, _ => .ok (throwerLeaves ctx origin state)
   | .cancel, _ => .error (.semanticFailure .invariant "cancel-uncaught")
 
 /-- The search decided at a catcher whose event scope is `scope`: write its code and message variables from there

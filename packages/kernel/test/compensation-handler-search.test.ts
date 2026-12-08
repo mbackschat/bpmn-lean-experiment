@@ -100,9 +100,11 @@ test("a Compensation Event Sub-Process's Escalation is caught at its subject's o
   assert.deepEqual(waiting(drive(program, complete("W"), complete("HR"))), ["After", "AtSubject"]);
 });
 
-test("under failsInstance the search stops at the handler's context, where an Escalation has no selected meaning", () => {
-  assert.deepEqual(failure(drive(subject({ options: { compensationHandlerFailure: "failsInstance" } }), complete("W"), complete("HR"))),
-    unsupported("compensation-handler-escalation"));
+test("under failsInstance an Escalation that reaches the handler's context uncaught lets the handler and its run go on", () => {
+  // The search stops at the context (COMPH-FAIL-01), so neither the subject's boundary `BX` nor the process's `R`
+  // catches; the thrower leaves as at the root (§10.5.1), and the compensation throw continues to `After`.
+  assert.deepEqual(waiting(drive(subject({ options: { compensationHandlerFailure: "failsInstance" } }), complete("W"), complete("HR"))),
+    ["After"]);
 });
 
 test("a subject's other Event Sub-Process that would catch at the handler's context is refused", () => {
