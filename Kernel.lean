@@ -100,6 +100,7 @@ public import Kernel.Laws.State.ActivationCounts
 public import Kernel.Laws.State.Attached
 public import Kernel.Laws.State.Begin
 public import Kernel.Laws.State.Begins
+public import Kernel.Laws.State.Bodied
 public import Kernel.Laws.State.Busy
 public import Kernel.Laws.State.BusyIndex
 public import Kernel.Laws.State.CallDepth
@@ -168,6 +169,7 @@ public import Kernel.Laws.State.Witnesses
 public import Kernel.Laws.Step
 public import Kernel.Laws.Step.Activations
 public import Kernel.Laws.Step.Assign
+public import Kernel.Laws.Step.Bodied
 public import Kernel.Laws.Step.Commit
 public import Kernel.Laws.Step.Commit.Derived
 public import Kernel.Laws.Step.Commits
