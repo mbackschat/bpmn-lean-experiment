@@ -123,6 +123,125 @@ theorem groupKey_rooted {ctx : Ctx} {state : State} {work : SignalWork} {key : U
       ∃ scope trigger ordinal, UnitKey.readyUnit? scope trigger ordinal = some key :=
   (groupKey_keyed keyed).imp (·.2) fun ⟨_, _, _, rest⟩ => let ⟨_, _, _, readied⟩ := rest; ⟨_, _, _, readied⟩
 
+/-- `freeOrdinal`'s search: every ordinal it passes is taken, and it stops at a free one unless its fuel runs out. -/
+private theorem least_spec (taken : Nat → Bool) : ∀ (fuel ordinal : Nat),
+    (∀ p, ordinal ≤ p → p < freeOrdinal.least taken fuel ordinal → taken p = true) ∧
+      (taken (freeOrdinal.least taken fuel ordinal) = false ∨ freeOrdinal.least taken fuel ordinal = ordinal + fuel)
+  | 0, ordinal => by
+    simp only [freeOrdinal.least]
+    exact ⟨fun p low high => absurd high (Nat.not_lt.mpr low), .inr rfl⟩
+  | fuel + 1, ordinal => by
+    simp only [freeOrdinal.least]
+    split
+    · rename_i here
+      obtain ⟨below, stop⟩ := least_spec taken fuel (ordinal + 1)
+      refine ⟨fun p low high => ?_, stop.imp_right fun same => by omega⟩
+      rcases Nat.eq_or_lt_of_le low with rfl | later
+      · exact here
+      · exact below p later high
+    · rename_i free
+      exact ⟨fun p low high => absurd high (Nat.not_lt.mpr low), .inl (by simpa using free)⟩
+
+/-- **A free ordinal's root is queued nowhere and ran nowhere** when the roots `key` numbers are apart: every ordinal
+the search passes has its root queued or run, and more such roots than the queue and the closure's transitions hold do
+not exist, so the search stops at a free ordinal before its fuel runs out (#196 L2, the finish half's queue). -/
+theorem freeOrdinal_free {state : State} {key : Nat → Option UnitKey}
+    (apart : ∀ i j k, key i = some k → key j = some k → i = j) :
+    ((key (freeOrdinal state key)).any fun k => state.queuedSignals.contains k || state.transitions.contains k) = false := by
+  unfold freeOrdinal
+  generalize sized : state.queuedSignals.size + state.transitions.size = fuel
+  obtain ⟨below, stop⟩ := least_spec (fun ordinal => (key ordinal).any fun k =>
+    state.queuedSignals.contains k || state.transitions.contains k) fuel 0
+  rcases stop with free | ran
+  · exact free
+  rw [ran, Nat.zero_add] at below ⊢
+  refine Bool.eq_false_iff.mpr fun last => ?_
+  have held : ∀ p ∈ List.range (fuel + 1), ∃ k, key p = some k ∧
+      k ∈ state.queuedSignals.keys ++ state.transitions.keys := fun p inside => by
+    have taken : ((key p).any fun k => state.queuedSignals.contains k || state.transitions.contains k) = true := by
+      rcases Nat.lt_or_ge p fuel with early | late
+      · exact below p (Nat.zero_le _) early
+      · rw [show p = fuel by have := List.mem_range.mp inside; omega]
+        exact last
+    obtain ⟨k, found, contained⟩ := (Option.any_eq_true _ _).mp taken
+    refine ⟨k, found, ?_⟩
+    rcases Bool.or_eq_true_iff.mp contained with queued | ran
+    · exact List.mem_append_left _ (Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_contains.mpr queued))
+    · exact List.mem_append_right _ (Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_contains.mpr ran))
+  have distinct : ((List.range (fuel + 1)).map key).Nodup :=
+    List.pairwise_map.mpr (List.nodup_range.imp_of_mem fun first second differ same => by
+      obtain ⟨k, found, -⟩ := held _ first
+      exact differ (apart _ _ k found (same ▸ found)))
+  have within : (List.range (fuel + 1)).map key ⊆ (state.queuedSignals.keys ++ state.transitions.keys).map some :=
+    fun entry inside => by
+      obtain ⟨p, member, rfl⟩ := List.mem_map.mp inside
+      obtain ⟨k, found, listed⟩ := held p member
+      exact List.mem_map.mpr ⟨k, listed, found.symm⟩
+  have bound := distinct.length_le_of_subset within
+  simp only [List.length_map, List.length_range, List.length_append, Std.ExtTreeMap.length_keys] at bound
+  omega
+
+/-- **A body's finish root is queued nowhere** (#196 L2, the finish half's queue): its ordinal is the least whose root
+is neither queued nor run (`finishOrdinal`), and finish roots of one body differ in their ordinal. Two finishes of one
+body in one batch still take one root; admission's `multiInstance.concurrentInstances` refusal is what keeps them out.
+The ordinals' apartness is `Laws.State.finishUnit_ordinal`, which this module, below `Kernel.Laws.State.Issue`'s
+importers, takes as an argument. -/
+theorem finishKey_free {ctx : Ctx} {state : State} {work : SignalWork} {key : UnitKey}
+    (apart : ∀ {scope : ScopeOccurrenceId} {element : ElementId} {i j : Nat} {root : UnitKey},
+      UnitKey.finishUnit? scope element i = some root → UnitKey.finishUnit? scope element j = some root → i = j)
+    (keyed : finishKey? ctx state work = .ok (some key)) : state.queuedSignals.contains key = false := by
+  unfold finishKey? at keyed
+  split at keyed
+  · cases keyed
+  · rename_i run _
+    split at keyed
+    · rename_i rooted
+      cases keyed
+      have free := freeOrdinal_free (state := state) (key := UnitKey.finishUnit? run.scope run.element)
+        fun _ _ _ one two => apart one two
+      unfold finishOrdinal at rooted
+      rw [rooted] at free
+      simp only [Option.any_some, Bool.or_eq_false_iff] at free
+      exact free.1
+    · cases keyed
+
+/-- A group root is the work's finish root, or, when the work finishes no body, its readiness root. -/
+theorem groupKey_split {ctx : Ctx} {state : State} {work : SignalWork} {key : UnitKey}
+    (keyed : groupKey? ctx state work = .ok (some key)) :
+    finishKey? ctx state work = .ok (some key) ∨
+      (finishKey? ctx state work = .ok none ∧ readyKey? state work = .ok (some key)) := by
+  unfold groupKey? at keyed
+  cases finished : finishKey? ctx state work with
+  | error _ => rw [finished] at keyed; cases keyed
+  | ok found =>
+    rw [finished] at keyed
+    cases found with
+    | some root => cases keyed; exact .inl rfl
+    | none => exact .inr ⟨rfl, keyed⟩
+
+/-- A readiness key is a readiness root. -/
+theorem readyKey_rooted {state : State} {work : SignalWork} {key : UnitKey}
+    (keyed : readyKey? state work = .ok (some key)) :
+    ∃ scope trigger ordinal, UnitKey.readyUnit? scope trigger ordinal = some key := by
+  unfold readyKey? at keyed
+  split at keyed
+  · cases keyed
+  · split at keyed
+    · cases keyed
+    · split at keyed
+      · cases keyed; exact ⟨_, _, _, ‹_›⟩
+      · cases keyed
+
+/-- A work with a finish key finishes a body. -/
+theorem finishKey_finishes {ctx : Ctx} {state : State} {work : SignalWork} {key : UnitKey}
+    (keyed : finishKey? ctx state work = .ok (some key)) : (finishOf? ctx state work).isSome = true := by
+  unfold finishKey? at keyed
+  split at keyed
+  · cases keyed
+  · rename_i found
+    rw [found]
+    rfl
+
 /-- An empty batch's group roots are fresh. -/
 theorem groupsFresh_nil (state : State) : groupsFresh state [] = true := by
   unfold groupsFresh
@@ -227,6 +346,26 @@ theorem groupsFresh_spec {state : State} :
           subst foundJ
           exact absurd (by simpa using foundI) (absent i)
         | succ j => exact congrArg (· + 1) (apart i j root (by simpa using foundI) (by simpa using foundJ))
+
+/-- Group roots none of which is queued and no two of which share a key are fresh: `groupsFresh_spec` read backwards. -/
+theorem groupsFresh_of {state : State} : ∀ {groups : List (Option UnitKey)},
+    (∀ (index : Nat) (root : UnitKey), groups[index]?.join = some root → state.queuedSignals.contains root = false) →
+    (∀ (i j : Nat) (root : UnitKey), groups[i]?.join = some root → groups[j]?.join = some root → i = j) →
+    groupsFresh state groups = true
+  | [], _, _ => groupsFresh_nil state
+  | none :: rest, unqueued, apart => by
+    rw [groupsFresh_none]
+    exact groupsFresh_of (fun index root found => unqueued (index + 1) root (by simpa using found))
+      fun i j root first second => Nat.succ.inj (apart (i + 1) (j + 1) root (by simpa using first) (by simpa using second))
+  | some key :: rest, unqueued, apart => by
+    simp only [groupsFresh, Bool.and_eq_true, Bool.not_eq_true']
+    refine ⟨⟨?_, unqueued 0 key (by simp)⟩, groupsFresh_of (fun index root found => unqueued (index + 1) root
+      (by simpa using found)) fun i j root first second =>
+        Nat.succ.inj (apart (i + 1) (j + 1) root (by simpa using first) (by simpa using second))⟩
+    refine Bool.eq_false_iff.mpr fun inside => ?_
+    obtain ⟨j, listed⟩ := List.getElem?_of_mem (List.contains_iff_mem.mp inside)
+    have same := apart 0 (j + 1) key (by simp) (by simp [listed])
+    cases same
 
 /-- The group keys of a list of works, a batch's in `Step.conclude`, are finish or readiness roots. -/
 theorem groupKeys_rooted {α : Type} {ctx : Ctx} {state : State} {work : α → SignalWork} {items : List α}

@@ -387,6 +387,12 @@ theorem readyRoot_fresh {s : State} (fits : ReadinessFits s) (roots : ReadyRoots
     obtain rfl := Laws.State.readyUnit_ordinal readyKey readyKey2
     exact filterMap_index_apart batchApart batched2 queued rfl
 
+/-- **A finish root of a batch is queued nowhere** (#196 L2, the finish half's queue), from `finishOrdinal`'s search
+alone: what stays open of `group-key-collision` is two finishes of one body in one batch. -/
+theorem finishRoot_free {ctx : Ctx} {state : State} {work : SignalWork} {key : UnitKey}
+    (keyed : finishKey? ctx state work = .ok (some key)) : state.queuedSignals.contains key = false :=
+  Laws.Step.finishKey_free (fun one two => Laws.State.finishUnit_ordinal one two) keyed
+
 /-! ## Non-vacuity
 
 Each clause of `ReadyRoots` rejects a small state (`Relation`'s `holdingState`, `pendingRun` and `thrownBy`): two runs

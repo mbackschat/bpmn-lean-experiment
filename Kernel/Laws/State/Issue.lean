@@ -307,6 +307,16 @@ theorem readyUnit_ordinal {scope other : ScopeOccurrenceId} {trigger trigger' : 
   · exact absurd same (UnitKey.push_ne_ofRoot _ _ _)
   · simp_all
 
+/-- Two finish roots that share a key share their ordinal, so a body's finish ordinals number distinct roots (DC30). -/
+theorem finishUnit_ordinal {scope other : ScopeOccurrenceId} {element element' : ElementId} {ordinal ordinal' : Nat}
+    {key : UnitKey} (one : UnitKey.finishUnit? scope element ordinal = some key)
+    (two : UnitKey.finishUnit? other element' ordinal' = some key) : ordinal = ordinal' := by
+  rcases finishUnit_shape one with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> rcases finishUnit_shape two with ⟨_, _, same⟩ | ⟨_, same⟩
+  · simp_all
+  · exact absurd same.symm (UnitKey.push_ne_ofRoot _ _ _)
+  · exact absurd same (UnitKey.push_ne_ofRoot _ _ _)
+  · simp_all
+
 /-- A finish root is no readiness root: they differ in their step below an issuer, or in their root (DC30, #196 L2). -/
 theorem finishUnit_ne_ready {scope other : ScopeOccurrenceId} {element : ElementId} {trigger : Option OccurrenceId}
     {ordinal ordinal' : Nat} {key : UnitKey} (finish : UnitKey.finishUnit? scope element ordinal = some key) :

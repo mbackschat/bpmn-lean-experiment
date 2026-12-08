@@ -936,4 +936,60 @@ theorem conclude_readyRoot_fresh {hooks : Hooks} (readiness : ReadinessHooks hoo
   readyRoot_fresh (keep readiness.contract fits).2 (keep rooted.contract roots).2 (Laws.Step.groupsRoots_of keyed) found
     queued
 
+/-- **A conclusion's group roots are fresh when its batch finishes at most one body** (#196 L2): under the pair beside
+`WellFormed` for the queued readiness work and for the readiness roots at the state the conclusion journalled, a
+readiness root is fresh (`readyRoot_fresh`), a finish root is queued nowhere (`finishRoot_free`) and no finish root is
+a readiness root, so `Step.groupsFresh` holds and `group-key-collision` does not fire, unless two signals of the batch
+finish bodies whose finish roots meet (`finishes`). That premise is the finish half's open obligation: a body finishes
+once per closure (admission's `multiInstance.concurrentInstances` refusal), and an issued scope occurrence keys every
+body's finish root below its issuer, its element aside (`UnitKey.finishUnit?`), so it must hold across bodies too. -/
+theorem conclude_groupsFresh {hooks : Hooks} (readiness : ReadinessHooks hooks) (rooted : RootsHooks hooks)
+    {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
+    {state notified written : State} {groups : List (Option UnitKey)}
+    (fits : ReadiedInv ctx.program (Step.journalDraft unit cause element owner state))
+    (roots : RootedInv ctx.program (Step.journalDraft unit cause element owner state))
+    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
+      (Step.journalDraft unit cause element owner state) = .ok notified)
+    (wrote : hooks.written ctx state.writes notified = .ok written)
+    (keyed : written.batchSignals.mapM (fun signal => Step.groupKey? ctx written (Step.signalWork hooks ctx signal)) = .ok groups)
+    (finishes : ∀ (i j : Nat) (a b : Signal), written.batchSignals[i]? = some a → written.batchSignals[j]? = some b →
+      (Step.finishOf? ctx written (Step.signalWork hooks ctx a)).isSome = true →
+      (Step.finishOf? ctx written (Step.signalWork hooks ctx b)).isSome = true → i = j) :
+    Step.groupsFresh written groups = true := by
+  have keep := fun {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)
+      (holds : inv ctx.program (Step.journalDraft unit cause element owner state)) =>
+    contract.written _ _ _ _ (Laws.Step.foldlM_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran) _ _ _
+      holds folded) wrote
+  have fitsW := (keep readiness.contract fits).2
+  have rootsW := (keep rooted.contract roots).2
+  have groupsW := Laws.Step.groupsRoots_of keyed
+  have finishing : ∀ (index : Nat) (key : UnitKey), groups[index]?.join = some key →
+      (∃ scope element ordinal, UnitKey.finishUnit? scope element ordinal = some key) →
+      ∃ signal, written.batchSignals[index]? = some signal ∧
+        Step.finishKey? ctx written (Step.signalWork hooks ctx signal) = .ok (some key) := by
+    intro index key found shaped
+    obtain ⟨signal, queued, grouped⟩ := Laws.Step.groupKeys_each
+      (holds := fun work key => Step.groupKey? ctx written work = .ok (some key)) (fun _ _ held => held) keyed index key found
+    rcases Laws.Step.groupKey_split grouped with finished | ⟨-, readied⟩
+    · exact ⟨signal, queued, finished⟩
+    · obtain ⟨_, _, _, ready⟩ := Laws.Step.readyKey_rooted readied
+      obtain ⟨_, _, _, finish⟩ := shaped
+      exact absurd ready (Laws.State.finishUnit_ne_ready finish)
+  refine Laws.Step.groupsFresh_of (fun index root found => ?_) (fun i j root first second => ?_)
+  · rcases groupsW index root found with ⟨-, shaped⟩ | ⟨_, _, _, readinessAt⟩
+    · obtain ⟨_, _, finished⟩ := finishing index root found shaped
+      exact finishRoot_free finished
+    · obtain ⟨queued, -⟩ := readinessAt
+      exact Bool.eq_false_iff.mpr fun inside =>
+        (readyRoot_fresh fitsW rootsW groupsW found queued).1 (Std.ExtTreeMap.mem_iff_contains.mpr inside)
+  · rcases groupsW i root first with ⟨-, shapedI⟩ | ⟨_, _, _, readinessI⟩
+    · rcases groupsW j root second with ⟨-, shapedJ⟩ | ⟨_, _, _, readinessJ⟩
+      · obtain ⟨a, atI, finishedI⟩ := finishing i root first shapedI
+        obtain ⟨b, atJ, finishedJ⟩ := finishing j root second shapedJ
+        exact finishes i j a b atI atJ (Laws.Step.finishKey_finishes finishedI) (Laws.Step.finishKey_finishes finishedJ)
+      · obtain ⟨queued, -⟩ := readinessJ
+        exact (readyRoot_fresh fitsW rootsW groupsW second queued).2 i first
+    · obtain ⟨queued, -⟩ := readinessI
+      exact ((readyRoot_fresh fitsW rootsW groupsW first queued).2 j second).symm
+
 end Kernel.Proofs.Compensation
