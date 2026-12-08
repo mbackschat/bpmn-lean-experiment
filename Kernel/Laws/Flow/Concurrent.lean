@@ -340,7 +340,8 @@ KD4's widening, by the cold interpretation review of 2026-12-08: the branches of
 two of its regions, stop at the Parallel join that closes it, since that join orders what follows it after all of them.
 `Closes` states the review's clauses over region sets that are closed one step around, not the least such sets, which
 is what a checker can establish: an element of a closed set the origin's tokens cannot reach gets no token at all, since
-no flow from outside enters a region and none of its elements begins with its level. That a firing of the join consumes
+no flow from outside enters a region and none of its elements begins with its level, except a Scope entry's children,
+whose tokens are the origin's. That a firing of the join consumes
 exactly one activation's tokens, one per region, none foreign, and leaves no descendant of that activation live is the
 runtime provenance obligation, K5b's lemma (`Proofs.Concurrency.Ghost.Birth.Provenance`), never a premise of P6, not proved here. -/
 
@@ -374,15 +375,16 @@ def sourcesOf (program : Program) (flows : List FlowId) : List (Option ElementId
   flows.map fun flow => (program.flows.find? (·.id == flow)).map (·.source)
 
 /-- The Parallel join `join` closes the block `anchor` begins, with one region per element of `firsts` (KD4's clauses):
-`anchor` is the origin, or for a boundary its host, and `outs` the flows it sends into the block; `entry` marks a Scope's
-entry, whose one activation per scope occurrence needs no clause. Each region holds its first element, holds neither
-`anchor` nor the join, and every step around from it stays in it or enters the join (single exit); the regions are
-disjoint, each holds the source of exactly one incoming flow of the join and the source of each lies in exactly one
+`anchor` is the origin, or for a boundary its host, and `outs` the flows it sends into the block; `entry` marks a
+Scope's entry, whose one activation per scope occurrence needs no clause. Each region holds its first element, holds
+neither `anchor` nor the join, and every step around from it stays in it or enters the join (single exit); the regions
+are disjoint, each holds the source of exactly one incoming flow of the join and the source of each lies in exactly one
 (bijective exclusive feeding); no step from an element outside them enters them or the join, except `anchor`'s along
-`outs` (single entry); no element of a region begins with its level; every element of a region that may send two tokens
-sends at most one flow reaching the join, or is the origin of a block closed inside the region and sends no other flow
-reaching the join (one token per region); and the origin does not arrive twice (one activation). `depth` bounds the
-nesting of the blocks the last clause names. -/
+`outs` (single entry); no element of a region begins with its level, except for a Scope's entry the entered children
+`firsts`, which the entry begins; every element of a region that may send two tokens sends at most one flow reaching the
+join, or is the origin of a block closed inside the region and sends no other flow reaching the join (one token per
+region); and the origin does not arrive twice (one activation). `depth` bounds the nesting of the blocks the last clause
+names. -/
 def ClosesAt (program : Program) (depth : Nat) (anchor : Element) (outs : List FlowId) (entry : Bool)
     (firsts : List ElementId) (joinId : ElementId) (regions : List (List ElementId)) : Prop :=
   match depth with
@@ -401,7 +403,8 @@ def ClosesAt (program : Program) (depth : Nat) (anchor : Element) (outs : List F
       (∀ element ∈ program.elements, (∀ region ∈ regions, element.header.id ∉ region) → ∀ flow target,
         StepsAround program element.header.id flow → program.target? flow = some target →
         (target = joinId ∨ ∃ region ∈ regions, target ∈ region) → element.header.id = anchor.header.id ∧ flow ∈ outs) ∧
-      (∀ region ∈ regions, ∀ id ∈ region, ∀ element, program.element? id = some element → ¬ BegunOnEntry program element ∧
+      (∀ region ∈ regions, ∀ id ∈ region, ∀ element, program.element? id = some element →
+        ((entry = true ∧ id ∈ firsts) ∨ ¬ BegunOnEntry program element) ∧
         (EmitsTwo program element →
           (∀ first second, StepsAround program id first → StepsAround program id second →
             ReachesJoin program joinId first → ReachesJoin program joinId second → first = second) ∨

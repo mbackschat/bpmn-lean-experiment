@@ -111,10 +111,11 @@ def disjoint : List (List ElementId) → Bool
 each region is closed one step around except into the join and never steps onto `anchor` (single exit), the regions are
 disjoint and each holds the source of exactly one incoming flow of the join, and the source of each lies in exactly one
 (bijective exclusive feeding), no element outside them and `anchor` steps into them or the join except `anchor` along
-`outs` (single entry), none begins with its level, every element of a region that may send two tokens either is the
-origin of a block closed inside the region with no other flow reaching the join, or has at most one flow reaching the
-join (one token per region), and unless `entry`, a Scope's entry, `anchor` does not arrive twice (one activation).
-`anchor` is the origin, or for a boundary its host; `outs` are the flows it sends into the block. -/
+`outs` (single entry), none begins with its level except, for a Scope's entry, the entered children `firsts` the entry
+itself begins, every element of a region that may send two tokens either is the origin of a block closed inside the
+region with no other flow reaching the join, or has at most one flow reaching the join (one token per region), and
+unless `entry`, a Scope's entry, `anchor` does not arrive twice (one activation). `anchor` is the origin, or for a
+boundary its host; `outs` are the flows it sends into the block. -/
 def closingJoin (program : Program) (fuel : Nat) (anchor : Element) (outs : List FlowId) (entry : Bool)
     (firsts : List ElementId) : Option (ElementId × List (List ElementId)) :=
   match fuel with
@@ -144,7 +145,8 @@ def closingJoin (program : Program) (fuel : Nat) (anchor : Element) (outs : List
       if (firsts.zip regions).all (fun (first, region) => first != origin && first != id && region.contains first) &&
           regions.all (closedIn program [id] ·) && disjoint regions && feeding && entering &&
           regions.all (fun region => region.all fun member =>
-            (program.element? member).all fun element => !begunOnEntry program element && oneToken region element) &&
+            (program.element? member).all fun element =>
+              ((entry && firsts.contains member) || !begunOnEntry program element) && oneToken region element) &&
           (entry || !arrivesTwiceChecked program anchor) then
         some (id, regions)
       else none

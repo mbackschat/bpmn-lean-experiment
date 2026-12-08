@@ -218,14 +218,14 @@ function disjoint(regions: readonly (readonly ElementId[])[]): boolean {
 
 /**
  * The join closing the block `anchor` begins and its regions, one per element of `firsts`, by the review's clauses
- * (`closingJoin`): each region is closed one step around except into the join and never steps onto
- * `anchor` (single exit), the regions are disjoint and each holds the source of exactly one incoming flow of the join,
- * and the source of each lies in exactly one (bijective exclusive feeding), no element outside them and `anchor` steps
- * into them or the join except `anchor` along `outs` (single entry), none begins with its level, every element of a
- * region that may send two tokens either is the origin of a block closed inside the region with no other flow reaching
- * the join, or has at most one flow reaching the join (one token per region), and unless `entry`, a Scope's entry,
- * `anchor` does not arrive twice (one activation). `anchor` is the origin, or for a boundary its host; `outs` are the
- * flows it sends into the block.
+ * (`closingJoin`): each region is closed one step around except into the join and never steps onto `anchor` (single
+ * exit), the regions are disjoint and each holds the source of exactly one incoming flow of the join, and the source of
+ * each lies in exactly one (bijective exclusive feeding), no element outside them and `anchor` steps into them or the
+ * join except `anchor` along `outs` (single entry), none begins with its level except, for a Scope's entry, the entered
+ * children `firsts` the entry itself begins, every element of a region that may send two tokens either is the origin of
+ * a block closed inside the region with no other flow reaching the join, or has at most one flow reaching the join (one
+ * token per region), and unless `entry`, a Scope's entry, `anchor` does not arrive twice (one activation). `anchor` is
+ * the origin, or for a boundary its host; `outs` are the flows it sends into the block.
  */
 function closingJoin(program: Program, fuel: number, anchor: Element, outs: readonly FlowId[], entry: boolean,
   firsts: readonly ElementId[]): Block | null {
@@ -263,7 +263,7 @@ function closingJoin(program: Program, fuel: number, anchor: Element, outs: read
       regions.every((region) => closedIn(program, [id], region)) && disjoint(regions) && feeding && entering &&
       regions.every((region) => region.every((member) => {
         const element = programElement(program, member);
-        return element === null || (!begunOnEntry(program, element) && oneToken(region, element));
+        return element === null || (((entry && firsts.includes(member)) || !begunOnEntry(program, element)) && oneToken(region, element));
       })) &&
       (entry || !arrivesTwiceChecked(program, anchor));
     return accepted ? [id, regions] : null;

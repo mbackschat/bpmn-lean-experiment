@@ -74,6 +74,11 @@ const implicitJoin = shape([start("S"), scope("R", "embedded"), task("A", "R"), 
 [writer("W", "outcome", "joined", "R"), writer("CW", "outcome", "sibling", "R")],
 [["S", "R"], ["R", "E"], ["A", "J"], ["B", "J"], ["J", "W"], ["C", "CW"]]);
 
+/** A Sub-Process without a start Event begins `A` and `B`, which meet at `J` before a writer: the block its entry begins. */
+const enteredJoin = shape([start("S"), scope("R", "embedded"), task("A", "R"), task("B", "R"), parallel("J", "R"), end("E")],
+  [writer("W", "outcome", "joined", "R")],
+  [["S", "R"], ["R", "E"], ["A", "J"], ["B", "J"], ["J", "W"]]);
+
 /**
  * A fork into `A`, the choice `X` and `H`: `X` may go to the merge `M` or leave through a writer; `H` feeds `M` too, so
  * the join `J` may fire with `H`'s token while the writer that left runs (Table 13.1 keeps an excess token waiting).
@@ -231,20 +236,21 @@ const escalatedBlock = (() => {
 
 /**
  * CE5: the Sub-Process `R` without a start Event begins `A` and `B`, which meet at `J` before a writer of `outcome`, and its
- * entry arms the non-interrupting Conditional Event Sub-Process `K`, whose path writes `outcome` too.
+ * entry arms the non-interrupting Conditional Event Sub-Process `K`, whose path writes `outcome` too, or with `heard`
+ * false writes nothing, which the entry's block admits.
  */
-const enteredBlock = (() => {
+const enteredBlock = (heard: boolean) => {
   const [inside, insideInner] = writer("RW", "outcome", "inside", "R");
-  const [heard, heardInner] = writer("KW", "outcome", "noticed", "K");
+  const [noticed, noticedInner] = writer("KW", "outcome", "noticed", "K");
   const present = { condition: { payload: { condition: { simpleBoolean: { body: { isPresent: { name: "flag" } } } }, variableName: null,
     variableEvents: [] } } };
   return model([start("S"), scope("R", "embedded"), task("A", "R"), task("B", "R"), parallel("J", "R"), ...inside,
-    scope("K", eventSubProcess(present, false), {}, {}, "R"), start("KS", present, [], "K"), ...heard,
+    scope("K", eventSubProcess(present, false), {}, {}, "R"), start("KS", present, [], "K"), ...(heard ? noticed : []),
     end("KE", "none", "K"), activity("U", userWork()), end("E")],
   [flow("S_R", "S", "R"), flow("R_U", "R", "U"), flow("U_E", "U", "E"), flow("A_J", "A", "J"), flow("B_J", "B", "J"),
-    flow("J_RW", "J", "RW"), flow("KS_KW", "KS", "KW"), flow("KW_KE", "KW", "KE"), ...insideInner,
-    ...heardInner]);
-})();
+    flow("J_RW", "J", "RW"), ...(heard ? [flow("KS_KW", "KS", "KW"), flow("KW_KE", "KW", "KE"), ...noticedInner] : [flow("KS_KE", "KS", "KE")]),
+    ...insideInner]);
+};
 
 /** CE6: a parallel Multi-Instance Sub-Process `T` with a completion condition whose instance runs a block and a writer. */
 const instanceBlock = (() => {
@@ -298,6 +304,7 @@ const rows: Row[] = [
     code: "flow.concurrentWrite",
     description: "a writer after a join two implicitly begun children reach, beside a third child's writer",
     mutate: implicitJoin,
+    control: enteredJoin,
   },
   {
     code: "flow.concurrentWrite",
@@ -324,7 +331,12 @@ const rows: Row[] = [
     description: "CE4: a block a non-interrupting Escalation boundary begins, beside the thrower's writing continuation",
     mutate: escalatedBlock,
   },
-  { code: "flow.concurrentWrite", description: "CE5: a Scope entry's block beside the writing Conditional its entry arms", mutate: enteredBlock },
+  {
+    code: "flow.concurrentWrite",
+    description: "CE5: a Scope entry's block beside the writing Conditional its entry arms",
+    mutate: enteredBlock(true),
+    control: enteredBlock(false),
+  },
   { code: "multiInstance.concurrentInstances", description: "CE6: a block in a parallel Multi-Instance body", mutate: instanceBlock },
   { code: "flow.concurrentWrite", description: "CE7: a region returning to its origin before the join", mutate: returning },
 ];
@@ -355,6 +367,10 @@ test("flow joins: a block whose branch passes an exclusive choice and its merge 
   assert.equal(refusalOf(choiceThenJoin(base())), null);
 });
 
+test("flow joins: a writer after the join closing the block a Scope's entry begins is admitted", () => {
+  assert.equal(refusalOf(enteredJoin(base())), null);
+});
+
 test("flow joins: a block whose two Signal catches one broadcast resumes is admitted", () => {
   assert.equal(refusalOf(signalWakesJoin(base())), null);
 });
@@ -362,5 +378,5 @@ test("flow joins: a block whose two Signal catches one broadcast resumes is admi
 test("flow joins: CIB's declaration-order schedule admits every row (CIB-OP-0016)", () => {
   const cib = (mutate: (program: Json) => Json) => (program: Json): Json => withOptions(mutate(program), { branchSchedule: "declarationDepthFirst" });
   for (const row of rows) assert.equal(refusalOf(cib(row.mutate)(base())), null, row.description);
-  for (const mutate of [fullJoin, choiceThenJoin, signalWakesJoin]) assert.equal(refusalOf(cib(mutate)(base())), null);
+  for (const mutate of [fullJoin, choiceThenJoin, signalWakesJoin, enteredJoin]) assert.equal(refusalOf(cib(mutate)(base())), null);
 });

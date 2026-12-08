@@ -315,7 +315,11 @@ theorem closingJoin_sound {program : Program} : ∀ {fuel : Nat} {anchor : Eleme
           have checked := List.all_eq_true.mp (List.all_eq_true.mp tokens region inside) id held
           rw [located, Option.all_some, Bool.and_eq_true] at checked
           obtain ⟨fresh, oneToken⟩ := checked
-          refine ⟨fun begun => (by simp [begunOnEntry_of begun] at fresh), fun emits => ?_⟩
+          refine ⟨?_, fun emits => ?_⟩
+          · rcases Bool.or_eq_true_iff.mp fresh with exempt | fresh
+            · simp only [Bool.and_eq_true, List.contains_iff_mem] at exempt
+              exact .inl exempt
+            · exact .inr fun begun => by simp [begunOnEntry_of begun] at fresh
           rw [emitsTwo_of emits, Bool.not_true, Bool.false_or, named] at oneToken
           rcases Bool.or_eq_true_iff.mp oneToken with few | nested
           · refine .inl fun first second steps steps' reaches reaches' => Classical.byContradiction fun apart => ?_
