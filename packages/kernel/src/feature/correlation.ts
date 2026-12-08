@@ -196,7 +196,7 @@ function keyValue(ctx: Ctx, context: EvalContext, criterion: CorrelationCriterio
       switch (result.tag) {
         case ValueTag.String:
           if (result.value === "") {
-            return failed(FailureTag.Unsupported, "correlation-key-empty"); // dynamic-only: a key's value is the run's data
+            return failed(FailureTag.Unsupported, "correlation-key-empty"); // dynamic-only(capacity): a key's value is the run's data
           }
           return committed(result.value);
         case ValueTag.Null:
@@ -208,13 +208,13 @@ function keyValue(ctx: Ctx, context: EvalContext, criterion: CorrelationCriterio
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
-          return failed(FailureTag.Unsupported, "correlation-key-type"); // dynamic-only: a key's value type is the run's data
+          return failed(FailureTag.Unsupported, "correlation-key-type"); // dynamic-only(capacity): a key's value type is the run's data
       }
       return assertNever(result);
     }
     case EvaluationTag.Failure:
       if (evaluation.code === "unknown-variable") {
-        return failed(FailureTag.Unsupported, "correlation-key-unbound"); // dynamic-only: whether a key's variable is bound is the run's data
+        return failed(FailureTag.Unsupported, "correlation-key-unbound"); // dynamic-only(capacity): whether a key's variable is bound is the run's data
       }
       // Unreachable: `message.correlation.value` admits only a variable read, which fails only as `unknown-variable`.
       return failed(FailureTag.RolledBack, evaluation.code);
@@ -240,7 +240,7 @@ function correlationMatches(
   correlation: readonly CorrelationMatch[],
 ): Result<boolean> {
   if (bound.length === 0 && correlation.length > 0) {
-    return failed(FailureTag.Unsupported, "profile-message-correlation-api-criteria"); // dynamic-only: a delivery's criteria are its caller's
+    return failed(FailureTag.Unsupported, "profile-message-correlation-api-criteria"); // dynamic-only(capacity): a delivery's criteria are its caller's
   }
   const refusal = criteriaRefusal([MessageCorrelation.ModeledKey], false, correlation);
   if (refusal !== null) return failedWith(refusal);

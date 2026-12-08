@@ -100,7 +100,7 @@ def order (left right : JVal) : Eval Ordering := do
 
 /-- `<`, `>`, `<=` or `>=`: `inclusive` answers two nulls, `holds` reads the order of two non-null operands. -/
 def relational (inclusive : Bool) (holds : Ordering → Bool) (left right : JVal) : Eval JVal := do
-  -- dynamic-only: Java answers two collections by reference identity first, which values do not have.
+  -- dynamic-only(capacity CIB-LIM-0010): Java answers two collections by reference identity first, which values do not have.
   if (isList left && isList right) || (isMap left && isMap right) then limit "juel.identity"
   else if isNull left && isNull right then return .bool inclusive
   else if isNull left || isNull right then return .bool false
@@ -218,7 +218,7 @@ where
 def decided (answer : Option Bool) : Eval Bool :=
   match answer with
   | some value => .ok value
-  -- dynamic-only: an Integer's Java class is not recorded in a value.
+  -- dynamic-only(capacity CIB-LIM-0010): an Integer's Java class is not recorded in a value.
   | none => limit "juel.integerCarrier"
 
 /-- `BooleanOperations.eq`. -/
@@ -260,12 +260,12 @@ def binary (op : JuelBinary) (sub : Nat → Eval JVal) (leftIndex rightIndex : N
 def listIndex : JVal → Eval Int
   | .int value _ => .ok (wrap32 value)
   | .string text =>
-    -- dynamic-only: `Integer.parseInt` reads Unicode digits the kernel does not model.
+    -- dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
     if !isAscii text then limit "juel.nonAsciiText"
     else match parseJavaInt? text with
       | some parsed => .ok parsed
       | none => fail elError
-  -- dynamic-only: another index kind's coercion depends on the shaded resolver.
+  -- dynamic-only(interpretation CIB-LIM-0010): another index kind's coercion depends on the shaded resolver.
   | .null | .bool _ | .decimal _ _ | .list _ | .map _ => limit "juel.indexType"
 
 def listItem? (items : List Value) (index : Int) : Option Value :=
@@ -274,7 +274,7 @@ def listItem? (items : List Value) (index : Int) : Option Value :=
 /-- A property of a scalar base: one of the bean properties its class has is a host property, anything else is not
 found. -/
 def scalarProperty (beanProperties : List String) (name : JVal) : Eval JVal := do
-  -- dynamic-only: a Java bean property of a host class.
+  -- dynamic-only(capacity CIB-LIM-0010): a Java bean property of a host class.
   if beanProperties.contains (← toText name) then limit "juel.beanProperty" else fail "juel.propertyNotFound"
 
 /-- `base.name` or `base[name]` over a non-null base and property. -/
@@ -283,7 +283,7 @@ def property (base name : JVal) : Eval JVal := do
   | .map entries =>
     match name with
     | .string key => (entries.find? (·.1 == key)).elim (pure .null) (fromValue ·.2)
-    -- dynamic-only: a non-String key's lookup depends on the host Map class.
+    -- dynamic-only(interpretation CIB-LIM-0010): a non-String key's lookup depends on the host Map class.
     | .null | .bool _ | .int _ _ | .decimal _ _ | .list _ | .map _ => limit "juel.indexType"
   | .list items => (listItem? items (← listIndex name)).elim (pure .null) fromValue
   | .string _ => scalarProperty ["class", "empty", "blank", "bytes"] name
@@ -291,9 +291,10 @@ def property (base name : JVal) : Eval JVal := do
 
 /-! ## Methods (`AstMethod.invoke`; the closed list) -/
 
--- dynamic-only: the receiver's class has a method of that name the kernel does not model (a scalar carrier's `equals`,
+-- dynamic-only(capacity CIB-LIM-0010): the receiver's class has a method of that name the kernel does not model (a scalar carrier's `equals`,
 -- the writing `Map.replace`), or an argument kind is outside the listed parameter's; either is the run's data.
 def wrongReceiver {α : Type} : Eval α := limit "juel.methodReceiver"
+-- dynamic-only(capacity CIB-LIM-0010): an argument kind outside the listed parameter's is the run's data.
 def wrongArgument {α : Type} : Eval α := limit "juel.methodArgument"
 
 /-- A listed method the receiver's class lacks: no String, List or Map carrier CIB hands JUEL (CIB-CFG-0009) declares
@@ -314,7 +315,7 @@ def intArgument : Option JVal → Eval Int
 def whole (units : List Nat) : Eval JVal :=
   match decodeUtf16 units with
   | some chars => .ok (.string (String.ofList chars))
-  -- dynamic-only: a cut inside a surrogate pair depends on the run's data.
+  -- dynamic-only(extension CIB-LIM-0010): a cut inside a surrogate pair depends on the run's data.
   | none => limit "juel.surrogateSplit"
 
 def indexResult (found : Option Nat) : JVal :=
@@ -325,7 +326,7 @@ def indexResult (found : Option Nat) : JVal :=
 def stringMethod (method : JuelMethod) (receiver : String) (args : List JVal) : Eval JVal := do
   let units := utf16 receiver
   let asciiCase (mapping : String → String) : Eval JVal :=
-    -- dynamic-only: Java maps a non-ASCII character by the JVM's default locale.
+    -- dynamic-only(extension CIB-LIM-0010): Java maps a non-ASCII character by the JVM's default locale.
     if !isAscii receiver then limit "juel.nonAsciiText" else .ok (.string (mapping receiver))
   match method with
   | .length => return integer units.length
@@ -471,7 +472,7 @@ def evaluateJuel (context : EvalContext) (nodes : List JuelNode) : Evaluation :=
     | .ok result =>
       match (if context.domainChecked then portable context.bounds else siteValue) result with
       | some value => .value value
-      -- dynamic-only: whether a result is portable depends on the run's data.
+      -- dynamic-only(capacity CIB-LIM-0010): whether a result is portable depends on the run's data.
       | none => .unsupported "juel.resultOutsideDomain"
 
 end Kernel.Feature.Data.Juel

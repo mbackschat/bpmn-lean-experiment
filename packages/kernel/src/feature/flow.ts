@@ -96,7 +96,7 @@ function condition(ctx: Ctx, context: EvalContext, candidate: FlowId): Result<bo
           return committed(result.value);
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Null:
         case ValueTag.Int:

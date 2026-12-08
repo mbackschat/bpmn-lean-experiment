@@ -121,7 +121,7 @@ function scriptValue(context: EvalContext, format: string, source: string): Eval
   if (answer === null) {
     return answers.length < context.bounds.scriptAnswers
       ? { tag: EvaluationTag.Request, request: { tag: HostRequestTag.Script, payload: request } }
-      // dynamic-only: how many scripts a closure evaluates is the run's data; admission refuses every script site
+      // dynamic-only(capacity): how many scripts a closure evaluates is the run's data; admission refuses every script site
       : { tag: EvaluationTag.Unsupported, code: "script-answer-bound" };
   }
   switch (answer.tag) {
@@ -152,6 +152,7 @@ export function evaluate(context: EvalContext, expression: Expression): Evaluati
       // is `unsupported` like every refused shape (guard 20).
       return { tag: EvaluationTag.Unsupported, code: "expression.outsideSimpleBoolean" };
     case ExpressionTag.Unread:
+      // dynamic-only(via unreadExpressionRefusal): an unread form's code is the refusal admission gives it, raised again at run time
       return { tag: EvaluationTag.Unsupported, code: unreadExpressionRefusal(expression.form) };
     case ExpressionTag.Script:
       return scriptExpression(context, expression.format, expression.source);
@@ -278,7 +279,7 @@ function parameterNode(evaluate: Ctx["evaluate"], context: EvalContext, nodes: r
         const value = child(entry.value);
         if (!value.ok) return value;
         const name = mapKey(key.value);
-        // dynamic-only: admission admits a literal String key alone (`mapping.structuredParameter.keyExpression`).
+        // admission admits a literal String key alone (`mapping.structuredParameter.keyExpression`).
         if (name === null) return { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.keyExpression" } };
         built = putEntry(built, name, memberValue(value.value));
       }
@@ -302,9 +303,9 @@ export function construct(evaluate: Ctx["evaluate"], context: EvalContext, nodes
   if (nodes.length === 0) return { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.malformed" };
   const built = parameterNode(evaluate, context, nodes, nodes.length - 1);
   if (!built.ok) return built.stop;
-  // dynamic-only: a leaf embedding a context List or Map can carry the built value past the bounds (CIB-LIM-0084).
   return inValueDomain(context.bounds, built.value)
     ? { tag: EvaluationTag.Value, result: built.value }
+    // dynamic-only(capacity CIB-LIM-0084): a leaf embedding a context List or Map can carry the built value past the bounds (CIB-LIM-0084).
     : { tag: EvaluationTag.Unsupported, code: "mapping.valueOutsideDomain" };
 }
 

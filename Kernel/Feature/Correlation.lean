@@ -87,12 +87,12 @@ def keyValue (ctx : Ctx) (context : EvalContext) (criterion : CorrelationCriteri
   match ctx.evaluate context criterion.value with
   | .value value =>
     match value with
-    -- dynamic-only: a key's value is the run's data.
+    -- dynamic-only(capacity): a key's value is the run's data.
     | .string key => if key.isEmpty then .error (.unsupported "correlation-key-empty") else .ok key
     | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
-      -- dynamic-only: a key's value type is the run's data.
+      -- dynamic-only(capacity): a key's value type is the run's data.
       .error (.unsupported "correlation-key-type")
-  -- dynamic-only: whether a key's variable is bound is the run's data.
+  -- dynamic-only(capacity): whether a key's variable is bound is the run's data.
   | .failure "unknown-variable" => .error (.unsupported "correlation-key-unbound")
   -- Unreachable: `message.correlation.value` admits only a variable read, which fails only as `unknown-variable`.
   | .failure code => .error (.rolledBack code)
@@ -106,7 +106,7 @@ never a mismatch. Every bound key is evaluated before the delivered criteria are
 domain refuses whatever number of criteria the delivery carries. -/
 def correlationMatches (ctx : Ctx) (context : EvalContext) (bound : List CorrelationCriterion)
     (correlation : List CorrelationMatch) : Except Failure Bool := do
-  -- dynamic-only: a delivery's criteria are its caller's.
+  -- dynamic-only(capacity): a delivery's criteria are its caller's.
   if bound.isEmpty && !correlation.isEmpty then throw (.unsupported "profile-message-correlation-api-criteria")
   if let some failure := criteriaRefusal [.modeledKey] false correlation then throw failure
   let keys ← bound.mapM (keyValue ctx context)

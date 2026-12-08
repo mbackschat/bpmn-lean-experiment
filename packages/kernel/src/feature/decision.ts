@@ -67,11 +67,11 @@ function convert(ref: TypeRef, value: Value): Result<Value> {
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.StringList:
-      // dynamic-only: a collection is the run's data
+      // dynamic-only(extension CIB-EXT-0032): a collection is the run's data
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
+      // dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Bool:
     case ValueTag.Int:
@@ -90,7 +90,7 @@ function convertScalar(ref: TypeRef, value: Value): Result<Value> {
       return toBoolean(value);
     case TypeRefTag.String:
       return toTextValue(value);
-    // dynamic-only: admission refuses a `double` typeRef until A3 converts to it (`decision.typeRef`)
+    // admission refuses a `double` typeRef until A3 converts to it (`decision.typeRef`)
     case TypeRefTag.Double:
     case TypeRefTag.Foreign:
       return failed(FailureTag.Unsupported, "decision-type-ref");
@@ -103,7 +103,7 @@ function toInteger(value: Value): Result<Value> {
     case ValueTag.Int:
       return withinJavaInt(value.value) ? committed(value) : decisionFailed();
     case ValueTag.Decimal: {
-      // dynamic-only: CIB reads a Number through `doubleValue`, exact only up to 15 significant digits
+      // dynamic-only(extension CIB-EXT-0032): CIB reads a Number through `doubleValue`, exact only up to 15 significant digits
       if (significantDigits(value.coefficient) > 15) return failed(FailureTag.Unsupported, "decision-conversion-range");
       const unit = 10n ** BigInt(value.scale);
       if (value.coefficient % unit !== 0n) return decisionFailed();
@@ -111,7 +111,7 @@ function toInteger(value: Value): Result<Value> {
       return withinJavaInt(whole) ? committed({ tag: ValueTag.Int, value: Number(whole) }) : decisionFailed();
     }
     case ValueTag.String: {
-      // dynamic-only: `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
+      // dynamic-only(extension CIB-EXT-0032): `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
       if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "decision-conversion-text");
       // `Integer.parseInt` (`IntegerDataTypeTransformer.java:42`)
       const parsed = parseJavaInt(value.value);
@@ -121,7 +121,7 @@ function toInteger(value: Value): Result<Value> {
       return decisionFailed();
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: `convert` hands no Double or Date here; A3 fills their conversions
+      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here; A3 fills their conversions
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Null:
     case ValueTag.List:
@@ -137,7 +137,7 @@ function toBoolean(value: Value): Result<Value> {
     case ValueTag.Bool:
       return committed(value);
     case ValueTag.String: {
-      // dynamic-only: `equalsIgnoreCase` folds non-ASCII letters (`ſ` as `s`), which the kernel does not decide
+      // dynamic-only(extension CIB-EXT-0032): `equalsIgnoreCase` folds non-ASCII letters (`ſ` as `s`), which the kernel does not decide
       if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "decision-conversion-text");
       const folded = value.value.toLowerCase();
       if (folded === "true") return committed({ tag: ValueTag.Bool, value: true });
@@ -148,7 +148,7 @@ function toBoolean(value: Value): Result<Value> {
       return decisionFailed();
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: `convert` hands no Double or Date here; A3 fills their conversions
+      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here; A3 fills their conversions
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Null:
     case ValueTag.List:
@@ -168,11 +168,11 @@ function toTextValue(value: Value): Result<Value> {
     case ValueTag.Int:
       return committed({ tag: ValueTag.String, value: String(value.value) });
     case ValueTag.Decimal:
-      // dynamic-only: `String.valueOf` of a BigDecimal is a Java text form the kernel does not decide
+      // dynamic-only(extension CIB-EXT-0032): `String.valueOf` of a BigDecimal is a Java text form the kernel does not decide
       return failed(FailureTag.Unsupported, "decision-conversion-kind");
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: `convert` hands no Double or Date here; A3 fills their conversions
+      // dynamic-only(extension CIB-EXT-0032): `convert` hands no Double or Date here; A3 fills their conversions
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Null:
     case ValueTag.List:

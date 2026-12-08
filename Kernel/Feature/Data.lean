@@ -56,7 +56,7 @@ def scriptValue (context : EvalContext) (format source : String) : Evaluation :=
   | some (.unsupported code) => .unsupported code
   | none =>
     if context.answers.length < context.bounds.scriptAnswers then .request (.script request)
-    -- dynamic-only: how many scripts a closure evaluates is the run's data; admission refuses every script site
+    -- dynamic-only(capacity): how many scripts a closure evaluates is the run's data; admission refuses every script site
     else .unsupported "script-answer-bound"
 
 def evaluate (context : EvalContext) : Expression → Evaluation
@@ -70,6 +70,7 @@ def evaluate (context : EvalContext) : Expression → Evaluation
   -- Admission refuses it (`expression.outsideSimpleBoolean`, `mapping.expression`, `flow.condition.foreign`), so it is
   -- `unsupported` like every refused shape (guard 20).
   | .foreign _ _ => .unsupported "expression.outsideSimpleBoolean"
+  -- dynamic-only(via UnreadExpression.refusal): an unread form's code is the refusal admission gives it, raised again at run time
   | .unread form => .unsupported form.refusal
   | .script format (.inline text) => scriptValue context format text
   -- No profile reads a script resource; admission refuses it alike.
@@ -145,7 +146,7 @@ def parameterNode (evaluate : EvalContext → Expression → Evaluation) (contex
         let value ← child entry.value
         match mapKey key with
         | some name => pure (putEntry built name (memberValue value))
-        -- dynamic-only: admission admits a literal String key alone (`mapping.structuredParameter.keyExpression`).
+        -- admission admits a literal String key alone (`mapping.structuredParameter.keyExpression`).
         | none => .error (.unsupported "mapping.structuredParameter.keyExpression")
       return .map (built.mergeSort fun left right => decide (left.1 ≤ right.1))
     | .script payload =>
@@ -167,7 +168,7 @@ def construct (evaluate : EvalContext → Expression → Evaluation) (context : 
     | .error (.request request) => .request request
     | .ok value =>
       if inValueDomain context.bounds value then .value value
-      -- dynamic-only: a leaf embedding a context List or Map can carry the built value past the bounds (CIB-LIM-0084).
+      -- dynamic-only(capacity CIB-LIM-0084): a leaf embedding a context List or Map can carry the built value past the bounds (CIB-LIM-0084).
       else .unsupported "mapping.valueOutsideDomain"
 
 /-- Where a write or removal of `name` from `scope` acts by element identity: for an item a Scope declares, the nearest

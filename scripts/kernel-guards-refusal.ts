@@ -135,13 +135,14 @@ function normalizeCode(code: string): string {
   return code.replace(/[-._]/gu, "").toLowerCase();
 }
 
-/** A site is marked `dynamic-only: <reason>` on its line or in the comment block directly above it. */
+/** A site is marked `dynamic-only: <reason>`, or with its class `dynamic-only(<class>[ <owner>]): <reason>`, on its line or in
+the comment block directly above it. */
 function isDynamicOnly(source: Source, line: number): boolean {
   let at = line;
-  if (source.comments.has(at) && /dynamic-only:\s*\S/iu.test(source.comments.get(at) ?? "")) return true;
+  if (source.comments.has(at) && /dynamic-only(?:\([^)]*\))?:\s*\S/iu.test(source.comments.get(at) ?? "")) return true;
   at -= 1;
   while (source.comments.has(at)) {
-    if (/dynamic-only:\s*\S/iu.test(source.comments.get(at) ?? "")) return true;
+    if (/dynamic-only(?:\([^)]*\))?:\s*\S/iu.test(source.comments.get(at) ?? "")) return true;
     at -= 1;
   }
   return false;

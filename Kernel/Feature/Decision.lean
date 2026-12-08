@@ -31,14 +31,14 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   | _, .null => .ok .null
   | .integer, .int n => if withinJavaInt n then .ok (.int n) else .error failed
   | .integer, .decimal coefficient scale =>
-    -- dynamic-only: CIB reads a Number through `doubleValue`, exact only up to 15 significant digits
+    -- dynamic-only(extension CIB-EXT-0032): CIB reads a Number through `doubleValue`, exact only up to 15 significant digits
     if significantDigits coefficient > 15 then .error (.unsupported "decision-conversion-range")
     else if coefficient % (10 : Int) ^ scale != 0 then .error failed
     else
       let n := coefficient / (10 : Int) ^ scale
       if withinJavaInt n then .ok (.int n) else .error failed
   | .integer, .string text =>
-    -- dynamic-only: `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
+    -- dynamic-only(extension CIB-EXT-0032): `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
     if !isAscii text then .error (.unsupported "decision-conversion-text")
     -- `Integer.parseInt` (`IntegerDataTypeTransformer.java:42`)
     else match parseJavaInt? text with
@@ -47,7 +47,7 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   | .integer, .bool _ => .error failed
   | .boolean, .bool value => .ok (.bool value)
   | .boolean, .string text =>
-    -- dynamic-only: `equalsIgnoreCase` folds non-ASCII letters (`ſ` as `s`), which the kernel does not decide
+    -- dynamic-only(extension CIB-EXT-0032): `equalsIgnoreCase` folds non-ASCII letters (`ſ` as `s`), which the kernel does not decide
     if !isAscii text then .error (.unsupported "decision-conversion-text")
     else
       let folded := text.map Char.toLower
@@ -57,14 +57,14 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   | .string, .string text => .ok (.string text)
   | .string, .bool value => .ok (.string (if value then "true" else "false"))
   | .string, .int n => .ok (.string (toString n))
-  -- dynamic-only: `String.valueOf` of a BigDecimal is a Java text form the kernel does not decide
+  -- dynamic-only(extension CIB-EXT-0032): `String.valueOf` of a BigDecimal is a Java text form the kernel does not decide
   | .string, .decimal _ _ => .error (.unsupported "decision-conversion-kind")
-  | _, .list _ => .error (.unsupported "decision-input-kind") -- dynamic-only: a collection is the run's data
-  | _, .map _ => .error (.unsupported "decision-input-kind") -- dynamic-only: a collection is the run's data
-  | _, .stringList _ => .error (.unsupported "decision-input-kind") -- dynamic-only: a collection is the run's data
-  -- dynamic-only: no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
+  | _, .list _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
+  | _, .map _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
+  | _, .stringList _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
+  -- dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
   | _, .double _ | _, .date _ => .error (.unsupported "decision-input-kind")
-  -- dynamic-only: admission refuses a `double` typeRef until A3 converts to it (`decision.typeRef`)
+  -- admission refuses a `double` typeRef until A3 converts to it (`decision.typeRef`)
   | .foreign _, .bool _ | .foreign _, .int _ | .foreign _, .decimal _ _ | .foreign _, .string _
   | .double, .bool _ | .double, .int _ | .double, .decimal _ _ | .double, .string _ =>
     .error (.unsupported "decision-type-ref")

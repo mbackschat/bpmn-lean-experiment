@@ -46,12 +46,12 @@ def criteriaRefusal (readings : List MessageCorrelation) (startOnly : Bool) (cri
     | .apiCriteria =>
       if startOnly && criteria.any namesVariable then some (.rejected "criteria-start-only")
       else if criteria.any fun criterion => namesVariable criterion && !queryable criterion.expected then
-        -- dynamic-only: a delivery's criteria are its caller's.
+        -- dynamic-only(extension CIB-EXT-0025): a delivery's criteria are its caller's.
         some (.unsupported "correlation-criterion-not-primitive")
       else none
     | .modeledKey =>
       if criteria.any fun criterion => !(criterion.target matches .processVariable _) then
-        -- dynamic-only: a delivery's criteria are its caller's.
+        -- dynamic-only(capacity): a delivery's criteria are its caller's.
         some (.unsupported "profile-message-correlation-api-criteria")
       else none
 
@@ -66,7 +66,7 @@ def startCriteriaRefusal (reading : MessageCorrelation) (criteria : List Correla
   match reading with
   | .apiCriteria =>
     if criteria.all namesVariable then none
-    -- dynamic-only: a publication's criteria are its caller's.
+    -- dynamic-only(extension CIB-EXT-0025): a publication's criteria are its caller's.
     else some (.unsupported "start-criterion-not-variable")
   | .modeledKey => none
 

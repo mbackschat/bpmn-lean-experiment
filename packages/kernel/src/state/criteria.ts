@@ -93,12 +93,12 @@ function readingRefusal(reading: MessageCorrelation, startOnly: boolean, criteri
     case MessageCorrelation.ApiCriteria:
       if (startOnly && criteria.some(namesVariable)) return { tag: FailureTag.Rejected, code: "criteria-start-only" };
       return criteria.some((criterion) => namesVariable(criterion) && !queryable(criterion.expected))
-        // dynamic-only: a delivery's criteria are its caller's.
+        // dynamic-only(extension CIB-EXT-0025): a delivery's criteria are its caller's.
         ? { tag: FailureTag.Unsupported, code: "correlation-criterion-not-primitive" }
         : null;
     case MessageCorrelation.ModeledKey:
       return criteria.some((criterion) => criterion.target.tag !== CriterionTargetTag.ProcessVariable)
-        // dynamic-only: a delivery's criteria are its caller's.
+        // dynamic-only(capacity): a delivery's criteria are its caller's.
         ? { tag: FailureTag.Unsupported, code: "profile-message-correlation-api-criteria" }
         : null;
   }
@@ -119,7 +119,7 @@ export function startCriteriaRefusal(reading: MessageCorrelation, criteria: read
     case MessageCorrelation.ApiCriteria:
       return criteria.every(namesVariable)
         ? null
-        // dynamic-only: a publication's criteria are its caller's.
+        // dynamic-only(extension CIB-EXT-0025): a publication's criteria are its caller's.
         : { tag: FailureTag.Unsupported, code: "start-criterion-not-variable" };
     case MessageCorrelation.ModeledKey:
       return null;
