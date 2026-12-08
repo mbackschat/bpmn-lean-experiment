@@ -73,6 +73,18 @@ theorem readiness?_inj {scope other : ScopeOccurrenceId} {trigger trigger' : Occ
   simp only [readiness?_compensationReady, Option.some.injEq, Prod.mk.injEq, RunKey.mk.injEq] at named
   exact ⟨named.1.1, named.1.2, named.2⟩
 
+/-- The occurrence a queued completion (`Signal.complete`) completes, `none` for every other signal: the view an
+invariant over the bodies a batch finishes reads (#196 L2), kept here so the proofs that read it match no `Signal`
+(guard 1). -/
+def completed? : Signal → Option OccurrenceId
+  | .complete occurrence _ _ _ => some occurrence
+  | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .begin _ | .write _ _ _ | .remove _ _
+  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _
+  | .compensationReady _ _ _ => none
+
+@[simp] theorem completed?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value))
+    (rule : WriteRule) : completed? (.complete occurrence leave writes rule) = some occurrence := rfl
+
 /-- A queued Cancel raise carries its origin, and any other raise nothing. -/
 theorem triggersOf_raise (event : Raised) (origin : Origin) :
     triggersOf [.raise event origin] = if event.isCancel then [.inr origin] else [] := by

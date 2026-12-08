@@ -395,6 +395,228 @@ theorem finishRoot_free {ctx : Ctx} {state : State} {work : SignalWork} {key : U
     (keyed : finishKey? ctx state work = .ok (some key)) : state.queuedSignals.contains key = false :=
   Laws.Step.finishKey_free (fun one two => Laws.State.finishUnit_ordinal one two) keyed
 
+/-! ## The finish roots of one batch (#196 L2, the finish half)
+
+`Step.conclude` keys a body's finish under its finish root at the least ordinal whose root is neither queued nor run
+(`finishRoot_free`), computed once per batch, so two finishes of one batch would take one root: two of one body, and
+also two of different bodies in one scope occurrence issued in the closure, whose finish roots it keys below its issuer
+whatever the element (`UnitKey.finishUnit?`). `FinishesOnce` keeps a batch to one finish; `freeOrdinal` already keeps
+finishes of different batches apart. -/
+
+/-- `signal` finishes a Multi-Instance body in `s` (`Step.finishOf?`): under `orderInvariant`, it completes an
+occurrence a Multi-Instance record keys. -/
+def Finishing (program : Program) (s : State) (signal : Signal) : Prop :=
+  program.options.branchSchedule = .orderInvariant ∧
+    ∃ body, Laws.Step.completed? signal = some body ∧ (s.slots.multiInstanceMap[body]?).isSome = true
+
+/-- **A batch finishes at most one body**: no two signals of the running batch both finish one. A micro-step's body
+completes one instance, whose completion finishes at most its own body, and admission refuses a loop whose instances
+complete together under a completion condition (`multiInstance.concurrentInstances`). -/
+def FinishesOnce (program : Program) (s : State) : Prop :=
+  s.batchSignals.Pairwise fun a b => ¬ (Finishing program s a ∧ Finishing program s b)
+
+/-- `WellFormed` with the batch finishing at most one body beside it. -/
+def FinishedInv (program : Program) (s : State) : Prop := WellFormed program s ∧ FinishesOnce program s
+
+theorem Finishing.shrink {program : Program} {s t : State} {signal : Signal} (finishing : Finishing program t signal)
+    (records : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), t.slots.multiInstanceMap[k]? = some v →
+      s.slots.multiInstanceMap[k]? = some v) : Finishing program s signal := by
+  obtain ⟨schedule, body, named, keyed⟩ := finishing
+  obtain ⟨v, found⟩ := Option.isSome_iff_exists.mp keyed
+  exact ⟨schedule, body, named, by rw [records _ _ found]; rfl⟩
+
+/-- `FinishesOnce` carries over to a state whose batch is a sublist and whose Multi-Instance records it had. -/
+theorem FinishesOnce.shrink {program : Program} {s t : State} (once : FinishesOnce program s)
+    (batch : t.batchSignals.Sublist s.batchSignals)
+    (records : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), t.slots.multiInstanceMap[k]? = some v →
+      s.slots.multiInstanceMap[k]? = some v) : FinishesOnce program t :=
+  (once.sublist batch).imp fun apart both => apart ⟨both.1.shrink records, both.2.shrink records⟩
+
+theorem FinishesOnce.same {program : Program} {s t : State} (once : FinishesOnce program s)
+    (batch : t.batchSignals = s.batchSignals := by exact rfl) (slots : t.slots = s.slots := by exact rfl) :
+    FinishesOnce program t :=
+  once.shrink (batch ▸ List.Sublist.refl _) fun _ _ found => slots ▸ found
+
+/-- An empty batch finishes no body. -/
+theorem FinishesOnce.empty {program : Program} {s : State} (empty : s.batchSignals = []) : FinishesOnce program s := by
+  unfold FinishesOnce
+  rw [empty]
+  exact .nil
+
+/-- Queuing a signal that completes nothing keeps `FinishesOnce`. -/
+theorem FinishesOnce.signal {program : Program} {s : State} (once : FinishesOnce program s) (signal : Signal)
+    (quiet : Laws.Step.completed? signal = none := by exact rfl) : FinishesOnce program (s.signal signal) := by
+  rw [Laws.State.signal_eq]
+  refine List.pairwise_append.mpr ⟨once, List.pairwise_singleton _ _, fun _ _ b member both => ?_⟩
+  obtain ⟨-, body, named, -⟩ := both.2
+  rw [List.mem_singleton.mp member, quiet] at named
+  cases named
+
+/-- Two signals of a batch that finishes at most one body that both finish one are one signal. -/
+theorem FinishesOnce.index {program : Program} {s : State} (once : FinishesOnce program s) {i j : Nat} {a b : Signal}
+    (first : s.batchSignals[i]? = some a) (second : s.batchSignals[j]? = some b) (finishesA : Finishing program s a)
+    (finishesB : Finishing program s b) : i = j := by
+  obtain ⟨inI, rfl⟩ := List.getElem?_eq_some_iff.mp first
+  obtain ⟨inJ, rfl⟩ := List.getElem?_eq_some_iff.mp second
+  rcases Nat.lt_trichotomy i j with less | same | more
+  · exact absurd ⟨finishesA, finishesB⟩ (List.pairwise_iff_getElem.mp once i j inI inJ less)
+  · exact same
+  · exact absurd ⟨finishesB, finishesA⟩ (List.pairwise_iff_getElem.mp once j i inJ inI more)
+
+theorem FinishesOnce.leaveScope (le : Issue → Issue → Bool) {program : Program} {s : State} {scope : ScopeOccurrenceId}
+    (once : FinishesOnce program s) (well : WellFormed program s) (present : scope ∈ Laws.State.scopeIds s) :
+    FinishesOnce program (s.leaveScope le scope) :=
+  once.shrink (Laws.State.leaveScope_left (le := le) well present).queues.signals
+    fun _ _ found => Laws.State.leaveScope_records (le := le) scope found
+
+theorem FinishesOnce.clearInside (le : Issue → Issue → Bool) {program : Program} {s : State}
+    {scope : ScopeOccurrenceId} (once : FinishesOnce program s) (well : WellFormed program s)
+    (present : scope ∈ Laws.State.scopeIds s) (keep : List OccurrenceId) : FinishesOnce program (s.clearInside le scope keep) :=
+  once.shrink (Laws.State.clearInside_cleared (le := le) well present keep).queues.signals
+    fun _ _ found => Laws.State.clearInside_records (le := le) scope keep found
+
+theorem FinishesOnce.removeOccurrence (le : Issue → Issue → Bool) {program : Program} {s : State} {id : OccurrenceId}
+    (once : FinishesOnce program s) (well : WellFormed program s) : FinishesOnce program (s.removeOccurrence le id) :=
+  Laws.State.removeOccurrence_kept (le := le) well
+    (fun _ entry well member _ kept => kept.leaveScope le well (List.mem_map.mpr ⟨entry, member, rfl⟩))
+    (fun _ _ aligned kept => by obtain ⟨_, _, rfl⟩ := aligned; exact kept.same)
+    (fun t _ _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept.same)
+    once
+
+theorem FinishesOnce.withdrawAll {program : Program} : ∀ (scopes : List ScopeOccurrence) (t : State),
+    FinishesOnce program t → FinishesOnce program (scopes.foldl (fun t entry => t.withdrawInside entry.id) t)
+  | [], _, kept => kept
+  | entry :: rest, t, kept => FinishesOnce.withdrawAll rest _
+    (show FinishesOnce program (t.withdrawInside entry.id) by rw [Laws.State.withdrawInside_eq]; exact kept.same)
+
+theorem FinishesOnce.withdrawOccurrence {program : Program} {s : State} (once : FinishesOnce program s)
+    (well : WellFormed program s) (id : OccurrenceId) : FinishesOnce program (s.withdrawOccurrence id) := by
+  rw [Laws.State.withdrawOccurrence_eq well.owners]
+  have closed : FinishesOnce program (s.closeOwnItems id) := by rw [Laws.State.closeOwnItems_def]; exact once.same
+  have disarmed : FinishesOnce program ((s.closeOwnItems id).disarm id) := by
+    rw [Laws.State.disarm_def]; exact closed.same
+  exact FinishesOnce.withdrawAll _ _ disarmed
+
+theorem FinishesOnce.cancelOccurrence (le : Issue → Issue → Bool) {program : Program} {s : State} {id : OccurrenceId}
+    (once : FinishesOnce program s) (well : WellFormed program s) : FinishesOnce program (s.cancelOccurrence le id) := by
+  cases found : s.occurrence? id with
+  | none => rw [Laws.State.cancelOccurrence_absent found]; exact once
+  | some occurrence =>
+    obtain ⟨ended, cancelled, cancels⟩ := Laws.State.cancelOccurrence_some (le := le) found
+    have withdrawn := (Laws.State.withdrawAll (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)) _
+      (Laws.State.disarm_wellFormed (Laws.State.closeOwnItems_wellFormed well id) id)).1
+    rw [← Laws.State.withdrawOccurrence_eq well.owners] at withdrawn
+    rw [cancels]
+    exact ((once.withdrawOccurrence well id).removeOccurrence le withdrawn).same
+
+/-- The phases a micro-step's body runs keep the pair beside `WellFormed`: each state operation keeps a sublist of the
+batch, adding only signals that complete nothing, and the Multi-Instance records or fewer. -/
+theorem bodyPhases_finished (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step.BodyPhases FinishedInv where
+  clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same⟩
+  dequeue _ _ signals holds fewer :=
+    ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.shrink fewer fun _ _ found => found⟩
+  unqueue _ _ unit holds := ⟨phases.unqueue _ _ unit holds.1, holds.2.same⟩
+  untoken _ _ unit issuer holds :=
+    ⟨phases.untoken _ _ unit issuer holds.1, by rw [Laws.State.takeToken_eq]; exact holds.2.same⟩
+  queueWrite _ _ scope writes rule holds := ⟨phases.queueWrite _ _ scope writes rule holds.1, holds.2.signal _⟩
+  queueRemove _ _ scope names holds := ⟨phases.queueRemove _ _ scope names holds.1, holds.2.signal _⟩
+  armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
+  armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
+  armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1
+  endRecorded _ _ status failure holds := phases.endRecorded _ _ status failure holds.1
+  admittedSignal _ _ unit request holds := phases.admittedSignal _ _ unit request holds.1
+  admittedToken _ _ request popped holds := phases.admittedToken _ _ request popped holds.1
+  completeQueued _ _ id leave writes rule holds := phases.completeQueued _ _ id leave writes rule holds.1
+  resumable _ _ scope activity trigger leave resume unit holds :=
+    phases.resumable _ _ scope activity trigger leave resume unit holds.1
+  raisable _ _ raised origin unit holds := phases.raisable _ _ raised origin unit holds.1
+  housed _ _ occurrence holds := phases.housed _ _ occurrence holds.1
+  issued _ _ occurrence holds := phases.issued _ _ occurrence holds.1
+  keyed _ _ holds := phases.keyed _ _ holds.1
+  issuer _ _ holds := phases.issuer _ _ holds.1
+  bodied _ _ occurrence holds := phases.bodied _ _ occurrence holds.1
+  newest _ _ request role sourceType holds := phases.newest _ _ request role sourceType holds.1
+  unrun _ _ request role sourceType holds := phases.unrun _ _ request role sourceType holds.1
+  unowned _ _ request role sourceType holds := phases.unowned _ _ request role sourceType holds.1
+  parkedBegun _ _ waiting occurrence holds := phases.parkedBegun _ _ waiting occurrence holds.1
+  endInstance _ le _ status failure holds recorded := by
+    refine ⟨phases.endInstance _ le _ status failure holds.1 recorded, ?_⟩
+    rw [Laws.Step.endInstance_eq]
+    exact (holds.2.clearInside le holds.1 holds.1.rooted.1 []).same
+  begin _ _ request role sourceType holds stands admitted roled bodied assigned origin :=
+    have begun := phases.begin _ _ request role sourceType holds.1 stands admitted roled bodied assigned
+      (origin.mono fun _ held => held.1)
+    have begins := Laws.State.beginOccurrence_begins (state := _) request
+      (fun _ => holds.1.distinct.occurrencesKeyed) role sourceType
+    ⟨⟨begun.1, holds.2.shrink begins.queues.signals fun _ _ found => by rwa [begins.slots] at found⟩, begun.2⟩
+  reserve _ s element scope holds stands pending popped :=
+    have reserved := phases.reserve _ _ element scope holds.1 stands
+      (let ⟨held, kept, waiting⟩ := pending; ⟨held, kept.1, waiting⟩)
+      (let ⟨leave, writes, rule, queued⟩ := popped; ⟨leave, writes, rule, queued.imp fun _ held => held.1⟩)
+    have made := Laws.State.reserve_reserves s element scope
+    ⟨⟨reserved.1, holds.2.shrink made.queues.signals fun _ _ found => by rwa [made.slots] at found⟩, reserved.2⟩
+  cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
+
+/-- `Step`'s phases keep the pair: moving the batches and ordering the journal leave the batch empty. -/
+theorem phases_finished (phases : Laws.Step.Phases WellFormed) : Laws.Step.Phases FinishedInv :=
+  { bodyPhases_finished phases.toBodyPhases with
+    journal := fun _ _ unit transition holds fresh started ended =>
+      ⟨phases.journal _ _ unit transition holds.1 fresh started ended, holds.2.same⟩
+    queueBatch := fun _ _ unit grouped groups apart journalled holds =>
+      ⟨phases.queueBatch _ _ unit grouped groups apart journalled holds.1,
+        .empty (by rw [Laws.State.queueBatch_grouped_eq])⟩
+    enterUnit := fun _ _ unit holds unrun unseeded untabled =>
+      ⟨phases.enterUnit _ _ unit holds.1 unrun unseeded untabled, holds.2.same⟩
+    leaveUnit := fun _ _ holds ran seed => ⟨phases.leaveUnit _ _ holds.1 ran seed, holds.2.same⟩
+    unreport := fun _ _ holds => ⟨phases.unreport _ _ holds.1, holds.2.same⟩
+    runOrder := fun _ start _ log holds counted batches keys after made =>
+      ⟨phases.runOrder _ start _ log holds.1 counted batches keys after made,
+        have facts := Laws.Step.ordered_facts log holds.1 counted batches
+        have quiet := (Laws.Step.compact_quiet (Laws.Step.orderJournal_spec holds.1 counted batches made)
+          ⟨facts.quietSignals, facts.quietTokens⟩).1
+        .empty (List.append_eq_nil_iff.mp quiet).2⟩ }
+
+/-- The completion pipeline's own phases keep the pair. -/
+theorem pipelinePhases_finished (pipeline : Laws.Step.PipelinePhases WellFormed) :
+    Laws.Step.PipelinePhases FinishedInv where
+  startReserved program s occurrence sourceType holds member unnamed := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+    have started : FinishesOnce program (s.startReserved occurrence sourceType).1 := by
+      cases begun : occurrence.begun
+      · have starts := Laws.State.startReserved_starts s sourceType begun
+        exact holds.2.shrink starts.queues.signals fun _ _ found => by rwa [starts.slots] at found
+      · rw [Laws.State.startReserved_begun s sourceType begun]
+        exact holds.2
+    rw [Laws.State.closeOwnItems_def]
+    exact started.same
+  removeOccurrence _ le _ occurrence holds member free :=
+    have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
+    ⟨⟨removed.1, holds.2.removeOccurrence le holds.1⟩, removed.2⟩
+  recordEnd _ _ key terminal holds :=
+    ⟨pipeline.recordEnd _ _ key terminal holds.1, by rw [Laws.State.recordEnd_eq]; exact holds.2.same⟩
+
+/-- **What the hooks must keep of the bodies a batch finishes**, the hook contract of `FinishedInv` (KD7), which the
+registered hooks discharge with the feature bodies (K5b): the Multi-Instance completion hooks queue a body's completion
+only into a batch that finishes no body yet (one instance completes per micro-step, and admission's
+`multiInstance.concurrentInstances` refuses instances completing together under a completion condition), no other hook
+queues the completion of an occurrence a Multi-Instance record keys, and no hook keys a record for an occurrence whose
+completion the batch holds beside another finish. Apart from `HookContract`, so the registered hooks' contract of
+`WellFormed` stands unchanged. -/
+structure FinishHooks (hooks : Hooks) : Prop where
+  contract : Laws.Step.HookContract hooks FinishedInv
+
+/-- A start's fresh instance has an empty batch. -/
+theorem initial_finished (program : Program) (instanceId : String) (variables : List (String × Value))
+    (businessKey : Option String) : FinishesOnce program (State.initial instanceId variables businessKey) :=
+  .empty (by rw [Laws.State.initial_eq])
+
+/-- A work that finishes a body is a finishing signal (`Finishing`). -/
+theorem finishing_of {hooks : Hooks} {ctx : Ctx} {s : State} {signal : Signal}
+    (finishes : (finishOf? ctx s (signalWork hooks ctx signal)).isSome = true) : Finishing ctx.program s signal := by
+  obtain ⟨schedule, completes, bodied⟩ := Laws.Step.finishOf_isSome finishes
+  obtain ⟨body, acts, keyed⟩ := bodied
+  exact ⟨schedule, body, Laws.Step.signalWork_completed completes acts, keyed⟩
+
 /-! ## Non-vacuity
 
 Each clause of `ReadyRoots` rejects a small state (`Relation`'s `holdingState`, `pendingRun` and `thrownBy`): two runs
@@ -445,5 +667,26 @@ theorem foreign_root_rejected :
     obtain ⟨named, -⟩ := rest
     have kinds := congrArg readiness? named
     simp [rootCompensation] at kinds
+
+/-- A Multi-Instance record for `freshThrow`'s occurrence, standing for a body. -/
+def bodyRecord : MultiInstanceRecord :=
+  { scope := rootScope, element := thrower, members := #[], strings := false, iterations := ∅ }
+
+/-- The completion of that body. -/
+def bodyFinish : Signal := .complete freshThrow .outgoing [] .outward
+
+/-- A batch holding the body's completion twice. -/
+def finishingState : State :=
+  { holdingState {} [bodyFinish, bodyFinish] with
+    slots := { multiInstanceMap := (∅ : MultiInstanceMap).insert freshThrow bodyRecord } }
+
+/-- A batch that finishes one body twice breaks `FinishesOnce` under `orderInvariant`. -/
+theorem twice_finished_rejected (program : Program) (ordered : program.options.branchSchedule = .orderInvariant) :
+    ¬ FinishesOnce program finishingState := fun once => by
+  have finishes : Finishing program finishingState bodyFinish :=
+    ⟨ordered, freshThrow, Laws.Step.completed?_complete _ _ _ _, by simp [finishingState]⟩
+  have same := once.index (i := 0) (j := 1) (by simp [finishingState, holdingState])
+    (by simp [finishingState, holdingState]) finishes finishes
+  cases same
 
 end Kernel.Proofs.Compensation

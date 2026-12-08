@@ -641,6 +641,14 @@ theorem absorb_ok {hooks : Hooks} {ctx : Ctx} {before : Nat} {state after : Stat
     · exact .inl (Except.ok.inj ran).symm
   · exact .inl (Except.ok.inj ran).symm
 
+/-- A signal whose work completes the one occurrence `body` is the completion of `body` (`completed?`). -/
+theorem signalWork_completed {hooks : Hooks} {ctx : Ctx} {signal : Signal} {body : OccurrenceId}
+    (completes : (signalWork hooks ctx signal).completion = true) (acts : (signalWork hooks ctx signal).acts = [body]) :
+    completed? signal = some body := by
+  cases signal <;> simp [signalWork] at completes
+  simp only [signalWork, List.cons.injEq, and_true] at acts
+  rw [acts, completed?_complete]
+
 /-- The group roots `Step.conclude` computes for a batch are its completions' finish roots and its readiness works'
 roots (`GroupsRoots`), whether or not they are fresh. -/
 theorem groupsRoots_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : List (Option UnitKey)}

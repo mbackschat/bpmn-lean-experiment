@@ -40,6 +40,21 @@ theorem finishKey_unit (ctx : Ctx) (state : State) (work : SignalWork) (unit : U
   unfold finishKey? finishOf? finishOrdinal
   rfl
 
+/-- A work that finishes a body is, under `orderInvariant`, a completion acting on one occurrence a Multi-Instance
+record keys. -/
+theorem finishOf_isSome {ctx : Ctx} {state : State} {work : SignalWork}
+    (finishes : (finishOf? ctx state work).isSome = true) :
+    ctx.program.options.branchSchedule = .orderInvariant ∧ work.completion = true ∧
+      ∃ body, work.acts = [body] ∧ (state.slots.multiInstanceMap[body]?).isSome = true := by
+  unfold finishOf? at finishes
+  split at finishes
+  · cases finishes
+  · rename_i schedule
+    split at finishes
+    · rename_i completes acts
+      exact ⟨schedule, completes, _, acts, by simpa using finishes⟩
+    · cases finishes
+
 /-- Only a compensation run's readiness work runs under a readiness root. -/
 theorem readyKey_ready {state : State} {work : SignalWork} {key : UnitKey}
     (keyed : readyKey? state work = .ok (some key)) : work.ready.isSome = true := by
