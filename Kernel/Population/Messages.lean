@@ -18,18 +18,22 @@ def occurrence (program : Program) (state : State) (item : OpenItem) : Occurrenc
   { processInstanceId := (state.instanceOf item.scope).text, element := program.publicId item.element
     activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0 }
 
-/-- The code a refusal carries. A request carries none: the empty text sorts before every code, so a scan that reaches
-one leaves the publication to `refusalOf`'s harness failure whatever else it refuses. -/
-def refusalCode : Failure → String
-  | .rejected code _ | .rolledBack code | .semanticFailure _ code | .unsupported code => code
-  | .request _ => ""
+/-- The code a refusal carries; a request is no refusal and carries none. -/
+def refusalCode : Failure → Option String
+  | .rejected code _ | .rolledBack code | .semanticFailure _ code | .unsupported code => some code
+  | .request _ => none
 
-/-- The refusal with the least code in the codes' string order, so the code a publication reports never depends on the
-order its candidates are scanned in; of two refusals with one code the first is kept, which only a scan's refusal kinds
-could tell apart, and a scan refuses only as `unsupported`. -/
+/-- The first request a scan reached, before any refusal, so a publication that asks the host is left to `refusalOf`'s
+harness failure whatever else it refuses; otherwise the refusal with the least code in the codes' string order, so the
+code a publication reports never depends on the order its candidates are scanned in. Of two refusals with one code the
+first is kept, which only a scan's refusal kinds could tell apart, and a scan refuses only as `unsupported`. -/
 def leastRefusal (refusals : List Failure) : Option Failure :=
-  refusals.foldl (init := none) fun least failure => match least with
-    | some kept => if refusalCode failure < refusalCode kept then some failure else some kept
+  match refusals.find? fun failure => (refusalCode failure).isNone with
+  | some request => some request
+  | none => refusals.foldl (init := none) fun least failure => match least with
+    | some kept => match refusalCode failure, refusalCode kept with
+      | some code, some keptCode => if code < keptCode then some failure else some kept
+      | _, _ => some kept
     | none => some failure
 
 /-- The open Message subscriptions of one instance of `program` a publication reaches, each with the channel its

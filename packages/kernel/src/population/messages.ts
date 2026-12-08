@@ -91,24 +91,31 @@ export function occurrence(program: Program, state: State, item: OpenItem): Occu
   };
 }
 
-/**
- * The code a refusal carries (Lean's `refusalCode`). A request carries none: the empty text sorts before every code, so
- * a scan that reaches one leaves the publication to `refused`'s harness failure whatever else it refuses.
- */
-export function refusalCode(failure: Failure): string {
-  return failure.tag === HaltTag.Request ? "" : failure.code;
+/** The code a refusal carries (Lean's `refusalCode`); a request is no refusal and carries none. */
+export function refusalCode(failure: Failure): string | null {
+  return failure.tag === HaltTag.Request ? null : failure.code;
 }
 
 /**
- * The refusal with the least code (`code`) in the codes' string order (`compareStrings`, Lean's `String` order), so the
- * code a publication reports never depends on the order its candidates are scanned in; of two refusals with one code the
- * first is kept, which only a scan's refusal kinds could tell apart, and a scan refuses only as `unsupported`. Generic
- * over the refusal's form, so the hosted driver orders its chains' refusals by this one rule.
+ * The first refusal without a code (a request a scan reached), before any other, so a publication that asks the host
+ * is left to `refused`'s harness failure whatever else it refuses; otherwise the refusal with the least code (`code`)
+ * in the codes' string order (`compareStrings`, Lean's `String` order), so the code a publication reports never depends
+ * on the order its candidates are scanned in. Of two refusals with one code the first is kept, which only a scan's
+ * refusal kinds could tell apart, and a scan refuses only as `unsupported` (Lean's `leastRefusal`). Generic over the
+ * refusal's form, so the hosted driver orders its chains' refusals by this one rule.
  */
-export function leastRefusal<R>(refusals: readonly R[], code: (refusal: R) => string): R | null {
+export function leastRefusal<R>(refusals: readonly R[], code: (refusal: R) => string | null): R | null {
+  const request = refusals.find((refusal) => code(refusal) === null);
+  if (request !== undefined) return request;
   let least: R | null = null;
+  let leastCode: string | null = null;
   for (const refusal of refusals) {
-    if (least === null || compareStrings(code(refusal), code(least)) < 0) least = refusal;
+    const refusalCode = code(refusal);
+    if (refusalCode === null) continue;
+    if (leastCode === null || compareStrings(refusalCode, leastCode) < 0) {
+      least = refusal;
+      leastCode = refusalCode;
+    }
   }
   return least;
 }
