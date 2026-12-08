@@ -29,6 +29,7 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel Kernel.Step
 open Kernel.Laws.State (WellFormed allSignals Fewer)
+open Kernel.Laws.Step (readiness?)
 
 /-! ## The relation -/
 
@@ -359,10 +360,11 @@ theorem readyRoot_fresh {s : State} (fits : ReadinessFits s) (roots : ReadyRoots
   obtain ⟨-, batchApart, disjoint⟩ := split_
   rcases groups index key keyed with ⟨⟨_, _, ⟨_, _, completes⟩⟩, -⟩ | ⟨scope', trigger', ordinal', readiness⟩
   · rw [queued] at completes
-    cases completes
+    have kinds := congrArg (·.bind readiness?) completes
+    simp at kinds
   obtain ⟨batched, record, found, readyKey⟩ := readiness
   rw [queued] at batched
-  cases batched
+  obtain ⟨rfl, rfl, rfl⟩ := Laws.Step.readiness?_inj (Option.some.inj batched)
   have only := roots.batch queued found readyKey
   have reaches : Reaches (record.toRun { scope, trigger }) ordinal key := by
     rw [Reaches, Laws.State.scope_toRun]; exact readyKey
@@ -441,6 +443,7 @@ theorem foreign_root_rejected :
     obtain ⟨_, _, _, rest⟩ := roots.held freshRoot rootCompensation (by simp)
       ⟨rootScope, some freshThrow, 0, Laws.State.readyUnit_fresh _ rfl 0⟩
     obtain ⟨named, -⟩ := rest
-    cases named
+    have kinds := congrArg readiness? named
+    simp [rootCompensation] at kinds
 
 end Kernel.Proofs.Compensation

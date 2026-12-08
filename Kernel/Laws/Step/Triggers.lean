@@ -43,6 +43,36 @@ theorem triggersOf_compensate (scope : ScopeOccurrenceId) (activity : Option Ele
     (leave : Option OccurrenceId) (resume : Option Resume) :
     triggersOf [.compensate scope activity trigger leave resume] = [.inl trigger] := rfl
 
+/-- A queued compensation run's readiness work carries no trigger. -/
+theorem triggersOf_compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) :
+    triggersOf [.compensationReady scope trigger ordinal] = [] := rfl
+
+/-- The run key and ordinal a queued signal's readiness work names (`Signal.compensationReady`), `none` for every other
+signal: the view an invariant over the queued readiness work reads (#196 L1b), kept here beside `triggersOf` so the
+proofs that read it match no `Signal` (guard 1). -/
+def readiness? : Signal → Option (RunKey × Nat)
+  | .compensationReady scope trigger ordinal => some ({ scope, trigger }, ordinal)
+  | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
+  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _ => none
+
+@[simp] theorem readiness?_compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) :
+    readiness? (.compensationReady scope trigger ordinal) = some ({ scope, trigger }, ordinal) := rfl
+
+@[simp] theorem readiness?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value))
+    (rule : WriteRule) : readiness? (.complete occurrence leave writes rule) = none := rfl
+
+@[simp] theorem readiness?_compensate (scope : ScopeOccurrenceId) (activity : Option ElementId) (trigger : OccurrenceName)
+    (leave : Option OccurrenceId) (resume : Option Resume) :
+    readiness? (.compensate scope activity trigger leave resume) = none := rfl
+
+/-- Two readiness works that name one run key and ordinal are one signal. -/
+theorem readiness?_inj {scope other : ScopeOccurrenceId} {trigger trigger' : OccurrenceName} {ordinal ordinal' : Nat}
+    (same : Signal.compensationReady scope trigger ordinal = .compensationReady other trigger' ordinal') :
+    scope = other ∧ trigger = trigger' ∧ ordinal = ordinal' := by
+  have named := congrArg readiness? same
+  simp only [readiness?_compensationReady, Option.some.injEq, Prod.mk.injEq, RunKey.mk.injEq] at named
+  exact ⟨named.1.1, named.1.2, named.2⟩
+
 /-- A queued Cancel raise carries its origin, and any other raise nothing. -/
 theorem triggersOf_raise (event : Raised) (origin : Origin) :
     triggersOf [.raise event origin] = if event.isCancel then [.inr origin] else [] := by

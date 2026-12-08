@@ -29,16 +29,12 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel Kernel.Step
 open Kernel.Laws.State (WellFormed scopeIds Counted triggerKey allSignals Fewer ScopeIssued ScopeGrows)
+open Kernel.Laws.Step (readiness?)
 
 /-! ## The queued readiness work -/
 
-/-- The run key and ordinal a queued signal's readiness work names, `none` for every other signal. -/
-def readiness? : Signal → Option (RunKey × Nat)
-  | .compensationReady scope trigger ordinal => some ({ scope, trigger }, ordinal)
-  | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
-  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _ => none
-
-/-- The readiness work `s` queues, batch included, in queue order. -/
+/-- The readiness work `s` queues, batch included, in queue order (`Laws.Step.readiness?`, the view `Signal`'s laws
+owner keeps, so this module matches no `Signal`). -/
 def readied (s : State) : List (RunKey × Nat) :=
   (allSignals s).filterMap readiness?
 
@@ -465,14 +461,17 @@ theorem repeated_work_rejected :
     ¬ ReadinessFits (holdingState {} [rootWork, rootWork]) :=
   fun fits => by
     have apart := fits.apart
-    simp [readied, readiness?, rootWork, Laws.State.allSignals, holdingState] at apart
+    simp [readied, rootWork, Laws.State.allSignals, holdingState] at apart
 
 /-- Work whose trigger a queued compensation holds breaks Q3: the run that compensation starts would take its key. -/
 theorem taken_key_rejected :
     ¬ ReadinessFits (holdingState {} [rootWork, rootCompensation]) :=
   fun fits => by
     refine (fits.keyed _ (mem_readied (scope := rootScope) (trigger := thrownBy) (ordinal := 0) (by simp [rootWork, Laws.State.allSignals, holdingState]))).1 ?_
-    simp [queuedTriggers, Laws.State.allSignals, holdingState, rootWork, rootCompensation, Laws.Step.triggersOf,
-      queuedTrigger]
+    have signals : Laws.State.allSignals (holdingState {} [rootWork, rootCompensation]) = [rootWork] ++ [rootCompensation] := by
+      simp [Laws.State.allSignals, holdingState]
+    rw [queuedTriggers, signals, Laws.Step.triggersOf_append]
+    simp only [rootWork, rootCompensation, Laws.Step.triggersOf_compensationReady, Laws.Step.triggersOf_compensate]
+    simp [queuedTrigger]
 
 end Kernel.Proofs.Compensation
