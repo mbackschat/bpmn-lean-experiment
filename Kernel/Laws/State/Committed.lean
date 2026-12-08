@@ -28,7 +28,9 @@ theorem IdleTracked.of_same {s t : State} (held : IdleTracked s) (scopes : t.sco
   rw [idled]
   exact held entry (by simpa only [State.scopes, scopes] using member) root (by rwa [idle_congr count] at idle)
 
-/-- A committed state: no unit has a transition and no token is queued (DC4), the issue table is empty (DC12), and every occurrence's key leads
+/-- A committed state: no unit has a transition and no token is queued (DC4), the issue table is empty (DC12), so in a
+well-formed state every process instance name is its identifier (`NameTabled.resolved_of_empty`,
+`NameTabled.named_of_resolved`), and every occurrence's key leads
 with the scope occurrence it stands in (DC26's `KeysAgree` occurrence clause, which the input's closure starts from),
 every idle scope occurrence other than the root is reported (`IdleTracked`), and no signal is queued, so the input's closure
 starts from its own micro-step's batch alone: what DC18's (C) needs to place a waiting Task's completion

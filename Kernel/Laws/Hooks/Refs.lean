@@ -11,7 +11,7 @@ Before `88e2bf65a` an addressed input found what its reference names by a pass o
 (`Step.occurrenceOf?`) and every open item (`Hooks.itemDetail?`); now it reads the occurrences the reference index holds
 under the reference's public key (`Hooks.Ctx.refOccurrences`) and their items' key ranges (`State.ownItems`). These laws
 state the former passes as readings (`ScanNames`, `ScanMatch`, `scanDetail?`) and prove the index's reads complete
-against them in every well-formed state whose process instance names are committed (`NamesCommitted`), for a program
+against them in every well-formed committed state (its issue table empty, `Laws.State.Committed.issued`), for a program
 whose public naming `PublicNaming` states (every program's, by `Kernel.Laws.IL.Types`): every
 occurrence the former pass accepted is one the reference may name (`refOccurrences_complete`), every item it accepted
 is a candidate (`candidates_complete`), and so an input that addresses no item through the index addressed none
@@ -28,13 +28,6 @@ namespace Kernel.Laws.Hooks
 
 open Kernel Kernel.Laws.State
 
-/-- **Every process instance name the state holds is committed** (`InstanceName.named`), as `InstanceName.text` says
-of a committed state: the former pass compared a name's identifier text, the index compares the name, and only a
-pending name (`InstanceName.called`) has text without being `named` by it. A premise here: no `Laws.State.Committed`
-clause states it yet. -/
-def NamesCommitted (s : State) : Prop :=
-  ∀ entry ∈ s.scopes, ∀ name, entry.calledInstance = some name → ∃ id, name = .named id
-
 /-- **What these laws read of public naming** (`Program.publicNamed`): an identifier is among those its public
 identifier may name, and those are distinct. `Laws.IL.mem_publicNamed_publicId` and `Laws.IL.publicNamed_nodup` prove
 it of every program; a premise here, since only `Kernel.Laws.IL.Types` sees the naming's body and guard 15 holds that
@@ -42,20 +35,14 @@ module at its five direct importers, none of which this module reads. -/
 def PublicNaming (program : Program) : Prop :=
   (∀ id, id ∈ program.publicNamed (program.publicId id)) ∧ ∀ id, (program.publicNamed id).Nodup
 
-/-- Under committed names, a scope occurrence's process instance is the one its identifier text names. -/
-theorem instanceOf_text {s : State} (named : NamesCommitted s) {scope : ScopeOccurrenceId} {id : String}
-    (text : (s.instanceOf scope).text = id) : s.instanceOf scope = .named id := by
-  have committed : ∃ id, s.instanceOf scope = .named id := by
-    rw [instanceOf_root]
-    cases found : s.scopeOf? (s.instanceRoot scope) with
-    | none => exact ⟨_, rfl⟩
-    | some entry =>
-      cases called : entry.calledInstance with
-      | none => exact ⟨s.instanceId, by simp only [Option.bind_some, called, Option.getD_none]⟩
-      | some name =>
-        obtain ⟨id, rfl⟩ := named entry (scopeOf?_some found).1 name called
-        exact ⟨id, by simp only [Option.bind_some, called, Option.getD_some]⟩
-  obtain ⟨other, same⟩ := committed
+/-- In a well-formed committed state a scope occurrence's process instance is the one its identifier text names: the
+former pass compared a name's identifier text, the index compares the name, and only a pending name
+(`InstanceName.called`) has text without being `named` by it, which an empty issue table rules out
+(`NameTabled.named_of_resolved`). -/
+theorem instanceOf_text {s : State} (issued : IssuedBelow s) (empty : s.issued = ∅) {scope : ScopeOccurrenceId}
+    {id : String} (text : (s.instanceOf scope).text = id) : s.instanceOf scope = .named id := by
+  have tabled := instanceOf_tabled issued scope
+  obtain ⟨other, same⟩ := tabled.named_of_resolved (NameTabled.resolved_of_empty empty tabled)
   rw [same, text_named] at text
   rw [same, text]
 
@@ -98,14 +85,14 @@ theorem mem_refOccurrences_of_key {ctx : Ctx} {s : State} {ref : OccurrenceRef} 
     simp only [key, named, activation, role]
 
 /-- **The occurrences a reference may name hold every occurrence the former pass accepted** (`ScanNames`), in a
-well-formed state whose names are committed. -/
+well-formed committed state. -/
 theorem refOccurrences_complete {program : Program} {ctx : Ctx} {s : State} {ref : OccurrenceRef}
-    (formed : WellFormed program s) (named : NamesCommitted s) (naming : PublicNaming ctx.program)
+    (formed : WellFormed program s) (empty : s.issued = ∅) (naming : PublicNaming ctx.program)
     {occurrence : Occurrence} (scanned : ScanNames ctx s ref occurrence) : occurrence ∈ ctx.refOccurrences s ref := by
   obtain ⟨present, role, named'⟩ := scanned
   obtain ⟨activation, element, text⟩ := named'
   refine mem_refOccurrences_of_key formed.refs naming formed.distinct.occurrencesKeyed present role activation element ?_
-  exact instanceOf_text named text
+  exact instanceOf_text formed.issued empty text
 
 /-! ## The items -/
 
@@ -146,10 +133,10 @@ theorem ownItems_eq_filter {s : State} (keyed : KeyedBy s.openItems) (id : Occur
   simp only [Function.comp_apply, keyed _ _ (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp member)]
 
 /-- **The candidates of an addressed item hold every item the former pass accepted** (`ScanMatch`), in a well-formed
-state whose names are committed: the item's occurrence stands with its element and scope (`Owned.itemOccurrences`), is
+committed state: the item's occurrence stands with its element and scope (`Owned.itemOccurrences`), is
 no Multi-Instance body (`ItemRoles`), so stands under the reference's public key, and the item lies in its key range. -/
 theorem candidates_complete {program : Program} {ctx : Ctx} {s : State} {ref : OccurrenceRef}
-    (formed : WellFormed program s) (named : NamesCommitted s) (naming : PublicNaming ctx.program) {item : OpenItem}
+    (formed : WellFormed program s) (empty : s.issued = ∅) (naming : PublicNaming ctx.program) {item : OpenItem}
     (member : item ∈ itemList s.openItems) (scanned : ScanMatch ctx s ref item = true) :
     item ∈ inOpenOrder ctx.positionLe ((ctx.refOccurrences s ref).flatMap (s.ownItems ·.id)) := by
   simp only [ScanMatch, Bool.and_eq_true, beq_iff_eq] at scanned
@@ -161,16 +148,16 @@ theorem candidates_complete {program : Program} {ctx : Ctx} {s : State} {ref : O
   have reached : occurrence ∈ ctx.refOccurrences s ref :=
     mem_refOccurrences_of_key formed.refs naming formed.distinct.occurrencesKeyed present
       (formed.itemRoles item member occurrence present same) activation (by rw [elements]; exact element)
-      (by rw [scopes]; exact instanceOf_text named text)
+      (by rw [scopes]; exact instanceOf_text formed.issued empty text)
   refine Laws.State.mem_inOpenOrder.mpr (List.mem_flatMap.mpr ⟨occurrence, reached, ?_⟩)
   rw [same, ownItems_eq_filter formed.distinct.items]
   exact List.mem_filter.mpr ⟨member, beq_self_eq_true _⟩
 
 /-- **An input that addresses no item through the index addressed none through the former pass**, in a well-formed
-state whose names are committed: every item the pass accepted is a candidate (`candidates_complete`), and every
+committed state: every item the pass accepted is a candidate (`candidates_complete`), and every
 candidate that matches lacks the detail. -/
 theorem itemDetail?_none_scan {α : Type} {program : Program} {ctx : Ctx} {s : State} {ref : OccurrenceRef}
-    {detail : WaitView → Option α} (formed : WellFormed program s) (named : NamesCommitted s)
+    {detail : WaitView → Option α} (formed : WellFormed program s) (empty : s.issued = ∅)
     (naming : PublicNaming ctx.program) (none_ : itemDetail? ctx s ref detail = none) : scanDetail? ctx s ref detail = none := by
   rw [itemDetail?_eq] at none_
   unfold scanDetail?
@@ -179,18 +166,18 @@ theorem itemDetail?_none_scan {α : Type} {program : Program} {ctx : Ctx} {s : S
   cases scanned : ScanMatch ctx s ref item with
   | false => rfl
   | true =>
-    have skipped := List.findSome?_eq_none_iff.mp none_ item (candidates_complete formed named naming member scanned)
+    have skipped := List.findSome?_eq_none_iff.mp none_ item (candidates_complete formed empty naming member scanned)
     simp only [ScanMatch] at scanned
     simp only [scanned, ↓reduceIte] at skipped ⊢
     exact skipped
 
-/-- **The index addresses an item exactly when the former pass did**, in a well-formed state whose names are committed:
+/-- **The index addresses an item exactly when the former pass did**, in a well-formed committed state:
 the candidates are open items read by the same test (`itemDetail?_none_scan` the other way). -/
 theorem itemDetail?_isSome_scan {α : Type} {program : Program} {ctx : Ctx} {s : State} {ref : OccurrenceRef}
-    {detail : WaitView → Option α} (formed : WellFormed program s) (named : NamesCommitted s)
+    {detail : WaitView → Option α} (formed : WellFormed program s) (empty : s.issued = ∅)
     (naming : PublicNaming ctx.program) : (itemDetail? ctx s ref detail).isSome = (scanDetail? ctx s ref detail).isSome := by
   cases found : itemDetail? ctx s ref detail with
-  | none => rw [itemDetail?_none_scan formed named naming found]
+  | none => rw [itemDetail?_none_scan formed empty naming found]
   | some pair =>
     cases scanned : scanDetail? ctx s ref detail with
     | some _ => rfl
@@ -300,11 +287,11 @@ theorem findSome?_filter {α β : Type} (f : α → Option β) (q : α → Bool)
     · rw [List.filter_cons_of_pos kept, List.findSome?_cons, List.findSome?_cons, rest']
 
 /-- **The index picks the item the former pass picked** (DC21's F1 keeps the opening-order choice), in a well-formed
-state whose names are committed, under a transitive order of units: the candidates are the open items of the
+committed state, under a transitive order of units: the candidates are the open items of the
 occurrences the reference may name in key order (`candidates_eq_filter`), a stable sort commutes with that filter
 (`mergeSort_filter`), and every item the filter drops fails the former test (`candidates_complete`). -/
 theorem itemDetail?_eq_scan {α : Type} {program : Program} {ctx : Ctx} {s : State} {ref : OccurrenceRef}
-    (detail : WaitView → Option α) (formed : WellFormed program s) (named : NamesCommitted s)
+    (detail : WaitView → Option α) (formed : WellFormed program s) (empty : s.issued = ∅)
     (naming : PublicNaming ctx.program) [Std.TransCmp ctx.issuerOrder] : itemDetail? ctx s ref detail = scanDetail? ctx s ref detail := by
   have trans : ∀ a b c : OpenItem, ctx.positionLe a.position b.position → ctx.positionLe b.position c.position →
       ctx.positionLe a.position c.position := fun _ _ _ ab bc => by
@@ -324,7 +311,7 @@ theorem itemDetail?_eq_scan {α : Type} {program : Program} {ctx : Ctx} {s : Sta
     simp only [ScanMatch] at scanned
     simp only [scanned, Bool.false_eq_true, ↓reduceIte]
   | true =>
-    have candidate := Laws.State.mem_inOpenOrder.mp (candidates_complete formed named naming member scanned)
+    have candidate := Laws.State.mem_inOpenOrder.mp (candidates_complete formed empty naming member scanned)
     rw [candidates_eq_filter formed.refs naming formed.distinct.items, List.mem_filter, dropped] at candidate
     cases candidate.2
 
