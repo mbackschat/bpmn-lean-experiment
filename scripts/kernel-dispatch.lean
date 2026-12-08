@@ -81,16 +81,16 @@ def allowed (env : Environment) (type module : Name) : Bool :=
     ((`Kernel.Laws.Admission).isPrefixOf module && module != `Kernel.Laws.Admission &&
       owned (module.replacePrefix `Kernel.Laws.Admission `Kernel.Admission))
 
-/-- The modules whose bodies the `Laws` module `laws` sees through `import all`: `Kernel.X`, `Kernel.Feature.X` and
-their submodules for `Kernel.Laws.X`; `Kernel.Admission.F` and its submodules for `Kernel.Laws.Admission.F`; none for
-any other module. -/
+/-- The modules whose bodies the `Laws` module `laws` may see through `import all`, by guard 5's namesake rule:
+`Kernel.X`, `Kernel.Feature.X` and their submodules for `Kernel.Laws.X`, at any depth (`Kernel.Laws.IL.Types` sees
+`Kernel.IL.Types`); `Kernel.Admission.F` and its submodules for `Kernel.Laws.Admission.F`; none for `Kernel.Laws.Admission`
+or any module outside `Kernel.Laws`. A parent counts its namesake submodules' bodies too, which it no longer opens, so it
+generates no lemma from them. -/
 def seenBy (env : Environment) (laws : Name) : List Name :=
-  match laws with
-  | .str `Kernel.Laws own => env.header.moduleNames.toList.filter fun module =>
-    (Name.str `Kernel own).isPrefixOf module || (Name.str `Kernel.Feature own).isPrefixOf module
-  | .str `Kernel.Laws.Admission own => env.header.moduleNames.toList.filter fun module =>
-    (Name.str `Kernel.Admission own).isPrefixOf module
-  | _ => []
+  let under (root : Name) : List Name := env.header.moduleNames.toList.filter root.isPrefixOf
+  if laws == `Kernel.Laws || laws == `Kernel.Laws.Admission || !(`Kernel.Laws).isPrefixOf laws then []
+  else if (`Kernel.Laws.Admission).isPrefixOf laws then under (laws.replacePrefix `Kernel.Laws.Admission `Kernel.Admission)
+  else under (laws.replacePrefix `Kernel.Laws `Kernel) ++ under (laws.replacePrefix `Kernel.Laws `Kernel.Feature)
 
 /-- Whether `declaration` of the `Laws` module `laws` is a lemma the compiler generated when a proof there unfolded a
 body `laws` sees: the equation or splitter lemma of a matcher (the shape `Lean.Meta.Match`'s reserved-name predicate
