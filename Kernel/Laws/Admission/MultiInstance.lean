@@ -69,7 +69,7 @@ theorem outputsNamed_of_activityLoop {options : ProfileOptions} {juel : Bool →
     loop.outputDataItem.isSome := by
   simp only [activityLoop, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   obtain ⟨-, -, -, rest⟩ := passed
-  have result : instanceResult options.submission submits loop = none := by
+  have result : instanceResult options submits loop = none := by
     repeat' split at rest
     all_goals simp_all
   unfold Kernel.Admission.MultiInstance.instanceResult at result

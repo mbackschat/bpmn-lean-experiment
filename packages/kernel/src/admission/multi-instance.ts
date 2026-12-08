@@ -20,6 +20,7 @@ import {
   MultiInstanceBehavior,
   MultiInstanceCounters,
   MultiInstanceMode,
+  MultiInstanceOutputs,
   SubmissionRule,
   ValueTag,
   assertNever,
@@ -121,12 +122,16 @@ function runsAtOnce(loop: MultiInstance): boolean {
 /**
  * An instance's result, given whether its work submits the output data item (`admission/work.ts` `instanceBody`): a
  * User Task's submission fills it, except that a submission installing variables (CIB-EXT-0005) needs none, since CIB's
- * `TaskService.complete` sets each value through the instance's task execution; a Service Task's empty OutputSet fills
- * neither an output data item nor an output collection, which body result effects (PC-MI-10) would.
+ * `TaskService.complete` sets each value through the instance's task execution, unless the loop has an output collection
+ * under `MultiInstanceOutputs.aggregates`, which lists each instance's output data item (BPMN 2.0.2 §13.3.7); a Service
+ * Task's empty OutputSet fills neither an output data item nor an output collection, which body result effects (PC-MI-10)
+ * would.
  */
-function instanceResult(submission: SubmissionRule, submits: boolean, loop: MultiInstance): string | null {
+function instanceResult(options: ProfileOptions, submits: boolean, loop: MultiInstance): string | null {
   if (submits) {
-    return loop.outputDataItem === null && submission === SubmissionRule.OutputSet ? "multiInstance.outputDataItem" : null;
+    const needed = options.submission === SubmissionRule.OutputSet ||
+      (options.multiInstanceOutputs === MultiInstanceOutputs.Aggregates && loop.outputCollection !== null);
+    return loop.outputDataItem === null && needed ? "multiInstance.outputDataItem" : null;
   }
   return loop.outputDataItem !== null || loop.outputCollection !== null ? "multiInstance.instanceResult" : null;
 }
@@ -326,7 +331,7 @@ export function activityLoop(options: ProfileOptions, juel: LoopExpression, card
     .some((name) => name !== null && multiInstanceCounterNames.includes(name))) {
     return "multiInstance.itemNamedLikeCounter";
   }
-  const unfilled = submits === null ? null : instanceResult(options.submission, submits, loop);
+  const unfilled = submits === null ? null : instanceResult(options, submits, loop);
   if (unfilled !== null) return unfilled;
   if (envelope.outputs.length > 0 || (envelope.inputs.length > 0 && ownInputNames(options, loop).length === 0)) {
     return "multiInstance.mappings";
