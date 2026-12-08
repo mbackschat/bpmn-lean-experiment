@@ -601,7 +601,7 @@ export const rows: readonly Row[] = [
   },
   { code: "start.cancel", description: "a Cancel start", mutate: nested(cancelTrigger) },
   {
-    code: "start.cancel",
+    code: "scope.eventSubProcess.startDiffers",
     description: "an Event Sub-Process whose own start copy is Cancel while its start Event waits for a Message",
     mutate: copies(cancelTrigger, named),
     control: copies(named, named),

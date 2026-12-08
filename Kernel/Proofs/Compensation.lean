@@ -19,8 +19,8 @@ keeps it (P4 D6 precedent).
 
 Model premises: the profile option `compensationHandlerFailure`; the read and write name lists that `Depends` takes for
 §13.5.5's dependency, which the lane binds to the kernel's footprint `NameSet`s (`NameSet.meets_iff_listed`); and
-`CancelCatchers`, from the refusal codes `start.cancel`, `boundary.cancel.host` and `boundary.cancel.nonInterrupting`, a
-law of every admitted program (`Laws.AdmissionRegistry.cancelStarts_of_admit`, `cancelBoundaries_of_admit`).
+`CancelCatchers`, from the refusal codes `start.cancel`, `scope.eventSubProcess.startDiffers`, `boundary.cancel.host` and
+`boundary.cancel.nonInterrupting`, a law of every admitted program (`Laws.AdmissionRegistry.cancelStarts_of_admit`, `cancelBoundaries_of_admit`).
 `StepQueries` is no model premise: it says a hook's context answers the queries as `Step`'s does (`Step.context`).
 That admission refuses the compensation shapes the kernel does not run (`compensation.*`, `throw.compensation.*`,
 `throw.cancel.*`) stays scenario evidence.
@@ -280,8 +280,8 @@ def TransactionHost (host : Element) : Prop :=
 /-- The model premise of the Cancel statement: in `program` a Cancel trigger starts no Event Sub-Process
 (`start.cancel`) and is the trigger only of interrupting (`boundary.cancel.nonInterrupting`) boundaries of a
 Transaction (`boundary.cancel.host`), the refusal codes that enforce it. This premise reads the start the Scope's kind
-carries (`ScopeKind.eventSubProcess`); `start.cancel` refuses a Cancel there as on the start Event, whose copy admission
-requires to equal it (`scope.eventSubProcess.startDiffers`). -/
+carries (`ScopeKind.eventSubProcess`); `start.cancel` refuses a Cancel on the start Event, whose copy admission requires
+to equal it and to match it in whether it catches Cancel (`scope.eventSubProcess.startDiffers`). -/
 def CancelCatchers (program : Program) : Prop :=
   (∀ element ∈ program.elements, ∀ header payload start, element.scope? = some (header, payload) →
     payload.kind.start? = some start → start.trigger ≠ .cancel) ∧
@@ -306,7 +306,7 @@ taken only once the compensation has ended; it begins nothing.
 
 P0 said that `Hooks.arriveThrow` of a Cancel End queues the compensation. That was false (P5 design probe `R1`):
 `Propagation.arriveThrow` queues the End's leave and the Cancel raise only, and the compensation is queued when the raise
-takes the Cancel boundary (`Propagation.leaveOccurrence`). The three refusal codes of `CancelCatchers` are kept. -/
+takes the Cancel boundary (`Propagation.leaveOccurrence`). The refusal codes of `CancelCatchers` are kept. -/
 def CancelCompensatesFirst (hooks : Hooks) : Prop :=
   (∀ (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence) (state after : State),
     hooks.arriveThrow ctx header payload .cancel occurrence state = .ok after →

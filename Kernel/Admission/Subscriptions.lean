@@ -286,9 +286,7 @@ def eventSubProcessAfter (seen : Declared) (start : Subscription) (interrupting 
       let escalations ← escalationDeclared "scope.eventSubProcess.escalationDuplicate" seen.escalations trigger.code
       .ok { seen with escalations }
     | .compensation => .ok seen
-    -- BPMN 2.0.2 Table 10.86 lists no Cancel trigger for an Event Sub-Process; this reads the copy of the start the run
-    -- reads (`Kernel.Feature.Scopes.eventStart`), as `Starts.triggered` refuses the start Event's copy.
-    | .cancel => .error "start.cancel"
+    | .cancel => .ok seen
     -- BPMN 2.0.2 Table 10.86: an Event Sub-Process "MUST have a single Start Event", triggered; pinned CIB refuses
     -- one without a start Event (`BpmnParse.java:966-968`) and a start without a trigger it reads (`:1149`).
     | .unlisted form =>
@@ -299,21 +297,6 @@ def eventSubProcess (start : Subscription) (interrupting : Bool) : Option String
   match eventSubProcessAfter {} start interrupting with
   | .error code => some code
   | .ok _ => none
-
--- The derived `Repr` of a subscription and the IL types below it, by which `eventSubProcessStartEvent` compares two
--- subscriptions structurally, as `startConditions` compares predicates; none holds a `Float` (a `Value.double` keeps its bits).
-deriving instance Repr for CycleDialect, TimerSchedule, TimerTrigger, ItemRef, CorrelationCriterion, MessageTrigger,
-  QName, SignalTrigger, ConditionTrigger, ErrorTrigger, EscalationTrigger, UnlistedTrigger, Trigger, MappingDialect,
-  ParameterScript, ParameterEntry, ParameterNode, MappingSource, Mapping, ItemDecl, Subscription
-
-/-- An Event Sub-Process's start subscription, which its kind carries (`ScopeKind.eventSubProcess`) and the run reads
-(`Kernel.Feature.Scopes.eventStart`), is the subscription of one of its start Events, `starts`, which admission reads
-there (`start`, `start.subProcessCombination` refusing a second). The IL carries both copies and `bpmn-source` writes
-them from one start Event, so a pair that differs, or a triggered Event Sub-Process without a start Event (BPMN 2.0.2
-Table 10.86: it "MUST have a single Start Event"), would admit one subscription and run another
-(`scope.eventSubProcess.startDiffers`). Subscriptions compare by their derived `Repr`, which is exact structural equality. -/
-def eventSubProcessStartEvent (start : Subscription) (starts : List Subscription) : Option String :=
-  if starts.any (reprStr · == reprStr start) then none else some "scope.eventSubProcess.startDiffers"
 
 /-- The Event Sub-Processes one scope declares, as their starts in document order, taken together. -/
 def eventSubProcessDeclarations (starts : List (Subscription × Bool)) : Option String :=
@@ -439,6 +422,27 @@ def compensates (subscription : Subscription) : Bool := (catchView subscription)
 as `Kernel.Feature.Subscriptions.startInterrupts` reads it at run time: as declared, except a Compensation start, to which
 BPMN 2.0.2 Table 10.87 does not apply the attribute. -/
 def startInterrupts (start : Subscription) (declared : Bool) : Bool := declared && !compensates start
+
+-- The derived `Repr` of a subscription and the IL types below it, by which `eventSubProcessStartEvent` compares two
+-- subscriptions structurally, as `startConditions` compares predicates; none holds a `Float` (a `Value.double` keeps its bits).
+deriving instance Repr for CycleDialect, TimerSchedule, TimerTrigger, ItemRef, CorrelationCriterion, MessageTrigger,
+  QName, SignalTrigger, ConditionTrigger, ErrorTrigger, EscalationTrigger, UnlistedTrigger, Trigger, MappingDialect,
+  ParameterScript, ParameterEntry, ParameterNode, MappingSource, Mapping, ItemDecl, Subscription
+
+/-- An Event Sub-Process's start subscription, which its kind carries (`ScopeKind.eventSubProcess`) and the run reads
+(`Kernel.Feature.Scopes.eventStart`), is the subscription of one of its start Events, `starts`, which admission reads
+there (`start`, `start.subProcessCombination` refusing a second). The IL carries both copies and `bpmn-source` writes
+them from one start Event, so a pair that differs, or a triggered Event Sub-Process without a start Event (BPMN 2.0.2
+Table 10.86: it "MUST have a single Start Event"), would admit one subscription and run another
+(`scope.eventSubProcess.startDiffers`). Subscriptions compare by their derived `Repr`, which is exact structural equality,
+and by whether they catch Cancel (`catchView`), which the `Repr` already tells apart: no law states the `Repr`
+injective, so the second comparison carries `start.cancel`, which refuses the start Event's copy, to the kind's
+(`Kernel.Laws.AdmissionRegistry.cancelStarts_of_admit`) without a refusal of its own, which would name a second element
+for one Cancel start. -/
+def eventSubProcessStartEvent (start : Subscription) (starts : List Subscription) : Option String :=
+  if starts.any fun candidate =>
+      (catchView candidate).cancel == (catchView start).cancel && reprStr candidate == reprStr start
+  then none else some "scope.eventSubProcess.startDiffers"
 
 def boundaries (options : ProfileOptions) (reading : Reading) (host : Host) (list : List Boundary) :
     Option String :=

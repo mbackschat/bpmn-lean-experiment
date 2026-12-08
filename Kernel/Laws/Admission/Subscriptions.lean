@@ -1,8 +1,10 @@
 module
 
 public import Kernel.Admission.Subscriptions
+public import Kernel.Admission.Subscriptions.Starts
 public import Kernel.Laws.Flow.Walk
 import all Kernel.Admission.Subscriptions
+import all Kernel.Admission.Subscriptions.Starts
 
 /-! # Laws of subscription admission
 
@@ -78,11 +80,28 @@ theorem cancel_of_boundaries {options : ProfileOptions} {reading : Reading} {hos
       cases transaction : host.transaction <;> cases interrupting : entry.interrupting <;>
         simp_all [bind, Except.bind]
 
-/-- An Event Sub-Process start that `eventSubProcess` admits does not start on Cancel (`start.cancel`). -/
-theorem cancel_of_eventSubProcess {start : Subscription} {interrupting : Bool}
-    (passed : eventSubProcess start interrupting = none) : start.trigger ≠ .cancel := by
+/-- A start whose trigger `start` admits does not catch Cancel (`start.cancel`). -/
+theorem catchView_cancel_of_start {options : ProfileOptions} {reading : Reading} {nested : Bool}
+    {subscription : Subscription} (passed : start options reading nested subscription = none) :
+    (catchView subscription).cancel = false := by
+  unfold start triggered at passed
+  unfold catchView
+  cases trigger : subscription.trigger <;> simp_all
+
+/-- An Event Sub-Process whose kind's start `eventSubProcessStartEvent` admits against `starts`, none of which catches
+Cancel, does not start on Cancel: the comparison reads Cancel exactly, beside the `Repr`. -/
+theorem cancel_of_eventSubProcessStartEvent {start : Subscription} {starts : List Subscription}
+    (passed : eventSubProcessStartEvent start starts = none)
+    (admitted : ∀ candidate ∈ starts, (catchView candidate).cancel = false) : start.trigger ≠ .cancel := by
   intro cancel
-  unfold Admission.Subscriptions.eventSubProcess Admission.Subscriptions.eventSubProcessAfter at passed
-  cases defined : definitions start <;> simp [defined, cancel] at passed
+  unfold eventSubProcessStartEvent at passed
+  split at passed
+  · rename_i matched
+    obtain ⟨candidate, member, same⟩ := List.any_eq_true.mp matched
+    have kept := admitted candidate member
+    have caught : (catchView start).cancel = true := by unfold catchView; simp only [cancel]
+    simp only [Bool.and_eq_true, beq_iff_eq, kept, caught] at same
+    exact Bool.false_ne_true same.1
+  · cases passed
 
 end Kernel.Laws.Admission.Subscriptions

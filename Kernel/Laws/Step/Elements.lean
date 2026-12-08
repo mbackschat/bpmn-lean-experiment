@@ -34,6 +34,12 @@ theorem scope?_some {element : Element} {header : Header} {payload : ScopePayloa
   cases element <;> simp_all [Laws.IL.scope?_scope, Laws.IL.scope?_activity, Laws.IL.scope?_event,
     Laws.IL.scope?_gateway, Laws.IL.scope?_start]
 
+/-- An element that reads as a start Event is that start Event. -/
+theorem start?_some {element : Element} {header : Header} {payload : StartPayload}
+    (typed : element.start? = some (header, payload)) : element = .start header payload := by
+  cases element <;> simp_all [Laws.IL.start?_start, Laws.IL.start?_activity, Laws.IL.start?_event,
+    Laws.IL.start?_scope, Laws.IL.start?_gateway]
+
 /-- A gateway's outgoing flows are its payload's. -/
 theorem gateway?_outgoing {element : Element} {header : Header} {payload : GatewayPayload}
     (typed : element.gateway? = some (header, payload)) : element.outgoing = payload.outgoing := by

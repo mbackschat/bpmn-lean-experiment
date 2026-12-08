@@ -443,11 +443,8 @@ function eventSubProcessAfter(seen: Declared, start: Subscription, interrupting:
     case TriggerTag.Signal:
     case TriggerTag.Condition:
     case TriggerTag.Compensation:
-      return null;
-    // BPMN 2.0.2 Table 10.86 lists no Cancel trigger for an Event Sub-Process; this reads the copy of the start the run
-    // reads (`feature/scopes.ts` `eventStart`), as `Starts.triggered` refuses the start Event's copy.
     case TriggerTag.Cancel:
-      return "start.cancel";
+      return null;
     // BPMN 2.0.2 Table 10.86: an Event Sub-Process "MUST have a single Start Event", triggered; pinned CIB refuses one
     // without a start Event (`BpmnParse.java:966-968`) and a start without a trigger it reads (`:1149`).
     case TriggerTag.Unlisted:
@@ -466,10 +463,13 @@ export function eventSubProcess(start: Subscription, interrupting: boolean): str
  * (`start`, `start.subProcessCombination` refusing a second). The IL carries both copies and `bpmn-source` writes them from
  * one start Event, so a pair that differs, or a triggered Event Sub-Process without a start Event (BPMN 2.0.2 Table 10.86:
  * it "MUST have a single Start Event"), would admit one subscription and run another (`scope.eventSubProcess.startDiffers`).
- * Subscriptions compare structurally (`sameData`), as Lean compares their derived `Repr`.
+ * Subscriptions compare structurally (`sameData`), as Lean compares their derived `Repr`, and by whether they catch Cancel
+ * (`catchView`), which the structure already tells apart: Lean's law carries `start.cancel`, which refuses the start
+ * Event's copy, to the kind's through that comparison, so no refusal of its own names a second element for one Cancel start.
  */
 export function eventSubProcessStartEvent(start: Subscription, starts: readonly Subscription[]): string | null {
-  return starts.some((candidate) => sameData(candidate, start)) ? null : "scope.eventSubProcess.startDiffers";
+  return starts.some((candidate) => catchView(candidate).cancel === catchView(start).cancel && sameData(candidate, start))
+    ? null : "scope.eventSubProcess.startDiffers";
 }
 
 /** The Event Sub-Processes one scope declares, as their starts in document order, taken together. */

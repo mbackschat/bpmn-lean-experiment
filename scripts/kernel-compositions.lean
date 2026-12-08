@@ -218,8 +218,8 @@ theorem registered_collectsOnInstanceCompletion {ctx : Ctx} (admitted : Admissio
 /-! ## `Proofs.Compensation.CancelCatchers`, from `Laws.AdmissionRegistry.cancelStarts_of_admit` and
 `Laws.AdmissionRegistry.cancelBoundaries_of_admit`
 
-The Cancel statement's model premise, whose halves `Laws.Step.scope?_some`, `Laws.Scopes.eventSubProcess_of_start?` and
-`Laws.Step.envelope?_some` complete. -/
+The Cancel statement's model premise, whose halves `Laws.Step.scope?_some`, `Laws.Step.start?_some`,
+`Laws.Scopes.eventSubProcess_of_start?` and `Laws.Step.envelope?_some` complete. -/
 
 /-- `Proofs.Compensation.registered_cancelCompensatesFirst`'s raise of a Cancel, on an admitted program. -/
 theorem registered_cancelRaised {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) {origin : Origin}
@@ -231,7 +231,8 @@ theorem registered_cancelRaised {ctx : Ctx} (admitted : AdmissionRegistry.admit 
           { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation }
           leave (some (.occur element at_ flows))] ∧ Proofs.Compensation.CancelBoundary ctx.program element flows :=
   Proofs.Compensation.registered_cancelCompensatesFirst.2 ctx origin state after queries
-    ⟨Laws.AdmissionRegistry.cancelStarts_of_admit admitted Laws.Step.scope?_some Laws.Scopes.eventSubProcess_of_start?,
+    ⟨Laws.AdmissionRegistry.cancelStarts_of_admit admitted Laws.Step.scope?_some Laws.Step.start?_some
+      Laws.Scopes.eventSubProcess_of_start?,
       Laws.AdmissionRegistry.cancelBoundaries_of_admit admitted Laws.Step.envelope?_some⟩ outside ran
 
 /-! ## `Laws.IL.ILNested`, from `Laws.AdmissionRegistry.ilNested_of_admit` and `Laws.Step.activity?_scope?`
