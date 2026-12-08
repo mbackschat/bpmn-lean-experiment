@@ -166,16 +166,40 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
     | called _ named found activity works here' processOf bound_mem same =>
       exact .inl (levelOf_call rooted sourced (calls _ named) found activity works bound_mem same here' processOf)
 
+/-- **What `PlacedIn` places in a covered scope occurrence the region removes**, but the anchor's own element in a
+region that leaves the anchor's occurrence: one IL level below what lies there, the region removes the work with its
+parent, or the anchor is an occurrence of that parent, a Scope, which a region holding it removes inside. -/
+theorem covered_placed {program : Program} (il : ILNested program) {region : Region} {anchor holder : ScopeOccurrence}
+    (anchors : Anchors program region anchor) (covered : Covered program region anchor holder) {id : ElementId}
+    (placed : PlacedIn program holder id) (known : (program.element? id).isSome = true) :
+    Removes program region id ∨ (region.inclusive = false ∧ anchor.element = some id) := by
+  cases placed with
+  | lies lies => exact covered id lies known
+  | below parent lies =>
+    obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
+    rw [ilParent_of_element here] at parent
+    obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped _ element _ here parent
+    rcases covered _ lies (by rw [scopeFound]; rfl) with removes | ⟨_, named⟩
+    · exact .inl (removes_child il here parent removes)
+    · cases anchors with
+      | root rooted namedRoot rootFound _ =>
+        rw [named] at namedRoot
+        cases namedRoot
+        exact .inl (.inside rooted here rootFound (.parent here parent))
+      | level _ _ _ _ calls =>
+        cases calls _ named with
+        | intro found activity _ _ => exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
+
 /-- A scope occurrence entered under a covered one is covered. -/
 theorem covered_child {program : Program} (il : ILNested program) {region : Region}
     {anchor holder child : ScopeOccurrence} (anchors : Anchors program region anchor)
     (covered : Covered program region anchor holder) (enters : EnteredUnder program holder child) :
     Covered program region anchor child := by
   cases enters with
-  | intro named knownC lies =>
+  | intro named knownC placed =>
   intro id lies' known
   obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
-  have outer := covered _ lies knownC
+  have outer := covered_placed il anchors covered placed knownC
   cases lies' with
   | root none_ _ _ => rw [named] at none_; cases none_
   | top none_ _ => rw [named] at none_; cases none_
@@ -255,24 +279,9 @@ theorem removes_of_run {program : Program} (il : ILNested program) {s : State} (
   rcases within place reached with ⟨inclusive, rooted⟩ | ⟨anchor, anchored⟩
   · exact .host rooted inclusive here
   have covered := covered_within il nested distinct anchored.member anchored.anchors anchored.within rfl holder held at_
-  cases placed with
-  | lies lies =>
-    rcases covered place.element lies known with removes | ⟨inclusive, named⟩
-    · exact removes
-    · rw [anchored.own named] at inclusive
-      cases inclusive
-  | below parent lies =>
-    rw [ilParent_of_element here] at parent
-    obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped _ element _ here parent
-    rcases covered _ lies (by rw [scopeFound]; rfl) with removes | ⟨_, named⟩
-    · exact removes_child il here parent removes
-    · cases anchored.anchors with
-      | root rooted namedRoot rootFound _ =>
-        rw [named] at namedRoot
-        cases namedRoot
-        exact .inside rooted here rootFound (.parent here parent)
-      | level _ _ _ _ calls =>
-        cases calls _ named with
-        | intro found activity _ _ => exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
+  rcases covered_placed il anchored.anchors covered placed known with removes | ⟨inclusive, named⟩
+  · exact removes
+  · rw [anchored.own named] at inclusive
+    cases inclusive
 
 end Kernel.Proofs.Concurrency.Removal

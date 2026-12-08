@@ -219,7 +219,7 @@ theorem compact_nests {program : Program} {schedule : BranchSchedule} {start : S
     have stands : p ∈ standingKeys s := parent_mem rooted cIn up
     have named := apart p stands h.id (List.mem_map_of_mem hIn) same
     obtain ⟨entered, element, lies⟩ := key c cIn h hIn (by rw [ScopeOccurrence.parent_eq, up, named])
-    exact ⟨entered, element, LiesIn.congr (holder := h) rfl (by simp) lies⟩
+    exact ⟨entered, element, PlacedIn.congr (holder := h) rfl (by simp) lies⟩
   · intro holder member named
     obtain ⟨old, inside, rfl⟩ := compact_scopeRecord_of ran member
     have oldLayered := layered old.id (List.mem_map_of_mem inside)

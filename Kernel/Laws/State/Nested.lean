@@ -6,8 +6,8 @@ public import Kernel.Laws.State.Enter
 /-! # Laws of the kernel state: the scope tree and the work in it follow the IL nesting (DC17)
 
 The scope tree's agreement with the IL nesting that the diamond's `withdraws` bridge reads
-(`Kernel.Proofs.Concurrency.Removal`): every scope occurrence below another was entered for an element whose work lies
-in its parent's (`NestedKey`), and every occurrence, queued flow token and queued begin or occurrence lies where its
+(`Kernel.Proofs.Concurrency.Removal`): every scope occurrence below another was entered for an element whose work is
+placed in its parent's (`NestedKey`), and every occurrence, queued flow token and queued begin or occurrence lies where its
 element's work may (`ScopePlaced`). Where work of an element may lie (`LiesIn`) is wider than the IL parent, because
 the scope tree nests an element in itself and crosses processes: a Multi-Instance body's instance scope occurrences are
 entered with the body's element under the body's (`Feature.MultiInstance.beginInstances`), a compensation handler is
@@ -15,7 +15,10 @@ begun inside a context scope occurrence of its own element (`Feature.Compensatio
 carries its Call's element while it holds the top level of a process the Call binds (`State.enterCalled`). An
 occurrence lies one IL level lower than that (`PlacedIn.below`) where DC26 reserves an Event Sub-Process's start in the
 scope occurrence the Event Sub-Process is entered from; the completion pipeline may start any standing reservation in
-place (`Laws.Step.PipelinePhases.startReserved`), so the form is one for begun occurrences and reservations alike.
+place (`Laws.Step.PipelinePhases.startReserved`), so the form is one for begun occurrences and reservations alike. A
+scope occurrence is entered that far below too: a compensation Event Sub-Process's context, begun once its
+Sub-Process completed, stands where the Sub-Process's work lay (TS kernel probe, 2026-12-08: the context of `H` in `P`
+sits under the root, and under `U`'s re-entered scope occurrence when `P` lies in `U`).
 
 Each clause holds for every standing scope occurrence under the key it names (`PlacedAt`), never that one stands, which
 `WellFormed` says: so every removal keeps the pair (`Nests.shrink`), and a writer that adds work places it (`Nests.put`,
@@ -63,21 +66,21 @@ inductive LiesIn (program : Program) (holder : ScopeOccurrence) (id : ElementId)
         (program.callerDeployment callElement.header) work →
       bound.definition = process.definition → LiesIn program holder id
 
-/-- `child` was entered under `holder` for an element of the program whose work lies in `holder`. -/
-inductive EnteredUnder (program : Program) (holder child : ScopeOccurrence) : Prop where
-  | intro {id : ElementId} : child.element = some id → (program.element? id).isSome = true → LiesIn program holder id →
-      EnteredUnder program holder child
-
-/-- **`NestedKey`**: every scope occurrence below another was entered for an element of the program whose work lies in
-its parent's. -/
-def NestedKey (program : Program) (s : State) : Prop :=
-  ∀ child ∈ s.scopes, ∀ holder ∈ s.scopes, child.parent = some holder.id → EnteredUnder program holder child
-
 /-- Work of `id` lies in `holder` as `LiesIn` says, or one IL level below what lies there: DC26's Event Sub-Process
 start, reserved in the scope occurrence its Event Sub-Process is entered from. -/
 inductive PlacedIn (program : Program) (holder : ScopeOccurrence) (id : ElementId) : Prop where
   | lies : LiesIn program holder id → PlacedIn program holder id
   | below {sub : ElementId} : ilParent program id = some sub → LiesIn program holder sub → PlacedIn program holder id
+
+/-- `child` was entered under `holder` for an element of the program whose work `PlacedIn` places in `holder`. -/
+inductive EnteredUnder (program : Program) (holder child : ScopeOccurrence) : Prop where
+  | intro {id : ElementId} : child.element = some id → (program.element? id).isSome = true → PlacedIn program holder id →
+      EnteredUnder program holder child
+
+/-- **`NestedKey`**: every scope occurrence below another was entered for an element of the program whose work is
+placed in its parent's. -/
+def NestedKey (program : Program) (s : State) : Prop :=
+  ∀ child ∈ s.scopes, ∀ holder ∈ s.scopes, child.parent = some holder.id → EnteredUnder program holder child
 
 /-- Where work may lie reads only the holder's element and whether it is a called root. -/
 theorem LiesIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (element : holder'.element = holder.element)
@@ -435,10 +438,10 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
     exact issued (placed.occurs element scope leave writes rule inside) (occursIssued element scope leave writes rule inside)
 
 /-- **Entering a scope occurrence of `element`** (`State.enterScope`) below a standing one in which work of the element
-lies. -/
+is placed. -/
 theorem enterScope_nests {s : State} (formed : WellFormed program s) (nests : Nests program s) {element : ElementId}
     {parent : ScopeOccurrenceId} (stands : parent ∈ scopeIds s) (known : (program.element? element).isSome = true)
-    (lies : ∀ holder ∈ s.scopes, holder.id = parent → LiesIn program holder element)
+    (placed : ∀ holder ∈ s.scopes, holder.id = parent → PlacedIn program holder element)
     (occursIssued : ∀ element scope leave writes rule, Signal.occur element scope leave writes rule ∈ allSignals s →
       ScopeIssued s scope) (locals : List (String × Value)) (owner : Option OccurrenceId) :
     Nests program (s.enterScope element parent locals owner).1 := by
@@ -452,13 +455,12 @@ theorem enterScope_nests {s : State} (formed : WellFormed program s) (nests : Ne
     exact linked ▸ stands
   · intro holder held linked
     simp only [ScopeOccurrence.parent, ScopeOccurrenceId.parent?_child, Option.some.injEq] at linked
-    exact .intro rfl known (lies holder held linked.symm)
+    exact .intro rfl known (placed holder held linked.symm)
 
-/-- **A Call entering its called root** (`State.enterCalled`) below its own scope occurrence, where work of its
-element lies. -/
+/-- **A Call entering its called root** (`State.enterCalled`) below its own scope occurrence, where its occurrence
+places work of its element. -/
 theorem enterCalled_nests {s : State} (formed : WellFormed program s) (nests : Nests program s) (called : Program)
     {call : Occurrence} (member : call ∈ s.occurrences) (known : (program.element? call.element).isSome = true)
-    (lies : ∀ holder ∈ s.scopes, holder.id = call.scope → LiesIn program holder call.element)
     (occursIssued : ∀ element scope leave writes rule, Signal.occur element scope leave writes rule ∈ allSignals s →
       ScopeIssued s scope) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
     Nests program (s.enterCalled called call variables definition businessKey).1 := by
@@ -473,7 +475,7 @@ theorem enterCalled_nests {s : State} (formed : WellFormed program s) (nests : N
     exact linked ▸ formed.owned.occurrenceScopes call member
   · intro holder held linked
     simp only [ScopeOccurrence.parent, ScopeOccurrenceId.parent?_child, Option.some.injEq] at linked
-    exact .intro rfl known (lies holder held linked.symm)
+    exact .intro rfl known (nests.2.occurrences call member holder held linked.symm)
 
 /-! ## Removal -/
 
