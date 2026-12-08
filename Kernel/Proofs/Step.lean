@@ -155,7 +155,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
           admitted.2.2.1⟩
     reserve := fun _ _ element scope formed stands _ _ =>
       Laws.State.reserve_wellFormed formed element scope (mem stands)
-    cancel := fun _ le _ id formed => Laws.State.cancel_wellFormed formed id
+    cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id
     issuer := fun _ _ formed => formed.issuer }
 
 /-- The phases `Step` runs itself keep `Laws.State.WellFormed` (`Laws.Step.Phases`): the body's (`bodyPhases`),

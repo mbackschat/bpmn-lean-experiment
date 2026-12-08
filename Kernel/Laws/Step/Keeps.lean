@@ -73,7 +73,7 @@ theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookC
 it ran through, which keep the scope occurrences and add no instance entry. -/
 theorem complete_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv) (pipeline : PipelinePhases inv)
     (facts : StateFacts) : PipelineKeeps hooks inv := by
-  intro ctx id leave writes rule state after holds free source ran
+  intro ctx id leave writes rule state after holds free source _ ran
   obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
   obtain ⟨left, selected, written, pipeline⟩ := pipeline
   obtain ⟨found, _, leaving, pipeline⟩ := pipeline
@@ -253,7 +253,7 @@ theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases in
         Laws.State.allSignals_unqueue (fun _ inside => inside) queued))
       (fun occurrence member named => ⟨queue, holds, fun _ kept => kept, fun _ kept => kept,
         .inl ⟨⟨occurrence, member, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside,
-          by rw [named, ← same]; exact head⟩⟩⟩) ran
+          by rw [named, ← same]; exact head⟩⟩⟩) (.inl ⟨queue, holds, ⟨_, _, _, head⟩, _, _, rfl⟩) ran
   | onWrite stands ran => exact (contract.writeOutputs _ _ _ _ _ _ popped stands ran).1
   | onRemove stands ran => exact contract.removeVariables _ _ _ _ _ popped stands ran
   | onOccur stands ran =>
@@ -262,7 +262,8 @@ theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases in
     obtain ⟨occurrences, element, scope, placed⟩ :=
       facts.reserve { queue with queuedSignals := queue.queuedSignals.erase unit } _ _
     obtain ⟨fresh, scopes, instances⟩ := placed
-    refine pipeline _ _ _ _ _ _ _ reserved free (fun occurrence member named => ?_) ran
+    refine pipeline _ _ _ _ _ _ _ reserved free (fun occurrence member named => ?_) (.inr ⟨_, _, _, popped, stands, rfl, rfl⟩)
+      ran
     rcases occurrences _ member with old | new
     · have := phases.issued _ _ _ popped old
       rw [named] at this
@@ -271,7 +272,7 @@ theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases in
     exact ⟨queue, holds, fun entry kept => instances ▸ kept, fun entry kept => scopes ▸ kept,
       .inr ⟨_, _, _, by rw [element, scope]; exact head, fun selected same flow inside =>
         .inr ⟨selected, same, inside⟩⟩⟩
-  | onCancel => exact phases.cancel _ _ _ _ popped
+  | onCancel => exact phases.cancel _ _ _ _ popped ⟨queue, unit, holds, found, rfl⟩
   | onFire fired =>
     rcases fired with ⟨item, open_, ran⟩ | same
     · exact fireItem_keeps contract popped open_ ran
@@ -362,7 +363,7 @@ theorem absorb_keeps (phases : BodyPhases inv) (pipeline : PipelineKeeps hooks i
           (Laws.State.allSignals_batch (List.take_sublist _ _)) (fun _ inside => inside) inQueue))
       (fun occurrence member named => ⟨state, holds, fun _ kept => kept, fun _ kept => kept,
         .inl ⟨⟨occurrence, member, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside,
-          by rw [named, ← same]; exact queued⟩⟩⟩) completed
+          by rw [named, ← same]; exact queued⟩⟩⟩) (.inl ⟨state, holds, ⟨_, _, _, queued⟩, _, _, rfl⟩) completed
 
 /-! ### The issuer between micro-steps (DC12)
 

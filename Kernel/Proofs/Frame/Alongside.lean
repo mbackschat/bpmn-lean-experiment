@@ -363,89 +363,17 @@ theorem FrameAlongside.realign {rel srel : State → Prop} {program : Program} (
   exact side.frame u _ (.same (reachStep := .perm rfl rfl perm)) kept
 
 /-- Removing an occurrence of a well-formed state keeps what the state operations keep and dropping a record that owns
-no scope occurrence keeps: `State.removeOccurrence` drops the record and then leaves the scope occurrences it owns,
-which ends where leaving them first, each owned and from a well-formed state, and dropping the record last ends, since
-the record lies outside each of them (`Laws.State.leaveScope_withoutRecord`); with no record, nothing owns one. -/
+no scope occurrence keeps (`Laws.State.removeOccurrence_kept`): leaving a scope occurrence it owns is leaving an owned
+one (`LeavesOwned`). -/
 theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : State → Prop} {program : Program} (side : FrameAlongside program rel)
     (without : ∀ t id, Laws.State.OccurrencesKeyed t.occurrenceMap → (∀ entry ∈ t.scopes, entry.occurrence ≠ some id) → rel t →
       rel (State.withoutRecord t id))
     {s : State} {id : OccurrenceId} (formed : WellFormed program s) (kept : rel s) :
-    rel (s.removeOccurrence le id) := by
-  by_cases absent : id ∉ occurrenceIds s
-  · have unowned : ∀ entry ∈ s.scopes, entry.occurrence ≠ some id := fun entry inside owns => by
-      obtain ⟨owner, present, named, _⟩ := formed.owned.scopeOwners entry inside id owns
-      exact absent (List.mem_map.mpr ⟨owner, present, named⟩)
-    rw [Laws.State.removeOccurrence_eq formed.owners,
-      List.filter_eq_nil_iff.mpr fun entry inside owns => unowned entry inside (by simpa using owns), List.mergeSort_nil]
-    exact without s id formed.distinct.occurrencesKeyed unowned kept
-  obtain ⟨record, member, rfl⟩ := List.mem_map.mp (Classical.not_not.mp absent)
-  have leaves : ∀ (owned : List ScopeOccurrence) (t : State), WellFormed program t → record ∈ t.occurrences →
-      owned.Nodup → (∀ entry ∈ owned, entry ∈ t.scopes ∧ entry.parent = some record.scope ∧
-        entry.occurrence = some record.id) → (∀ entry ∈ t.scopes, entry.occurrence = some record.id → entry ∈ owned) →
-      rel t → Laws.State.Realign (owned.foldl (fun state entry => state.leaveScope le entry.id) (State.withoutRecord t record.id))
-        (State.withoutRecord (owned.foldl (fun state entry => state.leaveScope le entry.id) t) record.id) ∧
-        rel (owned.foldl (fun state entry => state.leaveScope le entry.id) t) ∧
-        ∀ entry ∈ (owned.foldl (fun state entry => state.leaveScope le entry.id) t).scopes,
-          entry.occurrence ≠ some record.id := by
-    intro owned
-    induction owned with
-    | nil =>
-      intro t _ _ _ _ unowned kept
-      exact ⟨.refl _, kept, fun entry inside owns => by simpa using unowned entry inside owns⟩
-    | cons first rest ih =>
-      intro t formed member nodup placed unowned kept
-      obtain ⟨firstMember, firstLink, firstOwned⟩ := placed first (List.mem_cons_self ..)
-      have present : first.id ∈ scopeIds t := List.mem_map.mpr ⟨first, firstMember, rfl⟩
-      have notRoot : first.id ≠ State.root := fun same => by
-        simp [(formed.rooted.2.1 first firstMember).mpr same] at firstLink
-      have left := Laws.State.leaveScope_left (le := le) formed present
-      have outside : ¬ Within t record.scope first.id := Laws.State.parent_not_within formed firstMember firstLink
-      have apart : ∀ occurrence ∈ t.occurrences, occurrence.id = record.id → occurrence.scope ∉ t.subtree le first.id :=
-        fun occurrence inside same within => by
-          rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside member same] at within
-          exact outside ((Laws.State.subtree_iff formed present _).mp within)
-      have restPlaced : ∀ entry ∈ rest, entry ∈ (t.leaveScope le first.id).scopes ∧ entry.parent = some record.scope ∧
-          entry.occurrence = some record.id := fun entry inside => by
-        obtain ⟨entryMember, entryLink, entryOwned⟩ := placed entry (List.mem_cons_of_mem _ inside)
-        have other : entry.id ≠ first.id := fun same =>
-          (List.nodup_cons.mp nodup).1 (Laws.State.scope_unique formed.distinct entryMember firstMember same ▸ inside)
-        exact ⟨(left.scopes entry).mpr ⟨entryMember,
-          Laws.State.sibling_outside formed firstMember entryMember firstLink entryLink other⟩, entryLink, entryOwned⟩
-      have restUnowned : ∀ entry ∈ (t.leaveScope le first.id).scopes, entry.occurrence = some record.id → entry ∈ rest :=
-        fun entry inside owns => by
-          obtain ⟨old, away⟩ := (left.scopes entry).mp inside
-          rcases List.mem_cons.mp (unowned entry old owns) with rfl | later
-          · exact absurd (.refl _) away
-          · exact later
-      obtain ⟨commutes, kept, none⟩ := ih (t.leaveScope le first.id)
-        (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (Laws.State.leaveScope_indexed formed.holders first.id)
-        (Laws.State.leaveScope_tokensIn formed.tokensIn first.id)
-        (Laws.State.leaveScope_owners formed.rangeKeyed formed.owners first.id)
-        (Laws.State.leaveScope_attached formed.rangeKeyed formed.attached first.id)
-        (Laws.State.leaveScope_elements formed.rangeKeyed formed.elements first.id) (Laws.State.leaveScope_resumes formed.resumes first.id)
-        (Laws.State.leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id)
-        (Laws.State.leaveScope_called formed.called formed.rangeKeyed first.id)
-        (Laws.State.leaveScope_refs formed.refs formed.distinct.apart le first.id) (Laws.State.leaveScope_triggers formed.triggers first.id))
-        ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2 restPlaced restUnowned
-        (side.leaveScope le t first.id formed present (.inl ⟨first, firstMember, rfl, record.id, firstOwned⟩) kept)
-      simp only [List.foldl_cons]
-      exact ⟨(Laws.State.leaveAll_realign rest (Laws.State.leaveScope_withoutRecord t record.id first.id apart
-        (fun found at_ => by
-          rw [Laws.State.record_found formed member at_]; exact Laws.State.leaveScope_instanceOf formed present member outside) formed.rangeKeyed)).trans
-        commutes, kept, none⟩
-  have scopesNodup : s.scopes.Nodup :=
-    List.Pairwise.of_map (R := (· ≠ ·)) (S := (· ≠ ·)) (·.id) (fun _ _ apart same => apart (congrArg _ same))
-      formed.distinct.scopes
-  obtain ⟨commutes, kept, none⟩ := leaves
-    ((s.scopes.filter (·.occurrence == some record.id)).mergeSort fun a b => le a.position b.position) s formed member
-    ((List.mergeSort_perm _ _).nodup_iff.mpr (scopesNodup.sublist List.filter_sublist)) (fun entry inside => by
-      obtain ⟨entryMember, owns⟩ := List.mem_filter.mp (List.mem_mergeSort.mp inside)
-      have owned : entry.occurrence = some record.id := by simpa using owns
-      exact ⟨entryMember, formed.ownedBelow entry entryMember record member owned, owned⟩)
-    (fun entry inside owns => List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨inside, by simpa using owns⟩)) kept
-  rw [Laws.State.removeOccurrence_eq formed.owners]
-  exact side.realign commutes.symm
-    (without _ _ (Laws.State.leaveAll_occurrencesKeyed _ s formed.distinct.occurrencesKeyed) none kept)
+    rel (s.removeOccurrence le id) :=
+  Laws.State.removeOccurrence_kept (le := le) formed
+    (fun t entry formed member owned kept => side.leaveScope le t entry.id formed (List.mem_map.mpr ⟨entry, member, rfl⟩)
+      (.inl ⟨entry, member, rfl, id, owned⟩) kept)
+    (fun _ _ aligned kept => side.realign aligned kept) (fun t => without t id) kept
 
 /-- Withdrawing the items inside a scope occurrence moves nothing `rel` reads. -/
 theorem FrameAlongside.withdrawInside {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}

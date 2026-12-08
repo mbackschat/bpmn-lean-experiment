@@ -631,7 +631,10 @@ structure BodyPhases (inv : Program → State → Prop) : Prop where
     inv program (state.reserve element scope).1 ∧
     ∀ request, Laws.State.Queued (state.reserve element scope).1 request →
       (state.reserve element scope).2.id ∉ Laws.State.names request
-  cancel : ∀ program le state id, inv program state → inv program (state.cancelOccurrence le id)
+  /-- A cancellation taken off a queue that kept `inv` (`Laws.State.Popped`), which an invariant over what a queued
+  cancellation may name reads (`Laws.Step.cancel_parkedSound`). -/
+  cancel : ∀ program le state id, inv program state → Laws.State.Popped (inv program) (.cancel id) state →
+    inv program (state.cancelOccurrence le id)
 
 /-- `BodyPhases` and what `Step.conclude` does once a micro-step's body has run: journal the draft and move the batches.
 Apart, so a micro-step's body is known to journal nothing (`Laws.Step.closureStep_concludes`), which an invariant that
@@ -684,8 +687,19 @@ structure PipelinePhases (inv : Program → State → Prop) : Prop where
     inv program (state.removeOccurrence le occurrence.id) ∧ ScopeStands (state.removeOccurrence le occurrence.id) occurrence.scope
   recordEnd : ∀ program state key terminal, inv program state → inv program (state.recordEnd key terminal)
 
+/-- Where the occurrence `id` a completion pipeline runs on comes from: a `Signal.complete` of it that the closure took
+off a state that kept `inv`, changing only that state's signals (`Step.dispatchSignal`, `Step.absorb`), or the
+reservation a `Signal.occur` makes in a state that kept `inv`, in a scope occurrence that stands. An invariant that the
+removal of the occurrence's record must keep reads what that queue or that fresh key says of it
+(`Laws.Step.complete_parkedSound`). -/
+def CompletionFrom (inv : State → Prop) (state : State) (id : OccurrenceId) : Prop :=
+  (∃ held, inv held ∧ (∃ leave writes rule, Signal.complete id leave writes rule ∈ Laws.State.allSignals held) ∧
+    ∃ queued batch, state = { held with queuedSignals := queued, batchSignals := batch }) ∨
+  ∃ held element scope, inv held ∧ ScopeStands held scope ∧ (held.reserve element scope).1 = state ∧
+    (held.reserve element scope).2.id = id
+
 /-- The completion pipeline keeps `inv`, from a state in which no queued begin names the completing occurrence and
-which says where it comes from (`Laws.Flow.LeavesFrom`):
+which says where it comes from (`Laws.Flow.LeavesFrom`, `CompletionFrom`):
 `Laws.Step.complete_keeps` gives it from the hook contract, `Phases` and `PipelinePhases`, and the walk of
 `Laws.Step.Keeps` takes it as a premise. -/
 def PipelineKeeps (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
@@ -693,6 +707,7 @@ def PipelineKeeps (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
     inv ctx.program state → (∀ request, Laws.State.Queued state request → id ∉ Laws.State.names request) →
     (∀ occurrence ∈ state.occurrences, occurrence.id = id →
       Laws.Flow.LeavesFrom (inv ctx.program) ctx.program state occurrence leave) →
+    CompletionFrom (inv ctx.program) state id →
     complete hooks ctx id leave writes rule state = .ok after → inv ctx.program after
 
 /-- What the state operations `Step` applies do to the fields it reads, whatever the invariant (`Laws.State`). -/

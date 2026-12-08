@@ -231,6 +231,30 @@ theorem slotOffer_single (ctx : Ctx) (program : Program) (w : Parked) :
   simp only [slotOffer, Laws.State.leastBy_def, BEq.rfl, Bool.and_self, List.filter_cons_of_pos, List.filter_nil,
       List.foldl_cons, List.foldl_nil]
 
+/-- With its gateway and its record found, the offer of a lone arrival takes neither `parked-without-gateway` arm: it
+fails only as its offer unit's keying or the gateway's hook does. -/
+theorem offerParked_failed {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} {element : Element} {header : Header}
+    {payload : GatewayPayload} {occurrence : Occurrence}
+    (target : (ctx.program.target? w.flow).bind ctx.program.element? = some element)
+    (gateway : element.gateway? = some (header, payload)) (found : s.occurrence? w.occurrence = some occurrence)
+    {failure : Failure} (stopped : offerParked hooks ctx s w [w] = .error failure) :
+    (UnitKey.offerUnit? occurrence.id (offerRound s occurrence.id) = none ∧
+      failure = .semanticFailure .invariant "offer-unit-unkeyed") ∨
+    ∃ unit, UnitKey.offerUnit? occurrence.id (offerRound s occurrence.id) = some unit ∧
+      hooks.arriveGateway ctx header payload occurrence { s with issuing := unit, issueNext := 0 } = .error failure := by
+  unfold offerParked at stopped
+  simp only [target, gateway, slotOffer_single, Option.bind_some, found] at stopped
+  cases keyed : UnitKey.offerUnit? occurrence.id (offerRound s occurrence.id) with
+  | none =>
+    simp only [keyed] at stopped
+    exact .inl ⟨rfl, (Except.error.inj stopped).symm⟩
+  | some unit =>
+    simp only [keyed] at stopped
+    refine .inr ⟨unit, rfl, ?_⟩
+    cases arrived : hooks.arriveGateway ctx header payload occurrence { s with issuing := unit, issueNext := 0 } with
+    | error e => simp only [arrived, bind, Except.bind, Except.error.injEq] at stopped; rw [stopped]
+    | ok offered => simp only [arrived, bind, Except.bind, reduceCtorEq] at stopped
+
 /-- An offer `offerParked` refused in `s` finds the arrival's occurrence record there. -/
 theorem offerParked_found {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked}
     (refused : offerParked hooks ctx s w [w] = .ok none) : ∃ o, s.occurrence? w.occurrence = some o := by
