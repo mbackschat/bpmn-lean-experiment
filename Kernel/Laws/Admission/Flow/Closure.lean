@@ -934,4 +934,53 @@ theorem reaches_settled {program : Program} (resolve : TargetsResolve program) {
       · simp only [List.contains_nil, Bool.not_false, List.countP_true]
         omega
 
+/-- `raisedCodes`' fuel cut, read as an Error of any code, never answers: each step into a called process adds a
+definition `seen` lacks, and `calledProcessFor` picks only the program's processes, so the search is settled once its
+fuel exceeds the processes whose definitions `seen` lacks. `escapes` gives it one more than the process count from an
+empty `seen` (`raisedCodes_escapes`). -/
+theorem raisedCodes_settled {reading : Reading} {program : Program} :
+    ∀ {fuel : Nat} {seen : List DefinitionRef} {element : Element},
+      program.processes.countP (fun process => !seen.contains process.definition) < fuel →
+      Kernel.Admission.Flow.raisedCodes reading program (fuel + 1) seen element =
+        Kernel.Admission.Flow.raisedCodes reading program fuel seen element := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ short; omega
+  | succ smaller ih =>
+    intro seen element short
+    rw [Kernel.Admission.Flow.raisedCodes, Kernel.Admission.Flow.raisedCodes]
+    split
+    · rename_i work _
+      simp only [List.flatMap_def]
+      congr 1
+      refine List.map_congr_left fun process kept => ?_
+      congr 1
+      refine List.map_congr_left fun inner _ => ?_
+      obtain ⟨picked, fresh⟩ := List.mem_filter.mp kept
+      have seated : process ∈ program.processes := calledProcessFor_mem picked
+      have lt := countP_lt (list := program.processes)
+        (weaker := fun other => !(process.definition :: seen).contains other.definition)
+        (stronger := fun other => !seen.contains other.definition)
+        (fun other _ held => by simp_all) seated fresh (by simp)
+      rw [ih (by omega)]
+    · rfl
+
+/-- `escapes` reads `raisedCodes` at a fuel its cut never answers at (`raisedCodes_settled`): the same at any larger
+fuel. -/
+theorem raisedCodes_escapes {reading : Reading} {program : Program} {element : Element} :
+    ∀ {more : Nat}, program.processes.length + 1 ≤ more →
+      Kernel.Admission.Flow.raisedCodes reading program more [] element =
+        Kernel.Admission.Flow.raisedCodes reading program (program.processes.length + 1) [] element := by
+  intro more bound
+  induction more with
+  | zero => omega
+  | succ fewer ih =>
+    rcases Nat.lt_or_ge fewer (program.processes.length + 1) with short | long
+    · have equal : program.processes.length + 1 = fewer + 1 := by omega
+      rw [equal]
+    · rw [← ih long]
+      refine raisedCodes_settled ?_
+      simp only [List.contains_nil, Bool.not_false, List.countP_true]
+      omega
+
 end Kernel.Laws.Admission.Flow

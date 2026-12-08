@@ -264,7 +264,9 @@ def caughtWithin (reading : Reading) (program : Program) (element : Element) (co
 /-- The codes of the Errors `element`'s run may raise, `none` standing for any code: a thrown Error's and a raising
 work's (`Reading.errorCode`), and for a Call what its called processes let escape, an Error raised at any depth there
 that no catcher of that process's level surely takes (`caughtWithin`). A called process already on the path (`seen`)
-adds nothing a first visit does not, since its codes are only filtered further on the way back. -/
+adds nothing a first visit does not, since its codes are only filtered further on the way back. The fuel cut, which
+would answer an Error of any code and so a removal `surelyRemoves` reads as settled, is never reached from `escapes`'
+fuel: each step adds a definition `seen` lacks (`Kernel.Laws.Admission.Flow.raisedCodes_settled`). -/
 def raisedCodes (reading : Reading) (program : Program) (fuel : Nat) (seen : List DefinitionRef) (element : Element) :
     List (Option String) :=
   match fuel with
