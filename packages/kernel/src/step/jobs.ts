@@ -6,7 +6,7 @@
  */
 import { ContinuationFailure, assertNever, type Program } from "../il/types.js";
 import {
-  EffectOutcomeTag, FailureTag, SemanticCause, crossed, failed, type EffectInput, type Outcome, type State, type TimerInput,
+  EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, crossed, failed, type EffectInput, type Outcome, type State, type TimerInput,
 } from "../state.js";
 import { itemDetailOf, type Ctx, type Hooks } from "../hooks.js";
 
@@ -35,6 +35,8 @@ export function deferred(program: Program, state: State, outcome: Outcome): Outc
       return assertNever(failure.cause);
     case FailureTag.Rejected:
     case FailureTag.Unsupported:
+    // A request is no outcome yet: the host answers it and runs the input again, whose outcome this then reads.
+    case HaltTag.Request:
       return outcome;
   }
   return assertNever(failure);

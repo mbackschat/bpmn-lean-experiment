@@ -75,7 +75,7 @@ function run(program: ReturnType<typeof programFor>, state: State | null, stimul
 function fireFailing(continuationFailure: string): { started: State; fired: Outcome } {
   const program = programFor(continuationFailure);
   const started = run(program, null, { kind: "start", commandId: "start", instanceId: "Instance_1", variables: [] });
-  assert.ok(started.ok, started.ok ? "" : started.failure.code);
+  assert.ok(started.ok, JSON.stringify(started));
   const fired = run(program, started.value, {
     kind: "timerFire", commandId: "fire", logicalTimeMs: 2000,
     occurrence: { processInstanceId: "Instance_1", elementId: "Timer", activation: 1 },

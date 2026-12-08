@@ -143,6 +143,7 @@ public import Kernel.Laws.State.RemovalCommutes
 public import Kernel.Laws.State.RemovalIssuer
 public import Kernel.Laws.State.RemovalKeeps
 public import Kernel.Laws.State.Rename
+public import Kernel.Laws.State.Request
 public import Kernel.Laws.State.Reserve
 public import Kernel.Laws.State.Resumes
 public import Kernel.Laws.State.Root
@@ -289,6 +290,7 @@ public import Kernel.State.Range
 public import Kernel.State.Reach
 public import Kernel.State.Removal
 public import Kernel.State.Rename
+public import Kernel.State.Request
 public import Kernel.State.Root
 public import Kernel.State.Slots
 public import Kernel.State.Summarized

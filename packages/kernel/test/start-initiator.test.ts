@@ -61,7 +61,7 @@ function run(target: Program, stimulus: Json): Outcome {
 
 /** The root variables of a committed start, by name. */
 function rootVariables(outcome: Outcome): Record<string, unknown> {
-  assert.ok(outcome.ok, outcome.ok ? "" : outcome.failure.code);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
   const state: State = outcome.value;
   return Object.fromEntries(new Map(variablesOf(state.variables)).get(rootScope) ?? []);
 }

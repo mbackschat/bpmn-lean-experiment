@@ -6,6 +6,7 @@
 import { type Bounds, type ElementId, type Value } from "../il/types.js";
 import { instanceText, issueNumber, type OccurrenceName } from "./key.js";
 import { type Binding, InputTag, type Issuer, type MessageChannel, type SignalAddress } from "./wait.js";
+import { type Answers } from "./request.js";
 /** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
 
@@ -96,6 +97,8 @@ export interface DeliveryInput {
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */
   readonly issuer: Issuer | null;
+  /** The host's answers to the script requests of the input's closure (`Input.answers`). */
+  readonly answers: Answers;
 }
 
 /**
@@ -122,6 +125,8 @@ export interface StartInput {
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */
   readonly issuer: Issuer | null;
+  /** The host's answers to the script requests of the input's closure (`Input.answers`). */
+  readonly answers: Answers;
 }
 
 export enum CommandActionTag {
@@ -152,6 +157,8 @@ export interface CommandInput {
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */
   readonly issuer: Issuer | null;
+  /** The host's answers to the script requests of the input's closure (`Input.answers`). */
+  readonly answers: Answers;
 }
 
 export interface TimerInput {
@@ -161,6 +168,8 @@ export interface TimerInput {
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */
   readonly issuer: Issuer | null;
+  /** The host's answers to the script requests of the input's closure (`Input.answers`). */
+  readonly answers: Answers;
 }
 
 export enum EffectOutcomeTag {
@@ -194,6 +203,8 @@ export interface EffectInput {
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */
   readonly issuer: Issuer | null;
+  /** The host's answers to the script requests of the input's closure (`Input.answers`). */
+  readonly answers: Answers;
 }
 
 /**
@@ -207,6 +218,8 @@ export interface CancelInstanceInput {
   readonly conditionChoices: readonly ConditionChoice[];
   /** The input's issuing user (`Input.issuer`). */
   readonly issuer: Issuer | null;
+  /** The host's answers to the script requests of the input's closure (`Input.answers`). */
+  readonly answers: Answers;
 }
 
 /**
@@ -243,6 +256,8 @@ export interface EvalContext {
    * Multi-Instance count and collection sites read it first (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", Results).
    */
   readonly domainChecked?: boolean;
+  /** The host's answers to the script requests a site makes, `[]` when absent; `issuerContext` sets the input's. */
+  readonly answers?: Answers;
 }
 
 /** A Signal thrown to the population, which the host publishes after the input commits (PC-SIGNAL-01, PC-SIGNAL-04). */

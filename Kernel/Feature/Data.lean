@@ -38,6 +38,27 @@ def simpleBoolean (variables : List (String × Value)) : SimpleBoolean → Bool
       | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
     | none => false
 
+/-- The bindings a script sees: each name of the site's context once, its nearest owner's, in name order, so a request's
+key never depends on how the scope chain listed them. -/
+def scriptBindings (variables : List (String × Value)) : List (String × Value) :=
+  (variables.foldl (init := []) fun kept (name, value) =>
+    if kept.any (·.1 == name) then kept else kept ++ [(name, value)]).mergeSort fun left right => decide (left.1 ≤ right.1)
+
+/-- A script's value from its host's answer, or the request for it when the input carries none. A thrown script fails
+`script-thrown`, which every site rolls back, as CIB's `ScriptEvaluationException` rolls the reaching command back; an
+answer's `unsupported` ends the input `unsupported`. A run that needs an answer beyond `Bounds.scriptAnswers` ends
+`unsupported` instead of requesting it, so the host's reruns stay bounded and one run of the recorded input agrees. -/
+def scriptValue (context : EvalContext) (format source : String) : Evaluation :=
+  let request : ScriptRequest := { format, source, bindings := scriptBindings context.variables }
+  match context.answers.answerTo request with
+  | some (.value result) => .value result
+  | some (.thrown _) => .failure "script-thrown"
+  | some (.unsupported code) => .unsupported code
+  | none =>
+    if context.answers.length < context.bounds.scriptAnswers then .request (.script request)
+    -- dynamic-only: how many scripts a closure evaluates is the run's data; admission refuses every script site
+    else .unsupported "script-answer-bound"
+
 def evaluate (context : EvalContext) : Expression → Evaluation
   | .literal value => .value value
   | .simpleBoolean body => .value (.bool (simpleBoolean context.variables body))
@@ -91,6 +112,7 @@ def fromEvaluation : Evaluation → Juel.Eval Value
   | .value value => .ok value
   | .failure code => .error (.failure code)
   | .unsupported code => .error (.unsupported code)
+  | .request request => .error (.request request)
 
 /-- A built Map's key: a String; admission admits a literal String key alone
 (`mapping.structuredParameter.keyExpression`). -/
@@ -123,7 +145,10 @@ def parameterNode (evaluate : EvalContext → Expression → Evaluation) (contex
         -- dynamic-only: admission admits a literal String key alone (`mapping.structuredParameter.keyExpression`).
         | none => .error (.unsupported "mapping.structuredParameter.keyExpression")
       return .map (built.mergeSort fun left right => decide (left.1 ≤ right.1))
-    | .script _ => .error (.unsupported "mapping.parameter.script")
+    | .script payload =>
+      match payload.source with
+      | some source => fromEvaluation (scriptValue context payload.format source)
+      | none => .error (.unsupported "mapping.parameter.script")
     | .several _ => .error (.unsupported "mapping.structuredParameter.severalValues")
 termination_by position
 
@@ -136,6 +161,7 @@ def construct (evaluate : EvalContext → Expression → Evaluation) (context : 
     match parameterNode evaluate context nodes.toArray (nodes.length - 1) with
     | .error (.failure code) => .failure code
     | .error (.unsupported code) => .unsupported code
+    | .error (.request request) => .request request
     | .ok value =>
       if inValueDomain context.bounds value then .value value
       -- dynamic-only: a leaf embedding a context List or Map can carry the built value past the bounds (CIB-LIM-0084).

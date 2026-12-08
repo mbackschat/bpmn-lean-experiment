@@ -28,7 +28,7 @@ input it then starts the instance with, its identity, business key, logical time
 (CIB-EXT-0044). A submitted value outside the domain fails every start `value-outside-domain` before its predicate
 reads it, whether or not the predicate would hold. -/
 def conditionalStartVerdict (hooks : Hooks) (program : Program) (input : StartInput) : Except Failure Bool :=
-  match Step.admittedStartsFired hooks (Step.issuerContext hooks program input.issuer) input with
+  match Step.admittedStartsFired hooks (Step.issuerContext hooks program input.issuer input.answers) input with
   | .ok [] => .ok false
   | .ok (_ :: _) => .ok true
   | .error failure => .error failure
@@ -50,7 +50,7 @@ def evaluateStart (hooks : Hooks) (registry : List Deployment) (evaluation : Con
     | .ok true =>
       let (started, entry) ← startInstance hooks deployment publicStart input
       pure (instances ++ started.toList, some entry, started.map fun member => (member.state, deployment.program))
-    | .error failure => pure (instances, some (.failed (.start deploymentId publicStart) failure.recorded), none)
+    | .error failure => pure (instances, some (.failed (.start deploymentId publicStart) (← failure.recorded)), none)
   -- An evaluation's fan-out names only Conditional starts itself, so an occurrence here is a harness defect.
   | .occurrence _ => throw "conditional-receiver-without-start"
 

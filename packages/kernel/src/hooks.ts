@@ -48,6 +48,7 @@ import {
 import {
   DeliveryTriggerTag,
   FailureTag,
+  type HostRequest,
   SignalTag,
   WriteRule,
   committed,
@@ -96,7 +97,7 @@ import {
   semanticFailure,
   issueNotAfter, type Issue, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
-  scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole,
+  scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -120,12 +121,18 @@ export enum EvaluationTag {
   Value = "value",
   Failure = "failure",
   Unsupported = "unsupported",
+  Request = "request",
 }
 
 export type Evaluation =
   | { readonly tag: EvaluationTag.Value; readonly result: Value }
   | { readonly tag: EvaluationTag.Failure; readonly code: string }
-  | { readonly tag: EvaluationTag.Unsupported; readonly code: string };
+  | { readonly tag: EvaluationTag.Unsupported; readonly code: string }
+  /**
+   * A script value whose answer the input does not carry: the site ends the input in this request (`HaltTag.Request`),
+   * which its host answers before it runs the input again.
+   */
+  | { readonly tag: EvaluationTag.Request; readonly request: HostRequest };
 
 /**
  * Whether a scope occurrence is a Multi-Instance instance, a compensation handler's context or ordinary. Filled by
@@ -600,6 +607,8 @@ export function ctxEvaluateBusinessKey(
       return failed(FailureTag.RolledBack, evaluation.code);
     case EvaluationTag.Unsupported:
       return failed(FailureTag.Unsupported, evaluation.code);
+    case EvaluationTag.Request:
+      return requested(evaluation.request);
   }
   return assertNever(evaluation);
 }
@@ -618,6 +627,8 @@ function mappingStep(mapping: Mapping, evaluation: Evaluation): Result<Value | n
       return failed(FailureTag.Unsupported, evaluation.code);
     case EvaluationTag.Failure:
       return unavailableSource(mapping, evaluation.code);
+    case EvaluationTag.Request:
+      return requested(evaluation.request);
   }
   return assertNever(evaluation);
 }

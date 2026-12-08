@@ -2,6 +2,7 @@ module
 
 public import Kernel.State.Key
 public import Kernel.State.Wait
+public import Kernel.State.Request
 
 /-! # Kernel inputs
 
@@ -84,6 +85,8 @@ structure DeliveryInput where
   conditionChoices : List ConditionChoice := []
   /-- The input's issuing user (`Input.issuer`). -/
   issuer : Option Issuer := none
+  /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
+  answers : Answers := []
 
 /-- What a Signal firing hands the item it fires: the delivery's trigger, payload and variables. The item is the
 firing's own (`Signal.fire`), so the firing names no occurrence, and a throw within a closure stores no number its commit
@@ -107,6 +110,8 @@ structure StartInput where
   conditionChoices : List ConditionChoice := []
   /-- The input's issuing user (`Input.issuer`). -/
   issuer : Option Issuer := none
+  /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
+  answers : Answers := []
 
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
@@ -128,6 +133,8 @@ structure CommandInput where
   conditionChoices : List ConditionChoice := []
   /-- The input's issuing user (`Input.issuer`). -/
   issuer : Option Issuer := none
+  /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
+  answers : Answers := []
 
 structure TimerInput where
   occurrence : OccurrenceRef
@@ -138,6 +145,8 @@ structure TimerInput where
   conditionChoices : List ConditionChoice := []
   /-- The input's issuing user (`Input.issuer`). -/
   issuer : Option Issuer := none
+  /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
+  answers : Answers := []
 
 /-- An effect's result as its host reports it. `unsupported` reports a value or behavior the effect produced or needed that
 the portable domain cannot represent, such as a result outside the value domain; the kernel ends the input as the
@@ -158,6 +167,8 @@ structure EffectInput where
   conditionChoices : List ConditionChoice := []
   /-- The input's issuing user (`Input.issuer`). -/
   issuer : Option Issuer := none
+  /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
+  answers : Answers := []
 
 /-- General cancellation of the process instance `processInstanceId` names (HD4): an input of its own, since an
 instance holding no published wait has no occurrence a command could address. `Kernel.Step` refuses it until the
@@ -170,6 +181,8 @@ structure CancelInstanceInput where
   conditionChoices : List ConditionChoice := []
   /-- The input's issuing user (`Input.issuer`). -/
   issuer : Option Issuer := none
+  /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
+  answers : Answers := []
 
 /-- Guarded type: `Kernel.Step` owns matching on it. Every payload carries `atMs`, the input's logical time in
 milliseconds: the clock advances to it before the input's transition, so a timer armed by the input counts from it, and
@@ -183,7 +196,10 @@ contest, which stays `unsupported`.
 Every payload also carries `issuer`, the user the call is authenticated as (`Issuer`), `none` for an unauthenticated
 call. `Kernel.Step` rejects it on a Timer firing and an effect result (`issuer-not-admitted`): CIB fires a Timer in a
 job, which runs unauthenticated, and continues a synchronous delegate in the command that reached it, whose issuer the
-effect records (`EffectDetail.issuer`). -/
+effect records (`EffectDetail.issuer`).
+
+Every payload also carries `answers`, its host's answers to the script requests its closure made (`HostRequest`),
+which only the host's request loop authors: the run evaluates them through `Step.issuerContext` alone. -/
 inductive Input where
   | start (payload : StartInput)
   | command (payload : CommandInput)
@@ -201,6 +217,9 @@ structure EvalContext where
   /-- Whether a JUEL result passes the portable-domain check before the site sees it; the Multi-Instance count and
   collection sites read it first (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", Results). -/
   domainChecked : Bool := true
+  /-- The input's answers to script requests (`Input.answers`): `Step.issuerContext` sets them on every evaluation of the
+  input's closure, whatever a hook leaves here. -/
+  answers : Answers := []
 
 /-- A Signal thrown to the population, which the host publishes after the input commits (PC-SIGNAL-01, PC-SIGNAL-04). -/
 structure BroadcastIntent where

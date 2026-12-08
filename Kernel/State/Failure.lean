@@ -1,5 +1,7 @@
 module
 
+public import Kernel.State.Request
+
 /-! # Step failures
 
 Why a step does not commit. Part of `Kernel.State`, which re-exports it.
@@ -28,18 +30,31 @@ inductive FailureOf (σ : Type) where
   | unsupported (code : String)
   deriving DecidableEq
 
-/-- A step's failure: a semantic failure carries its `SemanticCause`, which only the step reads. -/
-abbrev Failure := FailureOf SemanticCause
+/-- Why a step stops without committing: a failure, or a request its host must answer first, which is no outcome. -/
+inductive Halt where
+  | failure (failure : FailureOf SemanticCause)
+  | request (request : HostRequest)
+
+/-- A step's stop. Its failure constructors are spelled as `FailureOf`'s, so a site writes `.rolledBack code`. -/
+abbrev Failure := Halt
+
+@[match_pattern] abbrev Halt.rejected (code : String) (stale : Bool := false) : Halt := .failure (.rejected code stale)
+@[match_pattern] abbrev Halt.rolledBack (code : String) : Halt := .failure (.rolledBack code)
+@[match_pattern] abbrev Halt.semanticFailure (cause : SemanticCause) (code : String) : Halt :=
+  .failure (.semanticFailure cause code)
+@[match_pattern] abbrev Halt.unsupported (code : String) : Halt := .failure (.unsupported code)
 
 /-- A failure as a contract records it (`Failure.recorded`): without a cause, so no decoder invents one and no equality
 of records compares one. The wire never carries a cause. -/
 abbrev RecordedFailure := FailureOf Unit
 
-/-- `failure` without its cause, and a rejection without its `stale` flag, which no contract records yet. -/
-def Failure.recorded : Failure → RecordedFailure
-  | .rejected code _ => .rejected code
-  | .rolledBack code => .rolledBack code
-  | .semanticFailure _ code => .semanticFailure () code
-  | .unsupported code => .unsupported code
+/-- `failure` without its cause, and a rejection without its `stale` flag, which no contract records yet. A request is
+no outcome: a consumer that reaches one has no host loop to answer it, so recording it is a harness failure. -/
+def Failure.recorded : Failure → Except String RecordedFailure
+  | .rejected code _ => .ok (.rejected code)
+  | .rolledBack code => .ok (.rolledBack code)
+  | .semanticFailure _ code => .ok (.semanticFailure () code)
+  | .unsupported code => .ok (.unsupported code)
+  | .request _ => .error "host-request-unanswered"
 
 end Kernel

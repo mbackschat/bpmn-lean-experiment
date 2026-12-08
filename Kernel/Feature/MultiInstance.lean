@@ -191,6 +191,7 @@ def entryInput {α : Type} (ctx : Ctx) (state : State) (scope : ScopeOccurrenceI
   let rollback := ctx.program.options.multiInstanceInputFailure == .rollback
   match ctx.evaluate { state.evalContext ctx.program scope with domainChecked := false } expression with
   | .unsupported code => .error (.unsupported code)
+  | .request request => .error (.request request)
   | .failure code => if rollback then .error (.rolledBack code) else .ok none
   | .value value =>
     match rule value with
@@ -320,6 +321,7 @@ def stops (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : N
           .error (.rolledBack "multiInstance.completionNotBoolean")
       | .failure code => .error (.rolledBack code)
       | .unsupported code => .error (.unsupported code)
+      | .request request => .error (.request request)
 
 /-- The collection a sequential loop reads again before each later instance, under `CollectionRead.sequentialReread`:
 CIB re-reads it in `complete`, before `performInstance` binds the next item (`SequentialMultiInstanceActivityBehavior
@@ -351,6 +353,7 @@ def nextItems (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (next 
       let removed : Except Failure (Array Value) := .error (.unsupported "multiInstance.collectionRemoved")
       match ctx.evaluate { state.evalContext ctx.program scope with domainChecked := false } read, read with
       | .unsupported code, _ => .error (.unsupported code)
+      | .request request, _ => .error (.request request)
       | .failure "unknown-variable", .variable _ => removed
       | .failure code, _ => .error (.rolledBack code)
       | .value value, _ =>

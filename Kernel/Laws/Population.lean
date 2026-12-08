@@ -264,6 +264,7 @@ def scanRefusals {α : Type} (scans : List (Except Failure α)) : List Failure :
 /-- The code a refusal carries. -/
 def codeOf : Failure → String
   | .rejected code _ | .rolledBack code | .semanticFailure _ code | .unsupported code => code
+  | .request _ => ""
 
 /-- A publication any of whose per-instance receiver scans refuses resolves to a refusal carrying the least refused code
 in the codes' string order and leaves every instance as it was: a refusal decides the resolution whatever the other
@@ -529,7 +530,7 @@ theorem startInstance_held (keeps : StepsKeep hooks good) {deployment : Deployme
       simp only [Option.toList_some, List.mem_singleton] at inside
       subst inside
       exact keeps.start _ _ _ stepped
-    · cases ran
+    · obtain ⟨_, _, ran⟩ := bind_ok ran; cases ran
       simp [Held]
   · cases ran
 
@@ -563,7 +564,7 @@ theorem reachReceiver_held (keeps : StepsKeep hooks good) {registry : List Deplo
         obtain ⟨same, _, ran⟩ := picked
         subst same ran
         exact held.set index (reachOccurrence_held keeps stepped (held _ (List.fst_mem_of_mem_zipIdx inside)) :)
-    · cases ran; exact held
+    · obtain ⟨_, _, ran⟩ := bind_ok ran; cases ran; exact held
   | start deploymentId startEvent =>
     simp only [reachReceiver] at ran
     obtain ⟨⟨deployment, header⟩, _, ran⟩ := bind_ok ran
@@ -668,7 +669,7 @@ theorem evaluateConditions_held (keeps : StepsKeep hooks good) {registry : List 
       · obtain ⟨⟨started, entry⟩, starts, ran⟩ := bind_ok ran
         cases ran
         exact held.append (startInstance_held keeps starts)
-      · cases ran; exact held
+      · obtain ⟨_, _, ran⟩ := bind_ok ran; cases ran; exact held
   unfold evaluateConditions at ran
   split at ran
   · dsimp only at ran
@@ -757,7 +758,7 @@ theorem apply_held (keeps : StepsKeep hooks good) {admission : Program → Optio
     · cases ran; exact held
     · rename_i deployment found
       split at ran
-      · cases ran; exact held
+      · obtain ⟨_, _, ran⟩ := bind_ok ran; cases ran; exact held
       · rename_i state stepped
         obtain ⟨fanning, cascaded, ran⟩ := bind_ok ran
         cases ran

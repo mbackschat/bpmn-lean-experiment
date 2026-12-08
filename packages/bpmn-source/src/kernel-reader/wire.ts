@@ -159,6 +159,7 @@ export type KernelBounds = Readonly<{
   canonicalBytes: number;
   textBytes: number;
   instanceIdentityBytes: number;
+  scriptAnswers: number;
 }>;
 
 /**
@@ -168,6 +169,7 @@ export type KernelBounds = Readonly<{
  */
 const valueBounds: KernelBounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
+  scriptAnswers: 64,
 };
 
 /** CIB's extension namespace (`BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS`). */

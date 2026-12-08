@@ -85,7 +85,7 @@ function openAfter(json: Json): string[] {
 
 function refusedWith(json: Json): string {
   const outcome = run(json);
-  assert.ok(!outcome.ok, JSON.stringify(outcome));
+  assert.ok(!outcome.ok && "code" in outcome.failure, JSON.stringify(outcome));
   return outcome.failure.code;
 }
 

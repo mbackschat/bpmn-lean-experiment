@@ -64,7 +64,7 @@ function run(program: Program, state: State | null, stimulus: Json): Outcome {
 }
 
 function committed(outcome: Outcome): State {
-  assert.ok(outcome.ok, outcome.ok ? "" : outcome.failure.code);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
   return outcome.value;
 }
 
@@ -212,7 +212,7 @@ test("an incident command naming another generation than the open incident's is 
   for (const kind of ["retryIncident", "cancelIncidentProcess"]) {
     const stale = run(program, failed, command(kind, 2));
     assert.ok(!stale.ok);
-    assert.deepEqual([stale.failure.tag, stale.failure.code], ["rejected", "incident-generation-stale"]);
+    assert.deepEqual(stale.failure, { tag: "rejected", code: "incident-generation-stale" });
   }
   committed(run(program, failed, command("retryIncident", 1)));
   committed(run(program, failed, command("cancelIncidentProcess", 1)));

@@ -46,6 +46,7 @@ import {
   scopeOf,
   orderedSize, ownedBy,
   compareItemKey, itemList, type ItemKey, type OrderedMap, orderedEntries, orderedGet, orderedInsert,
+  requested,
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
@@ -92,6 +93,8 @@ export function predicateHolds(ctx: Ctx, state: State, scope: ScopeOccurrenceId,
         : failed(FailureTag.RolledBack, evaluation.code);
     case EvaluationTag.Unsupported:
       return failed(FailureTag.Unsupported, evaluation.code);
+    case EvaluationTag.Request:
+      return requested(evaluation.request);
   }
   return assertNever(evaluation);
 }

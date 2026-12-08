@@ -97,6 +97,7 @@ def keyValue (ctx : Ctx) (context : EvalContext) (criterion : CorrelationCriteri
   -- Unreachable: `message.correlation.value` admits only a variable read, which fails only as `unknown-variable`.
   | .failure code => .error (.rolledBack code)
   | .unsupported code => .error (.unsupported code)
+  | .request request => .error (.request request)
 
 /-- Whether the delivered `correlation` names exactly the criteria's keys, in order, each with the String its criterion
 binds, under `MessageCorrelation.modeledKey`, where a modeled key matches as `.processVariable`. Criteria delivered to a

@@ -428,7 +428,8 @@ ran without opening `Kernel.Step`. -/
 
 theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
     step hooks program before input =
-      let ctx := { issuerContext hooks program (inputHead input).2.2.2 with conditionChoices := (inputHead input).2.2.1 }
+      let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
+        conditionChoices := (inputHead input).2.2.1 }
       match input with
       | .start payload =>
         match before with
@@ -1089,8 +1090,8 @@ theorem inputCtx_program {hooks : Hooks} {program : Program} {input : Input} :
 theorem context_program (hooks : Hooks) (program : Program) : (context hooks program).program = program := by
   simp only [context]
 
-theorem issuerContext_program (hooks : Hooks) (program : Program) (issuer : Option Issuer) :
-    (issuerContext hooks program issuer).program = program := by
+theorem issuerContext_program (hooks : Hooks) (program : Program) (issuer : Option Issuer) (answers : Answers) :
+    (issuerContext hooks program issuer answers).program = program := by
   simp only [issuerContext, context]
 
 /-- The context `Step.step` gives every hook answers how a catch trigger catches, an Event Sub-Process's start and what

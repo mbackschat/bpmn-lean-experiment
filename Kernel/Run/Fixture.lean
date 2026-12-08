@@ -142,21 +142,21 @@ def reachAnswers (hooks : Hooks) (program : Program) (state : State) (input : Js
   let atMs ← input.getObjValAs? Nat "atMs"
   let issuer ← Codec.optionalIssuer input
   let targets ← (← input.getObjValAs? (Array Json) "targets").toList.mapM Codec.occurrenceFromJson
-  let (_, answers) := targets.foldl (init := (state, ([] : List Json))) fun (state, answers) target =>
+  let (_, answers) ← targets.foldlM (init := (state, ([] : List Json))) fun (state, answers) target =>
     match Population.reachOccurrence hooks program state address variables issuer target atMs with
-    | .skipped => (state, answers ++ [Json.mkObj [("skipped", Json.bool true)]])
-    | .stepped (.ok next) => (next, answers ++ [Json.mkObj [("outcome", "committed")]])
-    | .stepped (.error failure) => (state, answers ++ [Json.mkObj (failureFields failure)])
+    | .skipped => pure (state, answers ++ [Json.mkObj [("skipped", Json.bool true)]])
+    | .stepped (.ok next) => pure (next, answers ++ [Json.mkObj [("outcome", "committed")]])
+    | .stepped (.error failure) => do pure (state, answers ++ [Json.mkObj (failureFields (← failure.recorded))])
   pure (Json.arr answers.toArray)
 
 /-- `messageReceivers` of an instance's state for a `publication`: each reached occurrence with its channel, or the
 refusal's `{outcome, code}`. -/
 def messageReceiversAnswer (hooks : Hooks) (program : Program) (state : State) (input : Json) : Except String Json := do
   let publication ← publicationFromJson (← input.getObjVal? "publication")
-  pure <| match Population.messageReceivers hooks program state publication with
-    | .ok receivers => Json.arr (receivers.map fun (ref, channel) =>
-      Json.mkObj [("occurrence", referenceJson ref), ("channel", Codec.channelToJson channel)]).toArray
-    | .error failure => Json.mkObj (failureFields failure)
+  match Population.messageReceivers hooks program state publication with
+    | .ok receivers => pure (Json.arr (receivers.map fun (ref, channel) =>
+      Json.mkObj [("occurrence", referenceJson ref), ("channel", Codec.channelToJson channel)]).toArray)
+    | .error failure => do pure (Json.mkObj (failureFields (← failure.recorded)))
 
 /-- `messageStartCandidates` of a program for the address of a `publication`: each start with its channel. -/
 def startCandidatesAnswer (program : Program) (input : Json) : Except String Json := do
@@ -171,9 +171,9 @@ def conditionalVerdictAnswer (hooks : Hooks) (program : Program) (input : Json) 
     instanceId := ← input.getObjValAs? String "instanceId", startEvent := some ⟨← input.getObjValAs? String "startEvent"⟩
     variables := ← Codec.bindingsAt input "variables", trigger := .condition
     businessKey := ← nullableAt input "businessKey" (·.getStr?), atMs := some (← input.getObjValAs? Nat "atMs") }
-  pure <| match Population.conditionalStartVerdict hooks program start with
-    | .ok holds => Json.mkObj [("holds", Json.bool holds)]
-    | .error failure => Json.mkObj (failureFields failure)
+  match Population.conditionalStartVerdict hooks program start with
+    | .ok holds => pure (Json.mkObj [("holds", Json.bool holds)])
+    | .error failure => do pure (Json.mkObj (failureFields (← failure.recorded)))
 
 /-- `timerStartCheck` over each program's summary registered as `registry` states it (`{deploymentId, versions,
 deployedAtMs}`, in program order), for each of `checks` (`{deploymentId, startEvent, dueMs, atMs, consumed}`). -/

@@ -11,6 +11,7 @@ import {
   DefinitionSelectorTag,
   DeliveryTriggerTag,
   FailureTag,
+  HaltTag,
   FanOutEntryTag,
   FanOutNextTag,
   InputTag,
@@ -46,7 +47,6 @@ import {
   messageStartCandidates,
   populationCommandFromJson,
   reachOccurrence,
-  recorded,
   refusesSignalVariables,
   registerSummary,
   resolutionJson,
@@ -86,6 +86,7 @@ import {
 
 import { canonicalBytes } from "./capacity.js";
 import { assertNever } from "./host-machine.js";
+import { hostRecorded } from "./kernel-port.js";
 import { fanOutCapacityCode } from "./population.js";
 import type {
   CommandView, FanOutStep, JsonValue, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, Wire,
@@ -257,7 +258,7 @@ function nextStep(machine: FanOutMachine): FanOutStep {
 }
 
 function populationStep(outcome: Outcome): PopulationStep<State> {
-  return outcome.ok ? { kind: "committed", state: outcome.value } : { kind: "failed", failure: toWire(recorded(outcome.failure)) };
+  return outcome.ok ? { kind: "committed", state: outcome.value } : { kind: "failed", failure: toWire(hostRecorded(outcome.failure)) };
 }
 
 function parts(resolution: ResolutionParts): Resolution {
@@ -308,6 +309,8 @@ function refusalParts(refusal: Failure): RefusalParts {
     case FailureTag.RolledBack:
     case FailureTag.SemanticFailure:
       throw new TypeError(`publication refusal ${refusal.code} is not command-level`);
+    case HaltTag.Request:
+      throw new TypeError("publication-request-unanswered");
   }
   return assertNever(tag);
 }
@@ -480,6 +483,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
         payload: publication.payload as Value | null, variables: publication.variables, atMs, conditionChoices: [], issuer: null,
+        answers: [],
       },
     }));
   },
@@ -488,12 +492,12 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const input: StartInput = {
       instanceId: asked.instanceId, startEvent: rootStart(program, asked.startEvent), variables: asked.variables,
       trigger: asked.trigger ?? { tag: StartTriggerTag.Timer, logicalTimeMs: atMs }, businessKey: asked.businessKey, atMs,
-      conditionChoices: [], issuer: null,
+      conditionChoices: [], issuer: null, answers: [],
     };
     // A Conditional start's predicate is asked over the exact input it then starts with (CIB-EXT-0044).
     if (input.trigger.tag === StartTriggerTag.Condition) {
       const verdict = conditionalStartVerdict(hooks, program, input);
-      if (!verdict.ok) return { kind: "failed", failure: toWire(recorded(verdict.failure)) };
+      if (!verdict.ok) return { kind: "failed", failure: toWire(hostRecorded(verdict.failure)) };
       if (!verdict.value) return { kind: "passed" };
     }
     return populationStep(step(hooks, program, null, { tag: InputTag.Start, payload: input }));

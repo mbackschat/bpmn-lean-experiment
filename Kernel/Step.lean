@@ -574,7 +574,8 @@ def admittedStartsFired (hooks : Hooks) (ctx : Ctx) (input : StartInput) : Excep
 Sub-Process starts are armed before the start Event's tokens move. Every hook of the input's closure reads its
 ranking of competing Conditional items and evaluates as its issuer. -/
 def step (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Outcome :=
-  let ctx := { issuerContext hooks program (inputHead input).2.2.2 with conditionChoices := (inputHead input).2.2.1 }
+  let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
+    conditionChoices := (inputHead input).2.2.1 }
   match input with
   | .start payload =>
     match before with

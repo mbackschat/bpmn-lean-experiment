@@ -106,11 +106,16 @@ export {
   type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedPut, orderedSize, orderedTake,
   orderedKeyAbove, orderedKeyBelow,
 } from "./state/occurrence.js";
+export {
+  type Answers, answerTo, type HostAnswer, HostAnswerTag, type HostRequest, HostRequestTag, sameKey, type ScriptRequest, valueIdentical,
+} from "./state/request.js";
 import {
-  committed, type Failure, failed, failedWith, FailureTag, type RecordedFailure, recorded, type Result, SemanticCause, semanticFailure,
+  committed, type Failure, failed, failedWith, FailureTag, HaltTag, type RecordedFailure, recorded, requested, type Result, SemanticCause,
+  semanticFailure,
 } from "./state/failure.js";
 export {
-  committed, type Failure, failed, failedWith, FailureTag, type RecordedFailure, recorded, type Result, SemanticCause, semanticFailure,
+  committed, type Failure, failed, failedWith, FailureTag, HaltTag, type RecordedFailure, recorded, requested, type Result, SemanticCause,
+  semanticFailure,
 };
 
 export enum InstanceStatus { Running = "running", Completed = "completed", Cancelled = "cancelled", Failed = "failed" }

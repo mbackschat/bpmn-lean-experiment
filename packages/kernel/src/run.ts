@@ -34,7 +34,7 @@ import {
   type JsonValue,
 } from "./il/codec.js";
 import {
-  channelToJson, conditionChoicesToJson, decodeBindings, decodeSignalAddress, failureCode, failureName, firingStimulusFromJson,
+  channelToJson, conditionChoicesToJson, decodeBindings, decodeSignalAddress, failureCode, failureName, firingStimulusFromJson, hostRequestToJson,
   signalAddressToJson, type TimerFiring,
 } from "./il/codec/stimulus.js";
 import {
@@ -88,8 +88,8 @@ import { hooks } from "./registry.js";
 import { admit, admitAll, admitLocated, checkSequence, type AdmissionRefusal } from "./admission-registry.js";
 import { arrayField, field, nullable, referenceJson, requiredString, stimulusOf } from "./run/wire.js";
 import {
-  definitionRefFromJson, deploymentSourceFromJson, populationResultJson, receiverJson, stimuliOfPopulation, type Declared,
-  type DeploymentSource,
+  definitionRefFromJson, deploymentSourceFromJson, failureText, harnessRecorded, populationResultJson, receiverJson, stimuliOfPopulation,
+  type Declared, type DeploymentSource,
 } from "./run/population.js";
 import {
   conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, messageReceiversAnswer, reachAnswers, signalAddressJson,
@@ -356,9 +356,10 @@ function execute(
       shown = [observed];
       continue;
     }
-    const name = failureName(outcome.failure);
-    trace.push(commandJson(commandId, name, failureCode(outcome.failure)), ...shown);
-    const continues = outcome.failure.tag === FailureTag.Rejected && index < stimuli.length - 1;
+    const failure = harnessRecorded(outcome.failure);
+    const name = failureName(failure);
+    trace.push(commandJson(commandId, name, failureCode(failure)), ...shown);
+    const continues = failure.tag === FailureTag.Rejected && index < stimuli.length - 1;
     if (!continues) return [trace, name, views];
   }
   return [trace, "committed", views];
@@ -616,7 +617,7 @@ function populationRun(scenarioJson: unknown, sources: readonly DeploymentSource
   const population = runInstances(hooks, admit, stimuli);
   if (!population.ok) throw new Error(`${where}: ${population.error}`);
   const rendered = populationResultJson(observationJson, scenarioId, population.value);
-  if (!rendered.ok) throw new Error(`${where}: ${failureCode(rendered.failure)}`);
+  if (!rendered.ok) throw new Error(`${where}: ${failureText(rendered.failure)}`);
   return rendered.value;
 }
 
@@ -644,7 +645,7 @@ function committedState(program: Program, stimuli: readonly unknown[]): State {
   for (const stimulus of stimuli) {
     const [commandId, input] = stimulusOf(stimulus, "fixture");
     const outcome = step(hooks, program, current, input);
-    if (!outcome.ok) throw new Error(`fixture-stimulus-not-committed: ${commandId} ${failureCode(outcome.failure)}`);
+    if (!outcome.ok) throw new Error(`fixture-stimulus-not-committed: ${commandId} ${failureText(outcome.failure)}`);
     current = outcome.value;
   }
   if (current === null) throw new Error("fixture-without-instance");
@@ -804,6 +805,8 @@ function evaluationAnswer(batchCase: unknown): JsonValue {
       return { failure: evaluation.code };
     case EvaluationTag.Unsupported:
       return { unsupported: evaluation.code };
+    case EvaluationTag.Request:
+      return { request: hostRequestToJson(evaluation.request) };
   }
   return assertNever(evaluation);
 }

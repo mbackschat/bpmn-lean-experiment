@@ -39,6 +39,7 @@ import {
   type Result,
   type ScopeOccurrenceId,
   type State, orderedGet, ownVariableSet,
+  requested,
 } from "../state.js";
 import { EvaluationTag, evalContext, subscriptionOf, type Ctx } from "../hooks.js";
 import { criteriaRefusal } from "../state/criteria.js";
@@ -219,6 +220,8 @@ function keyValue(ctx: Ctx, context: EvalContext, criterion: CorrelationCriterio
       return failed(FailureTag.RolledBack, evaluation.code);
     case EvaluationTag.Unsupported:
       return failed(FailureTag.Unsupported, evaluation.code);
+    case EvaluationTag.Request:
+      return requested(evaluation.request);
   }
   return assertNever(evaluation);
 }

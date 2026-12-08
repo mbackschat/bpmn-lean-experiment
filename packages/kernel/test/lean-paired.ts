@@ -164,6 +164,16 @@ export function step(program: Program, state: State | null, input: Input): Outco
   return outcome;
 }
 
+/**
+ * The runner's run of `stimuli` over `program` (`ungatedRun` past an admission refusal, else a host-view run), whose
+ * harness failure throws as the replay's is an `{error}`.
+ */
+export function runStimuli(program: Program, stimuli: readonly unknown[]): unknown {
+  const batchCase = run(program, stimuli, true);
+  record(batchCase);
+  return kernelTesting.runBatchCase(batchCase);
+}
+
 /** The host view of a committed state, which the run that committed it replays. */
 export function hostView(program: Program, state: State): ReturnType<typeof kernel.hostView> {
   wireOf(pathOf, state, "state");

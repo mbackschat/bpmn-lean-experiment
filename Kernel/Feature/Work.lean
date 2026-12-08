@@ -94,6 +94,7 @@ def fieldValue (ctx : Ctx) (context : EvalContext) : ValueSource → Except Fail
     | .value value => .ok value
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
 
 /-- An optional field read by `field`; an absent one is unset. -/
 def declaredField {α : Type} (ctx : Ctx) (context : EvalContext) (field : Value → Except Failure (Option α)) :

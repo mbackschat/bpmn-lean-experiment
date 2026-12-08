@@ -27,7 +27,7 @@ import { conditionalStartVerdict } from "../population/conditions.js";
 import { deploymentSummary, type DeploymentSummary } from "../population/deploy.js";
 import { timerStartCheck } from "../population/timers.js";
 import {
-  decoded, fanOutEntryJson, failureFields, natural, publicationFromJson, receiverFromJson, receiverJson,
+  decoded, fanOutEntryJson, failureFields, harnessRecorded, natural, publicationFromJson, receiverFromJson, receiverJson,
 } from "./population.js";
 import { arrayField, field, nullable, referenceJson, requiredString } from "./wire.js";
 
@@ -214,7 +214,7 @@ export function reachAnswers(hooks: Hooks, program: Program, state: State, input
   return arrayField(input, "targets", where).map((json): JsonValue => {
     const reached = reachOccurrence(hooks, program, current, signal, variables, issuer, occurrenceRef(json), atMs);
     if (reached.skipped) return { skipped: true };
-    if (!reached.outcome.ok) return failureFields(reached.outcome.failure);
+    if (!reached.outcome.ok) return failureFields(harnessRecorded(reached.outcome.failure));
     current = reached.outcome.value;
     return { outcome: "committed" };
   });
@@ -228,7 +228,7 @@ export function messageReceiversAnswer(hooks: Hooks, program: Program, state: St
   const receivers = messageReceivers(hooks, program, state, publicationFromJson(field(input, "publication", where), where));
   return receivers.ok
     ? receivers.value.map(([ref, channel]) => ({ occurrence: referenceJson(ref), channel: channelToJson(channel) }))
-    : failureFields(receivers.failure);
+    : failureFields(harnessRecorded(receivers.failure));
 }
 
 /** `messageStartCandidates` of a program for the address of a `publication`: each start with its channel. */
@@ -246,8 +246,9 @@ export function conditionalVerdictAnswer(hooks: Hooks, program: Program, input: 
     instanceId: requiredString(input, "instanceId", where), startEvent: requiredString(input, "startEvent", where),
     variables: bindingsOf(input, "variables"), trigger: { tag: StartTriggerTag.Condition },
     businessKey: nullableAt(input, "businessKey", stringValue), atMs: natural(input, "atMs", where), conditionChoices: [], issuer: null,
+    answers: [],
   });
-  return verdict.ok ? { holds: verdict.value } : failureFields(verdict.failure);
+  return verdict.ok ? { holds: verdict.value } : failureFields(harnessRecorded(verdict.failure));
 }
 
 /**

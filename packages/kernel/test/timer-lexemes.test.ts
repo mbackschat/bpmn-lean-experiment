@@ -70,14 +70,14 @@ function deadline(state: State, element: string): number | null {
 /** Arm `Wait` (after `Delay` fired at its deadline) and return the state. */
 function armed(program: Program, delay: string | null): State {
   const started = run(program, null, { kind: "start", commandId: "start", instanceId: "I", variables: [] });
-  assert.ok(started.ok, started.ok ? "" : started.failure.code);
+  assert.ok(started.ok, JSON.stringify(started));
   if (delay === null) return started.value;
   const at = deadline(started.value, "Delay");
   assert.notEqual(at, null);
   const fired = run(program, started.value, {
     kind: "timerFire", commandId: "delay", logicalTimeMs: at, occurrence: { processInstanceId: "I", elementId: "Delay", activation: 1 },
   });
-  assert.ok(fired.ok, fired.ok ? "" : fired.failure.code);
+  assert.ok(fired.ok, JSON.stringify(fired));
   return fired.value;
 }
 
@@ -132,7 +132,7 @@ test("a past date keeps its own instant and fires with a later `at`", () => {
   const backward = run(program, state, { kind: "timerFire", commandId: "late", logicalTimeMs: 3_600_000, occurrence });
   assert.deepEqual(backward.ok ? null : backward.failure, { tag: "rejected", code: "logical-time-backward" });
   const fired = run(program, state, { kind: "timerFire", commandId: "late", logicalTimeMs: 3_600_000, at: 7_200_000, occurrence });
-  assert.ok(fired.ok, fired.ok ? "" : fired.failure.code);
+  assert.ok(fired.ok, JSON.stringify(fired));
 });
 
 const refused: ReadonlyArray<readonly [Json, string]> = [

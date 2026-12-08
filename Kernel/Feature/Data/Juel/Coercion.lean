@@ -34,6 +34,8 @@ inductive JVal where
 inductive Stop where
   | failure (code : String)
   | unsupported (code : String)
+  /-- A script leaf of a structured value needs its host's answer (`Data.parameterNode`); JUEL itself never asks. -/
+  | request (request : HostRequest)
 
 abbrev Eval (α : Type) := Except Stop α
 

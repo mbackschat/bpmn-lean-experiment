@@ -30,6 +30,8 @@ import {
   DeliveryTriggerTag,
   EffectOutcomeTag,
   FailureTag,
+  HostAnswerTag,
+  HostRequestTag,
   InputTag,
   SignalAddressTag,
   SignalReach,
@@ -40,18 +42,24 @@ import {
   type ConditionChoice,
   type CorrelationMatch,
   type CriterionTarget,
+  type Answers,
   type DeliveryTrigger,
   type EffectOutcome,
-  type Failure,
+  type HostAnswer,
+  type HostRequest,
   type RecordedFailure,
   type Input,
   type Issuer,
   type MessageChannel,
   type OccurrenceRef,
   type SignalAddress,
+  type ScriptRequest,
   type StartTrigger,
+  sameKey,
 } from "../../state.js";
-import { assertNever, compareStrings, type ElementId, type Value } from "../types.js";
+import {
+  ValueTag, assertNever, compareStrings, defaultBounds, utf8ByteSize, withinJavaInt, type ElementId, type Value,
+} from "../types.js";
 
 /** A string field read through `getObjValAs?`, which reads an absent key as `null`. */
 function stringField(json: unknown, key: string): Decoded<string> {
@@ -425,14 +433,104 @@ function optionalIssuer(json: unknown): Issuer | null {
   return issuer === undefined ? null : issuerFromJson(issuer);
 }
 
+/** A script request, `{format, source, bindings}`, its bindings in the canonical `bindings` order. */
+function scriptRequestFromJson(json: unknown): ScriptRequest {
+  fields(json, ["format", "source", "bindings"]);
+  return { format: get(stringField(json, "format")), source: get(stringField(json, "source")), bindings: bindingsAt(json, "bindings") };
+}
+
+/** The members `scriptRequestFromJson` reads back. */
+export function scriptRequestToJson(request: ScriptRequest): JsonValue {
+  return { format: request.format, source: request.source, bindings: bindingsToJson(request.bindings) };
+}
+
+/** A host request as a harness reports it, `{kind: "script", request}`. */
+export function hostRequestToJson(request: HostRequest): JsonValue {
+  switch (request.tag) {
+    case HostRequestTag.Script:
+      return { kind: "script", request: scriptRequestToJson(request.payload) };
+  }
+  return assertNever(request.tag);
+}
+
+/**
+ * Whether an answered value lies in the Script value domain (SCRIPT-SEMANTICS-SPEC, selected contract, item 5): null,
+ * for `undefined` and `null` alike, a Boolean, an Integer in Java's non-negative `int` range, or a String within the
+ * portable String bound.
+ */
+function scriptDomain(value: Value): boolean {
+  switch (value.tag) {
+    case ValueTag.Null:
+    case ValueTag.Bool:
+      return true;
+    case ValueTag.Int:
+      return value.value >= 0 && withinJavaInt(value.value);
+    case ValueTag.String:
+      return utf8ByteSize(value.value) <= defaultBounds.textBytes;
+    case ValueTag.Decimal:
+    case ValueTag.Double:
+    case ValueTag.Date:
+    case ValueTag.StringList:
+    case ValueTag.List:
+    case ValueTag.Map:
+      return false;
+  }
+  return assertNever(value);
+}
+
+/**
+ * A host's answer forms: `{kind: "value", value}` inside the Script value domain, `{kind: "thrown", message}` or
+ * `{kind: "unsupported", code}`.
+ */
+const hostAnswers = kindTable<HostAnswerTag, (json: unknown) => HostAnswer>({
+  [HostAnswerTag.Value]: (json) => {
+    fields(json, ["kind", "value"]);
+    const result = valueAt(present(json, "value"));
+    if (!scriptDomain(result)) throw new Refusal("script answer outside the Script value domain");
+    return { tag: HostAnswerTag.Value, result };
+  },
+  [HostAnswerTag.Thrown]: (json) => {
+    fields(json, ["kind", "message"]);
+    return { tag: HostAnswerTag.Thrown, message: get(stringField(json, "message")) };
+  },
+  [HostAnswerTag.Unsupported]: (json) => {
+    fields(json, ["kind", "code"]);
+    return { tag: HostAnswerTag.Unsupported, code: get(stringField(json, "code")) };
+  },
+});
+
+function hostAnswerFromJson(json: unknown): HostAnswer {
+  const kind = get(kindOf(json));
+  const decode = hostAnswers(kind);
+  if (decode === undefined) throw new Refusal(`unknown script answer kind ${kind}`);
+  return decode(json);
+}
+
+/**
+ * An input's `answers`, `[{request, answer}]`: absent is `[]`. Two answers to one request (`sameKey`) refuse the input,
+ * so the answer a request reads never depends on the list's order.
+ */
+function answersFromJson(json: unknown): Answers {
+  const entries = optionalField(json, "answers");
+  if (entries === undefined) return [];
+  if (!Array.isArray(entries)) throw new Refusal("expected JSON array");
+  const answers = entries.map((entry: unknown) => {
+    fields(entry, ["request", "answer"]);
+    return [scriptRequestFromJson(present(entry, "request")), hostAnswerFromJson(present(entry, "answer"))] as const;
+  });
+  const repeated = answers.some(([request], index) => answers.slice(index + 1).some(([other]) => sameKey(other, request)));
+  if (repeated) throw new Refusal("two answers to one script request");
+  return answers;
+}
+
 /**
  * The firing a start stimulus states when its trigger is a Timer: the start it names, if any, and the due instant its
  * trigger's logical time gives. A single-instance run checks it before the step (`runStep`).
  */
 export type TimerFiring = Readonly<{ startEvent: ElementId | null; dueMs: number }>;
 
-/** What every stimulus states besides its kind's members: its logical time, ranking and issuer. */
-type InputHead = Readonly<{ atMs: number | null; conditionChoices: readonly ConditionChoice[]; issuer: Issuer | null }>;
+/** What every stimulus states besides its kind's members: its logical time, ranking, issuer and script answers. */
+type InputHead = Readonly<{ atMs: number | null; conditionChoices: readonly ConditionChoice[]; issuer: Issuer | null; answers: Answers }>;
 
 type InputReader = (json: unknown, head: InputHead) => readonly [Input, TimerFiring | null];
 
@@ -493,12 +591,12 @@ function inputFromJson(json: unknown, kind: string, head: InputHead): readonly [
 
 /** Each input kind's required and optional members besides `kind` and `commandId`. */
 const stimulusForms = kindTable<InputTag, readonly [readonly string[], readonly string[]]>({
-  [InputTag.Start]: [["instanceId", "variables"], ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer"]],
-  [InputTag.Command]: [["occurrence", "action"], ["at", "conditionChoices", "issuer"]],
-  [InputTag.Deliver]: [["occurrence", "trigger"], ["correlation", "payload", "variables", "at", "conditionChoices", "issuer"]],
-  [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices", "issuer"]],
-  [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices", "issuer"]],
-  [InputTag.CancelInstance]: [["processInstanceId"], ["at", "conditionChoices", "issuer"]],
+  [InputTag.Start]: [["instanceId", "variables"], ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers"]],
+  [InputTag.Command]: [["occurrence", "action"], ["at", "conditionChoices", "issuer", "answers"]],
+  [InputTag.Deliver]: [["occurrence", "trigger"], ["correlation", "payload", "variables", "at", "conditionChoices", "issuer", "answers"]],
+  [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices", "issuer", "answers"]],
+  [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices", "issuer", "answers"]],
+  [InputTag.CancelInstance]: [["processInstanceId"], ["at", "conditionChoices", "issuer", "answers"]],
 });
 
 /** One scenario stimulus with the Timer firing it states, every refusal carrying its strict-decoding code. */
@@ -511,8 +609,11 @@ export function firingStimulusFromJson(json: unknown): Decoded<readonly [string,
     // `at`, the input's logical time in milliseconds, is optional; absent leaves the clock unchanged.
     const at = optionalField(json, "at");
     const atMs = at === undefined ? null : get(nat.decode(at));
-    // `issuer` is decoded on every form, so `step.ts` rejects one a form does not admit (`admitHeadThen`).
-    const [input, firing] = inputFromJson(json, kind, { atMs, conditionChoices: conditionChoicesFromJson(json), issuer: optionalIssuer(json) });
+    // `issuer` is decoded on every form, so `step.ts` rejects one a form does not admit (`admitHeadThen`). `answers` are a
+    // recorded input's, which only the host's request loop authors; a scenario carries none.
+    const [input, firing] = inputFromJson(json, kind, {
+      atMs, conditionChoices: conditionChoicesFromJson(json), issuer: optionalIssuer(json), answers: answersFromJson(json),
+    });
     return [commandId, input, firing] as const;
   });
   return decoded.ok ? decoded : refuseDecoding(coded(decoded.refusal));
@@ -525,11 +626,11 @@ export function stimulusFromJson(json: unknown): Decoded<readonly [string, Input
 }
 
 /** The refusal or failure code a failure carries; the wire carries no cause. */
-export function failureCode(failure: Failure | RecordedFailure): string {
+export function failureCode(failure: RecordedFailure): string {
   return failure.code;
 }
 
-export function failureName(failure: Failure | RecordedFailure): string {
+export function failureName(failure: RecordedFailure): string {
   const tag = failure.tag;
   switch (tag) {
     case FailureTag.Rejected:

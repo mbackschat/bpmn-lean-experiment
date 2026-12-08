@@ -232,6 +232,12 @@ def stimuliOfPopulation (declared : List Declared) (sources : List DeploymentSou
 def failureFields {σ : Type} (failure : FailureOf σ) : List (String × Json) :=
   [("outcome", Json.str (Codec.failureName failure)), ("code", Json.str (Codec.failureCode failure))]
 
+/-- A failure's code in a harness message, or the harness failure a request is (`Failure.recorded`). -/
+def failureText (failure : Failure) : String :=
+  match failure.recorded with
+  | .ok recorded => Codec.failureCode recorded
+  | .error harness => harness
+
 def receiverJson : Population.Receiver → Json
   | .occurrence ref => Json.mkObj [("kind", "occurrence"), ("occurrence", referenceJson ref)]
   | .start deploymentId startEvent =>

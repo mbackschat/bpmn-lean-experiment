@@ -23,7 +23,7 @@ import {
   foldSynchronousEffects,
 } from "@bpmn-lean/differential";
 import {
-  FailureTag, compareScopeOccurrenceId, decodeProgram, elementHeader, failureCode, failureName, hooks, itemKeyText, observationJson,
+  FailureTag, recorded, compareScopeOccurrenceId, decodeProgram, elementHeader, failureCode, failureName, hooks, itemKeyText, observationJson,
   insertItem, insertOccurrence, insertScope, itemList, occurrenceList, orderedEntries, orderedInsert, orderedFilter, orderedFind, recountBusy, scopeList, restoreIndexes, scopeParent, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
@@ -92,9 +92,11 @@ function run(subject: Witness, mutant: Mutant): CanonicalResult {
       }
       failure = observed.failure;
     } else failure = stepped.failure;
-    trace.push({ kind: "command", commandId, outcome: failureName(failure), code: failureCode(failure) }, ...shown);
-    if (failure.tag !== FailureTag.Rejected || index === subject.stimuli.length - 1) {
-      outcome = failureName(failure);
+    const record = recorded(failure);
+    if (!record.ok) throw new Error(record.error);
+    trace.push({ kind: "command", commandId, outcome: failureName(record.value), code: failureCode(record.value) }, ...shown);
+    if (record.value.tag !== FailureTag.Rejected || index === subject.stimuli.length - 1) {
+      outcome = failureName(record.value);
       break;
     }
   }

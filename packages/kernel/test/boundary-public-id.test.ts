@@ -26,7 +26,7 @@ test("a renamed boundary's wait publishes the identifier its author wrote", () =
   const start = stimulusFromJson({ kind: "start", commandId: "start", instanceId: "I", variables: [] });
   assert.ok(start.ok);
   const started = step(decoded.value, null, start.value[1]);
-  assert.ok(started.ok, started.ok ? "" : started.failure.code);
+  assert.ok(started.ok, JSON.stringify(started));
   const elements = hostView(decoded.value, started.value).openWaits.map((wait) => wait.id.element);
   assert.ok(elements.includes("Late"), JSON.stringify(elements));
   assert.ok(!elements.includes("Late@2"), JSON.stringify(elements));

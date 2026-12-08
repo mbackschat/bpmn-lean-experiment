@@ -62,6 +62,7 @@ def resolveName (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
 
 /-- The address a Signal subscription opens with (PC-SIGNAL-02): its `signalRef` under `SignalNames.identifier`, else
 its name (CIB-INT-0028), an expression's resolved once when the subscription opens (CIB-EXT-0041). CIB casts the value to
@@ -83,6 +84,7 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
   -- Admission refuses both (`signal.unspecified`, `signal.unnamed`).
   | .identifier, none, _ => .error (.unsupported "signal-unspecified")
   | .addresses, _, none => .error (.unsupported "signal-unnamed")
@@ -104,6 +106,7 @@ def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failu
         .error (.rolledBack "timer-value-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
 
 /-- A Timer armed at `context.nowMs`, classified by the one Timer lexeme rule (`Kernel.Timer.classify`), the dialect
 of a cycle read from its text as CIB reads it (`CycleBusinessCalendar.java:55`). A lexeme outside the subset is

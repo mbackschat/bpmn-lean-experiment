@@ -467,6 +467,7 @@ def evaluateJuel (context : EvalContext) (nodes : List JuelNode) : Evaluation :=
     match node context nodes.toArray (nodes.length - 1) with
     | .error (.failure code) => .failure code
     | .error (.unsupported code) => .unsupported code
+    | .error (.request request) => .request request
     | .ok result =>
       match (if context.domainChecked then portable context.bounds else siteValue) result with
       | some value => .value value

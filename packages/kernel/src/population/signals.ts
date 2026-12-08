@@ -185,7 +185,7 @@ export function signalStartReceivers(
     if (started === null) return [];
     const probe: StartInput = {
       instanceId: "", startEvent: started[0].id, variables: [], businessKey: null, atMs: null, conditionChoices: [], issuer: null,
-      trigger: { tag: StartTriggerTag.Signal, address, variables },
+      answers: [], trigger: { tag: StartTriggerTag.Signal, address, variables },
     };
     const fired = hooks.startsFired(ctx, probe);
     if (fired.ok && fired.value.length === 0) return [];
@@ -263,7 +263,7 @@ export function reachOccurrence(
     tag: InputTag.Deliver,
     payload: {
       occurrence: target, trigger: { tag: DeliveryTriggerTag.Signal, address, reach: SignalReach.Broadcast },
-      correlation: [], payload: null, variables, atMs, conditionChoices: [], issuer,
+      correlation: [], payload: null, variables, atMs, conditionChoices: [], issuer, answers: [],
     },
   });
   return { skipped: false, outcome };
@@ -461,7 +461,10 @@ export function reachReceiver(
       );
       if (reached.skipped) continue;
       const outcome = reached.outcome;
-      if (!outcome.ok) return { ok: true, value: [instances, { tag: FanOutEntryTag.Failed, target: receiver, failure: recorded(outcome.failure) }, null] };
+      if (!outcome.ok) {
+        const record = recorded(outcome.failure);
+        return record.ok ? { ok: true, value: [instances, { tag: FanOutEntryTag.Failed, target: receiver, failure: record.value }, null] } : record;
+      }
       const stepped = instances.map((other, at) => (at === index ? { ...member, state: outcome.value } : other));
       return { ok: true, value: [stepped, { tag: FanOutEntryTag.Delivered, target }, [outcome.value, member.deployment.program]] };
     }
@@ -474,7 +477,7 @@ export function reachReceiver(
   const started = startInstance(hooks, deployment, receiver.startEvent, {
     instanceId: emissionStartedId(emission, commandId, receiver.deploymentId, receiver.startEvent), startEvent: header.id, variables: [],
     trigger: { tag: StartTriggerTag.Signal, address: emission.address, variables: emission.variables },
-    businessKey: emission.businessKey, atMs, conditionChoices: [], issuer: emission.issuer,
+    businessKey: emission.businessKey, atMs, conditionChoices: [], issuer: emission.issuer, answers: [],
   });
   if (!started.ok) return started;
   const [instance, entry] = started.value;

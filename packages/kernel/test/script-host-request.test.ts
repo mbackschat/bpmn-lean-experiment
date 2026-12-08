@@ -1,0 +1,143 @@
+/**
+ * Host-evaluated script values inside a transition (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition"):
+ * a micro-step that reaches a script whose answer the input does not carry ends the input in a request, and an input
+ * that carries the answer evaluates through it. Admission refuses every script site (`mapping.parameter.script`), so
+ * every step here runs ungated; the expectations are the contract's, not CIB answers.
+ *
+ * `Start -> T -> End`, `T` a User Task whose input or output parameter is a `camunda:script`, under the JUEL evaluator
+ * and CIB's output context.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { decodeProgram, hostViewJson, runStimuli, step, stimulusFromJson } from "./lean-paired.ts";
+import type { Program, State } from "@bpmn-lean/kernel";
+
+import { activity, append, base, flow, literalValue, mapping, structuredMapping, task, userWork, wired, withFlows, withOptions } from "./admission-refusal-support.ts";
+import type { Json } from "./admission-refusal-support.ts";
+
+const cibOptions = {
+  evaluator: "juel", undeclaredWrite: "atInstanceRoot", outputContext: "activityScope", submission: "installsVariables", structuredParameters: "built",
+};
+const source = "a + b";
+const script = (text = source): Json => ({ script: { payload: { format: "javascript", source: text, resource: null } } });
+const integer = (value: number): Json => ({ kind: "integer", value });
+const wireBinding = (name: string, value: Json): Json => ({ name, value });
+const startVariables = [wireBinding("a", integer(1)), wireBinding("b", integer(2))];
+
+function program(env: Json, options: Json = {}, next = false): Program {
+  let json = task(activity("T", userWork(), env))(base());
+  // `T -> N -> E` keeps the instance open after `T` completes, so the root's variables stay observable.
+  if (next) json = withFlows(append({ ...json, flows: (json.flows as Json[]).filter((item) => item.id !== "f2") }, activity("N", userWork())),
+    flow("f2", "T", "N"), flow("f3", "N", "E"));
+  const decoded = decodeProgram(wired(withOptions(json, { ...cibOptions, ...options })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+}
+
+const startJson = (answers: Json[] | null = null): Json =>
+  ({ commandId: "c", kind: "start", instanceId: "I", variables: startVariables, ...(answers === null ? {} : { answers }) });
+
+const stimulus = (raw: Json) => {
+  const decoded = stimulusFromJson(raw);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value[1];
+};
+
+/** An answer to the script `text` over `bindings`, in its wire form. */
+const answer = (bindings: Json[], reply: Json, text = source): Json =>
+  ({ request: { format: "javascript", source: text, bindings }, answer: reply });
+/** The bindings the input parameter's script sees: the start variables in name order. */
+const seen = [wireBinding("a", integer(1)), wireBinding("b", integer(2))];
+
+type OpenView = { openWaits: { userTask: { inputs: unknown } }[] };
+const inputsOf = (keyed: Program, state: State): unknown => (hostViewJson(keyed, state) as OpenView).openWaits[0]!.userTask.inputs;
+
+const kernelInt = (value: number): Json => ({ tag: "int", value });
+
+test("a script parameter without an answer ends the input in its request: its format, source and bindings", () => {
+  const keyed = program({ inputs: [structuredMapping("x", [script()])] });
+  assert.deepEqual(step(keyed, null, stimulus(startJson())), { ok: false, failure: { tag: "request", request: {
+    tag: "script", payload: { format: "javascript", source, bindings: [["a", kernelInt(1)], ["b", kernelInt(2)]] },
+  } } });
+});
+
+test("an output parameter's script sees each name once, the activity's own binding over the root's, in name order", () => {
+  const keyed = program({
+    inputs: [mapping("z", literalValue(integer(0))), mapping("a", literalValue(integer(5)))], outputs: [structuredMapping("y", [script()])],
+  }, {}, true);
+  const started = step(keyed, null, stimulus(startJson()));
+  assert.ok(started.ok, JSON.stringify(started));
+  const completed = step(keyed, started.value, stimulus({
+    commandId: "d", kind: "command", occurrence: { processInstanceId: "I", elementId: "T", activation: 1 },
+    action: { kind: "completeUserTask", values: [] },
+  }));
+  assert.deepEqual(completed, { ok: false, failure: { tag: "request", request: {
+    tag: "script", payload: { format: "javascript", source, bindings: [["a", kernelInt(5)], ["b", kernelInt(2)], ["z", kernelInt(0)]] },
+  } } });
+});
+
+test("an answered script parameter takes the answer's value", () => {
+  const keyed = program({ inputs: [structuredMapping("x", [script()])] });
+  const outcome = step(keyed, null, stimulus(startJson([answer(seen, { kind: "value", value: integer(3) })])));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(inputsOf(keyed, outcome.value), [{ name: "x", value: integer(3) }]);
+});
+
+test("a null answer writes a null variable", () => {
+  const keyed = program({ inputs: [structuredMapping("x", [script()])] });
+  const outcome = step(keyed, null, stimulus(startJson([answer(seen, { kind: "value", value: { kind: "null" } })])));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(inputsOf(keyed, outcome.value), [{ name: "x", value: { kind: "null" } }]);
+});
+
+test("a thrown answer rolls the input back as script-thrown", () => {
+  const keyed = program({ inputs: [structuredMapping("x", [script()])] });
+  assert.deepEqual(step(keyed, null, stimulus(startJson([answer(seen, { kind: "thrown", message: "boom" })]))),
+    { ok: false, failure: { tag: "rolledBack", code: "script-thrown" } });
+});
+
+test("an unsupported answer ends the input unsupported with the answer's code", () => {
+  const keyed = program({ inputs: [structuredMapping("x", [script()])] });
+  assert.deepEqual(step(keyed, null, stimulus(startJson([answer(seen, { kind: "unsupported", code: "script-deadline" })]))),
+    { ok: false, failure: { tag: "unsupported", code: "script-deadline" } });
+});
+
+test("an answer to other bindings or another source answers nothing, so the script is requested", () => {
+  const keyed = program({ inputs: [structuredMapping("x", [script()])] });
+  const other = [answer([wireBinding("a", integer(1)), wireBinding("b", integer(3))], { kind: "value", value: integer(4) }),
+    answer(seen, { kind: "value", value: integer(4) }, "a - b")];
+  const outcome = step(keyed, null, stimulus(startJson(other)));
+  assert.equal(outcome.ok ? null : outcome.failure.tag, "request");
+});
+
+test("a run that needs more answers than Bounds.scriptAnswers ends unsupported as script-answer-bound", () => {
+  const bounds = {
+    containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
+    scriptAnswers: 1,
+  };
+  const keyed = program({ inputs: [structuredMapping("x", [script()]), structuredMapping("y", [script("a * b")])] }, { bounds });
+  assert.deepEqual(step(keyed, null, stimulus(startJson([answer(seen, { kind: "value", value: integer(3) })]))),
+    { ok: false, failure: { tag: "unsupported", code: "script-answer-bound" } });
+  const first = step(keyed, null, stimulus(startJson()));
+  assert.equal(first.ok ? null : first.failure.tag, "request");
+});
+
+test("a request that reaches the runner's recorder is a harness failure, never a recorded outcome", () => {
+  const keyed = program({ inputs: [structuredMapping("x", [script()])] });
+  assert.throws(() => runStimuli(keyed, [startJson()]), { message: "host-request-unanswered" });
+});
+
+test("the stimulus codec refuses two answers to one request, whatever their replies", () => {
+  const twice = stimulusFromJson(startJson([answer(seen, { kind: "value", value: integer(3) }), answer(seen, { kind: "thrown", message: "x" })]));
+  assert.deepEqual(twice, { ok: false, refusal: "codec.malformed: two answers to one script request" });
+});
+
+test("the stimulus codec refuses an answered value outside the Script value domain", () => {
+  for (const value of [integer(-1), integer(2147483648), { kind: "list", value: [] }, { kind: "string", value: "x".repeat(1025) }]) {
+    assert.deepEqual(stimulusFromJson(startJson([answer(seen, { kind: "value", value })])),
+      { ok: false, refusal: "codec.malformed: script answer outside the Script value domain" }, JSON.stringify(value));
+  }
+  assert.deepEqual(stimulusFromJson(startJson([answer(seen, { kind: "returned", value: integer(1) })])),
+    { ok: false, refusal: "codec.malformed: unknown script answer kind returned" });
+});

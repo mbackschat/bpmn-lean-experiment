@@ -18,9 +18,11 @@ def occurrence (program : Program) (state : State) (item : OpenItem) : Occurrenc
   { processInstanceId := (state.instanceOf item.scope).text, element := program.publicId item.element
     activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0 }
 
-/-- The code a refusal carries. -/
+/-- The code a refusal carries. A request carries none: the empty text sorts before every code, so a scan that reaches
+one leaves the publication to `refusalOf`'s harness failure whatever else it refuses. -/
 def refusalCode : Failure → String
   | .rejected code _ | .rolledBack code | .semanticFailure _ code | .unsupported code => code
+  | .request _ => ""
 
 /-- The refusal with the least code in the codes' string order, so the code a publication reports never depends on the
 order its candidates are scanned in; of two refusals with one code the first is kept, which only a scan's refusal kinds
@@ -39,7 +41,9 @@ the publication with the least such refusal (`leastRefusal`): the refusal is the
 Criteria `criteriaRefusal` refuses are the command's refusal too, which the caller decides before this scan. -/
 def messageReceivers (hooks : Hooks) (program : Program) (state : State) (publication : Publication) :
     Except Failure (List (OccurrenceRef × MessageChannel)) :=
-  let ctx := Step.issuerContext hooks program publication.issuer
+  -- A publication carries no answers: a population-level script needs the host's request loop over publications first
+  -- (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 9), so a scan's request is unanswerable.
+  let ctx := Step.issuerContext hooks program publication.issuer []
   let verdicts := (itemsInOrder ctx.positionLe state.openItems).filterMap fun item =>
     let view := item.kind.view
     let channel? := match publication.message with
@@ -98,7 +102,7 @@ def startInstance (hooks : Hooks) (deployment : Deployment) (publicStart : Strin
   let some version := deployment.version? deployment.key | throw "deployment-without-version"
   match Step.step hooks deployment.program none (.start input) with
   | .ok state => pure (some { deployment, state }, .started input.instanceId deployment.deploymentId version publicStart)
-  | .error failure => pure (none, .failed (.start deployment.deploymentId publicStart) failure.recorded)
+  | .error failure => pure (none, .failed (.start deployment.deploymentId publicStart) (← failure.recorded))
 
 /-- Start `deployment`'s instance at `startEvent` for a publication at `atMs`: the start input names the start, so the
 start step rechecks its channel, and carries the payload, variables and business key. -/
@@ -120,6 +124,7 @@ def refusalOf : Failure → Except String Resolution
   | .rejected code _ => pure (.rejected code)
   | .unsupported code => pure (.unsupported code)
   | .rolledBack _ | .semanticFailure _ _ => throw "publication-refusal-not-command-level"
+  | .request _ => throw "publication-request-unanswered"
 
 /-- Route one publication at `atMs` (PC-MESSAGE-02, PC-MESSAGE-08): unless start-only, deliver to its sole receiver
 among the instances of its selected deployment, or of every deployment without a selector; when there is none and it
@@ -162,7 +167,7 @@ def publish (hooks : Hooks) (registry : List Deployment) (instances : List Insta
     | some member =>
       match Step.step hooks member.deployment.program (some member.state) delivery with
       | .ok state => pure (instances.set index { member with state }, .committed target [], some state.instanceId)
-      | .error failure => pure (instances, .failed target failure.recorded, none)
+      | .error failure => pure (instances, .failed target (← failure.recorded), none)
   | _ :: _ :: _ => pure (instances, .ambiguous, none)
   | [] =>
     if publication.mode == .executionsOnly then return (instances, .noMatch, none)

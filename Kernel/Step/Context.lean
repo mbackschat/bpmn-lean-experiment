@@ -27,9 +27,13 @@ def context (hooks : Hooks) (program : Program) : Ctx :=
   { program, evaluate := hooks.evaluate none, construct := hooks.construct none, catches := hooks.catches,
     eventStart := hooks.eventStart, scopeRole }
 
-/-- `context` for a call `issuer` makes: the evaluator reads it, so `Ctx.evaluate` keeps its type and every law over it
-holds for every issuer. -/
-def issuerContext (hooks : Hooks) (program : Program) (issuer : Option Issuer) : Ctx :=
-  { context hooks program with issuer, evaluate := hooks.evaluate issuer, construct := hooks.construct issuer }
+/-- `context` for a call `issuer` makes with the script `answers` its input carries: the evaluator reads both, so
+`Ctx.evaluate` keeps its type and every law over it holds for every issuer and answer set. The one place answers enter
+evaluation: it sets them on every context a hook evaluates in, so no hook passes or drops them. -/
+def issuerContext (hooks : Hooks) (program : Program) (issuer : Option Issuer) (answers : Answers) : Ctx :=
+  { context hooks program with
+    issuer
+    evaluate := fun reads => hooks.evaluate issuer { reads with answers }
+    construct := fun reads => hooks.construct issuer { reads with answers } }
 
 end Kernel.Step

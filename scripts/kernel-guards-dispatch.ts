@@ -58,6 +58,9 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   // owner decision 2026-11-17: the sites measured once its catch-alls were gone; one above Lean's 22, because the
   // method-argument readers switch over a `JVal` where Lean matches an `Option JVal`.
   JValTag: 23,
+  // SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 8 (decided 2026-12-08): `step.ts` owns the
+  // one site; none exists until the request loop lands, so Lean's budget list, which requires a site, has no entry yet.
+  HostRequestTag: 1,
 };
 
 export type GuardedType = Readonly<{ lean: string; enumName: string | null; owners: readonly string[]; leanOwners: readonly string[] }>;

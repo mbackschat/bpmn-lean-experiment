@@ -94,7 +94,7 @@ def apply (hooks : Hooks) (admission : Program → Option String) (progress : Pr
     | some deployment =>
       let before := (progress.instances.find? (·.state.instanceId == instanceId)).map (·.state)
       match Step.step hooks deployment.program before input with
-      | .error failure => .ok (failed failure.recorded)
+      | .error failure => do pure (failed (← failure.recorded))
       | .ok state => do
         let others := progress.instances.filter (·.state.instanceId != instanceId)
         let fanning ← cascadeOf hooks progress.registry commandId state.logicalTimeMs cascadeBound

@@ -97,6 +97,7 @@ import {
   SemanticCause,
   semanticFailure,
   type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf, marks,
+  requested,
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
@@ -187,6 +188,8 @@ function fieldValue(ctx: Ctx, context: EvalContext, source: ValueSource): Result
           return failed(FailureTag.RolledBack, evaluation.code);
         case EvaluationTag.Unsupported:
           return failed(FailureTag.Unsupported, evaluation.code);
+        case EvaluationTag.Request:
+          return requested(evaluation.request);
       }
       return assertNever(evaluation);
     }

@@ -171,7 +171,10 @@ function apply(hooks: Hooks, admission: (program: Program) => string | null, pro
       if (deployment === null) return { ok: true, value: failed({ tag: FailureTag.Rejected, code: "definition-not-deployed" }) };
       const before = progress.instances.find((member) => member.state.instanceId === stimulus.instanceId)?.state ?? null;
       const stepped = step(hooks, deployment.program, before, stimulus.input);
-      if (!stepped.ok) return { ok: true, value: failed(recorded(stepped.failure)) };
+      if (!stepped.ok) {
+        const record = recorded(stepped.failure);
+        return record.ok ? { ok: true, value: failed(record.value) } : record;
+      }
       const others = progress.instances.filter((member) => member.state.instanceId !== stimulus.instanceId);
       const fanned = cascadeOf(hooks, progress.registry, stimulus.commandId, stepped.value.logicalTimeMs, cascadeBound,
         [...others, { deployment, state: stepped.value }], stimulus.instanceId);

@@ -73,6 +73,7 @@ import {
   SignalAddressTag,
   type State,
   orderedSelect,
+  requested,
 } from "../../state.js";
 import {
   EvaluationTag, clearInside, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
@@ -197,6 +198,8 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
               return failed(FailureTag.RolledBack, evaluation.code);
             case EvaluationTag.Unsupported:
               return failed(FailureTag.Unsupported, evaluation.code);
+            case EvaluationTag.Request:
+              return requested(evaluation.request);
           }
           return assertNever(evaluation);
         }

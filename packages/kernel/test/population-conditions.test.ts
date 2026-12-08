@@ -217,7 +217,8 @@ function drive(programs: readonly Json[], starts: readonly Json[], variables: re
       const outcome = step(read.value, null, input.value[1]);
       entry = outcome.ok
         ? { kind: "started", instanceId, deploymentId, version: 1, startEvent }
-        : { kind: "failed", target: receiver, outcome: outcome.failure.tag, code: outcome.failure.code };
+        : { kind: "failed", target: receiver, outcome: outcome.failure.tag,
+          code: "code" in outcome.failure ? outcome.failure.code : assert.fail(JSON.stringify(outcome)) };
     }
     ops.push({ op: "record", entry, intents: [], emitter: instanceId });
   }

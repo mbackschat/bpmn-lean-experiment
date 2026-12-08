@@ -47,7 +47,7 @@ function timers(state: State, element: string): Array<{ detail: Timer }> {
 
 function started(program: Program): State {
   const outcome = run(program, null, { kind: "start", commandId: "start", instanceId: "I", variables: [] });
-  assert.ok(outcome.ok, outcome.ok ? "" : outcome.failure.code);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
   return outcome.value;
 }
 
@@ -68,7 +68,7 @@ test("a finite cycle fires n times, one period apart, counting down what remains
     assert.ok(open !== undefined);
     seen.push([open.detail.deadlineMs, open.detail.recurrence?.remaining ?? null]);
     const fired = fire(program, state, "B", at, activation);
-    assert.ok(fired.ok, fired.ok ? "" : fired.failure.code);
+    assert.ok(fired.ok, JSON.stringify(fired));
     state = fired.value;
   }
   assert.deepEqual(seen, [[10_000, 3], [20_000, 2], [30_000, 1]]);
@@ -95,7 +95,7 @@ test("a Cron cycle fires at each next match after the deadline it fired at", () 
     { deadlineMs: 30_000, recurrence: { rule: { tag: "cron", text: "0/30 * * * * ?" }, remaining: null, repeatOffsetMs: 0 }, retries: null },
   ]);
   const fired = fire(program, state, "B", 30_000, 1);
-  assert.ok(fired.ok, fired.ok ? "" : fired.failure.code);
+  assert.ok(fired.ok, JSON.stringify(fired));
   state = fired.value;
   assert.deepEqual(timers(state, "B").map((open) => open.detail.deadlineMs), [60_000]);
 });

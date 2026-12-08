@@ -23,6 +23,7 @@ import {
   hostView,
   hostViewJson,
   observationJson,
+  recorded,
   runPopulation,
   step,
   stimuliOfPopulation,
@@ -113,7 +114,9 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
         }
         const stepped = step(hooks, deployment.program, chain?.state ?? null, stimulus.input);
         if (!stepped.ok) {
-          inputFailures.push({ commandId: stimulus.commandId, outcome: failureName(stepped.failure), code: failureCode(stepped.failure) });
+          const record = recorded(stepped.failure);
+          if (!record.ok) throw new Error(record.error);
+          inputFailures.push({ commandId: stimulus.commandId, outcome: failureName(record.value), code: failureCode(record.value) });
           break;
         }
         chains.set(stimulus.instanceId, { deploymentId: deployment.deploymentId, program: deployment.program, state: stepped.value });
@@ -147,7 +150,7 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
   const processStates = [...chains.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([, chain]) => {
       const observed = observationJson(chain.program, chain.state);
-      if (!observed.ok) throw new Error(`a chain's observation failed: ${failureCode(observed.failure)}`);
+      if (!observed.ok) throw new Error(`a chain's observation failed: ${JSON.stringify(observed.failure)}`);
       return observed.value as JsonValue;
     });
   return {

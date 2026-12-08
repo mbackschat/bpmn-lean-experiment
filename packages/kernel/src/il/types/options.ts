@@ -629,11 +629,18 @@ export interface Bounds {
    * (HD7).
    */
   readonly instanceIdentityBytes: number;
+  /**
+   * Answers to script requests one input carries at most: a run that needs one more ends `unsupported`
+   * (`script-answer-bound`), so the host's reruns of one input stay bounded and one kernel run of the recorded input
+   * reproduces the outcome (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 7).
+   */
+  readonly scriptAnswers: number;
 }
 
 /** Lean's `Bounds` defaults, the one place TypeScript writes their figures. */
 export const defaultBounds: Bounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
+  scriptAnswers: 64,
 };
 
 /**

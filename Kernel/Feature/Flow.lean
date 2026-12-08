@@ -55,6 +55,7 @@ def condition (ctx : Ctx) (context : EvalContext) (candidate : FlowId) : Except 
           .error (.rolledBack "condition-not-boolean")
       | .failure code => .error (.rolledBack code)
       | .unsupported code => .error (.unsupported code)
+      | .request request => .error (.request request)
 
 /-- The candidates whose condition holds, in order; the first failure stops the filter. -/
 def holding (ctx : Ctx) (context : EvalContext) : List FlowId → Except Failure (List FlowId)

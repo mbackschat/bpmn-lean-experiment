@@ -137,6 +137,7 @@ def KeyVerdict (evaluation : Evaluation) (verdict : Except Failure String) : Pro
     (code = "unknown-variable" ∧ verdict = .error (.unsupported "correlation-key-unbound")) ∨
       (code ≠ "unknown-variable" ∧ verdict = .error (.rolledBack code))
   | .unsupported code => verdict = .error (.unsupported code)
+  | .request request => verdict = .error (.request request)
 
 /-! ## Non-vacuity
 

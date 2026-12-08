@@ -68,6 +68,7 @@ import {
   SemanticCause,
   semanticFailure, type OccurrenceId, parkedLeastBy, orderedHas, compareOccurrenceId,
   occurrenceIdParts, ownedBy, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
+  requested,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
@@ -112,6 +113,8 @@ function condition(ctx: Ctx, context: EvalContext, candidate: FlowId): Result<bo
       return failed(FailureTag.RolledBack, evaluation.code);
     case EvaluationTag.Unsupported:
       return failed(FailureTag.Unsupported, evaluation.code);
+    case EvaluationTag.Request:
+      return requested(evaluation.request);
   }
   return assertNever(evaluation);
 }

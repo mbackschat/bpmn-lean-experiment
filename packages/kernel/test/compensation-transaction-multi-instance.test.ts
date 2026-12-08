@@ -61,7 +61,7 @@ for (const [order, first, second] of [["first", 1, 2], ["second", 2, 1]] as cons
     assert.deepEqual(waiting(driveFrom(program, items(2), ...both, complete("HW", first))), ["Cancelled"]);
     const late = driveFrom(program, items(2), ...both, complete("HW", first), complete("HW", second));
     assert.ok(!late.ok, JSON.stringify(late));
-    assert.deepEqual([late.failure.tag, late.failure.code], ["rejected", "unknown-user-task"]);
+    assert.deepEqual(late.failure, { tag: "rejected", code: "unknown-user-task" });
   });
 }
 
