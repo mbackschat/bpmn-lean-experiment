@@ -317,6 +317,26 @@ theorem routing_waits {element : Element} (waits : Laws.Flow.WaitsGateway elemen
   obtain ⟨header, payload, instantiation, ⟨gateway, kind⟩⟩ := waits
   simp only [gateway, Option.any_some, Kernel.Admission.Flow.routing, kind]
 
+/-- A Gateway `routing` reads as concurrent is a Parallel or Inclusive one. -/
+theorem forking_of_concurrent {payload : GatewayPayload} (concurrent : (routing payload).concurrent = true) :
+    Laws.Flow.Forking payload.kind := by
+  unfold Kernel.Admission.Flow.routing at concurrent
+  unfold Laws.Flow.Forking
+  cases kind : payload.kind <;> simp_all
+
+theorem concurrent_of_forking {payload : GatewayPayload} (forking : Laws.Flow.Forking payload.kind) :
+    (routing payload).concurrent = true := by
+  unfold Kernel.Admission.Flow.routing
+  rcases forking with parallel | ⟨candidates, default, inclusive⟩
+  · simp only [parallel]
+  · simp only [inclusive]
+
+/-- A Gateway `routing` reads as concurrent and unconditioned is a Parallel one. -/
+theorem parallel_of_routing {payload : GatewayPayload} (concurrent : (routing payload).concurrent = true)
+    (unconditioned : (routing payload).conditional.isNone = true) : payload.kind = .parallel := by
+  unfold Kernel.Admission.Flow.routing at concurrent unconditioned
+  cases kind : payload.kind <;> simp_all
+
 theorem entering_sound {reading : Reading} {program : Program} (faithful : Faithful reading program)
     {element : Element} {visit : Laws.Flow.Visit} (entered : Laws.Flow.Entering program element visit) :
     ofLaw visit ∈ entering reading program element :=

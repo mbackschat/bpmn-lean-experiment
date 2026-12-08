@@ -50,7 +50,7 @@ import {
 import {
   QueuingMechanism, QueuingSite, expressionReads, joined, meets, queuedAt, queuingMechanisms, races, type NameSet,
 } from "../../il/footprint.js";
-import { flowReaches, programEnteredChildren } from "../../il/paths.js";
+import { flowReaches, onward, programEnteredChildren } from "../../il/paths.js";
 import {
   VisitTag,
   anchors,
@@ -87,13 +87,265 @@ import {
 import { awaitsStimulus, flowTargets, leaving, routing } from "../flow.js";
 import { catchersChecked, checkedWalk } from "./check.js";
 
-/** The closure a token on `start` runs in: the work it reaches, stopping where it waits and passing every join (#162). */
-const branchClosure = (reading: Reading, program: Program, start: FlowId): Closure =>
-  checkedWalk(reading, program, { stop: awaitsStimulus, ascends: false }, flowTargets(program, [start]).map(toEnter));
+// Blocks a Parallel join closes (#163). A unit's walk passes every join (#162), except where a Parallel join closes the
+// block its origin begins: there the origin's branches, and two resumptions anchored in two of its regions, stop at the
+// join (KD4, cold interpretation review of 2026-12-08). `sourceBlock` and `entryBlock` recognize such a block: each
+// region is an untrusted search (`spread`), and the answer stands only once checks of the review's clauses accept it,
+// which `Kernel.Laws.Admission.Flow.Concurrency` proves sound. A search cut short by its fuel, a failed check, an
+// Inclusive join and a branch flowing straight into the join all answer no block, so the walk passes the join as before:
+// a forward-compatible restriction, never the meaning of the join.
 
-/** The closure the resumptions in `wakes` run in, which one Signal broadcast may start together. */
-const wakeClosure = (reading: Reading, program: Program, wakes: readonly Visit[]): Closure =>
-  checkedWalk(reading, program, { stop: awaitsStimulus, ascends: false }, wakes);
+/** A block's join and its regions, one per element its origin begins. */
+type Block = readonly [ElementId, readonly (readonly ElementId[])[]];
+
+const targetsOf = (program: Program, flows: readonly FlowId[]): ElementId[] => flows.flatMap((flow) => {
+  const target = programTarget(program, flow);
+  return target === null ? [] : [target];
+});
+
+/**
+ * The flows a token at `id`, an element or a boundary Event, may leave on next: an element's onward flows and its
+ * boundary Events' flows, a boundary Event's own (`Kernel.Laws.Flow.StepsAround`).
+ */
+function around(program: Program, id: ElementId): readonly FlowId[] {
+  const element = programElement(program, id);
+  if (element === null) return programBoundary(program, id)?.[1].outgoing ?? [];
+  return [...onward(program, element), ...(elementEnvelope(element)?.boundaries ?? []).flatMap((entry) => entry.outgoing)];
+}
+
+/**
+ * The elements a token at one of `starts` may reach one step around at a time without entering `stops`, `starts`
+ * outside `stops` included: a search whose fuel bounds its rounds, answered only as far as `closedIn` accepts it.
+ */
+function spread(program: Program, stops: readonly ElementId[], starts: readonly ElementId[]): ElementId[] {
+  let found: ElementId[] = [];
+  let next: readonly ElementId[] = starts;
+  for (let fuel = program.elements.length + 1; fuel > 0; fuel -= 1) {
+    const fresh = [...new Set(next.filter((id) => !stops.includes(id) && !found.includes(id)))];
+    if (fresh.length === 0) return found;
+    found = [...found, ...fresh];
+    next = targetsOf(program, fresh.flatMap((id) => around(program, id)));
+  }
+  return found;
+}
+
+/** Whether every step around from a member of `set` targets a member or one of `stops`. */
+function closedIn(program: Program, stops: readonly ElementId[], set: readonly ElementId[]): boolean {
+  return set.every((id) => around(program, id).every((flow) => {
+    const target = programTarget(program, flow);
+    return target === null || stops.includes(target) || set.includes(target);
+  }));
+}
+
+/** The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). */
+function leavingOn(program: Program, id: ElementId): readonly FlowId[] {
+  const element = programElement(program, id);
+  return element === null ? programBoundary(program, id)?.[1].outgoing ?? [] : onward(program, element);
+}
+
+/** Whether a token at one of `starts` may reach `target`: `false` only where a closed set holding every start lacks it. */
+function mayReach(program: Program, starts: readonly ElementId[], target: ElementId): boolean {
+  const found = spread(program, [], starts);
+  return !(closedIn(program, [], found) && starts.every((id) => found.includes(id))) || found.includes(target);
+}
+
+/**
+ * Whether a token leaving `source`, or one of its boundary Events, may reach the element `target`, or `source` is it
+ * (`Kernel.Laws.Flow.Arrives`).
+ */
+function mayArrive(program: Program, source: Element, target: ElementId): boolean {
+  const id = elementHeader(source).id;
+  const leaving = [id, ...(elementEnvelope(source)?.boundaries ?? []).map((boundary) => boundary.id)];
+  return id === target || mayReach(program, targetsOf(program, leaving.flatMap((from) => leavingOn(program, from))), target);
+}
+
+/**
+ * Whether two tokens may arrive at `element` within one occurrence of its level (`Kernel.Laws.Flow.ArrivesTwice`), read
+ * from closed sets (`mayArrive`), so a search cut short answers yes.
+ */
+function arrivesTwiceChecked(program: Program, element: Element): boolean {
+  const id = elementHeader(element).id;
+  const level = programSiblings(program, elementHeader(element));
+  const started = level.some((child) => elementStart(child) !== null);
+  const begun = (child: Element): boolean => elementStart(child) !== null || (!started && elementBeginsImplicitly(child));
+  const leads = (flow: FlowId): boolean => {
+    const next = programTarget(program, flow);
+    if (next === null) return false;
+    const found = programElement(program, next);
+    return found === null || mayArrive(program, found, id);
+  };
+  return level.filter((child) => begun(child) && mayArrive(program, child, id)).length >= 2 || level.some((other) => {
+    const gateway = elementGateway(other);
+    return ((gateway === null || routing(gateway[1]).concurrent) && elementOutgoing(other).filter(leads).length >= 2) ||
+      (elementEnvelope(other)?.boundaries ?? []).some((boundary) =>
+        (!boundary.interrupting && boundary.outgoing.some(leads)) || boundary.outgoing.filter(leads).length >= 2);
+  });
+}
+
+/**
+ * Whether `element` may send two tokens on at once: a Parallel or Inclusive Gateway, another element with two or more
+ * onward flows, a boundary with two or more flows, or one that does not interrupt and has an outflow.
+ */
+function emitsTwo(program: Program, element: Element): boolean {
+  const gateway = elementGateway(element);
+  return (gateway !== null && routing(gateway[1]).concurrent && gateway[1].outgoing.length >= 2) ||
+    (gateway === null && onward(program, element).length >= 2) ||
+    (elementEnvelope(element)?.boundaries ?? []).some((boundary) =>
+      (!boundary.interrupting && boundary.outgoing.length > 0) || boundary.outgoing.length >= 2);
+}
+
+/**
+ * Whether `element` begins with its level rather than by a token: a start Event, or without one an element that begins
+ * implicitly (`Kernel.Laws.Flow.EnteredChildren`).
+ */
+function begunOnEntry(program: Program, element: Element): boolean {
+  return elementStart(element) !== null ||
+    (!programSiblings(program, elementHeader(element)).some((other) => elementStart(other) !== null) && elementBeginsImplicitly(element));
+}
+
+/** Whether `element` is a Parallel join of `count` incoming flows. */
+function parallelJoin(count: number, element: Element): boolean {
+  const gateway = elementGateway(element);
+  if (gateway === null) return false;
+  const routed = routing(gateway[1]);
+  return routed.concurrent && routed.conditional === null && gateway[1].incoming.length === count;
+}
+
+/** Whether the lists are pairwise disjoint. */
+function disjoint(regions: readonly (readonly ElementId[])[]): boolean {
+  return regions.every((first, index) => regions.slice(index + 1).every((other) => first.every((id) => !other.includes(id))));
+}
+
+/**
+ * The join closing the block `anchor` begins and its regions, one per element of `firsts`, by the review's clauses
+ * (`closingJoin`): each region is closed one step around except into the join and never steps onto
+ * `anchor` (single exit), the regions are disjoint and each holds the source of exactly one incoming flow of the join,
+ * and the source of each lies in exactly one (bijective exclusive feeding), no element outside them and `anchor` steps
+ * into them or the join except `anchor` along `outs` (single entry), none begins with its level, every element of a
+ * region that may send two tokens either is the origin of a block closed inside the region with no other flow reaching
+ * the join, or has at most one flow reaching the join (one token per region), and unless `entry`, a Scope's entry,
+ * `anchor` does not arrive twice (one activation). `anchor` is the origin, or for a boundary its host; `outs` are the
+ * flows it sends into the block.
+ */
+function closingJoin(program: Program, fuel: number, anchor: Element, outs: readonly FlowId[], entry: boolean,
+  firsts: readonly ElementId[]): Block | null {
+  if (fuel === 0 || firsts.length < 2) return null;
+  const origin = elementHeader(anchor).id;
+  const closes = (join: Element): Block | null => {
+    const id = elementHeader(join).id;
+    const regions = firsts.map((first) => spread(program, [origin, id], [first]));
+    const inside = (target: ElementId): boolean => regions.some((region) => region.includes(target));
+    const sources = (elementGateway(join)?.[1].incoming ?? []).map((flow) => program.flows.find((entry) => entry.id === flow)?.source ?? null);
+    const reachesJoin = (flow: FlowId): boolean => {
+      const next = programTarget(program, flow);
+      return next !== null && (next === id || mayReach(program, [next], id));
+    };
+    const oneToken = (region: readonly ElementId[], element: Element): boolean => {
+      const flows = around(program, elementHeader(element).id);
+      if (!emitsTwo(program, element) || flows.filter(reachesJoin).length <= 1) return true;
+      const gateway = elementGateway(element);
+      if (gateway !== null && !routing(gateway[1]).concurrent) return false;
+      const outgoing = elementOutgoing(element);
+      const nested = closingJoin(program, fuel - 1, element, outgoing, false, targetsOf(program, outgoing));
+      return nested !== null && region.includes(nested[0]) && nested[1].every((inner) => inner.every((member) => region.includes(member))) &&
+        flows.filter((flow) => !outgoing.includes(flow)).every((flow) => !reachesJoin(flow));
+    };
+    const feeding = sources.every((source) => source !== null && regions.filter((region) => region.includes(source)).length === 1) &&
+      regions.every((region) => sources.filter((source) => source !== null && region.includes(source)).length === 1);
+    const entering = program.elements.every((element) => {
+      const elementId = elementHeader(element).id;
+      return inside(elementId) || around(program, elementId).every((flow) => {
+        const target = programTarget(program, flow);
+        return target === null || !(inside(target) || target === id) || (elementId === origin && outs.includes(flow));
+      });
+    });
+    const accepted = firsts.every((first, index) => first !== origin && first !== id && regions[index]!.includes(first)) &&
+      regions.every((region) => closedIn(program, [id], region)) && disjoint(regions) && feeding && entering &&
+      regions.every((region) => region.every((member) => {
+        const element = programElement(program, member);
+        return element === null || (!begunOnEntry(program, element) && oneToken(region, element));
+      })) &&
+      (entry || !arrivesTwiceChecked(program, anchor));
+    return accepted ? [id, regions] : null;
+  };
+  for (const join of program.elements) {
+    if (!parallelJoin(firsts.length, join)) continue;
+    const found = closes(join);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/**
+ * The block a split from `source` begins: a Parallel or Inclusive Gateway, another element with two or more outgoing
+ * flows, or an interrupting boundary with two or more flows (`Kernel.Laws.Flow.Forks`).
+ */
+function sourceBlock(program: Program, source: ElementId): Block | null {
+  const fuel = program.elements.length + 1;
+  const element = programElement(program, source);
+  if (element !== null) {
+    const gateway = elementGateway(element);
+    if (gateway !== null && !routing(gateway[1]).concurrent) return null;
+    const outgoing = elementOutgoing(element);
+    return closingJoin(program, fuel, element, outgoing, false, targetsOf(program, outgoing));
+  }
+  const attached = programBoundary(program, source);
+  if (attached === null || !attached[1].interrupting) return null;
+  return closingJoin(program, fuel, attached[0], attached[1].outgoing, false, targetsOf(program, attached[1].outgoing));
+}
+
+/** The block the entry of the Scope `scope` begins with its entered children. */
+function entryBlock(program: Program, scope: Element): Block | null {
+  return closingJoin(program, program.elements.length + 1, scope, [], true,
+    programEnteredChildren(program, elementHeader(scope).id).map((child) => elementHeader(child).id));
+}
+
+/** Every block of the program: what each element's and boundary's split and each Scope's entry begins. */
+function blocks(program: Program): Block[] {
+  return program.elements.flatMap((element) => {
+    const found: Block[] = [];
+    const split = sourceBlock(program, elementHeader(element).id);
+    if (split !== null) found.push(split);
+    if (elementScope(element) !== null) {
+      const entered = entryBlock(program, element);
+      if (entered !== null) found.push(entered);
+    }
+    for (const boundary of elementEnvelope(element)?.boundaries ?? []) {
+      const fired = sourceBlock(program, boundary.id);
+      if (fired !== null) found.push(fired);
+    }
+    return found;
+  });
+}
+
+/**
+ * The join of a block holding `left` and `right` in two distinct regions, each found from the list of the elements
+ * enclosing it, itself first.
+ */
+function crossJoin(program: Program, left: readonly ElementId[], right: readonly ElementId[]): ElementId | null {
+  for (const [join, regions] of blocks(program)) {
+    const index = (place: readonly ElementId[]): number => regions.findIndex((region) => place.some((id) => region.includes(id)));
+    const first = index(left);
+    const second = index(right);
+    if (first >= 0 && second >= 0 && first !== second) return join;
+  }
+  return null;
+}
+
+/**
+ * A unit's walk to its next wait, passing every join (#162) except `join`, the Parallel join closing the block the unit
+ * is a branch of or holds its resumption in two regions of (#163, `block.ts` `closingJoin`).
+ */
+const stoppingAt = (join: ElementId | null, ascends = false, ascendsInto: (id: ElementId) => boolean = () => true): Walk =>
+  ({ stop: (element) => awaitsStimulus(element) || (join !== null && elementHeader(element).id === join), ascends, ascendsInto });
+
+/** The closure a token on `start` runs in: the work it reaches, stopping where it waits and at `join`. */
+const branchClosure = (reading: Reading, program: Program, join: ElementId | null, start: FlowId): Closure =>
+  checkedWalk(reading, program, stoppingAt(join), flowTargets(program, [start]).map(toEnter));
+
+/** The closure the resumptions in `wakes` run in, which one Signal broadcast may start together, stopping at `join`. */
+const wakeClosure = (reading: Reading, program: Program, join: ElementId | null, wakes: readonly Visit[]): Closure =>
+  checkedWalk(reading, program, stoppingAt(join), wakes);
 
 /**
  * Whether `own` acts on work `other` begins or completes, so their order decides what is left: it removes a region
@@ -120,13 +372,14 @@ function conflict(program: Program, own: Closure, other: Closure): string | null
 /**
  * The first conflict (`conflict`) of `own` with one of `others`, branches one closure begins together, in that closure
  * or in the one a later Signal broadcast starts by resuming a subscription each left open, which it resumes in the order
- * this closure opened them.
+ * this closure opened them; both stop at `join`, the join closing the block they are the branches of.
  */
-function branchesAgainst(reading: Reading, program: Program, own: Closure, others: readonly Closure[]): string | null {
+function branchesAgainst(reading: Reading, program: Program, join: ElementId | null, own: Closure, others: readonly Closure[]): string | null {
   const found = firstOf(others, (other) => conflict(program, own, other));
   if (found !== null || own.wakes.length === 0) return found;
-  const ownWake = wakeClosure(reading, program, own.wakes);
-  return firstOf(others.filter((other) => other.wakes.length > 0), (other) => conflict(program, ownWake, wakeClosure(reading, program, other.wakes)));
+  const ownWake = wakeClosure(reading, program, join, own.wakes);
+  return firstOf(others.filter((other) => other.wakes.length > 0),
+    (other) => conflict(program, ownWake, wakeClosure(reading, program, join, other.wakes)));
 }
 
 /**
@@ -141,13 +394,13 @@ function branchesAgainst(reading: Reading, program: Program, own: Closure, other
  * the closure do, and a loop that may run no instance as completing (issue #99); a Call's output mappings count as
  * written even when the called instance waits, and a JUEL text as reading every name; any raise may meet any catcher
  * around it, any Signal throw any Signal subscription and any Compensation throw any record in its Scope; a later
- * profile may take the interleaving as a choice input instead. A branch runs to its next wait through every Parallel
- * and Inclusive join, so the work after a join two branches reach counts in both and is held against itself, though a
- * join that synchronises every branch orders it after them (#162). A branch that opens or ends a Conditional
- * subscription, by beginning, completing or removing what holds it, reads its condition's names (`closureWalk`), so a
- * write of another branch on either side of that lifetime is refused, value-blind. Not counted: what an element it stops
- * at evaluates besides its input mappings, its Multi-Instance definition and the conditions of the subscriptions it
- * opens.
+ * profile may take the interleaving as a choice input instead. A branch runs to its next wait through every join (#162),
+ * except the Parallel join closing the block its split begins (`sourceBlock`, #163), which orders the work after it
+ * after every branch; past any other join the work two branches reach counts in both and is held against itself. A
+ * branch that opens or ends a Conditional subscription, by beginning, completing or removing what holds it, reads its
+ * condition's names (`closureWalk`), so a write of another branch on either side of that lifetime is refused,
+ * value-blind. Not counted: what an element it stops at evaluates besides its input mappings, its Multi-Instance
+ * definition and the conditions of the subscriptions it opens.
  */
 export function concurrentBranches(reading: Reading, program: Program, flow: Flow): string | null {
   switch (program.options.branchSchedule) {
@@ -157,9 +410,10 @@ export function concurrentBranches(reading: Reading, program: Program, flow: Flo
       const source = programElement(program, flow.source);
       const gateway = source === null ? null : elementGateway(source);
       if (gateway !== null && !routing(gateway[1]).concurrent) return null;
-      const own = branchClosure(reading, program, flow.id);
-      const others = leaving(program, flow.source).filter((other) => other !== flow.id).map((other) => branchClosure(reading, program, other));
-      return branchesAgainst(reading, program, own, others);
+      const join = sourceBlock(program, flow.source)?.[0] ?? null;
+      const own = branchClosure(reading, program, join, flow.id);
+      const others = leaving(program, flow.source).filter((other) => other !== flow.id).map((other) => branchClosure(reading, program, join, other));
+      return branchesAgainst(reading, program, join, own, others);
     }
   }
   return assertNever(program.options.branchSchedule);
@@ -188,6 +442,20 @@ export function anchorOf(program: Program, visit: Visit): Element | null {
   }
   return assertNever(visit);
 }
+
+/**
+ * The anchor of the subscription `visit` resumes and the Scopes enclosing it, innermost first: where a block's region may
+ * hold it (`crossJoin`).
+ */
+function placeOf(program: Program, visit: Visit): ElementId[] {
+  const anchor = anchorOf(program, visit);
+  if (anchor === null) return [];
+  return [elementHeader(anchor).id, ...ancestors(program, elementHeader(anchor).parent).map((scope) => elementHeader(scope).id)];
+}
+
+/** The join closing a block whose distinct regions hold the anchors of `left` and `right` (`crossJoin`, #163). */
+const joinBetween = (program: Program, left: Visit, right: Visit): ElementId | null =>
+  crossJoin(program, placeOf(program, left), placeOf(program, right));
 
 /**
  * The elements enclosing `element` across Call boundaries: its Scopes and, from its process level, every Call of that
@@ -437,7 +705,8 @@ function continuation(reading: Reading, program: Program, element: Element): Clo
  * completions of the Scopes and Calls not enclosing both (`enclosingAcross`, `Walk.ascendsInto`): one that holds only one
  * of them may complete in this closure, its completion running beside the other, while one enclosing both completes
  * only after both, so an ascent stops below the least Scope or Call the pair shares, and their shared completion is not
- * held against itself. Where the elements around the thrower or a resumption are not settled (`enclosingAcross`), the
+ * held against itself. Two resumptions anchored in distinct regions of a block stop at the join closing it
+ * (`joinBetween`, #163). Where the elements around the thrower or a resumption are not settled (`enclosingAcross`), the
  * throw refuses with `flow.concurrentInterference`.
  */
 function signalFanOut(reading: Reading, program: Program, element: Element): string | null {
@@ -454,19 +723,19 @@ function signalFanOut(reading: Reading, program: Program, element: Element): str
   if (thrower === null || wakes.some((visit) => enclosing(visit) === null)) return "flow.concurrentInterference";
   const own = continuation(reading, program, element);
   const around = (visit: Visit): ElementId[] => enclosing(visit) ?? [];
-  const ascending = (visit: Visit, other: readonly ElementId[]): Closure => checkedWalk(reading, program, {
-    stop: awaitsStimulus, ascends: true, ascendsInto: (id) => !(around(visit).includes(id) && other.includes(id)),
-  }, [visit]);
+  const ascending = (visit: Visit, other: readonly ElementId[], join: ElementId | null): Closure => checkedWalk(reading, program,
+    stoppingAt(join, true, (id) => !(around(visit).includes(id) && other.includes(id))), [visit]);
   const pairs = (visits: readonly Visit[]): string | null => {
     for (const [index, visit] of visits.entries()) {
       for (const other of visits.slice(index + 1)) {
-        const found = conflict(program, ascending(visit, around(other)), ascending(other, around(visit)));
+        const join = joinBetween(program, visit, other);
+        const found = conflict(program, ascending(visit, around(other), join), ascending(other, around(visit), join));
         if (found !== null) return found;
       }
     }
     return null;
   };
-  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(program, own, ascending(visit, thrower))) ??
+  return firstOf(wakes.filter((visit) => !preempts(reading, program, visit, element)), (visit) => conflict(program, own, ascending(visit, thrower, null))) ??
     pairs(wakes) ?? firstOf(wakes, (visit) => againstItself(reading, program, visit));
 }
 
@@ -561,7 +830,8 @@ function armedOn(program: Program, element: Element): readonly [Visit[], readonl
  * triggers no order; issue #81; P1 census, G2). A firing whose first visit removes every element the entry begins
  * (`firstWithdrawals`), an interrupting boundary of the Scope or an interrupting Event Sub-Process start in it, is not
  * held against the entry: that removal is a queued signal, which runs before any token the entry emits. Two firings that
- * are one contest (`contested`) are ordered by the input's ranking.
+ * are one contest (`contested`) are ordered by the input's ranking. Two firings anchored in distinct regions of a block
+ * stop at the join closing it (`joinBetween`, #163).
  */
 function armingFanOut(reading: Reading, program: Program, element: Element): string | null {
   const [fired, begun] = armedOn(program, element);
@@ -575,7 +845,11 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
   }
   for (const [index, [visit, path]] of paths.entries()) {
     const found = firstOf(paths.slice(index + 1).filter(([other]) => !contested(reading, program, visit, other)),
-      ([, other]) => conflict(program, path, other));
+      ([other, otherPath]) => {
+        const join = joinBetween(program, visit, other);
+        return join === null ? conflict(program, path, otherPath)
+          : conflict(program, checkedWalk(reading, program, stoppingAt(join), [visit]), checkedWalk(reading, program, stoppingAt(join), [other]));
+      });
     if (found !== null) return found;
   }
   return null;
@@ -590,7 +864,8 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
  * first visit removes it (`preempts`); an Event Sub-Process writes its start's outputs as it begins, so its entered
  * children are held against them too. The Conditional resumptions `element` holds are held against every other one a
  * single write may make true with them, a variable command's included, unless they are one contest (`contested`), whose
- * order the input's ranking states, and against themselves when open twice at once (`againstItself`). Every walk arms
+ * order the input's ranking states, two anchored in distinct regions of a block stopping at the join closing it
+ * (`joinBetween`, #163), and against themselves when open twice at once (`againstItself`). Every walk arms
  * every Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path
  * conflict: a conservative bound.
  */
@@ -625,7 +900,11 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
   const rivals = (): string | null => firstOf(catching(conditional, element), (visit) => {
     const wake = pathOf(reading, program, [visit]);
     return againstItself(reading, program, visit) ??
-      firstOf(conditionalCatches(program).filter(together(visit)), (other) => conflict(program, wake, pathOf(reading, program, [other])));
+      firstOf(conditionalCatches(program).filter(together(visit)), (other) => {
+        const join = joinBetween(program, visit, other);
+        return join === null ? conflict(program, wake, pathOf(reading, program, [other]))
+          : conflict(program, checkedWalk(reading, program, stoppingAt(join), [visit]), checkedWalk(reading, program, stoppingAt(join), [other]));
+      });
   });
   return own() ?? fired() ?? rivals();
 }
@@ -695,14 +974,16 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
  * Under `BranchSchedule.OrderInvariant`, the children the entry of a Scope begins together may not conflict, compared as
  * a split's branches (`branchesAgainst`): without a start Event every child that begins implicitly begins, one `begin`
  * signal each (`feature/scopes.ts` `implicitStart`), and BPMN 2.0.2 §13.3.4 gives them no order, while each child's
- * tokens join the closure's queue in an order no input states (issue #81; P1 census, G1).
+ * tokens join the closure's queue in an order no input states (issue #81; P1 census, G1). Children that are the regions
+ * of a block stop at the Parallel join closing it (`entryBlock`, #163).
  */
 function implicitFanOut(reading: Reading, program: Program, element: Element): string | null {
   const scope = elementScope(element);
   if (scope === null) return null;
-  const paths = programEnteredChildren(program, scope[0].id).map((child) => pathOf(reading, program, [toEnter(child)]));
+  const join = entryBlock(program, element)?.[0] ?? null;
+  const paths = programEnteredChildren(program, scope[0].id).map((child) => checkedWalk(reading, program, stoppingAt(join), [toEnter(child)]));
   for (const [index, own] of paths.entries()) {
-    const found = branchesAgainst(reading, program, own, paths.slice(index + 1));
+    const found = branchesAgainst(reading, program, join, own, paths.slice(index + 1));
     if (found !== null) return found;
   }
   return null;

@@ -1,5 +1,6 @@
 module
 
+public import Kernel.IL.Paths
 public import Kernel.Laws.Flow.Walk
 
 /-! # Laws of flow: the units one closure holds together, and when their order is immaterial
@@ -179,7 +180,8 @@ def Follows (program : Program) (first second : ElementId) : Prop :=
 /-! ## Units -/
 
 /-- A unit's walk: to its next wait, through every Parallel and Inclusive join (#162), so the work after a join two
-units reach counts in both, the restriction `flow.concurrentWrite` states. -/
+units reach counts in both, the restriction `flow.concurrentWrite` states; only the pairs of a block stop at the join
+closing it (`stoppingAt`, #163). -/
 def branchWalk : Walk := { stop := AwaitsStimulus, ascends := false }
 def continuationWalk : Walk := { stop := AwaitsStimulus, ascends := true }
 
@@ -332,6 +334,125 @@ def handlerAccount (program : Program) (handler : Element) : Account :=
     completes := fun id => begun.completes id ∨ (¬ AwaitsStimulus handler ∧ id = handler.header.id)
     withdraws := fun region => begun.withdraws region ∨ (¬ AwaitsStimulus handler ∧ Unhandled program handler region) }
 
+/-! ## Blocks a Parallel join closes (#163)
+
+KD4's widening, by the cold interpretation review of 2026-12-08: the branches of a block, and two resumptions anchored in
+two of its regions, stop at the Parallel join that closes it, since that join orders what follows it after all of them.
+`Closes` states the review's clauses over region sets that are closed one step around, not the least such sets, which
+is what a checker can establish: an element of a closed set the origin's tokens cannot reach gets no token at all, since
+no flow from outside enters a region and none of its elements begins with its level. That a firing of the join consumes
+exactly one activation's tokens, one per region, none foreign, and leaves no descendant of that activation live is the
+runtime provenance obligation, K5b's lemma (`BlockProvenance`, a premise of P6 beside `Apart`), not proved here. -/
+
+/-- A token at `first` may reach the element `target` one step around at a time without entering `stops`. -/
+inductive Spread (program : Program) (stops : ElementId → Prop) (first : ElementId) : ElementId → Prop where
+  | first : ¬ stops first → Spread program stops first first
+  | step {middle target : ElementId} {flow : FlowId} : Spread program stops first middle →
+      StepsAround program middle flow → program.target? flow = some target → ¬ stops target →
+      Spread program stops first target
+
+/-- `element` may send two tokens on at once: a Parallel or Inclusive Gateway with two or more outgoing flows, another
+element with two or more onward flows, a boundary with two or more flows or one that does not interrupt and has an
+outflow. -/
+def EmitsTwo (program : Program) (element : Element) : Prop :=
+  (∃ header payload, element.gateway? = some (header, payload) ∧ Forking payload.kind ∧ payload.outgoing.length ≥ 2) ∨
+    (element.gateway? = none ∧ (onward program element).length ≥ 2) ∨
+    ∃ envelope boundary, element.envelope? = some envelope ∧ boundary ∈ envelope.boundaries ∧
+      ((boundary.interrupting = false ∧ boundary.outgoing ≠ []) ∨ boundary.outgoing.length ≥ 2)
+
+/-- A token on `flow` may reach the element `join`. -/
+def ReachesJoin (program : Program) (join : ElementId) (flow : FlowId) : Prop :=
+  ∃ next, program.target? flow = some next ∧ (next = join ∨ Spread program (fun _ => False) next join)
+
+/-- `element` begins with its level rather than by a token (`EnteredChildren`'s condition). -/
+def BegunOnEntry (program : Program) (element : Element) : Prop :=
+  element.start?.isSome = true ∨
+    ((program.siblings element.header).any (·.start?.isSome) = false ∧ element.beginsImplicitly = true)
+
+/-- The sources of `flows`, each `none` where no flow of the program has its identifier. -/
+def sourcesOf (program : Program) (flows : List FlowId) : List (Option ElementId) :=
+  flows.map fun flow => (program.flows.find? (·.id == flow)).map (·.source)
+
+/-- The Parallel join `join` closes the block `anchor` begins, with one region per element of `firsts` (KD4's clauses):
+`anchor` is the origin, or for a boundary its host, and `outs` the flows it sends into the block; `entry` marks a Scope's
+entry, whose one activation per scope occurrence needs no clause. Each region holds its first element, holds neither
+`anchor` nor the join, and every step around from it stays in it or enters the join (single exit); the regions are
+disjoint, each holds the source of exactly one incoming flow of the join and the source of each lies in exactly one
+(bijective exclusive feeding); no step from an element outside them enters them or the join, except `anchor`'s along
+`outs` (single entry); no element of a region begins with its level; every element of a region that may send two tokens
+sends at most one flow reaching the join, or is the origin of a block closed inside the region and sends no other flow
+reaching the join (one token per region); and the origin does not arrive twice (one activation). `depth` bounds the
+nesting of the blocks the last clause names. -/
+def ClosesAt (program : Program) (depth : Nat) (anchor : Element) (outs : List FlowId) (entry : Bool)
+    (firsts : List ElementId) (joinId : ElementId) (regions : List (List ElementId)) : Prop :=
+  match depth with
+  | 0 => False
+  | depth + 1 =>
+    ∃ join header payload, join ∈ program.elements ∧ join.header.id = joinId ∧ join.gateway? = some (header, payload) ∧
+      payload.kind = .parallel ∧ payload.incoming.length = firsts.length ∧ 2 ≤ firsts.length ∧
+      regions.length = firsts.length ∧
+      (∀ pair ∈ firsts.zip regions, pair.1 ≠ anchor.header.id ∧ pair.1 ≠ joinId ∧ pair.1 ∈ pair.2) ∧
+      (∀ region ∈ regions, anchor.header.id ∉ region ∧ joinId ∉ region) ∧
+      (∀ region ∈ regions, ∀ id ∈ region, ∀ flow target, StepsAround program id flow → program.target? flow = some target →
+        target = joinId ∨ target ∈ region) ∧
+      regions.Pairwise (fun first second => ∀ id ∈ first, id ∉ second) ∧
+      (∀ source ∈ sourcesOf program payload.incoming, ∃ id, source = some id ∧ (regions.filter (·.contains id)).length = 1) ∧
+      (∀ region ∈ regions, ((sourcesOf program payload.incoming).filter fun source => source.any region.contains).length = 1) ∧
+      (∀ element ∈ program.elements, (∀ region ∈ regions, element.header.id ∉ region) → ∀ flow target,
+        StepsAround program element.header.id flow → program.target? flow = some target →
+        (target = joinId ∨ ∃ region ∈ regions, target ∈ region) → element.header.id = anchor.header.id ∧ flow ∈ outs) ∧
+      (∀ region ∈ regions, ∀ id ∈ region, ∀ element, program.element? id = some element → ¬ BegunOnEntry program element ∧
+        (EmitsTwo program element →
+          (∀ first second, StepsAround program id first → StepsAround program id second →
+            ReachesJoin program joinId first → ReachesJoin program joinId second → first = second) ∨
+          ((∀ header payload, element.gateway? = some (header, payload) → Forking payload.kind) ∧
+            ∃ inner nested, ClosesAt program depth element element.outgoing false
+              (element.outgoing.filterMap program.target?) inner nested ∧ inner ∈ region ∧
+              (∀ other ∈ nested, ∀ member ∈ other, member ∈ region) ∧
+              ∀ flow, StepsAround program id flow → flow ∉ element.outgoing → ¬ ReachesJoin program joinId flow))) ∧
+      (entry = false → ¬ ArrivesTwice program anchor)
+
+/-- `ClosesAt` at some nesting depth. -/
+def Closes (program : Program) (anchor : Element) (outs : List FlowId) (entry : Bool) (firsts : List ElementId)
+    (join : ElementId) (regions : List (List ElementId)) : Prop :=
+  ∃ depth, ClosesAt program depth anchor outs entry firsts join regions
+
+/-- A split from `source` begins a block `join` closes with `regions`: a Parallel or Inclusive Gateway or another
+element (`Forks`), or an interrupting boundary. -/
+def SplitCloses (program : Program) (source join : ElementId) (regions : List (List ElementId)) : Prop :=
+  (∃ element, program.element? source = some element ∧
+    (∀ header payload, element.gateway? = some (header, payload) → Forking payload.kind) ∧
+    Closes program element element.outgoing false (element.outgoing.filterMap program.target?) join regions) ∨
+  (program.element? source = none ∧ ∃ host boundary, program.boundary? source = some (host, boundary) ∧
+    boundary.interrupting = true ∧
+    Closes program host boundary.outgoing false (boundary.outgoing.filterMap program.target?) join regions)
+
+/-- The entry of the Scope `scope` begins a block `join` closes with `regions`, one per entered child. -/
+def EntryCloses (program : Program) (scope : Element) (join : ElementId) (regions : List (List ElementId)) : Prop :=
+  Closes program scope [] true ((program.enteredChildren scope.header.id).map (·.header.id)) join regions
+
+/-- The anchor of the subscription `visit` resumes, or an element enclosing it, is `id`. -/
+def Place (program : Program) (visit : Visit) (id : ElementId) : Prop :=
+  ∃ anchor, AnchorOf program visit anchor ∧ (id = anchor.header.id ∨ Within program anchor.header.id id)
+
+/-- A block `join` closes holds the anchors of `left` and `right` in two distinct regions. -/
+def CrossRegion (program : Program) (left right : Visit) (join : ElementId) : Prop :=
+  ∃ regions, ((∃ source, SplitCloses program source join regions) ∨
+      ∃ scope ∈ program.elements, EntryCloses program scope join regions) ∧
+    ∃ first second : Nat, first ≠ second ∧ (∃ region, regions[first]? = some region ∧ ∃ id ∈ region, Place program left id) ∧
+      (∃ region, regions[second]? = some region ∧ ∃ id ∈ region, Place program right id)
+
+/-- A unit's walk inside a block: to its next wait, and no further than the join closing it. -/
+def stoppingAt (join : ElementId) : Walk :=
+  { stop := fun element => AwaitsStimulus element ∨ element.header.id = join, ascends := false }
+
+/-- A branch's path from `begun` inside a block, stopping at its join. -/
+def pathTo (join : ElementId) (begun : Visit → Prop) : WorkUnit := { walk := stoppingAt join, start := begun }
+
+/-- The branch a token on `flow` runs inside a block, stopping at its join. -/
+def closedBranch (program : Program) (join : ElementId) (flow : FlowId) : WorkUnit :=
+  pathTo join fun visit => ∃ target, Targets program flow target ∧ visit = .enters target
+
 /-! ## The mechanisms -/
 
 /-- A source whose activation may leave on several flows: a Parallel or Inclusive Gateway, any other element, a
@@ -390,16 +511,28 @@ def ascending (program : Program) (visit : Visit) (other : ElementId → Prop) :
               ascendsInto := fun id => ¬ (Around program visit id ∧ other id) }
     start := (· = visit) }
 
+/-- `ascending`, stopping at the join of a block whose distinct regions hold the two anchors. -/
+def ascendingTo (program : Program) (join : ElementId) (visit : Visit) (other : ElementId → Prop) : WorkUnit :=
+  { walk := { stop := fun element => AwaitsStimulus element ∨ element.header.id = join, ascends := true,
+              ascendsInto := fun id => ¬ (Around program visit id ∧ other id) }
+    start := (· = visit) }
+
 /-- The units a Signal throw starts together: its continuation and each resumption whose first visit does not remove
-it, two resumptions, a resumption ascending below the Scopes and Calls it shares with the other unit (`ascending`),
-and a resumption against a second open occurrence of its own subscription. -/
+it, two resumptions, a resumption ascending below the Scopes and Calls it shares with the other unit (`ascending`) and,
+anchored in distinct regions of a block, stopping at its join (`ascendingTo`), and a resumption against a second open
+occurrence of its own subscription. -/
 inductive SignalPair (program : Program) (thrower : Element) : Account → Account → Prop where
   | continuation {visit : Visit} : SignalWake program thrower visit → ¬ Preempts program visit thrower →
       SignalPair program thrower ((continuationOf program thrower).account program)
         ((ascending program visit (Encloses program thrower.header.id)).account program)
   | ascended {visit other : Visit} : SignalWake program thrower visit → SignalWake program thrower other →
-      visit ≠ other → SignalPair program thrower ((ascending program visit (Around program other)).account program)
+      visit ≠ other → (∀ join, ¬ CrossRegion program visit other join) →
+      SignalPair program thrower ((ascending program visit (Around program other)).account program)
         ((ascending program other (Around program visit)).account program)
+  | ascendedClosed {visit other : Visit} {join : ElementId} : SignalWake program thrower visit →
+      SignalWake program thrower other → visit ≠ other → CrossRegion program visit other join →
+      SignalPair program thrower ((ascendingTo program join visit (Around program other)).account program)
+        ((ascendingTo program join other (Around program visit)).account program)
   | itself {visit : Visit} {holder : ElementId} : SignalWake program thrower visit → Holder program visit holder →
       SignalPair program thrower (itselfAt program visit) (itselfAt program visit)
 
@@ -422,7 +555,8 @@ def boundaryPath (program : Program) (boundary : Boundary) : WorkUnit :=
 continuation against each resumption its write may make true and whose first visit does not remove it, an Event
 Sub-Process's entered children against the same, a writing boundary's path against the resumptions its write may make
 true, and the Conditional resumptions the writer holds against every other one a write may make true with them in
-another contest and against a second open occurrence of themselves. -/
+another contest, two anchored in distinct regions of a block stopping at its join (`pathTo`), and against a second open
+occurrence of themselves. -/
 inductive WritePair (program : Program) (writer : Element) : Account → Account → Prop where
   | continuation {visit : Visit} :
       ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
@@ -444,8 +578,11 @@ inductive WritePair (program : Program) (writer : Element) : Account → Account
   | itself {visit : Visit} {holder : ElementId} : Catching Conditional writer visit → Holder program visit holder →
       WritePair program writer (itselfAt program visit) (itselfAt program visit)
   | rivals {visit other : Visit} : Catching Conditional writer visit → ProgramCatching program Conditional other →
-      Together program visit other →
+      Together program visit other → (∀ join, ¬ CrossRegion program visit other join) →
       WritePair program writer ((pathFrom (· = visit)).account program) ((pathFrom (· = other)).account program)
+  | rivalsClosed {visit other : Visit} {join : ElementId} : Catching Conditional writer visit →
+      ProgramCatching program Conditional other → Together program visit other → CrossRegion program visit other join →
+      WritePair program writer ((pathTo join (· = visit)).account program) ((pathTo join (· = other)).account program)
 
 /-- The Conditional resumptions the arming on entering `element` evaluates together
 (`Kernel.Feature.Subscriptions.subscribeAll`): its Conditional boundaries and the Conditional Event Sub-Process starts of
@@ -473,14 +610,17 @@ def Clears (program : Program) (element : Element) (visit : Visit) : Prop :=
   ∃ region, FirstWithdrawal program visit region ∧ ∀ begun, Opening program element begun → Removes program region begun.header.id
 
 /-- The units an arming starts together: each firing against the entry's begun work unless it clears it, and two
-firings in distinct contests. -/
+firings in distinct contests, two anchored in distinct regions of a block stopping at its join (`pathTo`). -/
 inductive ArmPair (program : Program) (element : Element) : Account → Account → Prop where
   | entry {visit : Visit} : Armed program element visit → ¬ Clears program element visit →
       ArmPair program element ((pathFrom (· = visit)).account program)
         ((pathFrom fun begun => ∃ child, Opening program element child ∧ begun = .enters child).account program)
   | rivals {visit other : Visit} : Armed program element visit → Armed program element other → visit ≠ other →
-      ¬ Contested program visit other →
+      ¬ Contested program visit other → (∀ join, ¬ CrossRegion program visit other join) →
       ArmPair program element ((pathFrom (· = visit)).account program) ((pathFrom (· = other)).account program)
+  | rivalsClosed {visit other : Visit} {join : ElementId} : Armed program element visit → Armed program element other →
+      visit ≠ other → ¬ Contested program visit other → CrossRegion program visit other join →
+      ArmPair program element ((pathTo join (· = visit)).account program) ((pathTo join (· = other)).account program)
 
 /-- An Inclusive join, which parks a token while a position may still reach an empty incoming flow. -/
 def InclusiveJoin (element : Element) : Prop :=
@@ -504,15 +644,29 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
   /-- A split's branches: BPMN 2.0.2 §13.3.1 and Table 13.1 let them interleave in any order; `flow.concurrentWrite`
   and `flow.concurrentInterference` (`Kernel.Admission.Flow.Concurrency.concurrentBranches`). -/
   | split {flow : Flow} {other : FlowId} {left right : Account} : flow ∈ program.flows → Forks program flow.source →
-      Leaving program flow.source other → other ≠ flow.id →
+      Leaving program flow.source other → other ≠ flow.id → (∀ join regions, ¬ SplitCloses program flow.source join regions) →
       PathPair program (branch program flow.id) (branch program other) left right → Concurrent program .split left right
+  /-- A block's branches, which the Parallel join closing it orders before what follows it (#163): they stop there. -/
+  | splitClosed {flow : Flow} {other : FlowId} {join : ElementId} {regions : List (List ElementId)} {left right : Account} :
+      flow ∈ program.flows → Leaving program flow.source other → other ≠ flow.id →
+      SplitCloses program flow.source join regions →
+      PathPair program (closedBranch program join flow.id) (closedBranch program join other) left right →
+      Concurrent program .split left right
   /-- The children a Scope's entry begins together, without a start Event its implicitly begun ones: §13.3.4 begins
   them all, in no order (P1 census, G1); `flow.concurrentWrite` and `flow.concurrentInterference`
   (`Kernel.Admission.Flow.Concurrency.implicitFanOut`). -/
   | entered {scope first second : Element} {header : Header} {payload : ScopePayload} {left right : Account} :
       scope ∈ program.elements → scope.scope? = some (header, payload) → EnteredChildren program header.id first →
       EnteredChildren program header.id second → first.header.id ≠ second.header.id →
+      (∀ join regions, ¬ EntryCloses program scope join regions) →
       PathPair program (pathFrom (· = .enters first)) (pathFrom (· = .enters second)) left right →
+      Concurrent program .entered left right
+  /-- A Scope entry's block, whose children stop at the Parallel join closing it (#163). -/
+  | enteredClosed {scope first second : Element} {header : Header} {payload : ScopePayload} {join : ElementId}
+      {regions : List (List ElementId)} {left right : Account} :
+      scope ∈ program.elements → scope.scope? = some (header, payload) → EnteredChildren program header.id first →
+      EnteredChildren program header.id second → first.header.id ≠ second.header.id → EntryCloses program scope join regions →
+      PathPair program (pathTo join (· = .enters first)) (pathTo join (· = .enters second)) left right →
       Concurrent program .entered left right
   /-- A parallel Multi-Instance body's instances: §13.3.7 orders them not at all, completion included;
   `multiInstance.concurrentInstances` (`Kernel.Admission.MultiInstance.concurrentInstances`). -/
@@ -584,7 +738,9 @@ theorem quiet_apart : Apart quiet := by
   exfalso
   cases concurrent with
   | split member => simp [quiet] at member
+  | splitClosed member => simp [quiet] at member
   | entered member => simp [quiet] at member
+  | enteredClosed member => simp [quiet] at member
   | instances member => simp [quiet] at member
   | signalled member => simp [quiet] at member
   | escalated member => simp [quiet] at member
@@ -596,10 +752,11 @@ theorem quiet_apart : Apart quiet := by
 
 theorem split_race_not_apart {program : Program} {flow : Flow} {other : FlowId} {left right : Element}
     (member : flow ∈ program.flows) (forks : Forks program flow.source) (leaving : Leaving program flow.source other)
-    (distinct : other ≠ flow.id) (toLeft : Targets program flow.id left) (toRight : Targets program other right)
+    (distinct : other ≠ flow.id) (open_ : ∀ join regions, ¬ SplitCloses program flow.source join regions)
+    (toLeft : Targets program flow.id left) (toRight : Targets program other right)
     (runsLeft : ¬ Stops branchWalk left) (runsRight : ¬ Stops branchWalk right)
     (race : (runFootprint program left).races (runFootprint program right) = true) : ¬ Apart program := fun apart =>
-  (apart _ (mechanism_mem_all _) _ _ (.split member forks leaving distinct .paths)).1
+  (apart _ (mechanism_mem_all _) _ _ (.split member forks leaving distinct open_ .paths)).1
     ⟨_, _, ⟨.enters left, .start ⟨left, toLeft, rfl⟩, .inl (.inr ⟨runsLeft, rfl⟩)⟩,
       ⟨.enters right, .start ⟨right, toRight, rfl⟩, .inl (.inr ⟨runsRight, rfl⟩)⟩, race⟩
 
