@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Proofs.Concurrency.Bridge
+public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.State
 public import Kernel.Laws.State.Nested
 
@@ -14,10 +15,8 @@ region's root, or, for a process level, the instance root running the source's p
 element is removed only by a region that holds its occurrence, since a self-nested occurrence of it (a Multi-Instance
 instance, a compensation handler) lies outside the occurrence whose interior a region that leaves it removes.
 
-Three IL facts enter as the premise `ILNested`, which admission's checks give (every parent is a Scope listing its
-child, `Admission.Scopes.membership`; parent chains end, `Laws.Admission.Flow.Closure`'s parent-cycle refusal; a
-root-process element's identifier names it alone, so the element it finds belongs to no called process), and which K5b
-discharges on an admitted program. Nothing executable imports this module.
+The IL's nesting enters as the premise `Laws.IL.ILNested`, which every admitted program satisfies
+(`Kernel.Laws.AdmissionRegistry.ilNested_of_admit`). Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -25,19 +24,7 @@ discharges on an admitted program. Nothing executable imports this module.
 namespace Kernel.Proofs.Concurrency.Removal
 
 open Kernel Kernel.Laws.Flow Kernel.Laws.State Kernel.Proofs.Concurrency.Bridge
-
-/-- The IL's nesting the bridge reads: an element's parent is a Scope, an element belongs to its parent's
-process, a top-level element to none, and an Activity is no Scope. -/
-structure ILNested (program : Program) : Prop where
-  parentsScoped : ∀ id element parent, program.element? id = some element → element.header.parent = some parent →
-    ∃ scope, program.element? parent = some scope ∧ scope.scope?.isSome = true
-  processes : ∀ id element parent scope, program.element? id = some element → element.header.parent = some parent →
-    program.element? parent = some scope → program.processOf element.header = program.processOf scope.header
-  tops : ∀ top ∈ program.children none, ∀ element, program.element? top.header.id = some element →
-    program.processOf element.header = none
-  /-- An Activity has no Scope view. True of every element (`Laws.Step.activity?_scope?`); a field here because no
-  module this one reaches may case on `Element` (guard 1) and `Laws.Step.Elements` holds guard 15's five importers. -/
-  activityUnscoped : ∀ element : Element, element.activity?.isSome = true → element.scope? = none
+open Kernel.Laws.IL (ILNested)
 
 /-- The Call `call` binds only the process `source` belongs to. -/
 inductive CallBinds (program : Program) (source : Element) (call : ElementId) : Prop where

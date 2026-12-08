@@ -54,6 +54,25 @@ theorem membership_chainEnds {program : Program} (admitted : membership program 
     exact fun element seated => rooted_iff.mp (holds.2 element seated)
   · cases admitted
 
+/-- On an admitted program every element's parent is a Scope. -/
+theorem membership_parent {program : Program} (admitted : membership program = none) {element : Element}
+    (seated : element ∈ program.elements) {parent : ElementId} (named : element.header.parent = some parent) :
+    ∃ scope, program.element? parent = some scope ∧ scope.scope?.isSome = true := by
+  unfold membership at admitted
+  dsimp only at admitted
+  split at admitted
+  · rename_i holds
+    simp only [Bool.and_eq_true, List.all_eq_true] at holds
+    have member := holds.1.1.1.1 element seated
+    rw [named, Option.all_some] at member
+    cases found : program.element? parent with
+    | none => simp [found] at member
+    | some scope =>
+      simp only [found, Option.bind_some, Option.any_eq_true] at member
+      obtain ⟨view, viewed, _⟩ := member
+      exact ⟨scope, rfl, by rw [viewed]; rfl⟩
+  · cases admitted
+
 /-- On an admitted program every element a called process lists names no parent. -/
 theorem membership_called {program : Program} (admitted : membership program = none) {process : CalledProcess}
     (listed : process ∈ program.processes) {child : ElementId} (inside : child ∈ process.children) {element : Element}

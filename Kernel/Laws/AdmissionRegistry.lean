@@ -3,6 +3,7 @@ module
 public import Kernel.AdmissionRegistry
 public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Profile
+public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
 import Kernel.Laws.Admission.MultiInstance
 import Kernel.Laws.Admission.Propagation
@@ -236,5 +237,28 @@ theorem referencesPlaced_of_admit {program : Program} (admitted : AdmissionRegis
         rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt,
           Laws.Admission.Flow.handlers_of_references references (chainEnds_of_admit admitted) member has listed]
       ids := ⟨ids.1, ids.2.2⟩ }
+
+/-! ## Elements nest in Scopes of their process -/
+
+/-- **The nesting premise on admitted programs.** Every program admission admits nests each element in a Scope of the
+element's process and places its top level in no called process (`Laws.IL.ILNested`), the removal bridge's model
+premise (`Kernel.Proofs.Concurrency.Removal.removes_of_run`). `unscoped` holds of every element
+(`Laws.Step.activity?_scope?`); it is a premise because this module may not case on `Element` (guard 1) and
+`Laws.Step.Elements` holds guard 15's five importers. -/
+theorem ilNested_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (unscoped : ∀ element : Element, element.activity?.isSome = true → element.scope? = none) :
+    Laws.IL.ILNested program := by
+  have canonical := canonical_of_admit admitted
+  have ended := chainEnds_of_admit admitted
+  exact
+    { parentsScoped := fun _ _ _ found named =>
+        Laws.Admission.Scopes.membership_parent (membership_of_admit admitted) (Laws.IL.element?_mem found) named
+      processes := fun _ element parent _ found named parentFound => by
+        rw [← Laws.IL.processAt_element (Laws.IL.element?_self found), ← Laws.IL.processAt_element parentFound]
+        exact Laws.Admission.Flow.processAt_child canonical ended (Laws.IL.element?_mem found) named
+      tops := fun top member _ found => by
+        rw [← Laws.IL.processAt_element found]
+        exact Laws.Admission.Flow.processAt_root canonical member
+      activityUnscoped := unscoped }
 
 end Kernel.Laws.AdmissionRegistry
