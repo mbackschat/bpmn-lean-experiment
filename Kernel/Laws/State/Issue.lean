@@ -189,6 +189,50 @@ theorem offerUnit_isSome (occurrence : OccurrenceId) (round round' : Nat) :
   unfold UnitKey.offerUnit?
   cases occurrence.ordinal <;> simp
 
+/-- A scope occurrence key has a committed path exactly when every segment of it is committed. -/
+theorem committedScope_isSome (scope : ScopeOccurrenceId) :
+    scope.committedScope.isSome = true ↔ ∀ segment ∈ scope.segments, segment.ordinal.isFresh = false := by
+  unfold ScopeOccurrenceId.committedScope
+  generalize scope.segments = segments
+  induction segments with
+  | nil => simp
+  | cons segment rest ih =>
+    have own := committed?_isSome segment
+    cases committed : segment.committed? with
+    | none =>
+      rw [committed] at own
+      have fresh : segment.ordinal.isFresh = true := by simpa using own
+      simp [List.mapM_cons, committed, fresh]
+    | some form =>
+      rw [committed] at own
+      have kept : segment.ordinal.isFresh = false := by simpa using own.symm
+      simp only [List.mapM_cons, committed, kept, List.mem_cons, forall_eq_or_imp, true_and, ← ih]
+      cases List.mapM (fun x => x.committed?) rest <;> rfl
+
+/-- **An occurrence key has an offer unit, at any round, exactly when its ordinal is fresh or its scope occurrence key
+is committed throughout** (`UnitKey.offerUnit?`): `offer-unit-unkeyed` names a committed ordinal in a scope occurrence
+key holding a fresh segment. -/
+theorem offerUnit_isSome_iff (occurrence : OccurrenceId) (round : Nat) :
+    (UnitKey.offerUnit? occurrence round).isSome = true ↔
+      occurrence.ordinal.isFresh = true ∨ ∀ segment ∈ occurrence.scope.segments, segment.ordinal.isFresh = false := by
+  unfold UnitKey.offerUnit?
+  cases ordinal : occurrence.ordinal with
+  | fresh unit index => simp
+  | committed n => simp [committedScope_isSome]
+
+/-- **`UnitKey.offers` counts a readiness unit its committed trigger names** (DC30): a readiness root whose trigger is a
+committed occurrence's committed form offers that occurrence, as its offer roots do, since both name it through
+`UnitRoot.offerOf?`; so `State.offerRounds` counts it under the occurrence's round-0 offer unit
+(`UnitKey.offerBase?`). -/
+theorem offers_ready {occurrence : OccurrenceId} {ordinal : Nat} {scope : List CommittedSegment}
+    (committed : occurrence.ordinal = .committed ordinal) (path : occurrence.scope.committedScope = some scope)
+    (at_ : List CommittedSegment) (index : Nat) :
+    UnitKey.offers occurrence
+      (.ofRoot (.ready at_ (some { scope, element := occurrence.element, ordinal }) index)) = true := by
+  unfold UnitKey.offers
+  rw [committed, path]
+  simp [offerOf?_ready]
+
 /-- A finish root is no unit's signal step: a finish step below an issuer, or a root (DC30). -/
 theorem finishUnit_apart {scope : ScopeOccurrenceId} {element : ElementId} {ordinal : Nat} {key : UnitKey}
     (keyed : UnitKey.finishUnit? scope element ordinal = some key) (other : UnitKey) (index : Nat) :

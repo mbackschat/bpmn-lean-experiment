@@ -225,6 +225,11 @@ end ScopeOccurrenceId
 @[simp] theorem isFresh_committed (n : Nat) : (Issue.committed n).isFresh = false := by
   simp only [Issue.isFresh]
 
+/-- A scope segment has a committed form exactly when its ordinal is committed. -/
+theorem committed?_isSome (segment : ScopeSegment) : segment.committed?.isSome = !segment.ordinal.isFresh := by
+  unfold ScopeSegment.committed?
+  cases segment.ordinal <;> simp
+
 /-- A numeral is a committed ordinal. -/
 @[simp] theorem isFresh_ofNat (n : Nat) : (no_index (OfNat.ofNat n : Issue)).isFresh = false := by
   simp only [Issue.isFresh]

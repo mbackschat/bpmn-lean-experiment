@@ -262,6 +262,45 @@ theorem offerParked_failed {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} 
     | error e => simp only [arrived, bind, Except.bind, Except.error.injEq] at stopped; rw [stopped]
     | ok offered => simp only [arrived, bind, Except.bind, reduceCtorEq] at stopped
 
+/-- With its gateway found, the offer of an arrival among the arrivals `slot` takes the remaining
+`parked-without-gateway` arm only when no arrival is picked or the picked one's record is gone; otherwise it fails only
+as its offer unit's keying or the gateway's hook does. -/
+theorem offerParked_failed_slot {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked} {slot : List Parked}
+    {element : Element} {header : Header} {payload : GatewayPayload}
+    (target : (ctx.program.target? w.flow).bind ctx.program.element? = some element)
+    (gateway : element.gateway? = some (header, payload)) {failure : Failure}
+    (stopped : offerParked hooks ctx s w slot = .error failure) :
+    (∀ p, slotOffer ctx (slot.filter fun other => other.occurrence.scope == w.occurrence.scope &&
+        ctx.program.target? other.flow == ctx.program.target? w.flow) = some p → s.occurrence? p.occurrence = none) ∨
+    ∃ p occurrence, slotOffer ctx (slot.filter fun other => other.occurrence.scope == w.occurrence.scope &&
+        ctx.program.target? other.flow == ctx.program.target? w.flow) = some p ∧
+      s.occurrence? p.occurrence = some occurrence ∧
+      ((UnitKey.offerUnit? occurrence.id (offerRound s occurrence.id) = none ∧
+          failure = .semanticFailure .invariant "offer-unit-unkeyed") ∨
+        ∃ unit, UnitKey.offerUnit? occurrence.id (offerRound s occurrence.id) = some unit ∧
+          hooks.arriveGateway ctx header payload occurrence { s with issuing := unit, issueNext := 0 } = .error failure) := by
+  unfold offerParked at stopped
+  simp only [target, gateway] at stopped
+  cases picked : slotOffer ctx (slot.filter fun other => other.occurrence.scope == w.occurrence.scope &&
+      ctx.program.target? other.flow == ctx.program.target? w.flow) with
+  | none => exact .inl fun _ found => by cases found
+  | some p =>
+    cases record : s.occurrence? p.occurrence with
+    | none => exact .inl fun _ found => (Option.some.inj found) ▸ record
+    | some occurrence =>
+      refine .inr ⟨p, occurrence, rfl, record, ?_⟩
+      simp only [picked, Option.bind_some, record] at stopped
+      cases keyed : UnitKey.offerUnit? occurrence.id (offerRound s occurrence.id) with
+      | none =>
+        simp only [keyed] at stopped
+        exact .inl ⟨rfl, (Except.error.inj stopped).symm⟩
+      | some unit =>
+        simp only [keyed] at stopped
+        refine .inr ⟨unit, rfl, ?_⟩
+        cases arrived : hooks.arriveGateway ctx header payload occurrence { s with issuing := unit, issueNext := 0 } with
+        | error e => simp only [arrived, bind, Except.bind, Except.error.injEq] at stopped; rw [stopped]
+        | ok offered => simp only [arrived, bind, Except.bind, reduceCtorEq] at stopped
+
 /-- An offer `offerParked` refused in `s` finds the arrival's occurrence record there. -/
 theorem offerParked_found {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked}
     (refused : offerParked hooks ctx s w [w] = .ok none) : ∃ o, s.occurrence? w.occurrence = some o := by

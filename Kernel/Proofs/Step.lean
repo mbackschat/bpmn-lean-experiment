@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Step
+public import Kernel.Laws.Step.OfferKeyed
 public import Kernel.Laws.Registry
 public import Kernel.Laws.Flow
 public import Kernel.Laws.Starts
@@ -743,7 +744,9 @@ theorem registered_populationKeeps : Proofs.State.PopulationKeepsWellFormed Regi
 The closure relation runs any enabled unit where `Step.settle` runs one (`Concurrency.fire`), and an invariant whose
 phases hold whichever unit runs holds at every state it reaches (`Concurrency.reaches_carries`). The registered phases
 give `WellFormed` there, and the pairs beside it of the parked arrivals and of the running bodies from their hooks'
-obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. -/
+obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. Where the
+parked arrivals' pair holds, an offer fails only as the gateway's hook or the offer's micro-step does, neither of
+`Step.offerParked`'s invariant failures (`fire_offer_failed`, `reaches_offer_failed`). -/
 
 /-- `WellFormed` holds at every state the closure relation reaches under the registered hooks. -/
 theorem reaches_wellFormed {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
@@ -788,6 +791,58 @@ theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks) {ctx : C
     (Laws.Step.complete_keeps obligations.contract (Laws.Step.bodyPhases_held bodyPhases)
       (Laws.Step.pipelinePhases_held pipelinePhases) Proofs.State.stateFacts) registered_framing
     (fun _ _ held => held.1) reach holds between
+
+/-- **An offer of the closure relation fails only as the gateway's hook or the offer's micro-step does**, in a state
+where DC23's pair holds. -/
+theorem fire_offer_failed {hooks : Hooks} {ctx : Ctx} {draining : Option UnitKey} {index : Nat} {state : State}
+    {failure : Failure} (holds : Laws.Step.ParkedInv ctx.program state)
+    (fired : Concurrency.fire hooks ctx draining (.offer index) state = some (.error failure)) :
+    (∃ p ∈ state.slots.parked, ∃ header payload occurrence unit, state.occurrence? p.occurrence = some occurrence ∧
+      UnitKey.offerUnit? occurrence.id (Step.offerRound state occurrence.id) = some unit ∧
+      hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } = .error failure) ∨
+    ∃ key gateway scope offered,
+      Step.microStep hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .error failure := by
+  simp only [Concurrency.fire] at fired
+  split at fired
+  · obtain ⟨waiting, at_, ran⟩ := Option.bind_eq_some_iff.mp fired
+    have member : waiting ∈ state.slots.parked := List.mem_of_getElem? at_
+    split at ran
+    · rename_i stopped
+      cases Option.some.inj ran
+      exact .inl (Laws.Step.offerParked_slot_hookFailed holds member (fun _ inside => inside) stopped)
+    · cases ran
+    · rename_i gateway scope occurrence offered stepped
+      have keyed := Laws.Step.offerParked_keyed (fun _ inside => inside) stepped
+      split at ran
+      · rename_i unkeyed
+        rw [unkeyed] at keyed
+        cases keyed
+      · rename_i key _
+        refine .inr ⟨key, gateway, scope, offered, ?_⟩
+        cases made : Step.microStep hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) state with
+        | error e =>
+          rw [made] at ran
+          simp only [Except.map, Option.some.injEq, Except.error.injEq] at ran
+          rw [ran]
+        | ok after =>
+          rw [made] at ran
+          cases Option.some.inj ran
+  · cases fired
+
+/-- **Under the registered hooks, an offer fails only as the gateway's hook or the offer's micro-step does at every
+state the closure relation reaches** from DC23's pair, given the hooks' obligations (`Laws.Step.ParkedHooks`): the
+pair holds there (`reaches_parked`). -/
+theorem reaches_offer_failed (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.ParkedInv ctx.program state) (between : Laws.Step.Between state) {index : Nat} {failure : Failure}
+    (fired : Concurrency.fire Registry.hooks ctx d' (.offer index) after = some (.error failure)) :
+    (∃ p ∈ after.slots.parked, ∃ header payload occurrence unit, after.occurrence? p.occurrence = some occurrence ∧
+      UnitKey.offerUnit? occurrence.id (Step.offerRound after occurrence.id) = some unit ∧
+      Registry.hooks.arriveGateway ctx header payload occurrence { after with issuing := unit, issueNext := 0 } =
+        .error failure) ∨
+    ∃ key gateway scope offered,
+      Step.microStep Registry.hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) after = .error failure :=
+  fire_offer_failed (reaches_parked parks reach holds between).1 fired
 
 /-! ## The cancellation lane
 

@@ -202,6 +202,7 @@ public import Kernel.Laws.Step.Multiplicity
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.OfferCongr
 public import Kernel.Laws.Step.OfferKept
+public import Kernel.Laws.Step.OfferKeyed
 public import Kernel.Laws.Step.OfferOrder
 public import Kernel.Laws.Step.OfferQueue
 public import Kernel.Laws.Step.OfferSkip
