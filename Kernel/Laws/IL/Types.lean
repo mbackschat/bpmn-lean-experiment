@@ -390,4 +390,52 @@ theorem source?_target? {program : Program} {flow : FlowId} {source target : Ele
     simp only [found, Option.map_some, Option.some.injEq] at leaves ends
     exact ⟨declared, List.mem_of_find?_eq_some found, leaves, ends⟩
 
+/-! ## Public identifiers -/
+
+/-- **An identifier is among those its public identifier may name** (`Program.publicNamed`): an element's or boundary's
+author wrote it, and any other identifier names itself, so a reference by the public identifier reaches it
+(`Hooks.Ctx.refOccurrences`). -/
+theorem mem_publicNamed_publicId (program : Program) (id : ElementId) : id ∈ program.publicNamed (program.publicId id) := by
+  unfold Program.publicNamed Program.publicId
+  rw [List.mem_eraseDups]
+  cases found : program.element? id with
+  | some element =>
+    refine List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨element, element?_mem found, List.mem_append_left _ ?_⟩)
+    simp [element?_header found]
+  | none =>
+    cases located : program.boundary? id with
+    | none => exact List.mem_cons_self ..
+    | some pair =>
+      obtain ⟨host, boundary⟩ := pair
+      obtain ⟨member, envelope, declared⟩ := boundary?_declared located
+      obtain ⟨has, inside, named⟩ := declared
+      refine List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨host, member, List.mem_append_right _ ?_⟩)
+      simp only [Option.map_some, has, Option.getD_some, List.mem_map, List.mem_filter]
+      exact ⟨boundary, ⟨inside, beq_self_eq_true _⟩, named⟩
+
+/-- `List.eraseDups` leaves no duplicate. -/
+private theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) : l.eraseDups.Nodup := by
+  suffices bounded : ∀ n (l : List α), l.length ≤ n → l.eraseDups.Nodup from bounded _ l (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero =>
+    intro l short
+    cases l with
+    | nil => simp
+    | cons => simp at short
+  | succ n ih =>
+    intro l short
+    cases l with
+    | nil => simp
+    | cons a rest =>
+      rw [List.eraseDups_cons, List.nodup_cons]
+      refine ⟨fun inside => ?_, ih _ (Nat.le_trans (List.length_filter_le _ _) (by simpa using short))⟩
+      have kept := (List.mem_filter.mp (List.mem_eraseDups.mp inside)).2
+      simp at kept
+
+/-- The identifiers a public identifier may name are distinct (`Program.publicNamed`). -/
+theorem publicNamed_nodup (program : Program) (id : ElementId) : (program.publicNamed id).Nodup := by
+  unfold Program.publicNamed
+  exact eraseDups_nodup _
+
 end Kernel.Laws.IL

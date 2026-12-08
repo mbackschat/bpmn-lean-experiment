@@ -85,6 +85,7 @@ public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Flow.Walk
 public import Kernel.Laws.Flow.Witnesses
 public import Kernel.Laws.Hooks
+public import Kernel.Laws.Hooks.Refs
 public import Kernel.Laws.IL
 public import Kernel.Laws.IL.Types
 public import Kernel.Laws.IL.Types.Options
