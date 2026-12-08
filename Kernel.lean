@@ -195,6 +195,7 @@ public import Kernel.Laws.Step.Indexed
 public import Kernel.Laws.Step.Inputs
 public import Kernel.Laws.Step.Jobs
 public import Kernel.Laws.Step.Keeps
+public import Kernel.Laws.Step.Multiplicity
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.OfferCongr
 public import Kernel.Laws.Step.OfferKept
