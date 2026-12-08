@@ -80,19 +80,20 @@ def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWo
 Call's output mappings evaluated against the called instance, to be written outward from the Call's scope occurrence, as
 its normal return writes them (CIB-EXT-0034; `tree/OutputVariablesPropagator.java:34-43`,
 `CallableElementActivityBehavior.java:133-139`). Only its `camunda:out` mappings pass: CIB reads no Call Data
-Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. The writes take effect before the
-search goes on, since an outer Call's outputs read what an inner pass wrote, so `Kernel.Registry` hands them to
-`Feature.Data.writeOutputs` instead of queueing a `Signal.write`. Whether the profile selects the pass is the search's
-to decide. -/
+Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. Only a Data Association's source
+makes a set unavailable (`Ctx.evaluateMappingsWith`), so an unavailable one here is an invariant failure. The writes
+take effect before the search goes on, since an outer Call's outputs read what an inner pass wrote, so `Kernel.Registry`
+hands them to `Feature.Data.writeOutputs` instead of queueing a `Signal.write`. Whether the profile selects the pass is
+the search's to decide. -/
 def raisedOutputs (ctx : Ctx) (root : ScopeOccurrence) (state : State) :
     Except Failure (ScopeOccurrenceId × List (String × Value)) := do
   let some work := ((root.element.bind ctx.program.element?).bind (·.activity?)).bind (·.2.work.call?)
     | .error (.semanticFailure .invariant "called-root-without-call")
   let some caller := root.parent | .error (.semanticFailure .invariant "called-root-without-caller")
-  let passed := work.outputs.filter fun entry => (copiedMappings [entry]).all (·.dialect != .dataAssociation)
-  -- dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
-  let outputs ← copy ctx "call-output-unavailable" (state.evalContext ctx.program root.id) passed
-  .ok (caller, outputs)
+  let passed := (copiedMappings work.outputs).filter (·.dialect != .dataAssociation)
+  match ← ctx.evaluateMappings (state.evalContext ctx.program root.id) passed with
+  | some outputs => .ok (caller, outputs)
+  | none => .error (.semanticFailure .invariant "raised-call-outputs-unavailable")
 
 /-- The root-level names a User Task submission inside the called instance of `scope` may carry under the
 scope-chain submission rule (`Kernel.Feature.Work.Submission`): its Call's input targets and the variables its
