@@ -450,7 +450,7 @@ const work = inductive<Work>("Work", {
     }),
   },
   [WorkTag.Script]: {
-    payload: struct("ScriptWork", { format: string, source: option(string), resultVariable: option(string), resource: option(string) }),
+    payload: struct("ScriptWork", { format: option(string), source: option(string), resultVariable: option(string), resource: option(string) }),
   },
   [WorkTag.Rule]: {
     payload: struct("RuleWork", {

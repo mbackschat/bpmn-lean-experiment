@@ -78,7 +78,7 @@ The `kernel-shape` commit of track M10 carries what the contract needs, with its
 
 ```lean
 structure ScriptWork where
-  format : String
+  format : Option String := none                   -- absent `scriptFormat`: none; refused (`work.script.language`)
   source : Option String := none                   -- absent `script` element: none; refused (`work.script.source`)
   resultVariable : Option String := none           -- `camunda:resultVariable`, else `camunda:resultVariableName`
   resource : Option String := none                 -- refused (`work.script.resource`)
@@ -92,7 +92,7 @@ inductive EffectOutcome where                      -- in `Kernel.State.Input`
   | unsupported (code : String)                    -- a value or behavior the portable domain cannot represent
 ```
 
-Per the [forward-compatible rule](../../../CLAUDE.md#forward-compatible-restrictions), the resource is carried and refused. The reader reads `camunda:resultVariableName` only where `camunda:resultVariable` is absent, CIB's precedence (`BpmnParse.java:2221-2228`), and an absent `script` element as `none`, distinct from an empty one, since `ScriptUtil#getScript` refuses a Script Task with neither (`ScriptUtil.java:66-75`). `EffectOutcome.unsupported` is a general effect outcome: a host reports it only for a value or behavior the portable domain cannot represent, never for a transport or infrastructure failure, and the kernel gives it the same meaning for every effect kind.
+Per the [forward-compatible rule](../../../CLAUDE.md#forward-compatible-restrictions), the resource is carried and refused. The reader reads `camunda:resultVariableName` only where `camunda:resultVariable` is absent, CIB's precedence (`BpmnParse.java:2221-2228`), and an absent `script` element as `none`, distinct from an empty one, since `ScriptUtil#getScript` refuses a Script Task with neither (`ScriptUtil.java:66-75`). It reads an absent `scriptFormat` as `none` too, distinct from an empty one: CIB runs the first as `juel` and refuses the second at deployment (`ScriptUtil#getScript`'s `ensureNotEmpty`), and admission refuses both (`work.script.language`). `EffectOutcome.unsupported` is a general effect outcome: a host reports it only for a value or behavior the portable domain cannot represent, never for a transport or infrastructure failure, and the kernel gives it the same meaning for every effect kind.
 
 No state shape changes otherwise: the effect item reuses `EffectDetail`, and the source stays in the program.
 

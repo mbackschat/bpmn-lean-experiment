@@ -121,8 +121,11 @@ export interface SendWork {
 }
 
 export interface ScriptWork {
-  // guard-exception(19): a Script Task is refused whole (`work.script`, admission/work.ts).
-  readonly format: string;
+  /**
+   * The `scriptFormat` attribute; `null` when absent, which CIB reads as `juel`, distinct from an empty one, which CIB
+   * refuses at deployment. Admission refuses both (`work.script.language`).
+   */
+  readonly format: string | null;
   /** The inline `script` element's text; `null` when the element is absent, which CIB refuses unless a resource is given. */
   readonly source: string | null;
   readonly resultVariable: string | null;

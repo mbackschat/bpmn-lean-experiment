@@ -112,12 +112,14 @@ structure SendWork where
   /-- As `ServiceWork.properties`. -/
   properties : List ExtensionProperty := []
 
-/-- `source` is the inline `script` element's text, `none` when the element is absent, which CIB refuses at deployment
-unless a resource is given (`ScriptUtil#getScript`); `resource` is the external script a `camunda:resource` names
-instead (CIB's `BpmnParse#parseScriptTaskElement`), which admission refuses (`work.script.resource`,
-SCRIPT-SEMANTICS-SPEC). -/
+/-- `format` is the `scriptFormat` attribute, `none` when absent, which CIB reads as `juel`, distinct from an empty one,
+which CIB refuses at deployment (`ScriptUtil#getScript`'s `ensureNotEmpty`); admission refuses both
+(`work.script.language`). `source` is the inline `script` element's text, `none` when the element is absent, which CIB
+refuses at deployment unless a resource is given (`ScriptUtil#getScript`); `resource` is the external script a
+`camunda:resource` names instead (CIB's `BpmnParse#parseScriptTaskElement`), which admission refuses
+(`work.script.resource`, SCRIPT-SEMANTICS-SPEC). -/
 structure ScriptWork where
-  format : String
+  format : Option String := none
   source : Option String := none
   resultVariable : Option String := none
   resource : Option String := none

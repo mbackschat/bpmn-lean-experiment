@@ -590,7 +590,7 @@ function script(options: ProfileOptions, work: ScriptWork): string | null {
     case ScriptTask.Refused:
       return "work.script";
     case ScriptTask.Javascript:
-      if (!isJavascriptFormat(work.format)) return "work.script.language";
+      if (work.format === null || !isJavascriptFormat(work.format)) return "work.script.language";
       if (work.source === null) return "work.script.source";
       return sourceExpression(work.source) ? "work.script.sourceExpression" : null;
   }

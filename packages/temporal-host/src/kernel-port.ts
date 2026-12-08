@@ -156,8 +156,10 @@ function scriptOf(program: Program, wait: WaitView): ScriptSource | null {
     const work = activity[1].work;
     if (work.tag !== WorkTag.Script) return [];
     const { format, source, resultVariable } = work.payload;
-    // Admission refuses a Script Task without an inline source (`work.script.source`, `work.script.resource`).
+    // Admission refuses a Script Task without an inline source (`work.script.source`, `work.script.resource`) or a
+    // JavaScript format (`work.script.language`).
     if (source === null) throw new TypeError(`the Script Task published as ${wait.id.elementId} has no inline source`);
+    if (format === null) throw new TypeError(`the Script Task published as ${wait.id.elementId} has no scriptFormat`);
     return [{ format, source, resultVariable }];
   });
   if (scripts.length > 1) throw new TypeError(`more than one Script Task is published as ${wait.id.elementId}`);

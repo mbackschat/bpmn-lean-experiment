@@ -121,6 +121,13 @@ test("an inline Script Task reads no resource", async () => {
   assert.equal(work.script.payload.resource, null);
 });
 
+test("an absent scriptFormat reads as none and an empty one as the empty text", async () => {
+  const absent = await workOf(`<bpmn:scriptTask id="U"><bpmn:script>1</bpmn:script></bpmn:scriptTask>`);
+  assert.equal(absent.script.payload.format, null);
+  const empty = await workOf(`<bpmn:scriptTask id="U" scriptFormat=""><bpmn:script>1</bpmn:script></bpmn:scriptTask>`);
+  assert.equal(empty.script.payload.format, "");
+});
+
 test("an empty script element is an empty source, not an absent one", async () => {
   const work = await workOf(`<bpmn:scriptTask id="U" scriptFormat="javascript"><bpmn:script></bpmn:script></bpmn:scriptTask>`);
   assert.equal(work.script.payload.source, "");
