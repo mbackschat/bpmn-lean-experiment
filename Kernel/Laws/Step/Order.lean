@@ -669,9 +669,32 @@ share a key, so `State.queueBatch` overwrites no queued signal (K0.14). -/
   (∀ index root, grouped index = some root → root ∉ state.queuedSignals) ∧
     ∀ i j root, grouped i = some root → grouped j = some root → i = j
 
+/-- A compensation run's readiness in the batch is keyed under its run's readiness root (`Step.readyKey?`): the converse
+of `GroupsRoots`' readiness half. -/
+@[expose] def GroupsReadied (state : State) (grouped : Nat → Option UnitKey) : Prop :=
+  ∀ index scope trigger ordinal record key, state.batchSignals[index]? = some (.compensationReady scope trigger ordinal) →
+    state.slots.compensation.runMap.get? { scope, trigger } = some record →
+    UnitKey.readyUnit? scope (record.toRun { scope, trigger }).anchor? ordinal = some key → grouped index = some key
+
+/-- What `Step.conclude`'s grouping gives `State.queueBatch` beside `GroupsRoots`: the group roots are apart from every
+signal unit, fresh, and every readiness is grouped under its root. -/
+structure GroupsQueued (state : State) (grouped : Nat → Option UnitKey) : Prop where
+  apart : GroupsApart grouped
+  fresh : GroupsFresh state grouped
+  readied : GroupsReadied state grouped
+
 /-- Keying every batch signal under its unit groups none apart. -/
 theorem groupsApart_none : GroupsApart fun _ => none :=
   fun _ _ grouped => by cases grouped
+
+/-- Keying every batch signal under its unit, when the batch holds no readiness work, is all `GroupsQueued` asks. -/
+theorem groupsQueued_none {state : State}
+    (quiet : ∀ (index : Nat) scope trigger ordinal,
+      state.batchSignals[index]? ≠ some (Signal.compensationReady scope trigger ordinal)) :
+    GroupsQueued state fun _ => none where
+  apart := groupsApart_none
+  fresh := ⟨fun (_ : Nat) (_ : UnitKey) grouped => (nomatch grouped), fun (_ _ : Nat) (_ : UnitKey) grouped => (nomatch grouped)⟩
+  readied := fun index _ _ _ _ _ found => absurd found (quiet index _ _ _)
 
 /-- A begin in the batch keys under its unit (`GroupsRoots`). -/
 theorem GroupsRoots.begin {state : State} {grouped : Nat → Option UnitKey} (groups : GroupsRoots state grouped)

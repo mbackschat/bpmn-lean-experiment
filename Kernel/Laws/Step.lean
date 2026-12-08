@@ -649,6 +649,15 @@ theorem signalWork_completed {hooks : Hooks} {ctx : Ctx} {signal : Signal} {body
   simp only [signalWork, List.cons.injEq, and_true] at acts
   rw [acts, completed?_complete]
 
+/-- A compensation run's readiness is keyed under its run's readiness root (`Step.readyKey?`). -/
+theorem groupsReadied_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : List (Option UnitKey)}
+    (keyed : written.batchSignals.mapM (fun signal => groupKey? ctx written (signalWork hooks ctx signal)) = .ok groups) :
+    GroupsReadied written fun index => groups[index]?.join := fun index scope trigger ordinal record key found run rooted => by
+  obtain ⟨grouped, keyedAt, at_⟩ := groupKeys_at keyed index _ found
+  rw [groupKey_ready (by simp [signalWork]) (by simp [signalWork]) run rooted] at keyedAt
+  cases keyedAt
+  simp [at_]
+
 /-- The group roots `Step.conclude` computes for a batch are its completions' finish roots and its readiness works'
 roots (`GroupsRoots`), whether or not they are fresh. -/
 theorem groupsRoots_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : List (Option UnitKey)}
@@ -677,7 +686,7 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
             { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready },
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
       hooks.written ctx state.writes notified = .ok written ∧
-      (GroupsRoots written grouped ∧ GroupsApart grouped ∧ GroupsFresh written grouped) ∧
+      (GroupsRoots written grouped ∧ GroupsQueued written grouped) ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
   rw [journalDraft_eq] at ran
@@ -688,8 +697,8 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   · cases ran
   rename_i passed
   obtain ⟨unqueued, apart⟩ := groupsFresh_spec (by simpa using passed)
-  refine ⟨notified, written, _, folded, wrote, ⟨groupsRoots_of keyed, fun index key found => ?_,
-    fun index key found inside => ?_, apart⟩, (Except.ok.inj ran).symm⟩
+  refine ⟨notified, written, _, folded, wrote, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
+    ⟨fun index key found inside => ?_, apart⟩, groupsReadied_of keyed⟩⟩, (Except.ok.inj ran).symm⟩
   · rcases groupKeys_rooted keyed index key found with ⟨_, _, _, rooted⟩ | ⟨_, _, _, rooted⟩
     · exact Laws.State.finishUnit_apart rooted
     · exact Laws.State.readyUnit_apart rooted

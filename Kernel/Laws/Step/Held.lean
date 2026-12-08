@@ -94,7 +94,7 @@ operation keeps the form by its `Laws.State` law. -/
 theorem bodyPhases_held (phases : BodyPhases WellFormed) : BodyPhases HeldInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same rfl rfl⟩
   dequeue _ _ signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same rfl rfl⟩
-  unqueue _ _ unit holds := ⟨phases.unqueue _ _ unit holds.1, holds.2.same rfl rfl⟩
+  unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same rfl rfl⟩
   untoken _ _ unit issuer holds :=
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [takeToken_eq]; exact holds.2.same rfl rfl⟩
   queueWrite _ _ scope writes rule holds :=

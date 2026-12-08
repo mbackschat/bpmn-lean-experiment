@@ -530,10 +530,10 @@ theorem framedNumbered_begin {below : Issue → Issue → Prop} {program : Progr
 
 /-- Moving the running batch under a unit key keeps `Composed`. -/
 theorem composed_queueBatch {below : Issue → Issue → Prop} {program : Program} {s : State} (unit : UnitKey)
-    (grouped : Nat → Option UnitKey) (groups : Laws.Step.GroupsRoots s grouped) (apart : Laws.Step.GroupsApart grouped)
+    (grouped : Nat → Option UnitKey) (groups : Laws.Step.GroupsRoots s grouped) (queued : Laws.Step.GroupsQueued s grouped)
     (journalled : Laws.State.Journalled s unit) (holds : Composed below program s) :
     Composed below program (s.queueBatch unit grouped) :=
-  ⟨Proofs.Step.phases.queueBatch _ _ unit grouped groups apart journalled holds.1,
+  ⟨Proofs.Step.phases.queueBatch _ _ unit grouped groups queued journalled holds.1,
     ⟨(runsFramed_stepAlongside _).queueBatch s unit grouped groups holds.1 holds.2.1.1,
       fun apart => (holds.2.1.2 apart).queueBatch unit grouped groups⟩,
     (continued_stepAlongside _).queueBatch s unit grouped groups holds.1 holds.2.2⟩
@@ -671,11 +671,11 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
   issuer _ _ holds := holds.1.issuer
   dequeue _ s signals holds fewer :=
     have left := (beginsKept_phases T log unit).dequeue _ s signals ⟨holds.1, holds.2.1⟩ fewer
-    ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).dequeue s signals holds.1 fewer holds.2.2.1.1,
-      fun apart => (holds.2.2.1.2 apart).dequeue fewer (.refl _)⟩,
-      (continued_stepAlongside _).dequeue s signals holds.1 fewer holds.2.2.2⟩
-  unqueue _ s queued holds :=
-    have left := (beginsKept_phases T log unit).unqueue _ s queued ⟨holds.1, holds.2.1⟩
+    ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).dequeue s signals holds.1 fewer.sublist holds.2.2.1.1,
+      fun apart => (holds.2.2.1.2 apart).dequeue fewer.sublist (.refl _)⟩,
+      (continued_stepAlongside _).dequeue s signals holds.1 fewer.sublist holds.2.2.2⟩
+  unqueue _ s queued issuer holds :=
+    have left := (beginsKept_phases T log unit).unqueue _ s queued issuer ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).unqueue s queued holds.1 holds.2.2.1.1,
       fun apart => (holds.2.2.1.2 apart).unqueue queued⟩, (continued_stepAlongside _).unqueue s queued holds.1 holds.2.2.2⟩
   untoken _ s queued issuer holds :=
@@ -782,7 +782,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
     Composed (RunBelow (log.record unit)) ctx.program after := by
   obtain ⟨-, ⟨transitions, -⟩, -⟩ := framed
   obtain ⟨notified, written, grouped, rest⟩ := Laws.Step.conclude_ok ran
-  obtain ⟨notifying, writing, ⟨groups, apart, -⟩, made⟩ := rest
+  obtain ⟨notifying, writing, ⟨groups, queued⟩, made⟩ := rest
   subst made
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
@@ -802,7 +802,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
         exact frame
       exact (kept.2.2.1.2 apart).record frame.running (order apart).bounded fun o oIn other index pending =>
         (activation_logged kept.1 logFrame oIn other index pending).imp_left (·.trans issuing)⟩, kept.2.2.2⟩
-  exact ⟨formedAfter, framedNumbered_unmoved (composed_queueBatch unit grouped groups apart
+  exact ⟨formedAfter, framedNumbered_unmoved (composed_queueBatch unit grouped groups queued
     (Proofs.Step.registered_framing.journalled journalled.1 notifying writing) ⟨kept.1, recorded⟩).2⟩
 
 /-- The numbering in run order rides the log-aware walk beside `BeginsKept` under the registered hooks. -/
@@ -847,9 +847,10 @@ theorem composed_stepKeeps {program : Program} {input : Input} {before after : S
     (fun _ => runs.unbegun) (fun _ => runs.queued.occurs)
     (composed_runBelow (composed_reset ⟨formed, ⟨runs.framed, fun _ => runs.numbered⟩, runs.continued⟩ committed)
       committed.issued) ran
-  obtain ⟨related, unbatched, tracked, made⟩ := more
+  obtain ⟨related, unbatched, tracked, settled⟩ := more
+  obtain ⟨issuer, made⟩ := settled
   exact ⟨composed_runOrder kept related.2.1 unbatched (related.2.2) made,
-    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked⟩
+    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked issuer⟩
 
 /-- A committed start makes a `Composed` state under the registered hooks. -/
 theorem composed_start {program : Program} {input : Input} {after : State}
@@ -861,11 +862,12 @@ theorem composed_start {program : Program} {input : Input} {after : State}
     composed_ridesLog Proofs.Step.registered_keysAux (fun _ _ _ held => held.1)
     (fun _ _ formed keys => ⟨formed, .refl _, keys⟩) queued_unbatched Proofs.Step.initial_wellFormed
     Proofs.State.initial_between (fun program instanceId variables businessKey =>
-      composed_queueBatch _ _ (Laws.Step.groupsRoots_none _) Laws.Step.groupsApart_none (Laws.State.Journalled.seed _) (composed_initial program instanceId variables businessKey))
+      composed_queueBatch _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (composed_initial program instanceId variables businessKey))
     ran
-  obtain ⟨related, unbatched, tracked, made⟩ := more
+  obtain ⟨related, unbatched, tracked, settled⟩ := more
+  obtain ⟨issuer, made⟩ := settled
   exact ⟨composed_runOrder kept related.2.1 unbatched (related.2.2) made,
-    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked⟩
+    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked issuer⟩
 
 /-- The registered hooks keep the numbering: the numbering lane's supply. -/
 theorem registered_numberingKept : NumberingKept Registry.hooks :=

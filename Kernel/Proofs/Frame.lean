@@ -31,8 +31,8 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
     ⟨phases.clock _ _ atMs holds.1,
       (side _).frame s _ .same holds.2⟩
   dequeue _ s signals holds fewer :=
-    ⟨phases.dequeue _ _ signals holds.1 fewer, (side _).dequeue s signals holds.1 fewer holds.2⟩
-  unqueue _ s unit holds := ⟨phases.unqueue _ _ unit holds.1, (side _).unqueue s unit holds.1 holds.2⟩
+    ⟨phases.dequeue _ _ signals holds.1 fewer, (side _).dequeue s signals holds.1 fewer.sublist holds.2⟩
+  unqueue _ s unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, (side _).unqueue s unit holds.1 holds.2⟩
   untoken _ s unit issuer holds := ⟨phases.untoken _ _ unit issuer holds.1, (side _).untoken s unit issuer holds.1 holds.2⟩
   queueWrite _ _ scope writes rule holds :=
     ⟨phases.queueWrite _ _ scope writes rule holds.1, (side _).toFrameAlongside.signal holds.2 _⟩

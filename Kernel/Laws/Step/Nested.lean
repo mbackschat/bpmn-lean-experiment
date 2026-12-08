@@ -80,8 +80,8 @@ theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedIn
   dequeue _ _ signals holds fewer := ⟨phases.dequeue _ _ signals holds.1 fewer,
     holds.2.shrink (.of_lists (fun _ inside => inside) (fun _ inside => inside) (fun _ inside => inside)
       fun _ inside => (List.mem_append.mp inside).elim (List.mem_append_left _)
-        fun batch => List.mem_append_right _ (fewer.subset batch))⟩
-  unqueue _ _ unit holds := ⟨phases.unqueue _ _ unit holds.1,
+        fun batch => List.mem_append_right _ (fewer.sublist.subset batch))⟩
+  unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1,
     holds.2.shrink (.of_lists (fun _ inside => inside) (fun _ inside => inside) (fun _ inside => inside)
       fun _ inside => allSignals_unqueue _ inside)⟩
   untoken _ state unit issuer holds := ⟨phases.untoken _ _ unit issuer holds.1, holds.2.shrink (takeToken_shrinks state unit)⟩

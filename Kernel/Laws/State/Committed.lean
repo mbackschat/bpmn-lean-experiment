@@ -34,7 +34,7 @@ well-formed state every process instance name is its identifier (`NameTabled.res
 with the scope occurrence it stands in (DC26's `KeysAgree` occurrence clause, which the input's closure starts from),
 every idle scope occurrence other than the root is reported (`IdleTracked`), and no signal is queued, so the input's closure
 starts from its own micro-step's batch alone: what DC18's (C) needs to place a waiting Task's completion
-(`Laws.Step.Shape`). -/
+(`Laws.Step.Shape`), and the issuer is the seed's, as between micro-steps. -/
 structure Committed (s : State) : Prop where
   closed : s.transitions = ∅
   issued : s.issued = ∅
@@ -42,5 +42,6 @@ structure Committed (s : State) : Prop where
   unqueued : s.queuedTokens = ∅
   tracked : IdleTracked s
   unsignalled : s.queuedSignals = ∅
+  seeded : s.issuing = .ofRoot .seed
 
 end Kernel.Laws.State

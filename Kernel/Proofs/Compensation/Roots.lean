@@ -222,8 +222,8 @@ readiness work and the keyed queue, or fewer of them. -/
 theorem bodyPhases_rooted (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step.BodyPhases RootedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same⟩
   dequeue _ _ signals holds fewer :=
-    ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same (signals := (Fewer.of_sublist fewer).append_left _)⟩
-  unqueue _ _ unit holds := ⟨phases.unqueue _ _ unit holds.1, holds.2.shrink (fun _ => id)
+    ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same (signals := (Fewer.of_sublist fewer.sublist).append_left _)⟩
+  unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.shrink (fun _ => id)
     (readied_fewer (Laws.State.values_erase_fewer.append_right _)).subset fun _ _ found => by
       rw [Std.ExtTreeMap.getElem?_erase] at found
       split at found
@@ -514,8 +514,8 @@ batch, adding only signals that complete nothing, and the Multi-Instance records
 theorem bodyPhases_finished (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step.BodyPhases FinishedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same⟩
   dequeue _ _ signals holds fewer :=
-    ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.shrink fewer fun _ _ found => found⟩
-  unqueue _ _ unit holds := ⟨phases.unqueue _ _ unit holds.1, holds.2.same⟩
+    ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.shrink fewer.sublist fun _ _ found => found⟩
+  unqueue _ _ unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same⟩
   untoken _ _ unit issuer holds :=
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [Laws.State.takeToken_eq]; exact holds.2.same⟩
   queueWrite _ _ scope writes rule holds := ⟨phases.queueWrite _ _ scope writes rule holds.1, holds.2.signal _⟩

@@ -76,7 +76,7 @@ theorem settleIndexed_eq (contract : HookContract hooks inv) (phases : ClosurePh
             related.2.2.1 related.2.2.2.1 step) exact
         have covers := closureStep_offersCover contract phases facts pipeline framing based related.2.1.1.1
           related.2.1.1.2 related.2.1.2 related.2.2.1 related.2.2.2.1 related.2.2.2.2.2 step
-        ⟨rfl, ⟨⟨phases.unreport _ _ carried.1, carried.2.untabled, carried.2.seed⟩, unbatchedAfter⟩, indexes.1, indexes.2.1,
+        ⟨rfl, ⟨⟨phases.unreport _ _ carried.1, carried.2.untabled, carried.2.seed, carried.2.seeded⟩, unbatchedAfter⟩, indexes.1, indexes.2.1,
           indexes.2.2, offersCover_unreport framing.offers
             (tagged_of_covers (framing.formed _ _ (based _ _ carried.1)).parkedIndexed) unbatchedAfter covers⟩)
       fuel work log queue idle runs offers state
@@ -137,7 +137,7 @@ theorem settleFrom_settle (contract : HookContract hooks inv) (phases : ClosureP
     (microStep_parked contract phases pipeline framing based holds between byBody stepped)
     (microStep_reach contract phases pipeline framing based holds between byBody stepped) seeded.2.2
   exact settleIndexed_eq contract phases facts pipeline framing based _ _ _ _ _ _ _ _
-    (phases.unreport _ _ movedHolds.1) ⟨movedHolds.2.untabled, movedHolds.2.seed⟩ unbatchedAfter rfl indexes.1
+    (phases.unreport _ _ movedHolds.1) ⟨movedHolds.2.untabled, movedHolds.2.seed, movedHolds.2.seeded⟩ unbatchedAfter rfl indexes.1
     indexes.2.1 indexes.2.2 (offersCover_unreport framing.offers
       (tagged_of_covers (framing.formed _ _ (based _ _ movedHolds.1)).parkedIndexed) unbatchedAfter covers)
 

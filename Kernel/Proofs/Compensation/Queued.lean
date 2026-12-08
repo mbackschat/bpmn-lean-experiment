@@ -282,9 +282,9 @@ operation keeps the queued readiness work fitting, shortening the queue and the 
 theorem bodyPhases_readied (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step.BodyPhases ReadiedInv where
   clock _ _ atMs holds := ⟨phases.clock _ _ atMs holds.1, holds.2.same⟩
   dequeue _ _ signals holds fewer :=
-    ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same (signals := (Fewer.of_sublist fewer).append_left _)⟩
-  unqueue _ _ unit holds :=
-    ⟨phases.unqueue _ _ unit holds.1, holds.2.same (signals := Laws.State.values_erase_fewer.append_right _)⟩
+    ⟨phases.dequeue _ _ signals holds.1 fewer, holds.2.same (signals := (Fewer.of_sublist fewer.sublist).append_left _)⟩
+  unqueue _ _ unit issuer holds :=
+    ⟨phases.unqueue _ _ unit issuer holds.1, holds.2.same (signals := Laws.State.values_erase_fewer.append_right _)⟩
   untoken _ _ unit issuer holds :=
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [Laws.State.takeToken_eq]; exact holds.2.same⟩
   queueWrite _ _ scope writes rule holds := ⟨phases.queueWrite _ _ scope writes rule holds.1, holds.2.signal _⟩

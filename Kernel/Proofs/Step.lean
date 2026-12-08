@@ -113,8 +113,8 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
   have mem : ∀ {state : State} {scope : ScopeOccurrenceId}, Laws.Step.ScopeStands state scope →
       scope ∈ Laws.State.scopeIds state := fun ⟨entry, inside, named⟩ => List.mem_map.mpr ⟨entry, inside, named⟩
   { clock := fun _ _ atMs formed => Laws.State.clock_wellFormed formed atMs
-    dequeue := fun _ _ _ formed fewer => Laws.State.dequeue_wellFormed formed fewer
-    unqueue := fun _ _ unit formed => Laws.State.unqueue_wellFormed formed unit
+    dequeue := fun _ _ _ formed fewer => Laws.State.dequeue_wellFormed formed fewer.sublist
+    unqueue := fun _ _ unit _ formed => Laws.State.unqueue_wellFormed formed unit
     untoken := fun _ _ unit _ formed => Laws.State.untoken_wellFormed formed unit
     queueWrite := fun _ _ scope writes rule formed => queueWrite_wellFormed formed scope writes rule
     queueRemove := fun _ _ scope names formed => queueRemove_wellFormed formed scope names
@@ -169,8 +169,8 @@ theorem phases : Laws.Step.Phases Laws.State.WellFormed :=
   { bodyPhases with
     journal := fun _ _ _ _ formed fresh started _ => Laws.State.journal_wellFormed formed fresh started
     queueBatch := fun _ _ unit grouped _ apart journalled formed =>
-      Laws.State.queueBatch_wellFormed formed unit grouped journalled apart
-    enterUnit := fun _ _ _ formed unrun _ untabled => Laws.State.enterUnit_wellFormed formed unrun untabled
+      Laws.State.queueBatch_wellFormed formed unit grouped journalled apart.apart
+    enterUnit := fun _ _ _ formed unrun _ between => Laws.State.enterUnit_wellFormed formed unrun between.untabled
     leaveUnit := fun _ _ formed ran seed => Laws.State.leaveUnit_wellFormed formed ran seed
     unreport := fun _ _ formed => Laws.State.reports_wellFormed formed []
     runOrder := fun _ _ _ _ formed counted batches keys _ made => Laws.Step.orderJournal_wellFormed formed counted batches keys made }

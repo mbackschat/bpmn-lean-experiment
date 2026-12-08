@@ -146,7 +146,7 @@ theorem initial_between (instanceId : String) (variables : List (String × Value
         (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope := by
   have committed := Laws.State.initial_committed instanceId variables businessKey
   rw [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq]
-  exact ⟨⟨fun _ => by simp [committed.issued], by simp [committed.closed]⟩, committed.keyed⟩
+  exact ⟨⟨fun _ => by simp [committed.issued], by simp [committed.closed], committed.seeded⟩, committed.keyed⟩
 
 /-- `Step.step` keeps `inv`, an invariant beside `WellFormed`, for hooks that keep their contract, from a committed
 before-state that keeps it, or, for a start, when a fresh instance with its root's Event Sub-Process starts queued for

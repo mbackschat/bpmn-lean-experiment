@@ -568,6 +568,20 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   startsFired : ∀ ctx input fired, hooks.startsFired ctx input = .ok fired →
     ∀ id ∈ fired, ∃ element ∈ ctx.program.children none, element.header.id = id
 
+/-- What holds of a closure between its micro-steps (DC12): the issuer is the seed's root unit, the issue table holds
+no issue of it, and that unit has no transition. -/
+structure Between (s : State) : Prop where
+  untabled : ∀ index, s.issued[Issue.fresh s.issuing index]? = none
+  seed : s.transitions.contains (.ofRoot .seed) = false
+  seeded : s.issuing = .ofRoot .seed
+
+/-- A micro-step's signal leaves the running batch without its readiness work: `Step.absorb` takes off only the sole
+completion it runs, never a compensation run's readiness work. -/
+structure Unqueues (state : State) (signals : List Signal) : Prop where
+  sublist : signals.Sublist state.batchSignals
+  kept : ∀ scope trigger ordinal, Signal.compensationReady scope trigger ordinal ∈ state.batchSignals →
+    Signal.compensationReady scope trigger ordinal ∈ signals
+
 /-- What each phase `Step` runs itself in a micro-step's body, before `Step.conclude`, must keep of `inv`, and what the
 closure reads of `inv`: the arming a queued signal asks for names issued identities, so one that `Step.stale` lets run
 finds them standing, and a host that stands begun in the scope occurrence it names; a queued begin is `Admitted` once it
@@ -581,10 +595,10 @@ end (`Phases`): an invariant that reads the order of the journal's facts cannot 
 structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) : Prop where
   clock : ∀ program state atMs, inv program state → inv program { state with logicalTimeMs := atMs }
   /-- Signals leave the running batch: a micro-step's sole completion that `Step.absorb` runs. -/
-  dequeue : ∀ program state signals, inv program state → signals.Sublist state.batchSignals →
+  dequeue : ∀ program state signals, inv program state → Unqueues state signals →
     inv program { state with batchSignals := signals }
-  /-- The closure's next signal leaves the queue. -/
-  unqueue : ∀ program state unit, inv program state →
+  /-- The closure's next signal leaves the queue, under the unit that runs it. -/
+  unqueue : ∀ program state unit, state.issuing = unit → inv program state →
     inv program { state with queuedSignals := state.queuedSignals.erase unit }
   /-- The closure's next token leaves the queue, under the unit that moves it. -/
   untoken : ∀ program state unit, state.issuing = unit → inv program state →
@@ -718,14 +732,13 @@ structure ClosurePhases (inv : Program → State → Prop) : Prop extends BodyPh
     inv program { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }
   /-- `Step.conclude` moves the micro-step's batches under its unit key, which it journalled first, or the seed's at an
   instance start, a body's finish or a run's readiness under its root (`queueBatch`). -/
-  queueBatch : ∀ program state unit grouped, GroupsRoots state grouped → GroupsApart grouped →
+  queueBatch : ∀ program state unit grouped, GroupsRoots state grouped → GroupsQueued state grouped →
     Laws.State.Journalled state unit → inv program state →
     inv program (state.queueBatch unit grouped)
   /-- `Step.microStep` makes its unit the issuer before the body runs (DC12): a unit the closure has not run and not the
-  seed's, while the issue table holds no issue of the issuer it replaces. -/
+  seed's, from a state `Between` micro-steps, whose issuer is the seed's and holds no issue. -/
   enterUnit : ∀ program state unit, inv program state → state.transitions.contains unit = false →
-    unit ≠ .ofRoot .seed → (∀ index, state.issued[Issue.fresh state.issuing index]? = none) →
-    inv program { state with issuing := unit, issueNext := 0 }
+    unit ≠ .ofRoot .seed → Between state → inv program { state with issuing := unit, issueNext := 0 }
   /-- `Step.conclude` makes the seed the issuer again once the issuer's transition is journalled (DC12), while the issue
   table holds no issue of the seed's. -/
   leaveUnit : ∀ program state, inv program state → state.transitions.contains state.issuing = true →

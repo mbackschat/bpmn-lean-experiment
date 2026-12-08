@@ -130,6 +130,19 @@ theorem groupKey_keyed {ctx : Ctx} {state : State} {work : SignalWork} {key : Un
           · cases keyed; exact .inr ⟨scope, trigger, ordinal, rfl, record, found, ‹_›⟩
           · cases keyed
 
+/-- A work that completes nothing and readies a run is keyed under the run's readiness root at its ordinal: the converse
+of `groupKey_keyed`'s readiness half. -/
+theorem groupKey_ready {ctx : Ctx} {state : State} {work : SignalWork} {scope : ScopeOccurrenceId}
+    {trigger : OccurrenceName} {ordinal : Nat} {record : RunRecord} {key : UnitKey}
+    (quiet : work.completion = false) (readies : work.ready = some (scope, trigger, ordinal))
+    (found : state.slots.compensation.runMap.get? { scope, trigger } = some record)
+    (rooted : UnitKey.readyUnit? scope (record.toRun { scope, trigger }).anchor? ordinal = some key) :
+    groupKey? ctx state work = .ok (some key) := by
+  have unfinished : finishOf? ctx state work = none := by
+    unfold finishOf?; split <;> simp [quiet]
+  simp only [Std.ExtTreeMap.get?_eq_getElem?] at found
+  simp [groupKey?, finishKey?, unfinished, readyKey?, readies, found, rooted, bind, Except.bind]
+
 /-- A group root is a body's finish root or a compensation run's readiness root (`UnitKey.finishUnit?`,
 `UnitKey.readyUnit?`), so no unit's signal step (`Laws.State.finishUnit_apart`, K0.14). -/
 theorem groupKey_rooted {ctx : Ctx} {state : State} {work : SignalWork} {key : UnitKey}
@@ -302,6 +315,31 @@ theorem groupKeys_each {α : Type} {ctx : Ctx} {state : State} {work : α → Si
         | succ index =>
           simp only [List.getElem?_cons_succ] at found ⊢
           exact groupKeys_each each keyedRest index key found
+
+/-- Each item's group key stands at its index: the converse of `groupKeys_each`. -/
+theorem groupKeys_at {α : Type} {ctx : Ctx} {state : State} {work : α → SignalWork} :
+    ∀ {items : List α} {groups : List (Option UnitKey)},
+      items.mapM (fun item => groupKey? ctx state (work item)) = .ok groups →
+      ∀ (index : Nat) (item : α), items[index]? = some item →
+        ∃ key, groupKey? ctx state (work item) = .ok key ∧ groups[index]? = some key
+  | [], _, _, _, _, found => by simp at found
+  | item :: rest, groups, ran, index, other, found => by
+    simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at ran
+    split at ran
+    · cases ran
+    · rename_i first keyedFirst
+      split at ran
+      · cases ran
+      · rename_i others keyedRest
+        cases ran
+        cases index with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+          subst found
+          exact ⟨first, keyedFirst, rfl⟩
+        | succ index =>
+          simp only [List.getElem?_cons_succ] at found ⊢
+          exact groupKeys_at keyedRest index other found
 
 /-- The group keys of a list of works, a batch's in `Step.conclude`, key completions and readinesses only. -/
 theorem groupKeys_grouped {α : Type} {ctx : Ctx} {state : State} {work : α → SignalWork} {items : List α}

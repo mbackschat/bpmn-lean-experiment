@@ -218,11 +218,11 @@ changes nothing (`Laws.Step`'s queued work whose target is gone). -/
 theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) {ctx : Ctx}
     {queue : State} {next : Signal} {unit : UnitKey} {after : State} (holds : inv ctx.program queue)
-    (picked : pick.TakesSignal queue.queuedSignals unit next)
+    (issuer : queue.issuing = unit) (picked : pick.TakesSignal queue.queuedSignals unit next)
     (ran : dispatchSignal hooks ctx next { queue with queuedSignals := queue.queuedSignals.erase unit } = .ok after) :
     inv ctx.program after := by
   have popped : inv ctx.program { queue with queuedSignals := queue.queuedSignals.erase unit } :=
-    phases.unqueue _ _ _ holds
+    phases.unqueue _ _ _ issuer holds
   have found := picked.queued
   have head : next ∈ Laws.State.allSignals queue := Laws.State.mem_allSignals_of found
   have stands : ∀ id, (∃ occurrence, State.occurrence? { queue with queuedSignals := queue.queuedSignals.erase unit } id =
@@ -351,6 +351,15 @@ theorem foldlM_keeps {α : Type} {program : Program} {f : State → α → Outco
     obtain ⟨mid, stepped, ran⟩ := bind_ok ran
     exact foldlM_keeps each rest mid after (each _ _ _ holds stepped) ran
 
+/-- `Step.absorb` takes off only the sole completion it runs, never readiness work. -/
+theorem unqueues_take {state : State} {before : Nat} {occurrence : OccurrenceId} {leave : Leave}
+    {writes : List (String × Value)} {rule : WriteRule}
+    (sole : state.batchSignals.drop before = [.complete occurrence leave writes rule]) :
+    Unqueues state (state.batchSignals.take before) :=
+  ⟨List.take_sublist _ _, fun _ _ _ member => by
+    rw [← List.take_append_drop before state.batchSignals, sole] at member
+    simpa using member⟩
+
 theorem absorb_keeps (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) {ctx : Ctx} {before : Nat}
     {state after : State} (holds : inv ctx.program state) (ran : absorb hooks ctx before state = .ok after) :
     inv ctx.program after := by
@@ -359,7 +368,7 @@ theorem absorb_keeps (phases : BodyPhases inv pick) (pipeline : PipelineKeeps ho
   · obtain ⟨_, sole, completed⟩ := absorbed
     have queued : _ ∈ Laws.State.allSignals state :=
       List.mem_append_right _ (List.mem_of_mem_drop (i := before) (sole ▸ List.mem_singleton_self _))
-    exact pipeline _ _ _ _ _ _ _ (phases.dequeue _ _ _ holds (List.take_sublist _ _))
+    exact pipeline _ _ _ _ _ _ _ (phases.dequeue _ _ _ holds (unqueues_take sole))
       (fun request inQueue => phases.completeQueued _ _ _ _ _ _ holds queued request
         (Laws.State.Queued.shrink (before := state) (after := { state with batchSignals := state.batchSignals.take before })
           (Laws.State.allSignals_batch (List.take_sublist _ _)) (fun _ inside => inside) inQueue))
@@ -374,12 +383,6 @@ issuer again (`ClosurePhases.leaveUnit`). Both resets need what `inv` does not s
 table holds no issue of the issuer replaced. Between micro-steps the closure keeps `Between`; through a body and its
 conclusion the hooks keep the transitions and the issuer the body started from beside a base invariant every `inv`
 implies (`Framed`), for every start (`Framing`), so every walk runs that second track beside its own `inv`. -/
-
-/-- What holds of a closure between its micro-steps (DC12): the issue table holds no issue of the issuer, and the seed's
-root unit has no transition. -/
-structure Between (s : State) : Prop where
-  untabled : ∀ index, s.issued[Issue.fresh s.issuing index]? = none
-  seed : s.transitions.contains (.ofRoot .seed) = false
 
 /-- `base` of a state with the transitions and the issuer of `b`, queuing no token `b` does not and reporting what it
 leaves idle and what a parked join slot's offer reads that it changes: what a micro-step's body and the hooks its
@@ -463,7 +466,7 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
     (holds : inv ctx.program state) (framed : Framed base b ctx.program state)
     (ran : conclude hooks ctx unit cause element owner state = .ok after) : inv ctx.program after ∧ Between after := by
   obtain ⟨based, ⟨transitions, issuer⟩, -⟩ := framed
-  obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨groups, apart, -⟩, rfl⟩⟩ := conclude_ok ran
+  obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨groups, grouping⟩, rfl⟩⟩ := conclude_ok ran
   have fresh : state.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, state.draft.started, state.draft.ended, state.draft.ready⟩
   have journalled := phases.journal _ state unit transition holds (Laws.State.getElem?_of_contains fresh)
@@ -477,7 +480,7 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
     (⟨journalledBase, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩ : Framed base
       { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] } ctx.program
       { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }) notifying) writing
-  have queued := phases.queueBatch _ _ unit grouped groups apart
+  have queued := phases.queueBatch _ _ unit grouped groups grouping
     (.ran (by rw [framedWritten.2.1.1]; exact Std.ExtTreeMap.contains_insert_self)) kept
   obtain ⟨queuedTransitions, queuedIssuing⟩ := framing.queueBatch written unit grouped
   have recorded : (written.queueBatch unit grouped).transitions = state.transitions.insert unit transition :=
@@ -498,7 +501,7 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
   have closed : (written.queueBatch unit grouped).transitions.contains (written.queueBatch unit grouped).issuing = true := by
     rw [recorded, issued]
     exact Std.ExtTreeMap.contains_insert_self
-  exact ⟨phases.leaveUnit _ _ queued closed untabled, untabled, seedAbsent⟩
+  exact ⟨phases.leaveUnit _ _ queued closed untabled, untabled, seedAbsent, rfl⟩
 
 /-- A micro-step whose body keeps `inv` and a side invariant concludes from a state that keeps both. -/
 theorem microStep_concludes {side : Program → State → Prop} (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv)
@@ -539,7 +542,7 @@ theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
       after.queuedSignals.size = written.queuedSignals.size + written.batchSignals.length ∧
       after.outboxes.size = written.outboxes.size + if written.batchIntents.isEmpty then 0 else 1 := by
   obtain ⟨based, ⟨transitions, _⟩, queuedMid, -⟩ := framedMid
-  obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨-, apart, fresh⟩, rfl⟩⟩ := conclude_ok concluded
+  obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨-, ⟨apart, fresh, -⟩⟩, rfl⟩⟩ := conclude_ok concluded
   have unrunMid : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
   have journalled := framing.phases.journal _ mid unit transition based (Laws.State.getElem?_of_contains unrunMid)
@@ -577,10 +580,10 @@ theorem microStep_carries (contract : HookContract hooks inv) (phases : ClosureP
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) :
     inv ctx.program after ∧ Between after := by
   obtain ⟨unrun, unseeded, -⟩ := microStep_ok ran
-  have entered := phases.enterUnit _ _ _ holds unrun unseeded between.untabled
+  have entered := phases.enterUnit _ _ _ holds unrun unseeded between
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
-    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between, ⟨rfl, rfl⟩,
       .refl _, .refl _, .refl _⟩
   obtain ⟨mid, ⟨kept, framedMid⟩, concluded⟩ := microStep_concludes phases.toBodyPhases pipeline (framing.body _)
     (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,
@@ -685,8 +688,8 @@ theorem fireStep_concludes {side : Program → State → Prop} (contract : HookC
   cases step with
   | signal picked ran =>
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline
-      (fun _ dispatched => ⟨signal_keeps contract phases facts pipeline holds picked dispatched,
-        signal_keeps (pick := .free) sideContract sidePhases facts sidePipeline sideHolds picked.queued dispatched⟩) ran
+      (fun _ dispatched => ⟨signal_keeps contract phases facts pipeline holds rfl picked dispatched,
+        signal_keeps (pick := .free) sideContract sidePhases facts sidePipeline sideHolds rfl picked.queued dispatched⟩) ran
     exact ⟨mid, _, _, _, kept, concluded⟩
   | token quiet picked ran =>
     have taken : TokenTaken pick ctx.program { state with issuing := unit, issueNext := 0 } _
@@ -742,11 +745,11 @@ theorem fireStep_carries (contract : HookContract hooks inv) (phases : ClosurePh
   obtain ⟨unrun, unseeded⟩ := fireStep_fresh step
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
-    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between, ⟨rfl, rfl⟩,
       .refl _, .refl _, .refl _⟩
   obtain ⟨mid, _, _, ⟨_, ⟨kept, framedMid⟩, concluded⟩⟩ := fireStep_concludes contract phases.toBodyPhases pipeline
     (framing.contract _) (framing.body _) (framing.pipeline _) facts
-    (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
+    (phases.enterUnit _ _ _ holds unrun unseeded between) framed step
   exact conclude_carries (b := { state with issuing := unit, issueNext := 0 }) contract phases framing rfl unrun unseeded
     between.seed kept framedMid concluded
 
@@ -767,20 +770,20 @@ theorem settle_carries (contract : HookContract hooks inv) (phases : ClosurePhas
   fun fuel work log state after holds between ran =>
     settle_induction (fun s => inv ctx.program s ∧ Between s)
       (fun _ _ _ _ holds step => closureStep_carries contract phases facts pipeline framing based holds.1 holds.2 step)
-      (fun _ holds => ⟨phases.unreport _ _ holds.1, holds.2.untabled, holds.2.seed⟩) fuel work log state after
+      (fun _ holds => ⟨phases.unreport _ _ holds.1, holds.2.untabled, holds.2.seed, holds.2.seeded⟩) fuel work log state after
       ⟨holds, between⟩ ran
 
 /-- An input's start on a running instance holds no issue and no transition when the before-state is committed. -/
 theorem reset_between {before : State} (committed : Laws.State.Committed before) :
     Between { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } :=
-  ⟨fun index => by simp [committed.issued], by simp⟩
+  ⟨fun index => by simp [committed.issued], by simp, committed.seeded⟩
 
 /-- The clock moves neither the issue table nor the transitions. -/
 theorem advanceClock_between {at? : Option Nat} {state after : State} (between : Between state)
     (ran : advanceClock at? state = .ok after) : Between after := by
   rcases advanceClock_ok ran with rfl | ⟨_, rfl⟩
   · exact between
-  · exact ⟨between.untabled, between.seed⟩
+  · exact ⟨between.untabled, between.seed, between.seeded⟩
 
 /-- An input's micro-step and the closure after it keep `inv` between micro-steps, from a start that keeps it. -/
 theorem input_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
