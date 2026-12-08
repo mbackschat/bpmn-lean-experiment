@@ -192,7 +192,7 @@ test("a handler compensated from an Event Sub-Process raises past the trigger's 
   assert.deepEqual(waiting(drive(program, complete("A"), complete("HR"))), ["Hold", "RW", "TW"]);
 });
 
-test("a handler's raise that an Event Sub-Process of a scope an interrupting one runs in would catch is refused", () => {
+test("a handler's raise passes the Event Sub-Processes of a scope an interrupting one runs in", () => {
   const program = chain([userTask("A", "HA")], raiseError("BOOM"), parts(
     handlerScope("HA", [userTask("HR", null, "HA")], raiseUndo), catching("R", null),
     {
@@ -204,5 +204,5 @@ test("a handler's raise that an Event Sub-Process of a scope an interrupting one
     },
   ), propagates);
   assert.deepEqual(waiting(drive(program, complete("A"))), ["HR"]);
-  assert.deepEqual(failure(drive(program, complete("A"), complete("HR"))), unsupported("compensation-raise-in-interrupted-scope"));
+  assert.deepEqual(waiting(drive(program, complete("A"), complete("HR"))), []);
 });

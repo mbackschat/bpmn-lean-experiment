@@ -443,9 +443,8 @@ function searchScopes(
       current = record.scope;
       continue;
     }
-    const handlers = levelCandidates(ctx, raised, origin, state, occurrence, jumped);
-    if (!handlers.ok) return failedWith(handlers.failure);
-    const handled = best(ctx, raised, ([, subscription]) => subscription.trigger, handlers.value);
+    const handlers = levelCandidates(ctx, origin, state, occurrence, jumped);
+    const handled = best(ctx, raised, ([, subscription]) => subscription.trigger, handlers);
     const attached = occurrence.element === null || scopeOccurrenceParent(occurrence) === null || role === ScopeRole.MultiInstanceInstance
       ? []
       : boundariesOf(ctx, occurrence.element);

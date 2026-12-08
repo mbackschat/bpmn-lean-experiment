@@ -282,7 +282,7 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
             | some (boundary, writes) => contextFires hooks ctx origin record.scope boundary writes state
             | none => searchScopes hooks ctx raised origin state fuel (some raising) (some record.scope)
       else do
-      let handlers ← levelCandidates ctx raised origin state occurrence jumped
+      let handlers := levelCandidates ctx origin state occurrence jumped
       let handled := best? ctx raised (·.2.1.trigger) handlers
       let attached := match occurrence.element, occurrence.parent with
         | some element, some _ => if role == .multiInstanceInstance then [] else boundariesOf ctx element

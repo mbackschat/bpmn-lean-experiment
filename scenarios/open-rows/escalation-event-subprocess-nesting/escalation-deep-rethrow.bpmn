@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  id="Definitions_EscalationDeepRethrow"
+  targetNamespace="urn:bpmn-lean:scenarios:escalation-event-subprocess-nesting:escalation-deep-rethrow">
+  <bpmn:escalation id="Escalation_Late" name="Late" escalationCode="LATE" />
+  <bpmn:process id="Process_EscalationDeepRethrow" isExecutable="true">
+    <bpmn:startEvent id="Opened" />
+    <bpmn:subProcess id="Order" name="Order">
+      <bpmn:startEvent id="Order_Start" />
+      <bpmn:userTask id="Work" name="Work" />
+      <bpmn:intermediateThrowEvent id="Raise_Late">
+        <bpmn:escalationEventDefinition id="EscalationEventDefinition_Raise_Late" escalationRef="Escalation_Late" />
+      </bpmn:intermediateThrowEvent>
+      <bpmn:userTask id="Finish" name="Finish" />
+      <bpmn:endEvent id="Order_End" />
+      <bpmn:sequenceFlow id="Flow_Order_Start_Work" sourceRef="Order_Start" targetRef="Work" />
+      <bpmn:sequenceFlow id="Flow_Order_Work_Raise" sourceRef="Work" targetRef="Raise_Late" />
+      <bpmn:sequenceFlow id="Flow_Order_Raise_Finish" sourceRef="Raise_Late" targetRef="Finish" />
+      <bpmn:sequenceFlow id="Flow_Order_Finish_End" sourceRef="Finish" targetRef="Order_End" />
+      <bpmn:subProcess id="Handler_Late" triggeredByEvent="true">
+        <bpmn:startEvent id="Start_Late" isInterrupting="false">
+          <bpmn:escalationEventDefinition id="EscalationEventDefinition_Start_Late" escalationRef="Escalation_Late" />
+        </bpmn:startEvent>
+        <bpmn:subProcess id="Chase" name="Chase">
+          <bpmn:startEvent id="Chase_Start" />
+          <bpmn:userTask id="Dig" name="Dig" />
+          <bpmn:intermediateThrowEvent id="Raise_Late_Again">
+            <bpmn:escalationEventDefinition id="EscalationEventDefinition_Raise_Late_Again" escalationRef="Escalation_Late" />
+          </bpmn:intermediateThrowEvent>
+          <bpmn:endEvent id="Chase_End" />
+          <bpmn:sequenceFlow id="Flow_Chase_Start_Dig" sourceRef="Chase_Start" targetRef="Dig" />
+          <bpmn:sequenceFlow id="Flow_Chase_Dig_Raise" sourceRef="Dig" targetRef="Raise_Late_Again" />
+          <bpmn:sequenceFlow id="Flow_Chase_Raise_End" sourceRef="Raise_Late_Again" targetRef="Chase_End" />
+        </bpmn:subProcess>
+        <bpmn:endEvent id="Handler_Late_End" />
+        <bpmn:sequenceFlow id="Flow_Late_Chase" sourceRef="Start_Late" targetRef="Chase" />
+        <bpmn:sequenceFlow id="Flow_Chase_Handler_End" sourceRef="Chase" targetRef="Handler_Late_End" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Boundary_Order_Late" attachedToRef="Order" cancelActivity="false">
+      <bpmn:escalationEventDefinition id="EscalationEventDefinition_Boundary_Late" escalationRef="Escalation_Late" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Caught_Outside" name="Caught outside" />
+    <bpmn:endEvent id="Done" />
+    <bpmn:endEvent id="Outside_Done" />
+    <bpmn:sequenceFlow id="Flow_Opened_Order" sourceRef="Opened" targetRef="Order" />
+    <bpmn:sequenceFlow id="Flow_Order_Done" sourceRef="Order" targetRef="Done" />
+    <bpmn:sequenceFlow id="Flow_Boundary_Caught" sourceRef="Boundary_Order_Late" targetRef="Caught_Outside" />
+    <bpmn:sequenceFlow id="Flow_Caught_End" sourceRef="Caught_Outside" targetRef="Outside_Done" />
+  </bpmn:process>
+</bpmn:definitions>

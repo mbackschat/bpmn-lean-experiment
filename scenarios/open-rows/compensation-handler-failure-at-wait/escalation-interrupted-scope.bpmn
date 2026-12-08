@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  id="Definitions_EscalationInterruptedScope"
+  targetNamespace="urn:bpmn-lean:scenarios:compensation-handler-failure-at-wait:escalation-interrupted-scope">
+  <bpmn:error id="Error_OrderFailed" name="Order failed" errorCode="ORDER_FAILED" />
+  <bpmn:escalation id="Escalation_UndoEscalated" name="Undo escalated" escalationCode="UNDO_ESCALATED" />
+  <bpmn:process id="Process_EscalationInterruptedScope" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:subProcess id="SubProcess_Order" name="Order">
+      <bpmn:startEvent id="StartEvent_Order" />
+      <bpmn:userTask id="UserTask_Work" name="Do the work" />
+      <bpmn:boundaryEvent id="Boundary_CompensateWork" attachedToRef="UserTask_Work">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_Work" />
+      </bpmn:boundaryEvent>
+      <bpmn:subProcess id="SubProcess_Undo" name="Undo the work" isForCompensation="true">
+        <bpmn:startEvent id="StartEvent_Undo" />
+        <bpmn:userTask id="UserTask_UndoReview" name="Review the undo" />
+        <bpmn:endEvent id="EndEvent_UndoEscalated">
+          <bpmn:escalationEventDefinition id="EscalationDefinition_UndoEscalated" escalationRef="Escalation_UndoEscalated" />
+        </bpmn:endEvent>
+        <bpmn:sequenceFlow id="Flow_StartUndo_UndoReview" sourceRef="StartEvent_Undo" targetRef="UserTask_UndoReview" />
+        <bpmn:sequenceFlow id="Flow_UndoReview_EndUndo" sourceRef="UserTask_UndoReview" targetRef="EndEvent_UndoEscalated" />
+      </bpmn:subProcess>
+      <bpmn:endEvent id="EndEvent_OrderFailed">
+        <bpmn:errorEventDefinition id="ErrorDefinition_OrderFailed" errorRef="Error_OrderFailed" />
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_StartOrder_Work" sourceRef="StartEvent_Order" targetRef="UserTask_Work" />
+      <bpmn:sequenceFlow id="Flow_Work_OrderFailed" sourceRef="UserTask_Work" targetRef="EndEvent_OrderFailed" />
+      <bpmn:subProcess id="EventSubProcess_Failed" triggeredByEvent="true">
+        <bpmn:startEvent id="StartEvent_Failed" isInterrupting="true">
+          <bpmn:errorEventDefinition id="ErrorDefinition_Failed" errorRef="Error_OrderFailed" />
+        </bpmn:startEvent>
+        <bpmn:intermediateThrowEvent id="IntermediateThrow_All">
+          <bpmn:compensateEventDefinition id="CompensateDefinition_All" />
+        </bpmn:intermediateThrowEvent>
+        <bpmn:userTask id="UserTask_AfterUndo" name="Continue after the undo" />
+        <bpmn:endEvent id="EndEvent_Failed" />
+        <bpmn:sequenceFlow id="Flow_StartFailed_All" sourceRef="StartEvent_Failed" targetRef="IntermediateThrow_All" />
+        <bpmn:sequenceFlow id="Flow_All_AfterUndo" sourceRef="IntermediateThrow_All" targetRef="UserTask_AfterUndo" />
+        <bpmn:sequenceFlow id="Flow_AfterUndo_EndFailed" sourceRef="UserTask_AfterUndo" targetRef="EndEvent_Failed" />
+      </bpmn:subProcess>
+      <bpmn:subProcess id="EventSubProcess_Escalated" triggeredByEvent="true">
+        <bpmn:startEvent id="StartEvent_Escalated" isInterrupting="false">
+          <bpmn:escalationEventDefinition id="EscalationDefinition_Escalated" escalationRef="Escalation_UndoEscalated" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="UserTask_CaughtInOrder" name="Handle the escalation in the order" />
+        <bpmn:endEvent id="EndEvent_Escalated" />
+        <bpmn:sequenceFlow id="Flow_StartEscalated_CaughtInOrder" sourceRef="StartEvent_Escalated" targetRef="UserTask_CaughtInOrder" />
+        <bpmn:sequenceFlow id="Flow_CaughtInOrder_EndEscalated" sourceRef="UserTask_CaughtInOrder" targetRef="EndEvent_Escalated" />
+      </bpmn:subProcess>
+      <bpmn:association id="Association_CompensateWork" associationDirection="One" sourceRef="Boundary_CompensateWork" targetRef="SubProcess_Undo" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Boundary_OrderEscalated" attachedToRef="SubProcess_Order" cancelActivity="false">
+      <bpmn:escalationEventDefinition id="EscalationDefinition_OrderEscalated" escalationRef="Escalation_UndoEscalated" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="UserTask_CaughtOutside" name="Handle the escalation outside the order" />
+    <bpmn:endEvent id="EndEvent_CaughtOutside" />
+    <bpmn:userTask id="UserTask_Settle" name="Settle the order" />
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Start_Order" sourceRef="StartEvent_Start" targetRef="SubProcess_Order" />
+    <bpmn:sequenceFlow id="Flow_Order_Settle" sourceRef="SubProcess_Order" targetRef="UserTask_Settle" />
+    <bpmn:sequenceFlow id="Flow_Settle_Done" sourceRef="UserTask_Settle" targetRef="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_OrderEscalated_CaughtOutside" sourceRef="Boundary_OrderEscalated" targetRef="UserTask_CaughtOutside" />
+    <bpmn:sequenceFlow id="Flow_CaughtOutside_End" sourceRef="UserTask_CaughtOutside" targetRef="EndEvent_CaughtOutside" />
+  </bpmn:process>
+</bpmn:definitions>

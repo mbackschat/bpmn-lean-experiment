@@ -321,8 +321,7 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
               obtain ⟨member, -, -, placed⟩ := contextCatcher_some catcher
               exact contextFires_keeps ops search holds settled thrown member placed.1 placed.2.1 ran
             | none => exact searchScopes_keeps ops search popped fuel _ _ _ _ holds settled thrown walked (.inr standing) ran
-      · obtain ⟨handlers, candidates, ran⟩ := ok_bind ran
-        obtain ⟨passed, pass, ran⟩ := ok_bind ran
+      · obtain ⟨passed, pass, ran⟩ := ok_bind ran
         obtain ⟨kept, steady, passedInstances⟩ := passCallOutputs_keeps search holds pass
         split at ran
         · rename_i element start interrupting writes handled
@@ -342,7 +341,7 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
           have begun := ops.begin _ element occurrence.id decidedKept ⟨occurrence, chain.scopes ▸ present, rfl⟩
             (Laws.Flow.Anchored.held holds chain.grows (fun _ inside => chain.scopes ▸ inside)
               (fun _ inside => instances ▸ inside) (.inl rfl) (.inl (.inr (.inr (.inl
-                ⟨⟨occurrence, present, rfl⟩, levelCandidates_children candidates _ (best?_mem handled)⟩)))))
+                ⟨⟨occurrence, present, rfl⟩, levelCandidates_children (best?_mem handled)⟩)))))
           split
           · exact begun
           · exact throwerLeaves_keeps ops begun (thrown.steady ((ops.signalOccurrences _ _).trans chain.occurrences))
@@ -485,13 +484,12 @@ theorem searchScopes_cancel {ctx : Ctx} {hooks : Feature.Propagation.Propagation
               have uncancelled := (contextCatcher_some catcher).2.2.1
               simp [uncancelled] at cancelled
             | none => exact searchScopes_cancel passes unstarted cancelled fuel _ _ _ _ holds ran
-      · obtain ⟨handlers, offered, ran⟩ := ok_bind ran
-        obtain ⟨passed, pass, ran⟩ := ok_bind ran
+      · obtain ⟨passed, pass, ran⟩ := ok_bind ran
         obtain ⟨steady, keeps⟩ := passCallOutputs_motive passes pass
         split at ran
         · rename_i element start interrupting writes _ chosen
           have caught := best?_catches chosen
-          obtain ⟨child, inside, rest⟩ := eventSubProcesses_mem (levelCandidates_mem offered _ (best?_mem chosen))
+          obtain ⟨child, inside, rest⟩ := eventSubProcesses_mem (levelCandidates_mem (best?_mem chosen))
           obtain ⟨header, payload, isScope, started⟩ := rest
           simp [unstarted state occurrence.id child inside header payload _ _ isScope started.1] at caught
         · rename_i boundary writes parent _ bounded parentIs
@@ -533,11 +531,11 @@ boundaries on its element unless it is a Multi-Instance instance's; when none of
 occurrence's Call outputs and goes on from its parent. -/
 theorem searchScopes_onward {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} {raised : Raised}
     {origin : Origin} {state passed : State} {fuel : Nat} {jumped : Option (Option ElementId)}
-    {current : ScopeOccurrenceId} {occurrence : ScopeOccurrence} {handlers : List (ElementId × Subscription × Bool)}
+    {current : ScopeOccurrenceId} {occurrence : ScopeOccurrence}
     (found : state.scopeOf? current = some occurrence)
     (ordinary : ctx.scopeRole state occurrence.id ≠ .compensationHandler)
-    (offered : Feature.Propagation.levelCandidates ctx raised origin state occurrence jumped = .ok handlers)
-    (unhandled : Feature.Propagation.best? ctx raised (·.2.1.trigger) handlers = none)
+    (unhandled : Feature.Propagation.best? ctx raised (·.2.1.trigger)
+      (Feature.Propagation.levelCandidates ctx origin state occurrence jumped) = none)
     (unbounded : ∀ element parent, occurrence.element = some element → occurrence.parent = some parent →
       ctx.scopeRole state occurrence.id ≠ .multiInstanceInstance →
       Feature.Propagation.best? ctx raised (·.subscription.trigger) (Feature.Propagation.boundariesOf ctx element) = none)
@@ -546,7 +544,7 @@ theorem searchScopes_onward {ctx : Ctx} {hooks : Feature.Propagation.Propagation
       Feature.Propagation.searchScopes hooks ctx raised origin passed fuel none occurrence.parent := by
   have goesOn : (ctx.scopeRole state occurrence.id == .compensationHandler) = false := by
     cases role : ctx.scopeRole state occurrence.id <;> simp_all
-  simp only [Feature.Propagation.searchScopes, found, goesOn, offered, unhandled, Option.isSome_none, pass, bind,
+  simp only [Feature.Propagation.searchScopes, found, goesOn, unhandled, Option.isSome_none, pass, bind,
     Except.bind, Bool.false_eq_true, ↓reduceIte]
   cases elementIs : occurrence.element with
   | none => simp [best?_nil]
@@ -778,8 +776,7 @@ theorem searchScopes_queues {motive : State → Prop} {raised : Raised} {origin 
               obtain ⟨boundary, writes⟩ := fired
               exact (contextFires_quiet facts steps calm ran).mono fun _ => Or.inl
             | none => exact searchScopes_queues passes fuel _ _ _ _ holds ran
-      · obtain ⟨handlers, _, ran⟩ := ok_bind ran
-        obtain ⟨passed, pass, ran⟩ := ok_bind ran
+      · obtain ⟨passed, pass, ran⟩ := ok_bind ran
         have lift : Appends (fun signal => quiet signal ∨ HandlerFailed ctx motive origin signal) state passed :=
           (passCallOutputs_quiet calm pass).mono fun _ => Or.inl
         have keeps := (passCallOutputs_motive passes pass).2

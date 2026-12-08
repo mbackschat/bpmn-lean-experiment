@@ -368,8 +368,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     calledElementResolution: selects("CIB-EXT-0045") ? "cibKey" : "qualifiedName",
     messageThrowForms: selects("CIB-EXT-0039", "CIB-INT-0027") ? "cibForms" : "refused",
     deploymentErrors: selects("CIB-LIM-0075") ? "cibDeployment" : "bpmnValidity",
-    // No relation selects these yet: A4 the handler escalation reading and the job model's stage the engine-wide default
-    // cycle (AD8); each alternative is refused at admission until then.
+    // CIB-INT-0022 owns this reading under every profile; CIB's re-entry (CIB-DEV-0015) is refused at admission.
     handlerEscalation: "passesHandler",
     implementationKeys: selects("CIB-EXT-0061") ? "opaque" : "refused",
     calledBusinessKey: selects("CIB-EXT-0059") ? "evaluated" : "refused",
@@ -382,6 +381,8 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     levelEnd: selects("CIB-EXT-0055") ? "implicit" : "required",
     linkCatchInflow: selects("CIB-EXT-0056") ? "passesOn" : "refused",
     gatewayFlows: selects("CIB-EXT-0057") ? "passThrough" : "mergeOrSplit",
+    // No relation selects the engine-wide default cycle yet: the job model's stage does (AD8), and until then its
+    // alternative is refused at admission.
     defaultRetryCycle: null,
     inertExtensions: inertExtensions(selects),
   };

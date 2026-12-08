@@ -88,22 +88,6 @@ function within(ctx: Ctx, outer: ElementId, inner: ElementId): boolean {
   return false;
 }
 
-/**
- * Whether the search passes the Event Sub-Process a raise originates in however deep inside it the raise runs, or only
- * when it runs directly in it. CIB's Error finder skips an ancestor flow scope at any depth
- * (`bpmn/helper/ErrorDeclarationForProcessInstanceFinder.java:41-58`, `pvm/process/ScopeImpl.java:170-182`), its
- * Escalation finder only the thrower's direct flow scope (`bpmn/helper/EscalationEventDefinitionFinder.java:58-61`). No
- * Event Sub-Process catches a Cancel (`start.cancel`), so its answer is never read.
- */
-function passesHandlerAtAnyDepth(raised: Raised): boolean {
-  switch (raised.tag) {
-    case RaisedTag.Error: return true;
-    case RaisedTag.Escalation: return false;
-    case RaisedTag.Cancel: return true;
-  }
-  return assertNever(raised);
-}
-
 /** The scope occurrence held directly in `visited` that the chain from `start` outward passes through, if any. */
 function heldOnChain(state: State, visited: ScopeOccurrenceId, start: ScopeOccurrenceId): ScopeOccurrence | null {
   let current: ScopeOccurrenceId | null = start;
@@ -132,32 +116,25 @@ function wrapsOwnScope(state: State, occurrence: ScopeOccurrence, held: ScopeOcc
 }
 
 /**
- * The Event Sub-Processes of `occurrence` that may catch a raise from `origin` (PC-ERROR-02). One the raise originates
- * inside is no candidate, so a rethrow passes the handler that runs it, or that an interrupting handler's completion is
- * disposing of, to the host's boundaries and outward (BPMN 2.0.2 §13.5.4: "control passes to the boundary Event";
- * CIB-INT-0022). Refused under every profile, dynamic-only because they rest on what a running handler raises: an
- * Escalation from deeper inside a handler that matches it (`escalation-rethrow-reenters-handler`), which CIB catches
- * with that handler again; and a raise from an interrupting handler that another Event Sub-Process of the same scope
- * would catch (`rethrow-caught-by-sibling-handler`), which CIB starts (CIB-DEV-0003). Both are restrictions of the
- * `bpmn-2.0.2` meaning, never that meaning: §13.5.4 passes the running handler at any depth and starts no new handler
- * while the parent is Failing or Terminating, so both raises would go on outward. A scope occurrence that only wraps one
- * of its own element offers none (`wrapsOwnScope`).
+ * The Event Sub-Processes of `occurrence` that may catch a raise from `origin` (PC-ERROR-02), under every profile. One
+ * the raise originates inside, however deep, is no candidate, so a rethrow passes the handler that runs it, or that an
+ * interrupting handler's completion is disposing of, to the host's boundaries and outward (BPMN 2.0.2 §13.5.4: "control
+ * passes to the boundary Event"; §10.5.6; CIB-INT-0022): an Event Sub-Process is one scope, with no depth inside it.
+ * While an interrupting one runs, `occurrence` offers none at all: its parent is Failing or Terminating, and "new Event
+ * Handlers MUST NOT be started" (§13.5.4), so a sibling that would catch is passed too (CIB-DEV-0003). The raise then
+ * goes on to the host's boundaries, which the project reads as no new Event Handler of the interrupted parent but the
+ * propagation of §10.5.1, the raising handler having ended. CIB catches with the running handler again from deeper
+ * inside it (CIB-DEV-0015) and starts the sibling; no profile selects either. A scope occurrence that only wraps one of
+ * its own element offers none (`wrapsOwnScope`).
  */
-function handlerCandidates(ctx: Ctx, raised: Raised, origin: Origin, state: State, occurrence: ScopeOccurrence): Result<readonly Handler[]> {
+function handlerCandidates(ctx: Ctx, origin: Origin, state: State, occurrence: ScopeOccurrence): readonly Handler[] {
   const held = heldOnChain(state, occurrence.id, origin.scope);
-  if (wrapsOwnScope(state, occurrence, held)) return { ok: true, value: [] };
+  if (wrapsOwnScope(state, occurrence, held)) return [];
   const handlers = eventSubProcesses(ctx, state, occurrence);
   const running = held === null ? undefined : handlers.find(([element]) => element === held.element);
-  if (held === null || running === undefined) return { ok: true, value: handlers };
-  const [element, start, interrupting] = running;
-  const others = handlers.filter(([candidate]) => candidate !== element);
-  if (ctx.catches(raised, start.trigger) !== null && !passesHandlerAtAnyDepth(raised) && origin.scope !== held.id) {
-    return failed(FailureTag.Unsupported, "escalation-rethrow-reenters-handler"); // dynamic-only: how deep in its handler a raise runs
-  }
-  if (interrupting && best(ctx, raised, ([, subscription]) => subscription.trigger, others) !== null) {
-    return failed(FailureTag.Unsupported, "rethrow-caught-by-sibling-handler"); // dynamic-only: what a running handler raises
-  }
-  return { ok: true, value: others };
+  if (running === undefined) return handlers;
+  const [element, , interrupting] = running;
+  return interrupting ? [] : handlers.filter(([candidate]) => candidate !== element);
 }
 
 /**
@@ -217,26 +194,22 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
 /**
  * The Event Sub-Processes of `occurrence`, the scope occurrence holding a compensated subject's record, that a search
  * reaching it from the handler's context offers: all of them, since the chain it came along is not the handler's, and
- * CIB passes only the thrower's own model flow scope (`EscalationEventDefinitionFinder.java:58-61`). Refused,
- * dynamic-only, when an interrupting one of them runs and one of them would catch: a parent that is Terminating starts no
- * Event Sub-Process (BPMN 2.0.2 §13.5.4), where CIB starts it (CIB-DEV-0003), as `handlerCandidates` refuses a sibling
- * of a running interrupting handler.
+ * CIB passes only the thrower's own model flow scope (`EscalationEventDefinitionFinder.java:58-61`); none while an
+ * interrupting one of them runs there, as `handlerCandidates` offers none beside a running interrupting handler: the
+ * parent is Terminating and starts no new Event Handler (BPMN 2.0.2 §13.5.4), where CIB starts one (CIB-DEV-0003,
+ * retained `escalation-interrupted-scope-handler-raises`).
  */
-function jumpCandidates(ctx: Ctx, raised: Raised, state: State, occurrence: ScopeOccurrence): Result<readonly Handler[]> {
+function jumpCandidates(ctx: Ctx, state: State, occurrence: ScopeOccurrence): readonly Handler[] {
   const handlers = eventSubProcesses(ctx, state, occurrence);
   const interrupted = handlers.some(([element, , interrupting]) =>
     interrupting && orderedAny(state.scopes, (_, entry) => scopeOccurrenceParent(entry) === occurrence.id && entry.element === element));
-  if (interrupted && best(ctx, raised, ([, subscription]) => subscription.trigger, handlers) !== null) {
-    return failed(FailureTag.Unsupported, "compensation-raise-in-interrupted-scope"); // dynamic-only: what a running handler raises
-  }
-  return { ok: true, value: handlers };
+  return interrupted ? [] : handlers;
 }
 
 /**
  * The Event Sub-Processes an ordinary scope occurrence offers: `jumpCandidates` when the search reached it from a
  * compensation handler's context (`jumped`), else `handlerCandidates`.
  */
-export function levelCandidates(ctx: Ctx, raised: Raised, origin: Origin, state: State, occurrence: ScopeOccurrence,
-  jumped: boolean): Result<readonly Handler[]> {
-  return jumped ? jumpCandidates(ctx, raised, state, occurrence) : handlerCandidates(ctx, raised, origin, state, occurrence);
+export function levelCandidates(ctx: Ctx, origin: Origin, state: State, occurrence: ScopeOccurrence, jumped: boolean): readonly Handler[] {
+  return jumped ? jumpCandidates(ctx, state, occurrence) : handlerCandidates(ctx, origin, state, occurrence);
 }
