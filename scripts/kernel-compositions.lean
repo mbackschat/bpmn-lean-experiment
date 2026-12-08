@@ -29,6 +29,11 @@ change to either statement that breaks the fit fails this file.
   premise or apply such a theorem, so the premise of a new composition cannot stay unmarked. An empty mark set fails
   (guard 23), and a seeded block shows each finding raised. A premise that the importer cap, not the cone, keeps apart
   from its discharge is found only by its mark, and a premise counts as supplied once one consumer of it is composed.
+- `#mirrors` ties a classification a proof reads below a cone to the owner's dispatch it mirrors: `Laws.Work.Waits`,
+  under which DC18's waiting-Task clause is read, is `true` on exactly the `Work` constructors whose alternative in
+  `Feature.Work.arriveActivity` applies `openWork`. It reads the elaborated matchers, so a new constructor or a changed
+  alternative fails here; a classifier or dispatch that names no constructor fails too, and a seeded block shows each
+  finding raised.
 
 Usage, after `./scripts/lake.sh build Kernel kernelRun`: `./scripts/lake.sh env lean scripts/kernel-compositions.lean`.
 Exits non-zero on any elaboration error, a failed population check included; on success prints the count it checked.
@@ -150,6 +155,76 @@ elab "#premises " root:ident cone:ident space:ident terminal:ident* : command =>
   if found.isEmpty then
     logInfo m!"kernel-compositions: every cross-cone premise marked under {root.getId} is supplied, and every theorem \
       under {cone.getId} is applied, composed or a law with no consumer"
+
+/-- Every matcher application in `expr`, as the matcher and its arguments. -/
+partial def matcherApps (env : Environment) (expr : Expr) : Array (Name × Array Expr) :=
+  match expr with
+  | .app .. =>
+    let args := expr.getAppArgs
+    let inner := (args.push expr.getAppFn).foldl (fun found arg => found ++ matcherApps env arg) #[]
+    match expr.getAppFn with
+    | .const name _ => if Meta.isMatcherCore env name then #[(name, args)] ++ inner else inner
+    | _ => inner
+  | .lam _ type body _ | .forallE _ type body _ => matcherApps env type ++ matcherApps env body
+  | .letE _ type value body _ => matcherApps env type ++ matcherApps env value ++ matcherApps env body
+  | .mdata _ inner | .proj _ _ inner => matcherApps env inner
+  | _ => #[]
+
+/-- Each alternative of each match on `type` in the body of `name`, with the constructor whose pattern heads it: the
+argument the alternative's type applies the motive to. A match whose alternatives are not each one constructor of
+`type` is skipped. -/
+def arms (name type : Name) : MetaM (List (Name × Expr)) := do
+  let env ← getEnv
+  let some value := (env.find? name).bind (·.value? (allowOpaque := true)) | return []
+  let mut found : List (Name × Expr) := []
+  for (matcher, args) in matcherApps env value do
+    let some info ← Meta.getMatcherInfo? matcher | continue
+    let first := info.getFirstAltPos
+    let heads ← Meta.forallTelescope (← getConstInfo matcher).type fun binders _ => do
+      let mut heads : List (Option Name) := []
+      for position in [first:first + info.numAlts] do
+        let head ← Meta.forallTelescope (← Meta.inferType binders[position]!) fun _ body =>
+          pure body.appArg!.getAppFn.constName?
+        heads := heads ++ [head]
+      return heads
+    let constructors := heads.filterMap fun head => head.bind fun ctor =>
+      match env.find? ctor with
+      | some (.ctorInfo ctorInfo) => if ctorInfo.induct == type then some ctor else none
+      | _ => none
+    if constructors.length == info.numAlts && args.size ≥ first + info.numAlts then
+      found := found ++ constructors.zipIdx.map fun (ctor, index) => (ctor, args[first + index]!)
+  return found
+
+/-- Every finding of the tie between `classifier`, a `Bool` classification of `type` a proof reads, and `dispatch`, the
+owner's match on `type` that it mirrors: a constructor the classifier marks `true` exactly when the dispatch's
+alternative for it applies `marker`. A classifier or dispatch with no match on `type`, or one that misses a
+constructor, fails, so a tie that reads nothing cannot pass. -/
+def mirrorFindings (classifier dispatch marker type : Name) : MetaM (List String) := do
+  let some (.inductInfo typeInfo) := (← getEnv).find? type | return [s!"{type}: no inductive type"]
+  let classified ← arms classifier type
+  let dispatched ← arms dispatch type
+  let mut found : List String := []
+  for ctor in typeInfo.ctors do
+    let classes := classified.filter (·.1 == ctor)
+    let routes := dispatched.filter (·.1 == ctor)
+    if classes.isEmpty || routes.isEmpty then
+      found := found ++ [s!"{ctor}: no alternative of {if classes.isEmpty then classifier else dispatch} names it"]
+    else
+      let marked := classes.any fun (_, alt) => (alt.find? (·.isConstOf ``Bool.true)).isSome
+      let applies := routes.any fun (_, alt) => (alt.find? (·.isConstOf marker)).isSome
+      if marked != applies then
+        found := found ++ [s!"{ctor}: {classifier} says {marked}, but {dispatch} {if applies then "applies" else
+          "does not apply"} {marker} there"]
+  return found
+
+/-- `#mirrors classifier dispatch marker type` fails with one error per finding of `mirrorFindings`; with none it reports
+the constructors it compared. -/
+elab "#mirrors " classifier:ident dispatch:ident marker:ident type:ident : command => do
+  let found ← liftTermElabM (mirrorFindings classifier.getId dispatch.getId marker.getId type.getId)
+  for finding in found do logError finding
+  if found.isEmpty then
+    logInfo m!"kernel-compositions: {classifier.getId} marks exactly the {type.getId} constructors on which \
+      {dispatch.getId} applies {marker.getId}"
 
 end Check
 
@@ -478,6 +553,50 @@ error: KernelPremiseSeed.Unsupplied: a cross-cone premise that no composition su
 #guard_msgs in
 #premises KernelPremiseSeedEmpty KernelPremiseSeedEmpty.Cone KernelPremiseSeedEmpty.Compositions
 
+/-! ## The mirror check's seeds
+
+A classifier that marks a constructor whose dispatch alternative applies no marker and misses one whose alternative
+applies it, and a classifier with no match at all: each finding is reported, and the agreeing constructor is not. -/
+
+namespace KernelMirrorSeed
+
+inductive Kind where
+  | waiting | plain | opening
+
+def opens (_ : Kind) : Nat := 0
+
+def dispatch : Kind → Nat
+  | .waiting => opens .waiting
+  | .plain => 1
+  | .opening => opens .opening
+
+def classify : Kind → Bool
+  | .waiting => true
+  | .plain => true
+  | .opening => false
+
+def unmatched (_ : Kind) : Bool := true
+
+end KernelMirrorSeed
+
+/--
+error: KernelMirrorSeed.Kind.opening: KernelMirrorSeed.classify says false, but KernelMirrorSeed.dispatch applies KernelMirrorSeed.opens there
+---
+error: KernelMirrorSeed.Kind.plain: KernelMirrorSeed.classify says true, but KernelMirrorSeed.dispatch does not apply KernelMirrorSeed.opens there
+-/
+#guard_msgs (ordering := sorted) in
+#mirrors KernelMirrorSeed.classify KernelMirrorSeed.dispatch KernelMirrorSeed.opens KernelMirrorSeed.Kind
+
+/--
+error: KernelMirrorSeed.Kind.opening: no alternative of KernelMirrorSeed.unmatched names it
+---
+error: KernelMirrorSeed.Kind.plain: no alternative of KernelMirrorSeed.unmatched names it
+---
+error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatched names it
+-/
+#guard_msgs (ordering := sorted) in
+#mirrors KernelMirrorSeed.unmatched KernelMirrorSeed.dispatch KernelMirrorSeed.opens KernelMirrorSeed.Kind
+
 #compositions KernelCompositions
   registered_placed registered_placedAtStart registered_placedInPopulation registered_calledIdentityUnique
   registered_runsFormed registered_runsFormedAtStart registered_runsFormedInPopulation registered_runsShaped
@@ -493,3 +612,7 @@ error: KernelPremiseSeed.Unsupplied: a cross-cone premise that no composition su
 -- stated for itself.
 #premises Kernel Kernel.Laws.AdmissionRegistry KernelCompositions
   ancestors_settled_of_admit checkedWalk_sound_admitted orderFree_of_admit reaches_settled_of_admit
+
+-- DC18's waiting-Task clause is read under `Laws.Work.Waits` (`Kernel.Laws.Step.WaitingTask`), below the cone of
+-- `Feature.Work`, whose arrival opens the item a Task waits on (`openWork`).
+#mirrors Kernel.Laws.Work.Waits Kernel.Feature.Work.arriveActivity Kernel.Feature.Work.openWork Kernel.Work

@@ -9,6 +9,8 @@ a User Task's work item, a Receive Task's Message, a Service or Script Task's ef
 waiting-Task clause (`Laws.Step.WaitingHolds`) is read under for the registered hooks; it lives here because
 `Feature.Work` owns dispatch on the work kind. A plain or manual Task, a Business Rule Task and a Call Activity open no
 item of their own, and admission refuses a Send Task (`work.send`). Nothing executable imports this module.
+`scripts/kernel-compositions.lean` (`#mirrors`) fails when `Waits` is `true` on other constructors than those whose
+`arriveActivity` alternative applies `openWork`.
 -/
 
 @[expose] public section
