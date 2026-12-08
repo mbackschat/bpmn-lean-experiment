@@ -1,14 +1,21 @@
 module
 
 public import Kernel.Proofs.Concurrency
+public import Kernel.Proofs.Concurrency.Fans
 
 /-! # Proofs: the ghost pairing over the closure relation (KD8)
 
-P6's provenance-pairing lemma over the real closure relation (`Proofs.Concurrency.fire`, `Reaches`): the ghost invariant
-(`Ghost.Holds`) over a state's live items (`Live`: queued signals and tokens, idle checks, parked arrivals) holds at every
-state the closure relation reaches from where it held (`holds_derived`), so two distinct units enabled together there
-part at two siblings of one fan-out (`paired_enabled`), a `Concurrent` pair of its mechanism, and under
-`Laws.Flow.Apart` what they do meets the diamond's premise (`apart'_enabled`).
+P6's provenance-pairing lemma over the real closure relation (`Proofs.Concurrency.fire`, `Reaches`), L0's part: the
+ghost invariant (`Ghost.Holds`) over a state's active items (`Active`: queued signals and tokens, idle checks) holds at
+every state the closure relation reaches from the closure's start (`StartHolds`, `holds_derived`), so two distinct active
+units enabled together there part at two siblings of one fan-out (`paired_enabled`), a `Concurrent` pair of its
+mechanism, and under `Laws.Flow.Apart` what they do meets the diamond's premise (`apart'_enabled`).
+
+The ghost is per closure (review F5): a committed state holds no active item, so the start's are the input micro-step's
+births, and a parked arrival, which persists across commits, carries no lineage. It is enabled only once nothing active
+is live (`quiet_of_offer`), so it never runs beside an active item (`not_together_mixed`), and its offer is a birth from
+the arrival alone at the rule's root for it (`Rule.rooted`). Two parked arrivals offered together are L1's re-offer
+argument's, paired per join activation at the re-offer fan-out with no history (`ParkedRejoin`).
 
 The ghost is the derivation's own (KD8, T4e), with no second step function: K5b fixes one `Rule` per closure, the
 lineages at its start and the ghost `Birth` each committed unit run is, and `Derived` is the closure relation carrying
@@ -134,23 +141,45 @@ structure Keeps {program : Program} (birth : Birth program Item) (live : Item �
   idles : ∀ scope, live (.idle scope) → birth.Survives (.idle scope)
   signals : ∀ key, birth.rerooted (.signal key) → GroupKey key
 
+/-- The items the ghost tracks: every live item but a parked arrival, which is enabled only once nothing active is live
+(`quiet_of_offer`), so it never runs beside one (`not_together_mixed`) and enters the ghost only when offered, at its
+root (`Rule.root`). -/
+def Active (ctx : Ctx) (state : State) : Item → Prop
+  | .parked _ => False
+  | x => Live ctx state x
+
 /-- A ghost: the lineages of each item. -/
 abbrev Lineage (program : Program) := Item → List (Branch program) → Prop
 
 /-- **K5b's one ghost choice for a closure**: the lineages at its start, the ghost `Birth` each committed unit run with
-an item is (from the draining batch, the unit, the states before and after, and the lineages before), and the lineages
-the instance's completion leaves. Fixed once, so every premise reads the same derived ghost. -/
+an item is (from the draining batch, the unit, the states before and after, and the lineages before), the root lineage
+an offered parked arrival enters the ghost with, and the lineages the instance's completion leaves. Fixed once, so every
+premise reads the same derived ghost. -/
 structure Rule (program : Program) where
   start : State → Lineage program
   birth : Option UnitKey → ClosureUnit → State → State → Lineage program → Birth program Item
+  root : State → OccurrenceId → List (Branch program)
   finish : State → State → Lineage program → Lineage program
 
-/-- The lineages after a unit run: the rule's birth's from the consumed item, or the completion's. -/
-def Rule.next {program : Program} (rule : Rule program) (d : Option UnitKey) (unit : ClosureUnit) (state after : State)
-    (g : Lineage program) : Lineage program :=
-  match itemOf state unit with
+/-- The ghost an offer consumes from: the offered arrival alone, at its root. -/
+def Rule.rooted {program : Program} (rule : Rule program) (state : State) (occurrence : OccurrenceId) :
+    Lineage program :=
+  fun x l => x = .parked occurrence ∧ l = rule.root state occurrence
+
+/-- The lineages after a unit run on the item it consumes: an offered arrival's birth from its root, another item's
+birth from the lineages before, the completion's lineages when it consumes none. -/
+def Rule.after {program : Program} (rule : Rule program) (d : Option UnitKey) (unit : ClosureUnit) (state after : State)
+    (g : Lineage program) : Option Item → Lineage program
+  | some (.parked occurrence) =>
+    (rule.birth d unit state after (rule.rooted state occurrence)).lineage (rule.rooted state occurrence)
+      (.parked occurrence)
   | some parent => (rule.birth d unit state after g).lineage g parent
   | none => rule.finish state after g
+
+/-- The lineages after a unit run. -/
+def Rule.next {program : Program} (rule : Rule program) (d : Option UnitKey) (unit : ClosureUnit) (state after : State)
+    (g : Lineage program) : Lineage program :=
+  rule.after d unit state after g (itemOf state unit)
 
 /-- **The closure relation carrying the ghost the rule derives along it**: `Reaches` with the lineages `Rule.next`
 gives each state. -/
@@ -193,47 +222,72 @@ theorem Derived.snoc {d d' : Option UnitKey} {log log' : Step.RunLog} {s s' afte
   | refl => exact .step running fired (.refl _ _ _ _)
   | step running' fired' _ ih => exact .step running' fired' (ih running fired)
 
+/-- **The ghost at a closure's start** (K5b, per input kind; review F5): where an attempted input's closure begins
+(`OpensAttempt`), the active items part under the rule's start lineages. A committed state queues no token or signal
+(`Laws.State.Committed`) and holds no enabled idle check, since its closure stopped, so the active items at the start are
+the input micro-step's births alone, and nothing is carried across commits: a parked arrival, which persists, carries no
+lineage (`Active`), and compaction renames no lineage. -/
+structure StartHolds (ctx : Ctx) (cover : State → Account → Item → Prop) (rule : Rule ctx.program) (start : State) :
+    Prop where
+  holds : Holds ctx.program (Active ctx start) (cover start) (rule.start start)
+
 /-- **The ghost's step obligations, over the derived ghost** (K5b, per unit kind of `fire` and per `Hooks` field of the
-hooks the kind runs): at every state derived from the closure's start, each committed unit run with an item is the
-rule's birth, valid from the derived lineages; a run with none, the instance's completion, leaves the invariant holding
-under the rule's completion lineages. A `Birth.Valid`'s `kept` clause is #163's provenance obligation
-(`Birth.Provenance`), met by every kind but a closing join's offer by `Birth.provenance_whole`. What the idle gate's
-cascade reads beyond it, in a token's drain only, is `Idle.GroupDrains`. -/
+hooks the kind runs): at every state derived from the closure's start, each committed unit run on an active item is the
+rule's birth, valid from the derived lineages; an offer, which runs only once nothing active is live
+(`quiet_of_offer`), is the rule's birth from the offered arrival alone at its root; a run with no item, the instance's
+completion, leaves the invariant holding under the rule's completion lineages. A `Birth.Valid`'s `kept` clause is #163's
+provenance obligation (`Birth.Provenance`), met by every kind but a closing join's offer by `Birth.provenance_whole`.
+What the idle gate's cascade reads beyond it, in a token's drain only, is `Idle.GroupDrains`. -/
 structure Steps (hooks : Hooks) (ctx : Ctx) (cover : State → Account → Item → Prop) (rule : Rule ctx.program)
     (log : Step.RunLog) (start : State) : Prop where
   births : ∀ d log' state g unit k after parent,
     Derived hooks ctx rule none log start (rule.start start) d log' state g → state.status = .running →
     fire hooks ctx d unit state = some (.ok (k, after)) → itemOf state unit = some parent →
-    Holds ctx.program (Live ctx state) (cover state) g →
-    (rule.birth d unit state after g).Valid (Live ctx state) (Live ctx after) (cover state) (cover after) g parent
+    (∀ occurrence, parent ≠ .parked occurrence) → Holds ctx.program (Active ctx state) (cover state) g →
+    (rule.birth d unit state after g).Valid (Active ctx state) (Active ctx after) (cover state) (cover after) g parent
+  offers : ∀ d log' state g unit k after occurrence,
+    Derived hooks ctx rule none log start (rule.start start) d log' state g → state.status = .running →
+    fire hooks ctx d unit state = some (.ok (k, after)) → itemOf state unit = some (.parked occurrence) →
+    (rule.birth d unit state after (rule.rooted state occurrence)).Valid (· = .parked occurrence) (Active ctx after)
+      (cover state) (cover after) (rule.rooted state occurrence) (.parked occurrence)
   finish : ∀ d log' state g unit k after,
     Derived hooks ctx rule none log start (rule.start start) d log' state g → state.status = .running →
     fire hooks ctx d unit state = some (.ok (k, after)) → itemOf state unit = none →
-    Holds ctx.program (Live ctx state) (cover state) g →
-    Holds ctx.program (Live ctx after) (cover after) (rule.finish state after g)
+    Holds ctx.program (Active ctx state) (cover state) g →
+    Holds ctx.program (Active ctx after) (cover after) (rule.finish state after g)
 
 variable {cover : State → Account → Item → Prop}
 
+/-- An offered arrival alone, at its root, holds the invariant. -/
+theorem holds_rooted (state : State) (occurrence : OccurrenceId) :
+    Holds ctx.program (· = .parked occurrence) (cover state) (rule.rooted state occurrence) where
+  rooted _ live := ⟨_, live, rfl⟩
+  parted _ _ left right distinct := absurd (left.trans right.symm) distinct
+
 /-- **The ghost invariant at every derived state** (KD8's derivation-derived ghost), of the lineages the derivation
-carries, from where it held at the start. -/
+carries, from the closure's start. -/
 theorem holds_derived {log : Step.RunLog} {start : State} (steps : Steps hooks ctx cover rule log start)
-    (holds : Holds ctx.program (Live ctx start) (cover start) (rule.start start)) {d : Option UnitKey}
-    {log' : Step.RunLog} {state : State} {g : Lineage ctx.program}
-    (derived : Derived hooks ctx rule none log start (rule.start start) d log' state g) :
-    Holds ctx.program (Live ctx state) (cover state) g := by
+    (started : StartHolds ctx cover rule start) {d : Option UnitKey} {log' : Step.RunLog} {state : State}
+    {g : Lineage ctx.program} (derived : Derived hooks ctx rule none log start (rule.start start) d log' state g) :
+    Holds ctx.program (Active ctx state) (cover state) g := by
   suffices ∀ {d1 log1 s1 g1}, Derived hooks ctx rule none log start (rule.start start) d1 log1 s1 g1 →
-      Holds ctx.program (Live ctx s1) (cover s1) g1 →
+      Holds ctx.program (Active ctx s1) (cover s1) g1 →
       ∀ {d2 log2 s2 g2}, Derived hooks ctx rule d1 log1 s1 g1 d2 log2 s2 g2 →
-      Holds ctx.program (Live ctx s2) (cover s2) g2 from this (.refl _ _ _ _) holds derived
+      Holds ctx.program (Active ctx s2) (cover s2) g2 from this (.refl _ _ _ _) started.holds derived
   intro d1 log1 s1 g1 pre h1 d2 log2 s2 g2 suffix
   induction suffix with
   | refl => exact h1
-  | step running fired _ ih =>
+  | @step _ _ _ _ unit _ state _ _ _ _ running fired _ ih =>
     apply ih (pre.snoc running fired)
     unfold Rule.next
-    split
-    · next parent named => exact (steps.births _ _ _ _ _ _ _ _ pre running fired named h1).carries h1
-    · next named => exact steps.finish _ _ _ _ _ _ _ pre running fired named h1
+    cases named : itemOf state unit with
+    | none => exact steps.finish _ _ _ _ _ _ _ pre running fired named h1
+    | some parent =>
+      cases parent with
+      | parked occurrence =>
+        exact (steps.offers _ _ _ _ _ _ _ _ pre running fired named).carries (holds_rooted state occurrence)
+      | signal | token | idle =>
+        exact (steps.births _ _ _ _ _ _ _ _ pre running fired named (fun _ h => nomatch h) h1).carries h1
 
 /-- A unit enabled on `state` runs the item `x`. -/
 def Enabled (hooks : Hooks) (ctx : Ctx) (d : Option UnitKey) (state : State) (x : Item) : Prop :=
@@ -248,6 +302,84 @@ theorem live_of_enabled {d : Option UnitKey} {state : State} {x : Item}
 def Together (hooks : Hooks) (ctx : Ctx) (d : Option UnitKey) (state : State) (x y : Item) : Prop :=
   x ≠ y ∧ Enabled hooks ctx d state x ∧ Enabled hooks ctx d state y
 
+/-! ## Parked arrivals and the active items never run together -/
+
+/-- Nothing active is live where nothing is enabled. -/
+theorem quiet_of_empty {d : Option UnitKey} {s : State}
+    (empty : (Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = true) (x : Item) : ¬ Active ctx s x := by
+  intro active
+  cases x with
+  | parked => exact active
+  | signal key =>
+    obtain ⟨_, queued⟩ := active
+    rw [Laws.Step.unsignalled_of_empty empty key] at queued
+    cases queued
+  | token key =>
+    obtain ⟨token, queued⟩ := active
+    rw [Laws.Step.enabledUnits_eq] at empty
+    unfold Laws.Step.enabledTail at empty
+    cases signals : Laws.Step.signalsOf (Laws.Step.headsOf s) with
+    | cons e rest =>
+      rw [signals] at empty
+      split at empty <;> simp_all
+    | nil =>
+      rw [signals] at empty
+      have listed := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr queued
+      cases d <;> simp_all [Option.bind, List.isEmpty_iff]
+  | idle scope =>
+    obtain ⟨checked, listed, _⟩ := active
+    rw [Laws.Step.enabledUnits_eq] at empty
+    unfold Laws.Step.enabledTail at empty
+    cases signals : Laws.Step.signalsOf (Laws.Step.headsOf s) with
+    | cons e rest =>
+      rw [signals] at empty
+      split at empty <;> simp_all
+    | nil =>
+      rw [signals] at empty
+      cases d <;> simp_all [Option.bind, List.isEmpty_iff]
+
+/-- `fire` offers a parked arrival again only once no unit is enabled. -/
+theorem empty_of_offer {d : Option UnitKey} {s : State} {index : Nat} {outcome : Except Failure (UnitKey × State)}
+    (fired : fire hooks ctx d (.offer index) s = some outcome) :
+    (Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = true := by
+  by_cases empty : (Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = true
+  · exact empty
+  · simp [fire, empty] at fired
+
+/-- **An offer runs only where nothing active is live.** -/
+theorem quiet_of_offer {d : Option UnitKey} {s : State} {index : Nat} {outcome : Except Failure (UnitKey × State)}
+    (fired : fire hooks ctx d (.offer index) s = some outcome) (x : Item) : ¬ Active ctx s x :=
+  quiet_of_empty (empty_of_offer fired) x
+
+/-- **No parked arrival runs together with an active item**: an enabled active item's unit is listed, and an enabled
+parked arrival's offer fires only where none is. -/
+theorem not_together_mixed {d : Option UnitKey} {s : State} {occurrence : OccurrenceId} {y : Item}
+    (parked : Enabled hooks ctx d s (.parked occurrence)) (other : Enabled hooks ctx d s y)
+    (active : ∀ occurrence', y ≠ .parked occurrence') : False := by
+  obtain ⟨unit, outcome, fired, named⟩ := parked
+  cases unit with
+  | offer index =>
+    obtain ⟨unit', outcome', fired', named'⟩ := other
+    cases unit' with
+    | offer =>
+      simp only [itemOf, Option.map_eq_some_iff] at named'
+      obtain ⟨waiting, _, same⟩ := named'
+      exact active _ same.symm
+    | finish => cases named'
+    | signal | token | idle =>
+      have empty := empty_of_offer fired
+      simp only [fire, Option.map_eq_some_iff] at fired'
+      obtain ⟨e, found, _⟩ := fired'
+      cases listed : Step.enabledUnits s d (Step.idleChecks ctx s) with
+      | nil => rw [listed] at found; cases found
+      | cons => rw [listed] at empty; cases empty
+  | finish => cases named
+  | signal => cases named
+  | token => cases named
+  | idle => cases named
+
+/-! ## L0's pairing, over the active items -/
+
 /-- **The pairs a fan-out orders never run together** (K5b): two items enabled together at a state derived from the
 closure's start never part, in the derived lineages, at siblings their fan-out orders. -/
 def Unordered (hooks : Hooks) (ctx : Ctx) (rule : Rule ctx.program) (log : Step.RunLog) (start : State) : Prop :=
@@ -255,28 +387,28 @@ def Unordered (hooks : Hooks) (ctx : Ctx) (rule : Rule ctx.program) (log : Step.
     Derived hooks ctx rule none log start (rule.start start) d log' state g →
     Together hooks ctx d state x y → g x lx → g y ly → Parts lx ly a b → ¬ a.Ordered b
 
-/-- **P6's provenance-pairing lemma**: two units enabled together at a state the closure relation reaches from where
-the ghost invariant held run items that part at two siblings of one fan-out, whose accounts against each other cover
-them, a `Concurrent` pair of the fan-out's mechanism, in one orientation. -/
+/-- **P6's provenance-pairing lemma** (L0): two active items enabled together at a state the closure relation reaches
+from the closure's start part at two siblings of one fan-out, whose accounts against each other cover them, a
+`Concurrent` pair of the fan-out's mechanism, in one orientation. Two parked arrivals offered together are L1's
+(`ParkedRejoin`), and a parked arrival never runs beside an active item (`not_together_mixed`). -/
 theorem paired_enabled {log : Step.RunLog} {start : State} (steps : Steps hooks ctx cover rule log start)
-    (holds : Holds ctx.program (Live ctx start) (cover start) (rule.start start))
-    (unordered : Unordered hooks ctx rule log start)
+    (started : StartHolds ctx cover rule start) (unordered : Unordered hooks ctx rule log start)
     {d : Option UnitKey} {log' : Step.RunLog} {state : State} (reach : Reaches hooks ctx none log start d log' state)
-    {x y : Item} (together : Together hooks ctx d state x y) :
+    {x y : Item} (together : Together hooks ctx d state x y) (activeX : Active ctx state x)
+    (activeY : Active ctx state y) :
     ∃ a b : Branch ctx.program, (cover state (a.against b) x ∧ cover state (b.against a) y) ∧
       (Concurrent ctx.program a.fan.mechanism (a.against b) (b.against a) ∨
         Concurrent ctx.program a.fan.mechanism (b.against a) (a.against b)) := by
   obtain ⟨g, derived⟩ := derived_of_reaches (rule := rule) reach (rule.start start)
-  obtain ⟨parting⟩ := (holds_derived steps holds derived).parted x y (live_of_enabled together.2.1)
-    (live_of_enabled together.2.2) together.1
+  obtain ⟨parting⟩ := (holds_derived steps started derived).parted x y activeX activeY together.1
   exact ⟨parting.a, parting.b, ⟨parting.coverLeft, parting.coverRight⟩,
     parting.paired (unordered _ _ _ _ _ _ _ _ _ _ derived together parting.inLeft parting.inRight parting.parts)⟩
 
-/-- The `exposed` half of the `withdraws` bridge for every pair of live items at a state derived from the closure's
+/-- The `exposed` half of the `withdraws` bridge for every pair of active items at a state derived from the closure's
 start (K5b, from the scope tree's agreement with the IL nesting, `Removal.removes_of_run`): for two items whose derived
 lineages part at siblings `a` and `b` their fan-out leaves unordered, a removal the first makes within a region its
 account against `b` withdraws reaches the second's work only at an element the second's account exposes. It is read of
-live items, not of units enabled together, since a signal drain runs while the idle check it is held against is live
+active items, not of units enabled together, since a signal drain runs while the idle check it is held against is live
 but not enabled (`Idle.idle_drains`); and only of unordered siblings, whose accounts are a `Concurrent` pair, since
 `FanOut` leaves an ordered pair's accounts free and `Sound` bounds no account's `exposed`, so an ordered parting exposing
 nothing would falsify it where one item removes the other's work: the Error End of a Sub-Process an interrupting Error
@@ -286,35 +418,58 @@ def ExposedPairs (hooks : Hooks) (ctx : Ctx) (bounded : State → Region → (Pl
     (effect : State → Item → Effect) (rule : Rule ctx.program) (log : Step.RunLog) (start : State) : Prop :=
   ∀ d log' state g x y lx ly (a b : Branch ctx.program),
     Derived hooks ctx rule none log start (rule.start start) d log' state g →
-    x ≠ y → Live ctx state x → Live ctx state y → g x lx → g y ly → Parts lx ly a b → ¬ a.Ordered b →
+    x ≠ y → Active ctx state x → Active ctx state y → g x lx → g y ly → Parts lx ly a b → ¬ a.Ordered b →
     ExposedApart ctx.program (bounded state) (a.against b) (b.against a) (effect state x) (effect state y)
 
-/-- **The diamond's premise for every pair of units enabled together** (KD8): under `Laws.Flow.Apart`, when each
+/-- **The diamond's premise for every pair of active units enabled together** (KD8): under `Laws.Flow.Apart`, when each
 item's cover is K5b's footprint-soundness bound of its run-time effect, read at the state through `bounded`, and the
-pair meets `ExposedPairs`, what two units enabled together at a reachable state do meets `Apart'`, through the seven
-`Account` bridges. -/
+pair meets `ExposedPairs`, what two active units enabled together at a reachable state do meets `Apart'`, through the
+seven `Account` bridges. -/
 theorem apart'_enabled {bounded : State → Region → (Place → Prop) → Prop} {effect : State → Item → Effect}
     {log : Step.RunLog} {start : State}
     (steps : Steps hooks ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
       rule log start)
     (apart : Apart ctx.program)
-    (holds : Holds ctx.program (Live ctx start)
-      (fun account item => Sound ctx.program (bounded start) account (effect start item)) (rule.start start))
+    (started : StartHolds ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
+      rule start)
     (unordered : Unordered hooks ctx rule log start) (exposed : ExposedPairs hooks ctx bounded effect rule log start)
     {d : Option UnitKey} {log' : Step.RunLog} {state : State} (reach : Reaches hooks ctx none log start d log' state)
-    {x y : Item} (together : Together hooks ctx d state x y) : Apart' (effect state x) (effect state y) := by
+    {x y : Item} (together : Together hooks ctx d state x y) (activeX : Active ctx state x)
+    (activeY : Active ctx state y) : Apart' (effect state x) (effect state y) := by
   obtain ⟨g, derived⟩ := derived_of_reaches (rule := rule) reach (rule.start start)
-  have liveX := live_of_enabled together.2.1
-  have liveY := live_of_enabled together.2.2
-  obtain ⟨parting⟩ := (holds_derived steps holds derived).parted x y liveX liveY together.1
+  obtain ⟨parting⟩ := (holds_derived steps started derived).parted x y activeX activeY together.1
   have free := unordered _ _ _ _ _ _ _ _ _ _ derived together parting.inLeft parting.inRight parting.parts
-  have forth := exposed _ _ _ _ _ _ _ _ _ _ derived together.1 liveX liveY parting.inLeft parting.inRight
+  have forth := exposed _ _ _ _ _ _ _ _ _ _ derived together.1 activeX activeY parting.inLeft parting.inRight
     parting.parts free
-  have back := exposed _ _ _ _ _ _ _ _ _ _ derived (Ne.symm together.1) liveY liveX parting.inRight parting.inLeft
+  have back := exposed _ _ _ _ _ _ _ _ _ _ derived (Ne.symm together.1) activeY activeX parting.inRight parting.inLeft
     parting.parts.symm (parting.parts.sibling.unordered free)
   rcases parting.paired free with forward | backward
   · exact apart'_of_concurrent apart forward parting.coverLeft parting.coverRight forth back
   · exact (apart'_of_concurrent apart backward parting.coverRight parting.coverLeft back forth).symm
+
+/-! ## L1's re-offers -/
+
+/-- The join activation a parked arrival belongs to: its join and the scope occurrence it waits in. -/
+def activation (occurrence : OccurrenceId) : ElementId × ScopeOccurrenceId := (occurrence.element, occurrence.scope)
+
+/-- **L1's re-offer pairing, per join activation** (K5b, read by L1's re-offer argument, not by L0; review F5): two
+parked arrivals of distinct join activations offered together at a state the closure relation reaches carry tags of
+the re-offer fan-out (`Ghost.rejoinFan`), distinct and unordered, whose accounts against each other cover them, so they
+are a `Concurrent .rejoined` pair with no lineage: two joins through `rejoined`, the identifiers distinct by admission,
+and one join in two scope occurrences through `rejoinedItself`. Two arrivals of one activation fire one join, so they
+are one unit and pair with nothing. It holds no history, so the ghost carries nothing across commits.
+
+**Risk, costly if it materializes:** a join parked twice in one scope occurrence with no `Laws.Flow.JoinHolder`
+telling the two activations apart has no `rejoined` pair, and would bring back a history-carrying ghost: lineages
+carried over committed states, a birth per input and a compaction renaming lemma (review F5, estimated 8–20 h, unmeasured). -/
+def ParkedRejoin (hooks : Hooks) (ctx : Ctx) (cover : State → Account → Item → Prop) (log : Step.RunLog)
+    (start : State) : Prop :=
+  ∀ d log' state occurrence occurrence', Reaches hooks ctx none log start d log' state →
+    Together hooks ctx d state (.parked occurrence) (.parked occurrence') →
+    activation occurrence ≠ activation occurrence' →
+    ∃ tag tag', rejoinTags ctx.program tag ∧ rejoinTags ctx.program tag' ∧ tag ≠ tag' ∧ ¬ rejoinOrdered tag tag' ∧
+      ¬ rejoinOrdered tag' tag ∧ cover state (rejoinArms ctx.program tag tag') (.parked occurrence) ∧
+        cover state (rejoinArms ctx.program tag' tag) (.parked occurrence')
 
 /-! ## Witnesses: a degenerate ghost refutes only itself, and `Unordered` is satisfiable
 
@@ -356,6 +511,7 @@ theorem ordered_parts (program : Program) :
 def degenerate (program : Program) : Rule program where
   start _ := degenerateLineage program
   birth _ _ _ _ _ := ⟨fun _ => False, fun _ _ => 0, fun _ => [], fun _ => True, degenerateLineage program⟩
+  root _ _ := [orderedBranch program 0]
   finish _ _ _ := degenerateLineage program
 
 theorem degenerate_next (d : Option UnitKey) (unit : ClosureUnit) (s a : State) (g : Lineage ctx.program) (x : Item) :
@@ -363,7 +519,7 @@ theorem degenerate_next (d : Option UnitKey) (unit : ClosureUnit) (s a : State) 
       (degenerate ctx.program).next d unit s a g x [orderedBranch ctx.program 1] := by
   unfold Rule.next
   cases itemOf s unit with
-  | some _ => exact ⟨.inl ⟨trivial, .inl rfl⟩, .inl ⟨trivial, .inr rfl⟩⟩
+  | some parent => cases parent <;> exact ⟨.inl ⟨trivial, .inl rfl⟩, .inl ⟨trivial, .inr rfl⟩⟩
   | none => exact ⟨.inl rfl, .inr rfl⟩
 
 theorem degenerate_lineage {d d' : Option UnitKey} {log log' : Step.RunLog} {s s' : State} {g' : Lineage ctx.program}
