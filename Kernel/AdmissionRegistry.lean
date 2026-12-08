@@ -273,11 +273,11 @@ def signalDeclarations (program : Program) : Option String :=
   Admission.Subscriptions.signalDefinitionNames program.options (subscribed.map (·.trigger) ++ throws) <|>
     Admission.Subscriptions.signalNames program.options subscribed
 
-/-- `throws` lists the program's throws that begin compensation handlers: its Compensation throws and Cancel Ends. -/
-def element (program : Program) (throws : List Element) : Element → Option String
+/-- The checks an element's kind runs, after its origin's (`element`). `throws` lists the program's throws that begin
+compensation handlers: its Compensation throws and Cancel Ends. -/
+def kindChecks (program : Program) (throws : List Element) : Element → Option String
   | .activity header payload =>
-    Admission.Data.origin program header <|>
-      envelopeData program header payload.envelope ((payload.work.receive?.map (·.dataOutputs)).getD []) <|>
+    envelopeData program header payload.envelope ((payload.work.receive?.map (·.dataOutputs)).getD []) <|>
       Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
       (payload.work.call?.bind fun work =>
         Admission.Data.mappings program.options [(site program (some header.id), copiedMappings work.inputs),
@@ -297,7 +297,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       Admission.Scopes.nestedCompensation program throws header payload.envelope <|>
       Admission.Scopes.boundaryDependency program header payload.envelope
   | .scope header payload =>
-    Admission.Data.origin program header <|> envelopeData program header payload.envelope [] <|>
+    envelopeData program header payload.envelope [] <|>
       Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
       Admission.Scopes.scope program header payload <|>
       handlerPlacement program header payload.envelope (Admission.Scopes.eventSubProcess? payload).isSome <|>
@@ -318,7 +318,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       Admission.Scopes.nestedCompensation program throws header payload.envelope <|>
       Admission.Scopes.boundaryDependency program header payload.envelope
   | .event header payload =>
-    Admission.Data.origin program header <|> Admission.Flow.endOutflow payload <|>
+    Admission.Flow.endOutflow payload <|>
       Admission.Subscriptions.definitionRefs payload.definitionRefs <|>
       (match payload.role with
         | .catch subscription =>
@@ -330,12 +330,11 @@ def element (program : Program) (throws : List Element) : Element → Option Str
         | .linkCatch _ => Admission.Flow.link program header payload
         | .linkThrow _ => Admission.Flow.link program header payload) <|>
       Admission.Work.eventEnvelope "job.asynchronous.event" (payload.placement == .finish) payload.envelope
-  | .gateway header payload =>
-    Admission.Data.origin program header <|> Admission.Flow.gateway program payload <|>
+  | .gateway _ payload =>
+    Admission.Flow.gateway program payload <|>
       Admission.Work.eventEnvelope "job.asynchronous.gateway" false payload.envelope
   | .start header payload =>
-    Admission.Data.origin program header <|>
-      Admission.Work.startExtensions program.options
+    Admission.Work.startExtensions program.options
         { processLevel := header.parent.isNone, called := program.inCalledProcess header.id
           named := (Admission.Flow.siblingStarts program header).filterMap (·.2.initiator) }
         (Admission.Flow.initialStart program header) payload <|>
@@ -345,6 +344,11 @@ def element (program : Program) (throws : List Element) : Element → Option Str
           subscriptionData program header (some header.id) subscription) <|>
       Admission.Work.eventEnvelope "job.asynchronous.start" false payload.envelope <|>
       Admission.Flow.startFlows program header payload
+
+/-- An element's own check: its origin's (`Admission.Data.origin`), which every kind shares, then its kind's
+(`kindChecks`). `throws` is `kindChecks`'s. -/
+def element (program : Program) (throws : List Element) (entry : Element) : Option String :=
+  Admission.Data.origin program entry.header <|> kindChecks program throws entry
 
 /-- Whether the program's shape reaches an abnormal scope end: a Terminate in a Sub-Process or at a called process's
 level (which ends the called instance, not the caller), or an interrupting Event Sub-Process. -/

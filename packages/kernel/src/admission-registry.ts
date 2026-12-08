@@ -433,8 +433,19 @@ function signalDeclarations(program: Program): string | null {
     Subscriptions.signalNames(program.options, subscribed);
 }
 
-/** `throws` lists the program's throws that begin compensation handlers: its Compensation throws and Cancel Ends. */
+/**
+ * An element's own check: its origin's (`Data.origin`), which every kind shares, then its kind's (`kindChecks`).
+ * `throws` is `kindChecks`'s.
+ */
 function element(program: Program, throws: readonly Element[], entry: Element): string | null {
+  return Data.origin(program, entry.header) ?? kindChecks(program, throws, entry);
+}
+
+/**
+ * The checks an element's kind runs, after its origin's (`element`). `throws` lists the program's throws that begin
+ * compensation handlers: its Compensation throws and Cancel Ends.
+ */
+function kindChecks(program: Program, throws: readonly Element[], entry: Element): string | null {
   const header = entry.header;
   switch (entry.tag) {
     case ElementTag.Activity: {
@@ -442,7 +453,6 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       const call = workCall(payload.work);
       const loop = payload.envelope.multiInstance;
       return first(
-        () => Data.origin(program, header),
         () => envelopeData(program, header, payload.envelope, workReceive(payload.work)?.dataOutputs ?? []),
         () => Work.handlerCount(payload.envelope),
         () => Work.jobs(payload.envelope),
@@ -470,7 +480,6 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       const payload = entry.payload;
       const subProcess = Scopes.eventSubProcessOf(payload);
       return first(
-        () => Data.origin(program, header),
         () => envelopeData(program, header, payload.envelope, []),
         () => Work.handlerCount(payload.envelope),
         () => Work.jobs(payload.envelope),
@@ -501,15 +510,14 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       );
     }
     case ElementTag.Event:
-      return Data.origin(program, header) ?? FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
+      return FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
         Work.eventEnvelope("job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
     case ElementTag.Gateway:
-      return Data.origin(program, header) ?? FlowAdmission.gateway(program, entry.payload) ??
+      return FlowAdmission.gateway(program, entry.payload) ??
         Work.eventEnvelope("job.asynchronous.gateway", false, entry.payload.envelope);
     case ElementTag.Start: {
       const subscription = entry.payload.subscription;
       return first(
-        () => Data.origin(program, header),
         () => Work.startExtensions(program.options, {
           processLevel: header.parent === null, called: programInCalledProcess(program, header.id),
           named: FlowAdmission.siblingStarts(program, header).flatMap(([, payload]) => (payload.initiator === null ? [] : [payload.initiator])),

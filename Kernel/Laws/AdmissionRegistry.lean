@@ -281,7 +281,8 @@ reordering breaks one lemma rather than every proof that reads the check. -/
 theorem work_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
     (passed : AdmissionRegistry.element program throws (.activity header payload) = none) :
     Admission.Work.activity program header payload (Admission.Data.loopAt (site program (some header.id))) = none := by
-  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
   simp only [passed]
 
 /-- An Activity that passed its own check passed its loop's (`Admission.MultiInstance.activityLoop`). -/
@@ -290,7 +291,8 @@ theorem loop_of_activity {program : Program} {throws : List Element} {header : H
     payload.envelope.multiInstance.bind
       (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
         (Admission.Work.instanceBody payload.work) payload.envelope) = none := by
-  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
   simp only [passed]
 
 /-- An Activity that passed its own check passed its boundaries' (`Admission.Subscriptions.boundaries`), as a host that
@@ -300,7 +302,8 @@ theorem boundaries_of_activity {program : Program} {throws : List Element} {head
     Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
       { transaction := false, escalation := payload.work.isUser || payload.work.call?.isSome }
       payload.envelope.boundaries = none := by
-  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
   simp only [passed]
 
 /-- A Scope that passed its own check passed its loop's, whose instance submits no output data item (PC-MI-10). -/
@@ -309,7 +312,8 @@ theorem loop_of_scope {program : Program} {throws : List Element} {header : Head
     payload.envelope.multiInstance.bind
       (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
         (some false) payload.envelope) = none := by
-  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
   simp only [passed]
 
 /-- A Scope that passed its own check passed its boundaries', as a host that is a Transaction exactly when its kind
@@ -318,7 +322,8 @@ theorem boundaries_of_scope {program : Program} {throws : List Element} {header 
     (passed : AdmissionRegistry.element program throws (.scope header payload) = none) :
     Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
       { transaction := Admission.Scopes.isTransaction payload, escalation := true } payload.envelope.boundaries = none := by
-  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
   simp only [passed]
 
 /-- An admitted program's loop passed `Admission.MultiInstance.activityLoop` under the program's options, on its
