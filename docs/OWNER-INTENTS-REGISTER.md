@@ -22,10 +22,12 @@ The owner's standing intents, priorities, concerns and working mode, in the owne
 - **No new hubs (2026-11-23).** A mechanism that makes every feature carry a cross-cutting obligation, or that makes later changes costly, repeats the first rewrite's cause ([why delivery slowed](kernel/ARCHITECTURE-SPEC.md#why-delivery-slowed)); that downside counts against a design whatever its hours.
 - **Safer over cheaper (2026-11-23).** Extra hours are acceptable for the safer solution, within a measured bound.
 - **The highest risk is measured first (2026-11-23).** P6's unproved settle-agreement diamond is assessed in depth, with measured spikes, before work builds on it.
+- **No third rewrite (2026-12-08).** The owner's one wish: prevent the design and coding risks that led to the two rewrites. A risk found is understood to its root cause and consequences, and every design risk it opens is addressed before work builds on it.
 
 ## Working mode (2026-11-17)
 
 - Decide autonomously in the session, but only after double-checking the premise of the decision (the findings) and the recommendation itself. Record the decision and its rationale, and report it.
 - Push back, offer alternatives, or ask for a decision when warranted; escalate only a real blocker: something the owner would not like or expect and that changes the game.
 - Every question put to the owner carries its rationale and a recommendation, each double-checked against the goal, these intents and the governing documents before it is asked: the owner usually follows the recommendation, so it must hold up (2026-11-30). A decision the governing documents leave to the root is decided, not asked.
+- The owner delegates the owner items to the root (2026-12-08): the root double-checks each finding and recommendation, then decides and records the decision with its rationale; only an item the owner reserves explicitly is asked.
 - When the owner says stop, stop every agent and background job, verify with the agent list that none runs, and wait.
