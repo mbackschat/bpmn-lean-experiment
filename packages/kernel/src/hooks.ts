@@ -22,7 +22,6 @@ import {
   eventPayloadCatch,
   programBoundary,
   RootOutputsRerun,
-  elementEnvelope,
   elementParameters,
   programElement,
   programPublicId, programPublicNamed,
@@ -550,11 +549,11 @@ export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id
  * (`PvmAtomicOperationActivityEnd.java:60-88`, `PvmAtomicOperationProcessEnd.java:83`, `ExecutionEntity.java:521-525`);
  * they write to its parent scope, which a process instance lacks (`IoParameter.java:50-51`, `OutputParameter.java:44-53`).
  * The leaves that reach it are an uncaught Error under `UnhandledError.EndsThrowingPath` and a completion with no
- * outgoing flow (`flow.ts`'s `outflow`), a Sub-Process's included. A Multi-Instance node is left out: CIB refuses its
- * output parameters at deployment (`BpmnParse.java:4854-4856`), so it has no run to transcribe. An End Event's outputs
- * are refused at admission, as CIB refuses them (`:4851-4853`), and so is every Event's parameters (`event.inputOutput`),
- * which lifting widens this to an intermediate Event; a compensation handler completes into its run, never through a
- * leave with no flow.
+ * outgoing flow (`flow.ts`'s `outflow`), a Sub-Process's included. No Multi-Instance node reaches it: admission refuses
+ * its output parameters (`multiInstance.mappings`), as CIB does at deployment (`BpmnParse.java:4854-4856`). An End
+ * Event's outputs are refused at admission, as CIB refuses them (`:4851-4853`), and so is every Event's parameters
+ * (`event.inputOutput`), which lifting widens this to an intermediate Event; a compensation handler completes into its
+ * run, never through a leave with no flow.
  */
 export function ctxRerunsOutputs(ctx: Ctx, state: State, element: ElementId, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
   const selected = ctx.program.options.rootOutputsRerun;
@@ -563,8 +562,8 @@ export function ctxRerunsOutputs(ctx: Ctx, state: State, element: ElementId, sco
       return false;
     case RootOutputsRerun.RollsBack: {
       const node = programElement(ctx.program, element);
-      return node !== null && elementParameters(node)[1].length > 0 && elementEnvelope(node)?.multiInstance == null &&
-        instanceRoot(state, scope) === scope && ctxLastPath(ctx, state, scope, id);
+      return node !== null && elementParameters(node)[1].length > 0 && instanceRoot(state, scope) === scope &&
+        ctxLastPath(ctx, state, scope, id);
     }
   }
   return assertNever(selected);

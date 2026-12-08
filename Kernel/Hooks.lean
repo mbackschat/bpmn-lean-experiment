@@ -304,18 +304,18 @@ parameters once, and leaves the node set on the process-instance execution, whos
 (`PvmAtomicOperationActivityEnd.java:60-88`, `PvmAtomicOperationProcessEnd.java:83`, `ExecutionEntity.java:521-525`);
 they write to its parent scope, which a process instance lacks (`IoParameter.java:50-51`, `OutputParameter.java:44-53`).
 The leaves that reach it are an uncaught Error under `UnhandledError.endsThrowingPath` and a completion with no outgoing
-flow (`Feature.Flow.outflow`), a Sub-Process's included. A Multi-Instance node is left out: CIB refuses its output
-parameters at deployment (`BpmnParse.java:4854-4856`), so it has no run to transcribe. An End Event's outputs are refused
-at admission, as CIB refuses them (`:4851-4853`), and so is every Event's parameters (`event.inputOutput`), which lifting
-widens this to an intermediate Event; a compensation handler completes into its run, never through a leave with no
-flow. -/
+flow (`Feature.Flow.outflow`), a Sub-Process's included. No Multi-Instance node reaches it: admission refuses its output
+parameters (`multiInstance.mappings`), as CIB does at deployment (`BpmnParse.java:4854-4856`). An End Event's outputs
+are refused at admission, as CIB refuses them (`:4851-4853`), and so is every Event's parameters (`event.inputOutput`),
+which lifting widens this to an intermediate Event; a compensation handler completes into its run, never through a
+leave with no flow. -/
 def Ctx.rerunsOutputs (ctx : Ctx) (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (id : OccurrenceId) :
     Bool :=
   match ctx.program.options.rootOutputsRerun with
   | .none => false
   | .rollsBack =>
     (ctx.program.element? element).any (fun node =>
-      !node.parameters.2.isEmpty && (node.envelope?.bind (·.multiInstance)).isNone) &&
+      !node.parameters.2.isEmpty) &&
     state.instanceRoot scope == scope && ctx.lastPath state scope id
 
 /-- `bindings` with only the last binding of each target, by target name: a target bound twice keeps the value written

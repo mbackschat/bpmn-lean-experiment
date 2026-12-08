@@ -13,7 +13,7 @@ import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.t
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, callWork, definitionRef, append, end, flow, gateway, literalValue, loop, mapping, scope, start, terminateThrow, userWork,
+  activity, base, callWork, definitionRef, append, end, flow, gateway, literalValue, mapping, scope, start, terminateThrow, userWork,
   withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -160,14 +160,4 @@ test("a leave by no flow beside another open path commits, and the instance comp
   const done = complete(decoded, left.value, "W");
   assert.ok(done.ok, JSON.stringify(done));
   assert.equal(done.value.status, "completed");
-});
-
-// CIB refuses output parameters on a Multi-Instance Activity at deployment (`BpmnParse.java:4854-4856`), so no run of
-// one has a rerun to transcribe; the kernel, which admits it, ends the instance.
-test("a Multi-Instance Activity with output parameters ending the last path by no flow completes the instance", () => {
-  const json = withOptions(alone(activity("T", "manual", { outputs: decision, multiInstance: loop({ outputDataItem: null }) })), cib);
-  const items = { name: "items", value: { kind: "stringList", value: ["a"] } };
-  const outcome = step(program(json), null, stimulus({ kind: "start", instanceId: "I", variables: [items] }));
-  assert.ok(outcome.ok, JSON.stringify(outcome));
-  assert.equal(outcome.value.status, "completed");
 });
