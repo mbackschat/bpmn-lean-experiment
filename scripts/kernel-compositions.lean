@@ -180,6 +180,25 @@ theorem registered_countersEnteredOnCompletion {ctx : Ctx} (admitted : Admission
   Proofs.Step.registered_countersEntered.2 ctx body occurrence writes state after formed stands cib
     (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib) ran
 
+/-! ## `Proofs.Compensation.CancelCatchers`, from `Laws.AdmissionRegistry.cancelStarts_of_admit` and
+`Laws.AdmissionRegistry.cancelBoundaries_of_admit`
+
+The Cancel statement's model premise, whose halves `Laws.Step.scope?_some`, `Laws.Scopes.eventSubProcess_of_start?` and
+`Laws.Step.envelope?_some` complete. -/
+
+/-- `Proofs.Compensation.registered_cancelCompensatesFirst`'s raise of a Cancel, on an admitted program. -/
+theorem registered_cancelRaised {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none) {origin : Origin}
+    {state after : State} (queries : Proofs.Compensation.StepQueries Registry.hooks ctx) (outside : origin.host = none)
+    (ran : Registry.hooks.raise ctx .cancel origin state = .ok after) :
+    (∀ token ∈ Laws.State.allQueuedTokens after, token ∈ Laws.State.allQueuedTokens state) ∧
+      ∃ scope leave element at_ flows,
+        Laws.State.Queues state after [.compensate scope none
+          { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation }
+          leave (some (.occur element at_ flows))] ∧ Proofs.Compensation.CancelBoundary ctx.program element flows :=
+  Proofs.Compensation.registered_cancelCompensatesFirst.2 ctx origin state after queries
+    ⟨Laws.AdmissionRegistry.cancelStarts_of_admit admitted Laws.Step.scope?_some Laws.Scopes.eventSubProcess_of_start?,
+      Laws.AdmissionRegistry.cancelBoundaries_of_admit admitted Laws.Step.envelope?_some⟩ outside ran
+
 /-! ## `Laws.IL.ILNested`, from `Laws.AdmissionRegistry.ilNested_of_admit` and `Laws.Step.activity?_scope?`
 
 The removal bridge's model premise. -/
@@ -290,6 +309,7 @@ error: KernelCompositionsSeed.unlisted: declared but not listed
   registered_runsFormed registered_runsFormedAtStart registered_runsFormedInPopulation registered_runsShaped
   registered_beginOrder
   registered_countersEnteredOnArrival registered_countersEnteredOnCompletion
+  registered_cancelRaised
   removes_of_run
   declaredIn_admitted
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan

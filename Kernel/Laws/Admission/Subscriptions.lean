@@ -78,4 +78,11 @@ theorem cancel_of_boundaries {options : ProfileOptions} {reading : Reading} {hos
       cases transaction : host.transaction <;> cases interrupting : entry.interrupting <;>
         simp_all [bind, Except.bind]
 
+/-- An Event Sub-Process start that `eventSubProcess` admits does not start on Cancel (`start.cancel`). -/
+theorem cancel_of_eventSubProcess {start : Subscription} {interrupting : Bool}
+    (passed : eventSubProcess start interrupting = none) : start.trigger ≠ .cancel := by
+  intro cancel
+  unfold Admission.Subscriptions.eventSubProcess Admission.Subscriptions.eventSubProcessAfter at passed
+  cases defined : definitions start <;> simp [defined, cancel] at passed
+
 end Kernel.Laws.Admission.Subscriptions

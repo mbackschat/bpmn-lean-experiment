@@ -592,4 +592,14 @@ theorem eventStart_of_kind {payload : ScopePayload} {start : Subscription} {decl
   unfold Feature.Scopes.eventStart
   rw [kind]
 
+/-- A kind that carries a start subscription is an Event Sub-Process kind of it. -/
+theorem eventSubProcess_of_start? {kind : ScopeKind} {start : Subscription} (started : kind.start? = some start) :
+    ∃ interrupting, kind = .eventSubProcess start interrupting := by
+  cases kind with
+  | eventSubProcess carried interrupting =>
+    simp only [Laws.IL.start?_eventSubProcess, Option.some.injEq] at started
+    exact ⟨interrupting, by rw [started]⟩
+  | embedded => simp [Laws.IL.start?_embedded] at started
+  | transaction record => simp [Laws.IL.start?_transaction] at started
+
 end Kernel.Laws.Scopes

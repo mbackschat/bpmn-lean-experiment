@@ -326,6 +326,17 @@ theorem boundaries_of_scope {program : Program} {throws : List Element} {header 
     Option.or_eq_none_iff] at passed
   simp only [passed]
 
+/-- An Event Sub-Process that passed its own check does not start on Cancel: its Event Sub-Process check refuses that
+start (`start.cancel`), the copy the run reads. -/
+theorem cancelStart_of_scope {program : Program} {throws : List Element} {header : Header} {payload : ScopePayload}
+    (passed : AdmissionRegistry.element program throws (.scope header payload) = none) {start : Subscription}
+    {declared : Bool} (kind : payload.kind = .eventSubProcess start declared) : start.trigger ≠ .cancel := by
+  have read := Laws.Admission.Scopes.eventSubProcess?_of_kind kind
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, eventSubProcessReading?, read, Option.map_some,
+    Option.bind_some, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  exact Laws.Admission.Subscriptions.cancel_of_eventSubProcess
+    (interrupting := Admission.Subscriptions.startInterrupts start declared) (by simp only [passed])
+
 /-- An admitted program's loop passed `Admission.MultiInstance.activityLoop` under the program's options, on its
 element's envelope, for work an instance may do (`activity.multiInstanceBody`). -/
 theorem loop_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
@@ -413,5 +424,21 @@ theorem cancelBoundaries_of_admit {program : Program} (admitted : AdmissionRegis
       Laws.Admission.Subscriptions.cancel_of_boundaries (boundaries_of_scope passed) listed cancel
     obtain ⟨record, kind⟩ := Laws.Admission.Scopes.transaction_of_isTransaction transaction
     exact ⟨interrupting, header, payload, record, Laws.IL.scope?_scope header payload, kind⟩
+
+/-- No Event Sub-Process of an admitted program starts on Cancel (`start.cancel`): the start half of
+`Kernel.Proofs.Compensation.CancelCatchers`. The premises hold of every element and kind (`Laws.Step.scope?_some`,
+`Laws.Scopes.eventSubProcess_of_start?`); they are premises because this module may case on neither (guard 1). -/
+theorem cancelStarts_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scopes : ∀ {element : Element} {header : Header} {payload : ScopePayload},
+      element.scope? = some (header, payload) → element = .scope header payload)
+    (kinds : ∀ {kind : ScopeKind} {start : Subscription}, kind.start? = some start →
+      ∃ interrupting, kind = .eventSubProcess start interrupting) :
+    ∀ element ∈ program.elements, ∀ header payload start, element.scope? = some (header, payload) →
+      payload.kind.start? = some start → start.trigger ≠ .cancel := by
+  intro element member header payload start typed started
+  have passed := element_of_admit admitted member
+  rw [scopes typed] at passed
+  obtain ⟨declared, kind⟩ := kinds started
+  exact cancelStart_of_scope passed kind
 
 end Kernel.Laws.AdmissionRegistry

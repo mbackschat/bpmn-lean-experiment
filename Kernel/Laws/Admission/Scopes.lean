@@ -124,4 +124,9 @@ theorem transaction_of_isTransaction {payload : ScopePayload} (transaction : isT
   | embedded => simp [kind] at transaction
   | eventSubProcess start interrupting => simp [kind] at transaction
 
+/-- An Event Sub-Process Scope is one `eventSubProcess?` reads, with its kind's start. -/
+theorem eventSubProcess?_of_kind {payload : ScopePayload} {start : Subscription} {declared : Bool}
+    (kind : payload.kind = .eventSubProcess start declared) : eventSubProcess? payload = some (start, declared) := by
+  simp only [Kernel.Admission.Scopes.eventSubProcess?, kind]
+
 end Kernel.Laws.Admission.Scopes

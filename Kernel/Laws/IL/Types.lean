@@ -485,9 +485,14 @@ theorem mem_siblings {program : Program} {header : Header} {element : Element}
   · exact mem_processChildren member
   · exact mem_children member
 
-/-- An Event Sub-Process kind's start subscription is the one it carries. -/
+/-- An Event Sub-Process kind's start subscription is the one it carries, and no other kind carries one. -/
 theorem start?_eventSubProcess (start : Subscription) (interrupting : Bool) :
     (ScopeKind.eventSubProcess start interrupting).start? = some start := by
+  simp only [ScopeKind.start?]
+
+theorem start?_embedded : ScopeKind.embedded.start? = none := by simp only [ScopeKind.start?]
+
+theorem start?_transaction (record : TransactionScope) : (ScopeKind.transaction record).start? = none := by
   simp only [ScopeKind.start?]
 
 /-! ## Flow lookup -/
