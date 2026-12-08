@@ -171,6 +171,16 @@ test("a raise caught at an idle called root passes the Call's outputs before the
   assert.deepEqual(variablesOf(outcome.value.variables).flatMap(([, entries]) => entries), [["slot", { tag: "string", value: "x" }]]);
 });
 
+// CIB-EXT-0034 passes the `camunda:out` mappings only: CIB reads no Call Data Association (CIB-LIM-0013), and BPMN maps
+// no output of a Call that ends abnormally, so a raised return writes none of them.
+test("a raise caught at an idle called root passes none of the Call's Data Output Associations", () => {
+  const associated = [mapping("slot", literalValue({ kind: "string", value: "x" }), "dataAssociation")];
+  const outcome = started(calling(associated, false));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(valuesOf(outcome.value.openItems).map((item) => item.element), ["W"]);
+  assert.deepEqual(variablesOf(outcome.value.variables).flatMap(([, entries]) => entries), []);
+});
+
 test("a raise caught at a busy called root whose Call maps nothing commits", () => {
   const outcome = started(calling([], true));
   assert.ok(outcome.ok, JSON.stringify(outcome));

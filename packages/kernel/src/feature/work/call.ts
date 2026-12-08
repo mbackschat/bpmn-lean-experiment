@@ -10,6 +10,7 @@
  */
 import {
   ExpressionTag,
+  MappingDialect,
   ValueSourceTag,
   assertNever,
   elementActivity,
@@ -146,9 +147,11 @@ export function returnFromCall(
  * What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`: its
  * Call's output mappings evaluated against the called instance, to be written outward from the Call's scope occurrence,
  * as its normal return writes them (CIB-EXT-0034; `tree/OutputVariablesPropagator.java:34-43`,
- * `CallableElementActivityBehavior.java:133-139`). The writes take effect before the search goes on, since an outer
- * Call's outputs read what an inner pass wrote, so `registry.ts` hands them to `Data.writeOutputs` instead of queueing
- * a write signal. Whether the profile selects the pass is the search's to decide.
+ * `CallableElementActivityBehavior.java:133-139`). Only its `camunda:out` mappings pass: CIB reads no Call Data
+ * Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. The writes take effect before the
+ * search goes on, since an outer Call's outputs read what an inner pass wrote, so `registry.ts` hands them to
+ * `Data.writeOutputs` instead of queueing a write signal. Whether the profile selects the pass is the search's to
+ * decide.
  */
 export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Result<readonly [ScopeOccurrenceId, readonly Binding[]]> {
   const element = root.element === null ? null : programElement(ctx.program, root.element);
@@ -157,8 +160,10 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
   if (work === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-call");
   const caller = scopeOccurrenceParent(root);
   if (caller === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-caller");
+  const passed = work.outputs.filter((entry) =>
+    copiedMappings([entry]).every((mapping) => mapping.dialect !== MappingDialect.DataAssociation));
   // dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
-  const outputs = copy(ctx, "call-output-unavailable", evalContext(state, ctx.program, root.id), work.outputs);
+  const outputs = copy(ctx, "call-output-unavailable", evalContext(state, ctx.program, root.id), passed);
   if (!outputs.ok) return outputs;
   return committed([caller, outputs.value] as const);
 }
