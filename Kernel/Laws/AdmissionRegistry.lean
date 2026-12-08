@@ -274,6 +274,53 @@ theorem element_of_admit {program : Program} (admitted : AdmissionRegistry.admit
   simp only [Check.findings, located, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
   exact passed element member
 
+/-! Each lemma below names one check of an element's own; it alone reads where the check sits among the others, so a
+reordering breaks one lemma rather than every proof that reads the check. -/
+
+/-- An Activity that passed its own check passed its work's (`Admission.Work.activity`). -/
+theorem work_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
+    (passed : AdmissionRegistry.element program throws (.activity header payload) = none) :
+    Admission.Work.activity program header payload (Admission.Data.loopAt (site program (some header.id))) = none := by
+  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- An Activity that passed its own check passed its loop's (`Admission.MultiInstance.activityLoop`). -/
+theorem loop_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
+    (passed : AdmissionRegistry.element program throws (.activity header payload) = none) :
+    payload.envelope.multiInstance.bind
+      (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
+        (Admission.Work.instanceBody payload.work) payload.envelope) = none := by
+  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- An Activity that passed its own check passed its boundaries' (`Admission.Subscriptions.boundaries`), as a host that
+is no Transaction. -/
+theorem boundaries_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
+    (passed : AdmissionRegistry.element program throws (.activity header payload) = none) :
+    Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
+      { transaction := false, escalation := payload.work.isUser || payload.work.call?.isSome }
+      payload.envelope.boundaries = none := by
+  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- A Scope that passed its own check passed its loop's, whose instance submits no output data item (PC-MI-10). -/
+theorem loop_of_scope {program : Program} {throws : List Element} {header : Header} {payload : ScopePayload}
+    (passed : AdmissionRegistry.element program throws (.scope header payload) = none) :
+    payload.envelope.multiInstance.bind
+      (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
+        (some false) payload.envelope) = none := by
+  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- A Scope that passed its own check passed its boundaries', as a host that is a Transaction exactly when its kind
+is. -/
+theorem boundaries_of_scope {program : Program} {throws : List Element} {header : Header} {payload : ScopePayload}
+    (passed : AdmissionRegistry.element program throws (.scope header payload) = none) :
+    Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
+      { transaction := Admission.Scopes.isTransaction payload, escalation := true } payload.envelope.boundaries = none := by
+  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [passed]
+
 /-- An admitted program's loop passed `Admission.MultiInstance.activityLoop` under the program's options, on its
 element's envelope, for work an instance may do (`activity.multiInstanceBody`). -/
 theorem loop_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
@@ -286,17 +333,16 @@ theorem loop_of_admit {program : Program} (admitted : AdmissionRegistry.admit pr
       Admission.MultiInstance.activityLoop program.options juel cardinality (some submits) envelope loop = none := by
   have passed := element_of_admit admitted member
   rcases envelopes has with ⟨header, payload, same, enveloped⟩ | ⟨header, payload, same, enveloped⟩ <;>
-    subst same enveloped <;>
-    simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff,
-      looped, Option.bind_some] at passed
-  · -- An Activity's check runs its work's (sixth) before its loop's (ninth).
-    have checked := passed.2.2.2.2.2.2.2.2.1
+    subst same enveloped
+  · have checked := loop_of_activity passed
+    simp only [looped, Option.bind_some] at checked
     obtain ⟨submits, body⟩ := Option.isSome_iff_exists.mp
-      (Laws.Admission.Work.instanceBody_of_activity passed.2.2.2.2.2.1 (Option.isSome_iff_exists.mpr ⟨_, looped⟩))
+      (Laws.Admission.Work.instanceBody_of_activity (work_of_activity passed) (Option.isSome_iff_exists.mpr ⟨_, looped⟩))
     rw [body] at checked
     exact ⟨_, _, _, checked⟩
-  · -- A Scope's check runs its loop's eighth.
-    exact ⟨_, _, _, passed.2.2.2.2.2.2.2.1⟩
+  · have checked := loop_of_scope passed
+    simp only [looped, Option.bind_some] at checked
+    exact ⟨_, _, _, checked⟩
 
 /-- **The item premise on admitted programs.** Under `MultiInstanceCounters.cibLocals` no loop of an admitted program
 names an item `loopCounter` (`multiInstance.itemNamedLikeCounter`): `Kernel.Proofs.MultiInstance.ItemApart` of every
@@ -354,15 +400,12 @@ theorem cancelBoundaries_of_admit {program : Program} (admitted : AdmissionRegis
   intro host member envelope has boundary listed cancel
   have passed := element_of_admit admitted member
   rcases envelopes has with ⟨header, payload, same, enveloped⟩ | ⟨header, payload, same, enveloped⟩ <;>
-    subst same enveloped <;>
-    simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff]
-      at passed
-  · -- An Activity's boundaries, its check's eleventh, hang on no Transaction.
-    exact absurd (Laws.Admission.Subscriptions.cancel_of_boundaries passed.2.2.2.2.2.2.2.2.2.2.1 listed cancel).1
+    subst same enveloped
+  · -- An Activity's boundaries hang on no Transaction.
+    exact absurd (Laws.Admission.Subscriptions.cancel_of_boundaries (boundaries_of_activity passed) listed cancel).1
       Bool.false_ne_true
-  · -- A Scope's boundaries are its check's twelfth.
-    obtain ⟨transaction, interrupting⟩ :=
-      Laws.Admission.Subscriptions.cancel_of_boundaries passed.2.2.2.2.2.2.2.2.2.2.2.1 listed cancel
+  · obtain ⟨transaction, interrupting⟩ :=
+      Laws.Admission.Subscriptions.cancel_of_boundaries (boundaries_of_scope passed) listed cancel
     obtain ⟨record, kind⟩ := Laws.Admission.Scopes.transaction_of_isTransaction transaction
     exact ⟨interrupting, header, payload, record, Laws.IL.scope?_scope header payload, kind⟩
 
