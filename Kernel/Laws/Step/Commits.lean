@@ -78,7 +78,8 @@ theorem compact_tracked {start : State} {log : RunLog} {s t : State} (ran : comp
 
 /-- A commit leaves a committed state: no transition (`orderJournal_closed`, DC4), an empty issue table (DC12), from
 a settled closure whose occurrences do, every occurrence under its own scope occurrence's key (`orderJournal_keyed`,
-DC26), and, from one that reports every idle scope occurrence, a state that does (`ordered_tracked`, `compact_tracked`). -/
+DC26), from one that reports every idle scope occurrence, a state that does (`ordered_tracked`, `compact_tracked`), and
+no queued signal (`orderJournal_closed`). -/
 theorem orderJournal_committed {program : Program} {start settled : State} {log : RunLog} {after : State}
     (ran : orderJournal schedule start (.ok (settled, log)) = .ok after) (formed : Laws.State.WellFormed program settled)
     (counted : Laws.State.CountersFrom start settled) (batches : Unbatched settled)
@@ -95,7 +96,7 @@ theorem orderJournal_committed {program : Program} {start settled : State} {log 
   refine ⟨(orderJournal_closed ran).2.2.1, compact_issued spec, ?_, ?_,
     compact_tracked spec (ordered_covers formed counted batches) facts.issued facts.rooted formed.distinct.scopesKeyed
       (Laws.State.unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl) seeded facts.quietTokens
-      (ordered_tracked formed.distinct.scopesKeyed tracked)⟩
+      (ordered_tracked formed.distinct.scopesKeyed tracked), (orderJournal_closed ran).2.1⟩
   · exact orderJournal_keyed ran formed counted batches keyed
   · exact (orderJournal_closed ran).1
 

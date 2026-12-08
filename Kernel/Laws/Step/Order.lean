@@ -918,4 +918,206 @@ theorem activityLocal_program {ctx ctx' : Ctx} (same : ctx'.program = ctx.progra
     (scope : ScopeOccurrence) : activityLocal ctx' state scope = activityLocal ctx state scope := by
   simp only [activityLocal, same]
 
+/-! ## The units `Step.enabledUnits` lists
+
+Its signal units are the heads of the queued batches, one per batch, least in breadth order (`HeadsOf`); while a signal
+is queued it lists only signal units, and while a batch holding a signal drains, only that batch's (`enabled_heads`). -/
+
+/-- What the head fold of `Step.enabledUnits` keeps of the entries it has seen. -/
+structure HeadsOf (heads seen : List (UnitKey × Signal)) : Prop where
+  within : ∀ p ∈ heads, p ∈ seen
+  least : ∀ p ∈ heads, ∀ q ∈ seen, batchOf q.1 = batchOf p.1 → UnitKey.breadth.val q.1 p.1 ≠ .lt
+  covers : ∀ q ∈ seen, ∃ p ∈ heads, batchOf p.1 = batchOf q.1
+
+/-- One step of `Step.enabledUnits`'s head fold. -/
+@[expose] def headStep (heads : List (UnitKey × Signal)) (pair : UnitKey × Signal) : List (UnitKey × Signal) :=
+  if heads.any (fun p => batchOf p.1 == batchOf pair.1) then
+    heads.map fun p => if batchOf p.1 == batchOf pair.1 && UnitKey.breadth.val pair.1 p.1 == .lt then pair else p
+  else heads ++ [pair]
+
+theorem breadth_irrefl (a : UnitKey) : UnitKey.breadth.val a a ≠ .lt := by
+  rw [Std.ReflCmp.compare_self (cmp := UnitKey.breadth.val)]; exact nofun
+
+theorem breadth_asymm {a b : UnitKey} (lt : UnitKey.breadth.val a b = .lt) : UnitKey.breadth.val b a ≠ .lt :=
+  fun back => breadth_irrefl a (Laws.State.UnitKey.breadth_lt_trans lt back)
+
+/-- A fold step keeps the heads' facts when the new entry's batch has a head. -/
+theorem headStep_present {heads seen : List (UnitKey × Signal)} {e found : UnitKey × Signal} (h : HeadsOf heads seen)
+    (foundIn : found ∈ heads) (foundBatch : batchOf found.1 = batchOf e.1) :
+    HeadsOf (heads.map fun p => if batchOf p.1 == batchOf e.1 && UnitKey.breadth.val e.1 p.1 == .lt then e else p)
+      (seen ++ [e]) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro p inside
+    obtain ⟨old, member, rfl⟩ := List.mem_map.mp inside
+    by_cases r : (batchOf old.1 == batchOf e.1 && UnitKey.breadth.val e.1 old.1 == .lt) = true
+    · rw [ite_eq_left r]; exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
+    · rw [ite_eq_right r]; exact List.mem_append_left _ (h.within _ member)
+  · intro p inside q qIn same
+    obtain ⟨old, member, rfl⟩ := List.mem_map.mp inside
+    by_cases r : (batchOf old.1 == batchOf e.1 && UnitKey.breadth.val e.1 old.1 == .lt) = true
+    · rw [ite_eq_left r] at same ⊢
+      simp only [Bool.and_eq_true, beq_iff_eq] at r
+      rcases List.mem_append.mp qIn with qold | qnew
+      · intro lt
+        exact h.least _ member q qold (by rw [same, r.1]) (Laws.State.UnitKey.breadth_lt_trans lt r.2)
+      · rw [List.mem_singleton.mp qnew]; exact breadth_irrefl _
+    · rw [ite_eq_right r] at same ⊢
+      rcases List.mem_append.mp qIn with qold | qnew
+      · exact h.least _ member q qold same
+      · rw [List.mem_singleton.mp qnew] at same ⊢
+        intro lt
+        exact r (by simp only [same, BEq.rfl, lt, Bool.and_self])
+  · intro q qIn
+    have image : ∀ p ∈ heads, ∃ p' ∈ heads.map (fun p => if batchOf p.1 == batchOf e.1 &&
+        UnitKey.breadth.val e.1 p.1 == .lt then e else p), batchOf p'.1 = batchOf p.1 := by
+      intro p pIn
+      refine ⟨_, List.mem_map.mpr ⟨p, pIn, rfl⟩, ?_⟩
+      by_cases r : (batchOf p.1 == batchOf e.1 && UnitKey.breadth.val e.1 p.1 == .lt) = true
+      · rw [ite_eq_left r]; simp only [Bool.and_eq_true, beq_iff_eq] at r; exact r.1.symm
+      · rw [ite_eq_right r]
+    rcases List.mem_append.mp qIn with old | new
+    · obtain ⟨p, pIn, pb⟩ := h.covers q old
+      obtain ⟨p', p'In, p'b⟩ := image p pIn
+      exact ⟨p', p'In, p'b.trans pb⟩
+    · rw [List.mem_singleton.mp new]
+      obtain ⟨p', p'In, p'b⟩ := image found foundIn
+      exact ⟨p', p'In, p'b.trans foundBatch⟩
+
+/-- A fold step keeps the heads' facts when the new entry's batch has none: it becomes its batch's head. -/
+theorem headStep_absent {heads seen : List (UnitKey × Signal)} {e : UnitKey × Signal} (h : HeadsOf heads seen)
+    (none_ : ∀ p ∈ heads, batchOf p.1 ≠ batchOf e.1) : HeadsOf (heads ++ [e]) (seen ++ [e]) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro p inside
+    rcases List.mem_append.mp inside with old | new
+    · exact List.mem_append_left _ (h.within _ old)
+    · exact List.mem_append_right _ new
+  · intro p inside q qIn same
+    rcases List.mem_append.mp inside with old | new
+    · rcases List.mem_append.mp qIn with qold | qnew
+      · exact h.least _ old q qold same
+      · rw [List.mem_singleton.mp qnew] at same
+        exact absurd same.symm (none_ p old)
+    · rw [List.mem_singleton.mp new] at same ⊢
+      rcases List.mem_append.mp qIn with qold | qnew
+      · obtain ⟨p', p'In, p'b⟩ := h.covers q qold
+        exact absurd (p'b.trans same) (none_ p' p'In)
+      · rw [List.mem_singleton.mp qnew]; exact breadth_irrefl _
+  · intro q qIn
+    rcases List.mem_append.mp qIn with old | new
+    · obtain ⟨p, pIn, pb⟩ := h.covers q old
+      exact ⟨p, List.mem_append_left _ pIn, pb⟩
+    · exact ⟨e, List.mem_append_right _ (List.mem_singleton.mpr rfl), by rw [List.mem_singleton.mp new]⟩
+
+theorem heads_fold (l : List (UnitKey × Signal)) :
+    ∀ (heads seen : List (UnitKey × Signal)), HeadsOf heads seen → HeadsOf (l.foldl headStep heads) (seen ++ l) := by
+  induction l with
+  | nil => intro heads seen h; simpa using h
+  | cons e rest ih =>
+    intro heads seen h
+    rw [List.foldl_cons, show seen ++ e :: rest = (seen ++ [e]) ++ rest by simp]
+    apply ih
+    unfold headStep
+    split
+    · rename_i present
+      obtain ⟨found, foundIn, foundBatch⟩ := List.any_eq_true.mp present
+      exact headStep_present h foundIn (beq_iff_eq.mp foundBatch)
+    · rename_i absent
+      exact headStep_absent h fun p pIn same => absent (List.any_eq_true.mpr ⟨p, pIn, by simp [same]⟩)
+
+/-- The heads `Step.enabledUnits` takes of the queue. -/
+@[expose] def headsOf (s : State) : List (UnitKey × Signal) :=
+  s.queuedSignals.toList.foldl headStep []
+
+theorem headsOf_spec (s : State) : HeadsOf (headsOf s) s.queuedSignals.toList := by
+  have := heads_fold s.queuedSignals.toList [] [] ⟨by simp, by simp, by simp⟩
+  simpa [headsOf] using this
+
+/-- The signal units `Step.enabledUnits` lists of the heads, in breadth order. -/
+@[expose] def signalsOf (heads : List (UnitKey × Signal)) : List Enabled :=
+  (heads.mergeSort fun (a, _) (b, _) =>
+    (match UnitKey.breadth.val a b with | .eq => compare a b | order => order) != .gt).map
+      fun (unit, signal) => Enabled.signal unit signal (batchOf unit)
+
+/-- `Step.enabledUnits` once its signal units are listed. -/
+@[expose] def enabledTail (s : State) (batch : Option UnitKey) (idleScopes : List ScopeOccurrence) (signals : List Enabled) :
+    List Enabled :=
+  match batch.bind fun running => signals.find? (·.batch? == some running) with
+  | some next => [next]
+  | none =>
+    if !signals.isEmpty then signals
+    else s.queuedTokens.toList.map (fun (unit, token) => Enabled.token unit token) ++ idleScopes.map .idle
+
+theorem enabledUnits_eq (s : State) (batch : Option UnitKey) (idleScopes : List ScopeOccurrence) :
+    enabledUnits s batch idleScopes = enabledTail s batch idleScopes (signalsOf (headsOf s)) := by
+  unfold enabledUnits; rfl
+
+theorem mem_signalsOf {heads : List (UnitKey × Signal)} {e : Enabled} :
+    e ∈ signalsOf heads ↔ ∃ p ∈ heads, e = .signal p.1 p.2 (batchOf p.1) := by
+  unfold signalsOf
+  rw [List.mem_map]
+  constructor
+  · rintro ⟨p, pIn, rfl⟩; exact ⟨p, List.mem_mergeSort.mp pIn, rfl⟩
+  · rintro ⟨p, pIn, rfl⟩; exact ⟨p, List.mem_mergeSort.mpr pIn, rfl⟩
+
+/-- **While a signal is queued, every unit `Step.enabledUnits` lists is a queued signal's head under its batch**, at
+least one is listed, and while the batch of a queued signal drains, each lies in that batch. -/
+theorem enabled_heads {s : State} {d : Option UnitKey} {idle : List ScopeOccurrence} {k : UnitKey} {sig : Signal}
+    (queued : s.queuedSignals[k]? = some sig) :
+    (∀ e ∈ enabledUnits s d idle, ∃ p ∈ headsOf s, e = .signal p.1 p.2 (batchOf p.1)) ∧
+    (enabledUnits s d idle ≠ []) ∧
+    (d = some (batchOf k) → ∀ e ∈ enabledUnits s d idle, ∃ p ∈ headsOf s, e = .signal p.1 p.2 (batchOf p.1) ∧
+      batchOf p.1 = batchOf k) := by
+  have spec := headsOf_spec s
+  have kIn : (k, sig) ∈ s.queuedSignals.toList := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr queued
+  obtain ⟨hk, hkIn, hkb⟩ := spec.covers _ kIn
+  rw [enabledUnits_eq]
+  have memSig : ∀ e, e ∈ signalsOf (headsOf s) ↔ ∃ p ∈ headsOf s, e = .signal p.1 p.2 (batchOf p.1) :=
+    fun _ => mem_signalsOf
+  generalize signalsOf (headsOf s) = signals at memSig ⊢
+  unfold enabledTail
+  have hkSig : Enabled.signal hk.1 hk.2 (batchOf hk.1) ∈ signals := (memSig _).mpr ⟨hk, hkIn, rfl⟩
+  split
+  · rename_i next found
+    obtain ⟨running, _, foundNext⟩ := Option.bind_eq_some_iff.mp found
+    have nextIn := List.mem_of_find?_eq_some foundNext
+    refine ⟨fun e eIn => (memSig e).mp (List.mem_singleton.mp eIn ▸ nextIn), List.cons_ne_nil _ _, ?_⟩
+    intro dk e eIn
+    rw [List.mem_singleton.mp eIn]
+    obtain ⟨p, pIn, rfl⟩ := (memSig _).mp nextIn
+    refine ⟨p, pIn, rfl, ?_⟩
+    rw [dk] at found
+    simp only [Option.bind_some] at found
+    have := List.find?_some found
+    simp only [Enabled.batch?, beq_iff_eq, Option.some.injEq] at this
+    exact this
+  · rename_i none_
+    have nonempty : signals ≠ [] := List.ne_nil_of_mem hkSig
+    have notEmpty : (!signals.isEmpty) = true := by
+      cases signals with
+      | nil => exact absurd rfl nonempty
+      | cons => rfl
+    rw [ite_eq_left notEmpty]
+    refine ⟨fun e eIn => (memSig e).mp eIn, nonempty, ?_⟩
+    intro dk
+    rw [dk] at none_
+    simp only [Option.bind_some, List.find?_eq_none] at none_
+    have := none_ _ hkSig
+    simp only [Enabled.batch?, hkb, beq_self_eq_true, not_true_eq_false] at this
+
+/-- Nothing is enabled only once no signal is queued. -/
+theorem unsignalled_of_empty {s : State} {d : Option UnitKey} {idle : List ScopeOccurrence}
+    (empty : (enabledUnits s d idle).isEmpty = true) (k : UnitKey) : s.queuedSignals[k]? = none := by
+  cases queued : s.queuedSignals[k]? with
+  | none => rfl
+  | some sig =>
+    have := (enabled_heads (d := d) (idle := idle) queued).2.1
+    cases listed : enabledUnits s d idle with
+    | nil => exact absurd listed this
+    | cons => rw [listed] at empty; cases empty
+
+/-- A signal unit's batch is the unit that queued it. -/
+theorem batchOf_signalUnit (unit : UnitKey) (index : Nat) : batchOf (unit.signalUnit index) = unit := by
+  unfold batchOf
+  rw [Laws.State.UnitKey.parent?_push]
+
 end Kernel.Laws.Step

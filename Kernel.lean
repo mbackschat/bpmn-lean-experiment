@@ -205,10 +205,12 @@ public import Kernel.Laws.Step.Settled
 public import Kernel.Laws.Step.Signals
 public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Triggers
+public import Kernel.Laws.Step.Waiting
 public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Subscriptions.Rules
 public import Kernel.Laws.Subscriptions.Timers
 public import Kernel.Laws.Work
+public import Kernel.Laws.Work.Waits
 public import Kernel.Population
 public import Kernel.Population.Conditions
 public import Kernel.Population.Contract
