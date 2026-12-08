@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Flow.Concurrent
+public import Kernel.Laws.IL
 public import Kernel.State
 
 /-! # Proofs: from `Apart` to the diamond's premise (KD8)
@@ -78,22 +79,13 @@ def ExposedApart (program : Program) (bounded : Region → (Place → Prop) → 
   ∀ region removed place, own.withdraws region → e.removes removed → bounded region removed → e'.places place →
     removed place → ∃ id, other.exposed id ∧ Removes program region id
 
-/-! ## Name sets
-
-`Kernel.IL.Footprint`'s name-set operations are hidden from every module but `Laws.IL`, so the one fact the footprint
-bridge reads of them is stated here and proved there (`NameLaws`). -/
-
-/-- Two footprints race when one writes a name the other reads or writes: `Footprint.races` read by names. -/
-structure NameLaws : Prop where
-  writes : ∀ (own other : Footprint) name, Holds own.writes name → Holds other.reads name ∨ Holds other.writes name →
-    own.races other = true
-  reads : ∀ (own other : Footprint) name, Holds other.writes name → Holds own.reads name → own.races other = true
-
 /-! ## The bridges, one per account field -/
 
-/-- **footprint**: two accounts that do not race bound effects that write no cell the other reads or writes. -/
+/-- **footprint**: two accounts that do not race bound effects that write no cell the other reads or writes, since a
+name one footprint writes and the other reads or writes makes them race (`Laws.IL.races_of_writes`,
+`Laws.IL.races_of_reads`, read off the name-set operations only `Laws.IL` sees). -/
 theorem bridge_footprint {program : Program} {bounded : Region → (Place → Prop) → Prop} {left right : Account}
-    {own other : Effect} (laws : NameLaws) (apart : ¬ Races left right) (sound : Sound program bounded left own)
+    {own other : Effect} (apart : ¬ Races left right) (sound : Sound program bounded left own)
     (sound' : Sound program bounded right other) (cell : ScopeOccurrenceId × String) :
     ¬ (own.writes cell ∧ (other.reads cell ∨ other.writes cell)) ∧
       ¬ (other.writes cell ∧ own.reads cell) := by
@@ -101,12 +93,12 @@ theorem bridge_footprint {program : Program} {bounded : Region → (Place → Pr
   · obtain ⟨found, inLeft, holds⟩ := sound.writes cell written
     rcases touched with read | wrote
     · obtain ⟨found', inRight, holds'⟩ := sound'.reads cell read
-      exact apart ⟨found, found', inLeft, inRight, laws.writes found found' cell.2 holds (.inl holds')⟩
+      exact apart ⟨found, found', inLeft, inRight, Laws.IL.races_of_writes found found' cell.2 holds (.inl holds')⟩
     · obtain ⟨found', inRight, holds'⟩ := sound'.writes cell wrote
-      exact apart ⟨found, found', inLeft, inRight, laws.writes found found' cell.2 holds (.inr holds')⟩
+      exact apart ⟨found, found', inLeft, inRight, Laws.IL.races_of_writes found found' cell.2 holds (.inr holds')⟩
   · obtain ⟨found', inRight, holds'⟩ := sound'.writes cell written
     obtain ⟨found, inLeft, holds⟩ := sound.reads cell read
-    exact apart ⟨found, found', inLeft, inRight, laws.reads found found' cell.2 holds' holds⟩
+    exact apart ⟨found, found', inLeft, inRight, Laws.IL.races_of_reads found found' cell.2 holds' holds⟩
 
 /-- **begins**: an element whose occurrence the effect begins, the account begins. -/
 theorem bridge_begins {program : Program} {bounded : Region → (Place → Prop) → Prop} {account : Account} {effect : Effect}
@@ -165,13 +157,13 @@ theorem quiet_of_not_interferes {program : Program} {bounded : Region → (Place
 /-- **The bridge**: two accounts that neither race nor interfere either way bound effects that meet the diamond's
 premise, given the pair's `exposed` half in each direction. -/
 theorem apart'_of_accounts {program : Program} {bounded : Region → (Place → Prop) → Prop} {left right : Account}
-    {own other : Effect} (laws : NameLaws) (races : ¬ Races left right) (acts : ¬ Interferes program left right)
+    {own other : Effect} (races : ¬ Races left right) (acts : ¬ Interferes program left right)
     (acts' : ¬ Interferes program right left) (sound : Sound program bounded left own)
     (sound' : Sound program bounded right other) (exposed : ExposedApart program bounded left right own other)
     (exposed' : ExposedApart program bounded right left other own) : Apart' own other := by
   obtain ⟨resumes, compensates, withdraws⟩ := quiet_of_not_interferes acts sound sound' exposed
   obtain ⟨resumes', compensates', withdraws'⟩ := quiet_of_not_interferes acts' sound' sound exposed'
-  exact ⟨bridge_footprint laws races sound sound', fun id => ⟨resumes id, resumes' id⟩,
+  exact ⟨bridge_footprint races sound sound', fun id => ⟨resumes id, resumes' id⟩,
     fun id => ⟨compensates id, compensates' id⟩, fun removed place => ⟨withdraws removed place, withdraws' removed place⟩⟩
 
 /-- The diamond's premise is symmetric. -/
@@ -188,11 +180,11 @@ theorem Apart'.symm {own other : Effect} (apart : Apart' own other) : Apart' oth
 
 /-- **Under `Apart`, every `Concurrent` pair's sound effects meet the diamond's premise**, in either orientation. -/
 theorem apart'_of_concurrent {program : Program} {bounded : Region → (Place → Prop) → Prop} {mechanism : QueuingMechanism}
-    {left right : Account} {own other : Effect} (laws : NameLaws) (apart : Apart program)
+    {left right : Account} {own other : Effect} (apart : Apart program)
     (concurrent : Concurrent program mechanism left right) (sound : Sound program bounded left own)
     (sound' : Sound program bounded right other) (exposed : ExposedApart program bounded left right own other)
     (exposed' : ExposedApart program bounded right left other own) : Apart' own other :=
   have separate := apart mechanism (mechanism_mem_all mechanism) left right concurrent
-  apart'_of_accounts laws separate.1 separate.2.1 separate.2.2 sound sound' exposed exposed'
+  apart'_of_accounts separate.1 separate.2.1 separate.2.2 sound sound' exposed exposed'
 
 end Kernel.Proofs.Concurrency.Bridge

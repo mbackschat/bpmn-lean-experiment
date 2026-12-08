@@ -73,6 +73,42 @@ lists the names a set may name, and a set of every name lists all of them (`list
 /-- The names `names` lists: all of `every` for a set of every name, else its own. -/
 def listed (every : List String) (names : NameSet) : List String := if names.all then every else names.names
 
+/-- Two name sets that each hold `name`, by naming it or naming every name, meet. -/
+theorem NameSet.meets_of_holds {left right : NameSet} {name : String} (held : left.all = true ∨ name ∈ left.names)
+    (held' : right.all = true ∨ name ∈ right.names) : left.meets right = true := by
+  unfold NameSet.meets
+  rcases held with all | named <;> rcases held' with all' | named'
+  · simp [all, all']
+  · simp [all, List.ne_nil_of_mem named']
+  · simp [all', List.ne_nil_of_mem named]
+  · simp only [Bool.or_eq_true, List.any_eq_true, List.contains_iff_mem]
+    exact .inr ⟨name, named, named'⟩
+
+/-- A union holds a name either side holds. -/
+theorem NameSet.union_holds {left right : NameSet} {name : String}
+    (held : (left.all = true ∨ name ∈ left.names) ∨ (right.all = true ∨ name ∈ right.names)) :
+    (left.union right).all = true ∨ name ∈ (left.union right).names := by
+  simp only [NameSet.union, Bool.or_eq_true, List.mem_append]
+  rcases held with (all | named) | (all | named)
+  · exact .inl (.inl all)
+  · exact .inr (.inl named)
+  · exact .inl (.inr all)
+  · exact .inr (.inr named)
+
+/-- One footprint writing a name the other reads or writes races it (`Footprint.races`, read by names). -/
+theorem races_of_writes (own other : Footprint) (name : String) (writes : own.writes.all = true ∨ name ∈ own.writes.names)
+    (touched : (other.reads.all = true ∨ name ∈ other.reads.names) ∨
+      (other.writes.all = true ∨ name ∈ other.writes.names)) :
+    own.races other = true := by
+  unfold Footprint.races
+  rw [NameSet.meets_of_holds writes (NameSet.union_holds touched), Bool.true_or]
+
+/-- A footprint reading a name the other writes races it. -/
+theorem races_of_reads (own other : Footprint) (name : String) (writes : other.writes.all = true ∨ name ∈ other.writes.names)
+    (reads : own.reads.all = true ∨ name ∈ own.reads.names) : own.races other = true := by
+  unfold Footprint.races
+  rw [NameSet.meets_of_holds writes reads, Bool.or_true]
+
 /-- Two name sets meet (`NameSet.meets`) exactly when their lists (`listed`) share a name, once `every` holds both
 sets' names and at least one more, `sentinel`. By the six cases: two sets of every name share `sentinel`; a set of every
 name meets another set exactly when that set names one name, from either side; and two lists meet exactly when they

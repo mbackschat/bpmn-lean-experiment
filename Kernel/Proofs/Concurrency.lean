@@ -834,7 +834,6 @@ item's cover is K5b's footprint-soundness bound of its run-time effect, read at 
 pair meets `ExposedPairs`, what two units enabled together at a reachable state do meets `Apart'`, through the seven
 `Account` bridges. -/
 theorem apart'_enabled {bounded : State → Region → (Place → Prop) → Prop} {effect : State → Item → Effect}
-    (laws : NameLaws)
     (steps : GhostSteps hooks ctx fun state account item => Sound ctx.program (bounded state) account (effect state item))
     (apart : Apart ctx.program) {log : Step.RunLog} {start : State}
     {lineage : Item → List (Branch ctx.program) → Prop}
@@ -856,7 +855,7 @@ theorem apart'_enabled {bounded : State → Region → (Place → Prop) → Prop
   have back := exposed d log' state lineage' y x parting.right parting.left parting.b parting.a reach holds'
     together.symm parting.inRight parting.inLeft parting.parts.symm
   rcases paired with forward | backward
-  · exact apart'_of_concurrent laws apart forward parting.coverLeft parting.coverRight forth back
-  · exact (apart'_of_concurrent laws apart backward parting.coverRight parting.coverLeft back forth).symm
+  · exact apart'_of_concurrent apart forward parting.coverLeft parting.coverRight forth back
+  · exact (apart'_of_concurrent apart backward parting.coverRight parting.coverLeft back forth).symm
 
 end Kernel.Proofs.Concurrency.Paired
