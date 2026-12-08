@@ -92,13 +92,13 @@ test("under CIB's reading the last path of the instance ending with the thrower'
  * Start with `items`, then fail the effect of `T` in `instance` with the code `OTHER`, which no catcher names, and the
  * result patch `outputs`.
  */
-function failUnmatchedIn(json: Json, instance: string, outputs: Json[] = []) {
+function failUnmatchedIn(json: Json, instance: string, outputs: Json[] = [], thrower = "T") {
   const decoded = decodeProgram(wired(json));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const items = { name: "items", value: { kind: "stringList", value: ["a", "b"] } };
   const started = step(decoded.value, null, stimulus({ kind: "start", instanceId: "I", variables: [items] }));
   assert.ok(started.ok, JSON.stringify(started));
-  const element = instance === "I" ? "T" : "CT";
+  const element = instance === "I" ? thrower : "CT";
   return step(decoded.value, started.value, stimulus({
     kind: "effectResult",
     occurrence: { processInstanceId: instance, elementId: element, activation: 1 },
@@ -106,9 +106,42 @@ function failUnmatchedIn(json: Json, instance: string, outputs: Json[] = []) {
   }));
 }
 
-// Until PC-ERROR-03 settles what CIB's `execution.end(true)` does to an enclosing Multi-Instance instance, CIB's reading
-// refuses an uncaught Error whose path lies inside one (CIB-INT-0013's boundary).
-test("under CIB's reading an uncaught Error inside a Multi-Instance instance is refused", () => {
+/** Fail `element`'s effect in `I` at `activation` with `outcome`, from `state`. */
+function effect(program: Json, state: State, element: string, activation: number, outcome: Json) {
+  const decoded = decodeProgram(wired(program));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return step(decoded.value, state, stimulus({
+    kind: "effectResult", occurrence: { processInstanceId: "I", elementId: element, activation }, outcome,
+  }));
+}
+
+// CIB's `execution.end(true)` ends a path inside a Multi-Instance instance like any other (CIB-INT-0013): the
+// Sub-Process instance completes once idle and its loop counts it as completed, so a sequential loop begins its next
+// instance and a parallel one waits for the others (retained `uncaught-error-ends-instance-path`).
+test("under CIB's reading an uncaught Error ends only its path inside a Multi-Instance Sub-Process instance", () => {
+  for (const mode of ["sequential", "parallel"]) {
+    const program = withOptions({
+      ...base(),
+      elements: [
+        ...(base().elements as Json[]).filter((element) => elementId(element) !== "T"),
+        scope("T", "embedded", {}, { multiInstance: loop({ mode, outputDataItem: null }) }),
+        start("TS", null, [], "T"), activity("TC", serviceWork(), { boundaries: [boundary("TB", errorTrigger({ code: "CAUGHT" }))] }, "T"),
+        end("TE", "none", "T"),
+      ],
+      flows: [...(base().flows as Json[]), flow("tf1", "TS", "TC"), flow("tf2", "TC", "TE"), flow("tfb", "TB", "TE")],
+    }, cib);
+    const failed = committed(failUnmatchedIn(program, "I", [], "TC"));
+    assert.equal(failed.status, "running", mode);
+    assert.deepEqual(valuesOf(failed.openItems).map((item) => item.element), ["TC"], mode);
+    const done = committed(effect(program, failed, "TC", 2, { kind: "success", outputs: [] }));
+    assert.equal(done.status, "completed", mode);
+  }
+});
+
+// A raising Activity that is itself an instance of its own loop leaves its instance's scope occurrence without an
+// occurrence to complete it, where CIB's `end(true)` completes the instance for its loop (retained
+// `uncaught-error-ends-task-instance`): the instance end the kernel would need is the loop's, not the path's.
+test("under CIB's reading an uncaught Error of an Activity that is its own Multi-Instance instance is refused", () => {
   for (const mode of ["sequential", "parallel"]) {
     const program = withOptions(task(activity("T", serviceWork(), {
       multiInstance: loop({ mode, outputDataItem: null }),

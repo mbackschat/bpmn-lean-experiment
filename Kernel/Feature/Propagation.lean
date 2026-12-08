@@ -28,9 +28,9 @@ A boundary that catches begins its occurrence and leaves on its flows. A caught 
 `Kernel.Feature.Compensation` through `Signal.compensate`, with what follows once its handlers have completed.
 
 An Error that finds no catcher does what the profile selects (`UnhandledError`): the standards reading fails the
-process instance, CIB ends only the throwing path, which the thrower's leave ends, and is refused inside a
-Multi-Instance instance. An Escalation that finds no catcher lets its thrower leave and changes nothing else; a Cancel
-that finds none has no selected meaning.
+process instance, CIB ends only the throwing path, which the thrower's leave ends, and is refused for a thrower that is
+an instance of its own Multi-Instance loop. An Escalation that finds no catcher lets its thrower leave and changes
+nothing else; a Cancel that finds none has no selected meaning.
 -/
 
 public section
@@ -84,34 +84,22 @@ def hostLeaves (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (state :
   | some _ => hooks.mappedErrorOutputs ctx origin [] state
   | none => .ok state
 
-/-- Refuse an uncaught Error whose path lies inside a Multi-Instance instance, walking out from `current` to its
-instance's root and no further. What CIB's `execution.end(true)` does to an enclosing instance is PC-ERROR-03's to settle
-(CIB-INT-0013's boundary). A called instance's root ends the walk, even under a Multi-Instance Call: the thrower's path
-ends in the called instance, and with nothing left the called instance ends and its Call returns normally, unless the
-thrower's output parameters run again as it ends (`Ctx.rerunsOutputs`, `finance-unlisted-code`, CIB-LIM-0006). -/
-def enclosingInstances (ctx : Ctx) (state : State) : Nat → ScopeOccurrenceId → Outcome
-  | 0, _ => .ok state
-  | fuel + 1, current =>
-    -- The path ends at its process instance's root: a called root is the scope of its Call's occurrence, a
-    -- Multi-Instance instance's under a Multi-Instance Call, but that instance and all above it lie in the caller.
-    if state.calledRoot current then .ok state
-    else if ctx.scopeRole state current == .multiInstanceInstance then
-      .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only: where its thrower runs
-    else match (state.scopeOf? current).bind (·.parent) with
-      | some parent => enclosingInstances ctx state fuel parent
-      | none => .ok state
-
 /-- An Error no catcher takes. BPMN 2.0.2 Table 10.88 leaves the outcome unspecified, "a common one being termination of
 the Process instance": `failsInstance` ends the instance failed, naming the thrower. `endsThrowingPath` is CIB's
 `execution.end(true)` (`BpmnExceptionHandler#propagateError`, CIB-INT-0013): the thrower's leave, queued ahead, ends its
-path, and the instance goes on or completes as what remains says; a thrower with output parameters ending its instance's
-last path rolls the command back under `RootOutputsRerun.rollsBack` (`Ctx.rerunsOutputs`, CIB-LIM-0006). -/
+path, and the instance goes on or completes as what remains says; a Sub-Process instance of a Multi-Instance loop then
+completes normally and its loop counts it as completed, as a called instance returns normally. A thrower that is itself
+an instance of its own loop is refused: its raised leave ends no occurrence that would complete the instance for its
+loop, where CIB's `end(true)` does (`PvmAtomicOperationActivityEnd.java:91-106`). A thrower with output parameters ending
+its instance's last path rolls the command back under `RootOutputsRerun.rollsBack` (`Ctx.rerunsOutputs`,
+CIB-LIM-0006). -/
 def unhandledError (ctx : Ctx) (code : String) (message : Option String) (origin : Origin) (state : State) : Outcome :=
   match ctx.program.options.unhandledError with
   | .failsInstance => .ok (state.signal (.endInstance .failed (some { code, message, occurrence := throwerRef state origin })))
-  | .endsThrowingPath => do
-    let state ← enclosingInstances ctx state (state.scopeMap.size + 1) origin.scope
-    if !ctx.rerunsOutputs state origin.element origin.scope origin.thrower then .ok state
+  | .endsThrowingPath =>
+    if ctx.runsAsInstance state origin.element origin.scope then
+      .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only: what its effect reports
+    else if !ctx.rerunsOutputs state origin.element origin.scope origin.thrower then .ok state
     else .error (.rolledBack "instance-end-reruns-outputs")
 
 /-- The search found no catcher: it ended at `handler`, the scope occurrence of a compensation handler, which an Error

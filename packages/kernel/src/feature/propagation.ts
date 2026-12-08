@@ -23,9 +23,9 @@
  * `feature/compensation.ts` through `Signal.compensate`, with what follows once its handlers have completed.
  *
  * An Error that finds no catcher does what the profile selects (`UnhandledError`): the standards reading fails the
- * process instance, CIB ends only the throwing path, which the thrower's leave ends, and is refused inside a
- * Multi-Instance instance. An Escalation that finds no catcher lets its thrower leave and changes nothing else; a Cancel
- * that finds none has no selected meaning.
+ * process instance, CIB ends only the throwing path, which the thrower's leave ends, and is refused for a thrower that
+ * is an instance of its own Multi-Instance loop. An Escalation that finds no catcher lets its thrower leave and changes
+ * nothing else; a Cancel that finds none has no selected meaning.
  */
 import {
   CompensationHandlerFailureTag,
@@ -148,33 +148,15 @@ function hostLeaves(hooks: PropagationHooks, ctx: Ctx, origin: Origin, state: St
 }
 
 /**
- * Refuse an uncaught Error whose path lies inside a Multi-Instance instance, walking out from `start` to its instance's
- * root and no further. What CIB's `execution.end(true)` does to an enclosing instance is PC-ERROR-03's to settle
- * (CIB-INT-0013's boundary). A called instance's root ends the walk, even under a Multi-Instance Call: the thrower's path
- * ends in the called instance, and with nothing left the called instance ends and its Call returns normally, unless the
- * thrower's output parameters run again as it ends (`ctxRerunsOutputs`, `finance-unlisted-code`, CIB-LIM-0006).
- */
-function enclosingInstances(ctx: Ctx, state: State, start: ScopeOccurrenceId): Outcome {
-  let current: ScopeOccurrenceId | null = start;
-  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
-    // The path ends at its process instance's root: a called root is the scope of its Call's occurrence, a
-    // Multi-Instance instance's under a Multi-Instance Call, but that instance and all above it lie in the caller.
-    if (calledRoot(state, current)) break;
-    if (ctx.scopeRole(state, current) === ScopeRole.MultiInstanceInstance) {
-      return failed(FailureTag.Unsupported, "unhandled-error-leaves-multi-instance-instance"); // dynamic-only: where its thrower runs
-    }
-    const id: ScopeOccurrenceId = current;
-    current = scopeOccurrenceParent(scopeOf(state, id));
-  }
-  return committed(state);
-}
-
-/**
  * An Error no catcher takes. BPMN 2.0.2 Table 10.88 leaves the outcome unspecified, "a common one being termination of
  * the Process instance": `failsInstance` ends the instance failed, naming the thrower. `endsThrowingPath` is CIB's
  * `execution.end(true)` (`BpmnExceptionHandler#propagateError`, CIB-INT-0013): the thrower's leave, queued ahead, ends
- * its path, and the instance goes on or completes as what remains says; a thrower with output parameters ending its
- * instance's last path rolls the command back under `RootOutputsRerun.RollsBack` (`ctxRerunsOutputs`, CIB-LIM-0006).
+ * its path, and the instance goes on or completes as what remains says; a Sub-Process instance of a Multi-Instance loop
+ * then completes normally and its loop counts it as completed, as a called instance returns normally. A thrower that is
+ * itself an instance of its own loop is refused: its raised leave ends no occurrence that would complete the instance
+ * for its loop, where CIB's `end(true)` does (`PvmAtomicOperationActivityEnd.java:91-106`). A thrower with output
+ * parameters ending its instance's last path rolls the command back under `RootOutputsRerun.RollsBack`
+ * (`ctxRerunsOutputs`, CIB-LIM-0006).
  */
 function unhandledError(ctx: Ctx, code: string, message: string | null, origin: Origin, state: State): Outcome {
   const selected = ctx.program.options.unhandledError;
@@ -185,13 +167,13 @@ function unhandledError(ctx: Ctx, code: string, message: string | null, origin: 
         status: InstanceStatus.Failed,
         failure: { code, message, occurrence: throwerRef(state, origin), related: [] },
       }));
-    case UnhandledError.EndsThrowingPath: {
-      const enclosing = enclosingInstances(ctx, state, origin.scope);
-      if (!enclosing.ok) return enclosing;
+    case UnhandledError.EndsThrowingPath:
+      if (ctxRunsAsInstance(ctx, state, origin.element, origin.scope)) {
+        return failed(FailureTag.Unsupported, "unhandled-error-leaves-multi-instance-instance"); // dynamic-only: what its effect reports
+      }
       return ctxRerunsOutputs(ctx, state, origin.element, origin.scope, origin.thrower)
         ? failed(FailureTag.RolledBack, "instance-end-reruns-outputs")
         : committed(state);
-    }
   }
   return assertNever(selected);
 }

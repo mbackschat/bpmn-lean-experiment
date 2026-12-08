@@ -162,16 +162,6 @@ theorem passCallOutputs_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
   all_goals first | (simp at ran; done) | (cases ran; exact ⟨holds, .refl _, rfl⟩) |
     exact search.callOutputs _ _ _ holds ran
 
-/-- The walk an uncaught Error's path takes to its instance's root changes nothing. -/
-theorem enclosingInstances_ok {ctx : Ctx} {state after : State} :
-    ∀ fuel current, Feature.Propagation.enclosingInstances ctx state fuel current = .ok after → after = state
-  | 0, _, ran => by simpa [Feature.Propagation.enclosingInstances] using ran.symm
-  | fuel + 1, current, ran => by
-    unfold Feature.Propagation.enclosingInstances at ran
-    repeat' split at ran
-    all_goals first | (simp at ran; done) | exact (Except.ok.inj ran).symm |
-      exact enclosingInstances_ok fuel _ ran
-
 theorem exhausted_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks) {raised : Raised} {origin : Origin}
     {handler : Option ScopeOccurrenceId} {state after : State} (holds : inv state) (settled : HostSettled origin state)
@@ -187,12 +177,12 @@ theorem exhausted_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Prop
     split at ran
     · cases ran
       exact ops.fail _ _ kept
-    · obtain ⟨walked, walk, ran⟩ := ok_bind ran
-      cases enclosingInstances_ok _ _ walk
-      split at ran
-      · cases ran
-        exact kept
+    · split at ran
       · simp at ran
+      · split at ran
+        · cases ran
+          exact kept
+        · simp at ran
   · simp at ran
   · cases ran
     exact throwerLeaves_keeps ops kept (thrown.steady steady.occurrences)
@@ -744,12 +734,12 @@ theorem exhausted_queues {motive : State → Prop} {raised : Raised} {origin : O
     split at ran
     · cases ran
       exact leftQuiet.signal facts (.inl (steps.fail _))
-    · obtain ⟨walked, walk, ran⟩ := ok_bind ran
-      cases enclosingInstances_ok _ _ walk
-      split at ran
-      · cases ran
-        exact leftQuiet
+    · split at ran
       · simp at ran
+      · split at ran
+        · cases ran
+          exact leftQuiet
+        · simp at ran
   · simp at ran
   · cases ran
     exact leftQuiet.trans ((throwerLeaves_quiet facts steps _ _).mono fun _ => Or.inl)
