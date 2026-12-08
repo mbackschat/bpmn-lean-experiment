@@ -196,7 +196,9 @@ export function jobs(fields: Envelope): string | null {
  * What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads, so each is refused
  * while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
  * (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable
- * scope (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it; then
+ * scope (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it, and
+ * whose lifting widens `ctxRerunsOutputs` (CIB-LIM-0006) to an intermediate Event with outputs, which CIB admits
+ * (`:4829`); then
  * the job settings in `jobs`' order; then an asynchronous continuation, refused as `asynchronous` names it for the
  * element's position (`job.asynchronous.<position>`).
  */

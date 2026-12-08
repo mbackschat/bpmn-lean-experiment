@@ -44,10 +44,6 @@ theorem tokensOf_eq (state : State) (scope : ScopeOccurrenceId) : state.tokensOf
     (state.tokensIn.getD scope ∅).keys.filterMap (state.queuedTokens[·]?) ++ state.batchTokens.filter (·.busyScope == scope) := by
   simp only [State.tokensOf]
 
-theorem tokensBusy_def (state : State) (scope : ScopeOccurrenceId) :
-    state.tokensBusy scope = (!(state.tokensIn.getD scope ∅).isEmpty || state.batchTokens.any (·.busyScope == scope)) := by
-  simp only [State.tokensBusy]
-
 /-- Taking a token off the queue commutes with setting the issuer. -/
 theorem takeToken_issuing (state : State) (unit issuing : UnitKey) (next : Nat) :
     { state.takeToken unit with issuing, issueNext := next } = { state with issuing, issueNext := next }.takeToken unit := by

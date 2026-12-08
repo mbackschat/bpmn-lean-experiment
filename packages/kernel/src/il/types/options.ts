@@ -170,6 +170,20 @@ export enum UnhandledError {
   EndsThrowingPath = "endsThrowingPath",
 }
 
+/**
+ * What an instance's end does with the output parameters of the flow node whose leave ended its last path, a node
+ * running directly in the instance's root that leaves by no flow.
+ */
+export enum RootOutputsRerun {
+  /** BPMN knows no output parameters: they ran as the node left, and the instance ends. */
+  None = "none",
+  /**
+   * CIB-LIM-0006: CIB runs them a second time as it destroys the process-instance execution, which has no parent
+   * scope to write to, and the command rolls back.
+   */
+  RollsBack = "rollsBack",
+}
+
 /** Whether an Error catcher may name variables for the caught code and message. */
 export enum ErrorCatchVariables {
   /** BPMN 2.0.2 defines no such variables. */
@@ -696,6 +710,7 @@ export interface ProfileOptions {
   readonly compensationReferenceScope: CompensationReferenceScope;
   readonly abnormalScopeEnd: AbnormalScopeEnd;
   readonly unhandledError: UnhandledError;
+  readonly rootOutputsRerun: RootOutputsRerun;
   readonly errorCatchVariables: ErrorCatchVariables;
   readonly callBindingTime: CallBindingTime;
   readonly timerZone: string | null;

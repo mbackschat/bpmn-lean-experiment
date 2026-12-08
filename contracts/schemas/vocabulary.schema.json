@@ -303,6 +303,12 @@
             "endsThrowingPath"
           ]
         },
+        "rootOutputsRerun": {
+          "enum": [
+            "none",
+            "rollsBack"
+          ]
+        },
         "errorCatchVariables": {
           "enum": [
             "refused",
@@ -736,6 +742,7 @@
         "profile.multiInstanceCounters.none",
         "profile.multiInstanceInputFailure.hold",
         "profile.raisedCallOutputs.atCalledRoot.orderInvariant",
+        "profile.rootOutputsRerun.rollsBack.orderInvariant",
         "profile.signalNames.addresses.orderInvariant",
         "profile.timerZone",
         "profile.unhandledError.endsThrowingPath.orderInvariant",

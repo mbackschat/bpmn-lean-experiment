@@ -119,6 +119,7 @@ export const rows: readonly Row[] = [
  * caught by admission, not by a guard over the catalog. */
 const orderDependent: ReadonlyArray<readonly [string, Json, string]> = [
   ["profile.unhandledError.endsThrowingPath.orderInvariant", { unhandledError: "endsThrowingPath" }, "an uncaught Error that ends only its path"],
+  ["profile.rootOutputsRerun.rollsBack.orderInvariant", { rootOutputsRerun: "rollsBack" }, "an instance end that reruns output parameters"],
   ["profile.raisedCallOutputs.atCalledRoot.orderInvariant", { raisedCallOutputs: "atCalledRoot" }, "Call outputs mapped at a raised called root"],
   ["profile.signalNames.addresses.orderInvariant", { signalNames: "addresses" }, "Signals addressed by name (CIB-INT-0028)"],
   ["profile.messageNames.addresses.orderInvariant", { messageNames: "addresses" }, "Messages addressed by name"],

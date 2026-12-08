@@ -32,4 +32,22 @@ The question is whether `progress` `a` reaches `Process_Assembly` when the raise
 | [nested-raise-after-sibling-ended](nested-raise-after-sibling-ended.scenario.json) | nested-busy-called-root | The control: `UserTask_Frame` completes first, so the failing path is the only one at `Process_Build` when the same Error is caught; the rest of the schedule is the same. |
 | [nested-escalation-caught-at-busy-root](nested-escalation-caught-at-busy-root.scenario.json) | nested-busy-called-root-escalation | The first schedule with an Escalation in place of the Error, which CIB walks by the same propagator. |
 
+## Busy-root thrower models
+
+These models separate which thrower at a busy called root lets the Call's outputs pass when the root's own Event Sub-Process catches (item 4). Each keeps the root `Process_Assembly` of the nested models, whose `CallActivity_Build` maps `camunda:in` `seed` as `progress` and `camunda:out` `progress` as `progress` and is followed by `UserTask_AfterBuild`. In the first three, `Process_Build` forks into the Human Task `UserTask_Frame` and the Service Task `ServiceTask_Wire`, a delegated effect, and declares an interrupting Error Event Sub-Process for `PART_FAILED` whose body is the Human Task `UserTask_Recover`.
+
+| Model | Thrower |
+|---|---|
+| [busy-root-scope-thrower](busy-root-scope-thrower.bpmn) | The async `ServiceTask_Wire` with the `camunda:inputOutput` output parameter `wiring`. |
+| [busy-root-compensation-thrower](busy-root-compensation-thrower.bpmn) | The async `ServiceTask_Wire` with no parameters and only a compensation boundary, whose handler is the Manual Task `ManualTask_Unwire`. |
+| [busy-root-multi-instance-thrower](busy-root-multi-instance-thrower.bpmn) | `ServiceTask_Wire` as a parallel Multi-Instance Activity of cardinality 1, with no parameters. |
+| [busy-root-parked-join](busy-root-parked-join.bpmn) | `Process_Build` forks into a Parallel join `Gateway_BuildJoin`, which the first branch reaches at once, and the Intermediate Escalation throw `IntermediateThrowEvent_Slipped` (`PART_SLIPPED`) on the second, which an interrupting Escalation Event Sub-Process with the body `UserTask_Recover` catches. |
+
+| Schedule | Model | Case it separates |
+|---|---|---|
+| [scope-thrower-at-busy-root](scope-thrower-at-busy-root.scenario.json) | busy-root-scope-thrower | The Process starts with `seed` `a`; `ServiceTask_Wire` fails with `PART_FAILED` while `UserTask_Frame` is open; `UserTask_Recover` writes `progress` and `UserTask_AfterBuild` completes. |
+| [compensation-thrower-at-busy-root](compensation-thrower-at-busy-root.scenario.json) | busy-root-compensation-thrower | The same schedule with a thrower whose only boundary is a compensation one. |
+| [multi-instance-thrower-at-busy-root](multi-instance-thrower-at-busy-root.scenario.json) | busy-root-multi-instance-thrower | The same schedule with a Multi-Instance thrower. |
+| [escalation-beside-parked-join-arrival](escalation-beside-parked-join-arrival.scenario.json) | busy-root-parked-join | The Process starts with `seed` `a`, so the Escalation is thrown while the first branch waits at the join; `UserTask_Recover` writes `progress` and `UserTask_AfterBuild` completes. |
+
 Called instances are addressed by the kernel's derived identifier; the nested one carries the identifier of its caller. The schedules carry no expected variables, route or Process state; the retained CIB evidence is the answer.

@@ -623,6 +623,19 @@ def Element.outgoing : Element → List FlowId
   | .gateway _ payload => payload.outgoing
   | .start _ payload => payload.outgoing
 
+/-- The `camunda:inputOutput` parameters of an element, its inputs and its outputs (`MappingDialect.ioParameter`): an
+Activity's or Scope's among its other mappings, an Event's, Gateway's or start's on its `EventEnvelope`, where the
+reader fills them only as CIB parses them. CIB makes an element carrying any of them a variable scope
+(`BpmnParse.java:4799-4814`), whose output parameters run as it is destroyed (CIB-EXT-0016). -/
+def Element.parameters (element : Element) : List Mapping × List Mapping :=
+  let (inputs, outputs) := match element with
+    | .activity _ payload => (payload.envelope.inputs, payload.envelope.outputs)
+    | .scope _ payload => (payload.envelope.inputs, payload.envelope.outputs)
+    | .event _ payload => (payload.envelope.inputs, payload.envelope.outputs)
+    | .gateway _ payload => (payload.envelope.inputs, payload.envelope.outputs)
+    | .start _ payload => (payload.envelope.inputs, payload.envelope.outputs)
+  (inputs.filter (·.dialect == .ioParameter), outputs.filter (·.dialect == .ioParameter))
+
 /-- The incoming flows of an element; a start Event has none. -/
 def Element.incoming : Element → List FlowId
   | .activity _ payload => payload.envelope.incoming
@@ -647,6 +660,7 @@ structure TriggerView where
   /-- The variables a catch of an Error or Escalation sets from what it caught. -/
   variables : List String := []
   unlisted : Option UnlistedTrigger := none
+  compensation : Bool := false
 
 def triggerView : Trigger → TriggerView
   | .timer payload => { timer := some payload }
@@ -655,7 +669,7 @@ def triggerView : Trigger → TriggerView
   | .condition payload => { condition := some payload }
   | .error payload => { variables := payload.codeVariable.toList ++ payload.messageVariable.toList }
   | .escalation payload => { variables := payload.codeVariable.toList }
-  | .compensation => {}
+  | .compensation => { compensation := true }
   | .cancel => {}
   | .unlisted form => { unlisted := some form }
 
@@ -667,6 +681,9 @@ def Trigger.message? (trigger : Trigger) : Option MessageTrigger := (triggerView
 
 /-- The Conditional trigger of a trigger, if it is one. -/
 def Trigger.condition? (trigger : Trigger) : Option ConditionTrigger := (triggerView trigger).condition
+
+/-- Whether a trigger is a Compensation Event's. -/
+def Trigger.isCompensation (trigger : Trigger) : Bool := (triggerView trigger).compensation
 
 /-- The unlisted form of a trigger, if it is one. -/
 def Trigger.unlisted? (trigger : Trigger) : Option UnlistedTrigger := (triggerView trigger).unlisted

@@ -92,11 +92,6 @@ export function tokensOf(state: State, scope: ScopeOccurrenceId): readonly Token
   return [...queued, ...state.batchTokens.filter((token) => token.scope === scope)];
 }
 
-/** Lean's `State.tokensBusy`: whether a token keeps `scope` busy, off the token index and the running batch. */
-export function tokensBusy(state: State, scope: ScopeOccurrenceId): boolean {
-  return orderedGet(state.tokensIn, scope, compareScopeOccurrenceId) !== undefined || state.batchTokens.some((token) => token.scope === scope);
-}
-
 /** Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. */
 export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {
   return { ...state, openItems: orderedMapValues(state.openItems, (item) => (sameItemKey(item.id, id) ? { ...item, kind } : item)) };

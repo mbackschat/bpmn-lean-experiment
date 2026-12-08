@@ -164,20 +164,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/automation-business-error-routing/route-rejected-unmatched-code.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
-    "owners": [
-      "CIB-LIM-0006"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/automation-business-error-routing/scope-non-ancestor-after-completion.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
-    "owners": [
-      "CIB-LIM-0006"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate-standards.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -313,13 +299,6 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0004"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/call-raised-outputs/error-caught-at-busy-root.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
-    "owners": [
-      "CIB-EXT-0034"
     ]
   },
   {
@@ -800,13 +779,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/error-called-child/finance-unlisted-code.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
-    "owners": [
-      "CIB-LIM-0006"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/error-event-subprocess-precedence/duplicate-code-handlers-standards.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -846,13 +818,6 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0018"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/error-unhandled-outcomes/root-last-path-with-outputs.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
-    "owners": [
-      "CIB-LIM-0006"
     ]
   },
   {

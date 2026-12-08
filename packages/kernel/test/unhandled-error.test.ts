@@ -2,8 +2,8 @@
  * What an Error that finds no catcher does, the profile's `UnhandledError` (docs/kernel/semantics/PROPAGATION-SEMANTICS-SPEC.md):
  * the standards reading fails the instance and names the thrower (BPMN 2.0.2 Table 10.88, "a common one being
  * termination of the Process instance"); CIB's ends only the throwing path (CIB-INT-0013), except where that path's end
- * would run the thrower's output mappings as its instance ends, which CIB rolls back and the kernel refuses
- * (CIB-LIM-0006). The thrower is the Service Task `T` of `Start -> T -> End`, whose only boundary catches another code.
+ * runs the thrower's output parameters again as its instance ends, which rolls CIB's command back
+ * (`RootOutputsRerun.rollsBack`, CIB-LIM-0006). The thrower is the Service Task `T` of `Start -> T -> End`, whose only boundary catches another code.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -17,7 +17,10 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const cib = { unhandledError: "endsThrowingPath", branchSchedule: "declarationDepthFirst", errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot" };
+const cib = {
+  unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack", branchSchedule: "declarationDepthFirst", errorPathOutputs: "mapped",
+  undeclaredWrite: "atInstanceRoot",
+};
 
 /** `T` is a Service Task with a `CAUGHT` boundary `B` leading to `End`, and `outputs` as its output mappings. */
 const thrower = (outputs: Json[]) => (program: Json): Json =>
@@ -80,9 +83,9 @@ test("under CIB's reading an uncaught Error ends only its path, and the instance
   assert.deepEqual(variablesOf(forked.variables).flatMap(([, entries]) => entries), [["reservation", { tag: "string", value: "none" }]]);
 });
 
-test("under CIB's reading the last path of the instance ending with the thrower's outputs is refused", () => {
+test("under CIB's reading the last path of the instance ending with the thrower's outputs rolls back", () => {
   assert.deepEqual(failUnmatched(withOptions(thrower(reservation)(base()), cib), result),
-    { ok: false, failure: { tag: "unsupported", code: "unhandled-error-ends-instance-with-outputs" } });
+    { ok: false, failure: { tag: "rolledBack", code: "instance-end-reruns-outputs" } });
 });
 
 /**
@@ -180,10 +183,10 @@ test("under CIB's reading an uncaught Error ends only its path inside a Call wit
 });
 
 // The same last path with the thrower's output parameters rolls CIB's command back (`finance-unlisted-code`), the
-// mechanism CIB-LIM-0006 records for an instance root, so it is refused as there.
-test("under CIB's reading the last path of a called instance ending with the thrower's outputs is refused", () => {
+// mechanism CIB-LIM-0006 records for an instance root.
+test("under CIB's reading the last path of a called instance ending with the thrower's outputs rolls back", () => {
   assert.deepEqual(failUnmatchedIn(calling(reservation), "call:1:I:1:T:1", result),
-    { ok: false, failure: { tag: "unsupported", code: "unhandled-error-ends-instance-with-outputs" } });
+    { ok: false, failure: { tag: "rolledBack", code: "instance-end-reruns-outputs" } });
 });
 
 test("an uncaught Error End fails the instance under the standards reading and ends its path under CIB's", () => {

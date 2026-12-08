@@ -79,6 +79,7 @@
     "compensationReferenceScope": "visible",
     "abnormalScopeEnd": "withoutOutflow",
     "unhandledError": "failsInstance",
+    "rootOutputsRerun": "none",
     "errorCatchVariables": "refused",
     "callBindingTime": "programAssembly",
     "timerZone": null,

@@ -105,6 +105,7 @@ One enumerated field per decision point the kernel branches on, each defaulting 
 | `compensationReferenceScope` | `visible`, `eventSubProcessParent` |
 | `abnormalScopeEnd` | `withoutOutflow`, `completesNormally` |
 | `unhandledError` | `failsInstance`, `endsThrowingPath` |
+| `rootOutputsRerun` | `none`, `rollsBack` |
 | `errorCatchVariables` | `refused`, `eventScope` |
 | `callBindingTime` | `programAssembly`, `invocation` |
 | `timerZone` | `null` or a zone name |

@@ -286,6 +286,38 @@ def Ctx.runsAsInstance (ctx : Ctx) (state : State) (element : ElementId) (scope 
   (state.scopeOf? scope).bind (·.element) == some element &&
     ctx.scopeRole state scope == .multiInstanceInstance
 
+/-- Whether the occurrence `id`, running directly in `scope`, is the last path there: nothing would remain once it, its
+items, what is attached to it and the scope occurrence it owns were gone (`State.idleWithout`), an `id` already gone
+included. It is the kernel's reading of whether CIB runs that path on a concurrent execution
+(`PvmAtomicOperationActivityEnd.java:75-88`): a queued token, a begun occurrence, a child scope occurrence, a non-passive
+open item and an arrival parked or held at a join are each another path, as CIB keeps a concurrent execution for each,
+an inactive one for an arrival waiting at a join. Every reader of that fact asks here: an instance end that reruns
+output parameters (`rerunsOutputs`) and a raise caught at a busy called root (`Feature.Propagation.passCallOutputs`). -/
+def Ctx.lastPath (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Bool :=
+  state.idleWithout ctx.positionLe scope id
+
+/-- Whether the flow node `element`, which leaves by no flow as the occurrence `id` in `scope`, ends its instance by a
+command CIB rolls back (`RootOutputsRerun.rollsBack`, CIB-LIM-0006): it carries output parameters
+(`Element.parameters`), it runs directly in its instance's root, a called one included, and its path is the last there
+(`lastPath`). CIB ends such a path with `end(true)`, which destroys the node's scope execution, running its output
+parameters once, and leaves the node set on the process-instance execution, whose destruction runs them again
+(`PvmAtomicOperationActivityEnd.java:60-88`, `PvmAtomicOperationProcessEnd.java:83`, `ExecutionEntity.java:521-525`);
+they write to its parent scope, which a process instance lacks (`IoParameter.java:50-51`, `OutputParameter.java:44-53`).
+The leaves that reach it are an uncaught Error under `UnhandledError.endsThrowingPath` and a completion with no outgoing
+flow (`Feature.Flow.outflow`), a Sub-Process's included. A Multi-Instance node is left out: CIB refuses its output
+parameters at deployment (`BpmnParse.java:4854-4856`), so it has no run to transcribe. An End Event's outputs are refused
+at admission, as CIB refuses them (`:4851-4853`), and so is every Event's parameters (`event.inputOutput`), which lifting
+widens this to an intermediate Event; a compensation handler completes into its run, never through a leave with no
+flow. -/
+def Ctx.rerunsOutputs (ctx : Ctx) (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (id : OccurrenceId) :
+    Bool :=
+  match ctx.program.options.rootOutputsRerun with
+  | .none => false
+  | .rollsBack =>
+    (ctx.program.element? element).any (fun node =>
+      !node.parameters.2.isEmpty && (node.envelope?.bind (·.multiInstance)).isNone) &&
+    state.instanceRoot scope == scope && ctx.lastPath state scope id
+
 /-- `bindings` with only the last binding of each target, by target name: a target bound twice keeps the value written
 last, as CIB's sequential writes do, and the bindings, one per target, then commute, so they are kept in the name order
 a publication shows them in. -/

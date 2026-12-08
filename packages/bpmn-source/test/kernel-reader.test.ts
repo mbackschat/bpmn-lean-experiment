@@ -454,6 +454,7 @@ test("the profile options are the full record, each non-default selected by the 
     compensationReferenceScope: "visible",
     abnormalScopeEnd: "withoutOutflow",
     unhandledError: "failsInstance",
+    rootOutputsRerun: "none",
     errorCatchVariables: "refused",
     callBindingTime: "programAssembly",
     timerZone: null,
@@ -496,7 +497,7 @@ test("the profile options are the full record, each non-default selected by the 
     inertExtensions: [],
   });
   const relations = ["CIB-EXT-0010", "CIB-EXT-0020", "CIB-EXT-0016", "CIB-CFG-0008", "CIB-OP-0009", "CIB-EXT-0026",
-    "CIB-INT-0011", "CIB-EXT-0025", "CIB-INT-0009", "CIB-LIM-0001", "CIB-INT-0007", "CIB-INT-0013", "CIB-EXT-0028"];
+    "CIB-INT-0011", "CIB-EXT-0025", "CIB-INT-0009", "CIB-LIM-0001", "CIB-INT-0007", "CIB-INT-0013", "CIB-LIM-0006", "CIB-EXT-0028"];
   assert.deepEqual(kernelProfileOptions(relations), {
     relations,
     evaluator: "simpleBoolean",
@@ -524,6 +525,7 @@ test("the profile options are the full record, each non-default selected by the 
     compensationReferenceScope: "visible",
     abnormalScopeEnd: "completesNormally",
     unhandledError: "endsThrowingPath",
+    rootOutputsRerun: "rollsBack",
     errorCatchVariables: "eventScope",
     callBindingTime: "programAssembly",
     timerZone: null,

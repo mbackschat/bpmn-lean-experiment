@@ -1147,13 +1147,13 @@ test("the run-order table guard (DC28) needs every non-default option value clas
   seeded(orderClassFindings, edit(options, "  | eachWrite\n", "  | eachWrite\n  | eachRead\n"),
     /ProfileOptions\.conditionalRetrigger value eachRead is not classified by run-order dependence/u);
   seeded(orderClassFindings, edit(lean, "  ⟨(·.signalPayload == .variables), none⟩,\n", ""),
-    /signalPayload value variables is not classified[\s\S]*entry 42 is signalPayload\.variables order-free, Lean's is signalDelivery/u);
+    /signalPayload value variables is not classified[\s\S]*entry 43 is signalPayload\.variables order-free, Lean's is signalDelivery/u);
   seeded(orderClassFindings, edit(lean, "(·.scopeStart == .required)", "(·.scopeStart == .implicit)"),
     /classifies scopeStart\.implicit, the standards reading/u);
   seeded(orderClassFindings, edit(lean, "\"profile.signalNames.addresses.orderInvariant\"", "\"profile.signalNames.addresses\""),
     /refuses signalNames\.addresses as profile\.signalNames\.addresses, not profile\.signalNames\.addresses\.orderInvariant/u);
   seeded(orderClassFindings, edit(typeScript, "needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: \"profile.messageNames.addresses.orderInvariant\" }", "needs: null"),
-    /entry 39 is messageNames\.addresses order-free, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
+    /entry 40 is messageNames\.addresses order-free, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
   assert.notDeepEqual(orderClassFindings(emptyFixture()), [], "an empty tree must fail");
 });
 

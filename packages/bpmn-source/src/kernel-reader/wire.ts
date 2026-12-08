@@ -109,6 +109,7 @@ export type KernelProfileOptions = Readonly<{
   compensationReferenceScope: "visible" | "eventSubProcessParent";
   abnormalScopeEnd: "withoutOutflow" | "completesNormally";
   unhandledError: "failsInstance" | "endsThrowingPath";
+  rootOutputsRerun: "none" | "rollsBack";
   errorCatchVariables: "refused" | "eventScope";
   callBindingTime: "programAssembly" | "invocation";
   timerZone: string | null;
@@ -340,6 +341,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     compensationReferenceScope: selects("CIB-EXT-0047") ? "eventSubProcessParent" : "visible",
     abnormalScopeEnd: selects("CIB-INT-0007") ? "completesNormally" : "withoutOutflow",
     unhandledError: selects("CIB-INT-0013") ? "endsThrowingPath" : "failsInstance",
+    rootOutputsRerun: selects("CIB-LIM-0006") ? "rollsBack" : "none",
     errorCatchVariables: selects("CIB-EXT-0028") ? "eventScope" : "refused",
     callBindingTime: "programAssembly",
     timerZone: null,

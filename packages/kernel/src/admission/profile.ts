@@ -17,7 +17,7 @@ import {
   MultiInstanceCount, MultiInstanceCounters, MultiInstanceFinalBody, MultiInstanceInputFailure, MultiInstanceOutputs,
   OutputContext, RaisedCallOutputs, ResultValues, ScopeStart, ScriptTask, SignalDelivery, SignalNames, SignalPayload,
   SubmissionRule, TaskDescription, TechnicalFailure, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow,
-  GatewayFlows, ImplementationKeys, CalledBusinessKey, StartForm, Initiator, StructuredParameters, TransactionMethods, UndeclaredWrite, UnhandledError, assertNever,
+  GatewayFlows, ImplementationKeys, CalledBusinessKey, StartForm, Initiator, StructuredParameters, TransactionMethods, UndeclaredWrite, UnhandledError, RootOutputsRerun, assertNever,
   type CompensationHandlerFailure, type ProfileOptions,
 } from "../il/types.js";
 
@@ -108,6 +108,8 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.abnormalScopeEnd === AbnormalScopeEnd.CompletesNormally, needs: null },
   { selects: (selected) => selected.unhandledError === UnhandledError.EndsThrowingPath,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.unhandledError.endsThrowingPath.orderInvariant" } },
+  { selects: (selected) => selected.rootOutputsRerun === RootOutputsRerun.RollsBack,
+    needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.rootOutputsRerun.rollsBack.orderInvariant" } },
   { selects: (selected) => selected.errorCatchVariables === ErrorCatchVariables.EventScope, needs: null },
   { selects: (selected) => selected.callBindingTime === CallBindingTime.Invocation, needs: null },
   { selects: (selected) => selected.multiInstanceBinding === MultiInstanceBinding.LoopReferences, needs: null },

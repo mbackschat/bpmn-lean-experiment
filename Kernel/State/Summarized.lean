@@ -45,10 +45,6 @@ of `State.allTokens` that keep it busy (`Laws.State.tokensOf_mem`), with no pass
 def tokensOf (state : State) (scope : ScopeOccurrenceId) : List Token :=
   (state.tokensIn.getD scope ∅).keys.filterMap (state.queuedTokens[·]?) ++ state.batchTokens.filter (·.busyScope == scope)
 
-/-- Whether a token keeps `scope` busy, read off the token index and the running batch (`Laws.State.tokensBusy_eq`). -/
-def tokensBusy (state : State) (scope : ScopeOccurrenceId) : Bool :=
-  !(state.tokensIn.getD scope ∅).isEmpty || state.batchTokens.any (·.busyScope == scope)
-
 /-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. -/
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
   { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item }

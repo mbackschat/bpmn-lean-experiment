@@ -1,23 +1,24 @@
 /**
  * A raise that reaches a called root under `RaisedCallOutputs.atCalledRoot` (CIB-EXT-0034): the Call's outputs pass
- * there before the catch, except when the thrower runs directly at that root while another path stands there, the
- * root's own Event Sub-Process catches and the Call maps outputs. CIB's walk then visits the root first with the
- * thrower's concurrent execution and stops at that catch before its propagator sees the instance execution
- * (`tree/ActivityExecutionHierarchyWalker.java:52-54`), so the kernel refuses the run
- * (`raise-caught-at-busy-called-root`; scopes semantics PC-SCOPE-06 item 4). A catcher further out, the Call's own
- * boundary included, lets the walk reach the instance execution, where the outputs pass. `T` calls `Called` and has an
- * interrupting Escalation boundary `B` on `X` leading to the User Task `W`, or the called root holds the interrupting
- * Escalation Event Sub-Process `CH` instead; the called process forks into the Intermediate throw `CX` and, when busy,
- * the User Task `CW`.
+ * there before the catch, except when a thrower that CIB makes no scope runs directly at that root beside another path
+ * and the root's own Event Sub-Process catches. CIB's walk then visits the root first with the thrower's concurrent
+ * execution and stops at that catch before its propagator sees the instance execution
+ * (`tree/ActivityExecutionHierarchyWalker.java:52-54`), so nothing passes (scopes semantics PC-SCOPE-06 item 4). A
+ * thrower CIB makes a scope, one with `camunda:inputOutput` parameters or a boundary other than a compensation one,
+ * starts the walk at its own execution, which reaches the instance execution, as does a catcher further out, the Call's
+ * own boundary included; there the outputs pass. `T` calls `Called` and has an interrupting Escalation boundary `B` on
+ * `X` leading to the User Task `W`, or the called root holds the interrupting Escalation Event Sub-Process `CH` instead;
+ * the called process forks into the Intermediate throw `CX` and, when busy, the User Task `CW`.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import type { State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, callWork, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow, gateway, literalValue,
-  mapping, scope, start, task, userWork, withFlows, withOptions, wired,
+  activity, append, base, boundary, callWork, compensationTrigger, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow,
+  gateway, literalValue, loop, mapping, scope, serviceWork, start, task, userWork, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -39,7 +40,7 @@ function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "root
   const caller = catcher === "callBoundary" ? append(callerTask, activity("W", userWork())) : callerTask;
   const handler = catcher === "rootEventSubProcess"
     ? [scope("CH", eventSubProcess(escalationTrigger({ code: "X" }), true)), start("CHS", escalationTrigger({ code: "X" }), [], "CH"),
-      end("CHE", "none", "CH")]
+      activity("CHU", userWork(), {}, "CH"), end("CHE", "none", "CH")]
     : [];
   const children = [...(busy ? ["CS", "CG", "CX", "CE", "CW", "CE2"] : ["CS", "CX", "CE"]), ...(handler.length > 0 ? ["CH"] : [])];
   const called = append(caller, start("CS"), throwing("CX"), end("CE"),
@@ -47,7 +48,7 @@ function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "root
   const flows = busy
     ? [flow("cf1", "CS", "CG"), flow("cf2", "CG", "CX"), flow("cf3", "CG", "CW"), flow("cf4", "CX", "CE"), flow("cf5", "CW", "CE2")]
     : [flow("cf1", "CS", "CX"), flow("cf2", "CX", "CE")];
-  const caught = catcher === "callBoundary" ? [flow("fb", "B", "W"), flow("fw", "W", "E")] : [flow("ch1", "CHS", "CHE")];
+  const caught = catcher === "callBoundary" ? [flow("fb", "B", "W"), flow("fw", "W", "E")] : [flow("ch1", "CHS", "CHU"), flow("ch2", "CHU", "CHE")];
   const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [] }] },
     ...caught, ...flows);
   return withOptions(program, catcher === "rootEventSubProcess" ? { ...cib, abnormalScopeEnd: "completesNormally" } : cib);
@@ -61,9 +62,97 @@ function started(json: Json) {
   return step(decoded.value, null, stimulus.value[1]);
 }
 
-test("a raise caught by the busy called root's own Event Sub-Process whose Call maps outputs is refused", () => {
-  assert.deepEqual(started(calling(slot, true, "rootEventSubProcess")),
-    { ok: false, failure: { tag: "unsupported", code: "raise-caught-at-busy-called-root" } });
+/** The variables of the caller's root, where the Call's outputs land. */
+const callerVariables = (state: State) => variablesOf(state.variables).filter(([scope]) => scope === rootScope).flatMap(([, entries]) => entries);
+
+// Retained CIB answer `call-raised-outputs/error-caught-at-busy-root`: the caller holds no variable after the catch.
+test("a throw that is no scope, caught by the busy called root's own Event Sub-Process, passes nothing", () => {
+  const outcome = started(calling(slot, true, "rootEventSubProcess"));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(callerVariables(outcome.value), []);
+});
+
+test("the same throw caught at an idle called root's own Event Sub-Process passes the Call's outputs", () => {
+  const outcome = started(calling(slot, false, "rootEventSubProcess"));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(callerVariables(outcome.value), [["slot", { tag: "string", value: "x" }]]);
+});
+
+/**
+ * The called process forks into the User Task `CW` and the Service Task `CT`, whose IL facts are `env`; `CT` fails with
+ * `PART_FAILED`, which the root's interrupting Error Event Sub-Process `CH` catches. `T` maps `slot` out.
+ */
+function failingAtBusyRoot(env: Json, extra: Json[] = []): Json {
+  const caller = task(activity("T", callWork({ outputs: slot })))(base());
+  const called = append(caller, start("CS"), gateway("CG", "parallel"), activity("CT", serviceWork(), env), activity("CW", userWork()),
+    end("CE"), end("CE2"), scope("CH", eventSubProcess(errorTrigger({ code: "PART_FAILED" }), true)),
+    start("CHS", errorTrigger({ code: "PART_FAILED" }), [], "CH"), activity("CHU", userWork(), {}, "CH"), end("CHE", "none", "CH"), ...extra);
+  const children = ["CS", "CG", "CT", "CW", "CE", "CE2", "CH", ...extra.map((element) => ((Object.values(element)[0] as Json).header as Json).id as string)];
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [] }] },
+    flow("cf1", "CS", "CG"), flow("cf2", "CG", "CT"), flow("cf3", "CG", "CW"), flow("cf4", "CT", "CE"), flow("cf5", "CW", "CE2"), flow("ch1", "CHS", "CHU"),
+    flow("ch2", "CHU", "CHE"));
+  return withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally", errorPathOutputs: "mapped" });
+}
+
+function failCT(json: Json) {
+  const decoded = decodeProgram(wired(json));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const begun = started(json);
+  assert.ok(begun.ok, JSON.stringify(begun));
+  const stimulus = stimulusFromJson({
+    commandId: "c", kind: "effectResult", occurrence: { processInstanceId: "call:1:I:1:T:1", elementId: "CT", activation: 1 },
+    outcome: { kind: "businessFailure", code: "PART_FAILED", message: "failed", outputs: [] },
+  });
+  assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+  const outcome = step(decoded.value, begun.value, stimulus.value[1]);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  return outcome.value;
+}
+
+// Probe P5 `busy-root-scope-thrower`: CIB passes the Call's outputs for a raising Service Task with an output parameter.
+test("a raising Service Task with parameters at a busy called root passes the Call's outputs before the root's catch", () => {
+  const wiring = [mapping("wiring", literalValue({ kind: "string", value: "w" }))];
+  assert.deepEqual(callerVariables(failCT(failingAtBusyRoot({ outputs: wiring }))), [["slot", { tag: "string", value: "x" }]]);
+});
+
+test("a raising Service Task with an Error boundary at a busy called root passes the Call's outputs", () => {
+  const boundaries = [boundary("CB", errorTrigger({ code: "OTHER" }))];
+  const json = failingAtBusyRoot({ boundaries }, [end("CBE")]);
+  assert.deepEqual(callerVariables(failCT(withFlows(json, flow("cb1", "CB", "CBE")))), [["slot", { tag: "string", value: "x" }]]);
+});
+
+// `BpmnParse.java:3290-3301`: a compensation boundary takes the Activity as its event scope without making it one.
+test("a raising Service Task whose only boundary is a compensation one passes nothing at a busy called root", () => {
+  const boundaries = [boundary("CC", compensationTrigger, { interrupting: false })];
+  const handler = activity("CU", "manual", { forCompensation: true, incoming: [], outgoing: [] });
+  assert.deepEqual(callerVariables(failCT(failingAtBusyRoot({ compensationHandlers: ["CU"], boundaries }, [handler]))), []);
+});
+
+// A Multi-Instance thrower raises in its instance's scope inside the body, which CIB always makes a scope, so the walk
+// reaches the instance execution (`BpmnParse.java:4799-4814`).
+test("a raising Multi-Instance Service Task at a busy called root passes the Call's outputs", () => {
+  const one = loop({ count: { cardinality: { count: literalValue({ kind: "integer", value: 1 }) } }, inputDataItem: null, outputDataItem: null });
+  assert.deepEqual(callerVariables(failCT(failingAtBusyRoot({ multiInstance: one }))), [["slot", { tag: "string", value: "x" }]]);
+});
+
+test("a raising Service Task without parameters or boundaries passes nothing at a busy called root", () => {
+  assert.deepEqual(callerVariables(failCT(failingAtBusyRoot({}))), []);
+});
+
+// CIB keeps an inactive concurrent execution for an arrival waiting at a join (`Ctx.lastPath`), so the throw runs on a
+// concurrent execution of its own.
+test("an arrival parked at a called root's join makes the root busy, and a throw that is no scope passes nothing", () => {
+  const caller = task(activity("T", callWork({ outputs: slot })))(base());
+  const called = append(caller, start("CS"), gateway("CG", "parallel"), gateway("CJ", "parallel"), throwing("CX"), end("CE"),
+    scope("CH", eventSubProcess(escalationTrigger({ code: "X" }), true)), start("CHS", escalationTrigger({ code: "X" }), [], "CH"),
+    activity("CHU", userWork(), {}, "CH"), end("CHE", "none", "CH"));
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"),
+    children: ["CS", "CG", "CJ", "CX", "CE", "CH"], variables: [], executable: true, declarations: [] }] },
+  flow("cf1", "CS", "CG"), flow("cf2", "CG", "CJ"), flow("cf3", "CG", "CX"), flow("cf4", "CX", "CJ"), flow("cf5", "CJ", "CE"),
+  flow("ch1", "CHS", "CHU"), flow("ch2", "CHU", "CHE"));
+  const outcome = started(withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally" }));
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(callerVariables(outcome.value), []);
 });
 
 // Retained CIB answer `escalation-busy-called-root/caught-at-busy-called-root`: the Call's boundary catches at a busy

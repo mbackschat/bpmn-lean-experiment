@@ -21,6 +21,9 @@ import {
   elementStart,
   eventPayloadCatch,
   programBoundary,
+  RootOutputsRerun,
+  elementEnvelope,
+  elementParameters,
   programElement,
   programPublicId, programPublicNamed,
   utf8ByteSize,
@@ -55,7 +58,7 @@ import {
   failed,
   failedWith,
   crossed,
-  instanceOf, instanceText,
+  instanceOf, instanceRoot, instanceText,
   keyOf,
   keyed,
   leaveFlows,
@@ -104,10 +107,11 @@ import {
 export {
   attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, idleWithout, leaveScope, removeOccurrence, withdrawInside, withdrawOccurrence,
 } from "./state/removal.js";
+import { idleWithout } from "./state/removal.js";
 import { putHeld } from "./state/summarized.js";
-// The closure's token take, re-exported to `step.ts`, and the token index's busy read, to the features, as Lean's
-// `Kernel.Hooks` re-exports `Kernel.State.Summarized` (guard 15).
-export { offerCounted, takeToken, tokensBusy } from "./state/summarized.js";
+// The closure's token take, re-exported to `step.ts`, as Lean's `Kernel.Hooks` re-exports `Kernel.State.Summarized`
+// (guard 15).
+export { offerCounted, takeToken } from "./state/summarized.js";
 export { inside, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 
@@ -521,6 +525,49 @@ export function ctxNameFits(ctx: Ctx, state: State, name: InstanceName, bound: n
  */
 export function ctxRunsAsInstance(ctx: Ctx, state: State, element: ElementId, scope: ScopeOccurrenceId): boolean {
   return scopeOf(state, scope)?.element === element && ctx.scopeRole(state, scope) === ScopeRole.MultiInstanceInstance;
+}
+
+/**
+ * Whether the occurrence `id`, running directly in `scope`, is the last path there: nothing would remain once it, its
+ * items, what is attached to it and the scope occurrence it owns were gone (`idleWithout`), an `id` already gone
+ * included. It is the kernel's reading of whether CIB runs that path on a concurrent execution
+ * (`PvmAtomicOperationActivityEnd.java:75-88`): a queued token, a begun occurrence, a child scope occurrence, a
+ * non-passive open item and an arrival parked or held at a join are each another path, as CIB keeps a concurrent
+ * execution for each, an inactive one for an arrival waiting at a join. Every reader of that fact asks here: an instance
+ * end that reruns output parameters (`ctxRerunsOutputs`) and a raise caught at a busy called root
+ * (`propagation.ts`'s `passCallOutputs`).
+ */
+export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
+  return idleWithout(state, ctxPositionLe(ctx, state), scope, id);
+}
+
+/**
+ * Whether the flow node `element`, which leaves by no flow as the occurrence `id` in `scope`, ends its instance by a
+ * command CIB rolls back (`RootOutputsRerun.RollsBack`, CIB-LIM-0006): it carries output parameters
+ * (`elementParameters`), it runs directly in its instance's root, a called one included, and its path is the last there
+ * (`ctxLastPath`). CIB ends such a path with `end(true)`, which destroys the node's scope execution, running its output
+ * parameters once, and leaves the node set on the process-instance execution, whose destruction runs them again
+ * (`PvmAtomicOperationActivityEnd.java:60-88`, `PvmAtomicOperationProcessEnd.java:83`, `ExecutionEntity.java:521-525`);
+ * they write to its parent scope, which a process instance lacks (`IoParameter.java:50-51`, `OutputParameter.java:44-53`).
+ * The leaves that reach it are an uncaught Error under `UnhandledError.EndsThrowingPath` and a completion with no
+ * outgoing flow (`flow.ts`'s `outflow`), a Sub-Process's included. A Multi-Instance node is left out: CIB refuses its
+ * output parameters at deployment (`BpmnParse.java:4854-4856`), so it has no run to transcribe. An End Event's outputs
+ * are refused at admission, as CIB refuses them (`:4851-4853`), and so is every Event's parameters (`event.inputOutput`),
+ * which lifting widens this to an intermediate Event; a compensation handler completes into its run, never through a
+ * leave with no flow.
+ */
+export function ctxRerunsOutputs(ctx: Ctx, state: State, element: ElementId, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
+  const selected = ctx.program.options.rootOutputsRerun;
+  switch (selected) {
+    case RootOutputsRerun.None:
+      return false;
+    case RootOutputsRerun.RollsBack: {
+      const node = programElement(ctx.program, element);
+      return node !== null && elementParameters(node)[1].length > 0 && elementEnvelope(node)?.multiInstance == null &&
+        instanceRoot(state, scope) === scope && ctxLastPath(ctx, state, scope, id);
+    }
+  }
+  return assertNever(selected);
 }
 
 /**

@@ -84,21 +84,11 @@ def hostLeaves (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (state :
   | some _ => hooks.mappedErrorOutputs ctx origin [] state
   | none => .ok state
 
-/-- Whether the thrower's output mappings would run as its instance ends: it ran directly in its instance's root and
-nothing but the thrower, whose leave is queued (`hostLeaves`), remains there. CIB then rolls the command back
-(CIB-LIM-0006). -/
-def endsInstanceWithOutputs (ctx : Ctx) (origin : Origin) (state : State) : Bool :=
-  let outputs := (((ctx.program.element? origin.element).bind (·.envelope?)).map (·.outputs)).getD []
-  let left := match origin.host with
-    | some host => state.idleWithout ctx.positionLe origin.scope host
-    | none => state.idle origin.scope
-  !outputs.isEmpty && state.instanceRoot origin.scope == origin.scope && left
-
 /-- Refuse an uncaught Error whose path lies inside a Multi-Instance instance, walking out from `current` to its
 instance's root and no further. What CIB's `execution.end(true)` does to an enclosing instance is PC-ERROR-03's to settle
 (CIB-INT-0013's boundary). A called instance's root ends the walk, even under a Multi-Instance Call: the thrower's path
 ends in the called instance, and with nothing left the called instance ends and its Call returns normally, unless the
-thrower's outputs would run as it ends (`endsInstanceWithOutputs`, `finance-unlisted-code`, CIB-LIM-0006). -/
+thrower's output parameters run again as it ends (`Ctx.rerunsOutputs`, `finance-unlisted-code`, CIB-LIM-0006). -/
 def enclosingInstances (ctx : Ctx) (state : State) : Nat → ScopeOccurrenceId → Outcome
   | 0, _ => .ok state
   | fuel + 1, current =>
@@ -114,14 +104,15 @@ def enclosingInstances (ctx : Ctx) (state : State) : Nat → ScopeOccurrenceId �
 /-- An Error no catcher takes. BPMN 2.0.2 Table 10.88 leaves the outcome unspecified, "a common one being termination of
 the Process instance": `failsInstance` ends the instance failed, naming the thrower. `endsThrowingPath` is CIB's
 `execution.end(true)` (`BpmnExceptionHandler#propagateError`, CIB-INT-0013): the thrower's leave, queued ahead, ends its
-path, and the instance goes on or completes as what remains says. -/
+path, and the instance goes on or completes as what remains says; a thrower with output parameters ending its instance's
+last path rolls the command back under `RootOutputsRerun.rollsBack` (`Ctx.rerunsOutputs`, CIB-LIM-0006). -/
 def unhandledError (ctx : Ctx) (code : String) (message : Option String) (origin : Origin) (state : State) : Outcome :=
   match ctx.program.options.unhandledError with
   | .failsInstance => .ok (state.signal (.endInstance .failed (some { code, message, occurrence := throwerRef state origin })))
   | .endsThrowingPath => do
     let state ← enclosingInstances ctx state (state.scopeMap.size + 1) origin.scope
-    if !endsInstanceWithOutputs ctx origin state then .ok state
-    else .error (.unsupported "unhandled-error-ends-instance-with-outputs") -- dynamic-only: whether its path is the last
+    if !ctx.rerunsOutputs state origin.element origin.scope origin.thrower then .ok state
+    else .error (.rolledBack "instance-end-reruns-outputs")
 
 /-- The search found no catcher: it ended at `handler`, the scope occurrence of a compensation handler, which an Error
 fails, or it passed its instance's root. Either way a raising Activity leaves first (`hostLeaves`). An Escalation that
@@ -224,33 +215,32 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
     let state ← catchDecided hooks ctx origin parent writes state
     .ok (throwerLeaves ctx origin (boundary.fire occurrence.occurrence none parent [] state))
 
-/-- Whether the raise runs directly at the called root `occurrence` while another path stands there and the Call maps
-outputs. For a thrower that is no CIB scope, an Error or Escalation End Event, CIB's walk then starts at the thrower's
-concurrent execution, not the process-instance execution (`tree/ActivityExecutionHierarchyWalker.java:52-54`), and stops
-at a catch by the root's own Event Sub-Process before its propagator sees the root, so whether the outputs pass rests on
-CIB's execution tree (PC-SCOPE-06 item 4). A catcher further out, the Call's own boundary included, lets the walk reach
-the process-instance execution, where the outputs pass (retained `caught-at-busy-called-root`). A raising Service Task
-that CIB makes a scope, one with output parameters or a boundary (`BpmnParse.java:3297`, `:4803-4814`), starts the walk
-at its own execution, which reaches the root's process-instance execution (`:55-58`), so CIB passes the outputs; the
-refusal is conservative there. An Error End Event has left before its raise; an Escalation throw and a raising Activity
-still stand and are no other path. -/
-def busyCalledRoot (ctx : Ctx) (origin : Origin) (occurrence : ScopeOccurrence) (state : State) : Bool :=
-  let mapsOutputs := (((occurrence.element.bind ctx.program.element?).bind (·.activity?)).bind (·.2.work.call?)).any
-    fun work => !work.outputs.isEmpty
-  let otherPath := state.occurrences.any (fun standing => standing.scope == occurrence.id && standing.id != origin.thrower) ||
-    state.tokensBusy occurrence.id
-  origin.scope == occurrence.id && mapsOutputs && otherPath
+/-- Whether the thrower of `origin` is one CIB makes a scope, read off its own IL facts (CIB-EXT-0034): it carries
+`camunda:inputOutput` parameters of any kind (`Element.parameters`, `BpmnParse.java:4799-4814`) or a boundary other than
+a compensation one (`:3290-3301`, where a compensation boundary takes the Activity as its event scope without making it
+one). A Multi-Instance thrower raises in its instance's scope occurrence, never directly at the root. -/
+def throwerIsScope (ctx : Ctx) (origin : Origin) : Bool :=
+  (ctx.program.element? origin.element).any fun element =>
+    !element.parameters.1.isEmpty || !element.parameters.2.isEmpty ||
+      element.envelope?.any (·.boundaries.any (!·.subscription.trigger.isCompensation))
 
-/-- Under `RaisedCallOutputs.atCalledRoot` (CIB-EXT-0034) a called root the search visits passes its Call's outputs.
-When the root's own Event Sub-Process `catches` at a busy root (`busyCalledRoot`) the run is refused, dynamic-only, as
-what else runs at the root decides it. -/
+/-- Under `RaisedCallOutputs.atCalledRoot` (CIB-EXT-0034) a called root the search visits passes its Call's outputs,
+except where the root's own Event Sub-Process `catches` a raise of a thrower that is no scope (`throwerIsScope`) running
+directly at the root beside another path (`Ctx.lastPath`). CIB's walk then starts at the thrower's concurrent execution,
+not the process-instance execution (`tree/ActivityExecutionHierarchyWalker.java:52-54`), and stops at that catch before
+its propagator (`tree/OutputVariablesPropagator.java:34-48`) sees the root (`BpmnExceptionHandler.java:111-117`), so
+nothing passes (retained `error-caught-at-busy-root`). A thrower CIB makes a scope starts the walk at its own
+execution, whose flow scope maps onto the process-instance execution (`:55-58`), so the outputs pass; so do they for
+a thrower alone at the root, which runs on that execution, and for a catcher further out, the Call's own boundary
+included (retained `caught-at-busy-called-root`). An Error End Event has left before its raise; an Escalation throw and
+a raising Activity still stand, and `lastPath` passes them. -/
 def passCallOutputs (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (catches : Bool) (occurrence : ScopeOccurrence)
     (state : State) : Outcome :=
   match ctx.program.options.raisedCallOutputs with
   | .atCalledRoot =>
     if !state.calledRoot occurrence.id then .ok state
-    else if catches && busyCalledRoot ctx origin occurrence state then
-      .error (.unsupported "raise-caught-at-busy-called-root") -- dynamic-only: what else runs at the called root
+    else if catches && origin.scope == occurrence.id && !throwerIsScope ctx origin &&
+        !ctx.lastPath state occurrence.id origin.thrower then .ok state
     else hooks.callOutputs ctx occurrence state
   | .none => .ok state
 
