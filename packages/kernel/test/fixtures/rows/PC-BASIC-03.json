@@ -236,6 +236,7 @@
     "calledBusinessKey": "evaluated",
     "startForm": "initialMetadata",
     "initiator": "installsActor",
+    "structuredParameters": "built",
     "defaultRetryCycle": null,
     "inertExtensions": [
       {

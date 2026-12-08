@@ -144,6 +144,7 @@ export type KernelProfileOptions = Readonly<{
   calledBusinessKey: "refused" | "evaluated";
   startForm: "refused" | "initialMetadata";
   initiator: "refused" | "installsActor";
+  structuredParameters: "refused" | "built";
   defaultRetryCycle: string | null;
   inertExtensions: { elementType: string; name: { namespace: string | null; localName: string }; form: "attribute" | "element" }[];
 }>;
@@ -269,6 +270,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     calledBusinessKey: selects("CIB-EXT-0059") ? "evaluated" : "refused",
     startForm: selects("CIB-EXT-0060") ? "initialMetadata" : "refused",
     initiator: selects("CIB-EXT-0062") ? "installsActor" : "refused",
+    structuredParameters: selects("CIB-EXT-0063") ? "built" : "refused",
     taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
     soleConditionalOutflow: selects("CIB-EXT-0053") ? "evaluated" : "refused",
     startOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",

@@ -393,6 +393,20 @@ export enum Initiator {
   InstallsActor = "installsActor",
 }
 
+/**
+ * What a `camunda:inputParameter` or `outputParameter` whose value is a `camunda:list`, `camunda:map` or `camunda:script`
+ * (`MappingSource.structured`) means, which neither BPMN 2.0.2 nor the standards reading defines.
+ */
+export enum StructuredParameters {
+  /** No reading selects one, so it is refused (`mapping.structuredParameter`). */
+  Refused = "refused",
+  /**
+   * CIB-EXT-0063: CIB builds the value from its node table at the parameter's document position
+   * (`BpmnParseUtil.java:152-239`), each leaf read as a scalar parameter (`feature/data.ts` `construct`).
+   */
+  Built = "built",
+}
+
 /** What a Business Rule Task executes. */
 export enum BusinessRuleTask {
   /** BPMN 2.0.2 §10.3.3 leaves the rule engine open, so a Business Rule Task has no meaning the kernel executes. */
@@ -708,6 +722,7 @@ export interface ProfileOptions {
   readonly calledBusinessKey: CalledBusinessKey;
   readonly startForm: StartForm;
   readonly initiator: Initiator;
+  readonly structuredParameters: StructuredParameters;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8); admission
    * refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it.

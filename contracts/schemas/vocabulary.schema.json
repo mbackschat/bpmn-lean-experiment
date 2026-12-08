@@ -518,6 +518,12 @@
             "refused",
             "installsActor"
           ]
+        },
+        "structuredParameters": {
+          "enum": [
+            "refused",
+            "built"
+          ]
         }
       }
     },
@@ -672,6 +678,7 @@
         "mapping.expression",
         "mapping.local",
         "mapping.parameter.script",
+        "mapping.structuredParameter",
         "mapping.structuredParameter.bounds",
         "mapping.structuredParameter.dialect",
         "mapping.structuredParameter.entryKey",

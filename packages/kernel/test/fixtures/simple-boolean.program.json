@@ -81,6 +81,7 @@
     "calledBusinessKey": "refused",
     "startForm": "refused",
     "initiator": "refused",
+    "structuredParameters": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },

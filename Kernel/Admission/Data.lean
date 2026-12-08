@@ -108,6 +108,11 @@ def scopedReference (site : Site) (entry : Mapping) : Option String :=
   else itemReference site.items site.items.targets entry.target <|>
     (sourceNames entry).findSome? (itemReference site.items site.items.sources)
 
+/-- Whether the profile builds a structured source at all (`StructuredParameters`, CIB-EXT-0063). -/
+def structuredSelection : StructuredParameters → Option String
+  | .refused => some "mapping.structuredParameter"
+  | .built => none
+
 /-- Outside `ioParameter` no syntax writes a structured source, so one is refused whole. -/
 def structuredDialect (entry : Mapping) : Option String :=
   if entry.dialect == .ioParameter then none else some "mapping.structuredParameter.dialect"
@@ -292,8 +297,9 @@ def parameterNode (evaluator : Evaluator) (site : Site) (position : Nat) (node :
   | .several values => earlier values <|> some "mapping.structuredParameter.severalValues"
 
 /-- A structured source (`MappingSource`, CIB-EXT-0063): one `ioParameter` step whose value CIB builds from its node
-table (`BpmnParseUtil.java:152-239`), admitted where each leaf passes the scalar parameter rule at the mapping's site
-(`valueSource`) and each map key is literal text (`parameterKey`). Refused: one outside `ioParameter`, where no syntax
+table (`BpmnParseUtil.java:152-239`), admitted under `StructuredParameters.built` where each leaf passes the scalar
+parameter rule at the mapping's site (`valueSource`) and each map key is literal text (`parameterKey`). Refused: every
+one under `StructuredParameters.refused` (`mapping.structuredParameter`); one outside `ioParameter`, where no syntax
 writes one (`mapping.structuredParameter.dialect`); a table without a root or with a child that is no earlier node
 (`mapping.structuredParameter.malformed`), which the reader never builds; a map entry without a key, which the Camunda
 extension declares required (`CamundaEntryImpl.java:46-48`) and the reader carries as `""`, as it carries an empty key
@@ -301,10 +307,10 @@ CIB refuses alike (`mapping.structuredParameter.entryKey`, CIB-LIM-0086); a `cam
 (`mapping.parameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
 of several values (`mapping.structuredParameter.severalValues`), which CIB refuses deploying and the deployment rule
 refuses first under `DeploymentErrors.cibDeployment` (`parameterDeployment`). -/
-def structured (evaluator : Evaluator) (site : Site) (entry : Mapping) (nodes : List ParameterNode) : Option String :=
-  structuredDialect entry <|>
+def structured (options : ProfileOptions) (site : Site) (entry : Mapping) (nodes : List ParameterNode) : Option String :=
+  structuredSelection options.structuredParameters <|> structuredDialect entry <|>
     if nodes.isEmpty then some "mapping.structuredParameter.malformed"
-    else nodes.zipIdx.findSome? fun (node, position) => parameterNode evaluator site position node
+    else nodes.zipIdx.findSome? fun (node, position) => parameterNode options.evaluator site position node
 
 /-- A structured parameter CIB refuses deploying (`BpmnParseUtil.java:152-227`, CIB-LIM-0075's class), under
 `DeploymentErrors.cibDeployment` only: a holder of several values (`deployment.parameter.severalValues`), a map entry
@@ -364,18 +370,18 @@ def structuredBounds (bounds : Bounds) (entry : Mapping) : Option String :=
 /-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
 an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
 `camunda:out` copy marked `local="true"` reads only the source scope's own variables (`CallableElementParameter.java:54-55`),
-a scope the kernel's variable model does not name, so it is refused under every profile. A structured source is refused
-read by `structured`. -/
-def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option String :=
+a scope the kernel's variable model does not name, so it is refused under every profile. A structured source is read
+by `structured`. -/
+def mapping (options : ProfileOptions) (site : Site) (entry : Mapping) : Option String :=
   match entry.source with
-  | .structured nodes => structured evaluator site entry nodes
+  | .structured nodes => structured options site entry nodes
   | .expression body =>
     let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
     scopeLocal <|> scopedReference site entry <|> associationItem site entry <|>
-      valueSource evaluator site (entry.dialect != .dataAssociation) body
+      valueSource options.evaluator site (entry.dialect != .dataAssociation) body
 
-def mappings (evaluator : Evaluator) (site : Site) (list : List Mapping) : Option String :=
-  list.findSome? (mapping evaluator site)
+def mappings (options : ProfileOptions) (site : Site) (list : List Mapping) : Option String :=
+  list.findSome? (mapping options site)
 
 /-- Whether a carried source is the empty String literal an empty `sourceExpression` reads as. -/
 def emptyText : Expression → Bool
@@ -416,7 +422,7 @@ have their site. A structured parameter CIB refuses deploying is refused before 
 def envelope (options : ProfileOptions) (inputs outputs loop : Site) (fields : Envelope) : Option String :=
   let parameters := fields.inputs ++ fields.outputs
   standardLoop fields <|> parameters.findSome? (parameterDeployment options.deploymentErrors) <|>
-    mappings options.evaluator inputs fields.inputs <|> mappings options.evaluator outputs fields.outputs <|>
+    mappings options inputs fields.inputs <|> mappings options outputs fields.outputs <|>
     parameters.findSome? (structuredBounds options.bounds) <|> fields.multiInstance.bind (loopItems loop)
 
 /-- A Sequence Flow condition is read by the profile's evaluator: Simple Boolean, or under `Evaluator.juel` a JUEL

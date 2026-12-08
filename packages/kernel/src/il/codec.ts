@@ -63,6 +63,7 @@ import {
   CalledBusinessKey,
   StartForm,
   Initiator,
+  StructuredParameters,
   ScriptTask,
   ConfiguredTask,
   InclusiveJoinReach,
@@ -669,6 +670,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   calledBusinessKey: members("CalledBusinessKey", CalledBusinessKey),
   startForm: members("StartForm", StartForm),
   initiator: members("Initiator", Initiator),
+  structuredParameters: members("StructuredParameters", StructuredParameters),
   defaultRetryCycle: option(string),
   inertExtensions: list(struct("InertExtension", { elementType: string, name: qName, form: members("ExtensionForm", ExtensionForm) })),
 });

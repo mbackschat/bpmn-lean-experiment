@@ -507,6 +507,16 @@ inductive Initiator where
   | installsActor
   deriving DecidableEq
 
+/-- What a `camunda:inputParameter` or `outputParameter` whose value is a `camunda:list`, `camunda:map` or `camunda:script`
+(`MappingSource.structured`) means, which neither BPMN 2.0.2 nor the standards reading defines. -/
+inductive StructuredParameters where
+  /-- No reading selects one, so it is refused (`mapping.structuredParameter`). -/
+  | refused
+  /-- CIB-EXT-0063: CIB builds the value from its node table at the parameter's document position
+  (`BpmnParseUtil.java:152-239`), each leaf read as a scalar parameter (`Kernel.Feature.Data.construct`). -/
+  | built
+  deriving DecidableEq
+
 /-- Where the search for an Escalation raised deeper inside an Event Sub-Process that matches that same handler goes.
 Both readings are refused at run time today (`escalation-rethrow-reenters-handler`). -/
 inductive HandlerEscalation where
@@ -622,6 +632,7 @@ structure ProfileOptions where
   calledBusinessKey : CalledBusinessKey := .refused
   startForm : StartForm := .refused
   initiator : Initiator := .refused
+  structuredParameters : StructuredParameters := .refused
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
   admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
   defaultRetryCycle : Option String := none

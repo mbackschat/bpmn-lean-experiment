@@ -19,7 +19,9 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const cibOptions = { evaluator: "juel", undeclaredWrite: "atInstanceRoot", outputContext: "activityScope", submission: "installsVariables" };
+const cibOptions = {
+  evaluator: "juel", undeclaredWrite: "atInstanceRoot", outputContext: "activityScope", submission: "installsVariables", structuredParameters: "built",
+};
 const text = (value: string): Json => ({ value: { body: literalValue({ kind: "string", value }) } });
 const read = (name: string): Json => ({ value: { body: variable(name) } });
 const empty: Json = { value: { body: literalValue({ kind: "null" }) } };
