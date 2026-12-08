@@ -222,7 +222,7 @@ theorem microStep_parked (contract : HookContract hooks inv) (phases : ClosurePh
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : ParkedSince unit state after := by
@@ -242,7 +242,7 @@ theorem microStep_queued (contract : HookContract hooks inv) (phases : ClosurePh
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : QueuedBy unit state after := by
@@ -503,7 +503,7 @@ theorem first_tracked (contract : HookContract hooks inv) (phases : ClosurePhase
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
     {fuel work : Nat} {log : RunLog} {settled : State × RunLog} (holds : inv ctx.program start) (between : Between start)
     (tracked : Laws.State.IdleTracked start)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)
@@ -539,7 +539,7 @@ theorem first_journalled (contract : HookContract hooks inv) (phases : ClosurePh
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
     {fuel work : Nat} {settled : State × RunLog} (holds : inv ctx.program start) (between : Between start)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)

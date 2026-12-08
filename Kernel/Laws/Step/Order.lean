@@ -1115,6 +1115,45 @@ theorem unsignalled_of_empty {s : State} {d : Option UnitKey} {idle : List Scope
     | nil => exact absurd listed this
     | cons => rw [listed] at empty; cases empty
 
+/-- What a unit `Step.enabledUnits` lists names, whichever it is: a signal unit a queued signal, a token unit a queued
+token while no signal is queued, and an idle check one of the scope occurrences it was handed. None reads breadth
+order or token age, so a walk over these facts covers every pick of the closure relation. -/
+theorem mem_enabledUnits {s : State} {d : Option UnitKey} {idle : List ScopeOccurrence} {e : Enabled}
+    (member : e ∈ enabledUnits s d idle) :
+    match e with
+    | .signal unit next _ => s.queuedSignals[unit]? = some next
+    | .token unit token => s.queuedTokens[unit]? = some token ∧ firstBreadth s.queuedSignals = none
+    | .idle scope => scope ∈ idle := by
+  have listed : e ∈ signalsOf (headsOf s) ∨
+      e ∈ s.queuedTokens.toList.map (fun (unit, token) => Enabled.token unit token) ++ idle.map .idle := by
+    have member := member
+    rw [enabledUnits_eq] at member
+    unfold enabledTail at member
+    split at member
+    · obtain ⟨_, _, found⟩ := Option.bind_eq_some_iff.mp (by assumption)
+      exact .inl (List.mem_singleton.mp member ▸ List.mem_of_find?_eq_some found)
+    · split at member
+      · exact .inl member
+      · exact .inr member
+  rcases listed with signal | rest
+  · obtain ⟨p, inside, rfl⟩ := mem_signalsOf.mp signal
+    exact mem_of_toList ((headsOf_spec s).within _ inside)
+  · simp only [List.mem_append, List.mem_map] at rest
+    cases e with
+    | signal => rcases rest with ⟨_, _, same⟩ | ⟨_, _, same⟩ <;> cases same
+    | token =>
+      refine ⟨?_, ?_⟩
+      · rcases rest with ⟨⟨_, _⟩, inside, same⟩ | ⟨_, _, same⟩ <;> cases same
+        exact mem_of_toList inside
+      · cases first : firstBreadth s.queuedSignals with
+        | none => rfl
+        | some p =>
+          obtain ⟨_, _, same⟩ := (enabled_heads (d := d) (idle := idle) (firstBreadth_mem first)).1 _ member
+          cases same
+    | idle =>
+      rcases rest with ⟨_, _, same⟩ | ⟨_, inside, same⟩ <;> cases same
+      exact inside
+
 /-- A signal unit's batch is the unit that queued it. -/
 theorem batchOf_signalUnit (unit : UnitKey) (index : Nat) : batchOf (unit.signalUnit index) = unit := by
   unfold batchOf

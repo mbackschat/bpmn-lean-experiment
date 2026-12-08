@@ -265,7 +265,7 @@ the issuer the body started with, leaves `carried` under the run log that record
 structure RidesLog (hooks : Hooks) (carried : RunLog → Program → State → Prop)
     (side : TreeMap UnitKey Transition compare → RunLog → UnitKey → Program → State → Prop) : Prop where
   contract : ∀ T log unit, Laws.Step.HookContract hooks (side T log unit)
-  phases : ∀ T log unit, Laws.Step.BodyPhases (side T log unit)
+  phases : ∀ T log unit, Laws.Step.BodyPhases (side T log unit) .settle
   pipeline : ∀ T log unit, Laws.Step.PipelinePhases (side T log unit)
   kept : ∀ T log unit program s, side T log unit program s → WellFormed program s ∧ BeginsKept program T log unit s
   clock : ∀ log program (s : State) atMs, carried log program s → carried log program { s with logicalTimeMs := atMs }
@@ -291,7 +291,7 @@ theorem ridesLog_self {hooks : Hooks}
       WellFormed program s ∧ BeginsKept program T log unit s) :
     RidesLog hooks (fun _ _ _ => True) fun T log unit program s => WellFormed program s ∧ BeginsKept program T log unit s where
   contract := contract
-  phases := phases
+  phases T log unit := (phases T log unit).settle
   pipeline := pipeline
   kept _ _ _ _ _ held := held
   clock _ _ _ _ _ := trivial
@@ -389,8 +389,8 @@ include contract wellFormed formed formedPipeline framing facts carries in
 theorem logged_micro {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {body : State → Outcome} {before after : State} (holds : Logged ctx.program log before)
     (held : carried log ctx.program before) (between : Laws.Step.Between before)
-    (byBody : ∀ (keep : Program → State → Prop), Laws.Step.HookContract hooks keep → Laws.Step.BodyPhases keep →
-      keep ctx.program { before with issuing := unit, issueNext := 0 } →
+    (byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract hooks keep →
+      Laws.Step.BodyPhases keep pick → keep ctx.program { before with issuing := unit, issueNext := 0 } →
       ∀ next, body { before with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body before = .ok after) :
     (Logged ctx.program (log.record unit) after ∧ carried (log.record unit) ctx.program after) ∧
@@ -449,8 +449,8 @@ theorem logged_settles {ctx : Ctx} {unit issuer : UnitKey} {cause : Cause} {elem
     {start moved : State} {settled : State × RunLog}
     (started : WellFormed ctx.program start ∧ BeginsKept ctx.program ∅ {} issuer start)
     (held : carried {} ctx.program start) (between : Laws.Step.Between start)
-    (byBody : ∀ (keep : Program → State → Prop), Laws.Step.HookContract hooks keep → Laws.Step.BodyPhases keep →
-      keep ctx.program { start with issuing := unit, issueNext := 0 } →
+    (byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract hooks keep →
+      Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element State.root body start = .ok moved)
     (settling : settle hooks ctx closureBound closureWorkBound (RunLog.record {} unit) moved =

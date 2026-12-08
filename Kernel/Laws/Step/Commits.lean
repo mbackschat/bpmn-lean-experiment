@@ -179,7 +179,7 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
         (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
           (.ofRoot .seed)) = .ok start ∧
       ∃ (element : Option ElementId) (body : State → Outcome),
-      (∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+      (∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
         keep (inputCtx hooks program (.start payload)).program { start with issuing := .ofRoot .input, issueNext := 0 } →
         ∀ next, body { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next →
           keep (inputCtx hooks program (.start payload)).program next) ∧

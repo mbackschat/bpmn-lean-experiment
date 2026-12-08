@@ -464,7 +464,7 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
     (stands : request.scope ∈ scopeIds s) (roled : role = .element)
     (on : request.continuation = .multiInstance body) (held : NumberedBy below program queue)
     (nextAbove : ∀ o ∈ s.occurrences, ∀ index, s.issueNext ≤ index → below o.activation (.fresh s.issuing index))
-    (dequeued : Laws.Step.Dequeued program queue request s) :
+    (dequeued : Laws.Step.Dequeued .settle program queue request s) :
     NumberedBy below program (s.beginOccurrence request role sourceType).1 := by
   -- The closure took the begin off one queue under one key, leaving the other entries.
   obtain ⟨unit, found⟩ : ∃ unit, (queue.queuedSignals[unit]? = some (.begin request) ∧
@@ -519,8 +519,7 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
           exact ordered.keyedQueues unit' other request request' j q here found' forJ for_
         · exact (ordered.apart request' request q j (.inr batch) for_ unit' (.inl here) forJ).elim
     · -- a deferred begin, the last queued
-      obtain ⟨none, unit', log, rest₁⟩ := taken
-      obtain ⟨chosen, same⟩ := rest₁
+      obtain ⟨none, unit', ⟨log, chosen⟩, same⟩ := taken
       have here : queue.queuedTokens[unit']? = some (.begin request) := by
         rcases chosen with ⟨_, first⟩ | last
         · exact Laws.Step.earliest_mem first

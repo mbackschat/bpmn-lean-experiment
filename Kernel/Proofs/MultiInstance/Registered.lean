@@ -443,8 +443,8 @@ theorem numbering_withoutRecord {below : Issue → Issue → Prop} {program : Pr
 
 /-- A queued begin that begins no instance names no reservation of a body's element in one of its instances' scope
 occurrences, as the numbering of the queue it left holds. -/
-theorem reservedApart_of_dequeued {below : Issue → Issue → Prop} {program : Program} {queue s : State} {request : BeginRequest}
-    (held : NumberedBy below program queue) (dequeued : Laws.Step.Dequeued program queue request s) :
+theorem reservedApart_of_dequeued {below : Issue → Issue → Prop} {pick : Laws.Step.Pick} {program : Program} {queue s : State}
+    {request : BeginRequest} (held : NumberedBy below program queue) (dequeued : Laws.Step.Dequeued pick program queue request s) :
     ReservedApart s request := by
   have queuedHere : Laws.State.Queued queue request := by
     rcases dequeued.queued with ⟨unit, found, _⟩ | ⟨unit, found, _⟩
@@ -460,7 +460,7 @@ theorem numbered_begin {below : Issue → Issue → Prop} {program : Program} {s
     {sourceType : String} (apart : IdsUnique program) (formed : WellFormed program s)
     (stands : Laws.Step.ScopeStands s request.scope) (admitted : Laws.Step.Admitted s request)
     (assigned : role = roleOf program request)
-    (origin : Laws.Step.BeginOrigin (Composed below) program s request) (kept : Numbering below program s)
+    (origin : Laws.Step.BeginOrigin .settle (Composed below) program s request) (kept : Numbering below program s)
     (nextAbove : ∀ o ∈ s.occurrences, ∀ index, s.issueNext ≤ index → below o.activation (.fresh s.issuing index)) :
     NumberedBy below program (s.beginOccurrence request role sourceType).1 := by
   rcases origin with ⟨flows, fresh, _⟩ | ⟨queue, held, dequeued⟩
@@ -517,15 +517,15 @@ theorem framedNumbered_unmoved {below : Issue → Issue → Prop} {program : Pro
 theorem framedNumbered_begin {below : Issue → Issue → Prop} {program : Program} {s : State} {request : BeginRequest} {role : ActivationRole}
     {sourceType : String} (holds : Composed below program s) (stands : Laws.Step.ScopeStands s request.scope)
     (admitted : Laws.Step.Admitted s request) (assigned : role = roleOf program request)
-    (origin : Laws.Step.BeginOrigin (Composed below) program s request)
+    (origin : Laws.Step.BeginOrigin .settle (Composed below) program s request)
     (nextAbove : IdsUnique program →
       ∀ o ∈ s.occurrences, ∀ index, s.issueNext ≤ index → below o.activation (.fresh s.issuing index)) :
     FramedNumbered below program (s.beginOccurrence request role sourceType).1 :=
   ⟨⟨(runsFramed_stepAlongside _).begin s request role sourceType holds.1 stands admitted assigned
-      (origin.mono fun _ held => ⟨held.1, held.2.1.1⟩) holds.2.1.1,
+      (origin.free.mono fun _ held => ⟨held.1, held.2.1.1⟩) holds.2.1.1,
       fun apart => numbered_begin apart holds.1 stands admitted assigned origin holds.2.1 (nextAbove apart)⟩,
     (continued_stepAlongside _).begin s request role sourceType holds.1 stands admitted assigned
-      (origin.mono fun _ held => ⟨held.1, held.2.2⟩) holds.2.2⟩
+      (origin.free.mono fun _ held => ⟨held.1, held.2.2⟩) holds.2.2⟩
 
 /-- Moving the running batch under a unit key keeps `Composed`. -/
 theorem composed_queueBatch {below : Issue → Issue → Prop} {program : Program} {s : State} (unit : UnitKey)
@@ -658,11 +658,12 @@ theorem beginsKept_nextAbove {program : Program} {T : TreeMap UnitKey Transition
     exact frame
   exact fun o oIn index above => ⟨committedBelow_fresh _ _ _, ranBefore_next formed framed oIn above⟩
 
-/-- The phases a micro-step's body runs keep `Sided`: `BeginsKept` beside `WellFormed` by its own phases, and the
-numbering, the slot invariant and the continuations by what each operation keeps, a begin issuing above every
+/-- The phases a micro-step's body runs keep `Sided` under `Step.settle`'s order, whose order of a body's queued
+instance begins the numbering reads (`NumberedBy.beginInstance`): `BeginsKept` beside `WellFormed` by its own phases,
+and the numbering, the slot invariant and the continuations by what each operation keeps, a begin issuing above every
 activation (`beginsKept_nextAbove`). -/
 theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog) (unit : UnitKey) :
-    Laws.Step.BodyPhases (Sided T log unit) where
+    Laws.Step.BodyPhases (Sided T log unit) .settle where
   clock _ s atMs holds := ⟨((beginsKept_phases T log unit).clock _ s atMs ⟨holds.1, holds.2.1⟩).1,
     ((beginsKept_phases T log unit).clock _ s atMs ⟨holds.1, holds.2.1⟩).2, framedNumbered_unmoved holds.2.2⟩
   issuer _ _ holds := holds.1.issuer
@@ -711,7 +712,7 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
       (fun _ _ none => by cases none) holds.2.2)
   begin _ s request role sourceType holds stands admitted roled bodied assigned origin :=
     have begun := (beginsKept_phases T log unit).begin _ _ request role sourceType ⟨holds.1, holds.2.1⟩ stands admitted roled bodied assigned
-      (origin.mono fun _ held => ⟨held.1, held.2.1⟩)
+      (origin.free.mono fun _ held => ⟨held.1, held.2.1⟩)
     ⟨⟨begun.1.1, begun.1.2, framedNumbered_begin ⟨holds.1, holds.2.2⟩ stands admitted assigned
       (origin.mono fun _ held => ⟨held.1, held.2.2⟩) (beginsKept_nextAbove holds.1 holds.2.1)⟩, begun.2⟩
   reserve _ s element scope holds stands pending popped :=

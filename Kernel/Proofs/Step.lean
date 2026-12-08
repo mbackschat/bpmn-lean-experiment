@@ -17,6 +17,8 @@ public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Values
 public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.PlacedFrame
+public import Kernel.Proofs.Concurrency
+public import Kernel.Laws.Step.Bodied
 
 /-! # Proofs: composition over the registered hooks
 
@@ -118,13 +120,13 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     armGatewayIssued := fun _ _ occurrence gateway scope formed queued =>
       formed.queue.armGateway occurrence gateway scope queued
     endRecorded := fun _ _ status failure formed queued => formed.queue.ends status failure queued
-    admittedSignal := fun _ _ _ _ formed first => Laws.State.admitted_signal formed (Laws.Step.firstBreadth_mem first)
+    admittedSignal := fun _ _ _ _ formed found => Laws.State.admitted_signal formed found
     admittedToken := fun _ _ _ _ formed taken => by
       obtain ⟨_, found, rfl⟩ := taken.found
       exact Laws.State.admitted_token formed found
     completeQueued := fun _ _ _ _ _ _ formed completed => Laws.State.complete_unnamed formed completed
-    resumable := fun _ _ _ _ _ _ _ _ formed first => Laws.State.resumable_signal formed (Laws.Step.firstBreadth_mem first)
-    raisable := fun _ _ _ _ _ formed first => Laws.State.raisable_signal formed (Laws.Step.firstBreadth_mem first)
+    resumable := fun _ _ _ _ _ _ _ _ formed found => Laws.State.resumable_signal formed found
+    raisable := fun _ _ _ _ _ formed found => Laws.State.raisable_signal formed found
     housed := fun _ _ _ formed member => Laws.State.housed_wellFormed formed member
     issued := fun _ _ _ formed member => formed.issued.occurrences _ member
     keyed := fun _ _ formed => formed.distinct.items
@@ -734,6 +736,45 @@ theorem registered_startIs : Proofs.State.StartIsWellFormed Registry.hooks :=
 /-- Every instance a committed population run holds is well-formed under the registered hooks. -/
 theorem registered_populationKeeps : Proofs.State.PopulationKeepsWellFormed Registry.hooks :=
   Proofs.State.populationKeepsWellFormed registered_stepKeeps registered_startIs
+
+/-! ## The closure relation
+
+The closure relation runs any enabled unit where `Step.settle` runs one (`Concurrency.fire`), and an invariant whose
+phases hold whichever unit runs holds at every state it reaches (`Concurrency.reaches_carries`). The registered phases
+give `WellFormed` there, and the pairs beside it of the parked arrivals and of the running bodies from their hooks'
+obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. -/
+
+/-- `WellFormed` holds at every state the closure relation reaches under the registered hooks. -/
+theorem reaches_wellFormed {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.State.WellFormed ctx.program state) (between : Laws.Step.Between state) :
+    Laws.State.WellFormed ctx.program after ∧ Laws.Step.Between after :=
+  have contract := registered_contract registeredOps_wellFormed Proofs.State.stateFacts
+  Concurrency.reaches_carries contract phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held) reach holds between
+
+/-- The parked arrivals' pair holds at every state the closure relation reaches under the registered hooks, from their
+obligations (`Laws.Step.ParkedHooks`). -/
+theorem reaches_parked (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.ParkedInv ctx.program state) (between : Laws.Step.Between state) :
+    Laws.Step.ParkedInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries parks.contract (Laws.Step.phases_parked phases).toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_parkedSound parks bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) reach holds between
+
+/-- The running bodies' pair holds at every state the closure relation reaches under the registered hooks, from the
+pair's hook contract. -/
+theorem reaches_bodied (contract : Laws.Step.HookContract Registry.hooks Laws.Step.BodiedInv) {ctx : Ctx}
+    {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.BodiedInv ctx.program state) (between : Laws.Step.Between state) :
+    Laws.Step.BodiedInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries contract (Laws.Step.phases_bodied phases).toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract (Laws.Step.bodyPhases_bodied bodyPhases)
+      (Laws.Step.pipelinePhases_bodied pipelinePhases) Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) reach holds between
 
 /-! ## The cancellation lane
 

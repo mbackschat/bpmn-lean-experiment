@@ -291,68 +291,120 @@ theorem multiInstance_inj {body other : OccurrenceId} (same : Continuation.multi
     body = other := by
   injection same
 
-/-- With no signal queued, the closure took the queued `token` off `queue`, leaving `popped`: the one queued first under
-`orderInvariant` and the one queued last otherwise, by the closure's run log (`Step.nextToken`). -/
-def TokenTaken (program : Program) (queue : State) (token : Token) (popped : State) : Prop :=
-  firstBreadth queue.queuedSignals = none ∧ ∃ unit log,
-    ((program.options.branchSchedule = .orderInvariant ∧ earliest log queue.queuedTokens = some (unit, token)) ∨
-      latest log queue.queuedTokens = some (unit, token)) ∧
-    popped = (queue.takeToken unit)
+/-- How the closure picks the queued work it runs next: `settle` in `Step.settle`'s fixed order, the head of the
+signals in breadth-first key order (`Step.firstBreadth`), else the next token (`Step.nextToken`); `free` any queued
+signal, else any queued token, as the closure relation may (`Proofs.Concurrency.fire`). The walk is one over either
+(`FireStep`): an invariant whose phases hold under `free` holds whichever unit runs, and one that reads the fixed order,
+the numbering of a body's instances (`Proofs.MultiInstance.NumberedBy.beginInstance`), states its phases under
+`settle`. -/
+inductive Pick where
+  | settle
+  | free
 
-/-- The closure took the queued begin `request` off `queue`, leaving `popped`: the head `begin` signal, or the deferred
-begin it took off the work stack (`TokenTaken`). -/
-def Dequeued (program : Program) (queue : State) (request : BeginRequest) (popped : State) : Prop :=
-  (∃ unit, firstBreadth queue.queuedSignals = some (unit, .begin request) ∧
+/-- The closure under `pick` takes the signal `next` queued under `unit` off the queued signals `queued`. -/
+def Pick.TakesSignal (pick : Pick) (queued : TreeMap UnitKey Signal compare) (unit : UnitKey) (next : Signal) : Prop :=
+  match pick with
+  | .settle => firstBreadth queued = some (unit, next)
+  | .free => queued[unit]? = some next
+
+/-- The closure under `pick` moves the `token` queued under `unit` of the queued tokens `queued`: under `settle` the
+one queued first under `orderInvariant` and the one queued last otherwise, by some run log (`Step.nextToken`). -/
+def Pick.MovesToken (pick : Pick) (program : Program) (queued : TreeMap UnitKey Token compare) (unit : UnitKey)
+    (token : Token) : Prop :=
+  match pick with
+  | .settle => ∃ log, (program.options.branchSchedule = .orderInvariant ∧ earliest log queued = some (unit, token)) ∨
+      latest log queued = some (unit, token)
+  | .free => queued[unit]? = some token
+
+/-- A signal the closure takes is queued under its unit. -/
+theorem Pick.TakesSignal.queued {pick : Pick} {queued : TreeMap UnitKey Signal compare} {unit : UnitKey}
+    {next : Signal} (picked : pick.TakesSignal queued unit next) : queued[unit]? = some next := by
+  cases pick with
+  | settle => exact firstBreadth_mem picked
+  | free => exact picked
+
+/-- A token the closure moves is queued under its unit. -/
+theorem Pick.MovesToken.queued {pick : Pick} {program : Program} {queued : TreeMap UnitKey Token compare}
+    {unit : UnitKey} {token : Token} (picked : pick.MovesToken program queued unit token) : queued[unit]? = some token := by
+  cases pick with
+  | settle =>
+    obtain ⟨_, ⟨-, first⟩ | last⟩ := picked
+    · exact earliest_mem first
+    · exact latest_mem last
+  | free => exact picked
+
+/-- With no signal queued, the closure under `pick` took the queued `token` off `queue`, leaving `popped`. -/
+def TokenTaken (pick : Pick) (program : Program) (queue : State) (token : Token) (popped : State) : Prop :=
+  firstBreadth queue.queuedSignals = none ∧
+    ∃ unit, pick.MovesToken program queue.queuedTokens unit token ∧ popped = queue.takeToken unit
+
+/-- The closure under `pick` took the queued begin `request` off `queue`, leaving `popped`: a `begin` signal, or a
+deferred begin it took off the work stack (`TokenTaken`). -/
+def Dequeued (pick : Pick) (program : Program) (queue : State) (request : BeginRequest) (popped : State) : Prop :=
+  (∃ unit, pick.TakesSignal queue.queuedSignals unit (.begin request) ∧
     popped = { queue with queuedSignals := queue.queuedSignals.erase unit }) ∨
-    TokenTaken program queue (.begin request) popped
+    TokenTaken pick program queue (.begin request) popped
 
 /-- A token the closure took was queued under the unit it erased. -/
-theorem TokenTaken.found {program : Program} {queue : State} {token : Token} {popped : State}
-    (taken : TokenTaken program queue token popped) :
-    ∃ unit, queue.queuedTokens[unit]? = some token ∧ popped = (queue.takeToken unit) := by
-  obtain ⟨-, unit, _, rest₁⟩ := taken
-  obtain ⟨chosen, same⟩ := rest₁
-  rcases chosen with ⟨-, first⟩ | last
-  · exact ⟨unit, earliest_mem first, same⟩
-  · exact ⟨unit, latest_mem last, same⟩
+theorem TokenTaken.found {pick : Pick} {program : Program} {queue : State} {token : Token} {popped : State}
+    (taken : TokenTaken pick program queue token popped) :
+    ∃ unit, queue.queuedTokens[unit]? = some token ∧ popped = (queue.takeToken unit) :=
+  let ⟨_, unit, picked, same⟩ := taken
+  ⟨unit, picked.queued, same⟩
+
+/-- A token taken under any pick is one taken under `free`. -/
+theorem TokenTaken.free {pick : Pick} {program : Program} {queue : State} {token : Token} {popped : State}
+    (taken : TokenTaken pick program queue token popped) : TokenTaken .free program queue token popped :=
+  let ⟨quiet, unit, picked, same⟩ := taken
+  ⟨quiet, unit, picked.queued, same⟩
 
 /-- A begin the closure took off a queue was queued there: as a signal or as a deferred token. -/
-theorem Dequeued.queued {program : Program} {queue : State} {request : BeginRequest} {popped : State}
-    (dequeued : Dequeued program queue request popped) :
+theorem Dequeued.queued {pick : Pick} {program : Program} {queue : State} {request : BeginRequest} {popped : State}
+    (dequeued : Dequeued pick program queue request popped) :
     (∃ unit, queue.queuedSignals[unit]? = some (.begin request) ∧
       popped = { queue with queuedSignals := queue.queuedSignals.erase unit }) ∨
     ∃ unit, queue.queuedTokens[unit]? = some (.begin request) ∧
       popped = (queue.takeToken unit) := by
-  rcases dequeued with ⟨unit, first, same⟩ | taken
-  · exact .inl ⟨unit, firstBreadth_mem first, same⟩
+  rcases dequeued with ⟨unit, picked, same⟩ | taken
+  · exact .inl ⟨unit, picked.queued, same⟩
   · exact .inr taken.found
 
 /-- Where a fresh begin's request comes from: the arrival of a flow token the closure took off a queue that keeps `inv`,
-which begins the element the token's flow ends at in the token's scope occurrence, arriving by that flow
-(`Step.arrive`), or a start input's begin, in the process root and by no flow, of a root-process start Event
-(`Program.children none`, `HookContract.startsFired`). An invariant that places what a token or a start begins, and the
-flow it arrived by, reads it (`Proofs.Former.foreign_incoming_rejected`). -/
+whichever queued token it took, which begins the element the token's flow ends at in the token's scope occurrence,
+arriving by that flow (`Step.arrive`), or a start input's begin, in the process root and by no flow, of a root-process
+start Event (`Program.children none`, `HookContract.startsFired`). An invariant that places what a token or a start
+begins, and the flow it arrived by, reads it (`Proofs.Former.foreign_incoming_rejected`). -/
 def FreshSource (inv : Program → State → Prop) (program : Program) (state : State) (request : BeginRequest) : Prop :=
   (∃ queue flow, inv program queue ∧ (program.target? flow = some request.element ∧ request.incoming = some flow) ∧
-    TokenTaken program queue (.flow flow request.scope) state) ∨
+    TokenTaken .free program queue (.flow flow request.scope) state) ∨
   (request.scope = State.root ∧ request.incoming = none ∧
     ∃ element ∈ program.children none, element.header.id = request.element)
 
 /-- Where a begin `Step` runs comes from: a fresh request that continues by its flows and names no reservation, made by
-an arrival or a start (`FreshSource`), or a queued begin the closure took off a state that keeps `inv`, which an
-invariant over the queued begins reads to place the begun occurrence among them. -/
-def BeginOrigin (inv : Program → State → Prop) (program : Program) (state : State) (request : BeginRequest) : Prop :=
+an arrival or a start (`FreshSource`), or a queued begin the closure under `pick` took off a state that keeps `inv`,
+which an invariant over the queued begins reads to place the begun occurrence among them. -/
+def BeginOrigin (pick : Pick) (inv : Program → State → Prop) (program : Program) (state : State)
+    (request : BeginRequest) : Prop :=
   (request.continuation = .flow ∧ request.reserved = none ∧ FreshSource inv program state request) ∨
-    ∃ queue, inv program queue ∧ Dequeued program queue request state
+    ∃ queue, inv program queue ∧ Dequeued pick program queue request state
 
 /-- An origin from states that keep `inv` is one from states that keep what `inv` implies of the same program. -/
-theorem BeginOrigin.mono {inv weaker : Program → State → Prop} {program : Program}
+theorem BeginOrigin.mono {pick : Pick} {inv weaker : Program → State → Prop} {program : Program}
     (implies : ∀ s, inv program s → weaker program s) {state : State} {request : BeginRequest}
-    (origin : BeginOrigin inv program state request) : BeginOrigin weaker program state request := by
+    (origin : BeginOrigin pick inv program state request) : BeginOrigin pick weaker program state request := by
   rcases origin with ⟨flows, fresh, (⟨queue, flow, held, target, taken⟩ | started)⟩ | ⟨queue, held, dequeued⟩
   · exact .inl ⟨flows, fresh, .inl ⟨queue, flow, implies _ held, target, taken⟩⟩
   · exact .inl ⟨flows, fresh, .inr started⟩
   · exact .inr ⟨queue, implies _ held, dequeued⟩
+
+/-- An origin under any pick is one under `free`. -/
+theorem BeginOrigin.free {pick : Pick} {inv : Program → State → Prop} {program : Program} {state : State}
+    {request : BeginRequest} (origin : BeginOrigin pick inv program state request) :
+    BeginOrigin .free inv program state request := by
+  rcases origin with fresh | ⟨queue, held, ⟨unit, picked, same⟩ | taken⟩
+  · exact .inl fresh
+  · exact .inr ⟨queue, held, .inl ⟨unit, picked.queued, same⟩⟩
+  · exact .inr ⟨queue, held, .inr taken.free⟩
 
 /-- What the completion pipeline needs of each phase it runs between closing the completing occurrence's own items and
 removing its record (`Step.complete`): the scope occurrences and the begun occurrences stay, and no open item is added,
@@ -517,12 +569,13 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
 closure reads of `inv`: the arming a queued signal asks for names issued identities, so one that `Step.stale` lets run
 finds them standing, and a host that stands begun in the scope occurrence it names; a queued begin is `Admitted` once it
 leaves the queue, and a queued completion completes no reservation a queued begin names; and a queued instance end
-records a failure exactly when it fails. The state operations' obligations are `Laws.State`'s. The phases only the
-completion pipeline runs are apart (`PipelinePhases`), and so is the reset that starts an input
-(`Laws.Step.running_keeps`): an invariant that counts an input's end facts holds across the pipeline only as a unit and
-from the input's start only (`Kernel.Laws.Step.Ends`), and so is ordering the journal at the input's end (`Phases`): an
-invariant that reads the order of the journal's facts cannot hold both before and after it. -/
-structure BodyPhases (inv : Program → State → Prop) : Prop where
+records a failure exactly when it fails. Each clause reads a queued signal or token whichever the closure takes, but a
+begin's, which reads where its request was taken under `pick` (`BeginOrigin`). The state operations' obligations are
+`Laws.State`'s. The phases only the completion pipeline runs are apart (`PipelinePhases`), and so is the reset that
+starts an input (`Laws.Step.running_keeps`): an invariant that counts an input's end facts holds across the pipeline
+only as a unit and from the input's start only (`Kernel.Laws.Step.Ends`), and so is ordering the journal at the input's
+end (`Phases`): an invariant that reads the order of the journal's facts cannot hold both before and after it. -/
+structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) : Prop where
   clock : ∀ program state atMs, inv program state → inv program { state with logicalTimeMs := atMs }
   /-- Signals leave the running batch: a micro-step's sole completion that `Step.absorb` runs. -/
   dequeue : ∀ program state signals, inv program state → signals.Sublist state.batchSignals →
@@ -548,22 +601,22 @@ structure BodyPhases (inv : Program → State → Prop) : Prop where
       ∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope
   endRecorded : ∀ program state status failure, inv program state → Signal.endInstance status failure ∈ Laws.State.allSignals state →
     (failure.isSome = true ↔ status = .failed)
-  /-- The closure's next signal or token, a begin, may begin once it leaves the queue. -/
+  /-- A queued signal or token, a begin, may begin once it leaves the queue, whichever the closure takes. -/
   admittedSignal : ∀ program state unit request, inv program state →
-    firstBreadth state.queuedSignals = some (unit, .begin request) →
+    state.queuedSignals[unit]? = some (.begin request) →
     Admitted { state with queuedSignals := state.queuedSignals.erase unit } request
-  admittedToken : ∀ program state request popped, inv program state → TokenTaken program state (.begin request) popped →
-    Admitted popped request
+  admittedToken : ∀ program state request popped, inv program state →
+    TokenTaken .free program state (.begin request) popped → Admitted popped request
   completeQueued : ∀ program state id leave writes rule, inv program state →
     Signal.complete id leave writes rule ∈ Laws.State.allSignals state →
     ∀ request, Laws.State.Queued state request → id ∉ Laws.State.names request
-  /-- The closure's next signal, a compensation, may end as it asks once it leaves the queue. -/
+  /-- A queued signal, a compensation, may end as it asks once it leaves the queue. -/
   resumable : ∀ program state scope activity trigger leave resume unit, inv program state →
-    firstBreadth state.queuedSignals = some (unit, .compensate scope activity trigger leave (some resume)) →
+    state.queuedSignals[unit]? = some (.compensate scope activity trigger leave (some resume)) →
     Laws.State.Resumable { state with queuedSignals := state.queuedSignals.erase unit } scope resume
-  /-- The closure's next signal, a raise, finds what its origin names and a settled host once it leaves the queue. -/
+  /-- A queued signal, a raise, finds what its origin names and a settled host once it leaves the queue. -/
   raisable : ∀ program state raised origin unit, inv program state →
-    firstBreadth state.queuedSignals = some (unit, .raise raised origin) →
+    state.queuedSignals[unit]? = some (.raise raised origin) →
     Laws.State.Raisable program { state with queuedSignals := state.queuedSignals.erase unit } origin ∧
       ∀ host, origin.host = some host → Laws.State.Settled { state with queuedSignals := state.queuedSignals.erase unit } host
   /-- An occurrence's scope occurrence stands. -/
@@ -611,12 +664,12 @@ structure BodyPhases (inv : Program → State → Prop) : Prop where
   request's start Event reservation stays beginnable, unclaimed and placed in the scope occurrence its begun occurrence
   runs in. The role is the request's (`Step.roleOf`): an Event's occurrence numbers under its element's counter
   (`Laws.Step.roleOf_event`), and a body only an element with a Multi-Instance envelope's (`Laws.Step.roleOf_body`); and
-  the request is fresh or was queued (`BeginOrigin`). -/
+  the request is fresh or was queued and taken under `pick` (`BeginOrigin`). -/
   begin : ∀ program state request role sourceType, inv program state → ScopeStands state request.scope →
     Admitted state request → (((program.element? request.element).bind (·.event?)).isSome = true → role = .element) →
     (role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) →
-    role = roleOf program request → BeginOrigin inv program state request →
+    role = roleOf program request → BeginOrigin pick inv program state request →
     inv program (state.beginOccurrence request role sourceType).1 ∧ ∀ id ∈ request.inner.toList,
       Laws.State.Beginnable (state.beginOccurrence request role sourceType).1
         (state.beginOccurrence request role sourceType).2.scope id ∧
@@ -635,6 +688,21 @@ structure BodyPhases (inv : Program → State → Prop) : Prop where
   cancellation may name reads (`Laws.Step.cancel_parkedSound`). -/
   cancel : ∀ program le state id, inv program state → Laws.State.Popped (inv program) (.cancel id) state →
     inv program (state.cancelOccurrence le id)
+
+/-- An origin under `settle` is one under any pick: `Step.settle`'s order takes queued work every pick may take. -/
+theorem BeginOrigin.ofSettle {pick : Pick} {inv : Program → State → Prop} {program : Program} {state : State}
+    {request : BeginRequest} (origin : BeginOrigin .settle inv program state request) :
+    BeginOrigin pick inv program state request := by
+  cases pick with
+  | settle => exact origin
+  | free => exact origin.free
+
+/-- Phases under any pick hold under `settle`. -/
+theorem BodyPhases.settle {inv : Program → State → Prop} {pick : Pick} (phases : BodyPhases inv pick) :
+    BodyPhases inv .settle :=
+  { phases with
+    begin := fun program state request role sourceType holds stands admitted roled bodied assigned origin =>
+      phases.begin program state request role sourceType holds stands admitted roled bodied assigned origin.ofSettle }
 
 /-- `BodyPhases` and what `Step.conclude` does once a micro-step's body has run: journal the draft and move the batches.
 Apart, so a micro-step's body is known to journal nothing (`Laws.Step.closureStep_concludes`), which an invariant that

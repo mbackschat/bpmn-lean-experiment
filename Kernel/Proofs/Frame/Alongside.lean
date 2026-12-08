@@ -433,7 +433,7 @@ structure BodyAlongside (program : Program) (rel : State → Prop) : Prop extend
   /-- A begin of the request's role, fresh or taken off a queue that kept `rel` (`Laws.Step.BeginOrigin`). -/
   begin : ∀ s request role sourceType, WellFormed program s → Laws.Step.ScopeStands s request.scope →
     Laws.Step.Admitted s request → role = Step.roleOf program request →
-    Laws.Step.BeginOrigin (fun program s => WellFormed program s ∧ rel s) program s request → rel s →
+    Laws.Step.BeginOrigin .free (fun program s => WellFormed program s ∧ rel s) program s request → rel s →
     rel (s.beginOccurrence request role sourceType).1
   cancel : ∀ le s id, WellFormed program s → rel s → rel (s.cancelOccurrence le id)
 

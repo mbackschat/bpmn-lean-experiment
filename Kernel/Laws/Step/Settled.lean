@@ -116,7 +116,7 @@ theorem settleFrom_settle (contract : HookContract hooks inv) (phases : ClosureP
     {fuel work : Nat} (holds : inv ctx.program start) (between : Between start)
     (unqueued : start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start)
     (seeded : Seeded hooks ctx start)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved) :

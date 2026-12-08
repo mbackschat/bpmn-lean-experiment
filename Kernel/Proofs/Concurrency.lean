@@ -4,6 +4,7 @@ public import Kernel.Laws.Step.Inputs
 public import Kernel.Laws.Data
 public import Kernel.Laws.Flow.Concurrent
 public import Kernel.Laws.Step.Waiting
+public import Kernel.Laws.Step.Commits
 
 /-! # Proofs: concurrency (P6)
 
@@ -426,6 +427,84 @@ theorem fire_cases {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : Clos
     dsimp only [fire] at fired
     obtain ⟨e, found, ran⟩ := Option.map_eq_some_iff.mp fired
     exact .inl ⟨e, List.mem_of_find?_eq_some found, List.find?_some found, ran⟩
+
+/-- **Every committed unit of the closure relation is a micro-step under `free`** (`Laws.Step.FireStep`): an enabled
+unit's queued signal or token, or idle check (`Laws.Step.mem_enabledUnits`), or, once none is enabled, a parked
+arrival's offer or the instance's completion. -/
+theorem fire_step {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit} {s after : State} {key : UnitKey}
+    (fired : fire hooks ctx d unit s = some (.ok (key, after))) : Laws.Step.FireStep .free hooks ctx key s after := by
+  have enabled : ∀ e ∈ Step.enabledUnits s d (Step.idleChecks ctx s), Step.runEnabled hooks ctx e s = .ok (key, after) →
+      Laws.Step.FireStep .free hooks ctx key s after := fun e member ran => by
+    have listed := Laws.Step.mem_enabledUnits member
+    cases e with
+    | signal =>
+      obtain ⟨same, stepped⟩ := Laws.Step.runEnabled_signal ran
+      subst same
+      exact .signal listed stepped
+    | token =>
+      obtain ⟨same, moved⟩ := Laws.Step.runEnabled_token ran
+      subst same
+      exact .token listed.2 listed.1 moved
+    | idle scope =>
+      obtain ⟨keyed, stepped⟩ := Laws.Step.runEnabled_idle ran
+      simp only [Laws.Step.idleChecks_eq] at listed
+      exact .idle (List.mem_filter.mp listed).1 keyed stepped
+  cases unit with
+  | offer index =>
+    dsimp only [fire] at fired
+    split at fired
+    · obtain ⟨waiting, _, offered⟩ := Option.bind_eq_some_iff.mp fired
+      split at offered
+      · cases offered
+      · cases offered
+      · rename_i found
+        split at offered
+        · cases offered
+        · rename_i keyed
+          obtain ⟨same, stepped⟩ := map_key_ok (Option.some.inj offered)
+          subst key
+          exact .offer (fun _ member => member) found keyed stepped
+    · cases fired
+  | finish =>
+    dsimp only [fire] at fired
+    split at fired
+    · split at fired
+      · obtain ⟨same, stepped⟩ := map_key_ok (Option.some.inj fired)
+        subst key
+        exact .finish stepped
+      · cases fired
+    · cases fired
+  | signal | token | idle =>
+    dsimp only [fire] at fired
+    obtain ⟨e, found, ran⟩ := Option.map_eq_some_iff.mp fired
+    exact enabled e (List.mem_of_find?_eq_some found) ran
+
+section Carries
+
+variable {hooks : Hooks} {inv base : Program → State → Prop}
+
+/-- **A committed unit of the closure relation keeps `inv`** between micro-steps, whichever enabled unit it runs, from
+phases that hold under `free` (`Laws.Step.fireStep_carries`). -/
+theorem fire_carries (contract : Laws.Step.HookContract hooks inv) (phases : Laws.Step.ClosurePhases inv)
+    (facts : Laws.Step.StateFacts) (pipeline : Laws.Step.PipelineKeeps hooks inv) (framing : Laws.Step.Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit}
+    {key : UnitKey} {state after : State} (holds : inv ctx.program state) (between : Laws.Step.Between state)
+    (fired : fire hooks ctx d unit state = some (.ok (key, after))) : inv ctx.program after ∧ Laws.Step.Between after :=
+  Laws.Step.fireStep_carries contract phases facts pipeline framing based holds between (fire_step fired)
+
+/-- **Every state the closure relation reaches keeps `inv`**, whichever enabled unit runs at each step. -/
+theorem reaches_carries (contract : Laws.Step.HookContract hooks inv) (phases : Laws.Step.ClosurePhases inv)
+    (facts : Laws.Step.StateFacts) (pipeline : Laws.Step.PipelineKeeps hooks inv) (framing : Laws.Step.Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog}
+    {state after : State} (reach : Reaches hooks ctx d log state d' log' after) (holds : inv ctx.program state)
+    (between : Laws.Step.Between state) : inv ctx.program after ∧ Laws.Step.Between after := by
+  induction reach with
+  | refl => exact ⟨holds, between⟩
+  | step _ fired _ ih =>
+    have next := fire_carries contract phases facts pipeline framing based holds between fired
+    exact ih next.1 next.2
+
+end Carries
 
 /-- **One unit of the closure relation carries the clause** (DC18 (D) at a step): from a quiet state whose waiting
 completions are pending, a unit that establishes (E) leaves a quiet state whose waiting completions are pending while

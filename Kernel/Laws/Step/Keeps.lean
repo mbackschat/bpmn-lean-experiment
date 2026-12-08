@@ -44,14 +44,14 @@ theorem microStep_preserves {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause 
 
 section Keeps
 
-variable {hooks : Hooks} {inv : Program → State → Prop}
+variable {hooks : Hooks} {inv : Program → State → Prop} {pick : Pick}
 
 /-! ### The bodies of `Step`
 
 Each phase keeps `inv` when the hooks and state operations it runs keep their obligations, read from what
 `Kernel.Laws.Step` says each committed body ran. -/
 
-theorem advanceClock_keeps (phases : BodyPhases inv) {program : Program} {at? : Option Nat} {state after : State}
+theorem advanceClock_keeps (phases : BodyPhases inv pick) {program : Program} {at? : Option Nat} {state after : State}
     (holds : inv program state) (ran : advanceClock at? state = .ok after) : inv program after := by
   rcases advanceClock_ok ran with same | ⟨atMs, moved⟩
   · exact same ▸ holds
@@ -71,7 +71,7 @@ theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookC
 
 /-- The completion pipeline keeps `inv`: its continuation comes from where the completion did, read off the states
 it ran through, which keep the scope occurrences and add no instance entry. -/
-theorem complete_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv) (pipeline : PipelinePhases inv)
+theorem complete_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (pipeline : PipelinePhases inv)
     (facts : StateFacts) : PipelineKeeps hooks inv := by
   intro ctx id leave writes rule state after holds free source _ ran
   obtain ⟨occurrence, sourceType, begun, pipeline⟩ := complete_ok ran
@@ -183,9 +183,9 @@ theorem dispatch_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurren
 
 /-- A begin keeps `inv`: it begins only in a scope occurrence that stands, hands the begun occurrence on and writes its
 start's values from a scope occurrence that stands. -/
-theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv) (facts : StateFacts) {ctx : Ctx}
+theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx}
     {request : BeginRequest} {state after : State} (holds : inv ctx.program state) (admitted : Admitted state request)
-    (origin : BeginOrigin inv ctx.program state request) (ran : begin hooks ctx request state = .ok after) :
+    (origin : BeginOrigin pick inv ctx.program state request) (ran : begin hooks ctx request state = .ok after) :
     inv ctx.program after := by
   obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := begin_ok ran
   have begunHolds := phases.begin _ state request (roleOf ctx.program request) sourceType holds (begin_scope ran) admitted
@@ -213,17 +213,17 @@ theorem admitted_fresh {state : State} {element : ElementId} {scope : ScopeOccur
   ⟨by simp [Laws.State.names], by simp [Laws.State.names], by simp [Laws.State.InnerPlaced],
     ⟨.flow, fun _ => .flow⟩⟩
 
-/-- The closure's next queued signal keeps `inv`: its work runs only once what it names stands, or changes nothing
-(`Laws.Step`'s queued work whose target is gone). -/
-theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv) (facts : StateFacts)
+/-- A queued signal the closure takes under `pick` keeps `inv`: its work runs only once what it names stands, or
+changes nothing (`Laws.Step`'s queued work whose target is gone). -/
+theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) {ctx : Ctx}
     {queue : State} {next : Signal} {unit : UnitKey} {after : State} (holds : inv ctx.program queue)
-    (heads : firstBreadth queue.queuedSignals = some (unit, next))
+    (picked : pick.TakesSignal queue.queuedSignals unit next)
     (ran : dispatchSignal hooks ctx next { queue with queuedSignals := queue.queuedSignals.erase unit } = .ok after) :
     inv ctx.program after := by
   have popped : inv ctx.program { queue with queuedSignals := queue.queuedSignals.erase unit } :=
     phases.unqueue _ _ _ holds
-  have found := firstBreadth_mem heads
+  have found := picked.queued
   have head : next ∈ Laws.State.allSignals queue := Laws.State.mem_allSignals_of found
   have stands : ∀ id, (∃ occurrence, State.occurrence? { queue with queuedSignals := queue.queuedSignals.erase unit } id =
       some occurrence) → OccurrenceStands { queue with queuedSignals := queue.queuedSignals.erase unit } id :=
@@ -241,11 +241,11 @@ theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases in
     exact contract.armGateway _ _ _ _ _ _ popped (stands _ (occurrence occurrenceIssued)) (scope scopeIssued) hosted
       ⟨queue, unit, holds, found, rfl⟩ ran
   | onRaise ran =>
-    obtain ⟨raisable, settled⟩ := phases.raisable _ _ _ _ _ holds heads
+    obtain ⟨raisable, settled⟩ := phases.raisable _ _ _ _ _ holds found
     exact contract.raise _ _ _ _ _ popped raisable settled ⟨queue, unit, holds, found, rfl⟩ ran
   | onBegin ran =>
-    exact begin_keeps contract phases facts popped (phases.admittedSignal _ _ _ _ holds heads)
-      (.inr ⟨queue, holds, .inl ⟨unit, heads, rfl⟩⟩) ran
+    exact begin_keeps contract phases facts popped (phases.admittedSignal _ _ _ _ holds found)
+      (.inr ⟨queue, holds, .inl ⟨unit, picked, rfl⟩⟩) ran
   | onComplete ran =>
     exact pipeline _ _ _ _ _ _ _ popped (fun request queued => phases.completeQueued _ _ _ _ _ _ holds head
       request (Laws.State.Queued.shrink (before := queue)
@@ -280,7 +280,7 @@ theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases in
   | onEndInstance => exact phases.endInstance _ _ _ _ _ popped (phases.endRecorded _ queue _ _ holds head)
   | onCompensate stands ran =>
     exact contract.compensate _ _ _ _ _ _ _ _ popped stands (fun _ same => phases.resumable _ _ _ _ _ _ _ _ holds
-      (same ▸ heads)) (fun _ _ _ same => ⟨queue, holds, .inr (.inl ⟨_, _, _, _, _, _, same ▸ head⟩)⟩)
+      (same ▸ found)) (fun _ _ _ same => ⟨queue, holds, .inr (.inl ⟨_, _, _, _, _, _, same ▸ head⟩)⟩)
       ⟨queue, unit, holds, found, rfl⟩ ran
   | onCompensationFailed stands ran => exact contract.failCompensation _ _ _ _ _ _ _ popped stands ran
   | onCompensationReady stands ran => exact contract.compensationReady _ _ _ _ _ _ popped stands ran
@@ -296,14 +296,15 @@ theorem completeIdleScope_keeps (contract : HookContract hooks inv) (facts : Sta
   · exact contract.completeCall _ _ _ _ _ _ _ holds member owned link ran
   · exact contract.completeBody _ _ _ _ _ _ _ holds owned ran
 
-/-- A parked join offered again keeps `inv`: its gateway's hook ran on the state the closure reached under the offer's
-unit as the issuer, for an occurrence that stands. -/
-theorem reoffer_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv) (facts : StateFacts) {ctx : Ctx}
-    {state : State} {gateway : ElementId} {scope : ScopeOccurrenceId} {named : OccurrenceId} {offered : State}
-    {unit : UnitKey} (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
-    (ran : reoffer? hooks ctx state = .ok (some (gateway, scope, named, offered)))
+/-- An offer of a parked arrival's join slot that fires keeps `inv`: its gateway's hook ran on the state the closure
+reached under the offer's unit as the issuer, for an occurrence that stands. -/
+theorem offer_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) (facts : StateFacts) {ctx : Ctx}
+    {state : State} {waiting : Parked} {slot : List Parked} {gateway : ElementId} {scope : ScopeOccurrenceId}
+    {named : OccurrenceId} {offered : State} {unit : UnitKey} (listed : ∀ w ∈ slot, w ∈ state.slots.parked)
+    (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
+    (ran : offerParked hooks ctx state waiting slot = .ok (some (gateway, scope, named, offered)))
     (keyed : UnitKey.offerUnit? named (offerRound state named) = some unit) : inv ctx.program offered := by
-  obtain ⟨_, occurrence, _, rest⟩ := reoffer_ok ran
+  obtain ⟨_, occurrence, _, rest⟩ := offerParked_ok listed ran
   obtain ⟨_, ⟨waiting, parked, named, gateway⟩, found, ⟨same, offerUnit, keyedOffer, offering⟩⟩ := rest
   subst same
   obtain rfl : offerUnit = unit := Option.some.inj (keyedOffer.symm.trans keyed)
@@ -313,7 +314,7 @@ theorem reoffer_keeps (contract : HookContract hooks inv) (phases : BodyPhases i
     (phases.parkedBegun _ _ _ _ holds parked member (same.trans named.symm))
     ⟨element, isGateway, .inr ⟨waiting, parked, named.trans same.symm, targeted⟩⟩ offering
 
-theorem transition_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv) {ctx : Ctx}
+theorem transition_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) {ctx : Ctx}
     {transition : State → Outcome} (runs : RunsTransition hooks ctx transition) {state after : State}
     (holds : inv ctx.program state) (ran : transition state = .ok after) : inv ctx.program after := by
   rcases runs with ⟨data, same⟩ | ⟨data, same⟩ | ⟨data, same⟩ | fires
@@ -349,7 +350,7 @@ theorem foldlM_keeps {α : Type} {program : Program} {f : State → α → Outco
     obtain ⟨mid, stepped, ran⟩ := bind_ok ran
     exact foldlM_keeps each rest mid after (each _ _ _ holds stepped) ran
 
-theorem absorb_keeps (phases : BodyPhases inv) (pipeline : PipelineKeeps hooks inv) {ctx : Ctx} {before : Nat}
+theorem absorb_keeps (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) {ctx : Ctx} {before : Nat}
     {state after : State} (holds : inv ctx.program state) (ran : absorb hooks ctx before state = .ok after) :
     inv ctx.program after := by
   rcases absorb_ok ran with same | ⟨_, _, _, absorbed⟩
@@ -499,7 +500,7 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
   exact ⟨phases.leaveUnit _ _ queued closed untabled, untabled, seedAbsent⟩
 
 /-- A micro-step whose body keeps `inv` and a side invariant concludes from a state that keeps both. -/
-theorem microStep_concludes {side : Program → State → Prop} (phases : BodyPhases inv) (pipeline : PipelineKeeps hooks inv)
+theorem microStep_concludes {side : Program → State → Prop} (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv)
     (sidePhases : BodyPhases side) (sidePipeline : PipelineKeeps hooks side) {ctx : Ctx} {unit : UnitKey}
     {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {state after : State}
     (byBody : ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next →
@@ -569,7 +570,7 @@ theorem microStep_carries (contract : HookContract hooks inv) (phases : ClosureP
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) :
@@ -589,15 +590,15 @@ theorem microStep_carries (contract : HookContract hooks inv) (phases : ClosureP
 end Walk
 
 /-- A moved token's micro-step concludes from a state that keeps `inv` and a side invariant, each under the unit as the
-issuer. -/
-theorem moveToken_concludes {side : Program → State → Prop} (contract : HookContract hooks inv) (phases : BodyPhases inv)
-    (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks side) (sidePhases : BodyPhases side)
-    (sidePipeline : PipelineKeeps hooks side) (facts : StateFacts) {ctx : Ctx} {unit : UnitKey} {token : Token}
-    {state after : State} (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
+issuer, the token taken under `pick`. -/
+theorem moveToken_concludes {side : Program → State → Prop} (contract : HookContract hooks inv)
+    (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks side)
+    (sidePhases : BodyPhases side) (sidePipeline : PipelineKeeps hooks side) (facts : StateFacts) {ctx : Ctx}
+    {unit : UnitKey} {token : Token} {state after : State} (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
     (sideHolds : side ctx.program { state with issuing := unit, issueNext := 0 })
     (admitted : ∀ request, token = .begin request → Admitted { state with issuing := unit, issueNext := 0 } request)
     (queue : State) (held : inv ctx.program queue) (sideHeld : side ctx.program queue)
-    (taken : TokenTaken ctx.program queue token { state with issuing := unit, issueNext := 0 })
+    (taken : TokenTaken pick ctx.program queue token { state with issuing := unit, issueNext := 0 })
     (ran : moveToken hooks ctx unit token state = .ok after) :
     ∃ mid cause element owner, (inv ctx.program mid ∧ side ctx.program mid) ∧
       conclude hooks ctx unit cause element owner mid = .ok after := by
@@ -606,16 +607,16 @@ theorem moveToken_concludes {side : Program → State → Prop} (contract : Hook
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next arrived => by
       obtain ⟨_, target, begun⟩ := arrive_ok arrived
       exact ⟨begin_keeps contract phases facts holds admitted_fresh
-          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, held, ⟨target, rfl⟩, taken⟩⟩) begun,
+          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, held, ⟨target, rfl⟩, taken.free⟩⟩) begun,
         begin_keeps sideContract sidePhases facts sideHolds admitted_fresh
-          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, sideHeld, ⟨target, rfl⟩, taken⟩⟩) begun⟩) (moveToken_flow ran)
+          (.inl ⟨rfl, rfl, .inl ⟨queue, flow, sideHeld, ⟨target, rfl⟩, taken.free⟩⟩) begun⟩) (moveToken_flow ran)
     exact ⟨mid, _, _, _, kept, concluded⟩
   | begin request =>
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline
       (fun _ dispatched => ⟨begin_keeps contract phases facts holds (admitted request rfl)
           (.inr ⟨queue, held, .inr taken⟩) (dispatchBegin_ok dispatched),
         begin_keeps sideContract sidePhases facts sideHolds (admitted request rfl)
-          (.inr ⟨queue, sideHeld, .inr taken⟩) (dispatchBegin_ok dispatched)⟩)
+          (.inr ⟨queue, sideHeld, .inr taken.free⟩) (dispatchBegin_ok dispatched)⟩)
       (moveToken_begin ran)
     exact ⟨mid, _, _, _, kept, concluded⟩
 
@@ -627,86 +628,134 @@ theorem moveToken_fresh {ctx : Ctx} {unit : UnitKey} {token : Token} {state afte
   | flow => exact ⟨(microStep_ok (moveToken_flow ran)).1, (microStep_ok (moveToken_flow ran)).2.1⟩
   | begin => exact ⟨(microStep_ok (moveToken_begin ran)).1, (microStep_ok (moveToken_begin ran)).2.1⟩
 
-/-- A closure micro-step runs a unit the closure has not run and that is not the seed's (`Step.microStep`, DC4). -/
-theorem closureStep_fresh {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after : State}
-    (step : ClosureStep hooks ctx log unit state after) :
+/-- **`Step.settle`'s micro-step is one under any pick**: its signal is the head in breadth-first key order, which is
+queued, its token the next by the run log, which is queued, and its idle check, offer and completion are ones `FireStep`
+admits without their guards. -/
+theorem ClosureStep.fire {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after : State}
+    (step : ClosureStep hooks ctx log unit state after) : FireStep pick hooks (settleCtx ctx log state) unit state after := by
+  cases step with
+  | signal _ heads ran =>
+    refine .signal ?_ ran
+    cases pick with
+    | settle => exact heads
+    | free => exact firstBreadth_mem heads
+  | token _ quiet next ran =>
+    refine .token quiet ?_ ran
+    cases pick with
+    | settle => exact ⟨log, (nextToken_mem next).2⟩
+    | free => exact (nextToken_mem next).1
+  | idle _ _ _ idle keyed ran => exact .idle (idleScope_mem idle) keyed ran
+  | reoffer _ _ _ _ offered keyed ran =>
+    obtain ⟨waiting, parked, stepped⟩ := reoffer_offered offered
+    exact .offer (fun _ member => List.mem_singleton.mp member ▸ parked) stepped keyed ran
+  | finish _ _ _ _ _ _ _ ran => exact .finish ran
+
+/-- A micro-step of the closure runs a unit the closure has not run and that is not the seed's (`Step.microStep`, DC4). -/
+theorem fireStep_fresh {ctx : Ctx} {unit : UnitKey} {state after : State} (step : FireStep pick hooks ctx unit state after) :
     state.transitions.contains unit = false ∧ unit ≠ .ofRoot .seed := by
   cases step with
-  | signal _ _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
-  | token _ _ _ ran =>
+  | signal _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
+  | token _ _ ran =>
     have fresh := moveToken_fresh ran
     rw [Laws.State.takeToken_eq] at fresh
     exact fresh
-  | idle _ _ _ _ _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
-  | reoffer _ _ _ _ _ _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
-  | finish _ _ _ _ _ _ _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
+  | idle _ _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
+  | offer _ _ _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
+  | finish ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
+
+/-- A closure micro-step runs a unit the closure has not run and that is not the seed's (`Step.microStep`, DC4). -/
+theorem closureStep_fresh {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after : State}
+    (step : ClosureStep hooks ctx log unit state after) :
+    state.transitions.contains unit = false ∧ unit ≠ .ofRoot .seed :=
+  fireStep_fresh (pick := .free) step.fire
+
+/-- **The walk**: a micro-step of the closure under `pick` concludes, under its unit, from a state that keeps `inv`,
+whose phases hold under `pick`, and a side invariant, whose phases hold whichever unit runs, under the unit as the
+issuer: a queued signal's, a moved token's, an idle scope occurrence's completion, a parked arrival's offer and the
+instance's completion. -/
+theorem fireStep_concludes {side : Program → State → Prop} (contract : HookContract hooks inv)
+    (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks side)
+    (sidePhases : BodyPhases side) (sidePipeline : PipelineKeeps hooks side) (facts : StateFacts) {ctx : Ctx}
+    {unit : UnitKey} {state after : State} (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
+    (sideHolds : side ctx.program { state with issuing := unit, issueNext := 0 })
+    (step : FireStep pick hooks ctx unit state after) :
+    ∃ mid cause element owner, (inv ctx.program mid ∧ side ctx.program mid) ∧
+      conclude hooks ctx unit cause element owner mid = .ok after := by
+  cases step with
+  | signal picked ran =>
+    obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline
+      (fun _ dispatched => ⟨signal_keeps contract phases facts pipeline holds picked dispatched,
+        signal_keeps (pick := .free) sideContract sidePhases facts sidePipeline sideHolds picked.queued dispatched⟩) ran
+    exact ⟨mid, _, _, _, kept, concluded⟩
+  | token quiet picked ran =>
+    have taken : TokenTaken pick ctx.program { state with issuing := unit, issueNext := 0 } _
+        { (state.takeToken unit) with issuing := unit, issueNext := 0 } :=
+      ⟨quiet, unit, picked, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq] <;> simp only [Laws.State.reachReported_def]⟩
+    exact moveToken_concludes contract phases pipeline sideContract sidePhases sidePipeline facts
+      (Laws.State.takeToken_issuing state unit unit 0 ▸ phases.untoken _ _ _ rfl holds)
+      (Laws.State.takeToken_issuing state unit unit 0 ▸ sidePhases.untoken _ _ _ rfl sideHolds)
+      (fun request same => phases.admittedToken _ _ _ _ holds (same ▸ taken.free)) _ holds sideHolds taken ran
+  | idle member _ ran =>
+    obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline
+      (fun _ completed => ⟨completeIdleScope_keeps contract facts holds member completed,
+        completeIdleScope_keeps sideContract facts sideHolds member completed⟩) ran
+    exact ⟨mid, _, _, _, kept, concluded⟩
+  | offer listed offered keyed ran =>
+    obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next made => by
+      simp only [Except.ok.injEq] at made
+      subst made
+      exact ⟨offer_keeps contract phases facts listed holds offered keyed,
+        offer_keeps sideContract sidePhases facts listed sideHolds offered keyed⟩) ran
+    exact ⟨mid, _, _, _, kept, concluded⟩
+  | finish ran =>
+    obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next ended => by
+      simp only [Except.ok.injEq] at ended
+      subst ended
+      exact ⟨phases.endInstance _ _ _ _ _ holds (by simp), sidePhases.endInstance _ _ _ _ _ sideHolds (by simp)⟩) ran
+    exact ⟨mid, _, _, _, kept, concluded⟩
 
 /-- A closure micro-step concludes, under its unit, from a state that keeps `inv` and a side invariant under the unit as
-the issuer: a queued signal's, a moved token's, an idle scope occurrence's completion, a parked join's offer and the
-instance's completion. -/
+the issuer: the walk (`fireStep_concludes`) under any pick, `Step.settle`'s order among them (`ClosureStep.fire`). -/
 theorem closureStep_concludes {side : Program → State → Prop} (contract : HookContract hooks inv)
-    (phases : BodyPhases inv) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks side)
+    (phases : BodyPhases inv pick) (pipeline : PipelineKeeps hooks inv) (sideContract : HookContract hooks side)
     (sidePhases : BodyPhases side) (sidePipeline : PipelineKeeps hooks side) (facts : StateFacts) {ctx : Ctx}
     {log : RunLog} {unit : UnitKey} {state after : State}
     (holds : inv ctx.program { state with issuing := unit, issueNext := 0 })
     (sideHolds : side ctx.program { state with issuing := unit, issueNext := 0 })
     (step : ClosureStep hooks ctx log unit state after) :
     ∃ mid cause element owner, (inv ctx.program mid ∧ side ctx.program mid) ∧
-      conclude hooks (settleCtx ctx log state) unit cause element owner mid = .ok after := by
-  cases step with
-  | signal _ heads ran =>
-    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := settleCtx ctx log state) phases pipeline sidePhases sidePipeline
-      (fun _ dispatched => ⟨signal_keeps contract phases facts pipeline holds heads dispatched,
-        signal_keeps sideContract sidePhases facts sidePipeline sideHolds heads dispatched⟩) ran
-    exact ⟨mid, _, _, _, kept, concluded⟩
-  | token _ quiet next ran =>
-    have taken : TokenTaken ctx.program { state with issuing := unit, issueNext := 0 } _
-        { (state.takeToken unit) with issuing := unit, issueNext := 0 } :=
-      ⟨quiet, unit, log, (nextToken_mem next).2, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq] <;> simp only [Laws.State.reachReported_def]⟩
-    exact moveToken_concludes (ctx := settleCtx ctx log state) contract phases pipeline sideContract sidePhases sidePipeline facts
-      (Laws.State.takeToken_issuing state unit unit 0 ▸ phases.untoken _ _ _ rfl holds)
-      (Laws.State.takeToken_issuing state unit unit 0 ▸ sidePhases.untoken _ _ _ rfl sideHolds)
-      (fun request same => phases.admittedToken _ _ _ _ holds (same ▸ taken)) _ holds sideHolds taken ran
-  | idle _ _ _ idle _ ran =>
-    have member := idleScope_mem idle
-    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := settleCtx ctx log state) phases pipeline sidePhases sidePipeline
-      (fun _ completed => ⟨completeIdleScope_keeps contract facts holds member completed,
-        completeIdleScope_keeps sideContract facts sideHolds member completed⟩) ran
-    exact ⟨mid, _, _, _, kept, concluded⟩
-  | reoffer _ _ _ _ offered keyed ran =>
-    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := settleCtx ctx log state) phases pipeline sidePhases sidePipeline (fun next made => by
-      simp only [Except.ok.injEq] at made
-      subst made
-      exact ⟨reoffer_keeps contract phases facts holds offered keyed,
-        reoffer_keeps sideContract sidePhases facts sideHolds offered keyed⟩) ran
-    exact ⟨mid, _, _, _, kept, concluded⟩
-  | finish _ _ _ _ _ _ _ ran =>
-    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := settleCtx ctx log state) phases pipeline sidePhases sidePipeline (fun next ended => by
-      simp only [Except.ok.injEq] at ended
-      subst ended
-      exact ⟨phases.endInstance _ _ _ _ _ holds (by simp), sidePhases.endInstance _ _ _ _ _ sideHolds (by simp)⟩) ran
-    exact ⟨mid, _, _, _, kept, concluded⟩
+      conclude hooks (settleCtx ctx log state) unit cause element owner mid = .ok after :=
+  fireStep_concludes (ctx := settleCtx ctx log state) contract phases pipeline sideContract sidePhases sidePipeline facts
+    holds sideHolds step.fire
 
 section Walk
 
 variable {base : Program → State → Prop}
+
+/-- A micro-step of the closure, whichever unit it runs, keeps `inv` between micro-steps. -/
+theorem fireStep_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey}
+    {state after : State} (holds : inv ctx.program state) (between : Between state)
+    (step : FireStep .free hooks ctx unit state after) : inv ctx.program after ∧ Between after := by
+  obtain ⟨unrun, unseeded⟩ := fireStep_fresh step
+  have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
+      { state with issuing := unit, issueNext := 0 } :=
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+      .refl _, .refl _, .refl _⟩
+  obtain ⟨mid, _, _, ⟨_, ⟨kept, framedMid⟩, concluded⟩⟩ := fireStep_concludes contract phases.toBodyPhases pipeline
+    (framing.contract _) (framing.body _) (framing.pipeline _) facts
+    (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
+  exact conclude_carries (b := { state with issuing := unit, issueNext := 0 }) contract phases framing rfl unrun unseeded
+    between.seed kept framedMid concluded
 
 /-- A closure micro-step keeps `inv` between micro-steps. -/
 theorem closureStep_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {unit : UnitKey}
     {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (step : ClosureStep hooks ctx log unit state after) : inv ctx.program after ∧ Between after := by
-  obtain ⟨unrun, unseeded⟩ := closureStep_fresh step
-  have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
-      { state with issuing := unit, issueNext := 0 } :=
-    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
-      .refl _, .refl _, .refl _⟩
-  obtain ⟨mid, _, _, ⟨_, ⟨kept, framedMid⟩, concluded⟩⟩ := closureStep_concludes contract phases.toBodyPhases pipeline
-    (framing.contract _) (framing.body _) (framing.pipeline _) facts
-    (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
-  exact conclude_carries (ctx := settleCtx ctx log state) (b := { state with issuing := unit, issueNext := 0 }) contract phases framing rfl unrun unseeded
-    between.seed kept framedMid concluded
+    (step : ClosureStep hooks ctx log unit state after) : inv ctx.program after ∧ Between after :=
+  fireStep_carries (ctx := settleCtx ctx log state) contract phases facts pipeline framing based holds between step.fire
 
 /-- The closure keeps `inv` between micro-steps. -/
 theorem settle_carries (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)

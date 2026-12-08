@@ -362,6 +362,33 @@ theorem runEnabled_signal {hooks : Hooks} {ctx : Ctx} {unit batch key : UnitKey}
     cases ran
     exact ⟨rfl, stepped⟩
 
+/-- A committed token unit (`Step.runEnabled`) moved its token under its own key, the token taken off the queue. -/
+theorem runEnabled_token {hooks : Hooks} {ctx : Ctx} {unit key : UnitKey} {token : Token} {state after : State}
+    (ran : runEnabled hooks ctx (.token unit token) state = .ok (key, after)) :
+    key = unit ∧ moveToken hooks ctx unit token (state.takeToken unit) = .ok after := by
+  simp only [runEnabled, bind, Except.bind, pure, Except.pure] at ran
+  split at ran
+  · cases ran
+  · rename_i moved
+    cases ran
+    exact ⟨rfl, moved⟩
+
+/-- A committed idle check (`Step.runEnabled`) completed its scope occurrence in one micro-step under its idle key. -/
+theorem runEnabled_idle {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrence} {state after : State} {key : UnitKey}
+    (ran : runEnabled hooks ctx (.idle scope) state = .ok (key, after)) :
+    UnitKey.idleUnit? scope.id = some key ∧
+      microStep hooks ctx key (.idle scope.id) scope.element scope.id (completeIdleScope hooks ctx scope) state = .ok after := by
+  simp only [runEnabled] at ran
+  split at ran
+  · cases ran
+  · rename_i unit keyed
+    simp only [bind, Except.bind, pure, Except.pure] at ran
+    split at ran
+    · cases ran
+    · rename_i stepped
+      cases ran
+      exact ⟨keyed, stepped⟩
+
 /-- Every unit `Step.runEnabled` commits is one micro-step under the key it returns. -/
 theorem runEnabled_microStep {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {state after : State} {key : UnitKey}
     (ran : runEnabled hooks ctx enabled state = .ok (key, after)) :
@@ -371,24 +398,11 @@ theorem runEnabled_microStep {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {st
     obtain ⟨rfl, stepped⟩ := runEnabled_signal ran
     exact ⟨_, _, _, _, _, stepped⟩
   | token unit token =>
-    simp only [runEnabled, bind, Except.bind, pure, Except.pure] at ran
-    split at ran
-    · cases ran
-    · rename_i moved
-      cases ran
-      cases token with
-      | flow => exact ⟨_, _, _, _, _, moveToken_flow moved⟩
-      | begin => exact ⟨_, _, _, _, _, moveToken_begin moved⟩
-  | idle scope =>
-    simp only [runEnabled] at ran
-    split at ran
-    · cases ran
-    · simp only [bind, Except.bind, pure, Except.pure] at ran
-      split at ran
-      · cases ran
-      · rename_i stepped
-        cases ran
-        exact ⟨_, _, _, _, _, stepped⟩
+    obtain ⟨rfl, moved⟩ := runEnabled_token ran
+    cases token with
+    | flow => exact ⟨_, _, _, _, _, moveToken_flow moved⟩
+    | begin => exact ⟨_, _, _, _, _, moveToken_begin moved⟩
+  | idle scope => exact ⟨_, _, _, _, _, (runEnabled_idle ran).2⟩
 
 /-- The work of a `begin` signal is its begin. -/
 theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
