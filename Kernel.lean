@@ -248,7 +248,10 @@ public import Kernel.Proofs.Compensation.Registered
 public import Kernel.Proofs.Compensation.Relation
 public import Kernel.Proofs.Compensation.Triggers
 public import Kernel.Proofs.Concurrency
+public import Kernel.Proofs.Concurrency.Bridge
 public import Kernel.Proofs.Concurrency.Closure
+public import Kernel.Proofs.Concurrency.Fans
+public import Kernel.Proofs.Concurrency.Ghost
 public import Kernel.Proofs.Concurrency.Join
 public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Calls
