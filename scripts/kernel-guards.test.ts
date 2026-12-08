@@ -356,6 +356,19 @@ end Kernel.Feature.Flow
   "Kernel/Laws/Other.lean": "module\ntheorem reduce : Step.step 0 = 0 := rfl\ntheorem opened : True := by simp [gateway]\n",
 }, /theorem bad in an executable module[\s\S]*decide in an executable module[\s\S]*rfl reduces Step[\s\S]*opens feature body gateway/u);
 
+test("guard 6 lets a Laws.Admission module open its admission body that a feature body shares a name with, only when qualified", () => {
+  const feature = "module\nnamespace Kernel.Feature.Subscriptions\ndef startInterrupts (declared : Bool) : Bool := declared\nend Kernel.Feature.Subscriptions\n";
+  const opening = (proof: string): string[] => proofPlacementFindings(fixture({
+    "Kernel/Feature/Subscriptions.lean": feature,
+    "Kernel/Laws/Admission/Subscriptions.lean": `module\ntheorem opened : True := by\n  ${proof}\n`,
+  }));
+  assert.deepEqual(opening("unfold Admission.Subscriptions.startInterrupts"), []);
+  assert.deepEqual(opening("simp only [Kernel.Admission.Subscriptions.startInterrupts]"), []);
+  for (const proof of ["unfold startInterrupts", "unfold Feature.Subscriptions.startInterrupts", "simp [Subscriptions.startInterrupts]"]) {
+    assert.match(opening(proof).join("\n"), /opens feature body startInterrupts of Subscriptions outside Laws\.Subscriptions/u, proof);
+  }
+});
+
 test("guard 6 rejects a literal longer than 50 lines and accepts `decide (a < b)`", () => {
   const long = `module\ndef big : List Nat := [\n${"  1,\n".repeat(60)}  1]\n`;
   seeded(proofPlacementFindings, { "Kernel/Publish.lean": long }, /literal spans \d+ lines/u);

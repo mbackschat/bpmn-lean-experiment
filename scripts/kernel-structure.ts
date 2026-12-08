@@ -253,13 +253,16 @@ function within(inner: string, outer: string): boolean {
  * module opens is opened by no other. An executable module's body is seen only by its own `Laws` module, so a body
  * edit is never an interface edit for anything else. Ownership follows the opener rather than the file's existence:
  * `Laws.Population.Timers` shares an executable submodule's name yet reads no body, and leaves it to
- * `Laws.Population`. */
+ * `Laws.Population`. The admission family has no executable root module, so `Laws.Admission` itself owns no body: each
+ * `Admission.<F>` body belongs to `Laws.Admission.<F>` (module table, KD4). */
 function importAllFindings(relative: string, source: string, openers: ReadonlyMap<string, readonly string[]>): string[] {
   const own = lawsPath(relative);
   return importsAll(source).flatMap((imported) => {
     if (own === undefined) return [`${relative}: import all outside Laws`];
     const body = imported.replace(/^Kernel\.(?:Feature\.)?/u, "");
-    if (!imported.startsWith("Kernel.") || !within(body, own)) return [`${relative}: import all ${imported} outside its own Laws module`];
+    if (!imported.startsWith("Kernel.") || !within(body, own) || own === "Admission") {
+      return [`${relative}: import all ${imported} outside its own Laws module`];
+    }
     const deeper = (openers.get(imported) ?? []).filter((other) => {
       const otherOwn = lawsPath(other);
       return otherOwn !== undefined && otherOwn !== own && within(otherOwn, own) && within(body, otherOwn);

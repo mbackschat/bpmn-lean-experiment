@@ -109,7 +109,11 @@ export function proofPlacementFindings(tree: KernelTree): string[] {
       const token = tokens[i];
       if (token === undefined) continue;
       const opensFeature = (name: string): void => {
-        const bare = name.split(".").at(-1) ?? name;
+        const segments = name.split(".");
+        // The scan resolves names lexically and sees no `open`: a qualifier through `Admission` names an admission body,
+        // which `Laws.Admission.<F>` opens (KD4), even where a feature body shares its last segment (`startInterrupts`).
+        if (segments.slice(0, -1).includes("Admission")) return;
+        const bare = segments.at(-1) ?? name;
         const family = featureBodies.get(bare);
         if (family !== undefined && family !== ownLaws) report(token.line, `opens feature body ${bare} of ${family} outside Laws.${family}`);
       };

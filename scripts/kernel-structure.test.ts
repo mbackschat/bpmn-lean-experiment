@@ -267,6 +267,21 @@ test("a Laws submodule opens the body of its namesake executable submodule and n
   ]);
 });
 
+test("a Laws.Admission module opens only its own admission module's body and that module's submodules", () => {
+  assert.deepEqual(shapeFindingsOf({
+    "Kernel/Laws/Admission/Subscriptions.lean": "module\nimport all Kernel.Admission.Subscriptions\nimport all Kernel.Admission.Subscriptions.Timers\n",
+    "Kernel/Laws/Admission/Flow.lean": "module\nimport all Kernel.Admission.Subscriptions\nimport all Kernel.Feature.Flow\n" +
+      "import all Kernel.AdmissionRegistry\nimport all Kernel.IL.Types\n",
+    "Kernel/Laws/Admission.lean": "module\nimport all Kernel.Admission.Flow\n",
+  }), [
+    "Kernel/Laws/Admission.lean: import all Kernel.Admission.Flow outside its own Laws module",
+    "Kernel/Laws/Admission/Flow.lean: import all Kernel.Admission.Subscriptions outside its own Laws module",
+    "Kernel/Laws/Admission/Flow.lean: import all Kernel.AdmissionRegistry outside its own Laws module",
+    "Kernel/Laws/Admission/Flow.lean: import all Kernel.Feature.Flow outside its own Laws module",
+    "Kernel/Laws/Admission/Flow.lean: import all Kernel.IL.Types outside its own Laws module",
+  ]);
+});
+
 test("a body its namesake Laws submodule opens is opened by no other Laws module", () => {
   assert.deepEqual(shapeFindingsOf({
     "Kernel/Laws/Step.lean": "module\nimport all Kernel.Step\nimport all Kernel.Step.Jobs\nimport all Kernel.Step.Stale\n",
