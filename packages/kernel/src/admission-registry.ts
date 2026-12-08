@@ -791,27 +791,31 @@ export const checkSequence: readonly Check[] = [
   Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts,
 ];
 
-const before = (check: Check): readonly Check[] => checkSequence.slice(0, checkSequence.indexOf(check));
+/** The checks before `check` in `checkSequence` that later checks read: every one but the three nothing reads. */
+const before = (check: Check): readonly Check[] => checkSequence.slice(0, checkSequence.indexOf(check))
+  .filter((entry) => entry !== Check.Executable && entry !== Check.RetainedExtensions && entry !== Check.DecisionResources);
 
 /**
- * The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). Every earlier check is the
- * default, which is the guarantee a check had when admission stopped at the first refusal. The Message and Signal name
- * checks and the deployment facts read only names and facts the reader recorded, never an element's admitted shape, so
- * they need only the model-wide checks before `flows`, and report beside an element's refusal.
+ * The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). References gate every check
+ * that looks an element, a flow or a scope up, since each lookup assumes they resolve; membership and the profile options
+ * gate every check after them, which read admitted scopes and options. A process level's executable mark, the
+ * declarations, the retained extensions and the DMN resources read only their own data, so they need no earlier check.
+ * No later check reads the mark, a retained extension or a resource's admitted shape (an element reads only whether
+ * its decision exists), so their refusals are reported beside the elements'; a later check may read a declaration's
+ * ItemDefinition, so it keeps that prerequisite. The Message and Signal name checks and the deployment facts read only
+ * names and facts the reader recorded, never an element's admitted shape, so they need only the model-wide checks
+ * before `flows`, and report beside an element's refusal.
  */
 function prerequisites(check: Check): readonly Check[] {
   switch (check) {
-    case Check.MessageNames:
-    case Check.SignalDeclarations:
-    case Check.DeploymentFacts:
-      return before(Check.Flows);
     case Check.References:
-    case Check.Membership:
-    case Check.Options:
     case Check.Executable:
     case Check.Declarations:
     case Check.RetainedExtensions:
     case Check.DecisionResources:
+      return [];
+    case Check.Membership:
+    case Check.Options:
     case Check.CalledProcesses:
     case Check.EventSubProcesses:
     case Check.Flows:
@@ -822,6 +826,10 @@ function prerequisites(check: Check): readonly Check[] {
     case Check.CompensationOrder:
     case Check.StartConditions:
       return before(check);
+    case Check.MessageNames:
+    case Check.SignalDeclarations:
+    case Check.DeploymentFacts:
+      return before(Check.Flows);
   }
   return assertNever(check);
 }

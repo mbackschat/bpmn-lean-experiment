@@ -264,19 +264,31 @@ test("registry: every refused element is reported in program order, and the firs
 });
 
 test("registry: a refused check skips every check that reads its guarantee, and the report says which", () => {
-  // The default prerequisite is every earlier check: an element's refusal skips the start, loop, fan-out, order and
-  // Conditional checks, which read admitted element shapes, but not the name checks and deployment facts.
+  // An element's refusal skips the start, loop, fan-out, order and Conditional checks, which read admitted element
+  // shapes, but not the name checks and deployment facts.
   const report = admitAll(decoded(twoSends(base())));
   assert.deepEqual(report.skipped, [Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions]);
 });
 
-test("registry: a dangling reference skips every later check", () => {
-  // References gate everything: every lookup a later check makes assumes they resolve.
+test("registry: a retained extension, a process not marked executable and a refused DMN resource skip no element check", () => {
+  // Nothing after those checks reads their guarantee, so each refusal is reported beside the elements' refusals.
+  const planted = { ...twoSends(base()), executable: false, retainedExtensions: [ttlRetained],
+    decisionResources: [{ sourceSha256: "0".repeat(64), namespace: "urn:other", expressionLanguage: null, decisions: [] }] };
+  const report = admitAll(decoded(planted));
+  assert.deepEqual(report.refusals.map((refusal) => [refusal.code, refusal.element]), [
+    ["process.notExecutable", (base().identity as Json).processId as string],
+    ["extension.retained", "Process_SimpleBooleanChoice"], ["decision.namespace", null],
+    ["work.send", "T"], ["work.send", "U"]]);
+  assert.deepEqual(report.skipped, [Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions]);
+});
+
+test("registry: a dangling reference skips every check that looks anything up", () => {
+  // Every lookup a later check makes assumes the references resolve; the executable marks, declarations, retained
+  // extensions and DMN resources look nothing up, so they still run.
   const dangling = { ...base(), flows: [...(base().flows as Json[]), flow("fx", "T", "Nowhere")] };
   const report = admitAll(decoded(dangling, true));
   assert.equal(report.refusals.length, 1);
-  assert.deepEqual(report.skipped, [Check.Membership, Check.Options, Check.Executable, Check.Declarations,
-    Check.RetainedExtensions, Check.DecisionResources, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows,
+  assert.deepEqual(report.skipped, [Check.Membership, Check.Options, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows,
     Check.Elements, Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions,
     Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts]);
 });

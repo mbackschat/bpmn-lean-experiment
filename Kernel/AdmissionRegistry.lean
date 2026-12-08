@@ -508,14 +508,26 @@ def sequence : List Check :=
     .calledProcesses, .eventSubProcesses, .flows, .elements, .processStarts, .loopInstances, .fanOut,
     .compensationOrder, .startConditions, .messageNames, .signalDeclarations, .deploymentFacts]
 
-/-- The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). Every earlier check is the
-default, which is the guarantee a check had when admission stopped at the first refusal. The Message and Signal name
-checks and the deployment facts read only names and facts the reader recorded, never an element's admitted shape, so
-they need only the model-wide checks before `flows`, and report beside an element's refusal. -/
+/-- The checks before `check` in `sequence` that later checks read: every one but the three nothing reads. -/
+def before (check : Check) : List Check :=
+  (sequence.takeWhile (· != check)).filter fun entry =>
+    entry != .executable && entry != .retainedExtensions && entry != .decisionResources
+
+/-- The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). References gate every check
+that looks an element, a flow or a scope up, since each lookup assumes they resolve; membership and the profile options
+gate every check after them, which read admitted scopes and options. A process level's executable mark, the
+declarations, the retained extensions and the DMN resources read only their own data, so they need no earlier check. No
+later check reads the mark, a retained extension or a resource's admitted shape (an element reads only whether its
+decision exists), so their refusals are reported beside the elements'; a later check may read a declaration's
+ItemDefinition, so it keeps that prerequisite. The Message and Signal name checks and the deployment facts read only
+names and facts the reader recorded, never an element's admitted shape, so they need only the model-wide checks before
+`flows`, and report beside an element's refusal. -/
 def prerequisites (check : Check) : List Check :=
   match check with
-  | .messageNames | .signalDeclarations | .deploymentFacts => sequence.takeWhile (· != .flows)
-  | _ => sequence.takeWhile (· != check)
+  | .references | .executable | .declarations | .retainedExtensions | .decisionResources => []
+  | .membership | .options | .calledProcesses | .eventSubProcesses | .flows | .elements | .processStarts
+  | .loopInstances | .fanOut | .compensationOrder | .startConditions => before check
+  | .messageNames | .signalDeclarations | .deploymentFacts => before .flows
 
 end Check
 
