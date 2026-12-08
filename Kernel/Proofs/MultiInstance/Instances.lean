@@ -274,23 +274,12 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
         have slot' := oldSlot i scope slot (at_ ▸ occBelow o inside)
         exact fields.1 ▸ (each base (baseIn _ _ slot')).2 scope (List.mem_of_getElem? slot') o inside at_
           (fields.2.1 ▸ named) role
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · exact fun r member => by
       rcases aRuns r member with mine | same
       · exact qs.looped r mine.1
       · subst same
         exact ⟨loop, fields.2.1 ▸ looped⟩
-  · exact fun r member scope active entry inside named => by
-      rw [aScopes] at inside
-      by_cases below : Laws.State.ScopeIssued state scope
-      · have old := oldEntry entry inside (named ▸ below)
-        rcases aRuns r member with mine | same
-        · exact qs.uncalled r mine.1 scope active entry old named
-        · subst same
-          obtain ⟨i, slot⟩ := List.mem_iff_getElem?.mp active
-          have slot' := oldSlot i scope slot below
-          exact qs.uncalled base (baseIn _ _ slot') scope (List.mem_of_getElem? slot') entry old named
-      · exact begun.uncalled entry inside fun old => below (named ▸ formed.issued.scopes entry old)
   · exact fun r member o inside on active => by
       rw [aOccs] at inside
       rcases aRuns r member with mine | same
@@ -557,9 +546,6 @@ theorem NumberedBy.narrow {below : Issue → Issue → Prop} {program : Program}
       obtain ⟨r', mine, parts⟩ := toOld r inside
       obtain ⟨_, _, named⟩ := parts
       exact named ▸ qs.looped r' mine
-    uncalled := fun r inside scope active entry present named => by
-      obtain ⟨r', mine, slots, _⟩ := toOld r inside
-      exact qs.uncalled r' mine scope (act r r' slots scope active) entry present named
     continued := fun r inside o present on active => by
       obtain ⟨r', mine, parts⟩ := toOld r inside
       obtain ⟨slots, same, named⟩ := parts

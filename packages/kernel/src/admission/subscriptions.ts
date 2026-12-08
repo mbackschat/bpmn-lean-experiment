@@ -457,6 +457,21 @@ export function eventSubProcess(start: Subscription, interrupting: boolean): str
   return eventSubProcessAfter({ errorCodes: new Set<string>(), escalations: [], cancels: [] }, start, interrupting);
 }
 
+/**
+ * An Event Sub-Process's start subscription, which its kind carries (`ScopeKind.eventSubProcess`) and the run reads
+ * (`feature/scopes.ts` `eventStart`), is the subscription of one of its start Events, `starts`, which admission reads there
+ * (`start`, `start.subProcessCombination` refusing a second). The IL carries both copies and `bpmn-source` writes them from
+ * one start Event, so a pair that differs, or a triggered Event Sub-Process without a start Event (BPMN 2.0.2 Table 10.86:
+ * it "MUST have a single Start Event"), would admit one subscription and run another (`scope.eventSubProcess.startDiffers`).
+ * Subscriptions compare structurally (`sameData`), as Lean compares their derived `Repr`, and by whether they catch Cancel
+ * (`catchView`), which the structure already tells apart: Lean's law carries `start.cancel`, which refuses the start
+ * Event's copy, to the kind's through that comparison, so no refusal of its own names a second element for one Cancel start.
+ */
+export function eventSubProcessStartEvent(start: Subscription, starts: readonly Subscription[]): string | null {
+  return starts.some((candidate) => catchView(candidate).cancel === catchView(start).cancel && sameData(candidate, start))
+    ? null : "scope.eventSubProcess.startDiffers";
+}
+
 /** The Event Sub-Processes one scope declares, as their starts in document order, taken together. */
 export function eventSubProcessDeclarations(starts: readonly (readonly [Subscription, boolean])[]): string | null {
   const seen: Declared = { errorCodes: new Set<string>(), escalations: [], cancels: [] };

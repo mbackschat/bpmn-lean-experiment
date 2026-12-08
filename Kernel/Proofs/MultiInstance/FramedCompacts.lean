@@ -157,6 +157,37 @@ theorem orderJournal_instancesUnowned (formed : WellFormed program state) (count
   rw [unowned old inside original held renamed renamedIn same]
   rfl
 
+/-- **`RunFramed.uncalled` across the commit** (`InstancesUncalled`, stated over its body): a standing instance's scope
+occurrence renames apart from every other issued one (`Laws.Step.renameScope_apart`), and the renaming keeps whether a
+scope occurrence roots a called instance. -/
+theorem orderJournal_instancesUncalled (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (instances : ∀ run ∈ state.slots.multiInstances, ∀ (index : Nat) (scope : ScopeOccurrenceId),
+      run.instances[index]? = some (.active scope) → ∃ entry ∈ state.scopes, entry.id = scope ∧ entry.parent = some run.scope)
+    (uncalled : ∀ run ∈ state.slots.multiInstances, ∀ scope, Iteration.active scope ∈ run.instances →
+      ∀ entry ∈ state.scopes, entry.id = scope → entry.calledInstance = none)
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
+    ∀ run ∈ after.slots.multiInstances, ∀ scope, Iteration.active scope ∈ run.instances →
+      ∀ entry ∈ after.scopes, entry.id = scope → entry.calledInstance = none := by
+  have ran := orderJournal_spec formed counted batches made
+  have facts := ordered_facts log formed counted batches
+  have counted := facts.counted
+  have issued := facts.issued
+  have rooted := facts.rooted
+  intro run member scope active entry entryIn named
+  obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
+  obtain ⟨original, held, rfl⟩ := renamed_active active
+  obtain ⟨index, indexed⟩ := List.mem_iff_getElem?.mp held
+  obtain ⟨slot, slotIn, slotId, -⟩ := instances old inside index original indexed
+  obtain ⟨renamed, renamedIn, rfl⟩ := compact_scope_eq ran entryIn
+  have same : renamed.id = original := by
+    rw [← slotId]
+    exact renameScope_apart counted rooted ((historic_of issued rooted).issued renamedIn) (List.mem_map_of_mem slotIn)
+      (by rw [slotId]; exact named)
+  change renamed.calledInstance.map _ = none
+  rw [uncalled old inside original held renamed renamedIn same]
+  rfl
+
 /-- **`RunFramed.unheld` across the commit** (`Laws.MultiInstance.InstancesUnheld`, stated over its body): a handler's
 context is an issued scope occurrence (`Laws.State.RunPlaced`), so it renames apart from a standing instance's. -/
 theorem orderJournal_instancesUnheld (formed : WellFormed program state) (counted : CountersFrom start state)

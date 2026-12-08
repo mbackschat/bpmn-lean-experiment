@@ -3,9 +3,10 @@ import Lean
 /-!
 Guards 17 and 18 of the [kernel architecture](../docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation),
 read from the built environment because who calls what and which state field a structure update writes are only
-visible after elaboration; guard 19, field liveness, is [its own scan](kernel-liveness.lean). The dispatch guards see
-matches and miss effects: nine completers passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes
-rather than matches.
+visible after elaboration; guard 19, field liveness, is [its own scan](kernel-liveness.lean), and KD8's proof estate
+(pairwise statements, ghost premises) [another](kernel-proof-estate.lean). The dispatch guards see matches and miss
+effects: nine completers passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes rather than
+matches.
 
 - One writer per effect (17): one writer per `Token` case, flow tokens emitted only by `Feature.Flow` and deferred begins
   stacked only by `Feature.MultiInstance`; variables are written only by `Feature.Data`; occurrences and activations are created and removed only by `Step` and `State`; the completion pipeline's hooks are
@@ -30,8 +31,11 @@ rather than matches.
   no unit's body reads when another ran. No iteration-order read of a unit-keyed map: an operation that reads a map's
   iteration order, which is its key order and no order of entry, applied at the unit key, only in the choices that break
   every tie by the key itself, the commit's sort by position then key, and the queued tokens' multiset view.
-- No pairwise proof estate (KD8 of [the rewrite-2 proposal](../docs/REWRITE-2-PROPOSAL.md)): no theorem, in any kernel
-  module, states one claim about two distinct `QueuingMechanism` constructors or two distinct wait kinds (`OpenKind`).
+- Raw flags (KD7, T4b D3 of [the rewrite-2 proposal](../docs/REWRITE-2-PROPOSAL.md)): only `Feature.Scopes.eventStart`
+  and `Admission.Scopes.eventSubProcess?` bind an Event Sub-Process's declared interrupting flag, in a definition's body,
+  a statement or a constructor, in `Laws` and `Proofs` as in admission and runtime; besides them only their laws, the
+  codecs and `Laws.Flow.Interrupts`, while a theorem equates it with an owner's reading. A law that bound the flag
+  itself skipped the Compensation exemption admission applies, so the two disagreed.
 
 Usage, after `./scripts/lake.sh build Kernel kernelRun`: `./scripts/lake.sh run scripts/kernel-effects.lean`.
 Prints one line per finding and exits 1 when it prints any. `--self-test` elaborates the fixture below with violations
@@ -521,40 +525,192 @@ def scan (config : Config) : MetaM Report := do
       findings := findings.push s!"G18: {count} match sites on {type}, above its budget of {budget}"
   pure { findings, sites }
 
-/-- The families KD8 keeps out of pairwise statements: the mechanisms that queue more than one unit in a closure, and
-the wait kinds. Commutation is proved once over footprints (`docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape`),
-so a theorem relating two members of one of them is the per-pair estate the first rewrite grew. -/
-def pairFamilies : List Name := [`Kernel.QueuingMechanism, `Kernel.OpenKind]
+/-- KD7's raw-flag rule (T4b D3): the flag a constructor's field carries, read only through its owners. -/
+structure RawFlagRule where
+  /-- The constructor and the position of the flag among its arguments. -/
+  constructor : Name
+  position : Nat
+  /-- The declarations that bind the flag, each with its own `Laws` module, whose theorems naming the owner state it. -/
+  owners : List (Name × Name)
+  /-- Law restatements over the IL a layer that may import no owner keeps, each admitted only while some theorem states
+  it `↔` a reading that names an owner. -/
+  bridged : List Name
+  /-- Modules that carry the field as data: the codecs. -/
+  carriers : List Name
 
-/-- The separate claims a statement makes: a conjunction's conjuncts, each under the binders and hypotheses above it,
-whose constants every claim below them shares. `∀ d, P (.timer d)) ∧ ∀ d, P (.message d)` is two claims, each about
-one wait kind, and proves no more than two theorems would; `P .timer → Q .message` is one claim relating both. -/
-partial def claims (statement : Expr) : List (Array Name) :=
-  match statement.consumeMData with
-  | .forallE _ domain body _ => (claims body).map (domain.getUsedConstants ++ ·)
-  | claim =>
-    if claim.isAppOfArity ``And 2 then claims claim.appFn!.appArg! ++ claims claim.appArg!
-    else [claim.getUsedConstants]
+/-- The interrupting flag of an Event Sub-Process: admission and runtime read it through `startInterrupts`, which
+exempts a Compensation start (BPMN 2.0.2 Table 10.87), so a reader of the declared flag that skips its owners is a
+second reading, which made the law remove a Compensation handler's parent interior where admission does not (T4b D3).
+`Laws.Flow.Interrupts` restates the reading over the IL because the law walk's module may import no admission module. -/
+def rawFlagRule : RawFlagRule :=
+  { constructor := `Kernel.ScopeKind.eventSubProcess, position := 1,
+    owners := [(`Kernel.Feature.Scopes.eventStart, `Kernel.Laws.Scopes),
+      (`Kernel.Admission.Scopes.eventSubProcess?, `Kernel.Laws.Admission.Scopes)],
+    bridged := [`Kernel.Laws.Flow.Interrupts], carriers := [`Kernel.IL.Codec] }
 
-/-- KD8: every kernel theorem one of whose claims names two distinct constructors of one `pairFamilies` type. A family
-missing from the environment fails, so a renamed type cannot read as clean. -/
-def pairwiseFindings (env : Environment) (moduleOf : Name → Option Name) : Array String := Id.run do
+/-- The flag argument of an application of the rule's constructor to its flag position. -/
+def flagArgument? (rule : RawFlagRule) (e : Expr) : Option Expr :=
+  if e.isAppOf rule.constructor && e.getAppNumArgs > rule.position then some (e.getArg! rule.position) else none
+
+/-- The occurrences of the loose bound variable `index` in `e`: all of them, and those in the flag position. -/
+partial def flagUses (rule : RawFlagRule) (e : Expr) (index : Nat) : Nat × Nat :=
+  let add (a b : Nat × Nat) : Nat × Nat := (a.1 + b.1, a.2 + b.2)
+  match e with
+  | .bvar i => if i == index then (1, 0) else (0, 0)
+  | .app .. =>
+    let own : Nat := match flagArgument? rule e with
+      | some (.bvar i) => if i == index then 1 else 0
+      | _ => 0
+    add (0, own) (e.getAppArgs.foldl (fun acc arg => add acc (flagUses rule arg index)) (flagUses rule e.getAppFn index))
+  | .lam _ domain body _ | .forallE _ domain body _ => add (flagUses rule domain index) (flagUses rule body (index + 1))
+  | .letE _ type value body _ =>
+    add (add (flagUses rule type index) (flagUses rule value index)) (flagUses rule body (index + 1))
+  | .mdata _ inner | .proj _ _ inner => flagUses rule inner index
+  | _ => (0, 0)
+
+/-- The binders below `offset` and above `offset + depth`, counted from the telescope's first, that stand in the flag
+position of the constructor somewhere in `e`. -/
+partial def flagBinders (rule : RawFlagRule) (depth : Nat) (e : Expr) (offset : Nat) : List Nat :=
+  match e with
+  | .app .. =>
+    let own : List Nat := match flagArgument? rule e with
+      | some (.bvar i) => if offset ≤ i && i < offset + depth then [depth - 1 - (i - offset)] else []
+      | _ => []
+    own ++ flagBinders rule depth e.getAppFn offset ++ e.getAppArgs.toList.flatMap (flagBinders rule depth · offset)
+  | .lam _ domain body _ | .forallE _ domain body _ =>
+    flagBinders rule depth domain offset ++ flagBinders rule depth body (offset + 1)
+  | .mdata _ inner => flagBinders rule depth inner offset
+  | _ => []
+
+/-- A telescope's length and its body. -/
+partial def telescope (e : Expr) (depth : Nat := 0) : Nat × Expr :=
+  match e with
+  | .forallE _ _ body _ => telescope body (depth + 1)
+  | .mdata _ inner => telescope inner depth
+  | body => (depth, body)
+
+/-- A parameter type that hands its argument the flag: the length of its telescope and the binders of that telescope
+standing in the flag position of the constructor in its result, as a matcher's, `casesOn`'s or `rec`'s alternative
+for the constructor does. -/
+def handedFlags (rule : RawFlagRule) (type : Expr) : Nat × List Nat :=
+  let (depth, body) := telescope type
+  (depth, (flagBinders rule depth body 0).eraseDups)
+
+/-- `(parameter, telescope length, flag binders)` for each parameter of a constant's type that hands on the flag. -/
+partial def handingParameters (rule : RawFlagRule) (type : Expr) (index : Nat := 0) : List (Nat × Nat × List Nat) :=
+  match type with
+  | .forallE _ domain body _ =>
+    let (depth, flags) := handedFlags rule domain
+    (if flags.isEmpty then [] else [(index, depth, flags)]) ++ handingParameters rule body (index + 1)
+  | .mdata _ inner => handingParameters rule inner index
+  | _ => []
+
+partial def stripLambdas (e : Expr) (most : Nat) (count : Nat := 0) : Nat × Expr :=
+  if count == most then (count, e) else
+    match e with
+    | .lam _ _ body _ => stripLambdas body most (count + 1)
+    | .mdata _ inner => stripLambdas inner most count
+    | _ => (count, e)
+
+/-- How `e` reads the flag: a binder in the flag position that the scope also reads; a flag position holding anything
+but a binder (a literal, a projection); an alternative handed the flag that reads it, or that is no lambda and so
+passes it on unseen. A binder only in the flag position (`∃ declared, kind = .eventSubProcess start declared`, a `_`
+pattern) reads nothing. -/
+partial def flagReads (rule : RawFlagRule) (handing : NameMap (List (Nat × Nat × List Nat))) (e : Expr) : List String :=
+  match e with
+  | .app .. =>
+    let function := e.getAppFn
+    let arguments := e.getAppArgs
+    let own : List String := match flagArgument? rule e with
+      | some (.bvar _) | none => []
+      | some other => [s!"puts {other} in the flag position"]
+    let handed : List String := match function.constName? >>= handing.find? with
+      | some parameters => parameters.flatMap fun (parameter, depth, flags) =>
+        match arguments[parameter]? with
+        | none => []
+        | some argument =>
+          let (bound, body) := stripLambdas argument depth
+          flags.filterMap fun flag =>
+            if bound ≤ flag then some s!"passes on the flag {function.constName!} binds"
+            else if body.hasLooseBVar (bound - 1 - flag) then some s!"reads the flag {function.constName!} binds"
+            else none
+      | none => []
+    own ++ handed ++ flagReads rule handing function ++ arguments.toList.flatMap (flagReads rule handing)
+  | .lam _ domain body _ | .forallE _ domain body _ =>
+    let (uses, flagged) := flagUses rule body 0
+    (if flagged > 0 && uses > flagged then ["binds the flag and reads it"] else []) ++
+      flagReads rule handing domain ++ flagReads rule handing body
+  | .letE _ type value body _ => flagReads rule handing type ++ flagReads rule handing value ++ flagReads rule handing body
+  | .mdata _ inner | .proj _ _ inner => flagReads rule handing inner
+  | _ => []
+
+/-- A lemma the equation compiler generated: its name ends as `Lean.Meta`'s reserved equation names do. -/
+def isEquationLemma (declaration : Name) : Bool :=
+  match declaration with
+  | .str _ last => isEqnReservedNameSuffix last || ["eq_def", "eq_unfold", "splitter"].contains last
+  | _ => false
+
+/-- The conclusion of a statement, under its binders. -/
+partial def conclusion : Expr → Expr
+  | .forallE _ _ body _ => conclusion body
+  | .mdata _ inner => conclusion inner
+  | e => e
+
+/-- KD7, raw flags (T4b D3): no declaration of a kernel module reads the flag `rule` names (a definition's type and
+body, a theorem's statement, an inductive's constructors; a proof's term is not a statement) but its owners; the
+owners' laws, theorems of the owner's own `Laws` module whose statements name it; the codecs; and each `bridged`
+restatement, while a theorem states it `↔` a reading naming an owner. A missing constructor or owner, an owner that
+reads no flag, and a bridged restatement with no bridge fail, so a rename cannot read as clean (guard 23). -/
+def rawFlagFindings (env : Environment) (moduleOf : Name → Option Name) (rule : RawFlagRule := rawFlagRule) :
+    Array String := Id.run do
+  let label := "KD7 raw flag"
+  unless env.contains rule.constructor do
+    return #[s!"{label}: {rule.constructor} is not in the environment, so the raw-flag scan read nothing"]
+  let handing : NameMap (List (Nat × Nat × List Nat)) := env.constants.fold (init := {}) fun found name info =>
+    if info.type.getUsedConstants.contains rule.constructor then
+      match handingParameters rule info.type with
+      | [] => found
+      | parameters => found.insert name parameters
+    else found
   let mut findings : Array String := #[]
-  let mut families : Array (Name × List Name) := #[]
-  for family in pairFamilies do
-    match env.find? family with
-    | some (.inductInfo info) => families := families.push (family, info.ctors)
-    | _ => findings := findings.push s!"KD8: {family} is not in the environment, so the pairwise scan read nothing"
-  let theorems := env.constants.fold (init := #[]) fun found declaration info =>
-    match info, moduleOf declaration with
-    | .thmInfo statement, some module => if (`Kernel).isPrefixOf module then found.push (declaration, module, statement.type) else found
-    | _, _ => found
-  for (declaration, module, statement) in theorems do
-    for claim in claims statement do
-      for (_, constructors) in families do
-        let named := constructors.filter claim.contains
-        if named.length ≥ 2 then
-          findings := findings.push s!"KD8 {module} {declaration}: one claim names {named}"
+  let mut ownerReads : NameSet := {}
+  let mut bridges : NameSet := {}
+  for (declaration, info) in env.constants.toList do
+    let some module := moduleOf declaration | continue
+    unless (`Kernel).isPrefixOf module && !isGenerated env declaration && !isEquationLemma declaration do continue
+    let statements : List Expr := match info with
+      | .defnInfo value => [value.type, value.value]
+      | .thmInfo value => [value.type]
+      | .inductInfo value => value.type :: value.ctors.filterMap fun ctor => (env.find? ctor).map (·.type)
+      | .opaqueInfo value => [value.type]
+      | .axiomInfo value => [value.type]
+      | _ => []
+    if let .thmInfo value := info then
+      let stated := conclusion value.type
+      if stated.isAppOfArity ``Iff 2 then
+        for restated in rule.bridged do
+          if stated.appFn!.appArg!.getAppFn.isConstOf restated &&
+              rule.owners.any (fun (owner, _) => stated.appArg!.getUsedConstants.contains owner) then
+            bridges := bridges.insert restated
+    let used := statements.any fun e => e.getUsedConstants.any fun c => c == rule.constructor || handing.contains c
+    unless used do continue
+    let reads := (statements.flatMap (flagReads rule handing)).eraseDups
+    if reads.isEmpty then continue
+    let user := privateToUserName declaration
+    if rule.owners.any (·.1 == user) then
+      ownerReads := ownerReads.insert user
+      continue
+    let ownerLaw := match info with
+      | .thmInfo value => rule.owners.any fun (owner, laws) => module == laws && value.type.getUsedConstants.contains owner
+      | _ => false
+    if ownerLaw || rule.bridged.contains user || rule.carriers.any (·.isPrefixOf module) then continue
+    findings := findings.push s!"{label} {module} {declaration}: {", ".intercalate reads} outside its owners"
+  for (owner, _) in rule.owners do
+    unless ownerReads.contains owner do
+      findings := findings.push s!"{label}: the owner {owner} reads no flag, so the raw-flag scan read nothing"
+  for restated in rule.bridged do
+    unless bridges.contains restated do
+      findings := findings.push s!"{label}: {restated} restates the flag's reading with no theorem equating it with an owner's"
   return findings
 
 def run (env : Environment) (config : Config) : IO Report :=
@@ -679,20 +835,6 @@ namespace Laws.State
 def lawWrite (state : State) : State := { state with batchTokens := [], occurrenceMap := [] }
 def lawLifecycle (state : State) : State := state.emit.beginOccurrence
 end Laws.State
-inductive QueuingMechanism where
-  | split
-  | instances
-inductive OpenKind where
-  | timer (detail : Nat)
-  | message (detail : Nat)
-def Awaits (_ : OpenKind) : Prop := True
-namespace Laws.State
-theorem bundledKinds : (∀ detail, Awaits (.timer detail)) ∧ ∀ detail, Awaits (.message detail) :=
-  ⟨fun _ => trivial, fun _ => trivial⟩
-theorem seededKindPair (detail : Nat) (_ : Awaits (.timer detail)) : Awaits (.message detail) := trivial
-theorem seededMechanismPair (queued : QueuingMechanism → Prop) (_ : queued .split) : queued .instances ∨ True :=
-  .inr trivial
-end Laws.State
 inductive Spine where
   | root
   | node (step : Nat) (path : List Nat) (depth : Nat) (fingerprint : UInt64) (parent : Spine)
@@ -738,6 +880,51 @@ def boundOnly : Nat → Element → Nat
   | 0, _ => 0
   | fuel + 1, element => boundOnly fuel element
 end Step
+inductive ScopeKind where
+  | embedded
+  | eventSubProcess (start : Nat) (interrupting : Bool)
+namespace Feature.Scopes
+def eventStart (kind : ScopeKind) : Option (Nat × Bool) := match kind with
+  | .embedded => none
+  | .eventSubProcess start interrupting => some (start, interrupting)
+def entersHandler (kind : ScopeKind) : Bool := match kind with
+  | .embedded => false
+  | .eventSubProcess _ _ => true
+def seededMatch (kind : ScopeKind) : Bool := match kind with
+  | .embedded => false
+  | .eventSubProcess _ interrupting => interrupting
+private def seededPrivateMatch (kind : ScopeKind) : Bool := match kind with
+  | .embedded => false
+  | .eventSubProcess _ interrupting => !interrupting
+def seededCases (kind : ScopeKind) : Bool := ScopeKind.casesOn (motive := fun _ => Bool) kind false fun _ flag => flag
+def seededPassed (kind : ScopeKind) : Bool := ScopeKind.casesOn (motive := fun _ => Bool) kind false fun _ => id
+end Feature.Scopes
+namespace Admission.Scopes
+def eventSubProcess? (kind : ScopeKind) : Option (Nat × Bool) := match kind with
+  | .embedded => none
+  | .eventSubProcess start interrupting => some (start, interrupting)
+def startInterrupts (start : Nat) (declared : Bool) : Bool := declared && start != 0
+end Admission.Scopes
+namespace Laws.Scopes
+theorem eventStart_of_kind {kind : ScopeKind} {start : Nat} {declared : Bool} (same : kind = .eventSubProcess start declared) :
+    Feature.Scopes.eventStart kind = some (start, declared) := by
+  subst same; rfl
+theorem seededOwnerFree {kind : ScopeKind} {start : Nat} {declared : Bool} (_ : kind = .eventSubProcess start declared) :
+    declared = declared := rfl
+end Laws.Scopes
+namespace Laws.Flow
+def Interrupts (kind : ScopeKind) : Prop := ∃ start declared, kind = .eventSubProcess start declared ∧ declared = true ∧ start ≠ 0
+def Handler (kind : ScopeKind) : Prop := ∃ start declared, kind = .eventSubProcess start declared
+def ThroughOwner (kind : ScopeKind) : Prop := ∃ start, Feature.Scopes.eventStart kind = some (start, true)
+def SeededRaw (kind : ScopeKind) : Prop := ∃ start declared, kind = .eventSubProcess start declared ∧ declared = true
+def SeededLiteral (kind : ScopeKind) : Prop := ∃ start, kind = .eventSubProcess start true
+end Laws.Flow
+namespace Laws.Admission.Subscriptions
+theorem interrupts_iff (kind : ScopeKind) : Laws.Flow.Interrupts kind ↔
+    ∃ start declared, Admission.Scopes.eventSubProcess? kind = some (start, declared) ∧
+      Admission.Scopes.startInterrupts start declared = true := by
+  cases kind <;> simp [Laws.Flow.Interrupts, Admission.Scopes.eventSubProcess?, Admission.Scopes.startInterrupts]
+end Laws.Admission.Subscriptions
 end Kernel
 "
 
@@ -745,7 +932,8 @@ end Kernel
 def fixtureModuleOf (declaration : Name) : Option Name :=
   let declaration := privateToUserName declaration
   let modules := [`Kernel.Step, `Kernel.Feature.Flow, `Kernel.Feature.Data, `Kernel.Feature.MultiInstance,
-    `Kernel.Feature.Work, `Kernel.IL.Types, `Kernel.Hooks, `Kernel.State, `Kernel.Laws.State]
+    `Kernel.Feature.Work, `Kernel.IL.Types, `Kernel.Hooks, `Kernel.State, `Kernel.Laws.State, `Kernel.Feature.Scopes,
+    `Kernel.Admission.Scopes, `Kernel.Laws.Scopes, `Kernel.Laws.Flow, `Kernel.Laws.Admission.Subscriptions]
   match modules.filter (·.isPrefixOf declaration) with
   | [] => if (`Kernel).isPrefixOf declaration then some `Kernel.IL.Types else none
   | head :: tail => some (tail.foldl (fun best module => if best.isPrefixOf module then module else best) head)
@@ -783,9 +971,14 @@ def fixtureContracts : List OrderContract :=
   [⟨`Kernel.Spine.same, cached, [`Kernel.Spine.path]⟩, ⟨`Kernel.Spine.seededPathFirst, cached, [`Kernel.Spine.path]⟩,
    ⟨`Kernel.Spine.seededCachedOnly, cached, [`Kernel.Spine.path]⟩]
 
-def expectedPairs : List String := [
-  "Kernel.Laws.State.seededKindPair: one claim names [Kernel.OpenKind.timer, Kernel.OpenKind.message]",
-  "Kernel.Laws.State.seededMechanismPair: one claim names [Kernel.QueuingMechanism.split, Kernel.QueuingMechanism.instances]"]
+def expectedRawFlags : List String := [
+  "Kernel.Feature.Scopes.seededMatch: reads the flag",
+  "Kernel.Feature.Scopes.seededPrivateMatch: reads the flag",
+  "Kernel.Feature.Scopes.seededCases: reads the flag Kernel.ScopeKind.casesOn binds",
+  "Kernel.Feature.Scopes.seededPassed: passes on the flag Kernel.ScopeKind.casesOn binds",
+  "Kernel.Laws.Scopes.seededOwnerFree: binds the flag and reads it",
+  "Kernel.Laws.Flow.SeededRaw: binds the flag and reads it",
+  "Kernel.Laws.Flow.SeededLiteral: puts Bool.true in the flag position"]
 
 def selfTest : IO UInt32 := do
   let base ← importModules #[{ module := `Init }] {} (loadExts := true)
@@ -814,16 +1007,31 @@ def selfTest : IO UInt32 := do
   if (joined.splitOn "Kernel.Laws").length > 1 then
     IO.eprintln "self-test: a Laws declaration was scanned as executable"
     failed := true
-  let pairs := "\n".intercalate (pairwiseFindings env fixtureModuleOf).toList
-  for expected in expectedPairs do
-    unless (pairs.splitOn expected).length > 1 do
-      IO.eprintln s!"self-test: the seeded pairwise statement was not reported: {expected}"
+  let raw := "\n".intercalate (rawFlagFindings env fixtureModuleOf).toList
+  for expected in expectedRawFlags do
+    unless (raw.splitOn expected).length > 1 do
+      IO.eprintln s!"self-test: the seeded raw-flag read was not reported: {expected}"
       failed := true
-  if (pairs.splitOn "bundledKinds").length > 1 then
-    IO.eprintln "self-test: a conjunction of one-kind claims was reported as pairwise"
+  for clean in ["eventStart:", "eventSubProcess?:", "entersHandler:", "eventStart_of_kind:", "Interrupts:", "Handler:",
+      "ThroughOwner:", "interrupts_iff:", "read nothing", "reads no flag", "no theorem"] do
+    if (raw.splitOn clean).length > 1 then
+      IO.eprintln s!"self-test: the raw-flag scan reported {clean}, which reads the flag only through its owners"
+      failed := true
+  -- A restatement no theorem bridges to an owner is a raw reader, and so fails twice; an owner reading no flag fails.
+  let unbridged := "\n".intercalate
+    (rawFlagFindings env fixtureModuleOf { rawFlagRule with bridged := [`Kernel.Laws.Flow.Handler] }).toList
+  for expected in ["Kernel.Laws.Flow.Handler restates the flag's reading with no theorem",
+      "Kernel.Laws.Flow.Interrupts: binds the flag and reads it outside its owners"] do
+    unless (unbridged.splitOn expected).length > 1 do
+      IO.eprintln s!"self-test: the raw-flag scan with an unbridged restatement did not report: {expected}"
+      failed := true
+  let idleOwner := rawFlagFindings env fixtureModuleOf
+    { rawFlagRule with owners := rawFlagRule.owners ++ [(`Kernel.Feature.Scopes.entersHandler, `Kernel.Laws.Scopes)] }
+  unless idleOwner.any (fun line => (line.splitOn "Kernel.Feature.Scopes.entersHandler reads no flag").length > 1) do
+    IO.eprintln "self-test: a raw-flag owner that reads no flag did not fail"
     failed := true
-  unless (pairwiseFindings base fixtureModuleOf).any (fun line => (line.splitOn "read nothing").length > 1) do
-    IO.eprintln "self-test: a pairwise scan of an environment with no kernel did not fail"
+  unless (rawFlagFindings base fixtureModuleOf).any (fun line => (line.splitOn "read nothing").length > 1) do
+    IO.eprintln "self-test: a raw-flag scan of an environment with no kernel did not fail"
     failed := true
   let empty ← run base { moduleOf := fixtureModuleOf, budgets := [], orderContracts, requireEveryGuardedType := false }
   unless empty.findings.any (fun line => (line.splitOn "read nothing").length > 1 || (line.splitOn "read no ").length > 1) do
@@ -831,7 +1039,7 @@ def selfTest : IO UInt32 := do
     failed := true
   if failed then
     IO.eprintln joined
-    IO.eprintln pairs
+    IO.eprintln raw
     return 1
   IO.println "kernel-effects self-test: every seeded violation was reported and the empty input failed"
   return 0
@@ -850,6 +1058,6 @@ unsafe def main (arguments : List String) : IO UInt32 := do
     (env.getModuleIdxFor? declaration).bind fun idx => env.header.moduleNames[idx.toNat]?
   let report ← run env { moduleOf, budgets, orderContracts, requireEveryGuardedType := true }
   for (type, count) in report.sites do IO.println s!"G18 sites {type}: {count}"
-  let lines := (report.findings ++ pairwiseFindings env moduleOf).toList.eraseDups.toArray.qsort (· < ·)
+  let lines := (report.findings ++ rawFlagFindings env moduleOf).toList.eraseDups.toArray.qsort (· < ·)
   for line in lines do IO.println line
   return if lines.isEmpty then 0 else 1

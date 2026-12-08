@@ -62,11 +62,16 @@ def beginsNext (options : ProfileOptions) (loop : MultiInstance) : Bool :=
 
 /-- An instance's result, given whether its work submits the output data item (`Kernel.Admission.Work.instanceBody`):
 a User Task's submission fills it, except that a submission installing variables (CIB-EXT-0005) needs none, since
-CIB's `TaskService.complete` sets each value through the instance's task execution; a Service Task's empty OutputSet
-fills neither an output data item nor an output collection, which body result effects (PC-MI-10) would. -/
-def instanceResult (submission : SubmissionRule) (submits : Bool) (loop : MultiInstance) : Option String :=
+CIB's `TaskService.complete` sets each value through the instance's task execution, unless the loop has an output
+collection under `MultiInstanceOutputs.aggregates`, which lists each instance's output data item (BPMN 2.0.2 §13.3.7);
+a Service Task's empty OutputSet fills neither an output data item nor an output collection, which body result effects
+(PC-MI-10) would. -/
+def instanceResult (options : ProfileOptions) (submits : Bool) (loop : MultiInstance) : Option String :=
   if submits then
-    if loop.outputDataItem.isNone && submission == .outputSet then some "multiInstance.outputDataItem" else none
+    if loop.outputDataItem.isNone && (options.submission == .outputSet ||
+        (options.multiInstanceOutputs == .aggregates && loop.outputCollection.isSome)) then
+      some "multiInstance.outputDataItem"
+    else none
   else if loop.outputDataItem.isSome || loop.outputCollection.isSome then some "multiInstance.instanceResult"
   else none
 
@@ -184,7 +189,7 @@ def activityLoop (options : ProfileOptions) (juel : Bool → Expression → Opti
     else if counters && [loop.inputDataItem, loop.inputDataItemName, loop.elementVariable].any
         (·.any multiInstanceCounterNames.contains) then
       some "multiInstance.itemNamedLikeCounter"
-    else (submits.bind (instanceResult options.submission · loop)) <|>
+    else (submits.bind (instanceResult options · loop)) <|>
       if !envelope.outputs.isEmpty || (!envelope.inputs.isEmpty && (ownInputNames options loop).isEmpty) then
         some "multiInstance.mappings"
       else counterTarget counters (envelope.inputs.map (·.target))

@@ -97,10 +97,13 @@ def starts (s : State) : List StartedFact :=
 
 /-- Every pending activation a process instance's name carries is in the issue table as an activation of the caller's
 instance, so the commit numbers it, before every activation in the instance it names (`Step.activationOrder`), and the
-name it resolves to carries none (KD5). -/
+name it resolves to carries none (KD5). A tabled `called` name holds a pending activation, as every one `calledBy`
+builds does, since `InstanceName.rename` keeps a `called` name without one: so a tabled name without a pending
+activation is `named` (`NameTabled.named_of_resolved`). -/
 def NameTabled (s : State) : InstanceName → Prop
   | .named _ => True
   | .called caller _ activation =>
+    (activation.isFresh || caller.unresolved) = true ∧
     (activation.isFresh = true →
       ∃ slot : ActivationSlot, s.issued[activation]? = some (.activation slot) ∧ slot.processInstance = caller) ∧
     NameTabled s caller
@@ -108,15 +111,23 @@ def NameTabled (s : State) : InstanceName → Prop
 theorem NameTabled.grow {s t : State} (table : TableGrows s t) : ∀ {name : InstanceName}, NameTabled s name →
     NameTabled t name
   | .named _, _ => trivial
-  | .called _ _ _, ⟨pending, caller⟩ =>
-    ⟨fun fresh => let ⟨slot, held, named⟩ := pending fresh; ⟨slot, table _ _ held, named⟩, NameTabled.grow table caller⟩
+  | .called _ _ _, ⟨pendingName, pending, caller⟩ =>
+    ⟨pendingName, fun fresh => let ⟨slot, held, named⟩ := pending fresh; ⟨slot, table _ _ held, named⟩,
+      NameTabled.grow table caller⟩
 
-/-- A name with no pending activation is tabled in any state. -/
-theorem NameTabled.of_resolved {t : State} : ∀ {name : InstanceName}, name.unresolved = false → NameTabled t name
-  | .named _, _ => trivial
-  | .called _ _ _, resolved => by
-    simp only [unresolved_called, Bool.or_eq_false_iff] at resolved
-    exact ⟨fun fresh => by simp [resolved.1] at fresh, NameTabled.of_resolved resolved.2⟩
+/-- A tabled name without a pending activation is its instance's identifier. -/
+theorem NameTabled.named_of_resolved {s : State} : ∀ {name : InstanceName}, NameTabled s name → name.unresolved = false →
+    ∃ id, name = .named id
+  | .named id, _, _ => ⟨id, rfl⟩
+  | .called _ _ _, ⟨pendingName, _, _⟩, resolved => by
+    rw [unresolved_called, pendingName] at resolved
+    cases resolved
+
+/-- The witness that tabling constrains a name's shape: a `called` name over committed parts is tabled in no state,
+since `calledBy` names that instance by its identifier. -/
+theorem not_nameTabled_called_committed (s : State) (id : String) (call : ElementId) (n : Nat) :
+    ¬ NameTabled s (.called (.named id) call (.committed n)) := fun ⟨pendingName, _, _⟩ => by
+  simp at pendingName
 
 /-- A called name over a tabled caller and a tabled activation is tabled. -/
 theorem calledBy_tabled {s : State} {caller : InstanceName} {call : ElementId} {activation : Issue}
@@ -126,36 +137,60 @@ theorem calledBy_tabled {s : State} {caller : InstanceName} {call : ElementId} {
     NameTabled s (caller.calledBy call activation) := by
   rcases calledBy_cases caller call activation with ⟨_, _, _, ⟨_, named⟩⟩ | pendingName
   · rw [named]; exact trivial
-  · rw [pendingName]; exact ⟨pending, tabled⟩
+  · rw [pendingName]
+    refine ⟨?_, pending, tabled⟩
+    cases fresh : activation.isFresh
+    · cases resolved : caller.unresolved
+      · obtain ⟨id, rfl⟩ := tabled.named_of_resolved resolved
+        cases activation with
+        | committed n => rw [calledBy_committed] at pendingName; cases pendingName
+        | fresh => simp at fresh
+      · rfl
+    · rfl
 
-/-- A renaming that keeps committed issues and numbers every tabled activation resolves a tabled name (KD5). -/
-theorem NameTabled.rename_resolved {s : State} {r : Issue → Issue} (committed : ∀ n, r (.committed n) = .committed n)
+/-- A renaming that keeps committed issues and numbers every tabled activation resolves a tabled name to its
+instance's identifier (KD5). -/
+theorem NameTabled.rename_eq_named {s : State} {r : Issue → Issue} (committed : ∀ n, r (.committed n) = .committed n)
     (numbered : ∀ activation slot, s.issued[activation]? = some (.activation slot) → (r activation).isFresh = false) :
-    ∀ {name : InstanceName}, NameTabled s name → (name.rename r).unresolved = false
-  | .named _, _ => by rw [rename_named, unresolved_named]
-  | .called caller call activation, ⟨pending, tabled⟩ => by
-    rw [rename_called]
-    split
-    · rw [unresolved_calledBy, NameTabled.rename_resolved committed numbered tabled, Bool.or_false]
+    ∀ {name : InstanceName}, NameTabled s name → ∃ id, name.rename r = .named id
+  | .named id, _ => ⟨id, rename_named r id⟩
+  | .called caller call activation, ⟨pendingName, pending, tabled⟩ => by
+    obtain ⟨id, named⟩ := NameTabled.rename_eq_named committed numbered tabled
+    have number : ∃ n, r activation = .committed n := by
       cases activation with
-      | committed n => rw [committed]; exact isFresh_committed n
+      | committed n => exact ⟨n, committed n⟩
       | fresh unit index =>
         obtain ⟨slot, held, -⟩ := pending (isFresh_fresh _ _)
-        exact numbered _ _ held
-    · rename_i resolved
-      simpa [unresolved_called] using resolved
+        have resolved := numbered _ _ held
+        cases moved : r (.fresh unit index) with
+        | committed n => exact ⟨n, rfl⟩
+        | fresh => rw [moved, isFresh_fresh] at resolved; cases resolved
+    obtain ⟨n, number⟩ := number
+    rw [rename_called]
+    simp only [pendingName, ↓reduceIte]
+    rw [named, number, calledBy_committed]
+    exact ⟨_, rfl⟩
+
+/-- Such a renaming resolves a tabled name (KD5). -/
+theorem NameTabled.rename_resolved {s : State} {r : Issue → Issue} (committed : ∀ n, r (.committed n) = .committed n)
+    (numbered : ∀ activation slot, s.issued[activation]? = some (.activation slot) → (r activation).isFresh = false)
+    {name : InstanceName} (tabled : NameTabled s name) : (name.rename r).unresolved = false := by
+  obtain ⟨id, named⟩ := tabled.rename_eq_named committed numbered
+  rw [named, unresolved_named]
 
 /-- Such a renaming's resolution of a tabled name is tabled in any state, so a commit's empty table holds it. -/
 theorem NameTabled.rename {s t : State} {r : Issue → Issue} (committed : ∀ n, r (.committed n) = .committed n)
     (numbered : ∀ activation slot, s.issued[activation]? = some (.activation slot) → (r activation).isFresh = false)
-    {name : InstanceName} (tabled : NameTabled s name) : NameTabled t (name.rename r) :=
-  .of_resolved (tabled.rename_resolved committed numbered)
+    {name : InstanceName} (tabled : NameTabled s name) : NameTabled t (name.rename r) := by
+  obtain ⟨id, named⟩ := tabled.rename_eq_named committed numbered
+  rw [named]
+  exact trivial
 
 /-- Under an empty issue table a tabled name is resolved: a committed state's names carry no pending activation. -/
 theorem NameTabled.resolved_of_empty {s : State} (empty : s.issued = ∅) :
     ∀ {name : InstanceName}, NameTabled s name → name.unresolved = false
   | .named _, _ => unresolved_named _
-  | .called _ _ activation, ⟨pending, tabled⟩ => by
+  | .called _ _ activation, ⟨_, pending, tabled⟩ => by
     rw [unresolved_called, NameTabled.resolved_of_empty empty tabled, Bool.or_false]
     cases fresh : activation.isFresh
     · rfl

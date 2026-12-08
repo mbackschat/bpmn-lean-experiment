@@ -14,7 +14,8 @@ ending a Conditional subscription reads its condition's names whatever the value
 other owners' guarded types give the walk (`Kernel.AdmissionRegistry.reading`) appear as constructor hypotheses on
 `Work`, `Throw`, `Trigger`, `ScopeKind` and `MultiInstanceMode`, never as a match. The relations assume admission's
 well-formed IL: identifiers unique (`il.reference`) and parents that resolve to enclosing Scopes
-(`Admission.Scopes.membership`), so the parent chain is finite. Nothing executable imports this module.
+(`Admission.Scopes.membership`), so the parent chain is finite (`ChainEnds`, which membership's `rooted` check
+establishes). Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -31,6 +32,12 @@ inductive Within (program : Program) : ElementId → ElementId → Prop where
       element.header.parent = some outer → Within program inner outer
   | trans {inner middle outer : ElementId} : Within program inner middle → Within program middle outer →
       Within program inner outer
+
+/-- `parent`'s chain reaches the process level within `fuel` Scopes, each an element the program holds. -/
+inductive ChainEnds (program : Program) : Nat → Option ElementId → Prop where
+  | top {fuel : Nat} : ChainEnds program fuel none
+  | up {fuel : Nat} {id : ElementId} {element : Element} : program.element? id = some element →
+      ChainEnds program fuel element.header.parent → ChainEnds program (fuel + 1) (some id)
 
 /-- `ancestor` is an element enclosing `element`. -/
 def Ancestor (program : Program) (element ancestor : Element) : Prop :=
@@ -127,9 +134,14 @@ def EventSubProcessStart (element : Element) (subscription : Subscription) : Pro
 
 def EventSubProcess (element : Element) : Prop := ∃ subscription, EventSubProcessStart element subscription
 
-/-- An interrupting Event Sub-Process, whose start removes everything else in its parent's interior. -/
+/-- An interrupting Event Sub-Process, whose start removes everything else in its parent's interior: declared
+interrupting and no Compensation start, to which BPMN 2.0.2 Table 10.87 does not apply the attribute
+(`Admission.Subscriptions.startInterrupts`). It is the one law that binds the declared flag outside the flag's owners
+(KD7's raw-flag rule), since this module may import no admission module: the raw-flag scan admits it only while
+`Laws.AdmissionRegistry.interrupts_iff_startInterrupts` equates it with the admission owner's reading. -/
 def Interrupts (element : Element) : Prop :=
-  ∃ header payload start, element.scope? = some (header, payload) ∧ payload.kind = .eventSubProcess start true
+  ∃ header payload start declared, element.scope? = some (header, payload) ∧
+    payload.kind = .eventSubProcess start declared ∧ declared = true ∧ start.trigger ≠ .compensation
 
 def Terminates (element : Element) : Prop := ∃ thrown, Thrown element thrown ∧ (throwView thrown).terminates = true
 

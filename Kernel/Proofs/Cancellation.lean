@@ -534,7 +534,7 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
       s.draft.ended = [])
     (fun log unit s s' holds closure => kept.2 _ log unit start s s' holds.1.1 holds.1.2 closure)
     (fun s holds => ⟨⟨⟨Laws.State.reports_wellFormed holds.1.1.1 [], Laws.Step.EndsKept.unreport s holds.1.1.2⟩,
-      holds.1.2.untabled, holds.1.2.seed⟩, holds.2⟩) _ _ _ moved settled
+      holds.1.2.untabled, holds.1.2.seed, holds.1.2.seeded⟩, holds.2⟩) _ _ _ moved settled
     ⟨movedHolds, movedDraft⟩ settling
   have keys : ∀ o ∈ start.occurrences, o.id.scope = o.scope := by
     rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact committed.keyed

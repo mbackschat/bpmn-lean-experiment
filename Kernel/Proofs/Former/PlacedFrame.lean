@@ -21,6 +21,7 @@ namespace Kernel.Proofs.Former
 variable {le : Issue → Issue → Bool}
 
 open Kernel
+open Kernel.Laws.IL (ReferencesPlaced)
 open Kernel.Laws.State (WellFormed Within StrictlyWithin scopeIds)
 open Kernel.Proofs.Frame
 
@@ -335,7 +336,8 @@ theorem PlacedLane.stored (refs : ReferencesPlaced program) (formed : WellFormed
 ends at, a start in the process root of a root-process start Event, or a begin a queue that kept the lane held. -/
 theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellFormed program s) (lane : PlacedLane program s)
     {request : BeginRequest} (stands : request.scope ∈ scopeIds s)
-    (origin : Laws.Step.BeginOrigin (fun program' t => WellFormed program' t ∧ Placing program t) program s request) :
+    (origin : Laws.Step.BeginOrigin .free (fun program' t => WellFormed program' t ∧ Placing program t) program s
+      request) :
     BeginPlaced program s request := by
   rcases origin with ⟨-, fresh, source⟩ | ⟨queue, held, dequeued⟩
   · have unreserved : ∀ o ∈ s.occurrences, request.reserved = some o.id → PlacedIn program s o.element request.scope :=
@@ -377,7 +379,8 @@ one issued next. -/
 theorem PlacedLane.begun (refs : ReferencesPlaced program) (formed : WellFormed program s) (lane : PlacedLane program s)
     {request : BeginRequest} {role : ActivationRole} {sourceType : String}
     (stands : Laws.Step.ScopeStands s request.scope) (admitted : Laws.Step.Admitted s request)
-    (origin : Laws.Step.BeginOrigin (fun program' t => WellFormed program' t ∧ Placing program t) program s request) :
+    (origin : Laws.Step.BeginOrigin .free (fun program' t => WellFormed program' t ∧ Placing program t) program s
+      request) :
     PlacedLane program (s.beginOccurrence request role sourceType).1 := by
   have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   have present := stands_present stands

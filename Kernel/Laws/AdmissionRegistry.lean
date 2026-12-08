@@ -1,7 +1,16 @@
 module
 
 public import Kernel.AdmissionRegistry
+public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Profile
+public import Kernel.Laws.IL.Nested
+public import Kernel.Laws.IL.Placed
+import Kernel.Laws.Admission.Data
+import Kernel.Laws.Admission.MultiInstance
+import Kernel.Laws.Admission.Propagation
+import Kernel.Laws.Admission.Scopes
+import Kernel.Laws.Admission.Subscriptions
+import Kernel.Laws.Admission.Work
 import all Kernel.AdmissionRegistry
 
 /-! # Laws of the admission registry
@@ -9,6 +18,10 @@ import all Kernel.AdmissionRegistry
 What every admitted program satisfies because admission refused the alternative, for the proofs that take it as a
 premise rather than a guard over the profile catalog: a program carries its options as free IL data, so a forged option
 set is caught here, whatever profile, if any, produced it.
+
+KD4's bridges meet here: the closure walk's `reading` states what the law states of every guarded type it reads, each
+field by its owner's bridge (`faithful`), and an admitted program's identifiers are its own (`canonical_of_admit`), so
+the walk checker is sound on every admitted program with no other premise (`checkedWalk_sound_admitted`).
 -/
 
 public section
@@ -52,5 +65,433 @@ theorem orderFree_of_admit {program : Program} (admitted : AdmissionRegistry.adm
   cases found : Admission.Profile.options reach program.options with
   | none => trivial
   | some code => simp [Check.findings, unlocated, reach, found] at passed
+
+/-! ## The walk checker on admitted programs (KD4) -/
+
+/-- An admitted program passed `il.reference`. -/
+theorem references_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Admission.Flow.references program = [] := by
+  have passed := findings_nil_of_admit admitted .references (by simp [Check.sequence])
+  simpa only [Check.findings, List.map_eq_nil_iff] using passed
+
+/-- An admitted program passed Scope membership. -/
+theorem membership_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Admission.Scopes.membership program = none := by
+  have passed := findings_nil_of_admit admitted .membership (by simp [Check.sequence])
+  refine Option.eq_none_iff_forall_ne_some.mpr fun code found => ?_
+  simp [Check.findings, unlocated, found] at passed
+
+/-- **The identifier bridge.** An admitted program's elements and boundaries are the ones their identifiers look up. -/
+theorem canonical_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.Admission.Flow.Canonical program :=
+  Laws.Admission.Flow.canonical_of_references (references_of_admit admitted)
+
+/-- **The reading bridges.** The closure walk's `reading` states what the law states of every guarded type it reads, each
+field by the bridge of the admission that owns it: Work's and Propagation's raises, Subscriptions' catches and
+compensation starts, Propagation's compensating throws, Multi-Instance's empty and next instances; writes are
+`Kernel.writes` and `catchWrites` themselves. It holds of every program, admitted or not. -/
+theorem faithful (program : Program) : Laws.Admission.Flow.Faithful (reading program) program where
+  raises := by
+    intro element raising
+    rcases raising with ⟨work, ⟨header, payload, has, rfl⟩, kind⟩ | ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
+    · simp only [reading, has, Option.map_some, Option.any_some, Laws.Admission.Work.traits_raises kind, Bool.true_or]
+    · have raises := Laws.Admission.Propagation.throwReading_raises (options := program.options) (site := {})
+        (cancelSite := .caught) ⟨Laws.IL.effect?_message, Laws.IL.effect?_none, Laws.IL.effect?_signal,
+          Laws.IL.effect?_compensation, Laws.IL.effect?_terminate, Laws.IL.effect?_unlisted⟩ kind
+      simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some, raises, Bool.or_true]
+  catchesRaise subscription catches := by
+    simp only [reading]
+    exact Laws.Admission.Subscriptions.catchView_raised catches
+  compensates := by
+    rintro element ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
+    simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some]
+    exact Laws.Admission.Propagation.throwReading_compensates kind
+  compensationStart subscription := by
+    simp only [reading]
+    exact Laws.Admission.Subscriptions.compensates_iff
+  mayRunNone := by
+    rintro element ⟨loop, looped, none⟩
+    have looped : element.envelope?.bind (·.multiInstance) = some loop := looped
+    simp only [reading, looped, Option.any_some]
+    exact Laws.Admission.MultiInstance.mayRunNone_of none
+  nextInstance := by
+    rintro element ⟨loop, looped, next⟩
+    have looped : element.envelope?.bind (·.multiInstance) = some loop := looped
+    simp only [reading, looped, Option.any_some]
+    exact Laws.Admission.MultiInstance.beginsNext_of next
+  writes element := by simp only [reading]
+  boundaryWrites boundary := by simp only [reading]
+
+/-- **KD4 on admitted programs.** The closure walk's answer, when the checker accepts it, holds every visit the law's
+walk reaches from its starts, on every program admission admits: the checker's soundness
+(`Kernel.Laws.Admission.Flow.checkedWalk_sound`) with its identifier and reading premises discharged. `walked` and
+`started` say which law walk the admission walk is, not what the program must satisfy. -/
+theorem checkedWalk_sound_admitted {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {walk : Admission.Flow.Walk} {begun : List Admission.Flow.Visit}
+    (checked : (Admission.Flow.checkedWalk (reading program) program walk begun).checked = true)
+    {unit : Laws.Flow.WorkUnit} (walked : unit.walk = Laws.Admission.Flow.lawWalk walk)
+    (started : ∀ visit, unit.start visit → Laws.Admission.Flow.Seated program visit ∧
+      ∃ first ∈ begun, Admission.Flow.visitKey first = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit))
+    {visit : Laws.Flow.Visit} (reached : Laws.Flow.Reaches program unit visit) :
+    ∃ member ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).visits,
+      Admission.Flow.visitKey member = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit) :=
+  Laws.Admission.Flow.checkedWalk_sound (canonical_of_admit admitted) (faithful program) checked walked started reached
+
+/-- The order checks' bare `ancestors` search is settled on an admitted program: at the element count, the fuel they give
+it, it answers what it answers at any larger fuel. -/
+theorem ancestors_settled_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {element : Element} (seated : element ∈ program.elements) {more : Nat} (bound : program.elements.length ≤ more) :
+    Admission.Flow.ancestors program more element.header.parent =
+      Admission.Flow.ancestors program program.elements.length element.header.parent :=
+  Laws.Admission.Flow.ancestors_admitted
+    (Laws.Admission.Scopes.membership_chainEnds (membership_of_admit admitted)) seated bound
+
+/-- The order checks' bare `reaches` search is settled on an admitted program, whose flows' targets all resolve. -/
+theorem reaches_settled_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {sources : List ElementId} {target : ElementId} :
+    ∀ {fuel : Nat}, program.elements.length + 1 ≤ fuel →
+      Laws.Admission.Flow.reachesAt program fuel sources target = Admission.Flow.reaches program sources target :=
+  Laws.Admission.Flow.reaches_settled (Laws.Admission.Flow.references_resolve (references_of_admit admitted))
+
+/-! ## References stay in one process
+
+Where `references` and Scope membership place an admitted program's elements, read in the process vocabulary of
+`Laws.IL.processAt`; `Kernel.Proofs.Former.referencesPlaced_of_admit` assembles them, with the per-family facts of
+`Kernel.Laws.Admission.Flow`, into the model premise `Laws.IL.ReferencesPlaced` (`referencesPlaced_of_admit`). -/
+
+/-- An admitted program's parent chains all end. -/
+theorem chainEnds_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ element ∈ program.elements, Laws.Flow.ChainEnds program (program.elements.length - 1) element.header.parent :=
+  Laws.Admission.Scopes.membership_chainEnds (membership_of_admit admitted)
+
+/-- An admitted program's element belongs to the process of its parent. -/
+theorem children_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {parent : ElementId}
+    {element : Element} (member : element ∈ program.children (some parent)) :
+    Laws.IL.processAt program element.header.id = Laws.IL.processAt program parent :=
+  Laws.Admission.Flow.processAt_child (canonical_of_admit admitted) (chainEnds_of_admit admitted)
+    (Laws.IL.mem_children member) (Laws.IL.children_parent member)
+
+/-- An admitted program's process-level elements of a called process belong to it: they name no parent, and no other
+called process lists them. -/
+theorem processChildren_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {process : CalledProcess} (listed : process ∈ program.processes) {element : Element}
+    (member : element ∈ program.processChildren process) : Laws.IL.processAt program element.header.id = some process := by
+  obtain ⟨child, inside, found⟩ := Laws.IL.mem_processChildren_found member
+  have parentless := Laws.Admission.Scopes.membership_called (membership_of_admit admitted) listed inside found
+  have named := Laws.IL.element?_header found
+  rw [Laws.IL.processAt_element (Laws.IL.element?_self found),
+    Laws.IL.processOf_top (by rw [Laws.IL.element?_self found, Option.bind_some, parentless]), named]
+  exact Laws.Admission.Scopes.membership_unshared (membership_of_admit admitted) listed inside
+
+/-- The elements on an admitted program's element's level (`Program.siblings`) belong to its process. -/
+theorem siblings_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {element : Element}
+    (member : element ∈ program.elements) {sibling : Element} (inside : sibling ∈ program.siblings element.header) :
+    Laws.IL.processAt program sibling.header.id = Laws.IL.processAt program element.header.id := by
+  have canonical := canonical_of_admit admitted
+  have up : (program.element? element.header.id).bind (·.header.parent) = element.header.parent := by
+    rw [canonical.element element member, Option.bind_some]
+  rw [Laws.IL.processAt_element (canonical.element element member)]
+  rcases Laws.IL.mem_siblings_cases inside with ⟨parentless, process, found, child⟩ | ⟨unlisted, child⟩
+  · rw [processChildren_of_admit admitted (List.mem_of_find?_eq_some found) child,
+      Laws.IL.processOf_top (up.trans parentless), found]
+  · cases named : element.header.parent with
+    | none =>
+      rw [named] at child
+      rw [Laws.Admission.Flow.processAt_root canonical child, Laws.IL.processOf_top (up.trans named), unlisted named]
+    | some parent =>
+      rw [named] at child
+      rw [children_of_admit admitted child, ← Laws.IL.processAt_element (canonical.element element member),
+        Laws.Admission.Flow.processAt_child canonical (chainEnds_of_admit admitted) member named]
+
+/-- **The reference premise on admitted programs.** Every program admission admits keeps its references in one
+process and its identifiers unique (`Laws.IL.ReferencesPlaced`), the placement lane's model premise
+(`Kernel.Proofs.Step.registered_placed`). -/
+theorem referencesPlaced_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.IL.ReferencesPlaced program := by
+  have references := references_of_admit admitted
+  have canonical := canonical_of_admit admitted
+  have ids := Laws.Admission.Flow.ids_of_references references
+  exact
+    { rootChildren := fun element member => by
+        rw [Laws.IL.definitionAt_processAt, Laws.Admission.Flow.processAt_root canonical member, Option.map_none]
+      processChildren := fun process listed element member => by
+        rw [Laws.IL.definitionAt_processAt, processChildren_of_admit admitted listed member, Option.map_some]
+      children := fun parent element member => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt, children_of_admit admitted member]
+      siblings := fun element member sibling inside => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt, siblings_of_admit admitted member inside]
+      boundaries := fun id host boundary found => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt,
+          Laws.Admission.Flow.boundaries_of_references references found]
+      boundaryIds := Laws.Admission.Flow.boundaryIds_of_references references
+      flows := fun flow member => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt,
+          Laws.Admission.Flow.flows_of_references references member]
+      outgoing := fun _ _ found _ out => Laws.Admission.Flow.outgoing_of_references references found out
+      boundaryOutgoing := fun _ _ _ found _ out =>
+        Laws.Admission.Flow.boundaryOutgoing_of_references references found out
+      defaults := fun _ _ _ _ found has named =>
+        Laws.Admission.Flow.defaultFlow_of_references references (Laws.IL.element?_mem found) has named
+      candidates := fun _ _ _ _ _ _ found typed kind _ chosen =>
+        Laws.Admission.Flow.candidates_of_references references (Laws.IL.element?_mem found) typed kind chosen
+      handlers := fun element member envelope has handler listed => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt,
+          Laws.Admission.Flow.handlers_of_references references (chainEnds_of_admit admitted) member has listed]
+      ids := ⟨ids.1, ids.2.2⟩ }
+
+/-! ## Elements nest in Scopes of their process -/
+
+/-- **The nesting premise on admitted programs.** Every program admission admits nests each element in a Scope of the
+element's process and places its top level in no called process (`Laws.IL.ILNested`), the removal bridge's model
+premise (`Kernel.Proofs.Concurrency.Removal.removes_of_run`). `unscoped` holds of every element
+(`Laws.Step.activity?_scope?`); it is a premise because this module may not case on `Element` (guard 1) and
+`Laws.Step.Elements` holds guard 15's five importers. -/
+theorem ilNested_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (unscoped : ∀ element : Element, element.activity?.isSome = true → element.scope? = none) :
+    Laws.IL.ILNested program := by
+  have canonical := canonical_of_admit admitted
+  have ended := chainEnds_of_admit admitted
+  exact
+    { parentsScoped := fun _ _ _ found named =>
+        Laws.Admission.Scopes.membership_parent (membership_of_admit admitted) (Laws.IL.element?_mem found) named
+      processes := fun _ element parent _ found named parentFound => by
+        rw [← Laws.IL.processAt_element (Laws.IL.element?_self found), ← Laws.IL.processAt_element parentFound]
+        exact Laws.Admission.Flow.processAt_child canonical ended (Laws.IL.element?_mem found) named
+      tops := fun top member _ found => by
+        rw [← Laws.IL.processAt_element found]
+        exact Laws.Admission.Flow.processAt_root canonical member
+      activityUnscoped := unscoped }
+
+/-! ## What an element's own check enforces
+
+The premise `envelopes` of these laws holds of every element (`Laws.Step.envelope?_some`); it is a premise because this
+module may not case on `Element` (guard 1) and `Laws.Step.Elements` holds guard 15's five importers. -/
+
+/-- An admitted program passed every element's own check. -/
+theorem element_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {element : Element}
+    (member : element ∈ program.elements) :
+    AdmissionRegistry.element program (program.elements.filter (reading program).compensates) element = none := by
+  have passed := findings_nil_of_admit admitted .elements (by simp [Check.sequence])
+  simp only [Check.findings, located, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  exact passed element member
+
+/-- Every element of an admitted program passed its origin's check, which comes before its kind's. -/
+theorem origin_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {element : Element}
+    (member : element ∈ program.elements) : Admission.Data.origin program element.header = none := by
+  have passed := element_of_admit admitted member
+  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  exact passed.1
+
+/-- **The authored identifier premise on admitted programs.** Two elements of an admitted program, of processes with
+one definition and with one authored identifier, are one element (`element.origin.sourceId`, with identifiers distinct,
+`il.reference`): `Kernel.Proofs.Former.PublicIdsApart`, which `Kernel.Proofs.Former.CalledIdentityUnique` takes. -/
+theorem publicIdsApart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ first ∈ program.elements, ∀ second ∈ program.elements,
+      (program.processOf first.header).map (·.definition) = (program.processOf second.header).map (·.definition) →
+      first.header.origin.sourceId = second.header.origin.sourceId → first.header.id = second.header.id :=
+  fun _ firstMember _ secondMember process source => Laws.Admission.Data.origin_apart
+    (origin_of_admit admitted firstMember) (origin_of_admit admitted secondMember) process source
+
+/-! Each lemma below names one check of an element's own; it alone reads where the check sits among the others, so a
+reordering breaks one lemma rather than every proof that reads the check. -/
+
+/-- An Activity that passed its own check passed its work's (`Admission.Work.activity`). -/
+theorem work_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
+    (passed : AdmissionRegistry.element program throws (.activity header payload) = none) :
+    Admission.Work.activity program header payload (Admission.Data.loopAt (site program (some header.id))) = none := by
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- An Activity that passed its own check passed its loop's (`Admission.MultiInstance.activityLoop`). -/
+theorem loop_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
+    (passed : AdmissionRegistry.element program throws (.activity header payload) = none) :
+    payload.envelope.multiInstance.bind
+      (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
+        (Admission.Work.instanceBody payload.work) payload.envelope) = none := by
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- An Activity that passed its own check passed its boundaries' (`Admission.Subscriptions.boundaries`), as a host that
+is no Transaction. -/
+theorem boundaries_of_activity {program : Program} {throws : List Element} {header : Header} {payload : ActivityPayload}
+    (passed : AdmissionRegistry.element program throws (.activity header payload) = none) :
+    Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
+      { transaction := false, escalation := payload.work.isUser || payload.work.call?.isSome }
+      payload.envelope.boundaries = none := by
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- A Scope that passed its own check passed its loop's, whose instance submits no output data item (PC-MI-10). -/
+theorem loop_of_scope {program : Program} {throws : List Element} {header : Header} {payload : ScopePayload}
+    (passed : AdmissionRegistry.element program throws (.scope header payload) = none) :
+    payload.envelope.multiInstance.bind
+      (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
+        (some false) payload.envelope) = none := by
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- A Scope that passed its own check passed its boundaries', as a host that is a Transaction exactly when its kind
+is. -/
+theorem boundaries_of_scope {program : Program} {throws : List Element} {header : Header} {payload : ScopePayload}
+    (passed : AdmissionRegistry.element program throws (.scope header payload) = none) :
+    Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
+      { transaction := Admission.Scopes.isTransaction payload, escalation := true } payload.envelope.boundaries = none := by
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- An Event Sub-Process that passed its own check passed the comparison of its kind's start with its start Events'. -/
+theorem startEvent_of_scope {program : Program} {throws : List Element} {header : Header} {payload : ScopePayload}
+    (passed : AdmissionRegistry.element program throws (.scope header payload) = none) {start : Subscription}
+    {declared : Bool} (kind : payload.kind = .eventSubProcess start declared) :
+    Admission.Subscriptions.eventSubProcessStartEvent start
+      ((program.children (some header.id)).filterMap fun child => child.start?.bind (·.2.subscription)) = none := by
+  have read := Laws.Admission.Scopes.eventSubProcess?_of_kind kind
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, eventSubProcessReading?, read, Option.map_some,
+    Option.bind_some, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- A start Event that passed its own check passed its trigger's. -/
+theorem start_of_start {program : Program} {throws : List Element} {header : Header} {payload : StartPayload}
+    (passed : AdmissionRegistry.element program throws (.start header payload) = none) {subscription : Subscription}
+    (has : payload.subscription = some subscription) :
+    Admission.Subscriptions.start program.options (subscriptionReading program (some header.id)) header.parent.isSome
+      subscription = none := by
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, has, Option.bind_some, Option.orElse_eq_orElse,
+    Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- An admitted program's loop passed `Admission.MultiInstance.activityLoop` under the program's options, on its
+element's envelope, for work an instance may do (`activity.multiInstanceBody`). -/
+theorem loop_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
+      (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope)
+    {element : Element} (member : element ∈ program.elements) {envelope : Envelope}
+    (has : element.envelope? = some envelope) {loop : MultiInstance} (looped : envelope.multiInstance = some loop) :
+    ∃ juel cardinality submits,
+      Admission.MultiInstance.activityLoop program.options juel cardinality (some submits) envelope loop = none := by
+  have passed := element_of_admit admitted member
+  rcases envelopes has with ⟨header, payload, same, enveloped⟩ | ⟨header, payload, same, enveloped⟩ <;>
+    subst same enveloped
+  · have checked := loop_of_activity passed
+    simp only [looped, Option.bind_some] at checked
+    obtain ⟨submits, body⟩ := Option.isSome_iff_exists.mp
+      (Laws.Admission.Work.instanceBody_of_activity (work_of_activity passed) (Option.isSome_iff_exists.mpr ⟨_, looped⟩))
+    rw [body] at checked
+    exact ⟨_, _, _, checked⟩
+  · have checked := loop_of_scope passed
+    simp only [looped, Option.bind_some] at checked
+    exact ⟨_, _, _, checked⟩
+
+/-- **The item premise on admitted programs.** Under `MultiInstanceCounters.cibLocals` no loop of an admitted program
+names an item `loopCounter` (`multiInstance.itemNamedLikeCounter`): `Kernel.Proofs.MultiInstance.ItemApart` of every
+loop (`Laws.MultiInstance.LoopOf`), which `Kernel.Proofs.MultiInstance.CountersEntered` takes. -/
+theorem itemApart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
+      (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope)
+    (counters : program.options.multiInstanceCounters = .cibLocals) :
+    ∀ element loop, ((program.element? element).bind (·.envelope?)).bind (·.multiInstance) = some loop →
+      loop.inputDataItem ≠ some "loopCounter" ∧ loop.inputDataItemName ≠ some "loopCounter" ∧
+        loop.elementVariable ≠ some "loopCounter" := by
+  intro id loop looped
+  cases found : program.element? id with
+  | none => simp [found] at looped
+  | some element =>
+    cases has : element.envelope? with
+    | none => simp [found, has] at looped
+    | some envelope =>
+      simp only [found, has, Option.bind_some] at looped
+      obtain ⟨_, _, _, passed⟩ := loop_of_admit admitted envelopes (Laws.IL.element?_mem found) has looped
+      exact Laws.Admission.MultiInstance.itemApart_of_activityLoop passed counters
+
+/-- **The output premise on admitted programs.** Under `MultiInstanceOutputs.aggregates` every loop of an admitted program
+with an output collection names its output data item (`multiInstance.outputDataItem`, `multiInstance.instanceResult`):
+`Kernel.Proofs.MultiInstance.OutputsNamed` of every loop (`Laws.MultiInstance.LoopOf`), which
+`Kernel.Proofs.MultiInstance.CollectsOnCompletion` takes. -/
+theorem outputsNamed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
+      (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope) :
+    ∀ element loop, ((program.element? element).bind (·.envelope?)).bind (·.multiInstance) = some loop →
+      program.options.multiInstanceOutputs = .aggregates → loop.outputCollection.isSome → loop.outputDataItem.isSome := by
+  intro id loop looped aggregates collection
+  cases found : program.element? id with
+  | none => simp [found] at looped
+  | some element =>
+    cases has : element.envelope? with
+    | none => simp [found, has] at looped
+    | some envelope =>
+      simp only [found, has, Option.bind_some] at looped
+      obtain ⟨_, _, _, passed⟩ := loop_of_admit admitted envelopes (Laws.IL.element?_mem found) has looped
+      exact Laws.Admission.MultiInstance.outputsNamed_of_activityLoop passed aggregates collection
+
+/-- Every Cancel boundary of an admitted program interrupts and hangs on a Transaction (`boundary.cancel.host`,
+`boundary.cancel.nonInterrupting`): the boundary half of `Kernel.Proofs.Compensation.CancelCatchers`. -/
+theorem cancelBoundaries_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
+      (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope) :
+    ∀ host ∈ program.elements, ∀ envelope, host.envelope? = some envelope → ∀ boundary ∈ envelope.boundaries,
+      boundary.subscription.trigger = .cancel → boundary.interrupting = true ∧
+        ∃ header payload transaction, host.scope? = some (header, payload) ∧ payload.kind = .transaction transaction := by
+  intro host member envelope has boundary listed cancel
+  have passed := element_of_admit admitted member
+  rcases envelopes has with ⟨header, payload, same, enveloped⟩ | ⟨header, payload, same, enveloped⟩ <;>
+    subst same enveloped
+  · -- An Activity's boundaries hang on no Transaction.
+    exact absurd (Laws.Admission.Subscriptions.cancel_of_boundaries (boundaries_of_activity passed) listed cancel).1
+      Bool.false_ne_true
+  · obtain ⟨transaction, interrupting⟩ :=
+      Laws.Admission.Subscriptions.cancel_of_boundaries (boundaries_of_scope passed) listed cancel
+    obtain ⟨record, kind⟩ := Laws.Admission.Scopes.transaction_of_isTransaction transaction
+    exact ⟨interrupting, header, payload, record, Laws.IL.scope?_scope header payload, kind⟩
+
+/-- No Event Sub-Process of an admitted program starts on Cancel: the start half of
+`Kernel.Proofs.Compensation.CancelCatchers`. `start.cancel` refuses a Cancel on every start Event, and the kind's start,
+which the run reads, matches one of its start Events' in whether it catches Cancel
+(`scope.eventSubProcess.startDiffers`). The premises hold of every element and kind (`Laws.Step.scope?_some`,
+`Laws.Step.start?_some`, `Laws.Scopes.eventSubProcess_of_start?`); they are premises because this module may case on
+neither (guard 1). -/
+theorem cancelStarts_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (scopes : ∀ {element : Element} {header : Header} {payload : ScopePayload},
+      element.scope? = some (header, payload) → element = .scope header payload)
+    (starts : ∀ {element : Element} {header : Header} {payload : StartPayload},
+      element.start? = some (header, payload) → element = .start header payload)
+    (kinds : ∀ {kind : ScopeKind} {start : Subscription}, kind.start? = some start →
+      ∃ interrupting, kind = .eventSubProcess start interrupting) :
+    ∀ element ∈ program.elements, ∀ header payload start, element.scope? = some (header, payload) →
+      payload.kind.start? = some start → start.trigger ≠ .cancel := by
+  intro element member header payload start typed started
+  have passed := element_of_admit admitted member
+  rw [scopes typed] at passed
+  obtain ⟨declared, kind⟩ := kinds started
+  apply Laws.Admission.Subscriptions.cancel_of_eventSubProcessStartEvent (startEvent_of_scope passed kind)
+  intro candidate listed
+  obtain ⟨child, inChildren, read⟩ := List.mem_filterMap.mp listed
+  cases typedChild : child.start? with
+  | none => simp [typedChild] at read
+  | some pair =>
+    obtain ⟨childHeader, childPayload⟩ := pair
+    simp only [typedChild, Option.bind_some] at read
+    have childPassed := element_of_admit admitted (Laws.IL.mem_children inChildren)
+    rw [starts typedChild] at childPassed
+    exact Laws.Admission.Subscriptions.catchView_cancel_of_start (start_of_start childPassed read)
+
+/-- `Laws.Flow.Interrupts` is admission's reading of an Event Sub-Process's interruption, through the flag's admission
+owner (`Admission.Scopes.eventSubProcess?`) and `startInterrupts`. It lives here because only this module's cone holds
+both admission modules: the raw-flag scan admits the law's restatement over the IL only while this bridge names that
+owner (`scripts/kernel-effects.lean`, KD7). -/
+theorem interrupts_iff_startInterrupts {element : Element} :
+    Laws.Flow.Interrupts element ↔ ∃ header payload start declared, element.scope? = some (header, payload) ∧
+      Admission.Scopes.eventSubProcess? payload = some (start, declared) ∧
+      Admission.Subscriptions.startInterrupts start declared = true := by
+  simp only [Laws.Flow.Interrupts, Laws.Admission.Subscriptions.startInterrupts_iff,
+    Laws.Admission.Scopes.eventSubProcess?_eq_some]
 
 end Kernel.Laws.AdmissionRegistry

@@ -85,4 +85,9 @@ theorem code_inj {a b : UnitStep} (small : a.stepCode < 2 ^ 64) (small' : b.step
 
 end UnitStep
 
+/-- A readiness root names its trigger's occurrence as an offer root names its occurrence (`UnitRoot.offerOf?`). -/
+theorem offerOf?_ready (scope : List CommittedSegment) (trigger : Option CommittedOccurrence) (ordinal : Nat) :
+    (UnitRoot.ready scope trigger ordinal).offerOf? = trigger := by
+  simp only [UnitRoot.offerOf?]
+
 end Kernel.Laws.State

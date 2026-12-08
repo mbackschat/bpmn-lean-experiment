@@ -18,6 +18,7 @@ since that work names issued scope occurrences only. Nothing executable imports 
 namespace Kernel.Proofs.Former
 
 open Kernel
+open Kernel.Laws.IL (definitionAt)
 open Kernel.Laws.State (WellFormed scopeIds Queued)
 open Kernel.Laws.Compensation (recordElements)
 

@@ -18,7 +18,11 @@ models by ordering their records within the closure.
 
 A closure begins where an input begins one: the process starting, a waiting element completing, a boundary firing,
 an Event Sub-Process starting. Its walk passes a Scope or a Call as it enters it, so the completion it records counts
-only for one that may complete without waiting (`quick`), or that holds the element the closure began at.
+only for one that may complete without waiting (`quick`), or that holds the element the closure began at. Every walk
+these checks read is checked (`checkedWalk`): one the checker does not accept may miss what completes, and no answer
+built on it is conservative, since a completion more can admit a pair as well as refuse one, so a check that needs it
+refuses with `flow.concurrentInterference`, naming the element the walk starts from, as the concurrency checks refuse a
+closure the checker does not accept.
 -/
 
 public section
@@ -61,34 +65,35 @@ def together (reading : Reading) (program : Program) (first second : Element) : 
     let covered := (handlersOf reading program thrower).flatMap (subjectsOf program)
     covers covered first && covers covered second
 
-/-- The visits an input may begin a closure with: a root start, a waiting element's completion, an Event Sub-Process
-start, and a boundary's firing other than a Compensation start's. -/
-def closureStarts (reading : Reading) (program : Program) : List (List Visit) :=
+/-- The visits an input may begin a closure with, each beside the element it begins at: a root start, a waiting
+element's completion, an Event Sub-Process start, and a boundary's firing other than a Compensation start's. -/
+def closureStarts (reading : Reading) (program : Program) : List (Element × List Visit) :=
   program.elements.flatMap fun element =>
     let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
     let root := element.header.parent.isNone && element.incoming.isEmpty && !eventSubProcess &&
       !element.isCompensationActivity
-    (if root || eventSubProcess then [[Visit.enters element]] else []) ++
+    ((if root || eventSubProcess then [[Visit.enters element]] else []) ++
       (if awaitsStimulus element then [[Visit.completes element]] else []) ++
       ((((element.envelope?.map (·.boundaries)).getD []).filter (!reading.compensationStart ·.subscription)).map
-        fun boundary => [Visit.fires boundary])
+        fun boundary => [Visit.fires boundary])).map (element, ·)
 
 /-- Whether `element` may complete in the closure that begins it: a Scope whose entered children may end without
 waiting, a Call whose called processes hold nothing that waits, and every other element, since a waiting one's
-completion begins a closure of its own. -/
-def quick (reading : Reading) (program : Program) (element : Element) : Bool :=
+completion begins a closure of its own; `none` for a Scope whose walk the checker does not accept. -/
+def quick (reading : Reading) (program : Program) (element : Element) : Option Bool :=
   match element.scope? with
   | some (header, _) =>
-    (closureWalk reading program { stop := awaitsStimulus, ascends := false }
-      ((program.enteredChildren header.id).map Visit.enters)).ends
+    let closure := checkedWalk reading program { stop := awaitsStimulus, ascends := false }
+      ((program.enteredChildren header.id).map Visit.enters)
+    if closure.checked then some closure.ends else none
   | none =>
     match (element.activity?).bind fun (_, payload) => payload.work.call? with
     | some work =>
       let called := program.calledProcessFor program.options.calledElementResolution
         (program.callerDeployment element.header) work
-      !called.isEmpty && called.all fun process =>
-        !(declaredIn program program.elements.length (program.processChildren process)).any awaitsStimulus
-    | none => true
+      some (!called.isEmpty && called.all fun process =>
+        !(declaredIn program program.elements.length (program.processChildren process)).any awaitsStimulus)
+    | none => some true
 
 /-- The elements `closure` completes, a Scope or Call only when it is `quick` or holds `anchor`, where the closure
 began. -/
@@ -101,15 +106,17 @@ def completedIn (program : Program) (quickOnes : List ElementId) (closure : Clos
 /-- The walk of one closure: it stops where an element waits and ascends into the completions a token's end allows. -/
 def closureOrder : Walk := { stop := awaitsStimulus, ascends := true }
 
-/-- What may complete after `element` completes, in the closure it completed in. -/
+/-- What may complete after `element` completes, in the closure it completed in; `none` where the checker does not
+accept the walk. -/
 def following (reading : Reading) (program : Program) (quickOnes : List ElementId) (element : Element) :
-    List ElementId :=
-  completedIn program quickOnes (closureWalk reading program closureOrder (after reading program closureOrder element))
-    none
+    Option (List ElementId) :=
+  let closure := checkedWalk reading program closureOrder (after reading program closureOrder element)
+  if closure.checked then some (completedIn program quickOnes closure none) else none
 
 /-- The refusal of two subjects, `first` declared before `second`, when one trigger may meet their records completed
 in one closure, `precedes` needs their order (a Sequence Flow path or a data dependency either way), and that one
-completes after the other there and not the other way round is not what the structural order has. -/
+completes after the other there and not the other way round is not what the structural order has. A walk the
+checker does not accept refuses the pair once it depends on it. -/
 def unorderedPair (reading : Reading) (program : Program) (quickOnes : List ElementId)
     (sameClosure : ElementId → ElementId → Bool) (first second : Element) : Option (String × ElementId × List ElementId) :=
   let a := first.header.id
@@ -122,11 +129,16 @@ def unorderedPair (reading : Reading) (program : Program) (quickOnes : List Elem
     let dependent := flowReaches program [a] b || flowReaches program [b] a ||
       (subjectData program b).reads.meets (subjectData program a).writes ||
       (subjectData program a).reads.meets (subjectData program b).writes
-    let ab := (following reading program quickOnes first).contains b
-    let ba := (following reading program quickOnes second).contains a
-    if !dependent || (ab && !ba && structurallyBefore program a b) || (ba && !ab && structurallyBefore program b a) then
-      none
-    else some ("compensation.unorderedDependency", a, [b])
+    if !dependent then none
+    else
+      match following reading program quickOnes first, following reading program quickOnes second with
+      | some afterFirst, some afterSecond =>
+        let ab := afterFirst.contains b
+        let ba := afterSecond.contains a
+        if (ab && !ba && structurallyBefore program a b) || (ba && !ab && structurallyBefore program b a) then none
+        else some ("compensation.unorderedDependency", a, [b])
+      | none, _ => some ("flow.concurrentInterference", a, [b])
+      | some _, none => some ("flow.concurrentInterference", a, [b])
 
 /-- The first pair of `subjects` `unorderedPair` refuses. -/
 def unorderedPairs (reading : Reading) (program : Program) (quickOnes : List ElementId)
@@ -142,19 +154,31 @@ def unorderedRecords (reading : Reading) (program : Program) : Option (String ×
   match program.options.branchSchedule with
   | .declarationDepthFirst => none
   | .orderInvariant =>
-    let quickOnes := (program.elements.filter (quick reading program)).map (·.header.id)
-    let closures := (closureStarts reading program).map fun begun =>
-      completedIn program quickOnes (closureWalk reading program closureOrder begun) (begun.head?.bind (anchorOf program))
-    let sameClosure (first second : ElementId) : Bool :=
-      closures.any fun completed => completed.contains first && completed.contains second
-    let alone := (subjects program).findSome? fun subject =>
-      if !awaitsStimulus subject && quickOnes.contains subject.header.id &&
-          (following reading program quickOnes subject).contains subject.header.id then
-        some ("compensation.repeatsInClosure", subject.header.id, [])
-      else if multiInstanceScope subject && reading.nextInstance subject &&
-          (instanceClosure reading program subject).completes then
-        some ("compensation.sequentialInstancesInClosure", subject.header.id, [])
-      else none
-    alone <|> unorderedPairs reading program quickOnes sameClosure (subjects program)
+    let quickness := program.elements.map fun element => (element, quick reading program element)
+    let walks := (closureStarts reading program).map fun (element, begun) =>
+      (element, begun, checkedWalk reading program closureOrder begun)
+    let unsettled := ((quickness.find? (·.2.isNone)).map (·.1)) <|> ((walks.find? (!·.2.2.checked)).map (·.1))
+    match unsettled with
+    | some element => some ("flow.concurrentInterference", element.header.id, [])
+    | none =>
+      let quickOnes := (quickness.filter (·.2 == some true)).map (·.1.header.id)
+      let closures := walks.map fun (_, begun, closure) =>
+        completedIn program quickOnes closure (begun.head?.bind (anchorOf program))
+      let sameClosure (first second : ElementId) : Bool :=
+        closures.any fun completed => completed.contains first && completed.contains second
+      let sequential (subject : Element) : Option (String × ElementId × List ElementId) :=
+        if multiInstanceScope subject && reading.nextInstance subject &&
+            (instanceClosure reading program subject).completes then
+          some ("compensation.sequentialInstancesInClosure", subject.header.id, [])
+        else none
+      let alone := (subjects program).findSome? fun subject =>
+        if !awaitsStimulus subject && quickOnes.contains subject.header.id then
+          match following reading program quickOnes subject with
+          | none => some ("flow.concurrentInterference", subject.header.id, [])
+          | some after =>
+            if after.contains subject.header.id then some ("compensation.repeatsInClosure", subject.header.id, [])
+            else sequential subject
+        else sequential subject
+      alone <|> unorderedPairs reading program quickOnes sameClosure (subjects program)
 
 end Kernel.Admission.Flow.Order

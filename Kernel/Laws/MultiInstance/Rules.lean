@@ -45,7 +45,8 @@ Activity, which is no instance, in an instance's scope occurrence: the statement
 2026-11-14). On `RunsShaped` and the lane's
 other statements the premise comes from the invariant's proof, which needs it, and narrows no admitted program. The
 boundary clause ranges over every element the program lists, since a firing finds its boundary among them all
-(`Program.boundary?`). -/
+(`Program.boundary?`).
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 structure IdsUnique (program : Program) : Prop where
   headers : (program.elements.map (·.header.id)).Nodup
   boundaries : ∀ element ∈ program.elements, ∀ envelope, element.envelope? = some envelope →
@@ -95,6 +96,12 @@ def InstancesUnowned (s : State) (run : MultiInstanceRun) : Prop :=
 occurrence entered afresh for its handler (`Compensation.beginHandler`), so releasing one never leaves an instance. -/
 def InstancesUnheld (s : State) (run : MultiInstanceRun) : Prop :=
   ∀ scope, Iteration.active scope ∈ run.instances → ∀ other ∈ s.slots.compensation.runs, scope ∉ other.running.map (·.1)
+
+/-- An active instance's scope occurrence is no called instance's root: the body enters it directly below its own
+(`MultiInstance.beginInstances`), so its instances count their activations in the body's process instance
+(`Laws.State.instanceOf_child`), which the commit's numbering of one body's instances in item order reads. -/
+def InstancesUncalled (s : State) (run : MultiInstanceRun) : Prop :=
+  ∀ scope, Iteration.active scope ∈ run.instances → ∀ entry ∈ s.scopes, entry.id = scope → entry.calledInstance = none
 
 /-- One running body per body occurrence: the slot record of an occurrence is the one `MultiInstance.runOf?` finds. It
 holds of every state (`runsKeyed`), since the records are keyed by their body occurrence. -/
@@ -193,9 +200,8 @@ structure BeginsOrdered (s : State) (run : MultiInstanceRun) : Prop where
     s.queuedSignals[one]? = some (Signal.begin first) → s.queuedTokens[two]? = some (Token.begin second) →
     QueuedFor run first' first → QueuedFor run second' second → first' < second'
 
-/-- What the instances' begins still queued need for the numbering: every body's element loops, and its instances'
-scope occurrences belong to no called instance, so they share one activation counter; an occurrence continuing into a
-body in one of its active instances' scope occurrences is an occurrence of the body's element under the element role
+/-- What the instances' begins still queued need for the numbering: every body's element loops; an occurrence
+continuing into a body in one of its active instances' scope occurrences is an occurrence of the body's element under the element role
 (`continued`), stated only there, since an arrival or a re-entry opens its slots in scope occurrences no occurrence lies
 in yet and so needs no fact of occurrences elsewhere; a queued instance begin targets an active slot of its body,
 while that slot's scope occurrence stands, with the body's element and no reservation (`targets`); no queued begin into
@@ -206,8 +212,6 @@ boundary's or an Event's never does under `IdsUnique` (`occurs`); each body's qu
 lies in a slot below every one still queued (`above`). -/
 structure BeginsQueued (program : Program) (s : State) : Prop where
   looped : ∀ run ∈ s.slots.multiInstances, ∃ loop, LoopOf program run.element loop
-  uncalled : ∀ run ∈ s.slots.multiInstances, ∀ scope, Iteration.active scope ∈ run.instances →
-    ∀ entry ∈ s.scopes, entry.id = scope → entry.calledInstance = none
   continued : ∀ run ∈ s.slots.multiInstances, ∀ o ∈ s.occurrences, o.continuation = .multiInstance run.occurrence →
     Iteration.active o.scope ∈ run.instances → o.element = run.element ∧ o.role = .element
   targets : ∀ request, Laws.State.Queued s request → ∀ body, request.continuation = .multiInstance body →
@@ -268,7 +272,9 @@ def CountersHeld (instanceLocals bodyLocals : List (String × Value)) (run : Mul
 
 /-- Instances begin in generation order: within one input's journal the start facts of `element` in the process
 instance `processInstance` carry increasing activations, so with `NumberedInOrder` the instance of item `k` begins before
-the instance of item `k + 1`, in both modes and under both branch schedules. -/
+the instance of item `k + 1`. The lane states it, in both modes, under `declarationDepthFirst` only: under `orderInvariant` the
+commit numbers activations in issue order (KD5), and a parallel body's begins follow the closure's run order, which item
+order does not bound. -/
 def BeginsInOrder (facts : List StartedFact) (processInstance : InstanceName) (element : ElementId) : Prop :=
   ((facts.filter fun fact => fact.occurrence.processInstanceId == processInstance &&
       fact.occurrence.element == element && fact.occurrence.role == .element).map

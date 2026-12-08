@@ -164,11 +164,11 @@ theorem closureStep_queued (contract : HookContract hooks inv) (phases : Closure
   obtain ⟨unrun, unseeded⟩ := closureStep_fresh step
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
-    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between, ⟨rfl, rfl⟩,
       .refl _, .refl _, .refl _⟩
   obtain ⟨mid, _, _, ⟨_, ⟨_, framedMid⟩, concluded⟩⟩ := closureStep_concludes contract phases.toBodyPhases pipeline
     (framing.contract _) (framing.body _) (framing.pipeline _) facts
-    (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
+    (phases.enterUnit _ _ _ holds unrun unseeded between) framed step
   exact conclude_queued (ctx := settleCtx ctx log state) framing framedMid unrun concluded
 
 /-- What a micro-step of the unit `unit` leaves of the parked arrivals (DC21): every report kept, and every arrival
@@ -210,11 +210,11 @@ theorem closureStep_parked (contract : HookContract hooks inv) (phases : Closure
   obtain ⟨unrun, unseeded⟩ := closureStep_fresh step
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
-    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between, ⟨rfl, rfl⟩,
       .refl _, .refl _, .refl _⟩
   obtain ⟨mid, _, _, ⟨_, ⟨_, framedMid⟩, concluded⟩⟩ := closureStep_concludes contract phases.toBodyPhases pipeline
     (framing.contract _) (framing.body _) (framing.pipeline _) facts
-    (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
+    (phases.enterUnit _ _ _ holds unrun unseeded between) framed step
   exact conclude_parked (ctx := settleCtx ctx log state) framing framedMid unrun concluded
 
 /-- A micro-step whose body keeps every invariant its hooks and phases keep leaves what `ParkedSince` says. -/
@@ -222,15 +222,15 @@ theorem microStep_parked (contract : HookContract hooks inv) (phases : ClosurePh
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : ParkedSince unit state after := by
   obtain ⟨unrun, unseeded, -⟩ := microStep_ok ran
-  have entered := phases.enterUnit _ _ _ holds unrun unseeded between.untabled
+  have entered := phases.enterUnit _ _ _ holds unrun unseeded between
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
-    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between, ⟨rfl, rfl⟩,
       .refl _, .refl _, .refl _⟩
   obtain ⟨mid, ⟨_, framedMid⟩, concluded⟩ := microStep_concludes phases.toBodyPhases pipeline (framing.body _)
     (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,
@@ -242,15 +242,15 @@ theorem microStep_queued (contract : HookContract hooks inv) (phases : ClosurePh
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : QueuedBy unit state after := by
   obtain ⟨unrun, unseeded, -⟩ := microStep_ok ran
-  have entered := phases.enterUnit _ _ _ holds unrun unseeded between.untabled
+  have entered := phases.enterUnit _ _ _ holds unrun unseeded between
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
-    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between, ⟨rfl, rfl⟩,
       .refl _, .refl _, .refl _⟩
   obtain ⟨mid, ⟨_, framedMid⟩, concluded⟩ := microStep_concludes phases.toBodyPhases pipeline (framing.body _)
     (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,
@@ -280,7 +280,7 @@ theorem settle_tracked (contract : HookContract hooks inv) (phases : ClosurePhas
       (fun _ _ _ _ related step =>
         ⟨closureStep_carries contract phases facts pipeline framing based related.1.1 related.1.2 step,
           (closureStep_queued contract phases facts pipeline framing based related.1.1 related.1.2 step).tracked related.2⟩)
-      (fun _ held => ⟨⟨phases.unreport _ _ held.1.1, held.1.2.untabled, held.1.2.seed⟩, held.2.of_same rfl rfl rfl⟩)
+      (fun _ held => ⟨⟨phases.unreport _ _ held.1.1, held.1.2.untabled, held.1.2.seed, held.1.2.seeded⟩, held.2.of_same rfl rfl rfl⟩)
       fuel work log state after ⟨⟨holds, between⟩, tracked⟩ ran).2
 
 /-- A closure micro-step keeps the index covering the queue once the index adds the places of the tokens it queued. -/
@@ -503,7 +503,7 @@ theorem first_tracked (contract : HookContract hooks inv) (phases : ClosurePhase
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
     {fuel work : Nat} {log : RunLog} {settled : State × RunLog} (holds : inv ctx.program start) (between : Between start)
     (tracked : Laws.State.IdleTracked start)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)
@@ -530,7 +530,7 @@ theorem settle_journalled (contract : HookContract hooks inv) (phases : ClosureP
         rcases mem_record.mp logged with rfl | old
         · exact added
         · exact grows _ (related.2 _ old))
-      (fun _ _ held => ⟨⟨phases.unreport _ _ held.1.1, held.1.2.untabled, held.1.2.seed⟩, held.2⟩)
+      (fun _ _ held => ⟨⟨phases.unreport _ _ held.1.1, held.1.2.untabled, held.1.2.seed, held.1.2.seeded⟩, held.2⟩)
       fuel work log state after ⟨⟨holds, between⟩, journalled⟩ ran).2
 
 /-- A closure's first micro-step and the closure after it hold a transition for every unit the run log records. -/
@@ -539,7 +539,7 @@ theorem first_journalled (contract : HookContract hooks inv) (phases : ClosurePh
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
     {fuel work : Nat} {settled : State × RunLog} (holds : inv ctx.program start) (between : Between start)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)

@@ -399,7 +399,7 @@ def script (options : ProfileOptions) (work : ScriptWork) : Option String :=
   else match options.scriptTask with
     | .refused => some "work.script"
     | .javascript =>
-      if !isJavascriptFormat work.format then some "work.script.language"
+      if !work.format.any isJavascriptFormat then some "work.script.language"
       else match work.source with
         | none => some "work.script.source"
         | some source => if sourceExpression source then some "work.script.sourceExpression" else none

@@ -76,14 +76,23 @@ theorem compact_tracked {start : State} {log : RunLog} {s t : State} (ran : comp
   rw [same]
   exact kept.of_same rfl rfl rfl
 
+/-- A fresh instance queuing its root's arming holds no readiness to group: what the start's batch gives
+`State.queueBatch`. -/
+theorem groupsQueued_armed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
+    GroupsQueued ((State.initial instanceId variables businessKey).signal (.armScope State.root)) fun _ => none :=
+  groupsQueued_none fun index _ _ _ => by
+    rw [Laws.State.signal_eq, Laws.State.initial_eq]
+    rcases index with _ | _ <;> simp
+
 /-- A commit leaves a committed state: no transition (`orderJournal_closed`, DC4), an empty issue table (DC12), from
 a settled closure whose occurrences do, every occurrence under its own scope occurrence's key (`orderJournal_keyed`,
-DC26), and, from one that reports every idle scope occurrence, a state that does (`ordered_tracked`, `compact_tracked`). -/
+DC26), from one that reports every idle scope occurrence, a state that does (`ordered_tracked`, `compact_tracked`), and
+no queued signal (`orderJournal_closed`). -/
 theorem orderJournal_committed {program : Program} {start settled : State} {log : RunLog} {after : State}
     (ran : orderJournal schedule start (.ok (settled, log)) = .ok after) (formed : Laws.State.WellFormed program settled)
     (counted : Laws.State.CountersFrom start settled) (batches : Unbatched settled)
     (keyed : ∀ occurrence ∈ settled.occurrences, occurrence.id.scope = occurrence.scope)
-    (tracked : Laws.State.IdleTracked settled) : Laws.State.Committed after := by
+    (tracked : Laws.State.IdleTracked settled) (issuer : settled.issuing = .ofRoot .seed) : Laws.State.Committed after := by
   have spec := orderJournal_spec formed counted batches ran
   have facts := ordered_facts log formed counted batches
   have seeded : ∀ unit y, y ∈ (ordered log settled).idled.getD unit ∅ → unit = .ofRoot .seed := fun unit y member => by
@@ -95,9 +104,12 @@ theorem orderJournal_committed {program : Program} {start settled : State} {log 
   refine ⟨(orderJournal_closed ran).2.2.1, compact_issued spec, ?_, ?_,
     compact_tracked spec (ordered_covers formed counted batches) facts.issued facts.rooted formed.distinct.scopesKeyed
       (Laws.State.unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl) seeded facts.quietTokens
-      (ordered_tracked formed.distinct.scopesKeyed tracked)⟩
+      (ordered_tracked formed.distinct.scopesKeyed tracked), (orderJournal_closed ran).2.1, ?_⟩
   · exact orderJournal_keyed ran formed counted batches keyed
   · exact (orderJournal_closed ran).1
+  · rcases compact_cases spec with ⟨_, rfl⟩ | ⟨_, rfl⟩
+    · exact issuer
+    · rfl
 
 /-- `Step.step` on a running instance settles with no running batch in a state that keeps `inv` and `aux start` of the
 state `start` its closure began from, which the commit orders against, when every state that keeps `inv` keeps `aux`
@@ -113,7 +125,8 @@ theorem running_relative {aux : State → Program → State → Prop} (contract 
     (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
     (ran : step hooks program (some before) input = .ok after) :
     ∃ (start : State) (settled : State × RunLog), (inv program settled.1 ∧ aux start program settled.1 ∧
-      Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧ EndsQuiet hooks program settled) ∧
+      Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧ settled.1.issuing = .ofRoot .seed ∧
+        EndsQuiet hooks program settled) ∧
         orderJournal program.options.branchSchedule start (.ok settled) = .ok after := by
   rcases step_ok ran with ⟨_, _, fresh, _⟩ | ⟨_, _, runs, ran⟩
   · simp at fresh
@@ -144,7 +157,7 @@ theorem running_relative {aux : State → Program → State → Prop} (contract 
       (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped settling)
     rw [inputCtx_program] at held done made
     exact ⟨start, settled, ⟨held.1, done.1, settle_unbatched queued (microStep_unbatched queued stepped) settling, tracked,
-      _, inputCtx_program, quiet⟩, made⟩
+      held.2.seeded, _, inputCtx_program, quiet⟩, made⟩
 
 /-- `Step.step` on a running instance keeps `inv` of the program it runs for hooks that keep their contract, and leaves
 a committed, rested state, when the input's start of a committed, rested before-state keeps `inv`. An invariant
@@ -163,11 +176,11 @@ theorem running_keeps {aux : State → Program → State → Prop} (contract : H
     (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
     (ran : step hooks program (some before) input = .ok after) :
     inv program after ∧ Laws.State.Committed after ∧ Rested hooks program after := by
-  obtain ⟨start, settled, ⟨kept, related, unbatched, tracked, _, same, quiet⟩, made⟩ := running_relative contract
+  obtain ⟨start, settled, ⟨kept, related, unbatched, tracked, issuer, _, same, quiet⟩, made⟩ := running_relative contract
     phases.toClosurePhases pipeline relative facts framing based auxBased entry queued committed rested holds ran
   exact ⟨phases.runOrder _ _ _ settled.2 kept (counted _ _ _ related) unbatched (keyed _ _ _ related unbatched) _ made,
     orderJournal_committed made (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related) unbatched
-      (keyed _ _ _ related unbatched) tracked, orderJournal_rested framing.offers same (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related)
+      (keyed _ _ _ related unbatched) tracked issuer, orderJournal_rested framing.offers same (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related)
         unbatched (keyed _ _ _ related unbatched) quiet made⟩
 
 /-- A start's first micro-step begins its chosen start event in the process root (`StartRan`), a body every hook
@@ -178,7 +191,7 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
         (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
           (.ofRoot .seed)) = .ok start ∧
       ∃ (element : Option ElementId) (body : State → Outcome),
-      (∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+      (∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
         keep (inputCtx hooks program (.start payload)).program { start with issuing := .ofRoot .input, issueNext := 0 } →
         ∀ next, body { start with issuing := .ofRoot .input, issueNext := 0 } = .ok next →
           keep (inputCtx hooks program (.start payload)).program next) ∧
@@ -218,7 +231,8 @@ theorem start_relative {aux : State → Program → State → Prop} (contract : 
           (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope)
     {input : Input} {after : State} (ran : step hooks program none input = .ok after) :
     ∃ (start : State) (settled : State × RunLog), (inv program settled.1 ∧ aux start program settled.1 ∧
-      Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧ EndsQuiet hooks program settled) ∧
+      Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧ settled.1.issuing = .ofRoot .seed ∧
+        EndsQuiet hooks program settled) ∧
         orderJournal program.options.branchSchedule start (.ok settled) = .ok after := by
   rcases step_ok ran with ⟨payload, rfl, _, ran⟩ | ⟨_, _, _, ran⟩
   · obtain ⟨start, moved, settled, rest⟩ := start_body facts ran
@@ -247,7 +261,7 @@ theorem start_relative {aux : State → Program → State → Prop} (contract : 
       (first_journalled contract phases facts pipeline framing based started between byBody stepped settling)
     rw [inputCtx_program] at held done made
     exact ⟨start, settled, ⟨held.1, done.1, settle_unbatched queued (microStep_unbatched queued stepped) settling, tracked,
-      _, inputCtx_program, quiet⟩, made⟩
+      held.2.seeded, _, inputCtx_program, quiet⟩, made⟩
   · obtain ⟨_, _, rest⟩ := onRunning_ok ran
     obtain ⟨_, _, present, _⟩ := rest
     simp at present
@@ -283,12 +297,12 @@ theorem step_keeps {aux : State → Program → State → Prop} (contract : Hook
     exact running_keeps contract phases facts pipeline relative framing based auxBased entry counted keyed queued
       (held state rfl).2.1 (held state rfl).2.2 (reset _ _ (held state rfl).1 (held state rfl).2.1) ran
   | none =>
-    obtain ⟨start, settled, ⟨kept, related, unbatched, tracked, _, same, quiet⟩, made⟩ := start_relative contract
+    obtain ⟨start, settled, ⟨kept, related, unbatched, tracked, issuer, _, same, quiet⟩, made⟩ := start_relative contract
       phases.toClosurePhases pipeline relative facts framing based auxBased entry queued
-      (fun _ _ _ => phases.queueBatch _ _ _ _ (groupsRoots_none _) groupsApart_none (Laws.State.Journalled.seed _) (initial _ _ _)) fresh ran
+      (fun _ _ _ => phases.queueBatch _ _ _ _ (groupsRoots_none _) (groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (initial _ _ _)) fresh ran
     exact ⟨phases.runOrder _ _ _ settled.2 kept (counted _ _ _ related) unbatched (keyed _ _ _ related unbatched) _ made,
       orderJournal_committed made (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related) unbatched
-        (keyed _ _ _ related unbatched) tracked, orderJournal_rested framing.offers same (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related)
+        (keyed _ _ _ related unbatched) tracked issuer, orderJournal_rested framing.offers same (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related)
           unbatched (keyed _ _ _ related unbatched) quiet made⟩
 
 end Walk

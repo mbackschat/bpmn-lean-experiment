@@ -150,6 +150,19 @@ theorem items_congr {s t : State} (same : t.openItems = s.openItems) : itemList 
 theorem items_same {s t : State} {item : OpenItem} (member : item ∈ itemList t.openItems)
     (same : t.openItems = s.openItems) : item ∈ itemList s.openItems := items_congr same ▸ member
 
+/-- The open items in key order are the map's values. -/
+theorem itemList_def (m : OpenItems) : itemList m = m.toList.map (·.2) := by
+  unfold itemList; rfl
+
+/-- `inOpenOrder` is the stable sort by order position. -/
+theorem inOpenOrder_def (le : Issue → Issue → Bool) (items : List OpenItem) :
+    inOpenOrder le items = items.mergeSort fun a b => le a.position b.position := by
+  unfold inOpenOrder; rfl
+
+/-- `itemsInOrder` orders every open item (`inOpenOrder`). -/
+theorem itemsInOrder_def (le : Issue → Issue → Bool) (m : OpenItems) : itemsInOrder le m = inOpenOrder le (itemList m) := by
+  unfold itemsInOrder; rfl
+
 /-- `inOpenOrder` only orders its items. -/
 @[simp] theorem mem_inOpenOrder {le : Issue → Issue → Bool} {items : List OpenItem} {item : OpenItem} :
     item ∈ inOpenOrder le items ↔ item ∈ items := by

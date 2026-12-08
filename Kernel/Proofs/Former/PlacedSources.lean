@@ -16,6 +16,7 @@ a reservation and a stored record. Nothing executable imports this module.
 namespace Kernel.Proofs.Former
 
 open Kernel
+open Kernel.Laws.IL (definitionAt ReferencesPlaced)
 open Kernel.Laws.State (WellFormed scopeIds)
 open Kernel.Laws.Compensation (recordElements RecordFrom)
 
@@ -82,7 +83,7 @@ theorem offered_placed (refs : ReferencesPlaced program) (lane : PlacedLane prog
       .inl ⟨link, element?_member refs.ids (Laws.IL.mem_siblings sibling),
         .inl ((Laws.Step.event?_outgoing typed.1).symm ▸ typed.2)⟩
     refine (listsPlaced refs (here.alike ?_) lists ends)
-    rw [refs.siblings element.header link sibling, Laws.IL.element?_header found]
+    rw [refs.siblings element (Laws.IL.element?_mem found) link sibling, Laws.IL.element?_header found]
   · obtain ⟨element, found, listed⟩ := rest
     obtain ⟨gateway, ends', typed⟩ := Option.bind_eq_some_iff.mp found
     exact listsPlaced refs (lane.parked waiting waits o member named.symm gateway ends') (.inl ⟨element, typed, listed⟩)

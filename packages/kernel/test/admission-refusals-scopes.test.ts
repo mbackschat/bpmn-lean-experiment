@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, boundary, compensationTrigger, definitionRef, duration, elementId, end, endAfter, eventSubProcess, flow, gateway, loop,
+  activity, append, base, boundary, compensationTrigger, definitionRef, duration, elementId, end, endAfter, eventSubProcess, withEventSubProcessStart, flow, gateway, loop,
   mapping, receiveWork, refusalOf, refusalTests, replace, scope, simpleBoolean, start, task, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -27,7 +27,8 @@ const compatibility: Json = { transactionMethods: "compatibilityAsCompensate" };
 const compensate: Json = { compensation: { payload: { activity: null, waitForCompletion: true } } };
 
 /** `T` becomes an Event Sub-Process started by a Timer, with the boundaries `env` names. */
-const timerEventSubProcess = (env: Json = {}) => task(scope("T", eventSubProcess(duration("PT1S"), false), {}, env));
+const timerEventSubProcess = (env: Json = {}) => (program: Json): Json =>
+  withEventSubProcessStart(task(scope("T", eventSubProcess(duration("PT1S"), false), {}, env))(program), "T");
 
 /** `T` becomes a Scope of `kind` with the envelope `env`, declaring the local `local` when `env` has inputs. */
 const parameterized = (kind: Json | string, env: Json) =>
@@ -300,7 +301,7 @@ test("scopes: an element its parent does not list, or a child naming another par
 });
 
 test("scopes: a process-level child two called processes list is refused as il.reference", () => {
-  // The premise `Proofs.Former.ReferencesPlaced.processChildren`, which assembly alone used to give.
+  // The premise `Laws.IL.ReferencesPlaced.processChildren`, which assembly alone used to give.
   const calling = (...lists: string[][]) => (program: Json): Json => ({ ...endAfter(endAfter(append(program, start("QS"), start("RS")), "QS"), "RS"),
     processes: lists.map((children, index) => ({ definition: definitionRef(index === 0 ? "Q" : "R"), children, variables: [], declarations: [],
       executable: true })) });
@@ -310,4 +311,19 @@ test("scopes: a process-level child two called processes list is refused as il.r
 
 test("scopes: a Compensation Event Sub-Process handling the Sub-Process holding it is admitted", () => {
   assert.equal(refusalOf(compensationEventSubProcess(base())), null);
+});
+
+test("scopes: two Scopes each naming the other as parent are refused as il.reference", () => {
+  // No source reads to a parent cycle, yet each Scope lists the other, so membership alone admits it; the admission
+  // readers that walk a parent chain on a fuel bound would answer for an unfinished chain.
+  const level = (id: string, parent: string): Json[] =>
+    [scope(id, "embedded", {}, {}, parent), start(`${id}S`, null, [], id), end(`${id}E`, "none", id)];
+  const cycle = (outer: string, inner: string): Json =>
+    withFlows(append(base(), ...level(outer, inner), ...level(inner, outer)),
+      flow(`${outer}f`, `${outer}S`, `${outer}E`), flow(`${inner}f`, `${inner}S`, `${inner}E`));
+  assert.equal(refusalOf(cycle("A", "B")), "il.reference");
+  // The control: the same two Scopes nested once, the outer at the process level beside the base path.
+  const nested = withFlows(append(base(), scope("A", "embedded"), start("AS", null, [], "A"), end("AE", "none", "A"),
+    ...level("B", "A")), flow("Af", "AS", "AE"), flow("Bf", "BS", "BE"));
+  assert.equal(refusalOf(nested), null);
 });

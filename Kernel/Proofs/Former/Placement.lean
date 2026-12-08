@@ -17,6 +17,7 @@ Nothing executable imports this module.
 namespace Kernel.Proofs.Former
 
 open Kernel
+open Kernel.Laws.IL (definitionAt)
 open Kernel.Laws.State (WellFormed Within scopeIds InstanceIn)
 
 /-- `element` belongs to the process the instance `scope` lies in runs: the definition every instance entry of its

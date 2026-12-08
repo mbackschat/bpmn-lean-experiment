@@ -596,7 +596,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   failCompensation _ _ _ _ _ _ _ holds stands ran := by
     rw [Laws.Registry.hooks_failCompensation] at ran
     exact compensation.failCompensation _ _ _ _ _ _ _ holds stands ran
-  compensationReady _ _ _ _ _ _ holds stands ran := by
+  compensationReady _ _ _ _ _ _ holds stands _ ran := by
     rw [Laws.Registry.hooks_compensationReady] at ran
     exact compensation.ready _ _ _ _ _ _ holds stands ran
   leave _ occurrence state _ holds _ ran := by

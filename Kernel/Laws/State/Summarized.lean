@@ -191,6 +191,41 @@ theorem dropRuns_eq (state : State) (inside : List ScopeOccurrenceId) :
                                          reporting := state.reachReported (state.slots.compensation.dropReach inside) } := by
   unfold State.dropRuns; rfl
 
+/-- **Multiplicity of the held occurrences** (K5a): holding an occurrence that is not held adds one held entry. Its
+callers, the arrivals of an Activity and of a Multi-Instance body, hold the occurrence `Step.begin` has just begun,
+which no held entry names (`Laws.Step.begin_unheld`). -/
+theorem putHeld_size (state : State) (occurrence : Occurrence)
+    (unheld : state.slots.heldMap.contains occurrence.id = false) :
+    (state.putHeld occurrence).slots.heldMap.size = state.slots.heldMap.size + 1 := by
+  rw [putHeld_eq, Std.ExtTreeMap.size_insert, unheld]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+
+/-- A run is under its key once put; a key no run has gains one run. -/
+theorem putRun_size (compensation : Compensations) (run : CompensationRun)
+    (unkeyed : compensation.runMap.contains run.key = false) :
+    (compensation.putRun run).runMap.size = compensation.runMap.size + 1 := by
+  rw [putRun_def]
+  dsimp only
+  rw [RunMap.put_eq, Std.ExtTreeMap.size_insert, unkeyed]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+
+/-- **Multiplicity of the compensation runs** (K5a): a new run under a key no run has adds one run. Its caller,
+`Hooks.compensate`, starts it under the `(scope, trigger)` of a compensation taken off the queue, which no run has
+(`Proofs.Compensation.compensationsFresh`). -/
+theorem startRun_size (state : State) (kept : List Compensable) (run : CompensationRun)
+    (unkeyed : state.slots.compensation.runMap.contains run.key = false) :
+    (state.startRun kept run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
+  rw [startRun_eq]
+  exact putRun_size _ run unkeyed
+
+/-- A run stored under a key no run has adds one run: a group's nested run, under the context its handler's begin has
+just entered (`Proofs.Compensation.entered_fresh`). -/
+theorem storeRun_size (state : State) (run : CompensationRun)
+    (unkeyed : state.slots.compensation.runMap.contains run.key = false) :
+    (state.storeRun run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
+  rw [storeRun_eq]
+  exact putRun_size _ run unkeyed
+
 /-! ## The offer index's one writer (`Kernel.Laws.State.Rounds`) -/
 
 /-- The one writer keeps the offer index counted: a transition journalled under `unit` adds one offer under its round-0

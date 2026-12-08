@@ -21,6 +21,9 @@ const looping = (over: Json = {}, env: Json = {}) => task(activity("T", userWork
 
 const admitted = looping();
 
+/** A submission installing variables (CIB-EXT-0005) beside the output collection BPMN 2.0.2 §13.3.7 aggregates. */
+const installsAggregating = { submission: "installsVariables", undeclaredWrite: "atInstanceRoot", multiInstanceOutputs: "aggregates" };
+
 /** The options the Multi-Instance level reads under CIB; `over` replaces some. */
 const cibLoop = (over: Json = {}) => (program: Json): Json => withOptions(program, {
   evaluator: "juel", multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst",
@@ -205,6 +208,12 @@ export const rows: readonly Row[] = [
     description: "a loop without an output data item",
     mutate: looping({ outputDataItem: null }),
     control: admitted,
+  },
+  {
+    code: "multiInstance.outputDataItem",
+    description: "a loop aggregating an output collection without an output data item, whose submission installs variables",
+    mutate: (program: Json) => withOptions(looping({ outputDataItem: null, outputCollection: "results" })(program), installsAggregating),
+    control: (program: Json) => withOptions(looping({ outputCollection: "results" })(program), installsAggregating),
   },
   {
     code: "multiInstance.instanceResult",

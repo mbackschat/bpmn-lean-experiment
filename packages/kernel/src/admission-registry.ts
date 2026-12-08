@@ -55,6 +55,7 @@ import {
 } from "./il/types.js";
 import * as Data from "./admission/data.js";
 import * as FlowAdmission from "./admission/flow.js";
+import * as FlowCheck from "./admission/flow/check.js";
 import * as FlowClosure from "./admission/flow/closure.js";
 import * as Concurrency from "./admission/flow/concurrency.js";
 import * as Order from "./admission/flow/order.js";
@@ -432,8 +433,19 @@ function signalDeclarations(program: Program): string | null {
     Subscriptions.signalNames(program.options, subscribed);
 }
 
-/** `throws` lists the program's throws that begin compensation handlers: its Compensation throws and Cancel Ends. */
+/**
+ * An element's own check: its origin's (`Data.origin`), which every kind shares, then its kind's (`kindChecks`).
+ * `throws` is `kindChecks`'s.
+ */
 function element(program: Program, throws: readonly Element[], entry: Element): string | null {
+  return Data.origin(program, entry.header) ?? kindChecks(program, throws, entry);
+}
+
+/**
+ * The checks an element's kind runs, after its origin's (`element`). `throws` lists the program's throws that begin
+ * compensation handlers: its Compensation throws and Cancel Ends.
+ */
+function kindChecks(program: Program, throws: readonly Element[], entry: Element): string | null {
   const header = entry.header;
   switch (entry.tag) {
     case ElementTag.Activity: {
@@ -441,7 +453,6 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       const call = workCall(payload.work);
       const loop = payload.envelope.multiInstance;
       return first(
-        () => Data.origin(program, header),
         () => envelopeData(program, header, payload.envelope, workReceive(payload.work)?.dataOutputs ?? []),
         () => Work.handlerCount(payload.envelope),
         () => Work.jobs(payload.envelope),
@@ -469,7 +480,6 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       const payload = entry.payload;
       const subProcess = Scopes.eventSubProcessOf(payload);
       return first(
-        () => Data.origin(program, header),
         () => envelopeData(program, header, payload.envelope, []),
         () => Work.handlerCount(payload.envelope),
         () => Work.jobs(payload.envelope),
@@ -484,7 +494,11 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         () => outputTargets(program, header, payload.envelope.outputs),
         () => {
           const read = eventSubProcessReading(payload);
-          return read === null ? null : Subscriptions.carried(read[0]) ?? Subscriptions.eventSubProcess(read[0], read[1]);
+          return read === null ? null : Subscriptions.carried(read[0]) ?? Subscriptions.eventSubProcess(read[0], read[1]) ??
+            Subscriptions.eventSubProcessStartEvent(read[0], programChildren(program, header.id).flatMap((child) => {
+              const subscription = elementStart(child)?.[1].subscription ?? null;
+              return subscription === null ? [] : [subscription];
+            }));
         },
         () => Subscriptions.eventSubProcessDeclarations(eventSubProcessStarts(programChildren(program, header.id))),
         () => Subscriptions.boundaries(
@@ -496,15 +510,14 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       );
     }
     case ElementTag.Event:
-      return Data.origin(program, header) ?? FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
+      return FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
         Work.eventEnvelope("job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
     case ElementTag.Gateway:
-      return Data.origin(program, header) ?? FlowAdmission.gateway(program, entry.payload) ??
+      return FlowAdmission.gateway(program, entry.payload) ??
         Work.eventEnvelope("job.asynchronous.gateway", false, entry.payload.envelope);
     case ElementTag.Start: {
       const subscription = entry.payload.subscription;
       return first(
-        () => Data.origin(program, header),
         () => Work.startExtensions(program.options, {
           processLevel: header.parent === null, called: programInCalledProcess(program, header.id),
           named: FlowAdmission.siblingStarts(program, header).flatMap(([, payload]) => (payload.initiator === null ? [] : [payload.initiator])),
@@ -626,6 +639,15 @@ function reading(program: Program): FlowClosure.Reading {
  */
 export function closureReach(program: Program, begun: readonly FlowClosure.Visit[]): FlowClosure.Closure {
   return FlowClosure.closureWalk(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun);
+}
+
+/**
+ * Whether `visits`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
+ * `walkChecked`), with which KD4's corpus guard
+ * (`packages/differential/test/walk-checker-corpus.integration-test.ts`) holds the search to the law.
+ */
+export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], visits: readonly FlowClosure.Visit[]): boolean {
+  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, visits);
 }
 
 /**

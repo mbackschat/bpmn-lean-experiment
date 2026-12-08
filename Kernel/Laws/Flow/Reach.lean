@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Feature.Flow.Reach
-public import Kernel.Laws.IL
+public import Kernel.Laws.IL.Types
 public import Kernel.Laws.State.Tokens
 public import Kernel.Laws.State.Reached
 import all Kernel.Feature.Flow.Reach

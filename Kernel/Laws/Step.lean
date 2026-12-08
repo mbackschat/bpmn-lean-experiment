@@ -344,6 +344,66 @@ theorem dispatchSignal_eq {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state :
     dispatchSignal hooks ctx signal state = (signalWork hooks ctx signal).perform state := by
   simp only [dispatchSignal]
 
+/-- The work of a `write` signal is its hook. -/
+theorem writeWork_run {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
+    {rule : WriteRule} : (signalWork hooks ctx (.write scope writes rule)).run = hooks.writeOutputs ctx scope writes rule := by
+  simp [signalWork]
+
+/-- A committed signal unit (`Step.runEnabled`) ran under its own key one micro-step of its signal's work, the signal
+taken off the queue. -/
+theorem runEnabled_signal {hooks : Hooks} {ctx : Ctx} {unit batch key : UnitKey} {next : Signal} {state after : State}
+    (ran : runEnabled hooks ctx (.signal unit next batch) state = .ok (key, after)) :
+    key = unit ∧ microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next)
+      { state with queuedSignals := state.queuedSignals.erase unit } = .ok after := by
+  simp only [runEnabled, bind, Except.bind] at ran
+  split at ran
+  · cases ran
+  · rename_i stepped
+    cases ran
+    exact ⟨rfl, stepped⟩
+
+/-- A committed token unit (`Step.runEnabled`) moved its token under its own key, the token taken off the queue. -/
+theorem runEnabled_token {hooks : Hooks} {ctx : Ctx} {unit key : UnitKey} {token : Token} {state after : State}
+    (ran : runEnabled hooks ctx (.token unit token) state = .ok (key, after)) :
+    key = unit ∧ moveToken hooks ctx unit token (state.takeToken unit) = .ok after := by
+  simp only [runEnabled, bind, Except.bind, pure, Except.pure] at ran
+  split at ran
+  · cases ran
+  · rename_i moved
+    cases ran
+    exact ⟨rfl, moved⟩
+
+/-- A committed idle check (`Step.runEnabled`) completed its scope occurrence in one micro-step under its idle key. -/
+theorem runEnabled_idle {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrence} {state after : State} {key : UnitKey}
+    (ran : runEnabled hooks ctx (.idle scope) state = .ok (key, after)) :
+    UnitKey.idleUnit? scope.id = some key ∧
+      microStep hooks ctx key (.idle scope.id) scope.element scope.id (completeIdleScope hooks ctx scope) state = .ok after := by
+  simp only [runEnabled] at ran
+  split at ran
+  · cases ran
+  · rename_i unit keyed
+    simp only [bind, Except.bind, pure, Except.pure] at ran
+    split at ran
+    · cases ran
+    · rename_i stepped
+      cases ran
+      exact ⟨keyed, stepped⟩
+
+/-- Every unit `Step.runEnabled` commits is one micro-step under the key it returns. -/
+theorem runEnabled_microStep {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {state after : State} {key : UnitKey}
+    (ran : runEnabled hooks ctx enabled state = .ok (key, after)) :
+    ∃ cause element owner body start, microStep hooks ctx key cause element owner body start = .ok after := by
+  cases enabled with
+  | signal unit next batch =>
+    obtain ⟨rfl, stepped⟩ := runEnabled_signal ran
+    exact ⟨_, _, _, _, _, stepped⟩
+  | token unit token =>
+    obtain ⟨rfl, moved⟩ := runEnabled_token ran
+    cases token with
+    | flow => exact ⟨_, _, _, _, _, moveToken_flow moved⟩
+    | begin => exact ⟨_, _, _, _, _, moveToken_begin moved⟩
+  | idle scope => exact ⟨_, _, _, _, _, (runEnabled_idle ran).2⟩
+
 /-- The work of a `begin` signal is its begin. -/
 theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
     (signalWork hooks ctx (.begin request)).run = begin hooks ctx request := by
@@ -581,6 +641,39 @@ theorem absorb_ok {hooks : Hooks} {ctx : Ctx} {before : Nat} {state after : Stat
     · exact .inl (Except.ok.inj ran).symm
   · exact .inl (Except.ok.inj ran).symm
 
+/-- A signal whose work completes the one occurrence `body` is the completion of `body` (`completed?`). -/
+theorem signalWork_completed {hooks : Hooks} {ctx : Ctx} {signal : Signal} {body : OccurrenceId}
+    (completes : (signalWork hooks ctx signal).completion = true) (acts : (signalWork hooks ctx signal).acts = [body]) :
+    completed? signal = some body := by
+  cases signal <;> simp [signalWork] at completes
+  simp only [signalWork, List.cons.injEq, and_true] at acts
+  rw [acts, completed?_complete]
+
+/-- A compensation run's readiness is keyed under its run's readiness root (`Step.readyKey?`). -/
+theorem groupsReadied_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : List (Option UnitKey)}
+    (keyed : written.batchSignals.mapM (fun signal => groupKey? ctx written (signalWork hooks ctx signal)) = .ok groups) :
+    GroupsReadied written fun index => groups[index]?.join := fun index scope trigger ordinal record key found run rooted => by
+  obtain ⟨grouped, keyedAt, at_⟩ := groupKeys_at keyed index _ found
+  rw [groupKey_ready (by simp [signalWork]) (by simp [signalWork]) run rooted] at keyedAt
+  cases keyedAt
+  simp [at_]
+
+/-- The group roots `Step.conclude` computes for a batch are its completions' finish roots and its readiness works'
+roots (`GroupsRoots`), whether or not they are fresh. -/
+theorem groupsRoots_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : List (Option UnitKey)}
+    (keyed : written.batchSignals.mapM (fun signal => groupKey? ctx written (signalWork hooks ctx signal)) = .ok groups) :
+    GroupsRoots written fun index => groups[index]?.join := fun index key found => by
+  obtain ⟨signal, queued, grouped⟩ := groupKeys_each (fun _ _ => groupKey_keyed) keyed index key found
+  rcases grouped with ⟨completes, rooted⟩ | ⟨scope, trigger, ordinal, readied⟩
+  · cases signal <;> simp only [signalWork, Bool.false_eq_true] at completes
+    exact .inl ⟨⟨_, _, _, _, queued⟩, rooted⟩
+  · cases signal
+    case compensationReady =>
+      simp only [signalWork, Option.some.injEq, Prod.mk.injEq] at readied
+      obtain ⟨⟨rfl, rfl, rfl⟩, run⟩ := readied
+      exact .inr ⟨_, _, _, queued, run⟩
+    all_goals simp [signalWork] at readied
+
 /-- A committed transition journalled the draft under its unit, emptied the draft and the write log,
 told `Hooks.cancelled` of each cancelled occurrence in order, then `Hooks.written` of the writes, queued the batches
 under its unit, a body's finish and a compensation run's readiness under their group roots (`grouped`, DC30), and reset the issuer to the seed's (DC12). -/
@@ -593,7 +686,7 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
             { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready },
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
       hooks.written ctx state.writes notified = .ok written ∧
-      (GroupsRoots written grouped ∧ GroupsApart grouped ∧ GroupsFresh written grouped) ∧
+      (GroupsRoots written grouped ∧ GroupsQueued written grouped) ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
   rw [journalDraft_eq] at ran
@@ -604,12 +697,8 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   · cases ran
   rename_i passed
   obtain ⟨unqueued, apart⟩ := groupsFresh_spec (by simpa using passed)
-  refine ⟨notified, written, _, folded, wrote, ⟨fun index key found => ?_, fun index key found => ?_,
-    fun index key found inside => ?_, apart⟩, (Except.ok.inj ran).symm⟩
-  · obtain ⟨signal, queued, grouped⟩ := groupKeys_grouped keyed index key found
-    cases signal <;> simp only [signalWork, Bool.false_eq_true, Option.isSome_none, or_self] at grouped
-    · exact .inl ⟨_, _, _, _, queued⟩
-    · exact .inr ⟨_, _, _, queued⟩
+  refine ⟨notified, written, _, folded, wrote, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
+    ⟨fun index key found inside => ?_, apart⟩, groupsReadied_of keyed⟩⟩, (Except.ok.inj ran).symm⟩
   · rcases groupKeys_rooted keyed index key found with ⟨_, _, _, rooted⟩ | ⟨_, _, _, rooted⟩
     · exact Laws.State.finishUnit_apart rooted
     · exact Laws.State.readyUnit_apart rooted

@@ -70,7 +70,9 @@ structure Withdrawal where
 reached (walked through, stopped at or fired), and the names written into scope occurrences of their own; and what it
 may do to other work in the instance (`interferes`): the elements it begins and completes, the regions it may remove,
 the elements whose open Signal subscriptions (`resumes`) or compensation records (`compensates`) it may act on, and
-the resumptions of the Signal subscriptions it leaves open (`wakes`). -/
+the resumptions of the Signal subscriptions it leaves open (`wakes`). `visits` are the visits the walk took, each once;
+`checked` is whether `Kernel.Admission.Flow.walkChecked` accepted them as closed under the walk's rules, which the
+search alone never sets. -/
 structure Closure where
   footprint : Footprint := {}
   ends : Bool := false
@@ -82,6 +84,8 @@ structure Closure where
   resumes : List ElementId := []
   compensates : List ElementId := []
   wakes : List Visit := []
+  visits : List Visit := []
+  checked : Bool := false
 
 /-- The elements enclosing `element`, innermost first. -/
 def ancestors (program : Program) : Nat → Option ElementId → List Element
@@ -260,7 +264,9 @@ def caughtWithin (reading : Reading) (program : Program) (element : Element) (co
 /-- The codes of the Errors `element`'s run may raise, `none` standing for any code: a thrown Error's and a raising
 work's (`Reading.errorCode`), and for a Call what its called processes let escape, an Error raised at any depth there
 that no catcher of that process's level surely takes (`caughtWithin`). A called process already on the path (`seen`)
-adds nothing a first visit does not, since its codes are only filtered further on the way back. -/
+adds nothing a first visit does not, since its codes are only filtered further on the way back. The fuel cut, which
+would answer an Error of any code and so a removal `surelyRemoves` reads as settled, is never reached from `escapes`'
+fuel: each step adds a definition `seen` lacks (`Kernel.Laws.Admission.Flow.raisedCodes_settled`). -/
 def raisedCodes (reading : Reading) (program : Program) (fuel : Nat) (seen : List DefinitionRef) (element : Element) :
     List (Option String) :=
   match fuel with
@@ -365,22 +371,60 @@ def opened (program : Program) (element : Element) (stops : Bool) : List Visit :
     (startingSubProcesses (program.children (some header.id)) signalled).map Visit.enters).getD []
   caught ++ attached ++ arms ++ started
 
-/-- Whether `withdrawal` removes the element `id`: `id` lies in its region, or in a called process a Call in it
-calls. -/
-def removesElement (program : Program) (withdrawal : Withdrawal) : Nat → ElementId → Bool
-  | 0, _ => false
-  | fuel + 1, id =>
-    withdrawal.everything || match program.element? id with
-    | none => false
-    | some element =>
-      let enclosing := ancestors program program.elements.length element.header.parent
-      let top := (enclosing.getLast?).getD element
-      let inside := match withdrawal.root with
-        | some root => (withdrawal.inclusive && id == root) || enclosing.any (·.header.id == root)
-        | none => (program.element? withdrawal.source).any fun source =>
-          (program.processOf source.header).map (·.definition) == (program.processOf top.header).map (·.definition)
-      inside || ((program.processOf top.header).map fun process =>
-        (callers program process).any fun call => removesElement program withdrawal fuel call.header.id).getD false
+/-- The Scopes enclosing `element`, innermost first, when that list is closed: the parent of `element` and of every
+member is a member or no element of the program. -/
+def chainOf (program : Program) (element : Element) : Option (List Element) :=
+  let chain := ancestors program program.elements.length element.header.parent
+  if (element :: chain).all fun member => member.header.parent.all fun parent =>
+      chain.any (·.header.id == parent) || (program.element? parent).isNone then some chain
+  else none
+
+/-- Whether `found` holds an element with `element`'s identifier. -/
+def holdsId (found : List Element) (element : Element) : Bool := found.any (·.header.id == element.header.id)
+
+/-- The Calls of the called process `element` belongs to, none at the root process's level. -/
+def callersOf (program : Program) (element : Element) : List Element :=
+  ((program.processOf element.header).map (callers program)).getD []
+
+/-- `found` and, round by round, the Calls of the called processes its members belong to, until a round adds none. -/
+def callerClosure (program : Program) : Nat → List Element → List Element
+  | 0, found => found
+  | fuel + 1, found =>
+    let fresh := (found.flatMap (callersOf program)).filter (!holdsId found ·)
+    if fresh.isEmpty then found else callerClosure program fuel (found ++ fresh)
+
+/-- `element` and every Call around the called process it belongs to, outward, when that list is closed: every Call of
+the called process a member belongs to is a member. A call cycle is closed and refuses nothing. -/
+def originsOf (program : Program) (element : Element) : Option (List Element) :=
+  let origins := callerClosure program program.elements.length [element]
+  if origins.all fun member => (callersOf program member).all (holdsId origins) then some origins else none
+
+/-- Whether `withdrawal`'s region holds `element` itself, read from `chain`, the Scopes enclosing it: its root's own
+occurrence when `inclusive`, an element inside its root, or at `root = none` an element of its source's process level. -/
+def regionHolds (program : Program) (withdrawal : Withdrawal) (element : Element) (chain : List Element) : Bool :=
+  match withdrawal.root with
+  | some root => (withdrawal.inclusive && element.header.id == root) || chain.any (·.header.id == root)
+  | none => (program.element? withdrawal.source).any fun source =>
+    (program.processOf source.header).map (·.definition) == (program.processOf element.header).map (·.definition)
+
+/-- Whether `withdrawal` removes the element `id`: `id` lies in its region, or in a called process a Call in it calls,
+read from the closed set of `id`'s element and the Calls around it (`originsOf`) and each one's closed chain
+(`chainOf`); `none` where a set is not closed, so a search cut short by its fuel settles nothing. -/
+def removesChecked (program : Program) (withdrawal : Withdrawal) (id : ElementId) : Option Bool :=
+  if withdrawal.everything then some true
+  else match program.element? id with
+    | none => some false
+    | some element => (originsOf program element).bind fun origins =>
+      let held := origins.map fun origin => (chainOf program origin).map (regionHolds program withdrawal origin)
+      if held.all (·.isSome) then some (held.any (·.getD false)) else none
+
+/-- Whether `withdrawal` may remove `id`: it does, or `removesChecked` cannot settle it. -/
+def mayRemove (program : Program) (withdrawal : Withdrawal) (id : ElementId) : Bool :=
+  (removesChecked program withdrawal id).getD true
+
+/-- Whether `withdrawal` surely removes `id`: `removesChecked` settles that it does. -/
+def surelyRemoves (program : Program) (withdrawal : Withdrawal) (id : ElementId) : Bool :=
+  (removesChecked program withdrawal id).getD false
 
 /-- The names of `subscriptions`' conditions (`conditionNames`). -/
 def subscriptionNames (program : Program) (opening : Bool) (subscriptions : List Subscription) : NameSet :=
@@ -415,7 +459,7 @@ a catch, an Event Sub-Process. -/
 def endedBy (program : Program) (withdrawals : List Withdrawal) : NameSet :=
   if withdrawals.isEmpty then {}
   else program.elements.foldl (fun found element =>
-    if withdrawals.any (removesElement program · (program.elements.length + 1) element.header.id) then
+    if withdrawals.any (mayRemove program · element.header.id) then
       let own := ((element.envelope?.map (·.boundaries)).getD []).map (·.subscription) ++
         (element.event?.bind (·.2.catch?)).toList ++ ((element.scope?).bind fun (_, payload) => payload.kind.start?).toList
       found.union (subscriptionNames program false (own.filter conditional))
@@ -450,6 +494,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
       if seen.contains (key visit) then go fuel rest seen found armed
       else
         let seen := key visit :: seen
+        let found := { found with visits := visit :: found.visits }
         let withdrawn := found.withdraws.length
         let stopsAt (element : Element) : Bool := walk.stop element && !runsThrough reading element
         let reach (id : ElementId) (found : Closure) : Closure := { found with reached := id :: found.reached }

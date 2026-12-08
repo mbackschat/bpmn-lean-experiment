@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.Compensation
 public import Kernel.Proofs.Compensation
 public import Kernel.Laws.Propagation
+public import Kernel.Laws.IL
 public import Kernel.Proofs.Compensation.Triggers
 
 /-! # Proofs: what the compensation operations keep of the lane relation

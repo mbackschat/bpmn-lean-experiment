@@ -79,11 +79,11 @@ theorem closureStep_reach (contract : HookContract hooks inv) (phases : ClosureP
   obtain ⟨unrun, unseeded⟩ := closureStep_fresh step
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
-    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between, ⟨rfl, rfl⟩,
       .refl _, .refl _, .refl _⟩
   obtain ⟨mid, _, _, ⟨_, ⟨_, framedMid⟩, concluded⟩⟩ := closureStep_concludes contract phases.toBodyPhases pipeline
     (framing.contract _) (framing.body _) (framing.pipeline _) facts
-    (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
+    (phases.enterUnit _ _ _ holds unrun unseeded between) framed step
   exact conclude_reach (ctx := settleCtx ctx log state) framing framedMid unrun concluded
 
 /-- A micro-step whose body keeps every invariant its hooks and phases keep leaves what `ReachSince` says. -/
@@ -91,15 +91,15 @@ theorem microStep_reach (contract : HookContract hooks inv) (phases : ClosurePha
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
-    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+    (byBody : ∀ {pick : Pick} (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep pick →
       keep ctx.program { state with issuing := unit, issueNext := 0 } →
       ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : ReachSince unit state after := by
   obtain ⟨unrun, unseeded, -⟩ := microStep_ok ran
-  have entered := phases.enterUnit _ _ _ holds unrun unseeded between.untabled
+  have entered := phases.enterUnit _ _ _ holds unrun unseeded between
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
-    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between, ⟨rfl, rfl⟩,
       .refl _, .refl _, .refl _⟩
   obtain ⟨mid, ⟨_, framedMid⟩, concluded⟩ := microStep_concludes phases.toBodyPhases pipeline (framing.body _)
     (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,

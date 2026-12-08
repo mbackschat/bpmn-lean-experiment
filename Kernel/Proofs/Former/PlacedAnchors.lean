@@ -18,6 +18,7 @@ executable imports this module.
 namespace Kernel.Proofs.Former
 
 open Kernel
+open Kernel.Laws.IL (definitionAt ReferencesPlaced)
 open Kernel.Laws.State (WellFormed scopeIds InstanceIn)
 open Kernel.Laws.Compensation (recordElements InstanceLinked RecordHeld RecordFrom Uncalled)
 

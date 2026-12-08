@@ -3,8 +3,8 @@ module
 public import Kernel.Laws.MultiInstance.Rules
 public import Kernel.Laws.MultiInstance.Entering
 public import Kernel.Laws.MultiInstance.Opening
-public import Kernel.Laws.IL
 public import Kernel.Feature.MultiInstance
+import Kernel.Laws.IL.Types.Options
 import all Kernel.Feature.MultiInstance
 
 /-! # Laws of Multi-Instance Activities
@@ -50,6 +50,24 @@ theorem setRun_marks (state : State) (next : MultiInstanceRun) :
     (Feature.MultiInstance.setRun state next).slots.touchedBodies = state.slots.touchedBodies.insert next.occurrence () := by
   unfold Feature.MultiInstance.setRun
   rfl
+
+/-- **Multiplicity of the Multi-Instance runs** (K5a): setting the run of a body no running record is keyed by adds one
+record. Its creating caller, `Hooks.arriveMultiInstance`, sets the run of the body `Step.begin` has just begun, which no
+running record is keyed by (`Laws.Step.BodyPhases.unrun`, the premise `Laws.Step.HookContract.arriveMultiInstance`
+hands over). -/
+theorem setRun_size (state : State) (next : MultiInstanceRun)
+    (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ next.occurrence) :
+    (Feature.MultiInstance.setRun state next).slots.multiInstanceMap.size = state.slots.multiInstanceMap.size + 1 := by
+  have unkeyed : state.slots.multiInstanceMap.contains next.occurrence = false := by
+    cases found : state.slots.multiInstanceMap[next.occurrence]? with
+    | none => rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, found]; rfl
+    | some record =>
+      have member : record.toRun next.occurrence ∈ state.slots.multiInstances := by
+        rw [Laws.State.multiInstances_eq, Laws.State.mem_multiInstanceList]
+        simpa only [Laws.State.run_occurrence, Laws.State.record_run] using found
+      exact absurd (Laws.State.run_occurrence record next.occurrence) (unrun _ member)
+  rw [setRun_runs, Std.ExtTreeMap.size_insert, unkeyed]
+  simp only [Bool.false_eq_true, ↓reduceIte]
 
 /-- The state an instance's completion leaves: its scope occurrence `scope` left and the body's slot record `next`
 set. -/

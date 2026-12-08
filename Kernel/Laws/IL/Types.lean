@@ -1,0 +1,594 @@
+module
+
+public import Kernel.IL.Types
+import all Kernel.IL.Types
+
+/-! # Laws of the IL's types: what `Kernel.IL.Types`' queries return
+
+What an element's typed views, the program's element lookup and structure, its boundaries, flow lookup and throw views
+return, for the proofs that need a query's value rather than its name. This is the one module that sees
+`Kernel.IL.Types`' body (guard 5; its submodules `Work` and `Options` are their namesakes'), so an edit of that body
+rebuilds only this module and the proofs above it; a query enters here when a proof first needs it. The laws of the
+readings derived from these queries, paths and footprints, are `Kernel.Laws.IL`'s. Nothing executable imports this
+module.
+-/
+
+public section
+
+namespace Kernel.Laws.IL
+
+open Kernel
+
+/-- A Gateway carries no envelope, so no loop or Multi-Instance characteristic wraps its occurrence. -/
+theorem envelope?_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).envelope? = none := by
+  simp only [Element.envelope?]
+
+/-- An Event carries no envelope, so no Multi-Instance body numbers its occurrences apart. -/
+theorem envelope?_event (header : Header) (payload : EventPayload) : (Element.event header payload).envelope? = none := by
+  simp only [Element.envelope?]
+
+/-! ## Events
+
+Which elements are Events, for `Laws.State.EventRoles`, which a raise reads to find its thrower. -/
+
+/-- The Event `Program.element?` finds carries the identity it was asked for, which its throw raises from. -/
+theorem element?_event {program : Program} {id : ElementId} {header : Header} {payload : EventPayload}
+    (found : program.element? id = some (.event header payload)) : header.id = id := by
+  unfold Program.element? at found
+  simpa only [Element.header, beq_iff_eq] using List.find?_some found
+
+/-- The element `Program.element?` finds carries the identity it was asked for, which a Multi-Instance body's slot
+record names as its element. -/
+theorem element?_header {program : Program} {id : ElementId} {element : Element}
+    (found : program.element? id = some element) : element.header.id = id := by
+  unfold Program.element? at found
+  simpa only [beq_iff_eq] using List.find?_some found
+
+theorem event?_event (header : Header) (payload : EventPayload) :
+    (Element.event header payload).event? = some (header, payload) := by
+  simp only [Element.event?]
+
+theorem header_event (header : Header) (payload : EventPayload) : (Element.event header payload).header = header := by
+  simp only [Element.header]
+
+theorem header_activity (header : Header) (payload : ActivityPayload) :
+    (Element.activity header payload).header = header := by
+  simp only [Element.header]
+
+theorem header_scope (header : Header) (payload : ScopePayload) : (Element.scope header payload).header = header := by
+  simp only [Element.header]
+
+theorem event?_activity (header : Header) (payload : ActivityPayload) : (Element.activity header payload).event? = none := by
+  simp only [Element.event?]
+
+theorem event?_scope (header : Header) (payload : ScopePayload) : (Element.scope header payload).event? = none := by
+  simp only [Element.event?]
+
+theorem event?_gateway (header : Header) (payload : GatewayPayload) : (Element.gateway header payload).event? = none := by
+  simp only [Element.event?]
+
+theorem event?_start (header : Header) (payload : StartPayload) : (Element.start header payload).event? = none := by
+  simp only [Element.event?]
+
+/-! ## Start Events
+
+Which elements are start Events, for `Laws.State.Typed`, which tells an Event Sub-Process start's item from an
+Activity's or an intermediate Event's by `Element.start?`. -/
+
+theorem start?_start (header : Header) (payload : StartPayload) :
+    (Element.start header payload).start? = some (header, payload) := by
+  simp only [Element.start?]
+
+theorem header_start (header : Header) (payload : StartPayload) : (Element.start header payload).header = header := by
+  simp only [Element.header]
+
+/-- A start carries no envelope. -/
+theorem envelope?_start (header : Header) (payload : StartPayload) : (Element.start header payload).envelope? = none := by
+  simp only [Element.envelope?]
+
+theorem start?_activity (header : Header) (payload : ActivityPayload) : (Element.activity header payload).start? = none := by
+  simp only [Element.start?]
+
+theorem start?_event (header : Header) (payload : EventPayload) : (Element.event header payload).start? = none := by
+  simp only [Element.start?]
+
+theorem start?_scope (header : Header) (payload : ScopePayload) : (Element.scope header payload).start? = none := by
+  simp only [Element.start?]
+
+theorem start?_gateway (header : Header) (payload : GatewayPayload) : (Element.gateway header payload).start? = none := by
+  simp only [Element.start?]
+
+/-- A Scope is one, and no other element is. -/
+theorem scope?_scope (header : Header) (payload : ScopePayload) :
+    (Element.scope header payload).scope? = some (header, payload) := by simp only [Element.scope?]
+
+theorem scope?_activity (header : Header) (payload : ActivityPayload) : (Element.activity header payload).scope? = none := by
+  simp only [Element.scope?]
+
+theorem scope?_event (header : Header) (payload : EventPayload) : (Element.event header payload).scope? = none := by
+  simp only [Element.scope?]
+
+theorem scope?_gateway (header : Header) (payload : GatewayPayload) : (Element.gateway header payload).scope? = none := by
+  simp only [Element.scope?]
+
+theorem scope?_start (header : Header) (payload : StartPayload) : (Element.start header payload).scope? = none := by
+  simp only [Element.scope?]
+
+/-- An Activity's envelope is its payload's. -/
+theorem envelope?_activity (header : Header) (payload : ActivityPayload) :
+    (Element.activity header payload).envelope? = some payload.envelope := by
+  simp only [Element.envelope?]
+
+/-- A Scope's envelope is its payload's. -/
+theorem envelope?_scope (header : Header) (payload : ScopePayload) :
+    (Element.scope header payload).envelope? = some payload.envelope := by
+  simp only [Element.envelope?]
+
+/-- A process a Call resolves to is one the program declares. -/
+theorem calledProcessFor_mem {program : Program} {resolution : CalledElementResolution} {callerDeployment : Option Nat}
+    {work : CallWork} {process : CalledProcess}
+    (member : process ∈ program.calledProcessFor resolution callerDeployment work) : process ∈ program.processes :=
+  (List.mem_filter.mp member).1
+
+/-- A start Event is no Activity, so an Activity's item is never a start Event's. -/
+theorem activity?_start (header : Header) (payload : StartPayload) : (Element.start header payload).activity? = none := by
+  simp only [Element.activity?]
+
+/-- An Activity is its own Activity, as `Step.dispatch` hands it to `Hooks.arriveActivity`. -/
+theorem activity?_activity (header : Header) (payload : ActivityPayload) :
+    (Element.activity header payload).activity? = some (header, payload) := by
+  simp only [Element.activity?]
+
+/-- A gateway is its own gateway, as `Step.dispatch` hands it to `Hooks.arriveGateway`. -/
+theorem gateway?_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).gateway? = some (header, payload) := by
+  simp only [Element.gateway?]
+
+theorem gateway?_activity (header : Header) (payload : ActivityPayload) :
+    (Element.activity header payload).gateway? = none := by simp only [Element.gateway?]
+
+theorem gateway?_scope (header : Header) (payload : ScopePayload) :
+    (Element.scope header payload).gateway? = none := by simp only [Element.gateway?]
+
+theorem gateway?_event (header : Header) (payload : EventPayload) :
+    (Element.event header payload).gateway? = none := by simp only [Element.gateway?]
+
+theorem gateway?_start (header : Header) (payload : StartPayload) :
+    (Element.start header payload).gateway? = none := by simp only [Element.gateway?]
+
+/-- A gateway's outgoing flows are its payload's. -/
+theorem outgoing_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).outgoing = payload.outgoing := by
+  simp only [Element.outgoing]
+
+theorem header_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).header = header := by simp only [Element.header]
+
+theorem outgoing_event (header : Header) (payload : EventPayload) :
+    (Element.event header payload).outgoing = payload.outgoing := by simp only [Element.outgoing]
+
+theorem activity?_scope (header : Header) (payload : ScopePayload) : (Element.scope header payload).activity? = none := by
+  simp only [Element.activity?]
+
+theorem activity?_event (header : Header) (payload : EventPayload) : (Element.event header payload).activity? = none := by
+  simp only [Element.activity?]
+
+theorem activity?_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).activity? = none := by simp only [Element.activity?]
+
+/-- A bound Message throw opens its binding's effect, and a throw that raises nothing opens none: what
+`Kernel.Laws.Admission.Propagation.throwReading_raises` reads of `Throw.effect?`, whose body only this module sees. -/
+theorem effect?_message (payload : MessageThrow) : (Throw.message payload).effect? = payload.binding := by
+  simp only [Throw.effect?, throwView]
+
+theorem effect?_none : Throw.none.effect? = none := by simp only [Throw.effect?, throwView]
+
+theorem effect?_signal (payload : SignalThrow) : (Throw.signal payload).effect? = none := by
+  simp only [Throw.effect?, throwView]
+
+theorem effect?_compensation (payload : CompensationThrow) : (Throw.compensation payload).effect? = none := by
+  simp only [Throw.effect?, throwView]
+
+theorem effect?_terminate : Throw.terminate.effect? = none := by simp only [Throw.effect?, throwView]
+
+theorem effect?_unlisted (form : UnlistedThrow) : (Throw.unlisted form).effect? = none := by
+  simp only [Throw.effect?, throwView]
+
+/-! ## Where a reserved identifier comes from
+
+What a reservation's element (`State.reserve`) may be, for the records that require it of a feature's reservations
+(`Kernel.Proofs.Frame.OccursAlongside`): a boundary's identifier, or a catching element's that carries no envelope, so
+that no reservation `Step` begins is a throw Event's. -/
+
+/-- `element` is the identifier of a boundary of one of `program`'s elements. -/
+@[expose] def BoundaryOf (program : Program) (element : ElementId) : Prop :=
+  ∃ host ∈ program.elements, ∃ envelope, host.envelope? = some envelope ∧
+    ∃ boundary ∈ envelope.boundaries, boundary.id = element
+
+/-- `element` catches: an Event whose role is a catch's (`EventPayload.catch?`), or a start. -/
+@[expose] def Catches (element : Element) : Prop :=
+  (element.event?.bind (·.2.catch?)).isSome = true ∨ element.start?.isSome = true
+
+/-- What a subscription may reserve: a boundary, or a catching element of the program without an envelope, a catch
+Event or a start. -/
+@[expose] def Reservable (program : Program) (element : ElementId) : Prop :=
+  BoundaryOf program element ∨
+    ∃ found ∈ program.elements, found.header.id = element ∧ found.envelope? = none ∧ Catches found
+
+/-- The element `Program.element?` finds is one of the program's. -/
+theorem element?_mem {program : Program} {id : ElementId} {element : Element} (found : program.element? id = some element) :
+    element ∈ program.elements := by
+  unfold Program.element? at found
+  exact List.mem_of_find?_eq_some found
+
+/-- The element `Program.element?` finds under one identifier it finds under its own. -/
+theorem element?_self {program : Program} {id : ElementId} {element : Element}
+    (found : program.element? id = some element) : program.element? element.header.id = some element := by
+  rw [element?_header found]
+  exact found
+
+/-- `Program.element?` finds an element under the identifier of each of the program's elements. -/
+theorem element?_isSome {program : Program} {element : Element} (member : element ∈ program.elements) :
+    (program.element? element.header.id).isSome := by
+  unfold Program.element?
+  exact List.find?_isSome.mpr ⟨element, member, by simp only [BEq.rfl]⟩
+
+/-- `Program.element?` finds nothing under an identifier none of the program's elements carries. -/
+theorem element?_none {program : Program} {id : ElementId}
+    (absent : ∀ element ∈ program.elements, element.header.id ≠ id) : program.element? id = none := by
+  unfold Program.element?
+  exact List.find?_eq_none.mpr fun element member => by simpa only [beq_iff_eq, ne_eq] using absent element member
+
+/-- `Program.element?` finds the one element of the program that carries an identifier. -/
+theorem element?_unique {program : Program} {id : ElementId} {element : Element} (member : element ∈ program.elements)
+    (named : element.header.id = id) (unique : ∀ other ∈ program.elements, other.header.id = id → other = element) :
+    program.element? id = some element := by
+  cases found : program.element? id with
+  | none =>
+    unfold Program.element? at found
+    simpa only [reduceCtorEq, named, BEq.rfl, not_true_eq_false] using List.find?_eq_none.mp found element member
+  | some other => rw [unique other (element?_mem found) (element?_header found)]
+
+/-- In a program whose elements have no parent, every header lies at the top level of the called process listing its
+identifier, or of the root process when none does (`Program.processOf`). -/
+theorem processOf_parentless {program : Program} {header : Header}
+    (parentless : ∀ element ∈ program.elements, element.header.parent = none) :
+    program.processOf header = program.processes.find? (·.children.contains header.id) := by
+  have top : (program.element? header.id).bind (·.header.parent) = none := by
+    cases found : program.element? header.id with
+    | none => rfl
+    | some element => simpa only [Option.bind_some] using parentless element (element?_mem found)
+  unfold Program.processOf
+  cases program.elements.length with
+  | zero => rfl
+  | succ => simp only [Program.processOf.outermost, top]
+
+/-! ## The process an element belongs to
+
+`Program.processOf` climbs the parent chain from an element for as many steps as the program has elements and reads the
+called process listing the identifier the climb stops at. A climb that stopped at an element naming no parent answers
+what every longer climb answers, so an element and its parent belong to one process wherever the parent's chain ends
+(`processOf_parent`). -/
+
+/-- The parent chain `Program.processOf` climbs from `id` reaches an element naming no parent within `fuel` steps: what
+`Kernel.Laws.Flow.ChainEnds` states of the parent an element names, read from the identifier the climb starts at.
+`ChainEnds` lives in `Laws.Flow.Walk`, which this module does not import, and moving it here would make `Walk` a sixth
+direct importer of this module (guard 15); `Kernel.Laws.Admission.Flow.climbs_of_chainEnds` derives this form. -/
+@[expose] def Climbs (program : Program) : Nat → ElementId → Prop
+  | 0, id => (program.element? id).bind (·.header.parent) = none
+  | fuel + 1, id =>
+    match (program.element? id).bind (·.header.parent) with
+    | none => True
+    | some parent => Climbs program fuel parent
+
+private theorem processOf_outermost (program : Program) (header : Header) :
+    program.processOf header = program.processes.find? (·.children.contains
+      (Program.processOf.outermost program program.elements.length header.id)) := by
+  unfold Program.processOf
+  rfl
+
+private theorem outermost_top {program : Program} {id : ElementId}
+    (top : (program.element? id).bind (·.header.parent) = none) :
+    ∀ fuel, Program.processOf.outermost program fuel id = id
+  | 0 => by simp only [Program.processOf.outermost]
+  | _ + 1 => by simp only [Program.processOf.outermost, top]
+
+private theorem outermost_up {program : Program} {id parent : ElementId}
+    (up : (program.element? id).bind (·.header.parent) = some parent) (fuel : Nat) :
+    Program.processOf.outermost program (fuel + 1) id = Program.processOf.outermost program fuel parent := by
+  simp only [Program.processOf.outermost, up]
+
+private theorem outermost_settled {program : Program} :
+    ∀ {fuel : Nat} {id : ElementId}, Climbs program fuel id →
+      ∀ {more : Nat}, fuel ≤ more → Program.processOf.outermost program more id = Program.processOf.outermost program fuel id
+  | 0, id, top, more, _ => by
+    have top : (program.element? id).bind (·.header.parent) = none := top
+    rw [outermost_top top, outermost_top top]
+  | _ + 1, _, _, 0, bound => absurd bound (by omega)
+  | fuel + 1, id, climbs, more + 1, bound => by
+    cases up : (program.element? id).bind (·.header.parent) with
+    | none => rw [outermost_top up, outermost_top up]
+    | some parent =>
+      have climbs : Climbs program fuel parent := by simpa only [Climbs, up] using climbs
+      rw [outermost_up up, outermost_up up]
+      exact outermost_settled climbs (by omega)
+
+/-- An element naming no parent lies at the top level of the called process listing it, or of the root process when
+none does. -/
+theorem processOf_top {program : Program} {header : Header}
+    (top : (program.element? header.id).bind (·.header.parent) = none) :
+    program.processOf header = program.processes.find? (·.children.contains header.id) := by
+  rw [processOf_outermost, outermost_top top]
+
+/-- Two elements naming one parent belong to one process. -/
+theorem processOf_sibling {program : Program} {first second : Header} {parent : ElementId}
+    (positive : 0 < program.elements.length) (up : (program.element? first.id).bind (·.header.parent) = some parent)
+    (up' : (program.element? second.id).bind (·.header.parent) = some parent) :
+    program.processOf first = program.processOf second := by
+  obtain ⟨less, length⟩ : ∃ less, program.elements.length = less + 1 := ⟨_, (Nat.succ_pred_eq_of_pos positive).symm⟩
+  rw [processOf_outermost, processOf_outermost, length, outermost_up up, outermost_up up']
+
+/-- An element belongs to the process of the parent it names, where the parent's chain ends within one step fewer than
+the program has elements. -/
+theorem processOf_parent {program : Program} {header : Header} {parent : ElementId} {scope : Element}
+    (up : (program.element? header.id).bind (·.header.parent) = some parent) (found : program.element? parent = some scope)
+    (climbs : Climbs program (program.elements.length - 1) parent) :
+    program.processOf header = program.processOf scope.header := by
+  have positive : 0 < program.elements.length := List.length_pos_of_mem (element?_mem found)
+  obtain ⟨less, length⟩ : ∃ less, program.elements.length = less + 1 := ⟨_, (Nat.succ_pred_eq_of_pos positive).symm⟩
+  rw [length, Nat.add_sub_cancel] at climbs
+  rw [processOf_outermost, processOf_outermost, length, outermost_up up, element?_header found,
+    outermost_settled climbs (Nat.le_succ less)]
+
+/-- The called process the element or boundary `id` belongs to (`Program.processOf`): an element's by its own header, a
+boundary's by its host's (`Program.boundary?`); `none` for the root process and for an identifier naming neither. -/
+@[expose] def processAt (program : Program) (id : ElementId) : Option CalledProcess :=
+  (((program.element? id).map (·.header)).orElse fun _ => (program.boundary? id).map (·.1.header)).bind program.processOf
+
+theorem processAt_element {program : Program} {id : ElementId} {element : Element}
+    (found : program.element? id = some element) : processAt program id = program.processOf element.header := by
+  simp only [processAt, found, Option.map_some, Option.orElse_some, Option.bind_some]
+
+theorem processAt_boundary {program : Program} {id : ElementId} {host : Element} {boundary : Boundary}
+    (absent : program.element? id = none) (found : program.boundary? id = some (host, boundary)) :
+    processAt program id = program.processOf host.header := by
+  simp only [processAt, absent, found, Option.map_none, Option.orElse_none, Option.map_some, Option.bind_some]
+
+/-- The authored identifier of an element `Program.element?` finds is its own origin's. -/
+theorem publicId_element {program : Program} {id : ElementId} {element : Element}
+    (found : program.element? id = some element) : program.publicId id = ⟨element.header.origin.sourceId⟩ := by
+  simp only [Program.publicId, found]
+
+/-- A boundary of the envelope of an element `Program.element?` finds is one of the program's. -/
+theorem boundaryOf_envelope {program : Program} {id : ElementId} {envelope : Envelope} {boundary : Boundary}
+    (found : (program.element? id).bind (·.envelope?) = some envelope) (member : boundary ∈ envelope.boundaries) :
+    BoundaryOf program boundary.id := by
+  obtain ⟨host, located, has⟩ := Option.bind_eq_some_iff.mp found
+  exact ⟨host, element?_mem located, envelope, has, boundary, member, rfl⟩
+
+/-- The boundary `Program.boundary?` finds is one of the program's, under the identifier it was asked for. -/
+theorem boundary?_boundaryOf {program : Program} {id : ElementId} {host : Element} {boundary : Boundary}
+    (found : program.boundary? id = some (host, boundary)) : BoundaryOf program id ∧ boundary.id = id := by
+  unfold Program.boundary? at found
+  obtain ⟨element, member, made⟩ := List.exists_of_findSome?_eq_some found
+  obtain ⟨located, inside, same⟩ := Option.map_eq_some_iff.mp made
+  obtain ⟨envelope, has, find⟩ := Option.bind_eq_some_iff.mp inside
+  have named : located.id = id := by simpa only [beq_iff_eq] using List.find?_some find
+  have equal : located = boundary := congrArg Prod.snd same
+  exact ⟨⟨element, member, envelope, has, located, List.mem_of_find?_eq_some find, named⟩, equal ▸ named⟩
+
+/-- The boundary `Program.boundary?` finds is one its host's envelope declares, under the identifier it was asked for. -/
+theorem boundary?_declared {program : Program} {id : ElementId} {host : Element} {boundary : Boundary}
+    (found : program.boundary? id = some (host, boundary)) :
+    host ∈ program.elements ∧ ∃ envelope, host.envelope? = some envelope ∧ boundary ∈ envelope.boundaries ∧
+      boundary.id = id := by
+  unfold Program.boundary? at found
+  obtain ⟨element, member, made⟩ := List.exists_of_findSome?_eq_some found
+  obtain ⟨located, inside, same⟩ := Option.map_eq_some_iff.mp made
+  obtain ⟨envelope, has, find⟩ := Option.bind_eq_some_iff.mp inside
+  have named : located.id = id := by simpa only [beq_iff_eq] using List.find?_some find
+  obtain ⟨hosted, equal⟩ := Prod.mk.inj same
+  subst hosted equal
+  exact ⟨member, envelope, has, List.mem_of_find?_eq_some find, named⟩
+
+/-- `Program.boundary?` finds something under the identifier of every boundary an element's envelope declares. -/
+theorem boundary?_isSome {program : Program} {host : Element} {envelope : Envelope} {boundary : Boundary}
+    (member : host ∈ program.elements) (has : host.envelope? = some envelope) (inside : boundary ∈ envelope.boundaries) :
+    (program.boundary? boundary.id).isSome := by
+  unfold Program.boundary?
+  rw [List.findSome?_isSome_iff]
+  refine ⟨host, member, ?_⟩
+  rw [has, Option.bind_some, Option.isSome_map]
+  exact List.find?_isSome.mpr ⟨boundary, inside, beq_self_eq_true _⟩
+
+/-- `Program.boundary?` resolves an identifier the first element declares as its only boundary to that element,
+whatever later elements declare. -/
+theorem boundary?_first {program : Program} {first : Element} {rest : List Element} {envelope : Envelope}
+    {boundary : Boundary} (elements : program.elements = first :: rest) (has : first.envelope? = some envelope)
+    (only : envelope.boundaries = [boundary]) : program.boundary? boundary.id = some (first, boundary) := by
+  unfold Program.boundary?
+  rw [elements, List.findSome?_cons, has, Option.bind_some, only]
+  simp only [BEq.rfl, List.find?_cons_of_pos, Option.map_some]
+
+/-- A child `Program.children` lists is one of the program's elements. -/
+theorem mem_children {program : Program} {parent : Option ElementId} {element : Element}
+    (member : element ∈ program.children parent) : element ∈ program.elements := by
+  unfold Program.children at member
+  exact (List.mem_filter.mp member).1
+
+/-- An element of the program whose header names a parent is one of that parent's children. -/
+theorem children_mem {program : Program} {parent : ElementId} {element : Element} (member : element ∈ program.elements)
+    (named : element.header.parent = some parent) : element ∈ program.children (some parent) := by
+  unfold Program.children
+  exact List.mem_filter.mpr ⟨member, by simp only [named, BEq.rfl, Option.isNone_some, Bool.false_and, Bool.not_false,
+      Bool.and_self]⟩
+
+/-- A child `Program.children` lists names the parent it was listed under. -/
+theorem children_parent {program : Program} {parent : Option ElementId} {element : Element}
+    (member : element ∈ program.children parent) : element.header.parent = parent := by
+  unfold Program.children at member
+  have named := (Bool.and_eq_true _ _).mp (List.mem_filter.mp member).2
+  simpa only [beq_iff_eq] using named.1
+
+/-- A process-level element of a called process (`Program.processChildren`) is one of the program's elements. -/
+theorem mem_processChildren {program : Program} {process : CalledProcess} {element : Element}
+    (member : element ∈ program.processChildren process) : element ∈ program.elements := by
+  unfold Program.processChildren at member
+  obtain ⟨_, _, found⟩ := List.mem_filterMap.mp member
+  exact element?_mem found
+
+/-- A child of the root process level names no parent and no called process lists it. -/
+theorem children_none {program : Program} {element : Element} (member : element ∈ program.children none) :
+    element.header.parent = none ∧ program.processes.find? (·.children.contains element.header.id) = none := by
+  unfold Program.children at member
+  have named := (Bool.and_eq_true _ _).mp (List.mem_filter.mp member).2
+  refine ⟨by simpa only [beq_iff_eq] using named.1, List.find?_eq_none.mpr fun process listed lists => ?_⟩
+  simp only [Option.isNone_none, Bool.true_and, Bool.not_eq_true', Program.inCalledProcess, List.any_eq_false] at named
+  exact named.2 process listed lists
+
+/-- A process-level element of a called process is the element one of its listed identifiers finds. -/
+theorem mem_processChildren_found {program : Program} {process : CalledProcess} {element : Element}
+    (member : element ∈ program.processChildren process) : ∃ child ∈ process.children, program.element? child = some element := by
+  unfold Program.processChildren at member
+  exact List.mem_filterMap.mp member
+
+/-- The level of a header (`Program.siblings`) is the called process listing a parentless header's identifier, else
+its parent's children. -/
+theorem mem_siblings_cases {program : Program} {header : Header} {element : Element}
+    (member : element ∈ program.siblings header) :
+    (header.parent = none ∧ ∃ process, program.processes.find? (·.children.contains header.id) = some process ∧
+      element ∈ program.processChildren process) ∨
+    ((header.parent = none → program.processes.find? (·.children.contains header.id) = none) ∧
+      element ∈ program.children header.parent) := by
+  unfold Program.siblings at member
+  split at member
+  · rename_i named found
+    exact .inl ⟨named, _, found, member⟩
+  · rename_i other
+    exact .inr ⟨fun named => by
+      cases found : program.processes.find? (·.children.contains header.id) with
+      | none => rfl
+      | some process => exact absurd found (other process named), member⟩
+
+/-- `Program.source?` is the source of the flow `Program.flow?` finds. -/
+theorem source?_flow? (program : Program) (flow : FlowId) :
+    program.source? flow = (program.flow? flow).map (·.source) := by
+  unfold Program.source? Program.flow?
+  rfl
+
+/-- An element on a level (`Program.siblings`) is one of the program's elements. -/
+theorem mem_siblings {program : Program} {header : Header} {element : Element}
+    (member : element ∈ program.siblings header) : element ∈ program.elements := by
+  unfold Program.siblings at member
+  split at member
+  · exact mem_processChildren member
+  · exact mem_children member
+
+/-- An Event Sub-Process kind's start subscription is the one it carries, and no other kind carries one. -/
+theorem start?_eventSubProcess (start : Subscription) (interrupting : Bool) :
+    (ScopeKind.eventSubProcess start interrupting).start? = some start := by
+  simp only [ScopeKind.start?]
+
+theorem start?_embedded : ScopeKind.embedded.start? = none := by simp only [ScopeKind.start?]
+
+theorem start?_transaction (record : TransactionScope) : (ScopeKind.transaction record).start? = none := by
+  simp only [ScopeKind.start?]
+
+/-! ## Flow lookup -/
+
+/-- A flow the program does not declare has no target. -/
+theorem target?_undeclared {program : Program} {flow : FlowId}
+    (undeclared : ¬(program.flows.map (·.id)).contains flow = true) : program.target? flow = none := by
+  unfold Program.target?
+  have missing : program.flows.find? (·.id == flow) = none :=
+    List.find?_eq_none.mpr fun found mem same => undeclared (by simpa only [List.contains_eq_mem, List.mem_map,
+        decide_eq_true_eq] using ⟨found, mem, by simpa only [beq_iff_eq] using same⟩)
+  simp only [missing, Option.map_none]
+
+/-- A flow's target, looked up by its identifier, is that of a flow the program declares. -/
+theorem target?_mem {program : Program} {flow : FlowId} {target : ElementId} (ends : program.target? flow = some target) :
+    ∃ declared ∈ program.flows, declared.target = target := by
+  unfold Program.target? at ends
+  obtain ⟨declared, found, named⟩ := Option.map_eq_some_iff.mp ends
+  exact ⟨declared, List.mem_of_find?_eq_some found, named⟩
+
+/-- A flow's source and target, looked up by its identifier, are those of one flow the program declares. -/
+theorem source?_target? {program : Program} {flow : FlowId} {source target : ElementId}
+    (leaves : program.source? flow = some source) (ends : program.target? flow = some target) :
+    ∃ declared ∈ program.flows, declared.source = source ∧ declared.target = target := by
+  unfold Program.source? at leaves
+  unfold Program.target? at ends
+  cases found : program.flows.find? (·.id == flow) with
+  | none => simp only [found, Option.map_none, reduceCtorEq] at leaves
+  | some declared =>
+    simp only [found, Option.map_some, Option.some.injEq] at leaves ends
+    exact ⟨declared, List.mem_of_find?_eq_some found, leaves, ends⟩
+
+/-! ## Public identifiers -/
+
+/-- **An identifier is among those its public identifier may name** (`Program.publicNamed`): an element's or boundary's
+author wrote it, and any other identifier names itself, so a reference by the public identifier reaches it
+(`Hooks.Ctx.refOccurrences`). -/
+theorem mem_publicNamed_publicId (program : Program) (id : ElementId) : id ∈ program.publicNamed (program.publicId id) := by
+  unfold Program.publicNamed Program.publicId
+  rw [List.mem_eraseDups]
+  cases found : program.element? id with
+  | some element =>
+    refine List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨element, element?_mem found, List.mem_append_left _ ?_⟩)
+    simp [element?_header found]
+  | none =>
+    cases located : program.boundary? id with
+    | none => exact List.mem_cons_self ..
+    | some pair =>
+      obtain ⟨host, boundary⟩ := pair
+      obtain ⟨member, envelope, declared⟩ := boundary?_declared located
+      obtain ⟨has, inside, named⟩ := declared
+      refine List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨host, member, List.mem_append_right _ ?_⟩)
+      simp only [Option.map_some, has, Option.getD_some, List.mem_map, List.mem_filter]
+      exact ⟨boundary, ⟨inside, beq_self_eq_true _⟩, named⟩
+
+/-- What `List.eraseDups` keeps is a sublist of its list, so a list it keeps whole is its own result. -/
+theorem eraseDups_sublist {α : Type} [BEq α] (l : List α) : l.eraseDups.Sublist l := by
+  suffices bounded : ∀ n (l : List α), l.length ≤ n → l.eraseDups.Sublist l from bounded _ l (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero =>
+    intro l short
+    cases l with
+    | nil => simp
+    | cons => simp at short
+  | succ n ih =>
+    intro l short
+    cases l with
+    | nil => simp
+    | cons a rest =>
+      rw [List.eraseDups_cons]
+      exact ((ih _ (Nat.le_trans (List.length_filter_le _ _) (by simpa using short))).trans List.filter_sublist).cons_cons a
+
+/-- `List.eraseDups` leaves no duplicate. -/
+theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) : l.eraseDups.Nodup := by
+  suffices bounded : ∀ n (l : List α), l.length ≤ n → l.eraseDups.Nodup from bounded _ l (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero =>
+    intro l short
+    cases l with
+    | nil => simp
+    | cons => simp at short
+  | succ n ih =>
+    intro l short
+    cases l with
+    | nil => simp
+    | cons a rest =>
+      rw [List.eraseDups_cons, List.nodup_cons]
+      refine ⟨fun inside => ?_, ih _ (Nat.le_trans (List.length_filter_le _ _) (by simpa using short))⟩
+      have kept := (List.mem_filter.mp (List.mem_eraseDups.mp inside)).2
+      simp at kept
+
+/-- The identifiers a public identifier may name are distinct (`Program.publicNamed`). -/
+theorem publicNamed_nodup (program : Program) (id : ElementId) : (program.publicNamed id).Nodup := by
+  unfold Program.publicNamed
+  exact eraseDups_nodup _
+
+end Kernel.Laws.IL

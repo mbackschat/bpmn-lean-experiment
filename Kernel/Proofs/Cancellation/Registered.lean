@@ -844,19 +844,20 @@ theorem registered_terminateClears {ctx : Ctx} {header : Header} {payload : Even
 well-formed state, in a context reading its start as the registered hooks do (every Step context,
 `Laws.Step.inputCtx_queries`), enters its Scope on the clearing of its parent scope occurrence that keeps only its own
 occurrence and its start Event's reservation when its start interrupts (`Feature.Subscriptions.startInterrupts`), and on
-the arrival's state otherwise (§13.5.4, IMESP). -/
+the arrival's state otherwise (§13.5.4, IMESP). The declared flag is the one its owner reads (`Feature.Scopes.eventStart`,
+KD7's raw-flag rule). -/
 theorem registered_interruptingStart {ctx : Ctx} {header : Header} {payload : ScopePayload} {occurrence : Occurrence}
     {entry : ScopeEntry} {state after : State} {start : Subscription} {declared : Bool}
     (formed : WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
-    (reads : ctx.eventStart = Registry.hooks.eventStart) (kind : payload.kind = .eventSubProcess start declared)
+    (reads : ctx.eventStart = Registry.hooks.eventStart) (started : Feature.Scopes.eventStart payload = some (start, declared))
     (ran : Registry.hooks.arriveScope ctx header payload occurrence entry state = .ok after) :
     ∃ cleared, Laws.Scopes.InterruptingStart (Feature.Subscriptions.startInterrupts start declared) occurrence.scope
       (occurrence.id :: entry.inner.toList) state cleared ∧
       (Feature.Subscriptions.startInterrupts start declared = false → cleared = state) ∧
       Feature.Scopes.enter ctx header payload occurrence entry cleared = .ok after := by
   rw [Laws.Registry.hooks_arriveScope] at ran
-  refine Laws.Scopes.arriveScope_interrupts (read := start) formed member kind ?_ ran
-  simp only [reads, Laws.Registry.hooks_eventStart, Laws.Scopes.eventStart_of_kind kind, Option.map_some]
+  refine Laws.Scopes.arriveScope_interrupts (read := start) formed member (Laws.Scopes.eventStart_kind started) ?_ ran
+  simp only [reads, Laws.Registry.hooks_eventStart, started, Option.map_some]
 
 /-- A Compensation Event Sub-Process arriving through the registered hooks, in a context reading its start as they do,
 enters its Scope on the arrival's state whatever `isInterrupting` the IL carries: its start interrupts nothing (BPMN

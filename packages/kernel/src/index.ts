@@ -34,7 +34,7 @@ export {
   type TimerFiring,
 } from "./il/codec/stimulus.js";
 export {
-  admit, admitAll, admitLocated, Check, checkSequence, closureReach, type AdmissionRefusal, type AdmissionReport,
+  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, type AdmissionRefusal, type AdmissionReport,
 } from "./admission-registry.js";
 export { VisitTag, conditionalCatches, type Closure, type Visit } from "./admission/flow/closure.js";
 export { hooks } from "./registry.js";
@@ -45,7 +45,7 @@ export { step } from "./step.js";
 export { definitionCapabilities, hostRequirements, hostView, refusesSignalVariables, rootStarts } from "./host.js";
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
-  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, copiedMappings, elementActivity, elementHeader, elementScope, programBoundary,
+  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, programBoundary,
   programElement, programTarget, utf8ByteSize,
 } from "./il/types.js";
 export type {

@@ -8,7 +8,8 @@ nested-inductive rule, read from the same environment because only the elaborate
 
 - Closed dispatch: a guarded type is matched (`match`, `casesOn`, `rec`, `ctorIdx`), as a discriminant or by a
   constructor named at any depth of a pattern, only in its owner module, the module that defines it,
-  `Kernel.IL.Codec` and its submodules, the owner's own `Admission` and `Laws` modules, and `Kernel.Proofs.Step`;
+  `Kernel.IL.Codec` and its submodules, the owner's own `Admission` and `Laws` modules, the `Laws.Admission` module
+  of that `Admission` module, and `Kernel.Proofs.Step`;
   `Element` and `EventRole` also in `Kernel.AdmissionRegistry`. A `Laws` module's compiler-generated lemmas about a
   body it sees (`generatedFromSeen`) are not its matches. Nothing compares one with `==` or `decide`: no guarded type
   has a `DecidableEq` or `BEq` instance outside its defining module.
@@ -70,18 +71,26 @@ every site that evaluates, admits or footprints a mapping list, where a catch-al
 parameter or an all-variables copy, the defect class the one ordered parameter list removed (A2, 2026-12-07). -/
 def unowned : List Name := [`Kernel.Value, `Kernel.MappingSource, `Kernel.VariableCopy]
 
+/-- Whether `module` may match `type`: its defining module, a codec, a listed owner, or the `Laws.Admission.<F>` module
+of a listed `Admission.<F>` owner, which sees that body and matches exactly what it may (module table, KD4). -/
 def allowed (env : Environment) (type module : Name) : Bool :=
   let defining := (env.getModuleIdxFor? type).bind fun idx => env.header.moduleNames[idx.toNat]?
-  defining == some module || (`Kernel.IL.Codec).isPrefixOf module ||
-    ((owners.find? (·.1 == type)).map (·.2.any (·.isPrefixOf module))).getD false
+  let owned (candidate : Name) : Bool :=
+    ((owners.find? (·.1 == type)).map (·.2.any (·.isPrefixOf candidate))).getD false
+  defining == some module || (`Kernel.IL.Codec).isPrefixOf module || owned module ||
+    ((`Kernel.Laws.Admission).isPrefixOf module && module != `Kernel.Laws.Admission &&
+      owned (module.replacePrefix `Kernel.Laws.Admission `Kernel.Admission))
 
-/-- The modules whose bodies the `Laws` module `laws` sees through `import all`: `Kernel.X`, `Kernel.Feature.X` and
-their submodules for `Kernel.Laws.X`; none for any other module. -/
+/-- The modules whose bodies the `Laws` module `laws` may see through `import all`, by guard 5's namesake rule:
+`Kernel.X`, `Kernel.Feature.X` and their submodules for `Kernel.Laws.X`, at any depth (`Kernel.Laws.IL.Types` sees
+`Kernel.IL.Types`); `Kernel.Admission.F` and its submodules for `Kernel.Laws.Admission.F`; none for `Kernel.Laws.Admission`
+or any module outside `Kernel.Laws`. A parent counts its namesake submodules' bodies too, which it no longer opens, so it
+generates no lemma from them. -/
 def seenBy (env : Environment) (laws : Name) : List Name :=
-  match laws with
-  | .str `Kernel.Laws own => env.header.moduleNames.toList.filter fun module =>
-    (Name.str `Kernel own).isPrefixOf module || (Name.str `Kernel.Feature own).isPrefixOf module
-  | _ => []
+  let under (root : Name) : List Name := env.header.moduleNames.toList.filter root.isPrefixOf
+  if laws == `Kernel.Laws || laws == `Kernel.Laws.Admission || !(`Kernel.Laws).isPrefixOf laws then []
+  else if (`Kernel.Laws.Admission).isPrefixOf laws then under (laws.replacePrefix `Kernel.Laws.Admission `Kernel.Admission)
+  else under (laws.replacePrefix `Kernel.Laws `Kernel) ++ under (laws.replacePrefix `Kernel.Laws `Kernel.Feature)
 
 /-- Whether `declaration` of the `Laws` module `laws` is a lemma the compiler generated when a proof there unfolded a
 body `laws` sees: the equation or splitter lemma of a matcher (the shape `Lean.Meta.Match`'s reserved-name predicate

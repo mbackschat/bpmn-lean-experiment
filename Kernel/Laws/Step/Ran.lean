@@ -5,10 +5,10 @@ public import Kernel.Laws.Step.Contract
 /-! # Laws of the step function: what a committed body ran
 
 The shapes `Kernel.Laws.Step`'s decomposition states of `Kernel.Step`'s bodies, one constructor or alternative per
-hook or state operation a committed body can have run: a closure's micro-step (`ClosureStep`) and where a closure
-stops (`Quiescent`), a start and a running input's transition (`StartRan`, `RunsTransition`), the end of the
-completion pipeline (`Finishes`), a begun occurrence's dispatch (`Arrives`, `BodyArrives`), a queued signal's work
-(`Performed`) and a command (`Commands`).
+hook or state operation a committed body can have run: a closure's micro-step (`ClosureStep`), the micro-step of
+either pick of queued work (`FireStep`) and where a closure stops (`Quiescent`), a start and a running input's
+transition (`StartRan`, `RunsTransition`), the end of the completion pipeline (`Finishes`), a begun occurrence's
+dispatch (`Arrives`, `BodyArrives`), a queued signal's work (`Performed`) and a command (`Commands`).
 They name bodies without reading them, so they sit below `Kernel.Laws.Step`, which proves them of the bodies, and keep
 that module to its body equations; so does the decomposition of a committed bind (`bind_ok`). Nothing executable
 imports this module.
@@ -61,6 +61,35 @@ inductive ClosureStep (hooks : Hooks) (ctx : Ctx) : RunLog → UnitKey → State
       microStep hooks (settleCtx ctx log state) (.ofRoot (.idle [])) (.idle State.root) none State.root
         (fun s => .ok (endInstance (settleCtx ctx log state).positionLe .completed none s)) state = .ok after →
       ClosureStep hooks ctx log (.ofRoot (.idle [])) state after
+
+/-- `FireStep pick hooks ctx unit before after`: `after` is what one micro-step of the closure commits from `before`
+under the unit `unit`, the queued work taken under `pick`: a queued signal (`Pick.TakesSignal`); else, with no signal
+queued, a queued token (`Pick.MovesToken`); an idle check of a scope occurrence that stands; the offer of a parked
+arrival among parked ones; the instance's completion. It drops `ClosureStep`'s guards, so every micro-step of
+`Step.settle` is one under any pick (`Laws.Step.ClosureStep.fire`) and every unit of the closure relation is one under
+`free` (`Proofs.Concurrency.fire_step`): the walk that carries an invariant over either is this one
+(`Laws.Step.fireStep_concludes`). -/
+inductive FireStep (pick : Pick) (hooks : Hooks) (ctx : Ctx) : UnitKey → State → State → Prop where
+  | signal {unit : UnitKey} {state after : State} {next : Signal} : pick.TakesSignal state.queuedSignals unit next →
+      microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next)
+        { state with queuedSignals := state.queuedSignals.erase unit } = .ok after → FireStep pick hooks ctx unit state after
+  | token {unit : UnitKey} {state after : State} {token : Token} : firstBreadth state.queuedSignals = none →
+      pick.MovesToken ctx.program state.queuedTokens unit token → moveToken hooks ctx unit token (state.takeToken unit) = .ok after →
+      FireStep pick hooks ctx unit state after
+  | idle {unit : UnitKey} {state after : State} {scope : ScopeOccurrence} : scope ∈ state.scopes →
+      UnitKey.idleUnit? scope.id = some unit →
+      microStep hooks ctx unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks ctx scope) state = .ok after →
+      FireStep pick hooks ctx unit state after
+  | offer {unit : UnitKey} {state after offered : State} {waiting : Parked} {slot : List Parked} {gateway : ElementId}
+      {scope : ScopeOccurrenceId} {occurrence : OccurrenceId} : (∀ w ∈ slot, w ∈ state.slots.parked) →
+      offerParked hooks ctx state waiting slot = .ok (some (gateway, scope, occurrence, offered)) →
+      UnitKey.offerUnit? occurrence (offerRound state occurrence) = some unit →
+      microStep hooks ctx unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .ok after →
+      FireStep pick hooks ctx unit state after
+  | finish {state after : State} :
+      microStep hooks ctx (.ofRoot (.idle [])) (.idle State.root) none State.root
+        (fun s => .ok (endInstance ctx.positionLe .completed none s)) state = .ok after →
+      FireStep pick hooks ctx (.ofRoot (.idle [])) state after
 
 /-- The closure has nothing left to run in `state` after the units `log` records but, once its root is idle and no
 signal is queued, the instance's completion: no queued signal, no token to move, no idle scope occurrence and no parked

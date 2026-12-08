@@ -8,9 +8,9 @@ import { test } from "node:test";
 
 import { admitAll, admitLocated, Check, decodeProgram } from "./lean-paired.ts";
 import {
-  activity, append, base, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
+  activity, append, base, cancelTrigger, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
   refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
-  wired,
+  wired, withEventSubProcessStart,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -323,4 +323,19 @@ test("registry: each process level's refusal names its process, the root's by it
     [["process.notExecutable", root], ["process.notExecutable", "Q"]]);
   const startless = admitAll(decoded(calledWithoutStart(base()))).refusals;
   assert.deepEqual(startless.map((refusal) => [refusal.code, refusal.element]), [["process.withoutStart", "Q"]]);
+});
+
+test("registry: a Cancel Event Sub-Process start as the reader writes it is refused at its start Event alone", () => {
+  // Both copies of the start carry the Cancel, as `bpmn-source` writes them; the kind's copy, which the run reads, is
+  // held to the start Event's, so neither the Event Sub-Process nor its declaring level is refused for it, and no check
+  // before the elements is.
+  const atLevel = (parent: string | null) => (program: Json): Json => withEventSubProcessStart(append(program,
+    scope("H", eventSubProcess(cancelTrigger, false), {}, {}, parent)), "H");
+  const nested = (program: Json): Json =>
+    atLevel("T")(append(task(scope("T", "embedded"))(program), activity("C", "manual", { incoming: [], outgoing: [] }, "T")));
+  for (const program of [atLevel(null)(base()), nested(base())]) {
+    const report = admitAll(decoded(program));
+    assert.deepEqual(report.refusals.map((refusal) => [refusal.code, refusal.element]), [["start.cancel", "HS"]]);
+    assert.deepEqual(report.skipped, [Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions]);
+  }
 });

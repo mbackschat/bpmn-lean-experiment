@@ -265,7 +265,7 @@ the issuer the body started with, leaves `carried` under the run log that record
 structure RidesLog (hooks : Hooks) (carried : RunLog → Program → State → Prop)
     (side : TreeMap UnitKey Transition compare → RunLog → UnitKey → Program → State → Prop) : Prop where
   contract : ∀ T log unit, Laws.Step.HookContract hooks (side T log unit)
-  phases : ∀ T log unit, Laws.Step.BodyPhases (side T log unit)
+  phases : ∀ T log unit, Laws.Step.BodyPhases (side T log unit) .settle
   pipeline : ∀ T log unit, Laws.Step.PipelinePhases (side T log unit)
   kept : ∀ T log unit program s, side T log unit program s → WellFormed program s ∧ BeginsKept program T log unit s
   clock : ∀ log program (s : State) atMs, carried log program s → carried log program { s with logicalTimeMs := atMs }
@@ -291,7 +291,7 @@ theorem ridesLog_self {hooks : Hooks}
       WellFormed program s ∧ BeginsKept program T log unit s) :
     RidesLog hooks (fun _ _ _ => True) fun T log unit program s => WellFormed program s ∧ BeginsKept program T log unit s where
   contract := contract
-  phases := phases
+  phases T log unit := (phases T log unit).settle
   pipeline := pipeline
   kept _ _ _ _ _ held := held
   clock _ _ _ _ _ := trivial
@@ -389,8 +389,8 @@ include contract wellFormed formed formedPipeline framing facts carries in
 theorem logged_micro {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {body : State → Outcome} {before after : State} (holds : Logged ctx.program log before)
     (held : carried log ctx.program before) (between : Laws.Step.Between before)
-    (byBody : ∀ (keep : Program → State → Prop), Laws.Step.HookContract hooks keep → Laws.Step.BodyPhases keep →
-      keep ctx.program { before with issuing := unit, issueNext := 0 } →
+    (byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract hooks keep →
+      Laws.Step.BodyPhases keep pick → keep ctx.program { before with issuing := unit, issueNext := 0 } →
       ∀ next, body { before with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (ran : microStep hooks ctx unit cause element owner body before = .ok after) :
     (Logged ctx.program (log.record unit) after ∧ carried (log.record unit) ctx.program after) ∧
@@ -403,7 +403,7 @@ theorem logged_micro {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cause}
     between byBody ran
   have entered : WellFormed ctx.program { before with issuing := unit, issueNext := 0 } ∧
       BeginsKept ctx.program before.transitions log unit { before with issuing := unit, issueNext := 0 } :=
-    ⟨formed.enterUnit _ _ _ holds.1 unrun unseeded between.untabled, logged_enter holds unrun⟩
+    ⟨formed.enterUnit _ _ _ holds.1 unrun unseeded between, logged_enter holds unrun⟩
   have framed : Laws.Step.Framed WellFormed { before with issuing := unit, issueNext := 0 } ctx.program
       { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩
   obtain ⟨mid, ⟨kept, framedMid⟩, concluded⟩ := Laws.Step.microStep_concludes (carries.phases _ _ _) keeps
@@ -430,7 +430,7 @@ theorem logged_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {before after : 
     between step
   have entered : WellFormed ctx.program { before with issuing := unit, issueNext := 0 } ∧
       BeginsKept ctx.program before.transitions log unit { before with issuing := unit, issueNext := 0 } :=
-    ⟨formed.enterUnit _ _ _ holds.1 unrun unseeded between.untabled, logged_enter holds unrun⟩
+    ⟨formed.enterUnit _ _ _ holds.1 unrun unseeded between, logged_enter holds unrun⟩
   have framed : Laws.Step.Framed WellFormed { before with issuing := unit, issueNext := 0 } ctx.program
       { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩
   obtain ⟨mid, _, _, rest⟩ := Laws.Step.closureStep_concludes (carries.contract _ _ _) (carries.phases _ _ _) keeps
@@ -449,8 +449,8 @@ theorem logged_settles {ctx : Ctx} {unit issuer : UnitKey} {cause : Cause} {elem
     {start moved : State} {settled : State × RunLog}
     (started : WellFormed ctx.program start ∧ BeginsKept ctx.program ∅ {} issuer start)
     (held : carried {} ctx.program start) (between : Laws.Step.Between start)
-    (byBody : ∀ (keep : Program → State → Prop), Laws.Step.HookContract hooks keep → Laws.Step.BodyPhases keep →
-      keep ctx.program { start with issuing := unit, issueNext := 0 } →
+    (byBody : ∀ {pick : Laws.Step.Pick} (keep : Program → State → Prop), Laws.Step.HookContract hooks keep →
+      Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element State.root body start = .ok moved)
     (settling : settle hooks ctx closureBound closureWorkBound (RunLog.record {} unit) moved =
@@ -469,7 +469,7 @@ theorem logged_settles {ctx : Ctx} {unit issuer : UnitKey} {cause : Cause} {elem
     (fun _ s holds => ⟨⟨⟨Laws.State.reports_wellFormed holds.1.1.1 [], fun apart =>
       ⟨(holds.1.1.2 apart).1.carry ⟨fun o inside unbegun => .inl (Laws.State.occurrences_congr rfl ▸ inside),
         fun _ pending => .inl pending, rfl, rfl, rfl⟩, (holds.1.1.2 apart).2⟩⟩,
-      carries.unreport _ _ s holds.1.2⟩, holds.2.untabled, holds.2.seed⟩)
+      carries.unreport _ _ s holds.1.2⟩, holds.2.untabled, holds.2.seed, holds.2.seeded⟩)
     _ _ _ _ _ movedLogged settling).1
 
 include contract phases wellFormed formed formedPipeline framing facts carries relative auxBased entry queued in
@@ -485,7 +485,7 @@ theorem logged_running {program : Program} {before after : State} {input : Input
     (ran : Step.step hooks program (some before) input = .ok after) :
     ∃ (start : State) (settled : State × RunLog),
       (Logged program settled.2 settled.1 ∧ carried settled.2 program settled.1) ∧ aux start program settled.1 ∧
-      Laws.Step.Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧
+      Laws.Step.Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧ settled.1.issuing = .ofRoot .seed ∧
         orderJournal program.options.branchSchedule start (.ok settled) = .ok after := by
   obtain ⟨formedBefore, committed, rested⟩ := rest
   rcases Laws.Step.step_ok ran with ⟨_, _, fresh, _⟩ | ⟨_, _, runs, ran⟩
@@ -528,7 +528,8 @@ theorem logged_running {program : Program} {before after : State} {input : Input
     stepped settling
   rw [Laws.Step.inputCtx_program] at done related made
   exact ⟨start, settled, done, related.1,
-    Laws.Step.settle_unbatched queued (Laws.Step.microStep_unbatched queued stepped) settling, tracked, made⟩
+    Laws.Step.settle_unbatched queued (Laws.Step.microStep_unbatched queued stepped) settling, tracked,
+      related.2.seeded, made⟩
 
 include contract phases wellFormed formed formedPipeline framing facts carries relative auxBased entry queued in
 /-- A committed start settles in a state that keeps `Logged` and `carried` under its run log, `aux` of the state its
@@ -547,7 +548,7 @@ theorem logged_start
     {program : Program} {input : Input} {after : State} (ran : Step.step hooks program none input = .ok after) :
     ∃ (start : State) (settled : State × RunLog),
       (Logged program settled.2 settled.1 ∧ carried settled.2 program settled.1) ∧ aux start program settled.1 ∧
-      Laws.Step.Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧
+      Laws.Step.Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧ settled.1.issuing = .ofRoot .seed ∧
         orderJournal program.options.branchSchedule start (.ok settled) = .ok after := by
   rcases Laws.Step.step_ok ran with ⟨payload, same, _, started⟩ | ⟨_, _, _, ran⟩
   · subst same
@@ -562,7 +563,7 @@ theorem logged_start
           (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal
             (.armScope State.root)).queueBatch (.ofRoot .seed)) := by
       rw [Laws.Step.inputCtx_program]
-      exact ⟨formed.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) Laws.Step.groupsApart_none (Laws.State.Journalled.seed _) (initial _ _ _ _),
+      exact ⟨formed.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (initial _ _ _ _),
         (beginsKept_initial _ _ _ _).queueBatch _⟩
     have clockedHeld : carried {} (Laws.Step.inputCtx hooks program (.start payload)).program start := by
       rw [Laws.Step.inputCtx_program]
@@ -587,7 +588,8 @@ theorem logged_start
       begun.1 between (Laws.Step.initial_unqueued clocked).2.2 byBody stepped settling
     rw [Laws.Step.inputCtx_program] at done related made
     exact ⟨start, settled, done, related.1,
-      Laws.Step.settle_unbatched queued (Laws.Step.microStep_unbatched queued stepped) settling, tracked, made⟩
+      Laws.Step.settle_unbatched queued (Laws.Step.microStep_unbatched queued stepped) settling, tracked,
+      related.2.seeded, made⟩
   · obtain ⟨_, _, rest⟩ := Laws.Step.onRunning_ok ran
     obtain ⟨_, _, present, _⟩ := rest
     simp at present
@@ -610,12 +612,14 @@ theorem unbegunKept_of
       (ridesLog_self contract phases pipeline) relative auxBased entry queued rest
       (fun _ => unbegun)
       (fun _ => occurs) trivial ran
-    obtain ⟨related, batches, -, made⟩ := more
+    obtain ⟨related, batches, -, settled⟩ := more
+    obtain ⟨-, made⟩ := settled
     exact orderJournal_unbegunUnlooped kept.1 (counted _ _ _ related) batches ((kept.2 apart).1).unbegun made
   start _ _ _ apart ran := by
     obtain ⟨_, _, ⟨kept, -⟩, more⟩ := logged_start contract phases wellFormed formed formedPipeline framing facts
       (ridesLog_self contract phases pipeline) relative auxBased entry queued initial fresh (fun _ _ _ _ => trivial) ran
-    obtain ⟨related, batches, -, made⟩ := more
+    obtain ⟨related, batches, -, settled⟩ := more
+    obtain ⟨-, made⟩ := settled
     exact orderJournal_unbegunUnlooped kept.1 (counted _ _ _ related) batches ((kept.2 apart).1).unbegun made
 
 include contract phases pipeline wellFormed formed formedPipeline framing facts relative auxBased entry queued in
@@ -634,7 +638,8 @@ theorem beginsInOrder_of {program : Program} {before after : State} {input : Inp
   obtain ⟨_, _, ⟨kept, -⟩, more⟩ := logged_running contract phases wellFormed formed formedPipeline framing
     facts (ridesLog_self contract phases pipeline) relative auxBased entry queued rest
     (fun _ => unbegun) (fun _ => occurs) trivial ran
-  obtain ⟨related, batches, -, made⟩ := more
+  obtain ⟨related, batches, -, settled⟩ := more
+  obtain ⟨-, made⟩ := settled
   rw [depthFirst] at made
   exact orderJournal_madeInOrder kept.1 (counted _ _ _ related) batches (((kept.2 apart).2).byRun looped) made
 

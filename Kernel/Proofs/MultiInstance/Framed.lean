@@ -35,8 +35,8 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel
 open Kernel.Laws.State (WellFormed Within StrictlyWithin scopeIds)
-open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUnheld RunsKeyed NumberedInOrder
-  InstancesPlaced BeginsQueued UnbegunUnlooped SequentialSlots ParallelSlots OutputsFit)
+open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUnheld InstancesUncalled RunsKeyed
+  NumberedInOrder InstancesPlaced BeginsQueued UnbegunUnlooped SequentialSlots ParallelSlots OutputsFit)
 open Kernel.Proofs.Frame (OccursAlongside FrameAlongside StoresAlongside StepAlongside Unmoved LeavesOwned StoresHeldOrFresh RunningContext
   ActiveInstance)
 
@@ -52,6 +52,7 @@ structure RunFramed (program : Program) (s : State) (run : MultiInstanceRun) : P
   bodyOwns : BodyOwns s run
   unowned : InstancesUnowned s run
   unheld : InstancesUnheld s run
+  uncalled : InstancesUncalled s run
 
 /-- `RunsFormed` but the numbering and `Apart`: one running body per body occurrence, each `RunFramed`. -/
 structure RunsFramed (program : Program) (s : State) : Prop where
@@ -76,7 +77,7 @@ theorem RunsFormed.framed {program : Program} {s : State} (formed : RunsFormed p
   ⟨formed.keyed, fun run member =>
     have each := formed.formed run member
     ⟨each.owned, fun loop looped => ⟨(each.shaped loop looped).1, (each.shaped loop looped).2.1,
-      (each.shaped loop looped).2.2.1⟩, each.bodyOwns, each.unowned, each.unheld⟩⟩
+      (each.shaped loop looped).2.2.1⟩, each.bodyOwns, each.unowned, each.unheld, each.uncalled⟩⟩
 
 /-- The lane's slot invariant of a well-formed state from its part without numbering, the numbering and identity of
 each running body's instances, the instance begins still queued, the reservations' elements and the continuations. -/
@@ -87,7 +88,8 @@ theorem RunsFramed.formed {program : Program} {s : State} (well : WellFormed pro
     have each := framed.framed run member
     ⟨each.owned, fun loop looped => ⟨(each.shaped loop looped).1, (each.shaped loop looped).2.1,
       (each.shaped loop looped).2.2, (numbered.1 run member).1⟩, owned_apart well each.owned, each.bodyOwns, each.unowned,
-      each.unheld, (numbered.1 run member).2, well.settled.coherent run member⟩, numbered.2, unbegun, continued⟩
+      each.unheld, each.uncalled, (numbered.1 run member).2, well.settled.coherent run member⟩, numbered.2, unbegun,
+      continued⟩
 
 /-! ## Carrying the invariant -/
 
@@ -116,7 +118,9 @@ theorem RunsFramed.carry {program : Program} {s t : State} (framed : RunsFramed 
   have entryOf : ∀ entry ∈ t.scopes, entry.id ∈ scopeIds s → entry ∈ s.scopes := fun entry inside known =>
     (carries.fresh entry inside).resolve_right fun fresh => fresh known
   refine ⟨⟨?_, ?_, fun index scope slot => ?_, each.owned.ownScopes⟩, each.shaped, fun entry inside named => ?_,
-    fun scope active entry inside named => ?_, fun scope active other held running => ?_⟩
+    fun scope active entry inside named => ?_, fun scope active other held running => ?_,
+    fun scope active entry inside named => each.uncalled scope active entry
+      (entryOf entry inside (named ▸ activeIn scope active)) named⟩
   · obtain ⟨o, present, named, rest⟩ := each.owned.body
     obtain ⟨kept, keptIn, keptId, same⟩ := carries.occurrences run member o present named
     exact ⟨kept, keptIn, keptId.trans named, same.1.trans rest.1, same.2.trans rest.2⟩
@@ -239,7 +243,8 @@ theorem leaveScope_framed {program other : Program} {s : State} {scope : ScopeOc
   refine ⟨⟨?_, ?_, fun index found slot => ?_, each.owned.ownScopes⟩, each.shaped,
     fun entry inside named => each.bodyOwns entry (entryOf entry inside) named,
     fun found active entry inside named => each.unowned found active entry (entryOf entry inside) named,
-    fun found active holder held => each.unheld found active holder (left.slots.runs holder held)⟩
+    fun found active holder held => each.unheld found active holder (left.slots.runs holder held),
+    fun found active entry inside named => each.uncalled found active entry (entryOf entry inside) named⟩
   · obtain ⟨o, stands, named, rest⟩ := each.owned.body
     exact ⟨o, (left.occurrences o).mpr ⟨stands, (outside_body formed each away).1 o stands named⟩, named, rest⟩
   · obtain ⟨entry, inside, named⟩ := List.mem_map.mp each.owned.bodyScope
@@ -404,11 +409,13 @@ theorem runsFramed_stepAlongside (program : Program) : StepAlongside program (Ru
       (fun run member => (framed run member).owned.instanceScopes) (fun run member => (framed run member).unowned) made
     have unheld := orderJournal_instancesUnheld formed counted batches
       (fun run member => (framed run member).owned.instanceScopes) (fun run member => (framed run member).unheld) made
+    have uncalled := orderJournal_instancesUncalled formed counted batches
+      (fun run member => (framed run member).owned.instanceScopes) (fun run member => (framed run member).uncalled) made
     have shaped := orderJournal_shaped (program := program) formed counted batches (fun run member => (framed run member).shaped) made
     refine ⟨Laws.MultiInstance.runsKeyed _, fun run member => ?_⟩
     obtain ⟨body, bodyScope, instanceScopes, ownScopes⟩ := owned run member
     exact ⟨⟨body, bodyScope, instanceScopes, ownScopes⟩, shaped run member, owns run member, unowned run member,
-      unheld run member⟩
+      unheld run member, uncalled run member⟩
   dequeue _ _ _ _ kept := kept.carry (.equal rfl rfl rfl rfl)
   unqueue _ _ _ kept := kept.carry (.equal rfl rfl rfl rfl)
   untoken _ _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept.carry (.equal rfl rfl rfl rfl)

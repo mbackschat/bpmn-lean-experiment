@@ -91,7 +91,8 @@ theorem enterBody_placed {program : Program} {occurrence : Occurrence} {state : 
       fun _ scope slot =>
       absurd (List.mem_of_getElem? slot) (none _ rfl scope), fun _ _ scope one _ =>
       absurd (List.mem_of_getElem? one) (none _ rfl scope)⟩, fun entry inside same => ?_,
-      fun scope active => absurd active (none _ rfl scope), fun scope active => absurd active (none _ rfl scope)⟩
+      fun scope active => absurd active (none _ rfl scope), fun scope active => absurd active (none _ rfl scope),
+      fun scope active => absurd active (none _ rfl scope)⟩
     rcases Laws.State.mem_scopeList_insert_cases inside with old | rfl
     · exact absurd same (Laws.State.scopes_fresh formed entry old)
     · rfl
@@ -443,8 +444,8 @@ theorem numbering_withoutRecord {below : Issue → Issue → Prop} {program : Pr
 
 /-- A queued begin that begins no instance names no reservation of a body's element in one of its instances' scope
 occurrences, as the numbering of the queue it left holds. -/
-theorem reservedApart_of_dequeued {below : Issue → Issue → Prop} {program : Program} {queue s : State} {request : BeginRequest}
-    (held : NumberedBy below program queue) (dequeued : Laws.Step.Dequeued program queue request s) :
+theorem reservedApart_of_dequeued {below : Issue → Issue → Prop} {pick : Laws.Step.Pick} {program : Program} {queue s : State}
+    {request : BeginRequest} (held : NumberedBy below program queue) (dequeued : Laws.Step.Dequeued pick program queue request s) :
     ReservedApart s request := by
   have queuedHere : Laws.State.Queued queue request := by
     rcases dequeued.queued with ⟨unit, found, _⟩ | ⟨unit, found, _⟩
@@ -460,7 +461,7 @@ theorem numbered_begin {below : Issue → Issue → Prop} {program : Program} {s
     {sourceType : String} (apart : IdsUnique program) (formed : WellFormed program s)
     (stands : Laws.Step.ScopeStands s request.scope) (admitted : Laws.Step.Admitted s request)
     (assigned : role = roleOf program request)
-    (origin : Laws.Step.BeginOrigin (Composed below) program s request) (kept : Numbering below program s)
+    (origin : Laws.Step.BeginOrigin .settle (Composed below) program s request) (kept : Numbering below program s)
     (nextAbove : ∀ o ∈ s.occurrences, ∀ index, s.issueNext ≤ index → below o.activation (.fresh s.issuing index)) :
     NumberedBy below program (s.beginOccurrence request role sourceType).1 := by
   rcases origin with ⟨flows, fresh, _⟩ | ⟨queue, held, dequeued⟩
@@ -517,22 +518,22 @@ theorem framedNumbered_unmoved {below : Issue → Issue → Prop} {program : Pro
 theorem framedNumbered_begin {below : Issue → Issue → Prop} {program : Program} {s : State} {request : BeginRequest} {role : ActivationRole}
     {sourceType : String} (holds : Composed below program s) (stands : Laws.Step.ScopeStands s request.scope)
     (admitted : Laws.Step.Admitted s request) (assigned : role = roleOf program request)
-    (origin : Laws.Step.BeginOrigin (Composed below) program s request)
+    (origin : Laws.Step.BeginOrigin .settle (Composed below) program s request)
     (nextAbove : IdsUnique program →
       ∀ o ∈ s.occurrences, ∀ index, s.issueNext ≤ index → below o.activation (.fresh s.issuing index)) :
     FramedNumbered below program (s.beginOccurrence request role sourceType).1 :=
   ⟨⟨(runsFramed_stepAlongside _).begin s request role sourceType holds.1 stands admitted assigned
-      (origin.mono fun _ held => ⟨held.1, held.2.1.1⟩) holds.2.1.1,
+      (origin.free.mono fun _ held => ⟨held.1, held.2.1.1⟩) holds.2.1.1,
       fun apart => numbered_begin apart holds.1 stands admitted assigned origin holds.2.1 (nextAbove apart)⟩,
     (continued_stepAlongside _).begin s request role sourceType holds.1 stands admitted assigned
-      (origin.mono fun _ held => ⟨held.1, held.2.2⟩) holds.2.2⟩
+      (origin.free.mono fun _ held => ⟨held.1, held.2.2⟩) holds.2.2⟩
 
 /-- Moving the running batch under a unit key keeps `Composed`. -/
 theorem composed_queueBatch {below : Issue → Issue → Prop} {program : Program} {s : State} (unit : UnitKey)
-    (grouped : Nat → Option UnitKey) (groups : Laws.Step.GroupsRoots s grouped) (apart : Laws.Step.GroupsApart grouped)
+    (grouped : Nat → Option UnitKey) (groups : Laws.Step.GroupsRoots s grouped) (queued : Laws.Step.GroupsQueued s grouped)
     (journalled : Laws.State.Journalled s unit) (holds : Composed below program s) :
     Composed below program (s.queueBatch unit grouped) :=
-  ⟨Proofs.Step.phases.queueBatch _ _ unit grouped groups apart journalled holds.1,
+  ⟨Proofs.Step.phases.queueBatch _ _ unit grouped groups queued journalled holds.1,
     ⟨(runsFramed_stepAlongside _).queueBatch s unit grouped groups holds.1 holds.2.1.1,
       fun apart => (holds.2.1.2 apart).queueBatch unit grouped groups⟩,
     (continued_stepAlongside _).queueBatch s unit grouped groups holds.1 holds.2.2⟩
@@ -549,7 +550,8 @@ theorem composed_runOrder {program : Program} {start s after : State} {log : Run
     ⟨(runsFramed_stepAlongside _).runOrder start s log holds.1 holds.2.1.1 counted batches keys after made,
       fun apart => orderJournal_numbered holds.1 counted batches keys (fun run member =>
         let ⟨o, present, named, _⟩ := (holds.2.1.1.framed run member).owned.body; ⟨o, present, named⟩)
-        holds.2.2.occurrences holds.2.1.1.owns (holds.2.1.2 apart) made⟩,
+        (fun run member => (holds.2.1.1.framed run member).uncalled) holds.2.2.occurrences holds.2.1.1.owns
+        (holds.2.1.2 apart) made⟩,
     (continued_stepAlongside _).runOrder start s log holds.1 holds.2.2 counted batches keys after made⟩
 
 /-- The completion pipeline's own phases keep `Composed`. -/
@@ -658,21 +660,22 @@ theorem beginsKept_nextAbove {program : Program} {T : TreeMap UnitKey Transition
     exact frame
   exact fun o oIn index above => ⟨committedBelow_fresh _ _ _, ranBefore_next formed framed oIn above⟩
 
-/-- The phases a micro-step's body runs keep `Sided`: `BeginsKept` beside `WellFormed` by its own phases, and the
-numbering, the slot invariant and the continuations by what each operation keeps, a begin issuing above every
+/-- The phases a micro-step's body runs keep `Sided` under `Step.settle`'s order, whose order of a body's queued
+instance begins the numbering reads (`NumberedBy.beginInstance`): `BeginsKept` beside `WellFormed` by its own phases,
+and the numbering, the slot invariant and the continuations by what each operation keeps, a begin issuing above every
 activation (`beginsKept_nextAbove`). -/
 theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog) (unit : UnitKey) :
-    Laws.Step.BodyPhases (Sided T log unit) where
+    Laws.Step.BodyPhases (Sided T log unit) .settle where
   clock _ s atMs holds := ⟨((beginsKept_phases T log unit).clock _ s atMs ⟨holds.1, holds.2.1⟩).1,
     ((beginsKept_phases T log unit).clock _ s atMs ⟨holds.1, holds.2.1⟩).2, framedNumbered_unmoved holds.2.2⟩
   issuer _ _ holds := holds.1.issuer
   dequeue _ s signals holds fewer :=
     have left := (beginsKept_phases T log unit).dequeue _ s signals ⟨holds.1, holds.2.1⟩ fewer
-    ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).dequeue s signals holds.1 fewer holds.2.2.1.1,
-      fun apart => (holds.2.2.1.2 apart).dequeue fewer (.refl _)⟩,
-      (continued_stepAlongside _).dequeue s signals holds.1 fewer holds.2.2.2⟩
-  unqueue _ s queued holds :=
-    have left := (beginsKept_phases T log unit).unqueue _ s queued ⟨holds.1, holds.2.1⟩
+    ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).dequeue s signals holds.1 fewer.sublist holds.2.2.1.1,
+      fun apart => (holds.2.2.1.2 apart).dequeue fewer.sublist (.refl _)⟩,
+      (continued_stepAlongside _).dequeue s signals holds.1 fewer.sublist holds.2.2.2⟩
+  unqueue _ s queued issuer holds :=
+    have left := (beginsKept_phases T log unit).unqueue _ s queued issuer ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).unqueue s queued holds.1 holds.2.2.1.1,
       fun apart => (holds.2.2.1.2 apart).unqueue queued⟩, (continued_stepAlongside _).unqueue s queued holds.1 holds.2.2.2⟩
   untoken _ s queued issuer holds :=
@@ -711,7 +714,7 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
       (fun _ _ none => by cases none) holds.2.2)
   begin _ s request role sourceType holds stands admitted roled bodied assigned origin :=
     have begun := (beginsKept_phases T log unit).begin _ _ request role sourceType ⟨holds.1, holds.2.1⟩ stands admitted roled bodied assigned
-      (origin.mono fun _ held => ⟨held.1, held.2.1⟩)
+      (origin.free.mono fun _ held => ⟨held.1, held.2.1⟩)
     ⟨⟨begun.1.1, begun.1.2, framedNumbered_begin ⟨holds.1, holds.2.2⟩ stands admitted assigned
       (origin.mono fun _ held => ⟨held.1, held.2.2⟩) (beginsKept_nextAbove holds.1 holds.2.1)⟩, begun.2⟩
   reserve _ s element scope holds stands pending popped :=
@@ -722,8 +725,9 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
       (pending.imp fun _ => And.imp_left fun held => held.2.2)
       (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => ⟨held.1, held.2.2⟩)
       holds.2.2⟩, reserved.2⟩
-  cancel _ le s id holds :=
+  cancel _ le s id holds popped :=
     have left := (beginsKept_phases T log unit).cancel _ le _ id ⟨holds.1, holds.2.1⟩
+      (popped.imp fun _ held => ⟨held.1, held.2.1⟩)
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).cancelOccurrence le framedNumbered_withoutRecord
       (fun _ _ _ kept => framedNumbered_unmoved kept) holds.1 holds.2.2⟩
 
@@ -778,7 +782,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
     Composed (RunBelow (log.record unit)) ctx.program after := by
   obtain ⟨-, ⟨transitions, -⟩, -⟩ := framed
   obtain ⟨notified, written, grouped, rest⟩ := Laws.Step.conclude_ok ran
-  obtain ⟨notifying, writing, ⟨groups, apart, -⟩, made⟩ := rest
+  obtain ⟨notifying, writing, ⟨groups, queued⟩, made⟩ := rest
   subst made
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
@@ -798,7 +802,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
         exact frame
       exact (kept.2.2.1.2 apart).record frame.running (order apart).bounded fun o oIn other index pending =>
         (activation_logged kept.1 logFrame oIn other index pending).imp_left (·.trans issuing)⟩, kept.2.2.2⟩
-  exact ⟨formedAfter, framedNumbered_unmoved (composed_queueBatch unit grouped groups apart
+  exact ⟨formedAfter, framedNumbered_unmoved (composed_queueBatch unit grouped groups queued
     (Proofs.Step.registered_framing.journalled journalled.1 notifying writing) ⟨kept.1, recorded⟩).2⟩
 
 /-- The numbering in run order rides the log-aware walk beside `BeginsKept` under the registered hooks. -/
@@ -843,9 +847,10 @@ theorem composed_stepKeeps {program : Program} {input : Input} {before after : S
     (fun _ => runs.unbegun) (fun _ => runs.queued.occurs)
     (composed_runBelow (composed_reset ⟨formed, ⟨runs.framed, fun _ => runs.numbered⟩, runs.continued⟩ committed)
       committed.issued) ran
-  obtain ⟨related, unbatched, tracked, made⟩ := more
+  obtain ⟨related, unbatched, tracked, settled⟩ := more
+  obtain ⟨issuer, made⟩ := settled
   exact ⟨composed_runOrder kept related.2.1 unbatched (related.2.2) made,
-    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked⟩
+    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked issuer⟩
 
 /-- A committed start makes a `Composed` state under the registered hooks. -/
 theorem composed_start {program : Program} {input : Input} {after : State}
@@ -857,11 +862,12 @@ theorem composed_start {program : Program} {input : Input} {after : State}
     composed_ridesLog Proofs.Step.registered_keysAux (fun _ _ _ held => held.1)
     (fun _ _ formed keys => ⟨formed, .refl _, keys⟩) queued_unbatched Proofs.Step.initial_wellFormed
     Proofs.State.initial_between (fun program instanceId variables businessKey =>
-      composed_queueBatch _ _ (Laws.Step.groupsRoots_none _) Laws.Step.groupsApart_none (Laws.State.Journalled.seed _) (composed_initial program instanceId variables businessKey))
+      composed_queueBatch _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (composed_initial program instanceId variables businessKey))
     ran
-  obtain ⟨related, unbatched, tracked, made⟩ := more
+  obtain ⟨related, unbatched, tracked, settled⟩ := more
+  obtain ⟨issuer, made⟩ := settled
   exact ⟨composed_runOrder kept related.2.1 unbatched (related.2.2) made,
-    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked⟩
+    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked issuer⟩
 
 /-- The registered hooks keep the numbering: the numbering lane's supply. -/
 theorem registered_numberingKept : NumberingKept Registry.hooks :=
@@ -912,7 +918,7 @@ theorem registered_runsShaped : RunsShaped Registry.hooks :=
     ((registered_runsFormed apart rest runs ran).1.2.formed run member).shaped loop looped
 
 /-- Within a committed input's journal the instances of a Multi-Instance element begin in generation order under the
-registered hooks. -/
+registered hooks and `declarationDepthFirst`. -/
 theorem registered_beginOrder : BeginOrder Registry.hooks :=
     fun _ _ _ _ _ processInstance apart depthFirst ⟨rest, runs, _, ran⟩ looped =>
   beginsInOrder_of beginsKept_contract beginsKept_phases (beginsKept_pipelinePhases Proofs.Step.pipelinePhases)
@@ -921,6 +927,43 @@ theorem registered_beginOrder : BeginOrder Registry.hooks :=
     Proofs.Step.registered_keysAux (fun _ _ _ held => held.1) (fun _ _ formed keys => ⟨formed, .refl _, keys⟩)
     queued_unbatched processInstance apart rest runs.unbegun runs.queued.occurs ran looped
     depthFirst fun _ _ _ held => held.2.1
+
+/-- **One body's instances begun in one closure are numbered in item order on every schedule** (KD5): under
+`orderInvariant`, in every state the closure relation reaches from a closure's start under the registered hooks,
+whichever enabled unit ran at each step, of two pending instances of one running body the one in the earlier slot is
+numbered below the other by the commit's renaming, so by the commit of a complete run (`renamed_instances`), from
+`Framed`, which the registered hooks and `Step`'s phases keep whichever unit runs, and the counters
+`Proofs.State.KeysAux` carries. It reads no journal: under `orderInvariant` the journal lists transitions in the
+schedule's run order, and the order-invariant observation compares its start facts as a multiset
+(`Concurrency.Alike.started`), so `BeginOrder`, which reads journal order, stays a `declarationDepthFirst` statement.
+An instance is stated as `Laws.MultiInstance.numbered_of_placed` states it, an occurrence of the body's element under
+the element role continuing into the body; that every occurrence continuing into the body in an active slot's scope
+occurrence is one is `BeginsQueued.continued`, carried beside clauses that read the queues in `Step.settle`'s order. -/
+theorem reaches_instancesNumbered {ctx : Ctx} {d' : Option UnitKey} {log log' : RunLog} {start state after : State}
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant)
+    (reach : Concurrency.Reaches Registry.hooks ctx none log state d' log' after) (framed : Framed ctx.program state)
+    (keys : Proofs.State.KeysAux start ctx.program state) (between : Laws.Step.Between state) {run : MultiInstanceRun}
+    (runIn : run ∈ after.slots.multiInstances) {first second : Nat} {fs ss : ScopeOccurrenceId} (lower : first < second)
+    (one : run.instances[first]? = some (.active fs)) (two : run.instances[second]? = some (.active ss))
+    {e l : Occurrence} (eIn : e ∈ after.occurrences) (lIn : l ∈ after.occurrences) (eAt : e.scope = fs)
+    (lAt : l.scope = ss) (eOn : e.continuation = .multiInstance run.occurrence)
+    (lOn : l.continuation = .multiInstance run.occurrence) (eElement : e.element = run.element)
+    (lElement : l.element = run.element) (eRole : e.role = .element) (lRole : l.role = .element) {ue ul : UnitKey}
+    {ie il : Nat} (he : e.activation = .fresh ue ie) (hl : l.activation = .fresh ul il) :
+    ∃ ne nl, Laws.Step.commitRenaming ctx.program.options.branchSchedule start log' (Laws.Step.ordered log' after) e.activation =
+        .committed ne ∧
+      Laws.Step.commitRenaming ctx.program.options.branchSchedule start log' (Laws.Step.ordered log' after) l.activation =
+        .committed nl ∧ ne < nl := by
+  have carried := (Concurrency.reaches_carries framed_contract framed_phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps framed_contract framed_phases.toBodyPhases
+      (runsFramed_pipelinePhases Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
+    Proofs.Step.registered_framing (fun _ _ held => held.1) reach framed between).1
+  have counted := (Concurrency.reaches_carries (Proofs.Step.registered_keysAux.contract start)
+    (Proofs.Step.registered_keysAux.phases start) Proofs.State.stateFacts (Proofs.Step.registered_keysAux.pipeline start)
+    Proofs.Step.registered_framing (fun _ _ held => held.1) reach keys between).1.2.1
+  rw [invariant]
+  exact renamed_instances carried.1 counted carried.2.owns runIn (carried.2.framed run runIn).uncalled lower one two eIn
+    lIn eAt lAt eOn lOn eElement lElement eRole lRole he hl
 
 /-- A committed input keeps its well-formed before-state's scope occurrences under the registered hooks. -/
 theorem registered_stepKeepsScopes : Proofs.Cancellation.StepKeepsScopes Registry.hooks :=

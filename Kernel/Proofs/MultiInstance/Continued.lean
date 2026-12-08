@@ -115,8 +115,8 @@ theorem Continued.withoutRecord (kept : Continued t) (id : OccurrenceId) : Conti
     (fun _ held => held) fun _ held => held
 
 /-- A begin taken off a queue that kept `Continued` continues into an issued body, if into one. -/
-theorem dequeued_issued {program : Program} {queue : State} {request : BeginRequest} (held : Continued queue)
-    (dequeued : Laws.Step.Dequeued program queue request s) {body : OccurrenceId}
+theorem dequeued_issued {pick : Laws.Step.Pick} {program : Program} {queue : State} {request : BeginRequest}
+    (held : Continued queue) (dequeued : Laws.Step.Dequeued pick program queue request s) {body : OccurrenceId}
     (on : request.continuation = .multiInstance body) : Laws.State.OccurrenceIssued s body := by
   have queuedHere : Queued queue request := by
     rcases dequeued.queued with ⟨unit, found, _⟩ | ⟨unit, found, _⟩

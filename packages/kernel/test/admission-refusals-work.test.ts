@@ -597,6 +597,16 @@ const rows: readonly Row[] = [
     control: (program) => withOptions(withTask(scriptWork({ format: "ECMAScript" }))(program), javascript),
   },
   {
+    code: "work.script.language", description: "a Script Task with no scriptFormat, which CIB reads as JUEL",
+    mutate: (program) => withOptions(withTask(scriptWork({ format: null }))(program), javascript),
+    control: (program) => withOptions(withTask(scriptWork({ format: "js" }))(program), javascript),
+  },
+  {
+    code: "work.script.language", description: "a Script Task whose scriptFormat is empty, which CIB refuses at deployment",
+    mutate: (program) => withOptions(withTask(scriptWork({ format: "" }))(program), javascript),
+    control: (program) => withOptions(withTask(scriptWork({ format: "js" }))(program), javascript),
+  },
+  {
     code: "work.script.source", description: "a Script Task with neither a script nor a resource",
     mutate: (program) => withOptions(withTask(scriptWork({ source: null }))(program), javascript),
     control: (program) => withOptions(withTask(scriptWork({ source: "" }))(program), javascript),

@@ -16,12 +16,11 @@ the cancellation lane (`Kernel.Proofs.Cancellation`). Each is stated over a hook
 The model premises are the loop a run's element carries (`LoopOf`), read from the IL, two loop conditions, and, for the
 statements that read instance identity, the IL contract that the program's identifiers are unique (`IdsUnique`), which
 the codec does not check. Admission enforces `ItemApart` under `MultiInstanceCounters.cibLocals`, the only option the
-statements taking it read it under (`multiInstance.itemNamedLikeCounter`), and `OutputsNamed` for every instance but
-one whose submission installs variables (CIB-EXT-0005), which needs no output data item and which no shipped profile
-pairs with `MultiInstanceOutputs.aggregates` (`multiInstance.outputDataItem` under `SubmissionRule.outputSet`,
-`multiInstance.instanceResult`). That admission refuses the loops the kernel does not run (`multiInstance.*`,
-`scope.multiInstance`) stays scenario evidence (guard 12's refusal tests): no statement here names the admission
-evaluator. Nothing executable imports this module.
+statements taking it read it under (`multiInstance.itemNamedLikeCounter`, `Laws.AdmissionRegistry.itemApart_of_admit`),
+and `OutputsNamed` (`multiInstance.outputDataItem`, `multiInstance.instanceResult`,
+`Laws.AdmissionRegistry.outputsNamed_of_admit`). That admission refuses the loops
+the kernel does not run (`multiInstance.*`, `scope.multiInstance`) stays scenario evidence (guard 12's refusal tests):
+no statement here names the admission evaluator. Nothing executable imports this module.
 
 The counters and the output collection are stated of the hooks that write them (`CountersEntered`, `CountersRead`,
 `CollectsOnCompletion`, `CollectionWritten`, `StopsUncollected`), not of every state: a write admission cannot see may reach a counter local
@@ -35,8 +34,8 @@ namespace Kernel.Proofs.MultiInstance
 
 open Kernel
 open Kernel.Laws.State (WellFormed Within scopeIds occurrenceIds Queues)
-open Kernel.Laws.MultiInstance (LoopOf IdsUnique Generated SnapshotFixed Owned BodyOwns InstancesUnowned InstancesUnheld RunsKeyed
-  NumberedInOrder InstancesPlaced BeginsQueued UnbegunUnlooped SlotsCounted CountersHeld BeginsInOrder SequentialSlots ParallelSlots OutputsFit Collects)
+open Kernel.Laws.MultiInstance (LoopOf IdsUnique Generated SnapshotFixed Owned BodyOwns InstancesUnowned InstancesUnheld
+  InstancesUncalled RunsKeyed NumberedInOrder InstancesPlaced BeginsQueued UnbegunUnlooped SlotsCounted CountersHeld BeginsInOrder SequentialSlots ParallelSlots OutputsFit Collects)
 
 /-- A running body's slots shaped by its loop's mode, its filled slots holding what its instances submitted, and its
 instances numbered in item order (`PMI-*`, `SMI-*`; the numbering of
@@ -54,8 +53,8 @@ def Apart (s : State) (run : MultiInstanceRun) : Prop :=
 
 /-- What the lane keeps of one running body: it is `Owned` whatever the loop, `Shaped` by its loop, its instances lie
 `Apart`, its scope occurrence is its body occurrence's (`BodyOwns`), and each active instance's scope occurrence belongs to
-no occurrence (`InstancesUnowned`), is no compensation handler's context (`InstancesUnheld`) and holds no occurrence of
-the Activity but its instance (`InstancesPlaced`), so that `Shaped`'s numbering of the instances numbers every
+no occurrence (`InstancesUnowned`), is no compensation handler's context (`InstancesUnheld`), roots no called instance
+(`InstancesUncalled`) and holds no occurrence of the Activity but its instance (`InstancesPlaced`), so that `Shaped`'s numbering of the instances numbers every
 occurrence of the Activity in them (`Laws.MultiInstance.numbered_of_placed`; root decision, 2026-11-14), and its
 indexes agree with its instances (`Laws.State.Coherent`), which every well-formed state gives, as it gives `Apart`. -/
 structure RunFormed (program : Program) (s : State) (run : MultiInstanceRun) : Prop where
@@ -65,6 +64,7 @@ structure RunFormed (program : Program) (s : State) (run : MultiInstanceRun) : P
   bodyOwns : BodyOwns s run
   unowned : InstancesUnowned s run
   unheld : InstancesUnheld s run
+  uncalled : InstancesUncalled s run
   placed : InstancesPlaced s run
   coherent : Laws.State.Coherent run
 
@@ -157,7 +157,7 @@ def EndsWithInstances (hooks : Hooks) : Prop :=
 
 /-- No item local of `loop` is named `loopCounter`: under `MultiInstanceCounters.cibLocals` admission refuses such a loop
 (`multiInstance.itemNamedLikeCounter`), since CIB sets the item and the counter on one execution, so one overwrites the
-other. -/
+other. A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 def ItemApart (loop : MultiInstance) : Prop :=
   loop.inputDataItem ≠ some "loopCounter" ∧ loop.inputDataItemName ≠ some "loopCounter" ∧
     loop.elementVariable ≠ some "loopCounter"
@@ -165,8 +165,9 @@ def ItemApart (loop : MultiInstance) : Prop :=
 /-- Under `MultiInstanceOutputs.aggregates` a loop with an output collection names an output data item, so every filled
 slot holds an output for the collection to list. Admission refuses the loop of an instance submitting its OutputSet
 without one (`multiInstance.outputDataItem`) and of an instance submitting nothing with an output collection
-(`multiInstance.instanceResult`); an installing submission (CIB-EXT-0005) needs none, and no shipped profile pairs it with
-`aggregates`. -/
+(`multiInstance.instanceResult`); an installing submission (CIB-EXT-0005) needs none, except beside an output collection
+under `aggregates`, where admission refuses it too.
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 def OutputsNamed (program : Program) (loop : MultiInstance) : Prop :=
   program.options.multiInstanceOutputs = .aggregates → loop.outputCollection.isSome → loop.outputDataItem.isSome
 

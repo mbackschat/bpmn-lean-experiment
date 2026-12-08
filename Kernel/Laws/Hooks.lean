@@ -47,6 +47,14 @@ theorem hold_ready (state : State) (occurrence : Occurrence) :
   rw [hold_eq, Laws.State.putHeld_eq]
   exact ⟨rfl, rfl⟩
 
+/-- **Multiplicity of the held occurrences** at their one writer (K5a): holding an occurrence that is not held adds one
+held entry (`Laws.State.putHeld_size`). -/
+theorem hold_size (state : State) (occurrence : Occurrence)
+    (unheld : state.slots.heldMap[occurrence.id]? = none) :
+    (state.hold occurrence).slots.heldMap.size = state.slots.heldMap.size + 1 := by
+  rw [hold_eq]
+  exact Laws.State.putHeld_size state occurrence (by rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, unheld]; rfl)
+
 /-- An occurrence a reference may name is one the state finds by its identity (`Laws.State.occurrence?_some`). -/
 theorem mem_refOccurrences {ctx : Ctx} {state : State} {ref : OccurrenceRef} {occurrence : Occurrence}
     (member : occurrence ∈ ctx.refOccurrences state ref) : ∃ id, state.occurrence? id = some occurrence := by
@@ -54,6 +62,14 @@ theorem mem_refOccurrences {ctx : Ctx} {state : State} {ref : OccurrenceRef} {oc
   obtain ⟨_, _, found⟩ := List.mem_filterMap.mp (List.mem_mergeSort.mp member)
   obtain ⟨id, _, read⟩ := Option.bind_eq_some_iff.mp found
   exact ⟨id, read⟩
+
+/-- The occurrences the reference `ref` may name: for each element its public identifier may name, the one the
+reference index holds under the reference's public key, found by its identity, sorted by identity. -/
+theorem refOccurrences_eq (ctx : Ctx) (state : State) (ref : OccurrenceRef) : ctx.refOccurrences state ref =
+    ((ctx.program.publicNamed ref.element).filterMap fun element =>
+      (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation } :
+        OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt := by
+  unfold Ctx.refOccurrences; rfl
 
 /-- An item of an occurrence's key range stands. -/
 theorem mem_ownItems {state : State} {id : OccurrenceId} {item : OpenItem} (member : item ∈ state.ownItems id) :
@@ -108,6 +124,17 @@ theorem itemDetail?_first {α : Type} {ctx : Ctx} {state : State} {ref : Occurre
   simp only [element, activation, named, beq_self_eq_true, Bool.and_self, ↓reduceIte, Option.map_eq_none_iff]
     at skipped
   exact skipped
+
+/-- `itemDetail?` is the first match among the items of the occurrences the reference may name, in their opening order:
+the reading `Kernel.Laws.Hooks.Refs` compares with the former pass over every open item. -/
+theorem itemDetail?_eq {α : Type} (ctx : Ctx) (state : State) (ref : OccurrenceRef) (detail : WaitView → Option α) :
+    itemDetail? ctx state ref detail =
+      (inOpenOrder ctx.positionLe ((ctx.refOccurrences state ref).flatMap (state.ownItems ·.id))).findSome? fun item =>
+        if ctx.program.publicId item.element == ref.element &&
+            ((state.occurrence? item.id.occurrence).map (·.activation)) == some (.committed ref.activation) &&
+            (state.instanceOf item.scope).text == ref.processInstanceId
+        then (detail item.kind.view).map (item, ·) else none := by
+  unfold itemDetail?; rfl
 
 theorem itemDetail?_mem {α : Type} {ctx : Ctx} {state : State} {occurrence : OccurrenceRef}
     {detail : WaitView → Option α} {item : OpenItem} {value : α}

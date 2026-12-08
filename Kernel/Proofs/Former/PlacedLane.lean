@@ -22,6 +22,7 @@ this module.
 namespace Kernel.Proofs.Former
 
 open Kernel
+open Kernel.Laws.IL (definitionAt ReferencesPlaced)
 open Kernel.Laws.State (WellFormed Within scopeIds Queued)
 open Kernel.Laws.Compensation (recordElements)
 
@@ -207,7 +208,7 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
 
 /-- `Program.boundary?` finds every boundary an envelope of the program declares under its host, since no two envelopes
 declare one boundary identifier (`ReferencesPlaced.boundaryIds`). -/
-theorem ReferencesPlaced.boundary?_declared {program : Program} (refs : ReferencesPlaced program) {host : Element}
+theorem _root_.Kernel.Laws.IL.ReferencesPlaced.boundary?_declared {program : Program} (refs : ReferencesPlaced program) {host : Element}
     {envelope : Envelope} {boundary : Boundary} (member : host ∈ program.elements) (has : host.envelope? = some envelope)
     (inside : boundary ∈ envelope.boundaries) : program.boundary? boundary.id = some (host, boundary) := by
   obtain ⟨⟨found, declared⟩, same⟩ := Option.isSome_iff_exists.mp (Laws.IL.boundary?_isSome member has inside)
@@ -218,13 +219,13 @@ theorem ReferencesPlaced.boundary?_declared {program : Program} (refs : Referenc
   exact same
 
 /-- A boundary an envelope of the program declares lies in its host's process. -/
-theorem ReferencesPlaced.declared_placed {program : Program} (refs : ReferencesPlaced program) {host : Element}
+theorem _root_.Kernel.Laws.IL.ReferencesPlaced.declared_placed {program : Program} (refs : ReferencesPlaced program) {host : Element}
     {envelope : Envelope} {boundary : Boundary} (member : host ∈ program.elements) (has : host.envelope? = some envelope)
     (inside : boundary ∈ envelope.boundaries) : definitionAt program boundary.id = definitionAt program host.header.id :=
   refs.boundaries _ _ _ (refs.boundary?_declared member has inside)
 
 /-- Every outgoing flow of a boundary an envelope of the program declares leaves that boundary. -/
-theorem ReferencesPlaced.declared_leaves {program : Program} (refs : ReferencesPlaced program) {host : Element}
+theorem _root_.Kernel.Laws.IL.ReferencesPlaced.declared_leaves {program : Program} (refs : ReferencesPlaced program) {host : Element}
     {envelope : Envelope} {boundary : Boundary} (member : host ∈ program.elements) (has : host.envelope? = some envelope)
     (inside : boundary ∈ envelope.boundaries) : ∀ flow ∈ boundary.outgoing, program.source? flow = some boundary.id :=
   refs.boundaryOutgoing _ _ _ (refs.boundary?_declared member has inside)

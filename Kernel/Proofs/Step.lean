@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Step
+public import Kernel.Laws.Step.OfferKeyed
 public import Kernel.Laws.Registry
 public import Kernel.Laws.Flow
 public import Kernel.Laws.Starts
@@ -17,6 +18,10 @@ public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Values
 public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.PlacedFrame
+public import Kernel.Proofs.Concurrency
+public import Kernel.Laws.Step.Bodied
+public import Kernel.Laws.Step.Held
+public import Kernel.Laws.Step.Nested
 
 /-! # Proofs: composition over the registered hooks
 
@@ -108,8 +113,8 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
   have mem : ∀ {state : State} {scope : ScopeOccurrenceId}, Laws.Step.ScopeStands state scope →
       scope ∈ Laws.State.scopeIds state := fun ⟨entry, inside, named⟩ => List.mem_map.mpr ⟨entry, inside, named⟩
   { clock := fun _ _ atMs formed => Laws.State.clock_wellFormed formed atMs
-    dequeue := fun _ _ _ formed fewer => Laws.State.dequeue_wellFormed formed fewer
-    unqueue := fun _ _ unit formed => Laws.State.unqueue_wellFormed formed unit
+    dequeue := fun _ _ _ formed fewer => Laws.State.dequeue_wellFormed formed fewer.sublist
+    unqueue := fun _ _ unit _ formed => Laws.State.unqueue_wellFormed formed unit
     untoken := fun _ _ unit _ formed => Laws.State.untoken_wellFormed formed unit
     queueWrite := fun _ _ scope writes rule formed => queueWrite_wellFormed formed scope writes rule
     queueRemove := fun _ _ scope names formed => queueRemove_wellFormed formed scope names
@@ -118,13 +123,13 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     armGatewayIssued := fun _ _ occurrence gateway scope formed queued =>
       formed.queue.armGateway occurrence gateway scope queued
     endRecorded := fun _ _ status failure formed queued => formed.queue.ends status failure queued
-    admittedSignal := fun _ _ _ _ formed first => Laws.State.admitted_signal formed (Laws.Step.firstBreadth_mem first)
+    admittedSignal := fun _ _ _ _ formed found => Laws.State.admitted_signal formed found
     admittedToken := fun _ _ _ _ formed taken => by
       obtain ⟨_, found, rfl⟩ := taken.found
       exact Laws.State.admitted_token formed found
     completeQueued := fun _ _ _ _ _ _ formed completed => Laws.State.complete_unnamed formed completed
-    resumable := fun _ _ _ _ _ _ _ _ formed first => Laws.State.resumable_signal formed (Laws.Step.firstBreadth_mem first)
-    raisable := fun _ _ _ _ _ formed first => Laws.State.raisable_signal formed (Laws.Step.firstBreadth_mem first)
+    resumable := fun _ _ _ _ _ _ _ _ formed found => Laws.State.resumable_signal formed found
+    raisable := fun _ _ _ _ _ formed found => Laws.State.raisable_signal formed found
     housed := fun _ _ _ formed member => Laws.State.housed_wellFormed formed member
     issued := fun _ _ _ formed member => formed.issued.occurrences _ member
     keyed := fun _ _ formed => formed.distinct.items
@@ -155,7 +160,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
           admitted.2.2.1⟩
     reserve := fun _ _ element scope formed stands _ _ =>
       Laws.State.reserve_wellFormed formed element scope (mem stands)
-    cancel := fun _ le _ id formed => Laws.State.cancel_wellFormed formed id
+    cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id
     issuer := fun _ _ formed => formed.issuer }
 
 /-- The phases `Step` runs itself keep `Laws.State.WellFormed` (`Laws.Step.Phases`): the body's (`bodyPhases`),
@@ -164,8 +169,8 @@ theorem phases : Laws.Step.Phases Laws.State.WellFormed :=
   { bodyPhases with
     journal := fun _ _ _ _ formed fresh started _ => Laws.State.journal_wellFormed formed fresh started
     queueBatch := fun _ _ unit grouped _ apart journalled formed =>
-      Laws.State.queueBatch_wellFormed formed unit grouped journalled apart
-    enterUnit := fun _ _ _ formed unrun _ untabled => Laws.State.enterUnit_wellFormed formed unrun untabled
+      Laws.State.queueBatch_wellFormed formed unit grouped journalled apart.apart
+    enterUnit := fun _ _ _ formed unrun _ between => Laws.State.enterUnit_wellFormed formed unrun between.untabled
     leaveUnit := fun _ _ formed ran seed => Laws.State.leaveUnit_wellFormed formed ran seed
     unreport := fun _ _ formed => Laws.State.reports_wellFormed formed []
     runOrder := fun _ _ _ _ formed counted batches keys _ made => Laws.Step.orderJournal_wellFormed formed counted batches keys made }
@@ -735,6 +740,140 @@ theorem registered_startIs : Proofs.State.StartIsWellFormed Registry.hooks :=
 theorem registered_populationKeeps : Proofs.State.PopulationKeepsWellFormed Registry.hooks :=
   Proofs.State.populationKeepsWellFormed registered_stepKeeps registered_startIs
 
+/-! ## The closure relation
+
+The closure relation runs any enabled unit where `Step.settle` runs one (`Concurrency.fire`), and an invariant whose
+phases hold whichever unit runs holds at every state it reaches (`Concurrency.reaches_carries`). The registered phases
+give `WellFormed` there, and the pairs beside it of the parked arrivals, of the running bodies, of the held entries and
+of the scope tree's nesting (`reaches_nested`, which the commit keeps, `step_nested`) from their hooks' obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. Where the
+parked arrivals' pair holds, an offer fails only as the gateway's hook or the offer's micro-step does, neither of
+`Step.offerParked`'s invariant failures (`fire_offer_failed`, `reaches_offer_failed`). -/
+
+/-- `WellFormed` holds at every state the closure relation reaches under the registered hooks. -/
+theorem reaches_wellFormed {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.State.WellFormed ctx.program state) (between : Laws.Step.Between state) :
+    Laws.State.WellFormed ctx.program after ∧ Laws.Step.Between after :=
+  have contract := registered_contract registeredOps_wellFormed Proofs.State.stateFacts
+  Concurrency.reaches_carries contract phases.toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held) reach holds between
+
+/-- The parked arrivals' pair holds at every state the closure relation reaches under the registered hooks, from their
+obligations (`Laws.Step.ParkedHooks`). -/
+theorem reaches_parked (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.ParkedInv ctx.program state) (between : Laws.Step.Between state) :
+    Laws.Step.ParkedInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries parks.contract (Laws.Step.phases_parked phases).toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_parkedSound parks bodyPhases pipelinePhases Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) reach holds between
+
+/-- The running bodies' pair holds at every state the closure relation reaches under the registered hooks, from the
+pair's hook contract. -/
+theorem reaches_bodied (contract : Laws.Step.HookContract Registry.hooks Laws.Step.BodiedInv) {ctx : Ctx}
+    {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.BodiedInv ctx.program state) (between : Laws.Step.Between state) :
+    Laws.Step.BodiedInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries contract (Laws.Step.phases_bodied phases).toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract (Laws.Step.bodyPhases_bodied bodyPhases)
+      (Laws.Step.pipelinePhases_bodied pipelinePhases) Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) reach holds between
+
+/-- The held entries' pair holds at every state the closure relation reaches under the registered hooks, from their
+obligations (`Laws.Step.HeldHooks`), so every begin any schedule runs hands its arrival an occurrence no held entry names
+(`Laws.Step.begin_unheld`). -/
+theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.HeldInv ctx.program state) (between : Laws.Step.Between state) :
+    Laws.Step.HeldInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries obligations.contract (Laws.Step.phases_held phases).toClosurePhases Proofs.State.stateFacts
+    (Laws.Step.complete_keeps obligations.contract (Laws.Step.bodyPhases_held bodyPhases)
+      (Laws.Step.pipelinePhases_held pipelinePhases) Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) reach holds between
+
+/-- The scope tree and the work in it follow the IL nesting at every state the closure relation reaches under the
+registered hooks, from the pair's hook contract (`Laws.Step.NestedInv`, DC17), which the removal bridge reads
+(`Concurrency.Removal.removes_of_run`). -/
+theorem reaches_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.NestedInv) {ctx : Ctx}
+    {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.NestedInv ctx.program state) (between : Laws.Step.Between state) :
+    Laws.Step.NestedInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries contract (Laws.Step.closurePhases_nested phases.toClosurePhases) Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract (Laws.Step.bodyPhases_nested bodyPhases)
+      (Laws.Step.pipelinePhases_nested pipelinePhases) Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) reach holds between
+
+/-- **The scope tree follows the IL nesting at the start of every input** under the registered hooks, from the pair's
+hook contract: a committed `Step.step`, a start or one on a committed instance where the pair held, leaves it holding,
+the commit's renaming included (`Laws.Step.phases_nested`), so every closure `reaches_nested` reads starts from it. -/
+theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.NestedInv) {program : Program}
+    {before : Option State} {input : Input} {after : State}
+    (held : ∀ state, before = some state → Laws.Step.NestedInv program state ∧ Laws.State.Committed state ∧
+      Laws.Step.Rested Registry.hooks program state)
+    (ran : Step.step Registry.hooks program before input = .ok after) :
+    Laws.Step.NestedInv program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested Registry.hooks program after :=
+  Proofs.State.step_keeps contract (Laws.Step.phases_nested phases)
+    (Laws.Step.complete_keeps contract (Laws.Step.bodyPhases_nested bodyPhases)
+      (Laws.Step.pipelinePhases_nested pipelinePhases) Proofs.State.stateFacts) registered_framing registered_keysAux
+    (fun _ _ holds => holds.1) (fun _ _ holds committed => Laws.Step.reset_nested holds committed)
+    (fun instanceId variables businessKey => ⟨initial_wellFormed program instanceId variables businessKey,
+      Laws.Step.armed_nests program instanceId variables businessKey⟩) held ran
+
+/-- **An offer of the closure relation fails only as the gateway's hook or the offer's micro-step does**, in a state
+where DC23's pair holds. -/
+theorem fire_offer_failed {hooks : Hooks} {ctx : Ctx} {draining : Option UnitKey} {index : Nat} {state : State}
+    {failure : Failure} (holds : Laws.Step.ParkedInv ctx.program state)
+    (fired : Concurrency.fire hooks ctx draining (.offer index) state = some (.error failure)) :
+    (∃ p ∈ state.slots.parked, ∃ header payload occurrence unit, state.occurrence? p.occurrence = some occurrence ∧
+      UnitKey.offerUnit? occurrence.id (Step.offerRound state occurrence.id) = some unit ∧
+      hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } = .error failure) ∨
+    ∃ key gateway scope offered,
+      Step.microStep hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .error failure := by
+  simp only [Concurrency.fire] at fired
+  split at fired
+  · obtain ⟨waiting, at_, ran⟩ := Option.bind_eq_some_iff.mp fired
+    have member : waiting ∈ state.slots.parked := List.mem_of_getElem? at_
+    split at ran
+    · rename_i stopped
+      cases Option.some.inj ran
+      exact .inl (Laws.Step.offerParked_slot_hookFailed holds member (fun _ inside => inside) stopped)
+    · cases ran
+    · rename_i gateway scope occurrence offered stepped
+      have keyed := Laws.Step.offerParked_keyed (fun _ inside => inside) stepped
+      split at ran
+      · rename_i unkeyed
+        rw [unkeyed] at keyed
+        cases keyed
+      · rename_i key _
+        refine .inr ⟨key, gateway, scope, offered, ?_⟩
+        cases made : Step.microStep hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) state with
+        | error e =>
+          rw [made] at ran
+          simp only [Except.map, Option.some.injEq, Except.error.injEq] at ran
+          rw [ran]
+        | ok after =>
+          rw [made] at ran
+          cases Option.some.inj ran
+  · cases fired
+
+/-- **Under the registered hooks, an offer fails only as the gateway's hook or the offer's micro-step does at every
+state the closure relation reaches** from DC23's pair, given the hooks' obligations (`Laws.Step.ParkedHooks`): the
+pair holds there (`reaches_parked`). -/
+theorem reaches_offer_failed (parks : Laws.Step.ParkedHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.ParkedInv ctx.program state) (between : Laws.Step.Between state) {index : Nat} {failure : Failure}
+    (fired : Concurrency.fire Registry.hooks ctx d' (.offer index) after = some (.error failure)) :
+    (∃ p ∈ after.slots.parked, ∃ header payload occurrence unit, after.occurrence? p.occurrence = some occurrence ∧
+      UnitKey.offerUnit? occurrence.id (Step.offerRound after occurrence.id) = some unit ∧
+      Registry.hooks.arriveGateway ctx header payload occurrence { after with issuing := unit, issueNext := 0 } =
+        .error failure) ∨
+    ∃ key gateway scope offered,
+      Step.microStep Registry.hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) after = .error failure :=
+  fire_offer_failed (reaches_parked parks reach holds between).1 fired
+
 /-! ## The cancellation lane
 
 `Kernel.Proofs.Cancellation` proves the lane's statements for any hooks, or for the registered hooks from their feature
@@ -982,7 +1121,7 @@ theorem registered_placedForm {program : Program} {before : Option State} {input
 /-- A committed input under the registered hooks keeps the placement lane of a well-formed state of a program whose
 references stay in one process. -/
 theorem registered_placed {program : Program} {before after : State} {input : Input}
-    (references : Former.ReferencesPlaced program) (rest : Laws.Step.AtRest Registry.hooks program before)
+    (references : Laws.IL.ReferencesPlaced program) (rest : Laws.Step.AtRest Registry.hooks program before)
     (placed : Former.PlacedLane program before)
     (ran : Step.step Registry.hooks program (some before) input = .ok after) : Former.PlacedLane program after :=
   (registered_placedForm (fun _ given => by cases given; exact ⟨⟨rest.formed, fun _ => placed⟩, rest.committed, rest.rested⟩)

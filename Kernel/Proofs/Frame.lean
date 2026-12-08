@@ -31,8 +31,8 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
     ⟨phases.clock _ _ atMs holds.1,
       (side _).frame s _ .same holds.2⟩
   dequeue _ s signals holds fewer :=
-    ⟨phases.dequeue _ _ signals holds.1 fewer, (side _).dequeue s signals holds.1 fewer holds.2⟩
-  unqueue _ s unit holds := ⟨phases.unqueue _ _ unit holds.1, (side _).unqueue s unit holds.1 holds.2⟩
+    ⟨phases.dequeue _ _ signals holds.1 fewer, (side _).dequeue s signals holds.1 fewer.sublist holds.2⟩
+  unqueue _ s unit issuer holds := ⟨phases.unqueue _ _ unit issuer holds.1, (side _).unqueue s unit holds.1 holds.2⟩
   untoken _ s unit issuer holds := ⟨phases.untoken _ _ unit issuer holds.1, (side _).untoken s unit issuer holds.1 holds.2⟩
   queueWrite _ _ scope writes rule holds :=
     ⟨phases.queueWrite _ _ scope writes rule holds.1, (side _).toFrameAlongside.signal holds.2 _⟩
@@ -72,7 +72,8 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
       (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => held.1)
     ⟨⟨reserved.1, (side _).reserve s element scope holds.1 stands (pending.imp fun _ => And.imp_left And.right) popped
       holds.2⟩, reserved.2⟩
-  cancel _ le s id holds := ⟨phases.cancel _ le _ id holds.1, (side _).cancel le s id holds.1 holds.2⟩
+  cancel _ le s id holds popped :=
+    ⟨phases.cancel _ le _ id holds.1 (popped.imp fun _ held => held.1), (side _).cancel le s id holds.1 holds.2⟩
 
 /-- The phases a closure runs keep a property beside `WellFormed` that the state operations they apply keep: the body's
 by `bodyPhases_alongside`, journalling the draft and moving the batches by `ClosureAlongside`, and the issuer resets

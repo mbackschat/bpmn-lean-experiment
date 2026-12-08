@@ -1,19 +1,20 @@
 /**
- * Refusal tests of the work after a converging gateway under `BranchSchedule.orderInvariant` (#162): a unit of work runs
- * to its next wait through every Parallel and Inclusive join, so the work after a join two units reach is compared with
- * both, and with every other unit one closure holds beside them. A join that leaves a sibling branch running, a join
- * inside a branch, a join inside a Signal throw's continuation, a join a branch never reaches or reaches only through a
- * boundary flow, and a join a third branch feeds in place of a branch that left all let that work interleave with the
- * sibling's in an order no input states. The restriction is conservative: work after a join every branch of its split
- * reaches is compared with itself and refused when it writes, though no order changes it: a forward-compatible restriction
- * a later profile may widen.
+ * Refusal tests of the work after a converging gateway under `BranchSchedule.orderInvariant` (#162, #163): a unit of work
+ * runs to its next wait through every join, except that the two branches of a block, and resumptions anchored in two of
+ * its regions, stop at the Parallel join that closes it (KD4's clauses: bijective exclusive feeding, single entry and
+ * exit, one token per region, one activation of the origin). A join that leaves a sibling branch running, a join inside
+ * a branch beside a writing sibling, a join inside a Signal throw's continuation, a join a branch never reaches or reaches
+ * only through a boundary flow, a join a third branch feeds in place of a branch that left, a block whose origin is entered
+ * again while it is live, and the seven models of #163's cold review all let that work interleave with a sibling's in an
+ * order no input states. An Inclusive join closes no block: work after it is still held against itself, a
+ * forward-compatible restriction.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, base, boundary, catchEvent, duration, end, eventSubProcess, flow, gateway, model, refusalOf, refusalTests, scope, signal,
-  signalThrow, simpleBoolean, start, terminateThrow, throwing, userWork, withOptions, writer,
+  activity, base, boundary, catchEvent, duration, end, escalationTrigger, eventSubProcess, flow, gateway, loop, model, refusalOf,
+  refusalTests, scope, signal, signalThrow, simpleBoolean, start, terminateThrow, throwing, userWork, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -72,6 +73,11 @@ const implicitJoin = shape([start("S"), scope("R", "embedded"), task("A", "R"), 
   task("C", "R"), end("E")],
 [writer("W", "outcome", "joined", "R"), writer("CW", "outcome", "sibling", "R")],
 [["S", "R"], ["R", "E"], ["A", "J"], ["B", "J"], ["J", "W"], ["C", "CW"]]);
+
+/** A Sub-Process without a start Event begins `A` and `B`, which meet at `J` before a writer: the block its entry begins. */
+const enteredJoin = shape([start("S"), scope("R", "embedded"), task("A", "R"), task("B", "R"), parallel("J", "R"), end("E")],
+  [writer("W", "outcome", "joined", "R")],
+  [["S", "R"], ["R", "E"], ["A", "J"], ["B", "J"], ["J", "W"]]);
 
 /**
  * A fork into `A`, the choice `X` and `H`: `X` may go to the merge `M` or leave through a writer; `H` feeds `M` too, so
@@ -179,6 +185,90 @@ const joinsWriting = (apart: boolean) => twoJoins(apart, [end("E1"), activity("U
 /** `twoJoins` where `J1` ends at `first`, a Terminate End or a plain one, and `J2` opens the User Task `U`. */
 const joinsEnding = (apart: boolean, first: Json) => twoJoins(apart, [first, activity("U", userWork()), end("E")], [],
   [["J1", "T1"], ["J2", "U"], ["U", "E"]]);
+/*
+ * The seven order-dependent models of #163's cold interpretation review (2026-12-08), each meeting the earlier three
+ * clauses and each kept refused by the review's clauses (KD4): a join an outer split's token reaches inside a region
+ * (CE1), two tokens of one region (CE2), and the walks that keep passing a closing join, an Event Sub-Process's run against
+ * itself (CE3), an Escalation catcher's path (CE4), an arming against its entry (CE5) and parallel instances (CE6), and a
+ * region that returns to its origin before the join (CE7).
+ */
+
+/** CE1: `F` forks `O` and `Z`; `O`'s block `A`, `B` meets at `J`, but `Z`'s writer enters `B`'s region at the merge `M`. */
+const outerShares = shape([start("S"), parallel("F"), parallel("O"), task("A"), task("B"), exclusive("M", [], "M_J"), task("Z"),
+  parallel("J"), activity("U", userWork()), end("E")],
+[writer("BW", "outcome", "inner"), writer("ZW", "outcome", "outer"), writer("W", "result", "joined")],
+[["S", "F"], ["F", "O"], ["F", "Z"], ["O", "A"], ["O", "B"], ["A", "J"], ["B", "BW"], ["BW", "M"], ["Z", "ZW"], ["ZW", "M"], ["M", "J"],
+  ["J", "W"], ["W", "U"], ["U", "E"]]);
+
+/** CE2: `O`'s second region forks again at `G`, whose two tokens merge at `M` and both reach `O`'s join `J`. */
+const twoTokens = shape([start("S"), parallel("O"), task("A"), parallel("G"), task("C"), task("D"), exclusive("M", [], "M_J"),
+  parallel("J"), activity("U", userWork()), end("E")],
+[writer("W", "outcome", "joined")],
+[["S", "O"], ["O", "A"], ["O", "G"], ["G", "C"], ["G", "D"], ["C", "M"], ["D", "M"], ["A", "J"], ["M", "J"], ["J", "W"], ["W", "U"],
+  ["U", "E"]]);
+
+/** CE3: the non-interrupting Signal Event Sub-Process `H` of `R` runs a block and a writer, and may run twice at once. */
+const itselfBlock = (() => {
+  const [written, inner] = writer("HW", "outcome", "heard", "H");
+  return model([start("S"), scope("R", "embedded"), start("RS", null, [], "R"), activity("RU", userWork(), {}, "R"),
+    throwing("RX", signalThrow, "R"), end("RE", "none", "R"), scope("H", eventSubProcess(signal(), false), {}, {}, "R"),
+    start("HS", signal(), [], "H"), parallel("O", "H"), task("A", "H"), task("B", "H"), parallel("J", "H"), ...written,
+    end("HE", "none", "H"), end("E")],
+  [flow("S_R", "S", "R"), flow("R_E", "R", "E"), flow("RS_RU", "RS", "RU"), flow("RU_RX", "RU", "RX"), flow("RX_RE", "RX", "RE"),
+    flow("HS_O", "HS", "O"), flow("O_A", "O", "A"), flow("O_B", "O", "B"), flow("A_J", "A", "J"), flow("B_J", "B", "J"),
+    flow("J_HW", "J", "HW"), flow("HW_HE", "HW", "HE"), ...inner]);
+})();
+
+/**
+ * CE4: the non-interrupting Escalation boundary `N` of `R` leaves on two flows that meet at `J` before a writer of `outcome`,
+ * while the thrower's continuation completes `R` and writes `outcome` after it.
+ */
+const escalatedBlock = (() => {
+  const [after, afterInner] = writer("RW", "outcome", "thrower");
+  const [caught, caughtInner] = writer("NW", "outcome", "catcher");
+  return model([start("S"), scope("R", "embedded", {}, { boundaries: [boundary("N", escalationTrigger({ code: "X" }), { interrupting: false })] }),
+    start("RS", null, [], "R"), throwing("X", { escalation: { payload: { code: "X" } } }, "R"), end("RE", "none", "R"), ...after,
+    activity("U", userWork()), end("E"), task("P"), task("Q"), parallel("J"), ...caught, end("NE")],
+  [flow("S_R", "S", "R"), flow("RS_X", "RS", "X"), flow("X_RE", "X", "RE"), flow("R_RW", "R", "RW"), flow("RW_U", "RW", "U"),
+    flow("U_E", "U", "E"), flow("N_P", "N", "P"), flow("N_Q", "N", "Q"), flow("P_J", "P", "J"), flow("Q_J", "Q", "J"),
+    flow("J_NW", "J", "NW"), flow("NW_NE", "NW", "NE"), ...afterInner, ...caughtInner]);
+})();
+
+/**
+ * CE5: the Sub-Process `R` without a start Event begins `A` and `B`, which meet at `J` before a writer of `outcome`, and its
+ * entry arms the non-interrupting Conditional Event Sub-Process `K`, whose path writes `outcome` too, or with `heard`
+ * false writes nothing, which the entry's block admits.
+ */
+const enteredBlock = (heard: boolean) => {
+  const [inside, insideInner] = writer("RW", "outcome", "inside", "R");
+  const [noticed, noticedInner] = writer("KW", "outcome", "noticed", "K");
+  const present = { condition: { payload: { condition: { simpleBoolean: { body: { isPresent: { name: "flag" } } } }, variableName: null,
+    variableEvents: [] } } };
+  return model([start("S"), scope("R", "embedded"), task("A", "R"), task("B", "R"), parallel("J", "R"), ...inside,
+    scope("K", eventSubProcess(present, false), {}, {}, "R"), start("KS", present, [], "K"), ...(heard ? noticed : []),
+    end("KE", "none", "K"), activity("U", userWork()), end("E")],
+  [flow("S_R", "S", "R"), flow("R_U", "R", "U"), flow("U_E", "U", "E"), flow("A_J", "A", "J"), flow("B_J", "B", "J"),
+    flow("J_RW", "J", "RW"), ...(heard ? [flow("KS_KW", "KS", "KW"), flow("KW_KE", "KW", "KE"), ...noticedInner] : [flow("KS_KE", "KS", "KE")]),
+    ...insideInner]);
+};
+
+/** CE6: a parallel Multi-Instance Sub-Process `T` with a completion condition whose instance runs a block and a writer. */
+const instanceBlock = (() => {
+  const [written, inner] = writer("W", "outcome", "instance", "T");
+  return model([start("S"), scope("T", "embedded", {}, { multiInstance: loop({ outputDataItem: null, completionCondition: simpleBoolean() }) }),
+    start("TS", null, [], "T"), parallel("O", "T"), task("A", "T"), task("B", "T"), parallel("J", "T"), ...written,
+    end("TE", "none", "T"), activity("U", userWork()), end("E")],
+  [flow("S_T", "S", "T"), flow("T_U", "T", "U"), flow("U_E", "U", "E"), flow("TS_O", "TS", "O"), flow("O_A", "O", "A"),
+    flow("O_B", "O", "B"), flow("A_J", "A", "J"), flow("B_J", "B", "J"), flow("J_W", "J", "W"), flow("W_TE", "W", "TE"), ...inner]);
+})();
+
+/** CE7: `O`'s second region may return through the merge `M0` to `O` before `J`, leaving `A`'s token parked at `J`. */
+const returning = shape([start("S"), exclusive("M0", [], "M0_O"), parallel("O"), task("A"), task("B"), exclusive("X", ["X_J"], "X_M0"),
+  parallel("J"), activity("U", userWork()), end("E")],
+[writer("W", "outcome", "joined")],
+[["S", "M0"], ["M0", "O"], ["O", "A"], ["O", "B"], ["A", "J"], ["B", "X"], ["X", "J", simpleBoolean()], ["X", "M0"], ["J", "W"],
+  ["W", "U"], ["U", "E"]]);
+
 const rows: Row[] = [
   { code: "flow.concurrentWrite", description: "writers of one name after two joins one fork makes ready together", mutate: joinsWriting(false) },
   { code: "flow.concurrentWrite", description: "the same with each join fed by its own fork", mutate: joinsWriting(true) },
@@ -214,6 +304,7 @@ const rows: Row[] = [
     code: "flow.concurrentWrite",
     description: "a writer after a join two implicitly begun children reach, beside a third child's writer",
     mutate: implicitJoin,
+    control: enteredJoin,
   },
   {
     code: "flow.concurrentWrite",
@@ -227,22 +318,27 @@ const rows: Row[] = [
     mutate: boundaryReach,
   },
   { code: "flow.concurrentWrite", description: "a writer after a join whose fork is entered again while it is live", mutate: reentered },
-  { code: "flow.concurrentWrite", description: "a writer after a join every branch of its fork reaches (the restriction)", mutate: fullJoin },
   {
     code: "flow.concurrentWrite",
-    description: "a writer after a join one branch reaches through an exclusive choice and its merge (the restriction)",
-    mutate: choiceThenJoin,
-  },
-  {
-    code: "flow.concurrentWrite",
-    description: "a writer after the Inclusive join of an Inclusive split's branches (the restriction)",
+    description: "a writer after the Inclusive join of an Inclusive split's branches, which closes no block",
     mutate: inclusiveBlock,
   },
+  { code: "flow.concurrentWrite", description: "CE1: a writer an outer split sends into a block's region", mutate: outerShares },
+  { code: "flow.concurrentWrite", description: "CE2: two tokens of one region merging into the join", mutate: twoTokens },
+  { code: "flow.concurrentWrite", description: "CE3: a block in an Event Sub-Process that may run twice at once", mutate: itselfBlock },
   {
     code: "flow.concurrentWrite",
-    description: "a writer after a join two Signal catches one broadcast resumes both reach (the restriction)",
-    mutate: signalWakesJoin,
+    description: "CE4: a block a non-interrupting Escalation boundary begins, beside the thrower's writing continuation",
+    mutate: escalatedBlock,
   },
+  {
+    code: "flow.concurrentWrite",
+    description: "CE5: a Scope entry's block beside the writing Conditional its entry arms",
+    mutate: enteredBlock(true),
+    control: enteredBlock(false),
+  },
+  { code: "multiInstance.concurrentInstances", description: "CE6: a block in a parallel Multi-Instance body", mutate: instanceBlock },
+  { code: "flow.concurrentWrite", description: "CE7: a region returning to its origin before the join", mutate: returning },
 ];
 
 refusalTests("flow joins", rows);
@@ -263,7 +359,24 @@ test("flow joins: a partial join whose sibling writes another name is still refu
   assert.equal(refusalOf(partial(parallel("J"), "other", [["CW", "E"]])(base())), "flow.concurrentWrite");
 });
 
+test("flow joins: a writer after the join closing its fork's block is admitted", () => {
+  assert.equal(refusalOf(fullJoin(base())), null);
+});
+
+test("flow joins: a block whose branch passes an exclusive choice and its merge is admitted", () => {
+  assert.equal(refusalOf(choiceThenJoin(base())), null);
+});
+
+test("flow joins: a writer after the join closing the block a Scope's entry begins is admitted", () => {
+  assert.equal(refusalOf(enteredJoin(base())), null);
+});
+
+test("flow joins: a block whose two Signal catches one broadcast resumes is admitted", () => {
+  assert.equal(refusalOf(signalWakesJoin(base())), null);
+});
+
 test("flow joins: CIB's declaration-order schedule admits every row (CIB-OP-0016)", () => {
   const cib = (mutate: (program: Json) => Json) => (program: Json): Json => withOptions(mutate(program), { branchSchedule: "declarationDepthFirst" });
   for (const row of rows) assert.equal(refusalOf(cib(row.mutate)(base())), null, row.description);
+  for (const mutate of [fullJoin, choiceThenJoin, signalWakesJoin, enteredJoin]) assert.equal(refusalOf(cib(mutate)(base())), null);
 });

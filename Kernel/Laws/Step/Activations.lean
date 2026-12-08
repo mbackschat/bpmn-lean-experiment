@@ -114,7 +114,7 @@ theorem assign_replay {start : State} {log : RunLog} {s : State}
   induction name with
   | named _ => intro _ _; trivial
   | called caller call activation ih =>
-    rintro ⟨pending, tabled⟩ short
+    rintro ⟨-, pending, tabled⟩ short
     rw [callDepth_called] at short
     simp only [NamesAgree]
     refine ⟨?_, ih tabled (by omega)⟩

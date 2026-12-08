@@ -13,7 +13,7 @@ The goal's census ([PLAN](PLAN.md#goal): "a third party can deploy each of the c
 | `camunda/camunda-bpm-examples` | `6c7f4c4adb4beb9a2f5d4c5e49fc1ddfc6dab3fc` (2026-08-28) | Apache-2.0 | every `.bpmn` file of the tree | 54 |
 | `cibseven/cibseven` | `5a45b47ea22688d774de97277c3ff7013f54fdd2`, the [registered checkout](SOURCES.md#project-created-local-reference-checkouts) | Apache-2.0 | every `.bpmn` file outside a `test` directory and `node_modules` | 55 |
 
-The models stay in their sources and are not redistributed. The Camunda examples are not a registered checkout: the stage that turns this census into a guard (K5a's corpus guard) registers them in [`external-sources.lock`](../scripts/external-sources.lock) and SOURCES at the revision above.
+The models stay in their sources and are not redistributed. Both are [registered checkouts](SOURCES.md#project-created-local-reference-checkouts) locked in [`external-sources.lock`](../scripts/external-sources.lock) at the revisions above, which the walk checker's corpus guard (K5a, `packages/differential/test/walk-checker-corpus.integration-test.ts`) reads.
 
 ## Method
 

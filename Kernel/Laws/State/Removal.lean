@@ -553,6 +553,20 @@ theorem leaveScope_slots_eq (s : State) (scope : ScopeOccurrenceId) :
       instances := (s.clearInside le scope).slots.instances.filter (·.root != scope) } := by
   simp only [State.leaveScope]
 
+/-- Clearing keeps only Multi-Instance records it had (`clearRuns_sub`). -/
+theorem clearInside_records {s : State} (scope : ScopeOccurrenceId) (keep : List OccurrenceId) {k : OccurrenceId}
+    {v : MultiInstanceRecord} (found : (s.clearInside le scope keep).slots.multiInstanceMap[k]? = some v) :
+    s.slots.multiInstanceMap[k]? = some v := by
+  obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
+  rw [made] at found
+  exact clearRuns_sub _ found
+
+/-- Leaving a scope occurrence keeps only Multi-Instance records it had. -/
+theorem leaveScope_records {s : State} (scope : ScopeOccurrenceId) {k : OccurrenceId} {v : MultiInstanceRecord}
+    (found : (s.leaveScope le scope).slots.multiInstanceMap[k]? = some v) : s.slots.multiInstanceMap[k]? = some v := by
+  rw [leaveScope_slots_eq] at found
+  exact clearInside_records scope [] found
+
 /-- Clearing moves the running-context index with the runs it drops (`FeatureSlots.clear`), so a coherent index stays
 coherent. -/
 theorem clearInside_indexed {s : State} (indexed : HoldersIndexed s.slots.compensation) (scope : ScopeOccurrenceId)

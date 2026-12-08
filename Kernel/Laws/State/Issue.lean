@@ -189,6 +189,50 @@ theorem offerUnit_isSome (occurrence : OccurrenceId) (round round' : Nat) :
   unfold UnitKey.offerUnit?
   cases occurrence.ordinal <;> simp
 
+/-- A scope occurrence key has a committed path exactly when every segment of it is committed. -/
+theorem committedScope_isSome (scope : ScopeOccurrenceId) :
+    scope.committedScope.isSome = true ↔ ∀ segment ∈ scope.segments, segment.ordinal.isFresh = false := by
+  unfold ScopeOccurrenceId.committedScope
+  generalize scope.segments = segments
+  induction segments with
+  | nil => simp
+  | cons segment rest ih =>
+    have own := committed?_isSome segment
+    cases committed : segment.committed? with
+    | none =>
+      rw [committed] at own
+      have fresh : segment.ordinal.isFresh = true := by simpa using own
+      simp [List.mapM_cons, committed, fresh]
+    | some form =>
+      rw [committed] at own
+      have kept : segment.ordinal.isFresh = false := by simpa using own.symm
+      simp only [List.mapM_cons, committed, kept, List.mem_cons, forall_eq_or_imp, true_and, ← ih]
+      cases List.mapM (fun x => x.committed?) rest <;> rfl
+
+/-- **An occurrence key has an offer unit, at any round, exactly when its ordinal is fresh or its scope occurrence key
+is committed throughout** (`UnitKey.offerUnit?`): `offer-unit-unkeyed` names a committed ordinal in a scope occurrence
+key holding a fresh segment. -/
+theorem offerUnit_isSome_iff (occurrence : OccurrenceId) (round : Nat) :
+    (UnitKey.offerUnit? occurrence round).isSome = true ↔
+      occurrence.ordinal.isFresh = true ∨ ∀ segment ∈ occurrence.scope.segments, segment.ordinal.isFresh = false := by
+  unfold UnitKey.offerUnit?
+  cases ordinal : occurrence.ordinal with
+  | fresh unit index => simp
+  | committed n => simp [committedScope_isSome]
+
+/-- **`UnitKey.offers` counts a readiness unit its committed trigger names** (DC30): a readiness root whose trigger is a
+committed occurrence's committed form offers that occurrence, as its offer roots do, since both name it through
+`UnitRoot.offerOf?`; so `State.offerRounds` counts it under the occurrence's round-0 offer unit
+(`UnitKey.offerBase?`). -/
+theorem offers_ready {occurrence : OccurrenceId} {ordinal : Nat} {scope : List CommittedSegment}
+    (committed : occurrence.ordinal = .committed ordinal) (path : occurrence.scope.committedScope = some scope)
+    (at_ : List CommittedSegment) (index : Nat) :
+    UnitKey.offers occurrence
+      (.ofRoot (.ready at_ (some { scope, element := occurrence.element, ordinal }) index)) = true := by
+  unfold UnitKey.offers
+  rw [committed, path]
+  simp [offerOf?_ready]
+
 /-- A finish root is no unit's signal step: a finish step below an issuer, or a root (DC30). -/
 theorem finishUnit_apart {scope : ScopeOccurrenceId} {element : ElementId} {ordinal : Nat} {key : UnitKey}
     (keyed : UnitKey.finishUnit? scope element ordinal = some key) (other : UnitKey) (index : Nat) :
@@ -210,5 +254,77 @@ theorem readyUnit_apart {scope : ScopeOccurrenceId} {trigger : Option Occurrence
   unfold UnitKey.readyUnit? at keyed
   repeat' split at keyed
   all_goals simp_all [Option.bind_eq_some_iff]
+
+/-- A readiness root ends in its ordinal: a readiness step below an issuer, or a readiness root (DC30). -/
+theorem readyUnit_shape {scope : ScopeOccurrenceId} {trigger : Option OccurrenceId} {ordinal : Nat} {key : UnitKey}
+    (keyed : UnitKey.readyUnit? scope trigger ordinal = some key) :
+    (∃ (unit : UnitKey) (index : Nat), unit.push (.ready index ordinal) = key) ∨
+      ∃ path anchor, UnitKey.ofRoot (.ready path anchor ordinal) = key := by
+  cases trigger with
+  | some occurrence =>
+    simp only [UnitKey.readyUnit?] at keyed
+    split at keyed
+    · exact .inl ⟨_, _, Option.some.inj keyed⟩
+    · simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at keyed
+      obtain ⟨_, _, rest⟩ := keyed
+      obtain ⟨_, _, made⟩ := rest
+      exact .inr ⟨_, _, made⟩
+  | none =>
+    simp only [UnitKey.readyUnit?] at keyed
+    split at keyed
+    · cases keyed
+    · split at keyed
+      · exact .inl ⟨_, _, Option.some.inj keyed⟩
+      · obtain ⟨_, _, made⟩ := Option.map_eq_some_iff.mp keyed
+        exact .inr ⟨_, _, made⟩
+
+/-- An anchor issued in the closure keys its readiness roots below its issuer, whatever the run's scope occurrence. -/
+theorem readyUnit_fresh (scope : ScopeOccurrenceId) {occurrence : OccurrenceId} {unit : UnitKey} {index : Nat}
+    (fresh : occurrence.ordinal = .fresh unit index) (ordinal : Nat) :
+    UnitKey.readyUnit? scope (some occurrence) ordinal = some (unit.push (.ready index ordinal)) := by
+  simp only [UnitKey.readyUnit?, fresh]
+
+/-- A finish root ends in its ordinal: a finish step below an issuer, or a finish root (DC30). -/
+theorem finishUnit_shape {scope : ScopeOccurrenceId} {element : ElementId} {ordinal : Nat} {key : UnitKey}
+    (keyed : UnitKey.finishUnit? scope element ordinal = some key) :
+    (∃ (unit : UnitKey) (index : Nat), unit.push (.finish index ordinal) = key) ∨
+      ∃ path, UnitKey.ofRoot (.finish path element ordinal) = key := by
+  unfold UnitKey.finishUnit? at keyed
+  split at keyed
+  · cases keyed
+  · split at keyed
+    · exact .inl ⟨_, _, Option.some.inj keyed⟩
+    · obtain ⟨_, _, made⟩ := Option.map_eq_some_iff.mp keyed
+      exact .inr ⟨_, made⟩
+
+/-- Two readiness roots that share a key share their ordinal, so one key names one work of one run (DC30, #196 L2). -/
+theorem readyUnit_ordinal {scope other : ScopeOccurrenceId} {trigger trigger' : Option OccurrenceId} {ordinal ordinal' : Nat}
+    {key : UnitKey} (one : UnitKey.readyUnit? scope trigger ordinal = some key)
+    (two : UnitKey.readyUnit? other trigger' ordinal' = some key) : ordinal = ordinal' := by
+  rcases readyUnit_shape one with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rcases readyUnit_shape two with ⟨_, _, same⟩ | ⟨_, _, same⟩
+  · simp_all
+  · exact absurd same.symm (UnitKey.push_ne_ofRoot _ _ _)
+  · exact absurd same (UnitKey.push_ne_ofRoot _ _ _)
+  · simp_all
+
+/-- Two finish roots that share a key share their ordinal, so a body's finish ordinals number distinct roots (DC30). -/
+theorem finishUnit_ordinal {scope other : ScopeOccurrenceId} {element element' : ElementId} {ordinal ordinal' : Nat}
+    {key : UnitKey} (one : UnitKey.finishUnit? scope element ordinal = some key)
+    (two : UnitKey.finishUnit? other element' ordinal' = some key) : ordinal = ordinal' := by
+  rcases finishUnit_shape one with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> rcases finishUnit_shape two with ⟨_, _, same⟩ | ⟨_, same⟩
+  · simp_all
+  · exact absurd same.symm (UnitKey.push_ne_ofRoot _ _ _)
+  · exact absurd same (UnitKey.push_ne_ofRoot _ _ _)
+  · simp_all
+
+/-- A finish root is no readiness root: they differ in their step below an issuer, or in their root (DC30, #196 L2). -/
+theorem finishUnit_ne_ready {scope other : ScopeOccurrenceId} {element : ElementId} {trigger : Option OccurrenceId}
+    {ordinal ordinal' : Nat} {key : UnitKey} (finish : UnitKey.finishUnit? scope element ordinal = some key) :
+    UnitKey.readyUnit? other trigger ordinal' ≠ some key := fun ready => by
+  rcases finishUnit_shape finish with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> rcases readyUnit_shape ready with ⟨_, _, same⟩ | ⟨_, _, same⟩
+  · simp_all
+  · exact absurd same.symm (UnitKey.push_ne_ofRoot _ _ _)
+  · exact absurd same (UnitKey.push_ne_ofRoot _ _ _)
+  · simp_all
 
 end Kernel.Laws.State

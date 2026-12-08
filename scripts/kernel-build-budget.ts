@@ -311,8 +311,10 @@ function boundRun(): string[] {
 /** Guard 23: the dispatch scan rejects a match on a guarded type in a module that does not own it, a `Laws` module
  * matching another family's type included, and a hand-written match in the `Laws` module of the type's defining
  * module, whose exemption covers only the lemmas the compiler generates there, and a guarded type matched inside an
- * `Option` outside its owner; it accepts one in a codec submodule. It rejects a catch-all nested over a guarded type in
- * its owner and over the unowned `Value`, and accepts an exhaustive `Value` match in any module. Its guard 9 part
+ * `Option` outside its owner; it accepts one in a codec submodule. A `Laws.Admission.<F>` module matches exactly what
+ * its `Admission.<F>` module may: the scan accepts `Laws.Admission.Subscriptions` matching `Trigger` and rejects it
+ * matching `ScopeKind`, and rejects `Laws.Admission.Profile` matching `Trigger`. It rejects a catch-all nested over a
+ * guarded type in its owner and over the unowned `Value`, and accepts an exhaustive `Value` match in any module. Its guard 9 part
  * rejects a nested and a mutual inductive in an IL module, the OD2 (4) mark on a type other than `Value` with a field
  * nesting outside the admitted arms, and `Value` once its mark is gone, which it reads from the source, so that seed
  * needs no rebuild. */
@@ -334,6 +336,18 @@ function proveDispatchScan(lean: Lean, directory: string): string[] {
   // The IL defines `ScopeKind`, yet its `Laws` module may not match it by hand.
   const ilLawsFile = path.join(directory, "Kernel", "Laws", "IL.lean");
   const seededIlLaws = "def seededIlLawsDispatchViolation : Kernel.ScopeKind → Nat\n  | .embedded => 1\n  | .transaction _ => 2\n  | .eventSubProcess _ _ => 3";
+  // `Laws.Admission.Subscriptions` may match `Trigger`, which `Admission.Subscriptions` owns, and nothing else.
+  const admissionLawsFile = path.join(directory, "Kernel", "Laws", "Admission", "Subscriptions.lean");
+  const seededAdmissionLaws = "def seededAdmissionLawsOwnMatch : Kernel.Trigger → Nat\n  | .timer _ => 1\n  | .message _ => 2\n" +
+    "  | .signal _ => 3\n  | .condition _ => 4\n  | .error _ => 5\n  | .escalation _ => 6\n  | .compensation => 7\n" +
+    "  | .cancel => 8\n  | .unlisted _ => 9\n" +
+    "def seededAdmissionLawsDispatchViolation : Kernel.ScopeKind → Nat\n  | .embedded => 1\n  | .transaction _ => 2\n" +
+    "  | .eventSubProcess _ _ => 3";
+  // `Admission.Profile` owns no guarded type, so its `Laws.Admission` module may not match `Trigger` either.
+  const profileLawsFile = path.join(directory, "Kernel", "Laws", "Admission", "Profile.lean");
+  const seededProfileLaws = "def seededForeignAdmissionLawsMatch : Kernel.Trigger → Nat\n  | .timer _ => 1\n  | .message _ => 2\n" +
+    "  | .signal _ => 3\n  | .condition _ => 4\n  | .error _ => 5\n  | .escalation _ => 6\n  | .compensation => 7\n" +
+    "  | .cancel => 8\n  | .unlisted _ => 9";
   // Every codec module may match a guarded type, `Kernel.IL.Codec`'s submodules included.
   const codecFile = path.join(directory, "Kernel", "IL", "Codec", "Decision.lean");
   const seededCodec = "def seededCodecSubmoduleMatch : Kernel.ScopeKind → Nat\n  | .embedded => 1\n  | .transaction _ => 2\n  | .eventSubProcess _ _ => 3";
@@ -346,7 +360,8 @@ function proveDispatchScan(lean: Lean, directory: string): string[] {
   ].join("\n");
   const valueFile = path.join(directory, "Kernel", "IL", "Types", "Expression.lean");
   let findings: string[] = [];
-  edited(file, seeded, () => edited(lawsFile, seededLaws, () => edited(ilLawsFile, seededIlLaws, () => edited(codecFile, `${seededCodec}\n${seededNesting}`, () => {
+  edited(file, seeded, () => edited(lawsFile, seededLaws, () => edited(ilLawsFile, seededIlLaws, () => edited(admissionLawsFile, seededAdmissionLaws, () =>
+    edited(profileLawsFile, seededProfileLaws, () => edited(codecFile, `${seededCodec}\n${seededNesting}`, () => {
     const build = lean(kernelTargets);
     if (build.status !== 0) {
       findings = [`G23: the seeded dispatch violation did not compile\n${build.output}`];
@@ -372,6 +387,15 @@ function proveDispatchScan(lean: Lean, directory: string): string[] {
     if (scan.output.includes("seededValueMatch")) {
       findings.push(`G23: kernel-dispatch.lean rejected an exhaustive match on the unowned Value\n${scan.output}`);
     }
+    if (!/Kernel\.Laws\.Admission\.Subscriptions \S+: matches guarded Kernel\.ScopeKind/u.test(scan.output)) {
+      findings.push(`G23: kernel-dispatch.lean did not reject a Laws.Admission module matching another family's type\n${scan.output}`);
+    }
+    if (!/Kernel\.Laws\.Admission\.Profile \S+: matches guarded Kernel\.Trigger/u.test(scan.output)) {
+      findings.push(`G23: kernel-dispatch.lean did not reject a Laws.Admission module matching a type its admission module may not\n${scan.output}`);
+    }
+    if (scan.output.includes("seededAdmissionLawsOwnMatch")) {
+      findings.push(`G23: kernel-dispatch.lean rejected a Laws.Admission module matching its admission module's type\n${scan.output}`);
+    }
     if (scan.output.includes("seededCodecSubmoduleMatch")) {
       findings.push(`G23: kernel-dispatch.lean rejected a match in a codec submodule\n${scan.output}`);
     }
@@ -393,7 +417,7 @@ function proveDispatchScan(lean: Lean, directory: string): string[] {
     } finally {
       writeFileSync(valueFile, valueSource);
     }
-  }))));
+  }))))));
   return findings;
 }
 

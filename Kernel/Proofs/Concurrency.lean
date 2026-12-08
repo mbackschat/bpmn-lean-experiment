@@ -1,8 +1,12 @@
 module
 
 public import Kernel.Laws.Step.Inputs
-public import Kernel.Laws.Data
+public import Kernel.Laws.State
 public import Kernel.Laws.Flow.Concurrent
+public import Kernel.Laws.Step.Waiting
+public import Kernel.Laws.Step.Commits
+public import Kernel.Proofs.Concurrency.Ghost
+public import Kernel.Proofs.Concurrency.Bridge
 
 /-! # Proofs: concurrency (P6)
 
@@ -27,11 +31,11 @@ one write offers (`Feature.Subscriptions.offerWrites`), the handlers one Compens
 children a Scope's entry begins without a start Event (§13.3.4), the Conditional items one arming finds true beside the
 entry's begun work (§13.4.4), and the continuations of Inclusive joins a quiescent closure offers again (Table 13.3); an
 Error no catcher takes ends every unit (Table 10.88). `Laws.Flow.Concurrent`'s cases are exactly the cases of P6's
-provenance lemma, that two items queued together at a reachable closure state lie in distinct units of one case, and
-they must match the mechanisms `Admission.Flow.Concurrency.concurrentLevel` counts as making a level concurrent. That
-admission enforces `Apart` stays scenario evidence (`scenarios/open-rows/split-branch-order`,
-`scenarios/open-rows/branch-fan-out-order`), since a law may not name the admission evaluator. `Laws.Data` is this
-module's path to `Laws.State`, whose importers are all feature `Laws` modules. Nothing executable imports this module.
+provenance lemma, that two items queued together at a reachable closure state lie in distinct units of one case
+(`Paired.paired_enabled`, over the ghost of `Proofs.Concurrency.Ghost`), and they must match the mechanisms
+`Admission.Flow.Concurrency.concurrentLevel` counts as making a level concurrent. That admission enforces `Apart` stays scenario evidence (`scenarios/open-rows/split-branch-order`,
+`scenarios/open-rows/branch-fan-out-order`), since a law may not name the admission evaluator. The ghost pairing and the idle gate
+are `Proofs.Concurrency.Paired` and `Proofs.Concurrency.Idle`. Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -315,5 +319,284 @@ theorem endBesideEntry {hooks : Hooks} (agree : SchedulesAgree hooks) (bridge : 
   agree.1 program input start left right (.ok committed) outcome invariant separate (opensAttempt_of_opens opens)
     ((bridge program input start fuel work invariant (opensAttempt_of_opens opens)).1 committed settled) other journalled
     journalled'
+
+/-! ## DC18: a waiting Task holds its item across the closure relation
+
+DC18's clause (`Laws.Step.WaitingHolds`) as the closure-level premise L1's `complete_downstream` reads, at every state
+the closure relation reaches from where an attempted input's closure begins, whichever enabled unit runs at each step
+(`holds_reachable`), with (C) one queued completion per waiting Task (`Laws.Step.OneCompletion`) beside it. Its facts:
+
+- (D), no withdrawal while a waiting Task's completion is queued (`NoWithdrawal`), is proved (`noWithdrawal`): it holds
+  by schedule, since only a `write` of the completion's batch runs while the completion waits in its provenance shape
+  (`Laws.Step.pending_runEnabled`), and not per withdrawal site, where it is false (T84).
+- (E), every unit that queues a waiting Task's completion leaves the Task holding its item and the completion in that
+  shape, is the premise `Establishing`, at the closure's start (the input's own micro-step) and at each unit run after
+  it. A `write` unit establishes it vacuously (`Laws.Step.writeUnit_establishes`).
+
+The hooks enter only through `Laws.Step.WaitingHooks`, the obligations of the hooks a `write` unit runs.
+
+**What K5b discharges** for the registered hooks and `Laws.Work.Waits`: `WaitingHooks Registry.hooks` per field
+(`writeOutputs` from `Data.writeOutputs`, `cancelled` by the default, `written` from `Subscriptions.offerWrites`), and
+`Establishing` on the closures L1 reads: at the start, the input hooks `Hooks.completeUserTask` and
+`Hooks.effectResult`, which queue a waiting Task's completion behind its writes on the empty queue a committed state
+holds (`Laws.State.Committed.unsignalled`); after it, the units that queue one, `Hooks.raise` for an effect's business
+Error (its host's completion first in its batch, no group-keyed signal behind it, the host no Multi-Instance key, which
+`Laws.Step.waiting_unkeyed` gives under `Laws.Step.BodiedInv`, kept by every phase from `HookContract hooks
+Laws.Step.BodiedInv`), and that every other unit queues none and begins no occurrence a queued completion names. It reads
+no hook body.
+-/
+
+section Waiting
+
+open Kernel.Laws.Step
+
+/-- **(E)**, closure-level: the clause holds at `start`, the state after the input's own micro-step, and every unit run
+at a reachable state establishes it for the waiting completions it does not carry (`Laws.Step.Establishes`). -/
+def Establishing (waits : Work → Bool) (hooks : Hooks) (ctx : Ctx) (log : Step.RunLog) (start : State) : Prop :=
+  Pending waits ctx.program start none ∧
+  ∀ draining log' state, Reaches hooks ctx none log start draining log' state →
+    ∀ unit key after, fire hooks ctx draining unit state = some (.ok (key, after)) →
+      Establishes waits ctx.program state key unit.draining after
+
+/-- **(D)**, closure-level: every unit run at a reachable state keeps the item of every waiting Task whose completion
+is queued at another key. -/
+def NoWithdrawal (waits : Work → Bool) (hooks : Hooks) (ctx : Ctx) (log : Step.RunLog) (start : State) : Prop :=
+  ∀ draining log' state, Reaches hooks ctx none log start draining log' state →
+    ∀ unit key after, fire hooks ctx draining unit state = some (.ok (key, after)) →
+      ∀ k o, CompletionAt state k o → k ≠ key → WaitingTask waits ctx.program state o → HoldsItem state o →
+        HoldsItem after o
+
+/-- The closure relation extended by one unit at its end. -/
+theorem reaches_snoc {hooks : Hooks} {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog}
+    {start state after : State} (reach : Reaches hooks ctx d log start d' log' state) (running : state.status = .running)
+    {unit : ClosureUnit} {key : UnitKey} (fired : fire hooks ctx d' unit state = some (.ok (key, after))) :
+    Reaches hooks ctx d log start unit.draining (log'.record key) after := by
+  induction reach with
+  | refl => exact .step running fired (.refl _ _ _)
+  | step r f _ ih => exact .step r f (ih running fired)
+
+/-- A run paired with its unit's key committed as that run. -/
+theorem map_key_ok {x : Except Failure State} {key key' : UnitKey} {after : State}
+    (ran : x.map (key, ·) = .ok (key', after)) : key' = key ∧ x = .ok after := by
+  cases x with
+  | error => cases ran
+  | ok v =>
+    simp only [Except.map, Except.ok.injEq, Prod.mk.injEq] at ran
+    exact ⟨ran.1.symm, by rw [ran.2]⟩
+
+/-- What a unit of the closure relation runs: an enabled unit by `Step.runEnabled`, or, once none is enabled, a
+micro-step (a parked join's offer, the instance's completion). -/
+theorem fire_cases {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit} {s after : State}
+    {key : UnitKey} (fired : fire hooks ctx d unit s = some (.ok (key, after))) :
+    (∃ e ∈ Step.enabledUnits s d (Step.idleChecks ctx s), unit.names e = true ∧
+      Step.runEnabled hooks ctx e s = .ok (key, after)) ∨
+    ((Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = true ∧
+      ∃ cause element owner body, Step.microStep hooks ctx key cause element owner body s = .ok after) := by
+  cases unit with
+  | offer index =>
+    dsimp only [fire] at fired
+    split at fired
+    · rename_i empty
+      obtain ⟨waiting, _, offered⟩ := Option.bind_eq_some_iff.mp fired
+      split at offered
+      · cases offered
+      · cases offered
+      · split at offered
+        · cases offered
+        · obtain ⟨same, stepped⟩ := map_key_ok (Option.some.inj offered)
+          subst key
+          exact .inr ⟨empty, _, _, _, _, stepped⟩
+    · cases fired
+  | finish =>
+    dsimp only [fire] at fired
+    split at fired
+    · rename_i ready
+      split at fired
+      · obtain ⟨same, stepped⟩ := map_key_ok (Option.some.inj fired)
+        subst key
+        exact .inr ⟨(Bool.and_eq_true _ _ ▸ ready).1, _, _, _, _, stepped⟩
+      · cases fired
+    · cases fired
+  | signal key0 =>
+    dsimp only [fire] at fired
+    obtain ⟨e, found, ran⟩ := Option.map_eq_some_iff.mp fired
+    exact .inl ⟨e, List.mem_of_find?_eq_some found, List.find?_some found, ran⟩
+  | token key0 =>
+    dsimp only [fire] at fired
+    obtain ⟨e, found, ran⟩ := Option.map_eq_some_iff.mp fired
+    exact .inl ⟨e, List.mem_of_find?_eq_some found, List.find?_some found, ran⟩
+  | idle scope =>
+    dsimp only [fire] at fired
+    obtain ⟨e, found, ran⟩ := Option.map_eq_some_iff.mp fired
+    exact .inl ⟨e, List.mem_of_find?_eq_some found, List.find?_some found, ran⟩
+
+/-- **Every committed unit of the closure relation is a micro-step under `free`** (`Laws.Step.FireStep`): an enabled
+unit's queued signal or token, or idle check (`Laws.Step.mem_enabledUnits`), or, once none is enabled, a parked
+arrival's offer or the instance's completion. -/
+theorem fire_step {hooks : Hooks} {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit} {s after : State} {key : UnitKey}
+    (fired : fire hooks ctx d unit s = some (.ok (key, after))) : Laws.Step.FireStep .free hooks ctx key s after := by
+  have enabled : ∀ e ∈ Step.enabledUnits s d (Step.idleChecks ctx s), Step.runEnabled hooks ctx e s = .ok (key, after) →
+      Laws.Step.FireStep .free hooks ctx key s after := fun e member ran => by
+    have listed := Laws.Step.mem_enabledUnits member
+    cases e with
+    | signal =>
+      obtain ⟨same, stepped⟩ := Laws.Step.runEnabled_signal ran
+      subst same
+      exact .signal listed stepped
+    | token =>
+      obtain ⟨same, moved⟩ := Laws.Step.runEnabled_token ran
+      subst same
+      exact .token listed.2 listed.1 moved
+    | idle scope =>
+      obtain ⟨keyed, stepped⟩ := Laws.Step.runEnabled_idle ran
+      simp only [Laws.Step.idleChecks_eq] at listed
+      exact .idle (List.mem_filter.mp listed).1 keyed stepped
+  cases unit with
+  | offer index =>
+    dsimp only [fire] at fired
+    split at fired
+    · obtain ⟨waiting, _, offered⟩ := Option.bind_eq_some_iff.mp fired
+      split at offered
+      · cases offered
+      · cases offered
+      · rename_i found
+        split at offered
+        · cases offered
+        · rename_i keyed
+          obtain ⟨same, stepped⟩ := map_key_ok (Option.some.inj offered)
+          subst key
+          exact .offer (fun _ member => member) found keyed stepped
+    · cases fired
+  | finish =>
+    dsimp only [fire] at fired
+    split at fired
+    · split at fired
+      · obtain ⟨same, stepped⟩ := map_key_ok (Option.some.inj fired)
+        subst key
+        exact .finish stepped
+      · cases fired
+    · cases fired
+  | signal | token | idle =>
+    dsimp only [fire] at fired
+    obtain ⟨e, found, ran⟩ := Option.map_eq_some_iff.mp fired
+    exact enabled e (List.mem_of_find?_eq_some found) ran
+
+section Carries
+
+variable {hooks : Hooks} {inv base : Program → State → Prop}
+
+/-- **A committed unit of the closure relation keeps `inv`** between micro-steps, whichever enabled unit it runs, from
+phases that hold under `free` (`Laws.Step.fireStep_carries`). -/
+theorem fire_carries (contract : Laws.Step.HookContract hooks inv) (phases : Laws.Step.ClosurePhases inv)
+    (facts : Laws.Step.StateFacts) (pipeline : Laws.Step.PipelineKeeps hooks inv) (framing : Laws.Step.Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {d : Option UnitKey} {unit : ClosureUnit}
+    {key : UnitKey} {state after : State} (holds : inv ctx.program state) (between : Laws.Step.Between state)
+    (fired : fire hooks ctx d unit state = some (.ok (key, after))) : inv ctx.program after ∧ Laws.Step.Between after :=
+  Laws.Step.fireStep_carries contract phases facts pipeline framing based holds between (fire_step fired)
+
+/-- **Every state the closure relation reaches keeps `inv`**, whichever enabled unit runs at each step. -/
+theorem reaches_carries (contract : Laws.Step.HookContract hooks inv) (phases : Laws.Step.ClosurePhases inv)
+    (facts : Laws.Step.StateFacts) (pipeline : Laws.Step.PipelineKeeps hooks inv) (framing : Laws.Step.Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {d d' : Option UnitKey} {log log' : Step.RunLog}
+    {state after : State} (reach : Reaches hooks ctx d log state d' log' after) (holds : inv ctx.program state)
+    (between : Laws.Step.Between state) : inv ctx.program after ∧ Laws.Step.Between after := by
+  induction reach with
+  | refl => exact ⟨holds, between⟩
+  | step _ fired _ ih =>
+    have next := fire_carries contract phases facts pipeline framing based holds between fired
+    exact ih next.1 next.2
+
+end Carries
+
+/-- **One unit of the closure relation carries the clause** (DC18 (D) at a step): from a quiet state whose waiting
+completions are pending, a unit that establishes (E) leaves a quiet state whose waiting completions are pending while
+its batch drains, and every waiting Task whose completion it leaves queued at another key keeps its item. -/
+theorem fire_pending {waits : Work → Bool} {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx}
+    {d : Option UnitKey} {unit : ClosureUnit} {s after : State} {key : UnitKey}
+    (pending : Pending waits ctx.program s d) (quiet : Quiet s)
+    (fired : fire hooks ctx d unit s = some (.ok (key, after)))
+    (establishes : Establishes waits ctx.program s key unit.draining after) :
+    (Pending waits ctx.program after unit.draining ∧ Quiet after) ∧
+      ∀ k o, CompletionAt s k o → WaitingTask waits ctx.program s o → k ≠ key → HoldsItem after o := by
+  rcases fire_cases fired with ⟨e, enabled, named, ran⟩ | ⟨empty, _, _, ⟨_, _, stepped⟩⟩
+  · have carried : ∀ k o, CompletionAt s k o → WaitingTask waits ctx.program s o → k ≠ key →
+        unit.draining = some (Step.batchOf k) ∧ CompletionAt after k o ∧ HoldsItem after o ∧
+          Shape after (some (Step.batchOf k)) k := by
+      intro k o queued waiting other
+      obtain ⟨⟨⟨signal, named'⟩, sameBatch⟩, kept⟩ :=
+        pending_runEnabled obligations pending quiet enabled ran queued waiting other
+      subst e
+      refine ⟨?_, kept⟩
+      cases unit with
+      | signal key0 =>
+        simp only [ClosureUnit.names, beq_iff_eq] at named
+        rw [ClosureUnit.draining, named, sameBatch]
+      | token => simp [ClosureUnit.names] at named
+      | idle => simp [ClosureUnit.names] at named
+      | offer => simp [ClosureUnit.names] at named
+      | finish => simp [ClosureUnit.names] at named
+    refine ⟨⟨fun k o queued waiting => ?_, runEnabled_quiet obligations ran⟩,
+      fun k o queued waiting other => (carried k o queued waiting other).2.2.1⟩
+    by_cases before : CompletionAt s k o ∧ WaitingTask waits ctx.program s o ∧ k ≠ key
+    · obtain ⟨draining, _, holds, shape⟩ := carried k o before.1 before.2.1 before.2.2
+      exact ⟨holds, draining ▸ shape⟩
+    · exact establishes k o queued waiting before
+  · have none_ : ∀ k o, ¬ CompletionAt s k o := fun k _ ⟨_, _, _, found⟩ => by
+      rw [unsignalled_of_empty empty k] at found; cases found
+    exact ⟨⟨fun k o queued waiting => establishes k o queued waiting fun held => none_ k o held.1,
+      microStep_quiet obligations stepped⟩, fun k o queued => absurd queued (none_ k o)⟩
+
+/-- **The clause's carrier**: at every state the closure relation reaches from `start`, every waiting Task whose
+completion is queued holds its item, the completion in `Shape` while the batch drains, and the state is quiet. -/
+theorem pending_reachable {waits : Work → Bool} {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx}
+    {log : Step.RunLog} {start : State} (establishing : Establishing waits hooks ctx log start) (quiet : Quiet start)
+    {draining : Option UnitKey} {log' : Step.RunLog} {state : State}
+    (reach : Reaches hooks ctx none log start draining log' state) :
+    Pending waits ctx.program state draining ∧ Quiet state := by
+  -- Carry the pair along the run, each prefix of it a run from `start`.
+  suffices carry : ∀ (d₀ : Option UnitKey) (l₀ : Step.RunLog) (s₀ : State) (d : Option UnitKey) (l : Step.RunLog)
+      (s : State), Reaches hooks ctx d₀ l₀ s₀ d l s → Reaches hooks ctx none log start d₀ l₀ s₀ →
+      Pending waits ctx.program s₀ d₀ ∧ Quiet s₀ → Pending waits ctx.program s d ∧ Quiet s from
+    carry _ _ _ _ _ _ reach (.refl _ _ _) ⟨establishing.1, quiet⟩
+  intro d₀ l₀ s₀ d l s r
+  induction r with
+  | refl => intro _ held; exact held
+  | step running fired _ ih =>
+    intro pre held
+    exact ih (reaches_snoc pre running fired)
+      (fire_pending obligations held.1 held.2 fired (establishing.2 _ _ _ pre _ _ _ fired)).1
+
+/-- **DC18's clause and (C) at every reachable state of a closure** (the reader of L1's `complete_downstream`): from
+the hooks' obligations (`WaitingHooks`), (E) (`Establishing`) and a quiet start (`opensAttempt_quiet`), every waiting Task
+whose completion is queued holds its item, and has one queued completion. -/
+theorem holds_reachable {waits : Work → Bool} {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx}
+    {log : Step.RunLog} {start : State} (establishing : Establishing waits hooks ctx log start) (quiet : Quiet start)
+    {draining : Option UnitKey} {log' : Step.RunLog} {state : State}
+    (reach : Reaches hooks ctx none log start draining log' state) :
+    WaitingHolds waits ctx.program state ∧ OneCompletion waits ctx.program state :=
+  have pending := (pending_reachable obligations establishing quiet reach).1
+  ⟨fun k o queued waiting => (pending k o queued waiting).1, pending_one pending⟩
+
+/-- **(D) holds on every closure that establishes (E)**: proved, by schedule, over every enabled unit. -/
+theorem noWithdrawal {waits : Work → Bool} {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx}
+    {log : Step.RunLog} {start : State} (establishing : Establishing waits hooks ctx log start) (quiet : Quiet start) :
+    NoWithdrawal waits hooks ctx log start := by
+  intro draining log' state reach unit key after fired k o queued other waiting _
+  obtain ⟨pending, quietState⟩ := pending_reachable obligations establishing quiet reach
+  exact (fire_pending obligations pending quietState fired (establishing.2 _ _ _ reach _ _ _ fired)).2 k o queued
+    waiting other
+
+/-- Where an attempted input's closure begins is quiet: it is a micro-step's result. -/
+theorem opensAttempt_quiet {hooks : Hooks} (obligations : WaitingHooks hooks) {program : Program} {input : Input}
+    {start : State} (opens : OpensAttempt hooks program input start) : Quiet start := by
+  rcases opens with ⟨_, _, _, rest⟩ | ⟨_, _, _, rest⟩
+  · obtain ⟨_, _, _, rest⟩ := rest
+    obtain ⟨_, _, stepped⟩ := rest
+    exact microStep_quiet obligations stepped
+  · obtain ⟨_, _, _, rest⟩ := rest
+    obtain ⟨_, _, stepped⟩ := rest
+    exact microStep_quiet obligations stepped
+
+end Waiting
 
 end Kernel.Proofs.Concurrency

@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Feature.Work
 public import Kernel.Laws.Flow.Sources
+import Kernel.Laws.IL.Types.Work
 import Kernel.Laws.Step.Elements
 import Kernel.Laws.State.Called
 import Kernel.Laws.State.Summarized

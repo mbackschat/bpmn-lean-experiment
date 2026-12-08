@@ -46,7 +46,10 @@ def UnitKey.offerUnit? (occurrence : OccurrenceId) (round : Nat) : Option UnitKe
   | .committed ordinal =>
     occurrence.scope.committedScope.map fun scope => .ofRoot (.offer { scope, element := occurrence.element, ordinal } round)
 
-/-- Whether `key` is an offer of the parked occurrence `occurrence`, of any round (`offerUnit?`). -/
+/-- Whether `key`'s round-0 offer unit (`offerBase?`) is the parked occurrence `occurrence`'s (`Laws.State.offers_iff`):
+an offer of it at any round (`offerUnit?`) or, for a committed `occurrence`, also a readiness root whose trigger names
+it, since both roots name it through `UnitRoot.offerOf?` (`Laws.State.offers_ready`). `State.offerRounds` so counts
+such a readiness unit among the occurrence's offers; `Step.offerFiring` reads only offer keys. -/
 def UnitKey.offers (occurrence : OccurrenceId) (key : UnitKey) : Bool :=
   match occurrence.ordinal, key.parent? with
   | .fresh unit index, some (parent, .offer offered _) => offered == index && parent == unit

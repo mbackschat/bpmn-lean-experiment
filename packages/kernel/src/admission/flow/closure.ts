@@ -92,9 +92,9 @@ export type Visit =
   | { readonly tag: VisitTag.Passes; readonly element: Element };
 
 export const toEnter = (element: Element): Visit => ({ tag: VisitTag.Enters, element });
-const toComplete = (element: Element): Visit => ({ tag: VisitTag.Completes, element });
+export const toComplete = (element: Element): Visit => ({ tag: VisitTag.Completes, element });
 const toFire = (attached: Boundary): Visit => ({ tag: VisitTag.Fires, boundary: attached });
-const toPass = (element: Element): Visit => ({ tag: VisitTag.Passes, element });
+export const toPass = (element: Element): Visit => ({ tag: VisitTag.Passes, element });
 
 /**
  * A region a closure may remove at once with all the work in it: the interior of `root`, its own occurrence included
@@ -110,7 +110,9 @@ export type Withdrawal = Readonly<{ source: ElementId; root: ElementId | null; i
  * (walked through, stopped at or fired), and the names written into scope occurrences of their own; and what it may do
  * to other work in the instance (`interferes`): the elements it begins and completes, the regions it may remove, the
  * elements whose open Signal subscriptions (`resumes`) or compensation records (`compensates`) it may act on, and the
- * resumptions of the Signal subscriptions it leaves open (`wakes`).
+ * resumptions of the Signal subscriptions it leaves open (`wakes`). `visits` are the visits the walk took, each once;
+ * `checked` is whether `admission/flow/check.ts` `walkChecked` accepted them as closed under the walk's rules, which the
+ * search alone never sets.
  */
 export type Closure = Readonly<{
   footprint: Footprint;
@@ -123,6 +125,8 @@ export type Closure = Readonly<{
   resumes: readonly ElementId[];
   compensates: readonly ElementId[];
   wakes: readonly Visit[];
+  visits: readonly Visit[];
+  checked: boolean;
 }>;
 
 /** The elements enclosing the element whose parent is `parent`, innermost first. */
@@ -338,7 +342,7 @@ export function after(reading: Reading, program: Program, walk: Walk, element: E
  * may run no instance completes at once; a Conditional boundary, an Event Sub-Process Conditional start and an
  * Event-Based Gateway's Conditional arm may fire on entry.
  */
-function entering(reading: Reading, program: Program, element: Element): Visit[] {
+export function entering(reading: Reading, program: Program, element: Element): Visit[] {
   const conditions = (elementEnvelope(element)?.boundaries ?? []).filter((attached) => conditional(attached.subscription)).map(toFire);
   const gateway = elementGateway(element);
   const arms = gateway !== null && routing(gateway[1]).waits
@@ -357,7 +361,7 @@ function entering(reading: Reading, program: Program, element: Element): Visit[]
 }
 
 /** Whether a stop runs through anyway: a loop that may run no instance, or a Conditional catch whose condition may hold on arrival. */
-function runsThrough(reading: Reading, element: Element): boolean {
+export function runsThrough(reading: Reading, element: Element): boolean {
   const event = elementEvent(element);
   const caught = event === null ? null : eventPayloadCatch(event[1]);
   return reading.mayRunNone(element) || (caught !== null && conditional(caught));
@@ -396,7 +400,9 @@ function caughtWithin(reading: Reading, program: Program, element: Element, code
  * The codes of the Errors `element`'s run may raise, `null` standing for any code: a thrown Error's and a raising
  * work's (`Reading.errorCode`), and for a Call what its called processes let escape, an Error raised at any depth there
  * that no catcher of that process's level surely takes (`caughtWithin`). A called process already on the path (`seen`)
- * adds nothing a first visit does not, since its codes are only filtered further on the way back.
+ * adds nothing a first visit does not, since its codes are only filtered further on the way back. The fuel cut, which
+ * would answer an Error of any code and so a removal `surelyRemoves` reads as settled, is never reached from `escapes`'
+ * fuel: each step adds a definition `seen` lacks (`Kernel.Laws.Admission.Flow.raisedCodes_settled`).
  */
 function raisedCodes(reading: Reading, program: Program, fuel: number, seen: readonly DefinitionRef[], element: Element): (string | null)[] {
   if (fuel === 0) return [null];
@@ -565,29 +571,93 @@ function opened(program: Program, element: Element, stops: boolean): Visit[] {
   ];
 }
 
-/** Whether `withdrawal` removes the element `id`: `id` lies in its region, or in a called process a Call in it calls. */
-export function removesElement(program: Program, withdrawal: Withdrawal, fuel: number, id: ElementId): boolean {
-  if (fuel === 0) return false;
+/**
+ * The Scopes enclosing `element`, innermost first, when that list is closed: the parent of `element` and of every member
+ * is a member or no element of the program.
+ */
+export function chainOf(program: Program, element: Element): Element[] | null {
+  const chain = ancestors(program, elementHeader(element).parent);
+  const closed = [element, ...chain].every((member) => {
+    const parent = elementHeader(member).parent;
+    return parent === null || chain.some((other) => elementHeader(other).id === parent) || programElement(program, parent) === null;
+  });
+  return closed ? chain : null;
+}
+
+/** Whether `found` holds an element with `element`'s identifier. */
+export const holdsId = (found: readonly Element[], element: Element): boolean =>
+  found.some((member) => elementHeader(member).id === elementHeader(element).id);
+
+/** The Calls of the called process `element` belongs to, none at the root process's level. */
+export function callersOf(program: Program, element: Element): Element[] {
+  const process = programProcessOf(program, elementHeader(element));
+  return process === null ? [] : callers(program, process);
+}
+
+/** `found` and, round by round, the Calls of the called processes its members belong to, until a round adds none. */
+export function callerClosure(program: Program, fuel: number, found: readonly Element[]): Element[] {
+  let closure = [...found];
+  for (let left = fuel; left > 0; left -= 1) {
+    const before = closure;
+    const fresh = before.flatMap((member) => callersOf(program, member)).filter((call) => !holdsId(before, call));
+    if (fresh.length === 0) break;
+    closure = [...before, ...fresh];
+  }
+  return closure;
+}
+
+/**
+ * `element` and every Call around the called process it belongs to, outward, when that list is closed: every Call of the
+ * called process a member belongs to is a member. A call cycle is closed and refuses nothing.
+ */
+export function originsOf(program: Program, element: Element): Element[] | null {
+  const origins = callerClosure(program, program.elements.length, [element]);
+  return origins.every((member) => callersOf(program, member).every((call) => holdsId(origins, call))) ? origins : null;
+}
+
+/**
+ * Whether `withdrawal`'s region holds `element` itself, read from `chain`, the Scopes enclosing it: its root's own
+ * occurrence when `inclusive`, an element inside its root, or at `root = null` an element of its source's process level.
+ */
+function regionHolds(program: Program, withdrawal: Withdrawal, element: Element, chain: readonly Element[]): boolean {
+  const root = withdrawal.root;
+  if (root !== null) {
+    return (withdrawal.inclusive && elementHeader(element).id === root) || chain.some((enclosing) => elementHeader(enclosing).id === root);
+  }
+  const source = programElement(program, withdrawal.source);
+  if (source === null) return false;
+  const own = programProcessOf(program, elementHeader(source));
+  const there = programProcessOf(program, elementHeader(element));
+  return own === null || there === null ? own === there : definitionRefEquals(own.definition, there.definition);
+}
+
+/**
+ * Whether `withdrawal` removes the element `id`: `id` lies in its region, or in a called process a Call in it calls, read
+ * from the closed set of `id`'s element and the Calls around it (`originsOf`) and each one's closed chain (`chainOf`);
+ * `null` where a set is not closed, so a search cut short settles nothing.
+ */
+export function removesChecked(program: Program, withdrawal: Withdrawal, id: ElementId): boolean | null {
   if (withdrawal.everything) return true;
   const element = programElement(program, id);
   if (element === null) return false;
-  const enclosing = ancestors(program, elementHeader(element).parent);
-  const top = enclosing.at(-1) ?? element;
-  const processOf = (header: Header): CalledProcess | null => programProcessOf(program, header);
-  let inside: boolean;
-  if (withdrawal.root !== null) {
-    const root = withdrawal.root;
-    inside = (withdrawal.inclusive && id === root) || enclosing.some((candidate) => elementHeader(candidate).id === root);
-  } else {
-    const source = programElement(program, withdrawal.source);
-    const own = source === null ? undefined : processOf(elementHeader(source));
-    const there = processOf(elementHeader(top));
-    inside = own !== undefined && (own === null || there === null ? own === there : definitionRefEquals(own.definition, there.definition));
+  const origins = originsOf(program, element);
+  if (origins === null) return null;
+  let removes = false;
+  for (const origin of origins) {
+    const chain = chainOf(program, origin);
+    if (chain === null) return null;
+    removes ||= regionHolds(program, withdrawal, origin, chain);
   }
-  const process = processOf(elementHeader(top));
-  return inside ||
-    (process !== null && callers(program, process).some((call) => removesElement(program, withdrawal, fuel - 1, elementHeader(call).id)));
+  return removes;
 }
+
+/** Whether `withdrawal` may remove `id`: it does, or `removesChecked` cannot settle it. */
+export const mayRemove = (program: Program, withdrawal: Withdrawal, id: ElementId): boolean =>
+  removesChecked(program, withdrawal, id) ?? true;
+
+/** Whether `withdrawal` surely removes `id`: `removesChecked` settles that it does. */
+export const surelyRemoves = (program: Program, withdrawal: Withdrawal, id: ElementId): boolean =>
+  removesChecked(program, withdrawal, id) ?? false;
 
 /** The names of `subscriptions`' conditions (`conditionNames`). */
 const subscriptionNames = (program: Program, opening: boolean, subscriptions: readonly Subscription[]): NameSet =>
@@ -638,7 +708,7 @@ function heldSubscriptions(program: Program, opening: boolean, element: Element)
 function endedBy(program: Program, withdrawals: readonly Withdrawal[]): NameSet {
   if (withdrawals.length === 0) return noNames;
   return program.elements.reduce((found, element) => {
-    if (!withdrawals.some((withdrawal) => removesElement(program, withdrawal, program.elements.length + 1, elementHeader(element).id))) return found;
+    if (!withdrawals.some((withdrawal) => mayRemove(program, withdrawal, elementHeader(element).id))) return found;
     const event = elementEvent(element);
     const caught = event === null ? null : eventPayloadCatch(event[1]);
     const start = eventSubProcessStart(element);
@@ -674,6 +744,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
   const resumes: ElementId[] = [];
   const compensates: ElementId[] = [];
   const wakes: Visit[] = [];
+  const visits: Visit[] = [];
   let armed = false;
   const add = (part: Contribution): void => {
     found = joined(found, part.footprint);
@@ -749,6 +820,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     const key = visitKey(visit);
     if (seen.has(key)) continue;
     seen.add(key);
+    visits.unshift(visit);
     const withdrawn = withdraws.length;
     const next = visited(visit);
     // Removing a carrier ends its Conditional subscriptions as completing it does.
@@ -757,5 +829,5 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     frontier = arms ? [...rest, ...next, ...conditionalCatches(program)] : [...rest, ...next];
     armed ||= arms;
   }
-  return { footprint: found, ends, reached, locals, begun: begunIds, completed, withdraws, resumes, compensates, wakes };
+  return { footprint: found, ends, reached, locals, begun: begunIds, completed, withdraws, resumes, compensates, wakes, visits, checked: false };
 }

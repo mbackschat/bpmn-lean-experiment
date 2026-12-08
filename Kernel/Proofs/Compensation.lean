@@ -19,7 +19,8 @@ keeps it (P4 D6 precedent).
 
 Model premises: the profile option `compensationHandlerFailure`; the read and write name lists that `Depends` takes for
 §13.5.5's dependency, which the lane binds to the kernel's footprint `NameSet`s (`NameSet.meets_iff_listed`); and
-`CancelCatchers`, from the refusal codes `start.cancel`, `boundary.cancel.host` and `boundary.cancel.nonInterrupting`.
+`CancelCatchers`, from the refusal codes `start.cancel`, `scope.eventSubProcess.startDiffers`, `boundary.cancel.host` and
+`boundary.cancel.nonInterrupting`, a law of every admitted program (`Laws.AdmissionRegistry.cancelStarts_of_admit`, `cancelBoundaries_of_admit`).
 `StepQueries` is no model premise: it says a hook's context answers the queries as `Step`'s does (`Step.context`).
 That admission refuses the compensation shapes the kernel does not run (`compensation.*`, `throw.compensation.*`,
 `throw.cancel.*`) stays scenario evidence.
@@ -114,6 +115,24 @@ def CompensationsFresh : Prop :=
     (unit : UnitKey), WellFormed program queue → Formed precedes queue →
     queue.queuedSignals[unit]? = some (.compensate scope activity trigger leave resume) →
     FreshCall { queue with queuedSignals := queue.queuedSignals.erase unit } scope trigger resume
+
+/-- **Multiplicity of the compensation runs at their creation** (K5a): the run a `FreshCall` starts, under its
+`(scope, trigger)`, takes a key no run has, so the runs grow by exactly that one (`Laws.State.startRun_size`); a run
+put under an existing key would replace it and leave the count unchanged. -/
+theorem FreshCall.startRun_size {state : State} {scope : ScopeOccurrenceId} {trigger : OccurrenceName}
+    {resume : Option Resume} (fresh : FreshCall state scope trigger resume) (kept : List Compensable)
+    {run : CompensationRun} (inScope : run.scope = scope) (triggered : run.trigger = trigger) :
+    (state.startRun kept run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
+  refine Laws.State.startRun_size state kept run ?_
+  rw [Std.ExtTreeMap.contains_eq_isSome_getElem?]
+  cases found : state.slots.compensation.runMap[run.key]? with
+  | none => rfl
+  | some record =>
+    have member : record.toRun run.key ∈ state.slots.compensation.runs := by
+      rw [Laws.State.runs_eq, Laws.State.mem_runList]
+      simpa only [Laws.State.key_toRun, Laws.State.toRecord_toRun] using found
+    exact absurd (by rw [Laws.State.trigger_toRun, Laws.State.key_trigger, triggered])
+      (fresh.1 _ member (by rw [Laws.State.scope_toRun, Laws.State.key_scope, inScope]))
 
 /-- A trigger takes into one new run exactly the retained records it selects, the named Activity's only when it names
 one, and leaves every other record retained (`Laws.Compensation.TakesOut`); the run, as taken, then advances once
@@ -260,7 +279,10 @@ def TransactionHost (host : Element) : Prop :=
 
 /-- The model premise of the Cancel statement: in `program` a Cancel trigger starts no Event Sub-Process
 (`start.cancel`) and is the trigger only of interrupting (`boundary.cancel.nonInterrupting`) boundaries of a
-Transaction (`boundary.cancel.host`), the refusal codes that enforce it. -/
+Transaction (`boundary.cancel.host`), the refusal codes that enforce it. This premise reads the start the Scope's kind
+carries (`ScopeKind.eventSubProcess`); `start.cancel` refuses a Cancel on the start Event, whose copy admission requires
+to equal it and to match it in whether it catches Cancel (`scope.eventSubProcess.startDiffers`).
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 def CancelCatchers (program : Program) : Prop :=
   (∀ element ∈ program.elements, ∀ header payload start, element.scope? = some (header, payload) →
     payload.kind.start? = some start → start.trigger ≠ .cancel) ∧
@@ -285,7 +307,7 @@ taken only once the compensation has ended; it begins nothing.
 
 P0 said that `Hooks.arriveThrow` of a Cancel End queues the compensation. That was false (P5 design probe `R1`):
 `Propagation.arriveThrow` queues the End's leave and the Cancel raise only, and the compensation is queued when the raise
-takes the Cancel boundary (`Propagation.leaveOccurrence`). The three refusal codes of `CancelCatchers` are kept. -/
+takes the Cancel boundary (`Propagation.leaveOccurrence`). The refusal codes of `CancelCatchers` are kept. -/
 def CancelCompensatesFirst (hooks : Hooks) : Prop :=
   (∀ (ctx : Ctx) (header : Header) (payload : EventPayload) (occurrence : Occurrence) (state after : State),
     hooks.arriveThrow ctx header payload .cancel occurrence state = .ok after →

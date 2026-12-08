@@ -118,12 +118,22 @@ def scope (program : Program) (header : Header) (payload : ScopePayload) : Optio
       transaction program.options.transactionMethods payload <|> withoutStart program header payload <|>
       implicitStart program header
 
+/-- Whether the parent chain from `parent` reaches the process level within `fuel` Scopes, each an element of the
+program. A chain that runs out of fuel, or names no element, answers false: the check fails closed. -/
+def rooted (program : Program) : Nat → Option ElementId → Bool
+  | _, none => true
+  | 0, some _ => false
+  | fuel + 1, some id => (program.element? id).any fun element => rooted program fuel element.header.parent
+
 /-- Every parent is a Scope that lists the element as a child, every child a Scope lists, an element or a boundary of
 one, sits in that Scope, and a called process lists only process-level children that no other called process lists: an
 element outside its parent's list, or listed by a Scope it does not sit in, would be begun or cleared by one owner and
 not the other, and a child two processes list would run in the first that lists it (`Program.processOf`), breaking
-`Proofs.Former.ReferencesPlaced.processChildren` for the second. Where a compensation
-handler sits is `Kernel.Admission.Flow.handlerReference`. -/
+`Laws.IL.ReferencesPlaced.processChildren` for the second. Every parent chain reaches the process level within
+fewer elements than the program holds (`rooted`): a chain longer than that repeats an element, a parent cycle no source
+reads to, which Scopes listing each other would otherwise pass, and on which every reader that climbs a parent chain on
+a fuel bound of the element count would answer for a chain cut short (`Kernel.Laws.Admission.Scopes`). Where a
+compensation handler sits is `Kernel.Admission.Flow.handlerReference`. -/
 def membership (program : Program) : Option String :=
   let parentOf (id : ElementId) : Option (Option ElementId) :=
     match program.element? id with
@@ -139,7 +149,9 @@ def membership (program : Program) : Option String :=
     process.children.all fun child => parentOf child == some none
   let shared : Bool := program.processes.zipIdx.any fun (process, index) =>
     program.processes.zipIdx.any fun (other, otherIndex) => index != otherIndex && process.children.any other.children.contains
-  if program.elements.all member && program.elements.all lists && program.processes.all called && !shared then none
+  let acyclic := program.elements.all fun element => rooted program (program.elements.length - 1) element.header.parent
+  if program.elements.all member && program.elements.all lists && program.processes.all called && !shared && acyclic then
+    none
   else some "il.reference"
 
 /-- When a Sub-Process completes, the records retained in it pass to its compensation handler or, without one, to its

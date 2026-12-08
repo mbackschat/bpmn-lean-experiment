@@ -170,10 +170,6 @@ theorem NumberedBy.shrink {below : Issue → Issue → Prop} {program : Program}
     fun scope active o inside => (each run (runIn run member)).2 scope active o (shrinks.occurrences o inside)⟩, ?_⟩
   exact {
     looped := fun run member => queued.looped run (runIn run member)
-    uncalled := fun run member scope active entry inside named => by
-      rcases shrinks.scopes entry inside with old | fresh
-      · exact queued.uncalled run (runIn run member) scope active entry old named
-      · exact absurd (named ▸ active) (fresh.1 run (runIn run member))
     continued := fun run member o inside => queued.continued run (runIn run member) o (shrinks.occurrences o inside)
     targets := fun request inQueue body continued stands => by
       obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
@@ -226,8 +222,6 @@ theorem NumberedBy.relabel {below : Issue → Issue → Prop} {program : Program
       (same.2.2.2.2.1 ▸ role)
   exact {
     looped := fun run member => queued.looped run (runIn run member)
-    uncalled := fun run member scope active entry inside =>
-      queued.uncalled run (runIn run member) scope active entry (relabels.scopes ▸ inside)
     continued := fun run member x inside on active => by
       obtain ⟨y, yIn, same⟩ := relabels.occurrences x inside
       rw [same.2.1, same.2.2.2.2.1]
@@ -292,8 +286,6 @@ theorem NumberedBy.addOne {below : Issue → Issue → Prop} {program : Program}
     · exact absurd role (adds.placed run (runIn run member) (at_ ▸ active) named)
   exact {
     looped := fun run member => queued.looped run (runIn run member)
-    uncalled := fun run member scope active entry inside =>
-      queued.uncalled run (runIn run member) scope active entry (adds.scopes ▸ inside)
     continued := fun run member x inside on =>
       queued.continued run (runIn run member) x (instanceIn x inside _ on) on
     targets := fun request inQueue body on stands => by
@@ -390,14 +382,16 @@ theorem slot_run {program : Program} {s : State} (formed : WellFormed program s)
   rw [owns.bodyOwns second two b bIn bNamed] at owner
   exact Laws.State.nodup_map_eq owns.keyed one two (Option.some.inj owner).symm
 
-/-- An active instance's scope occurrence lies in its body's process instance. -/
+/-- An active instance's scope occurrence that roots no called instance lies in its body's process instance. -/
 theorem slot_instance {program : Program} {s : State} (formed : WellFormed program s) (owns : SlotsOwned s)
-    (queued : BeginsQueued program s) {run : MultiInstanceRun} (member : run ∈ s.slots.multiInstances)
+    {run : MultiInstanceRun} (member : run ∈ s.slots.multiInstances)
+    (uncalled : ∀ scope, Iteration.active scope ∈ run.instances → ∀ entry ∈ s.scopes, entry.id = scope →
+      entry.calledInstance = none)
     {index : Nat} {scope : ScopeOccurrenceId} (slot : run.instances[index]? = some (.active scope)) :
     s.instanceOf scope = s.instanceOf run.scope := by
   obtain ⟨e, eIn, eNamed, eLink⟩ := (owns.owned run member).instanceScopes index scope slot
   have := Laws.State.instanceOf_child formed eIn
-    (queued.uncalled run member scope (List.mem_of_getElem? slot) e eIn eNamed) eLink
+    (uncalled scope (List.mem_of_getElem? slot) e eIn eNamed) eLink
     (owns.owned run member).bodyScope
   rwa [eNamed] at this
 
@@ -464,7 +458,7 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
     (stands : request.scope ∈ scopeIds s) (roled : role = .element)
     (on : request.continuation = .multiInstance body) (held : NumberedBy below program queue)
     (nextAbove : ∀ o ∈ s.occurrences, ∀ index, s.issueNext ≤ index → below o.activation (.fresh s.issuing index))
-    (dequeued : Laws.Step.Dequeued program queue request s) :
+    (dequeued : Laws.Step.Dequeued .settle program queue request s) :
     NumberedBy below program (s.beginOccurrence request role sourceType).1 := by
   -- The closure took the begin off one queue under one key, leaving the other entries.
   obtain ⟨unit, found⟩ : ∃ unit, (queue.queuedSignals[unit]? = some (.begin request) ∧
@@ -519,8 +513,7 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
           exact ordered.keyedQueues unit' other request request' j q here found' forJ for_
         · exact (ordered.apart request' request q j (.inr batch) for_ unit' (.inl here) forJ).elim
     · -- a deferred begin, the last queued
-      obtain ⟨none, unit', log, rest₁⟩ := taken
-      obtain ⟨chosen, same⟩ := rest₁
+      obtain ⟨none, unit', ⟨log, chosen⟩, same⟩ := taken
       have here : queue.queuedTokens[unit']? = some (.begin request) := by
         rcases chosen with ⟨_, first⟩ | last
         · exact Laws.Step.earliest_mem first
@@ -602,8 +595,6 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
         exact oOn
   exact {
     looped := fun r member => qs.looped r (runsAfter ▸ member)
-    uncalled := fun r member scope active' entry inside =>
-      qs.uncalled r (runsAfter ▸ member) scope active' entry (begins.scopes ▸ inside)
     continued := fun r member x inside xOn active' => by
       rcases occIn x inside with old | rfl
       · exact qs.continued r (runsAfter ▸ member) x old xOn active'

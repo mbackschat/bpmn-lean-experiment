@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.IL
+public import Kernel.Laws.IL.Types
 
 /-! # Laws of the step function: what an element's typed views carry
 
@@ -28,6 +28,18 @@ theorem scope?_header {element : Element} {header : Header} {payload : ScopePayl
   cases element <;> simp_all [Laws.IL.scope?_scope, Laws.IL.header_scope, Laws.IL.scope?_activity,
     Laws.IL.scope?_event, Laws.IL.scope?_gateway, Laws.IL.scope?_start]
 
+/-- An element that reads as a Scope is that Scope. -/
+theorem scope?_some {element : Element} {header : Header} {payload : ScopePayload}
+    (typed : element.scope? = some (header, payload)) : element = .scope header payload := by
+  cases element <;> simp_all [Laws.IL.scope?_scope, Laws.IL.scope?_activity, Laws.IL.scope?_event,
+    Laws.IL.scope?_gateway, Laws.IL.scope?_start]
+
+/-- An element that reads as a start Event is that start Event. -/
+theorem start?_some {element : Element} {header : Header} {payload : StartPayload}
+    (typed : element.start? = some (header, payload)) : element = .start header payload := by
+  cases element <;> simp_all [Laws.IL.start?_start, Laws.IL.start?_activity, Laws.IL.start?_event,
+    Laws.IL.start?_scope, Laws.IL.start?_gateway]
+
 /-- A gateway's outgoing flows are its payload's. -/
 theorem gateway?_outgoing {element : Element} {header : Header} {payload : GatewayPayload}
     (typed : element.gateway? = some (header, payload)) : element.outgoing = payload.outgoing := by
@@ -45,6 +57,13 @@ theorem event?_outgoing {element : Element} {header : Header} {payload : EventPa
     (typed : element.event? = some (header, payload)) : element.outgoing = payload.outgoing := by
   cases element <;> simp_all [Laws.IL.event?_event, Laws.IL.outgoing_event, Laws.IL.event?_activity,
     Laws.IL.event?_scope, Laws.IL.event?_gateway, Laws.IL.event?_start]
+
+/-- An element with an envelope is an Activity or a Scope carrying it. -/
+theorem envelope?_some {element : Element} {envelope : Envelope} (typed : element.envelope? = some envelope) :
+    (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+      ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope := by
+  cases element <;> simp_all [Laws.IL.envelope?_activity, Laws.IL.envelope?_scope, Laws.IL.envelope?_event,
+    Laws.IL.envelope?_gateway, Laws.IL.envelope?_start] <;> exact ⟨_, _, ⟨rfl, rfl⟩, typed⟩
 
 /-- An Activity is no Scope. -/
 theorem activity?_scope? {element : Element} (typed : element.activity?.isSome) : element.scope? = none := by
