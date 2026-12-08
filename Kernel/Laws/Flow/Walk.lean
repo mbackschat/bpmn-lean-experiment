@@ -127,9 +127,12 @@ def EventSubProcessStart (element : Element) (subscription : Subscription) : Pro
 
 def EventSubProcess (element : Element) : Prop := ∃ subscription, EventSubProcessStart element subscription
 
-/-- An interrupting Event Sub-Process, whose start removes everything else in its parent's interior. -/
+/-- An interrupting Event Sub-Process, whose start removes everything else in its parent's interior: declared
+interrupting and no Compensation start, to which BPMN 2.0.2 Table 10.87 does not apply the attribute
+(`Admission.Subscriptions.startInterrupts`, `Laws.Admission.Subscriptions.interrupts_iff_startInterrupts`). -/
 def Interrupts (element : Element) : Prop :=
-  ∃ header payload start, element.scope? = some (header, payload) ∧ payload.kind = .eventSubProcess start true
+  ∃ header payload start declared, element.scope? = some (header, payload) ∧
+    payload.kind = .eventSubProcess start declared ∧ declared = true ∧ start.trigger ≠ .compensation
 
 def Terminates (element : Element) : Prop := ∃ thrown, Thrown element thrown ∧ (throwView thrown).terminates = true
 
