@@ -12,7 +12,8 @@ laws of `Laws.State.Nested` (each scope occurrence a hook enters, flow token it 
 reservation it makes lies where its element's work may). Step's own phases put work only where a queue that kept the
 pair placed it: a begin lies where its flow token, its queued begin or the root's top level placed it
 (`origin_placed`), and a reservation where its queued occurrence did; every other phase removes or moves work only.
-The commit's renaming (`Phases.runOrder`) is not carried here: the closure relation runs between commits. The module
+The commit's renaming keeps the pair too (`orderJournal_nests`, so `phases_nested`): it renames keys and keeps elements,
+and the queues it leaves are empty. The module
 reads no hook body; it reaches `Laws.Step`'s contract through `Laws.Step.Held`, as that module reaches it through
 `Laws.Step.Bodied`, since each module on the way has five importers (guard 15). Nothing executable imports this module.
 -/
@@ -167,9 +168,99 @@ theorem settle_nested {hooks : Hooks} (contract : HookContract hooks NestedInv) 
     (complete_keeps contract (bodyPhases_nested bodyPhases) (pipelinePhases_nested pipeline) facts) framing
     (fun _ _ held => held.1) fuel work log state after holds between ran
 
-/-- A start's fresh instance keeps the pair. -/
-theorem initial_nested (program : Program) (instanceId : String) (variables : List (String × Value))
-    (businessKey : Option String) : NestedInv program (State.initial instanceId variables businessKey) :=
-  ⟨initial_wellFormed instanceId variables businessKey, initial_nests instanceId variables businessKey⟩
+/-- A start's fresh instance, its root armed, follows the IL nesting. -/
+theorem armed_nests (program : Program) (instanceId : String) (variables : List (String × Value))
+    (businessKey : Option String) :
+    Nests program ((State.initial instanceId variables businessKey).signal (.armScope State.root)) :=
+  signal_nests (initial_nests instanceId variables businessKey) (fun _ same => by cases same)
+    (fun _ _ _ _ _ same => by cases same)
+
+/-! ## The commit -/
+
+/-- The settled state the commit orders keeps the pair: the ordering keeps the scope occurrences and the occurrences,
+and empties the queues. -/
+theorem ordered_nests {program : Program} {start state : State} (log : RunLog) (formed : WellFormed program state)
+    (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = []) (nests : Nests program state) :
+    Nests program (ordered log state) :=
+  have facts := ordered_facts log formed counted batches
+  nests.shrink (.of_lists (fun _ member => member) (fun _ member => member)
+    (fun _ member => by rw [facts.quietTokens] at member; cases member)
+    (fun _ member => by rw [facts.quietSignals] at member; cases member))
+
+/-- **The commit's renaming keeps the pair** (DC12): it renames each scope occurrence's key and keeps its element and
+whether it is a called root, renames no two standing keys alike, and renames a parent link with its child; the queues
+it leaves are empty. -/
+theorem compact_nests {program : Program} {schedule : BranchSchedule} {start : State} {log : RunLog} {s t : State}
+    (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
+    (owned : Owned s) (rooted : Rooted s) (quiet : allSignals s = [] ∧ allQueuedTokens s = []) (nests : Nests program s) :
+    Nests program t := by
+  obtain ⟨H, history⟩ := historic_of issued rooted
+  have fixes : Fixes (commitRenaming schedule start log s) := renameBy_fixes _
+  have layered : ∀ x ∈ standingKeys s, Layered x.segments := fun x standing =>
+    history.layered x (history.standing_key standing)
+  have apart := standing_apart (schedule := schedule) (log := log) counted rooted issued
+  have quiet' := compact_quiet ran quiet
+  have holders : ∀ {x id}, x ∈ standingKeys s → PlacedAt program s x id →
+      PlacedAt program t (renameScope (commitRenaming schedule start log s) x) id := by
+    intro x id standing placed holder member named
+    obtain ⟨old, inside, rfl⟩ := compact_scopeRecord_of ran member
+    have same := apart old.id (List.mem_map_of_mem inside) x standing named
+    exact PlacedIn.congr (holder := old) rfl (by simp) (placed old inside same)
+  obtain ⟨key, placed⟩ := nests
+  refine ⟨?_, ⟨?_, ?_, ?_, ?_, ?_⟩⟩
+  · intro child childIn holder holderIn linked
+    obtain ⟨c, cIn, rfl⟩ := compact_scopeRecord_of ran childIn
+    obtain ⟨h, hIn, rfl⟩ := compact_scopeRecord_of ran holderIn
+    have link : (renameScope (commitRenaming schedule start log s) c.id).parent? =
+        some (renameScope (commitRenaming schedule start log s) h.id) := linked
+    rw [renamed_parent fixes (layered c.id (List.mem_map_of_mem cIn))] at link
+    obtain ⟨p, up, same⟩ := Option.map_eq_some_iff.mp link
+    have stands : p ∈ standingKeys s := parent_mem rooted cIn up
+    have named := apart p stands h.id (List.mem_map_of_mem hIn) same
+    obtain ⟨entered, element, lies⟩ := key c cIn h hIn (by rw [ScopeOccurrence.parent_eq, up, named])
+    exact ⟨entered, element, LiesIn.congr (holder := h) rfl (by simp) lies⟩
+  · intro holder member named
+    obtain ⟨old, inside, rfl⟩ := compact_scopeRecord_of ran member
+    have oldLayered := layered old.id (List.mem_map_of_mem inside)
+    exact placed.root old inside ((renamed_root rooted fixes oldLayered).mp named)
+  · intro occurrence member
+    obtain ⟨old, inside, mapped⟩ := compact_occurrence_of ran member
+    rw [mapped.scope, mapped.element]
+    exact holders (owned.occurrenceScopes old inside) (placed.occurrences old inside)
+  · intro _ _ member
+    rw [quiet'.2] at member
+    cases member
+  · intro _ queued
+    rcases queued with signal | token
+    · rw [quiet'.1] at signal; cases signal
+    · rw [quiet'.2] at token; cases token
+  · intro _ _ _ _ _ member
+    rw [quiet'.1] at member
+    cases member
+
+/-- **Ordering the journal keeps the pair** (`Step.orderJournal`), in the form `Phases.runOrder` takes it. -/
+theorem orderJournal_nests {schedule : BranchSchedule} {program : Program} {start state after : State} {log : RunLog}
+    (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) (nests : Nests program state) :
+    Nests program after :=
+  have facts := ordered_facts log formed counted batches
+  compact_nests (orderJournal_spec formed counted batches made) facts.counted facts.issued facts.owned facts.rooted
+    ⟨facts.quietSignals, facts.quietTokens⟩ (ordered_nests log formed counted batches nests)
+
+/-- `Step`'s phases keep the pair beside `WellFormed`: the closure's by `closurePhases_nested`, the commit's by
+`orderJournal_nests`. -/
+theorem phases_nested (phases : Phases WellFormed) : Phases NestedInv :=
+  { closurePhases_nested phases.toClosurePhases with
+    runOrder := fun _ start _ log holds counted batches keys after made =>
+      ⟨phases.runOrder _ start _ log holds.1 counted batches keys after made,
+        orderJournal_nests holds.1 counted batches made holds.2⟩ }
+
+/-- Resetting a committed state's journal for the next input keeps the pair. -/
+theorem reset_nested {program : Program} {state : State} (holds : NestedInv program state) (committed : Committed state) :
+    NestedInv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅,
+                                   draft := {}, writes := [], completionBase := state.nextCompletion } :=
+  ⟨reset_wellFormed holds.1 committed, holds.2.same rfl rfl rfl rfl⟩
 
 end Kernel.Laws.Step

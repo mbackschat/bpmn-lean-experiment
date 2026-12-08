@@ -745,7 +745,7 @@ theorem registered_populationKeeps : Proofs.State.PopulationKeepsWellFormed Regi
 The closure relation runs any enabled unit where `Step.settle` runs one (`Concurrency.fire`), and an invariant whose
 phases hold whichever unit runs holds at every state it reaches (`Concurrency.reaches_carries`). The registered phases
 give `WellFormed` there, and the pairs beside it of the parked arrivals, of the running bodies, of the held entries and
-of the scope tree's nesting (`reaches_nested`) from their hooks' obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. Where the
+of the scope tree's nesting (`reaches_nested`, which the commit keeps, `step_nested`) from their hooks' obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. Where the
 parked arrivals' pair holds, an offer fails only as the gateway's hook or the offer's micro-step does, neither of
 `Step.offerParked`'s invariant failures (`fire_offer_failed`, `reaches_offer_failed`). -/
 
@@ -805,6 +805,22 @@ theorem reaches_nested (contract : Laws.Step.HookContract Registry.hooks Laws.St
     (Laws.Step.complete_keeps contract (Laws.Step.bodyPhases_nested bodyPhases)
       (Laws.Step.pipelinePhases_nested pipelinePhases) Proofs.State.stateFacts) registered_framing
     (fun _ _ held => held.1) reach holds between
+
+/-- **The scope tree follows the IL nesting at the start of every input** under the registered hooks, from the pair's
+hook contract: a committed `Step.step`, a start or one on a committed instance where the pair held, leaves it holding,
+the commit's renaming included (`Laws.Step.phases_nested`), so every closure `reaches_nested` reads starts from it. -/
+theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.NestedInv) {program : Program}
+    {before : Option State} {input : Input} {after : State}
+    (held : ∀ state, before = some state → Laws.Step.NestedInv program state ∧ Laws.State.Committed state ∧
+      Laws.Step.Rested Registry.hooks program state)
+    (ran : Step.step Registry.hooks program before input = .ok after) :
+    Laws.Step.NestedInv program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested Registry.hooks program after :=
+  Proofs.State.step_keeps contract (Laws.Step.phases_nested phases)
+    (Laws.Step.complete_keeps contract (Laws.Step.bodyPhases_nested bodyPhases)
+      (Laws.Step.pipelinePhases_nested pipelinePhases) Proofs.State.stateFacts) registered_framing registered_keysAux
+    (fun _ _ holds => holds.1) (fun _ _ holds committed => Laws.Step.reset_nested holds committed)
+    (fun instanceId variables businessKey => ⟨initial_wellFormed program instanceId variables businessKey,
+      Laws.Step.armed_nests program instanceId variables businessKey⟩) held ran
 
 /-- **An offer of the closure relation fails only as the gateway's hook or the offer's micro-step does**, in a state
 where DC23's pair holds. -/

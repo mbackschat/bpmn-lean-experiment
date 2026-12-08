@@ -79,6 +79,25 @@ inductive PlacedIn (program : Program) (holder : ScopeOccurrence) (id : ElementI
   | lies : LiesIn program holder id → PlacedIn program holder id
   | below {sub : ElementId} : ilParent program id = some sub → LiesIn program holder sub → PlacedIn program holder id
 
+/-- Where work may lie reads only the holder's element and whether it is a called root. -/
+theorem LiesIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (element : holder'.element = holder.element)
+    (called : holder'.calledInstance.isSome = holder.calledInstance.isSome) (lies : LiesIn program holder id) :
+    LiesIn program holder' id := by
+  cases lies with
+  | root none_ parent process => exact .root (element.trans none_) parent process
+  | top none_ top => exact .top (element.trans none_) top
+  | inside held parent => exact .inside (element.trans held) parent
+  | self held => exact .self (element.trans held)
+  | called isCalled held found activity work member process bound definition =>
+    exact .called (called.trans isCalled) (element.trans held) found activity work member process bound definition
+
+theorem PlacedIn.congr {holder holder' : ScopeOccurrence} {id : ElementId} (element : holder'.element = holder.element)
+    (called : holder'.calledInstance.isSome = holder.calledInstance.isSome) (placed : PlacedIn program holder id) :
+    PlacedIn program holder' id := by
+  cases placed with
+  | lies lies => exact .lies (lies.congr element called)
+  | below parent lies => exact .below parent (lies.congr element called)
+
 /-- Work of `id` may lie in every standing scope occurrence keyed `scope`. -/
 def PlacedAt (program : Program) (s : State) (scope : ScopeOccurrenceId) (id : ElementId) : Prop :=
   ∀ holder ∈ s.scopes, holder.id = scope → PlacedIn program holder id
@@ -346,25 +365,25 @@ theorem signal_nests {s : State} (nests : Nests program s) {signal : Signal}
 
 /-! ## Scope occurrences entered -/
 
-/-- A standing scope occurrence's parent stands, in a rooted state. -/
-theorem parent_mem {s : State} (formed : WellFormed program s) {child : ScopeOccurrence} (member : child ∈ s.scopes)
+/-- A standing scope occurrence's parent stands, in a rooted state: the parent link is read off the key. -/
+theorem parent_mem {s : State} (rooted : Rooted s) {child : ScopeOccurrence} (member : child ∈ s.scopes)
     {parent : ScopeOccurrenceId} (linked : child.parent = some parent) : parent ∈ scopeIds s := by
   suffices up : ∀ {inner outer : ScopeOccurrenceId}, Within s inner outer → outer = State.root → inner = child.id →
-      parent ∈ scopeIds s from up (formed.rooted.2.2 child member) rfl rfl
-  intro inner outer within rooted named
+      parent ∈ scopeIds s from up (rooted.2.2 child member) rfl rfl
+  intro inner outer within root named
   cases within with
   | refl =>
-    subst rooted
-    have none_ : child.parent = none := (formed.rooted.2.1 child member).mpr named.symm
+    subst root
+    have none_ : child.parent = none := (rooted.2.1 child member).mpr named.symm
     rw [linked] at none_
     cases none_
-  | parent other up _ inside link upWithin =>
-    have same := scope_unique formed.distinct inside member named
+  | parent other up _ _ link upWithin =>
+    have same : up = parent := by
+      rw [ScopeOccurrence.parent_eq, named, ← ScopeOccurrence.parent_eq, linked] at link
+      exact (Option.some.inj link).symm
     subst same
-    rw [linked] at link
-    cases link
     cases upWithin with
-    | refl => subst rooted; exact formed.rooted.1
+    | refl => subst root; exact rooted.1
     | parent above _ _ aboveInside _ _ => exact List.mem_map.mpr ⟨above, aboveInside, rfl⟩
 
 /-- **Entering a scope occurrence** `entry` under a key no history held, below a standing one in which work of its
@@ -400,7 +419,7 @@ theorem enter_nests {s t : State} (formed : WellFormed program s) (nests : Nests
   · rcases cases_ child inside with rfl | childOld <;> rcases cases_ holder held with rfl | holderOld
     · exact absurd (parentStands _ linked) absent
     · exact enters holder holderOld linked
-    · exact absurd (parent_mem formed childOld linked) absent
+    · exact absurd (parent_mem formed.rooted childOld linked) absent
     · exact key child childOld holder holderOld linked
   · rcases cases_ holder held with rfl | inside
     · exact absurd (named ▸ formed.rooted.1) absent
