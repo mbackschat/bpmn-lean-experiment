@@ -11,27 +11,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fixture, runPopulation } from "./lean-paired.ts";
+import { fixture } from "./lean-paired.ts";
 
 import {
-  activity, base, catchEvent, criterion, end, eventBased, flow, gateway, message, qName, signal, simpleBoolean, start, text, userWork, variable, wired,
-  withOptions,
+  activity, catchEvent, criterion, end, eventBased, flow, gateway, message, qName, signal, start, text, userWork, variable,
 } from "./admission-refusal-support.ts";
-
-type Json = Record<string, unknown>;
+import { begin, delivered, model, occurrence, populator, resolutions, send, throwOf, type Json } from "./population-support.ts";
 
 const signalOf = (localName: string): Json => ({ signal: { payload: { signalRef: qName(localName), name: text(localName) } } });
-const throwOf = (localName: string): Json => ({
-  signal: {
-    payload: { signalRef: qName(localName), name: text(localName), payload: [], businessKey: null, asynchronous: false },
-  },
-});
 
-/** `key`'s process with `elements` and `flows`, every flow list rebuilt from the flows. */
-const model = (key: string, elements: Json[], flows: Json[], options: Json = {}): Json => {
-  const shaped = wired(withOptions({ ...base(), elements, flows }, options));
-  return { ...shaped, identity: { ...(shaped.identity as Json), processId: key, sourceSha256: `${key}-sha` } };
-};
 /** Waits at the catch `C` of `Sig`, then at the User Task `T`. */
 const waiter = (key: string, options: Json = {}): Json => model(key,
   [start("S"), catchEvent("C", signal()), activity("T", userWork()), end("E")],
@@ -41,18 +29,6 @@ const starter = (key: string, localName = "Sig"): Json => model(key,
   [start("S", signalOf(localName)), activity("T", userWork()), end("E")], [flow("f1", "S", "T"), flow("f2", "T", "E")]);
 /** A root Signal start of `Go` whose instance ends at once throwing `Sig`. */
 const relay = (key: string): Json => model(key, [start("S", signalOf("Go")), end("E", throwOf("Sig"))], [flow("f1", "S", "E")]);
-/**
- * Catches `Sig` at `C`, throws `Sig` at `Th` and waits at `C` again, so two instances relay one Signal forever; the
- * Exclusive Gateway `G` between them always routes on to `Th`, its default to the End `E` the level needs
- * (`start.withoutEnd`) never taken.
- */
-const echo = (key: string): Json => {
-  const header = { id: "Th", origin: { definition: null, sourceId: "Th" }, sourceType: "intermediateThrowEvent", parent: null };
-  const role = { throw: { record: throwOf("Sig") } };
-  const rethrow = { event: { header, payload: { role, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } };
-  return model(key, [start("S"), catchEvent("C", signal()), gateway("G", { exclusive: { candidates: ["g1"], default: "gd" } }), rethrow, end("E")],
-    [flow("f1", "S", "C"), flow("f2", "C", "G"), flow("g1", "G", "Th", simpleBoolean()), flow("gd", "G", "E"), flow("f3", "Th", "C")]);
-};
 /** A none start that ends at once throwing `Sig`. */
 const thrower = (key: string): Json => model(key, [start("S"), end("E", throwOf("Sig"))], [flow("f1", "S", "E")]);
 /** Waits at `C` for `M_Order` through Operation `O`, correlated on `OrderKey = orderId`, then ends throwing `Sig`. */
@@ -68,28 +44,10 @@ const forked = (key: string): Json => model(key,
   [start("S"), gateway("G", eventBased()), catchEvent("C1", signal()), catchEvent("C2", signal()), end("E1"), end("E2")],
   [flow("f1", "S", "G"), flow("g1", "G", "C1"), flow("g2", "G", "C2"), flow("h1", "C1", "E1"), flow("h2", "C2", "E2")]);
 
-const definition = (definitionRef: string, program: Json): Json => ({
-  definitionRef,
-  bpmn: { id: definitionRef, relativePath: `scenarios/${definitionRef}.bpmn`, sha256: (program.identity as Json).sourceSha256, sourceOverlay: null },
-});
-
-/** Deploy `programs` at 0 as `d1`, `d2`, … and run `steps`, each step's digest its JSON text. */
-function populate(programs: readonly Json[], steps: readonly Json[]): Json {
-  const definitions = programs.map((program, index) => definition(`d${String(index + 1)}`, program));
-  const scenario = { kind: "populationScenario", id: "population-signals", profile: "bpmn-2.0.2", definitions, steps };
-  return runPopulation(programs, scenario, steps.map((step) => JSON.stringify(step))) as Json;
-}
-
-const begin = (definitionRef: string, instanceId: string): Json =>
-  ({ kind: "instance", definitionRef, instanceId, stimulus: { kind: "start", commandId: `start-${instanceId}`, instanceId, variables: [] } });
-const sig = { signalRef: { id: "Sig" } };
-const send = (commandId: string, over: Json = {}): Json => ({ kind: "broadcast", commandId, address: sig, variables: [], at: 100, ...over });
-const occurrence = (processInstanceId: string, elementId: string): Json => ({ processInstanceId, elementId, activation: 1 });
-const delivered = (processInstanceId: string, elementId: string): Json => ({ kind: "delivered", target: occurrence(processInstanceId, elementId) });
+const populate = populator("population-signals");
 const startedId = (commandId: string, deploymentId: number, startEvent = "S"): string =>
   `start:${String(commandId.length)}:${commandId}:1:${String(deploymentId)}:${String(startEvent.length)}:${startEvent}`;
 const started = (instanceId: string, deploymentId: number): Json => ({ kind: "started", instanceId, deploymentId, version: 1, startEvent: "S" });
-const resolutions = (result: Json): unknown[] => (result.steps as Json[]).map((step) => step.resolution);
 const waits = (result: Json): Array<[unknown, unknown[]]> => (result.processStates as Json[]).map((state) =>
   [state.instanceId, (state.openWaits as Json[]).map((wait) => (wait.id as Json).elementId)]);
 
@@ -149,20 +107,6 @@ test("a receiver its own State withdrew before its turn is skipped, read off the
   assert.deepEqual(resolutions(result), [{
     kind: "fanOut", entries: [delivered("F1", "C1"), { kind: "skipped", target: occurrence("F1", "C2") }],
   }]);
-});
-
-test("a cascade that never settles stops at the cascade bound, the receivers before it committed", () => {
-  const result = populate([echo("Echo")], [begin("d1", "A"), begin("d1", "B"), send("b1")]);
-  const [fanOut] = resolutions(result) as Json[];
-  const entries = fanOut?.entries as Json[];
-  // The bound is `Step.closureBound` (100000) receivers; each relay's own receiver is the other instance's catch.
-  assert.equal(entries.length, 100001);
-  assert.deepEqual(entries.slice(0, 3), [delivered("A", "C"), delivered("B", "C"), { kind: "delivered", target: { ...occurrence("A", "C"), activation: 2 } }]);
-  assert.ok(entries.slice(0, -1).every((entry) => entry.kind === "delivered"));
-  assert.deepEqual(entries.at(-1), {
-    kind: "failed", target: { kind: "occurrence", occurrence: { ...occurrence("A", "C"), activation: 50001 } },
-    outcome: "unsupported", code: "population-cascade-bound",
-  });
 });
 
 test("an instance input's or a delivered publication's thrown Signal cascades after its step, reported only when it reached a receiver", () => {

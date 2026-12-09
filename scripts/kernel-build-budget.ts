@@ -32,7 +32,7 @@ import { branchCommits, reportLines } from "./kernel-guard-report.ts";
  * growth was shared law volume, which an absolute fourfold bound charged twice, and the probe now bounds what grows with
  * the features. The clean build's bound is the open stage's (`cleanBuildBound`).
  */
-export const budgetSeconds = { featureCopy: 15, edit: 30, singleModule: 30, typeCheck: 10, tests: 60 } as const;
+export const budgetSeconds = { featureCopy: 15, edit: 30, singleModule: 30, typeCheck: 10, tests: 60, capacityTests: 30 } as const;
 
 /** One stage's clean-build budget: its baseline, a hosted calibrated clean build, and the seconds the owner approved on top. */
 export type StageBudget = Readonly<{
@@ -532,6 +532,30 @@ export function typeScriptFindings(label: string, seconds: number, limit: number
   return seconds * factor > limit ? [`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`] : [];
 }
 
+/**
+ * Guard 15's timed kernel test groups, by file suffix under `packages/kernel/test`: the routine suite, and the capacity
+ * witnesses, each running a kernel capacity bound such as `Step.closureBound` to its end, so their cost follows the
+ * bound and not the suite (owner decision 2026-12-09, when two cascade-bound witnesses took about 17 s of the suite's
+ * 60.8 s on the reference runner, Verify run 48352734923).
+ */
+export const kernelTestGroups = [
+  { label: "kernel tests", suffix: ".test.ts", limit: budgetSeconds.tests },
+  { label: "kernel capacity tests", suffix: ".capacity-test.ts", limit: budgetSeconds.capacityTests },
+] as const;
+
+/** Guard 15: every file of `files` named as a test is in exactly one timed group, and every group has a file (guard 23). */
+export function kernelTestGroupFindings(files: readonly string[]): string[] {
+  const tests = files.filter((file) => file.endsWith("test.ts"));
+  const findings = tests.flatMap((file) => {
+    const groups = kernelTestGroups.filter(({ suffix }) => file.endsWith(suffix)).length;
+    return groups === 1 ? [] : [`G15 packages/kernel/test/${file}: in ${String(groups)} timed test groups, not 1`];
+  });
+  for (const { label, suffix } of kernelTestGroups) {
+    if (!tests.some((file) => file.endsWith(suffix))) findings.push(`G23: no kernel test file is in the ${label} group (*${suffix})`);
+  }
+  return findings;
+}
+
 function measureTypeScript(): string[] {
   const scale = runnerScale(process.env);
   const run = (command: string, args: readonly string[], label: string, limit: number): string[] => {
@@ -545,8 +569,10 @@ function measureTypeScript(): string[] {
   return [
     ...scale.findings,
     ...run("./node_modules/.bin/tsc", ["-p", "packages/kernel/tsconfig.json", "--noEmit"], "kernel type check", budgetSeconds.typeCheck),
+    ...kernelTestGroupFindings(readdirSync(path.join(repositoryRoot, "packages/kernel/test"))),
     // Node expands the glob itself; a file list here would be a census guard 14 forbids.
-    ...run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", "packages/kernel/test/*.test.ts"], "kernel tests", budgetSeconds.tests),
+    ...kernelTestGroups.flatMap(({ label, suffix, limit }) =>
+      run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", `packages/kernel/test/*${suffix}`], label, limit)),
   ];
 }
 

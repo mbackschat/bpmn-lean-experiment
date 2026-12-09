@@ -27,7 +27,8 @@ const unitTests = path.join(projectRoot, "packages/kernel/test");
 
 /** Every case the unit suite records, once each, in recording order. */
 async function recordedCases(directory: string): Promise<ReadonlyArray<Recorded>> {
-  const files = (await readdir(unitTests)).filter((file) => file.endsWith(".test.ts")).sort();
+  // Guard 15 times the capacity witnesses apart (`kernelTestGroups`); Lean answers them as it answers the rest.
+  const files = (await readdir(unitTests)).filter((file) => file.endsWith(".test.ts") || file.endsWith(".capacity-test.ts")).sort();
   await mkdir(directory, { recursive: true });
   // The runner marks its own children with NODE_TEST_CONTEXT; a nested `node --test` that inherits it reports to this
   // runner instead of running its files.
