@@ -169,7 +169,8 @@ def publicTransition (program : Program) (transition : Transition) : Transition 
       { fact with occurrence := publicKey program fact.occurrence, parent := fact.parent.map (publicKey program) }
     ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal)
     ready := transition.ready.map (publicKey program)
-    activated := (transition.activated.filter (program.publishesOccurrences ·.element)).map (publicKey program)
+    activated := (transition.activated.filter fun key => program.publishesOccurrences key.element && key.role != .job).map
+      (publicKey program)
     instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) } }
 
 def publicFailure (program : Program) (failure : InstanceFailure) : InstanceFailure :=
@@ -201,11 +202,13 @@ def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOcc
     view := currentInputs state item item.kind.view }
 
 /-- The journal as published: no start or end of an occurrence its element does not publish (`Program.publishesOccurrences`,
-the observation contract's Link exception), and no transition acting on such an element once nothing is left in it. -/
+the observation contract's Link exception), none of a job's anchor, which stands for no activity instance (CIB's job has
+none, DECISIONS-J item 7), and no transition acting on such an element once nothing is left in it. -/
 def publicJournal (program : Program) (journal : List Transition) : List Transition :=
   journal.filterMap fun transition =>
-    let started := transition.started.filter (program.publishesOccurrences ·.occurrence.element)
-    let ended := transition.ended.filter (program.publishesOccurrences ·.1.element)
+    let started := transition.started.filter fun fact =>
+      program.publishesOccurrences fact.occurrence.element && fact.occurrence.role != .job
+    let ended := transition.ended.filter fun (key, _) => program.publishesOccurrences key.element && key.role != .job
     let ready := transition.ready.filter (program.publishesOccurrences ·.element)
     if transition.element.all program.publishesOccurrences || !started.isEmpty || !ended.isEmpty || !ready.isEmpty then
       some (publicTransition program { transition with started, ended, ready })

@@ -63,6 +63,7 @@ def occurrenceFromJson (json : Json) : Except String OccurrenceRef := do
   let role ← match ← ((json.getObjVal? "role").toOption.mapM (·.getStr?)) with
     | none => pure ActivationRole.element
     | some "multiInstanceBody" => pure .multiInstanceBody
+    | some "job" => pure .job
     | some other => throw s!"unknown occurrence role {other}"
   pure { processInstanceId := ← json.getObjValAs? String "processInstanceId"
          element := ⟨← json.getObjValAs? String "elementId"⟩, activation := ← json.getObjValAs? Nat "activation", role }

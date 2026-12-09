@@ -3,7 +3,7 @@
  * one typed detail per `OpenKind`, and `WaitView`, the uniform reading of an open wait. Part of `state.ts`, which
  * re-exports it.
  */
-import { assertNever, type QName, type TimerRecurrence, type Value } from "../il/types.js";
+import { assertNever, type FlowId, type QName, type TimerRecurrence, type Value } from "../il/types.js";
 
 export type Binding = readonly [string, Value];
 
@@ -154,13 +154,25 @@ export function suspensionOf(record: { readonly suspension?: StoredSuspension })
   return record.suspension ?? SuspensionState.Active;
 }
 
+/** Which side of its element a job stands on (Lean's `JobPhase`). */
+export enum JobPhaseTag { Before = "before", After = "after" }
+
 /**
- * The job of an `asyncBefore` continuation no effect stands for, which the kernel runs as an input of its own (AD8): due
- * at `dueMs`, with `retries` the executions left once one failed, `failures` its incidents and `suspension` whether it is
- * suspended (`suspensionOf`). No feature opens a job item until the job model's stage fills `Hooks.failJob`; the shape is
- * here so that stage changes no state shape.
+ * Lean's `JobPhase`: `Before` stands in place of an arrival by `incoming`, which its job input makes afresh; `After` stands
+ * once the element's occurrence completed, and its job input moves a fresh token on `flow`, one job per flow the
+ * completion left by (CIB-EXT-0027). Identifying data only: neither carries a request or a continuation.
+ */
+export type JobPhase =
+  | { readonly tag: JobPhaseTag.Before; readonly incoming: FlowId }
+  | { readonly tag: JobPhaseTag.After; readonly flow: FlowId };
+
+/**
+ * The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8): an
+ * open item on its element's job counter (`ActivationRole.Job`) standing at `phase`, due at `dueMs`, with `retries` the
+ * executions left once one failed, `failures` its incidents and `suspension` whether it is suspended (`suspensionOf`).
  */
 export interface JobDetail {
+  readonly phase: JobPhase;
   readonly dueMs: number;
   readonly retries: number | null;
   readonly failures: number;

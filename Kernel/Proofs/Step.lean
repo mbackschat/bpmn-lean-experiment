@@ -77,7 +77,7 @@ theorem exclusiveArrival : ExclusiveArrival := by
   obtain ⟨reached, reachedTarget, begun_⟩ := Laws.Step.arrive_ok arrived
   have same : reached = gateway := Option.some.inj (reachedTarget.symm.trans target)
   subst same
-  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := Laws.Step.begin_ok begun_
+  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, _, ⟨dispatched, written⟩⟩⟩⟩ := Laws.Step.begin_ok begun_
   obtain ⟨_, unwritten⟩ := (Laws.Step.writeStart_ok written).resolve_right fun ⟨nonempty, _⟩ => nonempty (by simp)
   subst unwritten
   have fresh := Laws.State.beginOccurrence_fresh (state := { state with issuing := unit, issueNext := 0 })
@@ -231,7 +231,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
     cases start : (program.element? item.element).bind (·.start?) with
     | none => rfl
     | some _ =>
-      obtain ⟨_, _, _, ⟨effect, incident, _⟩⟩ := formed.typed item member (by rw [start]; rfl)
+      obtain ⟨_, _, _, ⟨effect, incident⟩⟩ := formed.typed item member (by rw [start]; rfl)
       rw [effect, incident] at waits
       simp at waits
   activity element _ _ typed := by
@@ -278,6 +278,11 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.emit_wellFormed formed flows (List.mem_map.mpr ⟨entry, inside, named⟩)
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
+  openJob _ element _ detail formed stands _ anchorable := by
+    obtain ⟨entry, inside, named⟩ := stands
+    exact Laws.State.openSubscription_wellFormed formed (.job detail) element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (fun _ none => by cases none) false (Laws.State.job_awaits detail) .job
+      (fun evented => by rw [anchorable.unevented] at evented; cases evented) nofun
 
 /-- Flow's join operations record (`Laws.Flow.JoinOps`) of `WellFormed`, what a join completes having settled. -/
 theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws.State.Settled where
@@ -646,6 +651,10 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       (fired_hangs formed member) item.passive (Laws.State.triggers_await.1 detail)
     exact fired_begin reopened kept start element writes
   bareBegin _ item _ _ formed member _ := bareBegin_wellFormed formed rfl (formed.owned.itemScopes item member) .flow
+  jobBegin _ item _ formed member _ :=
+    have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+    bareBegin_wellFormed (fired_complete closed fired (.flows []) [] .outward) rfl
+      (by rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact formed.owned.itemScopes item member) .flow
 
 /-- The compensation hooks' operations record (`Laws.Compensation.CompensationOps`) of `WellFormed`. -/
 theorem compensationOps : Laws.Compensation.CompensationOps program (Laws.State.WellFormed program) where

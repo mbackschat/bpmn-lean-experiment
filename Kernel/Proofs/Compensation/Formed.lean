@@ -248,10 +248,10 @@ theorem Formed.enter {precedes : Compensable → Compensable → Prop} {program 
 
 /-- A reservation keeps `Formed`: it changes only the occurrences, the counter of its key and the issue counter. -/
 theorem Formed.reserve {precedes : Compensable → Compensable → Prop} {program : Program} {s : State}
-    (formed : Formed precedes s) (well : WellFormed program s) (element : ElementId) (scope : ScopeOccurrenceId) :
-    Formed precedes (s.reserve element scope).1 := by
-  have made := Laws.State.reserve_reserves s element scope
-  refine formed.shrink (fun x present _ => ⟨by rwa [scopeIds, made.scopes] at present, made.instances x⟩) (Nat.le_of_eq ((Laws.State.positions_kept s).1 element scope).symm)
+    (formed : Formed precedes s) (well : WellFormed program s) (element : ElementId) (scope : ScopeOccurrenceId)
+    (role : ActivationRole := .element) : Formed precedes (s.reserve element scope role).1 := by
+  have made := Laws.State.reserve_reserves s element scope role
+  refine formed.shrink (fun x present _ => ⟨by rwa [scopeIds, made.scopes] at present, made.instances x⟩) (Nat.le_of_eq ((Laws.State.positions_kept s).1 element scope role).symm)
     (.of_same (congrArg (List.map ScopeOccurrence.id) made.scopes) made.scopeOrdinals (made.table well.issuer))
     (fun _ held => (made.activated well.activations).counted well.issuer held) (by rw [made.slots]; exact .refl _)
     (by rw [made.slots]; exact .refl _) (fun record member => ?_) (by rw [made.signals]; exact .refl _)
@@ -789,6 +789,7 @@ the thrower's, was issued. -/
 theorem formed_occursAlongside (program : Program) (precedes : Compensable → Compensable → Prop) :
     OccursAlongside program (Formed precedes) where
   reserve s element scope well _ _ _ kept := kept.reserve well element scope
+  reserveJob s element scope well _ _ _ kept := kept.reserve well element scope .job
   occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate s scope activity trigger leave element at_ resumed _ source _ kept :=
     formed_compensate program precedes s scope activity trigger leave element at_ resumed source kept

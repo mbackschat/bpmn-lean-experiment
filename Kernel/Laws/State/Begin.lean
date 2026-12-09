@@ -120,6 +120,7 @@ theorem reserve_wellFormed {state : State} (formed : WellFormed program state) (
   (reserve_reserves state element scope).wellFormed formed stands
     ((reserve_reserves state element scope).busy formed.busy formed.distinct.occurrencesKeyed)
     ((reserve_reserves state element scope).reach formed.reach) (reserve_refs formed.refs element scope)
+    (fun _ => rfl) nofun
 
 /-- Starting an occurrence that no queued begin names and no open item waits on. -/
 theorem startReserved_wellFormed {state : State} (formed : WellFormed program state) {occurrence : Occurrence}

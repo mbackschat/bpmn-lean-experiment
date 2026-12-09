@@ -408,6 +408,10 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
     ⟨(runsFramed_occursAlongside program).reserve s element scope formed stands reservable (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
       fun apart =>
       (kept.2 apart).reserve formed (reservable_unlooped apart reservable) stands.mem⟩
+  reserveJob s element scope formed stands anchorable anchored kept :=
+    ⟨(runsFramed_occursAlongside program).reserveJob s element scope formed stands anchorable
+      (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
+      fun apart => (kept.2 apart).reserve formed (jobAnchorable_unlooped anchorable) stands.mem .job⟩
   occur s element scope leave writes rule formed source anchored kept :=
     ⟨(runsFramed_occursAlongside program).occur s element scope leave writes rule formed
       (source.imp_right fun ⟨held, kept, queued⟩ => ⟨held, kept.1, queued⟩) (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1, fun apart =>

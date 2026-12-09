@@ -4,7 +4,7 @@
  * effect result, which CIB runs in a job or in the command that reached the effect, one naming CIB's reserved
  * identifier `*` (`EnsureUtil.java:339-345`), and one outside the value bounds. An effect and a thrown Signal's intent
  * record the issuer of the unit that opened or threw them, none behind the effect's own `asyncBefore`; behind an
- * earlier boundary of the same input the kernel cannot tell CIB's user from none, so it does not record one.
+ * earlier Activity's `asyncBefore` the job's run opens it, which carries none.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -119,9 +119,11 @@ test("an effect records the issuer of the input that opened it, none behind its 
   assert.deepEqual(effectDetails(committed(run(service(true), null, startAs(alice)))), [null]);
 });
 
-test("an effect behind an earlier boundary of an input carrying an issuer is unsupported", () => {
-  assert.deepEqual(failure(run(behindBoundary, null, startAs(alice))), { tag: "unsupported", code: "issuer-after-async-boundary" });
-  assert.deepEqual(effectDetails(committed(run(behindBoundary, null, startAs()))), [null]);
+test("an effect behind an earlier Activity's asyncBefore is opened by the job's run, which records no issuer", () => {
+  const started = committed(run(behindBoundary, null, startAs(alice)));
+  assert.deepEqual(effectDetails(started), []);
+  const job = { kind: "timerFire", commandId: "job", logicalTimeMs: 0, occurrence: { ...at("A"), role: "job" } };
+  assert.deepEqual(effectDetails(committed(run(behindBoundary, started, job))), [null]);
 });
 
 test("a thrown Signal's intent carries the thrower's issuer", () => {

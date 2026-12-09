@@ -1,8 +1,9 @@
 /**
- * An input whose closure fails after it crossed an asynchronous continuation is `unsupported`, not rolled back
- * (CIB-EXT-0027 in docs/CIB-BPMN-RELATION-REGISTER.md): CIB commits the part before the boundary and fails only the job
- * after it. The failure is an Exclusive Gateway with no true condition and no default, which rolls a synchronous closure
- * back (CIB-INT-0003); the controls show the marks alone change nothing and a failure before the boundary still rolls back.
+ * An asynchronous continuation of an Activity stands as a job (PLAN:J design D), so an input whose closure would fail
+ * after it commits the part before the boundary and leaves the job, as CIB does (CIB-EXT-0027 in
+ * docs/CIB-BPMN-RELATION-REGISTER.md); the job's run then meets the failure. The failure is an Exclusive Gateway with no
+ * true condition and no default, which rolls a synchronous closure back (CIB-INT-0003); the controls show the marks alone
+ * change nothing and a failure before the boundary still rolls back.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -77,15 +78,14 @@ const startOnly = { ...scenario, stimuli: [scenario.stimuli[0]] };
 const commandOutcome = (json: Json): unknown =>
   (runScenario(json, startOnly) as { trace: ReadonlyArray<Json> }).trace.find((entry) => entry["kind"] === "command")?.["outcome"];
 
-test("a closure that fails after an asyncBefore Activity began is unsupported", () => {
+test("a closure that would fail after an asyncBefore Activity commits up to its job", () => {
   const marked = program(["Task", "Choice"], { before: true, after: false });
-  assert.deepEqual(startFailure(marked), { tag: "unsupported", code: "async-boundary-failure" });
-  assert.equal(commandOutcome(marked), "unsupported");
+  assert.equal(startFailure(marked), "committed");
+  assert.equal(commandOutcome(marked), "committed");
 });
 
-test("a closure that fails after an asyncAfter Activity completed is unsupported", () => {
-  assert.deepEqual(startFailure(program(["Task", "Choice"], { before: false, after: true })),
-    { tag: "unsupported", code: "async-boundary-failure" });
+test("a closure that would fail after an asyncAfter Activity commits up to its job", () => {
+  assert.equal(startFailure(program(["Task", "Choice"], { before: false, after: true })), "committed");
 });
 
 test("without a mark, or failing before the boundary, the closure still rolls back", () => {

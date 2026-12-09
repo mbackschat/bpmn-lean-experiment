@@ -185,7 +185,7 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
   · refine .inr ⟨_, _, .inr (.inr (.inr fun state after transition => ?_)), timerJob_ok ran⟩
     split at transition
     · simp at transition
-    · exact ⟨_, _, .inl (Laws.Hooks.item?_mem ‹_›), transition⟩
+    · exact ⟨_, _, .inl (Laws.Hooks.item?_orElse_mem ‹_›), transition⟩
   · obtain ⟨reported, ran⟩ := effectContinuation_ok ran
     exact .inr ⟨_, _, .inr (.inl ⟨reported, rfl⟩), ran⟩
   · simp at ran

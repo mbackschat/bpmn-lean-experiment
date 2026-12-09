@@ -125,11 +125,11 @@ const stimulusCode = (occurrence: unknown): string => {
   return decoded.ok ? "accepted" : decoded.refusal.split(":")[0] ?? decoded.refusal;
 };
 
-test("the role is decoded when it names the body, and the element's own counter is spelled by absence only", () => {
+test("the role is decoded when it names the body or a job, and the element's own counter is spelled by absence only", () => {
   assert.equal(stimulusCode(instance), "accepted");
   assert.equal(stimulusCode(body), "accepted");
   assert.equal(stimulusCode({ ...instance, role: "element" }), "codec.malformed");
-  assert.equal(stimulusCode({ ...instance, role: "job" }), "codec.malformed");
+  assert.equal(stimulusCode({ ...instance, role: "job" }), "accepted");
   assert.equal(stimulusCode({ ...instance, role: 1 }), "codec.malformed");
 });
 

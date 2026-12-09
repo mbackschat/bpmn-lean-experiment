@@ -179,15 +179,15 @@ theorem recorded_fixed {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccu
 
 /-- A reservation keeps `Unstarted`: it moves the occurrences as `Laws.Step.EndsStep` says and keeps the draft's starts. -/
 theorem Unstarted.reserve {program : Program} {b s : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    (kept : Unstarted b s) (formed : WellFormed program s) (stands : scope ∈ Laws.State.scopeIds s) :
-    Unstarted b (s.reserve element scope).1 :=
-  kept.move (.ofEnds (Laws.Step.reserve_frame formed element stands)
-    (congrArg (·.started) (Laws.State.reserve_reserves s element scope).draft))
+    (kept : Unstarted b s) (formed : WellFormed program s) (stands : scope ∈ Laws.State.scopeIds s)
+    (role : ActivationRole := .element) : Unstarted b (s.reserve element scope role).1 :=
+  kept.move (.ofEnds (Laws.Step.reserve_frame formed element stands role)
+    (congrArg (·.started) (Laws.State.reserve_reserves s element scope role).draft))
 
 /-- A reservation keeps `Snapshots`: it keeps every body's record. -/
-theorem Snapshots.reserve {b s : State} (kept : Snapshots b s) (element : ElementId) (scope : ScopeOccurrenceId) :
-    Snapshots b (s.reserve element scope).1 :=
-  kept.shrink fun _ inside => (Laws.State.reserve_reserves s element scope).slots ▸ inside
+theorem Snapshots.reserve {b s : State} (kept : Snapshots b s) (element : ElementId) (scope : ScopeOccurrenceId)
+    (role : ActivationRole := .element) : Snapshots b (s.reserve element scope role).1 :=
+  kept.shrink fun _ inside => (Laws.State.reserve_reserves s element scope role).slots ▸ inside
 
 /-- The state operations keep `Unstarted`: each moves the occurrences and keys as `Laws.Step.EndsStep` says and keeps
 the draft's starts; the Multi-Instance ones as well, since it reads no body's record. -/
@@ -342,6 +342,8 @@ theorem since_frameAlongside (b : State) (program : Program) :
 theorem since_occursAlongside (b : State) (program : Program) :
     OccursAlongside program fun s => Unstarted b s ∧ Snapshots b s where
   reserve _ element scope formed stands _ _ kept := ⟨kept.1.reserve formed stands.mem, kept.2.reserve element scope⟩
+  reserveJob _ element scope formed stands _ _ kept :=
+    ⟨kept.1.reserve formed stands.mem .job, kept.2.reserve element scope .job⟩
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩

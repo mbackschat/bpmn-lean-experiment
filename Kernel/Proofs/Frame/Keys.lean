@@ -32,9 +32,9 @@ theorem Keyed.same {s t : State} (same : t.occurrences = s.occurrences) (held : 
   fun occurrence member => held occurrence (same ▸ member)
 
 /-- A reservation is keyed in the scope occurrence it is made in. -/
-theorem keyed_reserve {s : State} (held : Keyed s) (element : ElementId) (scope : ScopeOccurrenceId) :
-    Keyed (s.reserve element scope).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope
+theorem keyed_reserve {s : State} (held : Keyed s) (element : ElementId) (scope : ScopeOccurrenceId)
+    (role : ActivationRole := .element) : Keyed (s.reserve element scope role).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role
   intro occurrence member
   rcases reserves.mem_occurrences member with old | made
   · exact held occurrence old
@@ -86,6 +86,7 @@ theorem keyed_alongside : Alongside program Keyed :=
 
 theorem keyed_occurs : OccursAlongside program Keyed where
   reserve _ element scope _ _ _ _ held := keyed_reserve held element scope
+  reserveJob _ element scope _ _ _ _ held := keyed_reserve held element scope .job
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held

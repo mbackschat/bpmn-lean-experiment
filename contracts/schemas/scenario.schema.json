@@ -232,7 +232,8 @@
         },
         "role": {
           "enum": [
-            "multiInstanceBody"
+            "multiInstanceBody",
+            "job"
           ]
         }
       }

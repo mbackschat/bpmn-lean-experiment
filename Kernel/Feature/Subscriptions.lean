@@ -399,8 +399,31 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
       else afterFiring state item
     .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner }))
 
-/-- `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event. -/
+/-- An asynchronous continuation's job ran (PLAN:J design D): its item closes and its anchor, an unbegun reservation on the
+element's job counter, completes, whose facts the published journal drops (`Host.publicJournal`). An `after` job's
+anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
+`asyncAfter` its anchor's counter stood for (`Flow.leaveBy`); a `before` job's leaves by none, and the element begins
+afresh where the job stood, arriving by the flow the arrival came by. A flow the element does not list, or one that
+does not end at it, is an invariant failure. -/
+def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Outcome :=
+  let element := ctx.program.element? item.element
+  match job.phase with
+  | .after flow =>
+    if element.any (·.outgoing.contains flow) then
+      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows [flow]) [] .outward))
+    else .error (.semanticFailure .invariant "job-flow-unlisted")
+  | .before incoming =>
+    if ctx.program.target? incoming == some item.element then
+      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+        (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
+    else .error (.semanticFailure .invariant "job-arrival-elsewhere")
+
+/-- `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event, or the item is
+an asynchronous continuation's job (`fireJob`). -/
 def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : Fired) (state : State) : Outcome :=
+  match item.kind.view.job with
+  | some job => fireJob ctx item job state
+  | none =>
   match ctx.program.boundary? item.element with
   | some (_, boundary) => fireBoundary hooks ctx boundary item fired state
   | none =>

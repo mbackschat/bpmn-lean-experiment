@@ -116,6 +116,9 @@ def begin (hooks : Hooks) (ctx : Ctx) (request : BeginRequest) (state : State) :
   let some sourceType := ctx.program.sourceType? request.element | .error (.semanticFailure .invariant "begin-without-element")
   requireScope state request.scope
   let (state, occurrence) := state.beginOccurrence request (roleOf ctx.program request) sourceType
+  -- A job's anchor numbers on its element's job counter and only its job completes it (`Feature.Subscriptions.fireJob`);
+  -- no begin names one, which this check states in place of a state clause relating begins to anchors.
+  if occurrence.role == .job then .error (.semanticFailure .invariant "job-anchor-begun") else
   deferred ctx.program state do
     let entered ← dispatch hooks ctx occurrence { inner := request.inner } request.trigger state
     writeStart hooks ctx occurrence.id request.writes entered
@@ -161,8 +164,10 @@ def complete (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (wr
     let state ← deferred ctx.program (state.recordEnd key .completed) <| continueAfter hooks ctx occurrence leave writes state
     .ok (state.recordEnd key .completed)
 
-/-- A subscription an Activity opened goes back to its Activity; every other one to `Hooks.trigger`. -/
+/-- A subscription an Activity opened goes back to its Activity; every other one, an asynchronous continuation's job
+included, to `Hooks.trigger`. -/
 def fireItem (hooks : Hooks) (ctx : Ctx) (item : OpenItem) (fired : Fired) (state : State) : Outcome :=
+  if item.kind.view.job.isSome then hooks.trigger ctx item fired state else
   match (ctx.program.element? item.element).bind (·.activity?) with
   | some (header, payload) => hooks.triggerActivity ctx header payload item fired state
   | none => hooks.trigger ctx item fired state
@@ -602,7 +607,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
     let (item, fired) ← hooks.delivered ctx data state
     fireItem hooks ctx item fired state
   | .timerFire data => timerJob ctx.program.options.continuationFailure <| onRunning hooks ctx input before fun state =>
-    match item? ctx state data.occurrence (·.deadlineMs) with
+    match item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job) with
     | none => .error (.rejected "unknown-timer")
     | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
   | .effectResult data =>

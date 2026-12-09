@@ -107,6 +107,9 @@ function contextRole(role: ActivationRole): ScopeRole {
       return ScopeRole.CompensationContext;
     case ActivationRole.MultiInstanceBody:
       return ScopeRole.MultiInstanceBodyCompensationContext;
+    // A job's anchor is never begun, so it completes nothing a context restores.
+    case ActivationRole.Job:
+      return ScopeRole.CompensationContext;
   }
   return assertNever(role);
 }

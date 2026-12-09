@@ -423,14 +423,19 @@ theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state nex
     (ran : begin hooks ctx request state = .ok next) :
     ∃ sourceType begun occurrence entered, ctx.program.sourceType? request.element = some sourceType ∧
       state.beginOccurrence request (roleOf ctx.program request) sourceType = (begun, occurrence) ∧
+      occurrence.role ≠ .job ∧
       dispatch hooks ctx occurrence { inner := request.inner } request.trigger begun = .ok entered ∧
       writeStart hooks ctx occurrence.id request.writes entered = .ok next := by
   unfold begin at ran
   split at ran
   · rename_i sourceType known
     obtain ⟨_, _, ran⟩ := bind_ok ran
+    dsimp only at ran
+    split at ran
+    · cases ran
+    rename_i unjob
     obtain ⟨entered, dispatched, written⟩ := bind_ok (deferred_ok ran)
-    exact ⟨sourceType, _, _, entered, known, by simp, dispatched, written⟩
+    exact ⟨sourceType, _, _, entered, known, by simp, fun same => unjob (by rw [same]; rfl), dispatched, written⟩
   · simp at ran
 
 /-- A begin writes no start values, or writes them outward from the scope occurrence its occurrence owns. -/
@@ -452,6 +457,14 @@ theorem roleOf_event {program : Program} {request : BeginRequest}
   | none => simp [found] at event
   | some element => cases element <;> split <;> simp_all [Laws.IL.envelope?_event, Laws.IL.event?_activity,
       Laws.IL.event?_scope, Laws.IL.event?_gateway, Laws.IL.event?_start]
+
+/-- A begin never numbers on a job counter. -/
+theorem roleOf_notJob {program : Program} {request : BeginRequest} : roleOf program request ≠ .job := by
+  unfold roleOf
+  dsimp only
+  split
+  · simp
+  · split <;> simp
 
 /-- A body numbers apart exactly for an element with a Multi-Instance envelope begun as no instance. -/
 theorem roleOf_body {program : Program} {request : BeginRequest} : roleOf program request = .multiInstanceBody ↔
@@ -510,7 +523,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
         let (item, fired) ← hooks.delivered ctx data state
         fireItem hooks ctx item fired state
       | .timerFire data => timerJob ctx.program.options.continuationFailure <| onRunning hooks ctx input before fun state =>
-        match item? ctx state data.occurrence (·.deadlineMs) with
+        match item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job) with
         | none => .error (.rejected "unknown-timer")
         | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
       | .effectResult data =>
@@ -890,6 +903,8 @@ theorem fireItem_ok {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired
       hooks.triggerActivity ctx header payload item fired state = .ok after) ∨
       hooks.trigger ctx item fired state = .ok after := by
   unfold fireItem at ran
+  split at ran
+  · exact .inr ran
   split at ran <;> first | exact .inl ⟨_, _, ‹_›, ran⟩ | exact .inr ran
 
 /-- What `completeIdleScope` ran, which `completeIdleScope_ok` and `completeIdleScope_called` state. -/

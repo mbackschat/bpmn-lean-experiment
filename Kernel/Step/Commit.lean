@@ -114,7 +114,7 @@ def identityClaims (claims : List (Issue × ClaimSlot)) : List (Issue × ClaimSl
 index of the active slot it stands in, `none` for every other activation. -/
 def instanceItem? (state : State) (claim : Issue × ActivationSlot) : Option (OccurrenceId × Nat) :=
   match claim.2.role with
-  | .multiInstanceBody => none
+  | .multiInstanceBody | .job => none
   | .element => (state.occurrences.find? (·.activation == claim.1)).bind fun occurrence =>
     occurrence.continuation.body?.bind fun body => (state.slots.multiInstanceMap[body]?).bind fun record =>
       (record.instances.findIdx? fun

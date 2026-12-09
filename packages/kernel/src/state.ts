@@ -22,7 +22,7 @@ export {
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
   type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, type JobSubject, JobSubjectTag,
-  type StoredSuspension, SuspensionState, suspensionOf,
+  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
 export {
@@ -635,18 +635,21 @@ export function activate(state: State, processInstance: InstanceName, element: E
 }
 
 /**
- * A reservation for `element` in `scope`: issued and numbered now, begun only when its trigger arrives. Its key is fresh,
+ * A reservation for `element` in `scope`, numbered on its element's `role` counter: issued and numbered now, begun only when
+ * its trigger arrives; a job's anchor (`ActivationRole.Job`) begins only as its job's run completes it. Its key is fresh,
  * so it joins the occurrences without displacing one (`insertIfNew`, so that no state loses a record to it).
  */
-export function reserve(state: State, element: ElementId, scope: ScopeOccurrenceId): readonly [State, Occurrence] {
+export function reserve(
+  state: State, element: ElementId, scope: ScopeOccurrenceId, role: ActivationRole = ActivationRole.Element,
+): readonly [State, Occurrence] {
   const [keyed, id, ordinal] = issueOccurrence(state, scope, element);
-  const [issued, activation] = activate(keyed, instanceOf(state, scope), element, ActivationRole.Element);
+  const [issued, activation] = activate(keyed, instanceOf(state, scope), element, role);
   const occurrence: Occurrence = {
     id,
     element,
     scope,
     activation,
-    role: ActivationRole.Element,
+    role,
     position: ordinal,
     continuation: flowContinuation,
     incoming: null,
@@ -806,7 +809,10 @@ export function openItem(state: State, kind: OpenKind, occurrence: Occurrence): 
   return openItemKey(state, kind, occurrence)[0];
 }
 
-/** A subscription item for `element`, with a fresh reservation; `host` is the occurrence it hangs on. */
+/**
+ * A subscription item for `element`, with a fresh reservation numbered on the element's `role` counter (a job's on its job
+ * counter, `openJob`); `host` is the occurrence it hangs on.
+ */
 export function openSubscription(
   state: State,
   kind: OpenKind,
@@ -814,8 +820,9 @@ export function openSubscription(
   scope: ScopeOccurrenceId,
   host: OccurrenceId | null,
   passive: boolean,
+  role: ActivationRole = ActivationRole.Element,
 ): readonly [State, OpenItem] {
-  const [reserved, occurrence] = reserve(state, element, scope);
+  const [reserved, occurrence] = reserve(state, element, scope, role);
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Subscription);
   const item: OpenItem = { id, position, kind, element, scope, attachedTo: host, passive };

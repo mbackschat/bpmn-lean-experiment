@@ -621,8 +621,9 @@ theorem CallsFormed.entered (formed : WellFormed under s) (holds : CallsFormed p
 
 /-- Reserving an occurrence keeps the lane invariant: the reservation's identity is fresh, so it owns no called root. -/
 theorem CallsFormed.reserved (formed : WellFormed under s) (holds : CallsFormed program s) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) : CallsFormed program (s.reserve element scope).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope
+    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) (role : ActivationRole := .element) :
+    CallsFormed program (s.reserve element scope role).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role
   refine holds.carry (fun _ member _ => reserves.scopes ▸ member) fun root member _ call inside owned => ?_
   rcases reserves.mem_occurrences inside with old | new
   · exact .same old (reserves.instances _)
@@ -749,6 +750,7 @@ theorem callsFormed_stores (program : Program) : StoresAlongside program (CallsF
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the lane invariant. -/
 theorem callsFormed_occursAlongside (program : Program) : OccursAlongside program (CallsFormed program) where
   reserve _ element _ formed stands _ _ held := held.reserved formed element stands.mem
+  reserveJob _ element _ formed stands _ _ held := held.reserved formed element stands.mem .job
   occur _ element scope leave writes rule _ _ _ held := held.signal (.occur element scope leave writes rule)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := held.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _

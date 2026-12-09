@@ -25,7 +25,7 @@ import {
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
 import type { EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger } from "./types/message.js";
-import { type FormMetadata, type Work, workIsService, workIsUser, workReader, workReceive } from "./types/work.js";
+import { type FormMetadata, type Work, workIsService, workIsUser, workStandsAsJob, workReader, workReceive } from "./types/work.js";
 export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
   type ComplexBehavior, type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceBehavior, MultiInstanceMode,
@@ -883,6 +883,38 @@ export function elementBeginsImplicitly(element: Element): boolean {
   return elementIncoming(element).length === 0 && elementStart(element) === null && !elementIsCompensationActivity(element) && !eventSubProcess;
 }
 
+/** Whether the element is an embedded Sub-Process without a loop, the one scope kind whose marks stand as jobs. */
+function embeddedUnlooped(element: Element): ScopePayload | null {
+  const scope = elementScope(element);
+  return scope !== null && scopeKindStart(scope[1].kind) === null && scopeKindTransactionScope(scope[1].kind) === null &&
+    scope[1].envelope.multiInstance === null ? scope[1] : null;
+}
+
+/**
+ * Lean's `Element.jobStanding`: whether the element's asynchronous continuations stand as jobs of their own (PLAN:J design
+ * D): an Activity whose work does (`workStandsAsJob`) or an embedded Sub-Process, neither looping (DC8).
+ */
+export function elementJobStanding(element: Element): boolean {
+  const activity = elementActivity(element);
+  if (activity !== null) return workStandsAsJob(activity[1].work) && activity[1].envelope.multiInstance === null;
+  return embeddedUnlooped(element) !== null;
+}
+
+/** Lean's `Element.jobBefore`: whether an arrival at the element waits for its `asyncBefore` job. */
+export function elementJobBefore(element: Element): boolean {
+  return elementJobStanding(element) && (elementEnvelope(element)?.asyncBefore ?? false);
+}
+
+/**
+ * Lean's `Element.jobAfter`: whether its completion leaves by its `asyncAfter` jobs, any non-looping Activity's or
+ * embedded Sub-Process's, an effect's completion included.
+ */
+export function elementJobAfter(element: Element): boolean {
+  const activity = elementActivity(element);
+  if (activity !== null) return activity[1].envelope.multiInstance === null && activity[1].envelope.asyncAfter;
+  return embeddedUnlooped(element)?.envelope.asyncAfter ?? false;
+}
+
 /**
  * Whether `element` waits for an input before it completes, so a token that reaches it stops in its closure: a User,
  * Service or Receive Task, a Script or Business Rule Task whose result an external worker delivers, or a catching Event.
@@ -931,6 +963,15 @@ export function triggerUnlisted(trigger: Trigger): UnlistedTrigger | null { retu
 /** Whether a trigger is a Compensation Event's. */
 export function triggerIsCompensation(trigger: Trigger): boolean { return triggerView(trigger).compensation; }
 
+/** Lean's `ScopeKind.transactionScope?`: the transaction of a Transaction Sub-Process scope, if it is one. */
+export function scopeKindTransactionScope(kind: ScopeKind): TransactionScope | null {
+  switch (kind.tag) {
+    case ScopeKindTag.Transaction: return kind.payload;
+    case ScopeKindTag.Embedded: case ScopeKindTag.EventSubProcess: return null;
+  }
+  return assertNever(kind);
+}
+
 /** The start subscription of an Event Sub-Process scope, if it is one. */
 export function scopeKindStart(kind: ScopeKind): Subscription | null {
   switch (kind.tag) {
@@ -975,6 +1016,15 @@ export function programFlow(program: Program, id: FlowId): Flow | null {
 
 export function programTarget(program: Program, flow: FlowId): ElementId | null {
   return programFlow(program, flow)?.target ?? null;
+}
+
+/**
+ * Lean's `Program.jobAnchorable`: whether a job's anchor may number on the job counter of `id`: no Event, which numbers on
+ * its own counter only, and no looping element, whose marks DC8 keeps refused.
+ */
+export function programJobAnchorable(program: Program, id: ElementId): boolean {
+  const element = programElement(program, id);
+  return element === null || (elementEvent(element) === null && (elementEnvelope(element)?.multiInstance ?? null) === null);
 }
 
 export function programSource(program: Program, flow: FlowId): ElementId | null {

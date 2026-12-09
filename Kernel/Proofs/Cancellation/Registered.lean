@@ -95,7 +95,7 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
 
 /-- Flow's record beside `WellFormed`, an outflow's flows read off states that kept `srel` beside it. -/
 theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : FrameAlongside program rel srel)
-    (ops : Laws.Flow.FlowOps program (WellFormed program)) :
+    (occurs : OccursAlongside program rel) (ops : Laws.Flow.FlowOps program (WellFormed program)) :
     Laws.Flow.FlowOps program (fun s => WellFormed program s ∧ rel s) fun s => WellFormed program s ∧ srel s where
   emit s occurrence flows holds stands continues :=
     ⟨ops.emit s occurrence flows holds.1 stands (continues.mono fun _ held => held.1),
@@ -103,6 +103,11 @@ theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : Fr
   complete s occurrence leave writes rule holds member begun offered :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun (offered.mono fun _ held => held.1),
       side.complete s _ leave writes rule (.inl offered) holds.2⟩
+  openJob s element scope detail holds stands declared anchorable :=
+    ⟨ops.openJob s element scope detail holds.1 stands declared anchorable,
+      side.openJob occurs holds.1 holds.2 _ element scope none false
+        (by obtain ⟨entry, inside, named⟩ := stands; exact ⟨entry, inside, named⟩) anchorable
+        ⟨element, .inl rfl, .inl (.inr (.inr (.inl ⟨stands, declared⟩)))⟩⟩
 
 theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Flow.JoinOps program (WellFormed program) Laws.State.Settled) :
@@ -555,6 +560,18 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
   bareBegin s item element locals holds member linked :=
     ⟨ops.bareBegin s item element locals holds.1 member linked,
       side.signalBegin _ _ holds.1 (.fresh rfl rfl) (item_begins holds.1 member (fun _ => id) linked) holds.2⟩
+  jobBegin s item incoming holds member ends :=
+    have completed := ops.closeComplete s item (.flows []) [] holds.1 member fun _ same _ inside => by
+      cases same; cases inside
+    ⟨ops.jobBegin s item incoming holds.1 member ends,
+      side.signalBegin _ _ completed (.fresh rfl rfl)
+        ⟨item_anchored holds.1 member (fun _ inside => by
+            rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
+          fun _ _ none => (by cases none), fun _ same => by cases same; exact ends⟩
+        (side.complete _ _ _ _ _
+          (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
+            (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
+              cases same; cases inside) (side.closeItem holds.2 item.id))⟩
 
 theorem compensationOps_alongside {program : Program} (side : StoresAlongside program rel)
     (ops : Laws.Compensation.CompensationOps program (WellFormed program)) :
@@ -588,7 +605,7 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
   issuer program s holds := ops.issuer program s holds.1
   indexed program s holds := ops.indexed program s holds.1
   work _ := workOps_alongside (side _) (occurs _) (ops.work _)
-  flow _ := flowOps_alongside (side _) (ops.flow _)
+  flow _ := flowOps_alongside (side _) (occurs _) (ops.flow _)
   join _ := joinOps_alongside (side _) (ops.join _)
   starts _ := startsOps_alongside (side _) (ops.starts _)
   scopes _ := scopesOps_alongside (side _) (ops.scopes _)
@@ -622,6 +639,9 @@ theorem scopesKept_occursAlongside (before : State) (program : Program) :
     OccursAlongside program (ScopesKept before) where
   reserve s element scope formed _ _ _ kept :=
     have reserves := Laws.State.reserve_reserves s element scope
+    kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
+  reserveJob s element scope formed _ _ _ kept :=
+    have reserves := Laws.State.reserve_reserves s element scope .job
     kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
@@ -777,6 +797,7 @@ theorem endsKept_closureAlongside (b : State) (program : Program) :
 theorem endsKept_occursAlongside (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) :
     OccursAlongside program (Laws.Step.EndsKept b x) where
   reserve _ element _ formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem)
+  reserveJob _ element _ formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem .job)
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
@@ -806,7 +827,8 @@ theorem endsInv_contract (ops : Proofs.Step.RegisteredOps WellFormed) (b : State
 theorem endsInv_sourced (ops : Proofs.Step.RegisteredOps WellFormed) (b : State) (x : Option (OccurrenceId × OccurrenceKey)) :
     Laws.Step.HookContract Registry.hooks (Laws.Step.EndsInv b x) fun program s => WellFormed program s ∧ True :=
   Proofs.Step.registered_sourced (endsInv_contract ops b x) fun program =>
-    flowOps_alongside (endsKept_alongside b x program (srel := fun _ => True)).toFrameAlongside (ops.flow program)
+    flowOps_alongside (endsKept_alongside b x program (srel := fun _ => True)).toFrameAlongside
+      (endsKept_occursAlongside b x program) (ops.flow program)
 
 /-! ## The draft the registered hooks leave -/
 

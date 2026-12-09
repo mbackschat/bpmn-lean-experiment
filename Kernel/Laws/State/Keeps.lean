@@ -27,13 +27,13 @@ open Kernel
 /-! ## The reference index across a reservation and a begin (DC21, DC29) -/
 
 /-- A reservation puts its occurrence's key unless a record already stands under its identity, which it keeps. -/
-theorem reserve_refs {s : State} (indexed : RefsIndexed s) (element : ElementId) (scope : ScopeOccurrenceId)
-    (apart : KeysApart (key s) (s.reserve element scope).1.occurrenceMap) :
-    RefsBy (key s) (s.reserve element scope).1.refs (s.reserve element scope).1.occurrenceMap := by
-  obtain ⟨map, refs⟩ := reserve_refs_eq s element scope
+theorem reserve_refs {s : State} (indexed : RefsIndexed s) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element)
+    (apart : KeysApart (key s) (s.reserve element scope role).1.occurrenceMap) :
+    RefsBy (key s) (s.reserve element scope role).1.refs (s.reserve element scope role).1.occurrenceMap := by
+  obtain ⟨map, refs⟩ := reserve_refs_eq s element scope role
   rw [refs]
   rw [map] at apart ⊢
-  generalize (s.reserve element scope).2 = o at apart ⊢
+  generalize (s.reserve element scope role).2 = o at apart ⊢
   by_cases present : o.id ∈ s.occurrenceMap
   · have same : ∀ x, (s.occurrenceMap.insertIfNew o.id o)[x]? = s.occurrenceMap[x]? := fun x => by
       rw [Std.ExtTreeMap.getElem?_insertIfNew]
@@ -595,7 +595,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
       (∀ leave writes rule, Signal.complete item.id.occurrence leave writes rule ∉ allSignals s) ∧ AwaitsTrigger item.kind)
     (working : ¬ AwaitsTrigger item.kind → ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
       occurrence.begun = true)
-    (roled : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.role = .element)
+    (roled : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.role ≠ .multiInstanceBody)
     (positioned : ∀ unit index, item.position = .fresh unit index → s.issued[Issue.fresh unit index]? = some .position)
     (committed : item.id.ordinal.isFresh = false → item.position.isFresh = false ∧
       ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false) :
@@ -783,7 +783,7 @@ theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : 
     (begun_unnamed formed member begun) (fun attached => by simp at attached)
     (fun started => by simp [unstarted] at started)
     (fun _ found present same => by rw [nodup_map_eq formed.distinct.occurrences present member same]; exact begun)
-    fun found present same => by rw [nodup_map_eq formed.distinct.occurrences present member same]; exact role
+    fun found present same => by rw [nodup_map_eq formed.distinct.occurrences present member same, role]; nofun
 
 /-- A subscription opened in a scope occurrence that stands, hanging, if at all, on a begun occurrence there, keeps a
 state well-formed: its reservation is fresh, so no item and nothing queued names it. -/
@@ -791,12 +791,15 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {host : Option OccurrenceId}
     (hangs : ∀ id, host = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope) (passive : Bool)
-    (waits : AwaitsTrigger kind) : WellFormed program (s.openSubscription kind element scope host passive).1 := by
-  rw [openSubscription_eq]
-  have reserves := reserve_reserves s element scope
+    (waits : AwaitsTrigger kind) (role : ActivationRole := .element)
+    (roled : ((program.element? element).bind (·.event?)).isSome = true → role = .element := by exact fun _ => rfl)
+    (unbodied : role ≠ .multiInstanceBody := by nofun) :
+    WellFormed program (s.openSubscription kind element scope host passive role).1 := by
+  rw [openSubscription_eq s kind element scope host passive role]
+  have reserves := reserve_reserves s element scope role
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
-    (reserves.reach formed.reach) (reserve_refs formed.refs element scope)
-  generalize s.reserve element scope = pair at reserves reserved unnamed
+    (reserves.reach formed.reach) (reserve_refs formed.refs element scope role) roled unbodied
+  generalize s.reserve element scope role = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves reserved unnamed ⊢
   have positioned := issue_wellFormed reserved .position nofun
@@ -830,8 +833,8 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
   rcases reserves.mem_occurrences present with old | new
   · simp only at same
     exact absurd (same ▸ formed.issued.occurrences found old) fresh
-  · rw [new]
-    exact reserves.role
+  · rw [new, reserves.role]
+    exact unbodied
 
 /-- A begun occurrence that stands has settled. -/
 theorem begun_settled {s : State} (formed : WellFormed program s) {occurrence : Occurrence} (member : occurrence ∈ s.occurrences)

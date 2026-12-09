@@ -21,6 +21,8 @@ export function referenceJson(ref: OccurrenceRef): JsonValue {
       return reference;
     case ActivationRole.MultiInstanceBody:
       return { ...reference, role: "multiInstanceBody" };
+    case ActivationRole.Job:
+      return { ...reference, role: "job" };
   }
   return assertNever(role);
 }

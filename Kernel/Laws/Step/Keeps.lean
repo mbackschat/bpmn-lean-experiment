@@ -161,6 +161,7 @@ theorem dispatch_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurren
     (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
     (unowned : ∀ scope ∈ state.scopes, scope.occurrence ≠ some occurrence.id)
     (begunFrom : occurrence.role = .element → Laws.State.BegunFrom (inv ctx.program) state occurrence)
+    (unjob : occurrence.role ≠ .job)
     (ran : dispatch hooks ctx occurrence entry trigger state = .ok after) : inv ctx.program after := by
   rcases dispatch_unstarted ran with ⟨_, _, ran⟩ | ⟨_, _, _, body⟩ | ⟨unstarted, single, arrives⟩
   · exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
@@ -170,6 +171,7 @@ theorem dispatch_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurren
     cases body : occurrence.role
     · rfl
     · simpa [single body] using bodied body
+    · exact absurd body unjob
   cases arrives with
   | atStart ran => exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
   | atActivity named activity ran =>
@@ -188,7 +190,7 @@ theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
     {request : BeginRequest} {state after : State} (holds : inv ctx.program state) (admitted : Admitted state request)
     (origin : BeginOrigin pick inv ctx.program state request) (ran : begin hooks ctx request state = .ok after) :
     inv ctx.program after := by
-  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := begin_ok ran
+  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, unjob, ⟨dispatched, written⟩⟩⟩⟩ := begin_ok ran
   have begunHolds := phases.begin _ state request (roleOf ctx.program request) sourceType holds (begin_scope ran) admitted
     roleOf_event (fun body => (roleOf_body.mp body).1) rfl origin
   have begunMember := facts.begun state request (roleOf ctx.program request) sourceType
@@ -203,7 +205,7 @@ theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
       fun id reserved => (admitted.2.1 id (by simp [Laws.State.names, reserved])).1, role⟩
   have enteredHolds := dispatch_keeps contract begunHolds.1 begunMember.1 begunMember.2 begunHolds.2
     (phases.bodied _ _ _ begunHolds.1 begunMember.1) newest unrun unowned
-    (fun role => ⟨state, request, _, sourceType, holds, throws role, made⟩) dispatched
+    (fun role => ⟨state, request, _, sourceType, holds, throws role, made⟩) unjob dispatched
   rcases writeStart_ok written with ⟨_, same⟩ | ⟨_, _, owned, ran⟩
   · exact same ▸ enteredHolds
   · exact (contract.writeOutputs _ _ _ _ _ _ enteredHolds (facts.localScope _ _ _ owned) ran).1

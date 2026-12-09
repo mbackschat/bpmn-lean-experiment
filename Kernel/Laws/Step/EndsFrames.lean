@@ -241,8 +241,9 @@ theorem enterCalled_frame (formed : WellFormed program s) (called : Program) {ca
 /-- A reservation in a scope occurrence that stands is a fresh occurrence under a key never issued, whose public key
 the counters had not issued. -/
 theorem reserve_frame (formed : WellFormed program s) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) : EndsStep s (s.reserve element scope).1 none := by
-  have reserves := Laws.State.reserve_reserves s element scope
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (role : ActivationRole := .element) :
+    EndsStep s (s.reserve element scope role).1 none := by
+  have reserves := Laws.State.reserve_reserves s element scope role
   have activated := reserves.activated formed.activations
   refine .quiet reserves.instanceId (reserves.occurrenceGrows formed.issuer) (countsGrow_activated activated)
     (reserves.table formed.issuer) (by simp [endKeys, reserves.transitions, reserves.draft]) (fun o' inside => ?_) fun o member _ => ?_

@@ -87,6 +87,7 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   closeBegin s _ _ _ same _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
   reopenBegin s _ _ _ _ same _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   bareBegin s _ _ _ same _ _ := by rw [signal_journal]; exact same
+  jobBegin s _ _ same _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
 
 /-- Subscriptions' operations keep whatever holds of the draft. -/
 theorem subscriptionsOps_draft (program : Program) (keeps : Draft → Prop) :

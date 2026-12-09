@@ -316,13 +316,14 @@ theorem NumberedBy.addOne {below : Issue → Issue → Prop} {program : Program}
 queued begin holds. -/
 theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : Program} {s : State} {element : ElementId} {scope : ScopeOccurrenceId}
     (formed : WellFormed other s) (unlooped : ∀ loop, ¬ LoopOf program element loop) (stands : scope ∈ scopeIds s)
-    (held : NumberedBy below program s) : NumberedBy below program (s.reserve element scope).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope
-  have unnamed : ∀ request, Laws.State.Queued s request → (s.reserve element scope).2.id ∉ Laws.State.names request :=
+    (held : NumberedBy below program s) (role : ActivationRole := .element) :
+    NumberedBy below program (s.reserve element scope role).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role
+  have unnamed : ∀ request, Laws.State.Queued s request → (s.reserve element scope role).2.id ∉ Laws.State.names request :=
     fun request queued named => by
       exact reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)
         ((formed.claimed.named request queued).2 _ named).1
-  refine held.addOne (o := (s.reserve element scope).2) ⟨fun x inside => ?_, reserves.scopes,
+  refine held.addOne (o := (s.reserve element scope role).2) ⟨fun x inside => ?_, reserves.scopes,
     congrArg (·.multiInstances) reserves.slots, reserves.queues,
     congrArg (·.compensation.runs) reserves.slots, fun body same => ?_, fun run member _ named _ => ?_,
     fun _ => reserves.continued, fun request inQueue named _ _ _ _ _ => ?_⟩
@@ -360,10 +361,11 @@ structure SlotsOwned (s : State) : Prop where
   bodyOwns : ∀ run ∈ s.slots.multiInstances, BodyOwns s run
   unowned : ∀ run ∈ s.slots.multiInstances, InstancesUnowned s run
 
-/-- A role that is no body's is the element role. -/
-theorem role_element : ∀ role : ActivationRole, role ≠ .multiInstanceBody → role = .element
-  | .element, _ => rfl
-  | .multiInstanceBody, other => absurd rfl other
+/-- A role that is neither a body's nor a job's is the element role. -/
+theorem role_element : ∀ role : ActivationRole, role ≠ .multiInstanceBody → role ≠ .job → role = .element
+  | .element, _, _ => rfl
+  | .multiInstanceBody, other, _ => absurd rfl other
+  | .job, _, other => absurd rfl other
 
 /-- Two running bodies with one active instance scope occurrence are one: the scope occurrence lies directly below each
 body's own, which its body occurrence owns, and bodies are keyed by their occurrence. -/
@@ -398,7 +400,7 @@ theorem slot_instance {program : Program} {s : State} (formed : WellFormed progr
 /-- An instance begun from a queue: its role is the element role. -/
 theorem roleOf_instance {program : Program} {request : BeginRequest} {body : OccurrenceId}
     (on : request.continuation = .multiInstance body) : Step.roleOf program request = .element :=
-  role_element _ fun roled => absurd on ((Laws.Step.roleOf_body.mp roled).2 body)
+  role_element _ (fun roled => absurd on ((Laws.Step.roleOf_body.mp roled).2 body)) Laws.Step.roleOf_notJob
 
 /-- A begin that begins no instance, of an element with a Multi-Instance envelope, numbers apart as a body. -/
 theorem roleOf_other {program : Program} {request : BeginRequest}

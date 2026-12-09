@@ -19,7 +19,8 @@ def referenceJson (ref : OccurrenceRef) : Json :=
     ("activation", toJson ref.activation)] ++
     match ref.role with
     | .element => []
-    | .multiInstanceBody => [("role", Json.str "multiInstanceBody")])
+    | .multiInstanceBody => [("role", Json.str "multiInstanceBody")]
+    | .job => [("role", Json.str "job")])
 
 /-- A present value, or JSON null: the schema's nullable members. -/
 def nullable {α : Type} (value : Option α) (encode : α → Json) : Json :=

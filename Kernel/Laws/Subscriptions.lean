@@ -131,6 +131,12 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   bareBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
     Laws.Flow.Linked program item.element element →
     inv (state.signal (.begin { element, scope := item.scope, writes }))
+  /-- An asynchronous continuation's `before` job ran (`Feature.Subscriptions.fireJob`): its item closed, its anchor
+  completed by no flow, and its element begun afresh in the item's scope occurrence, arriving by a flow that ends there. -/
+  jobBegin : ∀ state item incoming, inv state → item ∈ itemList state.openItems →
+    program.target? incoming = some item.element →
+    inv (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+      (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
 
 /-- A monadic left fold in `Except` keeps what each step keeps of the items folded. -/
 private theorem foldlM_holds {α β : Type} {holds : β → Prop} {f : β → α → Except Failure β} :
@@ -581,6 +587,30 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
     (holds : inv state) (member : item ∈ itemList state.openItems)
     (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) : inv after := by
   unfold Feature.Subscriptions.trigger at ran
+  split at ran
+  · rename_i job _
+    unfold Feature.Subscriptions.fireJob at ran
+    dsimp only at ran
+    split at ran
+    · rename_i flow _
+      split at ran
+      · rename_i listed
+        cases ran
+        refine ops.closeComplete _ _ _ _ holds member fun _ same chosen inside => ?_
+        cases same
+        rcases List.mem_singleton.mp inside with rfl
+        cases found : ctx.program.element? item.element with
+        | none => rw [found] at listed; cases listed
+        | some element =>
+          rw [found] at listed
+          exact .inl ⟨element, found, .inl (List.contains_iff_mem.mp listed)⟩
+      · cases ran
+    · rename_i incoming _
+      split at ran
+      · rename_i ends
+        cases ran
+        exact ops.jobBegin _ _ _ holds member (beq_iff_eq.mp ends)
+      · cases ran
   split at ran
   · obtain ⟨bounded, named⟩ := Laws.IL.boundary?_boundaryOf ‹ctx.program.boundary? item.element = some _›
     unfold Feature.Subscriptions.fireBoundary at ran

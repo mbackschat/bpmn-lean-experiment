@@ -231,6 +231,7 @@ def cascadeInstanceId (commandId : String) (deploymentId : Nat) (startEvent : St
   let role := match emitter.role with
     | .element => ""
     | .multiInstanceBody => ":multiInstanceBody"
+    | .job => ":job"
   let key := s!"{emitter.processInstanceId.utf8ByteSize}:{emitter.processInstanceId}:" ++
     s!"{emitter.element.value.utf8ByteSize}:{emitter.element.value}:{emitter.activation}{role}"
   s!"{startedInstanceId commandId deploymentId startEvent}:{key.utf8ByteSize}:{key}"

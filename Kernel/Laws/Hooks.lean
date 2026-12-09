@@ -151,6 +151,20 @@ theorem item?_mem {α : Type} {ctx : Ctx} {state : State} {occurrence : Occurren
   cases same
   exact itemDetail?_mem made
 
+/-- An item one of two lookups finds is open. -/
+theorem item?_orElse_mem {α β : Type} {ctx : Ctx} {state : State} {occurrence : OccurrenceRef}
+    {first : WaitView → Option α} {second : WaitView → Option β} {item : OpenItem}
+    (found : (item? ctx state occurrence first <|> item? ctx state occurrence second) = some item) :
+    item ∈ itemList state.openItems := by
+  cases taken : item? ctx state occurrence first with
+  | some found' =>
+    rw [taken] at found
+    cases found
+    exact item?_mem taken
+  | none =>
+    rw [taken] at found
+    exact item?_mem found
+
 /-- The start `chooseStart` picks is one of the fired starts. -/
 theorem chooseStart_mem {named : Option ElementId} {fired : List ElementId} {start : ElementId}
     (chosen : chooseStart named fired = .ok start) : start ∈ fired := by

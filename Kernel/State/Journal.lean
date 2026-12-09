@@ -71,5 +71,7 @@ def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=
     -- handler (`compensation.handlerMultiInstance`).
     | .element, some loop => (loop.asyncBefore, loop.asyncAfter)
     | .element, none => (envelope.asyncBefore, envelope.asyncAfter)
+    -- A job's anchor carries no asynchronous mark of its element.
+    | .job, _ => (false, false)
 
 end Kernel

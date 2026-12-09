@@ -187,6 +187,7 @@ function occurrenceRoleOf(json: unknown): Decoded<ActivationRole> {
 
 const occurrenceRoles = kindTable<Exclude<ActivationRole, ActivationRole.Element>, ActivationRole>({
   [ActivationRole.MultiInstanceBody]: ActivationRole.MultiInstanceBody,
+  [ActivationRole.Job]: ActivationRole.Job,
 });
 
 /** A refusal raised inside a decoder and returned by `decoding`: Lean's `Except` early exit. */

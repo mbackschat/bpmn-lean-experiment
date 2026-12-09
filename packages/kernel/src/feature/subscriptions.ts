@@ -37,6 +37,7 @@ import {
   programChildren,
   programElement,
   programTarget,
+  elementOutgoing,
   valueSourceLiteral,
   type Boundary,
   type ElementId,
@@ -70,6 +71,8 @@ import {
   failedWith,
   initial,
   leaveFlows,
+  JobPhaseTag,
+  type JobDetail,
   leaveOutgoing,
   messageChannelEquals,
   occurrenceOf,
@@ -721,8 +724,38 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   }));
 }
 
-/** `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event. */
+/**
+ * Lean's `fireJob`: an asynchronous continuation's job ran (PLAN:J design D): its item closes and its anchor, a reservation
+ * on the element's job counter, completes, whose facts the published journal drops (`publicJournal`). An `After` job's
+ * anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
+ * `asyncAfter` its anchor's counter stood for (`leaveBy`); a `Before` job's leaves by none, and the element begins afresh
+ * where the job stood, arriving by the flow the arrival came by. A flow the element does not list, or one that does not
+ * end at it, is an invariant failure.
+ */
+function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcome {
+  const element = programElement(ctx.program, item.element);
+  const phase = job.phase;
+  switch (phase.tag) {
+    case JobPhaseTag.After:
+      return element !== null && elementOutgoing(element).includes(phase.flow)
+        ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([phase.flow]), [], WriteRule.Outward)))
+        : semanticFailure(SemanticCause.Invariant, "job-flow-unlisted");
+    case JobPhaseTag.Before:
+      return programTarget(ctx.program, phase.incoming) === item.element
+        ? committed(signal(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)),
+          { tag: SignalTag.Begin, request: beginRequest({ element: item.element, scope: item.scope, incoming: phase.incoming }) }))
+        : semanticFailure(SemanticCause.Invariant, "job-arrival-elsewhere");
+  }
+  return assertNever(phase);
+}
+
+/**
+ * `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event, or the item is an
+ * asynchronous continuation's job (`fireJob`).
+ */
 export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fired: Fired, state: State): Outcome {
+  const job = openKindView(item.kind).job;
+  if (job !== null) return fireJob(ctx, item, job, state);
   const boundary = programBoundary(ctx.program, item.element);
   if (boundary !== null) return fireBoundary(hooks, ctx, boundary[1], item, fired, state);
   const element = programElement(ctx.program, item.element);

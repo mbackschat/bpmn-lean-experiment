@@ -115,11 +115,20 @@ inductive SuspensionState where
   | suspended
   deriving DecidableEq
 
-/-- The job of an `asyncBefore` continuation no effect stands for, which the kernel runs as an input of its own (AD8):
-due at `dueMs`, with `retries` the executions left once one failed, `failures` its incidents and `suspension` whether
-it is suspended. No feature opens a job item until the job model's stage fills `Hooks.failJob`; the shape is here so
-that stage changes no state shape. -/
+/-- Which side of its element an asynchronous continuation's job stands on, and the flow it resumes by: `before` stands
+in place of an arrival by `incoming`, which its job input makes afresh; `after` stands once the element's occurrence
+completed, and its job input moves a fresh token on `flow`, one job per flow the completion left by (CIB-EXT-0027).
+Identifying data only: neither carries a request or a continuation. -/
+inductive JobPhase where
+  | before (incoming : FlowId)
+  | after (flow : FlowId)
+  deriving DecidableEq
+
+/-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):
+an open item on its element's job counter (`ActivationRole.job`) standing at `phase`, due at `dueMs`, with `retries`
+the executions left once one failed, `failures` its incidents and `suspension` whether it is suspended. -/
 structure JobDetail where
+  phase : JobPhase
   dueMs : Nat
   retries : Option Nat := none
   failures : Nat := 0

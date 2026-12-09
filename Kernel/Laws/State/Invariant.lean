@@ -902,8 +902,9 @@ standing (`Throw.terminate`). -/
 def AttachedReserved (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, item.attachedTo.isSome = true → Unbegun s item.id.occurrence
 
-/-- What an item waits for is a trigger, not work: no effect result or incident command closes it. -/
-def AwaitsTrigger (kind : OpenKind) : Prop := kind.view.effect = none ∧ kind.view.incident = none ∧ kind.view.job = none
+/-- What an item waits for is a trigger, not work: no effect result or incident command closes it. An asynchronous
+continuation's job waits for its job input, as a Timer for its fire, so it awaits a trigger on an unbegun anchor. -/
+def AwaitsTrigger (kind : OpenKind) : Prop := kind.view.effect = none ∧ kind.view.incident = none
 
 /-- An item of an element the program declares a start Event, an Event Sub-Process start's, holds an unbegun
 reservation alone, which no queued completion completes, and waits for a trigger: `Feature.Subscriptions.trigger`
@@ -952,13 +953,15 @@ def BodyRoles (program : Program) (s : State) : Prop :=
   ∀ occurrence ∈ s.occurrences, occurrence.role = .multiInstanceBody →
     (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true
 
-/-- Every open item waits for an occurrence numbered under its element's own counter, never a Multi-Instance body:
-`State.openItem` opens an item only for the occurrence an Activity's or an intermediate Event's hook is handed, which
-is no body (`BodyRoles`), and `State.openSubscription` for a fresh reservation. So an item's public identity is that
-of an occurrence `Step.occurrenceOf?` finds, which takes only that role: a body and its first instance share their
-element and activation, since each role numbers under its own counter (R8). -/
+/-- Every open item waits for an occurrence numbered under its element's own counter, or an asynchronous continuation's
+job for its anchor on the element's job counter, never a Multi-Instance body: `State.openItem` opens an item only for the
+occurrence an Activity's or an intermediate Event's hook is handed, which is no body (`BodyRoles`), and
+`State.openSubscription` for a fresh reservation, a job's on the job counter (`Feature.Flow.openJob`). So an item's public
+identity is that of an occurrence `Step.occurrenceOf?` finds under the item's role: a body and its first instance share
+their element and activation, since each role numbers under its own counter (R8). -/
 def ItemRoles (s : State) : Prop :=
-  ∀ item ∈ itemList s.openItems, ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.role = .element
+  ∀ item ∈ itemList s.openItems, ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
+    occurrence.role ≠ .multiInstanceBody
 
 /-- The busy index counts `busyScopes` (DC21, DC29): each scope occurrence's count is its multiplicity there, zero when
 absent, so a reader may take the index for the list. Every writer of a family the list reads moves the index with it

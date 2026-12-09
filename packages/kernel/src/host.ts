@@ -291,7 +291,8 @@ function publicTransition(
     })),
     ended: ended.map(([key, terminal]) => [publicKey(program, key), terminal] as const),
     ready: ready.map((key) => publicKey(program, key)),
-    activated: transition.activated.filter((key) => programPublishesOccurrences(program, key.element)).map((key) => publicKey(program, key)),
+    activated: transition.activated.filter((key) => programPublishesOccurrences(program, key.element) && key.role !== ActivationRole.Job)
+      .map((key) => publicKey(program, key)),
     ...(transition.instances === undefined ? {} : {
       instances: transition.instances.map((fact) => ({ ...fact, caller: fact.caller === null ? null : publicKey(program, fact.caller) })),
     }),
@@ -343,13 +344,15 @@ function openWait(program: Program, state: State, definitions: OrderedMap<ScopeO
 
 /**
  * The journal as published: no start or end of an occurrence its element does not publish (`programPublishesOccurrences`,
- * the observation contract's Link exception), and no transition acting on such an element once nothing is left in it.
+ * the observation contract's Link exception), none of a job's anchor, which stands for no activity instance (CIB's job has
+ * none, DECISIONS-J item 7), and no transition acting on such an element once nothing is left in it.
  */
 function publicJournal(program: Program, journal: readonly Transition[]): Transition[] {
   const published: Transition[] = [];
   for (const transition of journal) {
-    const started = transition.started.filter((fact) => programPublishesOccurrences(program, fact.occurrence.element));
-    const ended = transition.ended.filter(([key]) => programPublishesOccurrences(program, key.element));
+    const started = transition.started.filter((fact) =>
+      programPublishesOccurrences(program, fact.occurrence.element) && fact.occurrence.role !== ActivationRole.Job);
+    const ended = transition.ended.filter(([key]) => programPublishesOccurrences(program, key.element) && key.role !== ActivationRole.Job);
     const ready = transition.ready.filter((key) => programPublishesOccurrences(program, key.element));
     const kept = transition.element === null || programPublishesOccurrences(program, transition.element) ||
       started.length > 0 || ended.length > 0 || ready.length > 0;

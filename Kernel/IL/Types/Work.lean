@@ -174,6 +174,19 @@ def Work.isService : Work → Bool
   | .rule _ => false
   | .call _ => false
 
+/-- Whether an asynchronous continuation on the work stands as a job of its own (PLAN:J design D): none that opens a host
+effect or runs a script, whose `asyncBefore` the effect's own wait stands for (CIB-EXT-0001, CIB-EXT-0038). -/
+def Work.standsAsJob : Work → Bool
+  | Work.none => true
+  | .manual => true
+  | .user _ => true
+  | .receive _ => true
+  | .rule _ => true
+  | .call _ => true
+  | .service _ => false
+  | .send _ => false
+  | .script _ => false
+
 /-- Whether the work opens a User Task. -/
 def Work.isUser : Work → Bool
   | .user _ => true

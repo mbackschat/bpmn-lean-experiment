@@ -60,6 +60,8 @@ def scopeRoleRank : ScopeRole → Nat
 def contextRole : ActivationRole → ScopeRole
   | .element => .compensationContext
   | .multiInstanceBody => .multiInstanceBodyCompensationContext
+  -- A job's anchor is never begun, so it completes nothing a context restores.
+  | .job => .compensationContext
 
 /-- A variable scope other than the instance root, by its process instance, the element and activation of the
 occurrence that names it (none for a `processInstance`) and its role, with its variables in name order. -/

@@ -97,8 +97,8 @@ theorem unmoved_queued (moved : Unmoved s t) {request : BeginRequest} (inside : 
 
 /-- A reservation keeps `Continued`: it continues by its flows. -/
 theorem Continued.reserve {program : Program} (formed : WellFormed program s) (kept : Continued s) (element : ElementId)
-    (scope : ScopeOccurrenceId) : Continued (s.reserve element scope).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope
+    (scope : ScopeOccurrenceId) (role : ActivationRole := .element) : Continued (s.reserve element scope role).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role
   refine kept.move (reserves.occurrenceGrows formed.issuer) (fun o inside body on => ?_)
     fun _ inside _ _ => inside.shrink (fun _ held => reserves.signals ▸ held) fun _ held => reserves.tokens ▸ held
   rcases reserves.mem_occurrences inside with old | new
@@ -212,6 +212,7 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
 /-- Subscriptions' reservations, queued occurrences, compensations and raises, and a Call's entry keep `Continued`. -/
 theorem continued_occursAlongside (program : Program) : OccursAlongside program Continued where
   reserve _ element scope formed _ _ _ kept := kept.reserve formed element scope
+  reserveJob _ element scope formed _ _ _ kept := kept.reserve formed element scope .job
   occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate _ _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ kept := kept.signal _

@@ -302,7 +302,7 @@ theorem startReserved_reach {s : State} (counted : ReachCounted s) (occurrence :
 
 /-- A reservation writes the occurrences alone of what the index reads. -/
 theorem Reserves.reach {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
-    (counted : ReachCounted before) (reserves : Reserves before after element scope reserved) : ReachCounted after :=
+    (counted : ReachCounted before) {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter) : ReachCounted after :=
   counted.kept reserves.reachIndex reserves.tokens reserves.itemMap.1 reserves.scopeMap (by rw [reserves.slots])
     (by rw [reserves.slots])
 

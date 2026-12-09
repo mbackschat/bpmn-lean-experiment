@@ -354,6 +354,8 @@ function roleSuffix(role: ActivationRole): string {
       return "";
     case ActivationRole.MultiInstanceBody:
       return ":multiInstanceBody";
+    case ActivationRole.Job:
+      return ":job";
   }
   return assertNever(role);
 }

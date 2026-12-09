@@ -642,9 +642,12 @@ export function breadthUnitKey(left: UnitKey, right: UnitKey): number {
 
 /**
  * Which counter numbers an occurrence: a Multi-Instance body and its instances number apart, as CIB gives the body an
- * activity id of its own (`BpmnParse:185`).
+ * activity id of its own (`BpmnParse:185`). An asynchronous continuation's job is numbered on a third counter of its
+ * element (`Job`): its anchor is a reservation that holds the job's item and owns no scope; its job's run completes it,
+ * which journals facts the published journal drops (`publicJournal`), so a job never shares an identity with an
+ * occurrence of its element.
  */
-export enum ActivationRole { Element = "element", MultiInstanceBody = "multiInstanceBody" }
+export enum ActivationRole { Element = "element", MultiInstanceBody = "multiInstanceBody", Job = "job" }
 
 /**
  * Lean's `ActivationRole.roleRank`: the roles' order, which an activation slot and an occurrence's name compare them in: the
@@ -656,6 +659,8 @@ export function roleRank(role: ActivationRole): number {
       return 0;
     case ActivationRole.MultiInstanceBody:
       return 1;
+    case ActivationRole.Job:
+      return 2;
   }
   return assertNever(role);
 }
@@ -678,6 +683,7 @@ export function roleMember(role: ActivationRole): { readonly role?: NamedRole } 
     case ActivationRole.Element:
       return {};
     case ActivationRole.MultiInstanceBody:
+    case ActivationRole.Job:
       return { role };
   }
   return assertNever(role);

@@ -233,6 +233,7 @@ function counterEntry(next: [ClaimSlot, number][], slot: ClaimSlot, base: () => 
 function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonly [OccurrenceId, number] | null {
   switch (slot.role) {
     case ActivationRole.MultiInstanceBody:
+    case ActivationRole.Job:
       return null;
     case ActivationRole.Element: {
       const occurrence = orderedFind(state.occurrences, (candidate) => compareIssue(candidate.activation, issue) === 0);

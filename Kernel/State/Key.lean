@@ -775,10 +775,14 @@ of them starts here (DC21). -/
 def OccurrenceId.anchor (scope : ScopeOccurrenceId) : OccurrenceId := { scope, element := ⟨""⟩, ordinal := default }
 
 /-- Which counter numbers an occurrence: a Multi-Instance body and its instances number apart, as CIB gives the body
-an activity id of its own (`BpmnParse:185`). -/
+an activity id of its own (`BpmnParse:185`). An asynchronous continuation's job is numbered on a third counter of its
+element (`job`): its anchor is a reservation that holds the job's item and owns no scope; its job's run completes it,
+which journals facts the published journal drops (`Host.publicJournal`), so a job never shares an identity with an occurrence of its element (CIB's job
+stands without an activity instance, `PvmAtomicOperationTransitionNotifyListenerEnd.java:53`). -/
 inductive ActivationRole where
   | element
   | multiInstanceBody
+  | job
   deriving DecidableEq
 
 /-- The roles' order, which an activation slot and an occurrence's name compare them in: the element's own counter
@@ -786,6 +790,7 @@ first, so a name order that ignored the role is kept among names of one role. -/
 def ActivationRole.roleRank : ActivationRole → Nat
   | .element => 0
   | .multiInstanceBody => 1
+  | .job => 2
 
 /-- By `ActivationRole.roleRank`; its lawfulness is proved here, where the rank's body is visible, so an importer
 compares roles without unfolding it. -/

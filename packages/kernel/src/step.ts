@@ -36,7 +36,7 @@ import {
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
   type Token,
   SemanticCause, semanticFailure,
-  itemAt, type OccurrenceId,
+  itemAt, openKindView, type OccurrenceId,
   compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag,
 } from "./state.js";
@@ -131,6 +131,9 @@ function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: State): Out
   const missing = requireScope(state, request.scope);
   if (missing !== null) return missing;
   const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
+  // A job's anchor numbers on its element's job counter and only its job completes it (`fireJob`); no begin names one,
+  // which this check states in place of a state clause relating begins to anchors.
+  if (occurrence.role === ActivationRole.Job) return semanticFailure(SemanticCause.Invariant, "job-anchor-begun");
   const entered = dispatch(hooks, ctx, occurrence, { inner: request.inner }, request.trigger, begun);
   return deferred(ctx.program, begun, entered.ok ? writeStart(hooks, ctx, occurrence.id, request.writes, entered.value) : entered);
 }
@@ -200,8 +203,12 @@ function complete(
   return assertNever(leave);
 }
 
-/** A subscription an Activity opened goes back to its Activity; every other one to `Hooks.trigger`. */
+/**
+ * A subscription an Activity opened goes back to its Activity; every other one, an asynchronous continuation's job
+ * included, to `Hooks.trigger`.
+ */
 function fireItem(hooks: Hooks, ctx: Ctx, item: OpenItem, fired: Fired, state: State): Outcome {
+  if (openKindView(item.kind).job !== null) return hooks.trigger(ctx, item, fired, state);
   const element = programElement(ctx.program, item.element);
   const activity = element === null ? null : elementActivity(element);
   return activity === null
@@ -602,7 +609,8 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
     case InputTag.TimerFire: {
       const data = input.payload;
       return timerJob(ctx.program.options.continuationFailure, onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
-        const item = itemOf(ctx, state, data.occurrence, (view) => view.deadlineMs);
+        const item = itemOf(ctx, state, data.occurrence, (view) => view.deadlineMs) ??
+          itemOf(ctx, state, data.occurrence, (view) => view.job);
         return item === null
           ? failed(FailureTag.Rejected, "unknown-timer")
           : fireItem(hooks, ctx, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);

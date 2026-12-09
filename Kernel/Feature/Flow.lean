@@ -212,6 +212,30 @@ def endsByRerun (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
   (ctx.program.element? occurrence.element).any (·.outgoing.isEmpty) &&
     ctx.rerunsOutputs state occurrence.element occurrence.scope occurrence.id
 
+/-- The job of an asynchronous continuation of `element` in `scope` at `phase` (PLAN:J design D): a subscription on the
+element's job counter, due on arrival as CIB creates it without a due date. An element not
+declared at the scope occurrence's level, or one no job may number on (`Program.jobAnchorable`), is an invariant
+failure, never a job placed elsewhere. -/
+def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (job : ElementId × JobPhase) : Outcome :=
+  if (state.childrenOf ctx.program scope).any (·.header.id == job.1) && ctx.program.jobAnchorable job.1 then
+    .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope none false .job).1
+  else .error (.semanticFailure .invariant "job-unplaced")
+
+/-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence of its element's own counter whose
+element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhase.after`); otherwise a flow into an element
+that stands its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhase.before`), and every other flow a
+token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. -/
+def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state : State) : Outcome := do
+  let element := ctx.program.element? occurrence.element
+  if occurrence.role == .element && element.any (·.jobAfter) then
+    (flows.map fun flow => (occurrence.element, JobPhase.after flow)).foldlM (openJob ctx occurrence.scope) state
+  else
+    let before (flow : FlowId) : Option ElementId :=
+      (ctx.program.target? flow).filter fun target => (ctx.program.element? target).any (·.jobBefore)
+    let state ← (flows.filterMap fun flow => (before flow).map (·, JobPhase.before flow)).foldlM (openJob ctx occurrence.scope)
+      state
+    .ok (state.emit (queued ctx (flows.filter fun flow => (before flow).isNone)) occurrence.scope)
+
 /-- `Hooks.outflow`: the only place flow tokens are added. An element's own selection is `ownFlows`, read after the
 completion's writes. An element with no outgoing flow ends its path, which rolls the command back where it ends its
 instance with output parameters CIB runs again (`Ctx.rerunsOutputs`, CIB-LIM-0006): CIB leaves such an Activity with
@@ -222,7 +246,7 @@ def outflow (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (state : State
   match leave with
   | .flows selected =>
     if selected.isEmpty && endsByRerun ctx occurrence state then .error (.rolledBack "instance-end-reruns-outputs")
-    else .ok (state.emit (queued ctx selected) occurrence.scope)
+    else leaveBy ctx occurrence selected state
   | .outgoing =>
     match ctx.program.element? occurrence.element with
     | some element => do
@@ -230,7 +254,7 @@ def outflow (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (state : State
         .error (.rolledBack "instance-end-reruns-outputs")
       else
       let selected ← ownFlows ctx element (state.evalContext ctx.program occurrence.scope)
-      .ok (state.emit (queued ctx selected) occurrence.scope)
+      leaveBy ctx occurrence selected state
     | none => .error (.semanticFailure .invariant "outflow-without-element")
   | .raised => .error (.semanticFailure .invariant "outflow-of-raised-occurrence")
 

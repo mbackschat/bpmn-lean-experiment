@@ -150,9 +150,9 @@ theorem BeginsKept.enterCalled {program : Program} {s : State} (held : BeginsKep
 
 /-- A reservation of an element that does not loop under a program whose identifiers are unique keeps `BeginsKept`. -/
 theorem BeginsKept.reserve {program : Program} {s : State} {element : ElementId} (held : BeginsKept program T log unit s)
-    (unlooped : IdsUnique program → ∀ loop, ¬ LoopOf program element loop) (scope : ScopeOccurrenceId) :
-    BeginsKept program T log unit (s.reserve element scope).1 :=
-  have reserves := Laws.State.reserve_reserves s element scope
+    (unlooped : IdsUnique program → ∀ loop, ¬ LoopOf program element loop) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
+    BeginsKept program T log unit (s.reserve element scope role).1 :=
+  have reserves := Laws.State.reserve_reserves s element scope role
   held.carry fun apart => ⟨fun o inside _ => by
       rcases reserves.mem_occurrences inside with old | new
       · exact .inl old
@@ -466,6 +466,7 @@ theorem beginsKept_occursAlongside (program : Program) (T : TreeMap UnitKey Tran
     (unit : UnitKey) :
     OccursAlongside program (BeginsKept program T log unit) where
   reserve s _ scope _ _ reservable _ held := held.reserve (fun apart => reservable_unlooped apart reservable) scope
+  reserveJob s _ scope _ _ anchorable _ held := held.reserve (fun _ => jobAnchorable_unlooped anchorable) scope .job
   occur s element scope leave writes rule _ named _ held := held.signal _ fun apart other inside => by
     rw [List.mem_singleton.mp inside]
     exact named.elim (boundaryOf_unlooped apart) (PendingIn.unlooped fun _ kept => (kept apart).1.occurs)

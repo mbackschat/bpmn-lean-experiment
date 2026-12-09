@@ -45,6 +45,11 @@ structure OccursAlongside (program : Program) (rel : State → Prop) : Prop wher
   reserve : ∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope → Reservable program element →
     Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
     rel (s.reserve element scope).1
+  /-- A job's anchor, reserved on the job counter of an element a job may number on (`Laws.IL.JobAnchorable`). -/
+  reserveJob : ∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope →
+    Laws.IL.JobAnchorable program element →
+    Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
+    rel (s.reserve element scope .job).1
   occur : ∀ s element scope leave writes rule, WellFormed program s →
     (BoundaryOf program element ∨ PendingIn rel element) →
     Laws.Flow.OccurAnchored (fun t => WellFormed program t ∧ rel t) program s element scope leave → rel s →
@@ -512,6 +517,20 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
     (occurs.reserve s element scope formed stands reservable anchored kept)
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope |>.issuer formed.issuer
+  exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
+    (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
+
+/-- A job is a reservation of an element a job may number on, on its job counter, an issue and an added item. -/
+theorem FrameAlongside.openJob {program : Program} {srel : State → Prop} (side : FrameAlongside program rel srel)
+    (occurs : OccursAlongside program rel) {s : State} (formed : WellFormed program s) (kept : rel s)
+    (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId) (host : Option OccurrenceId) (passive : Bool)
+    (stands : Laws.Step.ScopeStands s scope) (anchorable : Laws.IL.JobAnchorable program element)
+    (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
+    rel (s.openSubscription kind element scope host passive .job).1 := by
+  refine side.frame (s.reserve element scope .job).1 _ ?_
+    (occurs.reserveJob s element scope formed stands anchorable anchored kept)
+  rw [Laws.State.openSubscription_eq s kind element scope host passive .job, Laws.State.putItem_eq]
+  have fresh := Laws.State.reserve_reserves s element scope .job |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
     (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
 

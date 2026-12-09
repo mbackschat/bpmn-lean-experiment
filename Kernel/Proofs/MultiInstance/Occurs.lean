@@ -43,6 +43,12 @@ theorem boundaryOf_unlooped {program : Program} {element : ElementId} (apart : I
   rw [LoopOf, none] at looped
   cases looped
 
+/-- An element a job's anchor may number on loops in no program. -/
+theorem jobAnchorable_unlooped {program : Program} {element : ElementId} (anchorable : Laws.IL.JobAnchorable program element) :
+    ∀ loop, ¬ LoopOf program element loop := fun _ looped => by
+  rw [LoopOf, anchorable.unlooped] at looped
+  cases looped
+
 /-- A reservable element is no looping one of a program whose identifiers are unique. -/
 theorem reservable_unlooped {program : Program} {element : ElementId} (apart : IdsUnique program)
     (reservable : Reservable program element) :
