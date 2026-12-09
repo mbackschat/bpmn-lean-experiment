@@ -21,8 +21,8 @@ import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes }
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
-import { registryWrites, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
-import type { DeploymentRequestRecord, RegistryLookup } from "./population-registry.js";
+import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
+import type { RegistryLookup } from "./population-registry.js";
 import {
   consumeTimer, emptyTimerLedger, timerConsumed, timerLedgerEntries, withoutDeployments, type NextOccurrence, type TimerLedger,
 } from "./population-timers.js";
@@ -50,6 +50,20 @@ export const populationCapacity = {
   deploymentDigestBytes: 64,
   processKeyBytes: 255,
   messageStartNameBytes: 255,
+  /**
+   * The distinct process keys (its root and every other process of its definitions) and root Message start names one
+   * deployment holds at most, each the least power of two at or above twice the most one model of the corpus, the
+   * retained scenarios and the external sources the corpus reads holds, and at least 4: 5 keys and 2 names among 3,849
+   * definitions (measured 2026-12-09, CIB-LIM-0140). They size the key shards (`keyShardCapacity.shards`).
+   */
+  deploymentKeys: 16,
+  deploymentMessageStarts: 4,
+  /**
+   * The keys whose current deployment subscribes one root Message start name at most. Where names address (the cibseven
+   * profiles, CIB-LIM-0028) a second key's subscription is refused anyway, so a name lists one key; where they do not, this
+   * bounds a name record (CIB-LIM-0140).
+   */
+  messageStartSubscribers: 64,
 } as const;
 
 export const queueFullCode = "host.population.queueFull";
@@ -69,6 +83,11 @@ export const deploymentRequestIdBoundCode = "host.population.deploymentRequestId
 export const deploymentDigestBoundCode = "host.population.deploymentDigestBound";
 export const processKeyBoundCode = "host.population.processKeyBound";
 export const messageStartNameBoundCode = "host.population.messageStartNameBound";
+/** A deployment with more process keys or root Message start names than `populationCapacity` admits (CIB-LIM-0140). */
+export const deploymentKeysBoundCode = "host.population.deploymentKeysBound";
+export const deploymentMessageStartsBoundCode = "host.population.deploymentMessageStartsBound";
+/** A deployment that would make a root Message start name's subscribers pass `populationCapacity.messageStartSubscribers`. */
+export const messageStartSubscribersBoundCode = "host.population.messageStartSubscribersBound";
 /** A deployment request identifier registered again with another definition digest. */
 export const deploymentRequestConflictCode = "host.population.deploymentRequestConflict";
 /** The code a delivery to a chain that no longer exists fails with. */
@@ -332,10 +351,10 @@ function requireSummary<M>(state: IngressState<M>, deploymentId: number): Wire {
  * registry shard keeps (`null` when it took no ordinal or answered before), the registered summary its deployment
  * Workflow holds and the key and name records it changes (each `null` unless it registered).
  */
+/** `writes` are the records the request leaves, its own record among them, `null` when it leaves none. */
 export interface DeploymentRegistration<M> {
   readonly state: IngressState<M>;
   readonly answer: DeploymentAnswer;
-  readonly record: DeploymentRequestRecord | null;
   readonly summary: Wire | null;
   readonly writes: KeyWrites | null;
 }
@@ -355,6 +374,8 @@ function boundRefusal<P, S, M>(port: PopulationPort<P, S, M>, deploymentRequestI
   if (utf8Bytes(digest) > populationCapacity.deploymentDigestBytes) return deploymentDigestBoundCode;
   if (!("summary" in candidate)) return null;
   const { keys, names } = port.registryReads(candidate.summary);
+  if (keys.length > populationCapacity.deploymentKeys) return deploymentKeysBoundCode;
+  if (names.length > populationCapacity.deploymentMessageStarts) return deploymentMessageStartsBoundCode;
   if (keys.some((key) => utf8Bytes(key) > populationCapacity.processKeyBytes)) return processKeyBoundCode;
   if (names.some((name) => utf8Bytes(name) > populationCapacity.messageStartNameBytes)) return messageStartNameBoundCode;
   return null;
@@ -362,27 +383,29 @@ function boundRefusal<P, S, M>(port: PopulationPort<P, S, M>, deploymentRequestI
 
 export function registerDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>,
   read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number): DeploymentRegistration<M> {
-  const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, record: null, summary: null, writes: null });
+  const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, summary: null, writes: null });
   const bound = boundRefusal(port, deploymentRequestId, digest, candidate);
   if (bound !== null) return unchanged({ refused: bound });
   if (state.deployments >= populationCapacity.deployments) return unchanged({ refused: deploymentCapacityCode });
-  const [next, answer, summary, writes] = withDeployment(port, state, read, candidate, atMs);
+  const [next, answer, summary, records] = withDeployment(port, state, read, candidate, atMs);
+  if (records.names.some((record) => record.keys.length > populationCapacity.messageStartSubscribers)) {
+    return unchanged({ refused: messageStartSubscribersBoundCode });
+  }
   const fitted = admittedAtRest(frame, next);
-  return fitted === null ? unchanged({ refused: ingressContinuationCode })
-    : { state: fitted, answer, record: { deploymentRequestId, digest, answer }, summary, writes };
+  const writes = { ordinal: next.deployments, records, requests: [{ deploymentRequestId, digest, answer }] };
+  return fitted === null ? unchanged({ refused: ingressContinuationCode }) : { state: fitted, answer, summary, writes };
 }
 
 /**
- * `registration` as the request's registry shard decides it: `known`, the record it holds for the request, answers
- * again, another digest is a conflict (population contract §2.3); `room`, the refusal the shard would give the
- * registration's record (`shardRequestRoom`) or a key shard its changed records (`keyShardRoom`), refuses it before it
- * takes an ordinal. Either leaves `state` as it was.
+ * `registration` as the key shards decide it: `known`, the record the request's shard holds, answers again, another
+ * digest is a conflict (population contract §2.3); `room`, the refusal a key shard would give the records the request
+ * leaves (`keyShardRoom`), refuses it before it takes an ordinal. Either leaves `state` as it was.
  */
 export function requestAnswered<M>(state: IngressState<M>, digest: string, registration: DeploymentRegistration<M>,
   known: DeploymentRequestRecord | null, room: string | null): DeploymentRegistration<M> {
-  const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, record: null, summary: null, writes: null });
+  const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, summary: null, writes: null });
   if (known !== null) return unchanged(known.digest === digest ? known.answer : { refused: deploymentRequestConflictCode });
-  return registration.record !== null && room !== null ? unchanged({ refused: room }) : registration;
+  return registration.writes !== null && room !== null ? unchanged({ refused: room }) : registration;
 }
 
 /**
@@ -398,14 +421,14 @@ export function startedDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame:
   const registered = registerDeployment(port, frame, state, read, deploymentRequestId, digest, candidate, atMs);
   if (registered.state !== state && admits(registered.state)) return registered;
   const consumed = { ...state, deployments: started, refused: [...state.refused, started] };
-  return { state: admittedAtRest(frame, consumed) ?? consumed, answer: { refused: ingressContinuationCode }, record: null, summary: null, writes: null };
+  return { state: admittedAtRest(frame, consumed) ?? consumed, answer: { refused: ingressContinuationCode }, summary: null, writes: null };
 }
 
 function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, read: RegistryRecords,
-  candidate: DeploymentCandidate, atMs: number): readonly [IngressState<M>, DeploymentAnswer, Wire | null, KeyWrites | null] {
+  candidate: DeploymentCandidate, atMs: number): readonly [IngressState<M>, DeploymentAnswer, Wire | null, RegistryRecords] {
   const deploymentId = state.deployments + 1;
-  const refusedAt = (refusal: string): readonly [IngressState<M>, DeploymentAnswer, null, null] =>
-    [{ ...state, deployments: deploymentId, refused: [...state.refused, deploymentId] }, { refused: refusal }, null, null];
+  const refusedAt = (refusal: string): readonly [IngressState<M>, DeploymentAnswer, null, RegistryRecords] =>
+    [{ ...state, deployments: deploymentId, refused: [...state.refused, deploymentId] }, { refused: refusal }, null, noRecords];
   if ("refused" in candidate) return refusedAt(candidate.refused);
   // The part of the compact registry the records hold answers as the whole registry
   // (`Kernel.Laws.Population.Deploy.registerSummary_agrees`).
@@ -422,7 +445,7 @@ function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressSt
     identityBytes: Math.max(state.identityBytes, candidate.identityBytes),
     identifierBytes: Math.max(state.identifierBytes, candidate.identifierBytes),
     timers: superseded === null ? state.timers : withoutDeployments(state.timers, new Set([superseded])),
-  }, answer, outcome.summary, { ordinal: deploymentId, records: registryWrites(read, port.registryRecords(outcome.registry), outcome.key) }];
+  }, answer, outcome.summary, registryWrites(read, port.registryRecords(outcome.registry), outcome.key)];
 }
 
 /** The deploy ordinals of the registered deployments, in deploy order; a refused request holds an ordinal but no deployment. */

@@ -1,14 +1,13 @@
 /**
  * A population's registry shards, pure (HD2, [population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)):
- * each holds the registrations of the chains its spread assigns it, slimmed to the addresses a lookup reads, and the
- * deployment request records whose identifier the spread assigns it. Chains spread by their Workflow ID's digest, not by
+ * each holds the registrations of the chains its spread assigns it, slimmed to the addresses a lookup reads. Chains spread by their Workflow ID's digest, not by
  * address: every chain waiting on one Message or Signal would otherwise land in one shard. So a lookup reads every
  * shard, a page of matching chains at a time, and the ingress counts registrations across them
  * (`populationCapacity.registrations`); a shard's own cap is physical, refused with its own code.
  */
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
-import type { ChainRegistration, DeploymentAnswer } from "./population.js";
+import type { ChainRegistration } from "./population.js";
 import type { JsonValue, WaitAddressView } from "./port.js";
 
 /** Host restrictions of one registry shard, each refused with a stable code, never a meaning of the construct. */
@@ -16,18 +15,11 @@ export const registryCapacity = {
   shards: 16,
   /** Registrations one shard holds at most, whatever the population's count. */
   registrations: 1_024,
-  /** Deployment request records one shard holds at most. */
-  requests: 1_024,
   /** Matching chains one lookup page answers at most. */
   pageEntries: 256,
-  /**
-   * The bytes of a shard's argument its request records may take, so a registration never takes the room the ingress
-   * found for a record (`shardRequestRoom`): about 600 records of ordinary identifiers.
-   */
-  requestBytes: 131_072,
 } as const;
 
-/** A registration or deployment request its shard has no room for, though the population's count would take it. */
+/** A registration its shard has no room for, though the population's count would take it. */
 export const registryShardFullCode = "host.population.registryShardFull";
 const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
 
@@ -47,24 +39,15 @@ export interface ShardRegistration {
   readonly addresses: readonly ShardAddress[];
 }
 
-/** The answer a deployment request received, kept so a repeated request answers alike (population contract §2.3). */
-export interface DeploymentRequestRecord {
-  readonly deploymentRequestId: string;
-  readonly digest: string;
-  readonly answer: DeploymentAnswer;
-}
-
 /**
- * `registrationBytes` and `requestBytes` are what each list's entries add to the shard's carried argument, kept as entries
- * change so none is measured twice; together they keep the argument within the continuation bound (`shardRoom`).
+ * `registrationBytes` is what the registrations add to the shard's carried argument, kept as they change so none is
+ * measured twice; it keeps the argument within the continuation bound (`shardRoom`).
  * `version` counts the changes to `registrations`, so the ingress tells a later count from an earlier one. `sequence`
  * counts the new chains, the next one's `ShardRegistration.sequence`; `registrations` stay in that order.
  */
 export interface RegistryShardState {
   readonly registrations: readonly ShardRegistration[];
-  readonly requests: readonly DeploymentRequestRecord[];
   readonly registrationBytes: number;
-  readonly requestBytes: number;
   readonly version: number;
   readonly sequence: number;
 }
@@ -75,16 +58,12 @@ export interface RegistryShardFrame {
   readonly shard: number;
 }
 
-export const emptyShard: RegistryShardState = { registrations: [], requests: [], registrationBytes: 0, requestBytes: 0, version: 0, sequence: 0 };
+export const emptyShard: RegistryShardState = { registrations: [], registrationBytes: 0, version: 0, sequence: 0 };
 
-/**
- * What the registrations of a shard of `frame` may add to its argument: the continuation bound less the empty
- * argument's bytes and the request records' share.
- */
+/** What the registrations of a shard of `frame` may add to its argument: the continuation bound less the empty argument's bytes. */
 export function shardRoom(frame: RegistryShardFrame): number {
   const most = Number.MAX_SAFE_INTEGER;
-  return chainCapacity.continuationBytes - registryCapacity.requestBytes -
-    canonicalBytes({ ...frame, carried: { ...emptyShard, registrationBytes: most, requestBytes: most, version: most, sequence: most } });
+  return chainCapacity.continuationBytes - canonicalBytes({ ...frame, carried: { ...emptyShard, registrationBytes: most, version: most, sequence: most } });
 }
 
 /**
@@ -193,24 +172,4 @@ export function shardLookupAll(state: RegistryShardState, lookup: RegistryLookup
     from = read.next;
   }
   return chains;
-}
-
-export function shardRequest(state: RegistryShardState, deploymentRequestId: string): DeploymentRequestRecord | null {
-  return state.requests.find((record) => record.deploymentRequestId === deploymentRequestId) ?? null;
-}
-
-/**
- * The refusal `record` would meet in the shard, `null` when it has room: the ingress asks before its request takes an
- * ordinal, and deployment requests are serialized and registrations never take the records' share, so the room it found
- * is still there when it records.
- */
-export function shardRequestRoom(state: RegistryShardState, record: DeploymentRequestRecord): string | null {
-  if (state.requests.length >= registryCapacity.requests) return registryShardFullCode;
-  return state.requestBytes + entryBytes(record, state.requests.length) > registryCapacity.requestBytes ? ingressContinuationCode : null;
-}
-
-/** `state` with `record`; a record of the same request is never replaced, as a request answers once. */
-export function shardRecord(state: RegistryShardState, record: DeploymentRequestRecord): RegistryShardState {
-  if (shardRequest(state, record.deploymentRequestId) !== null) return state;
-  return { ...state, requests: [...state.requests, record], requestBytes: state.requestBytes + entryBytes(record, state.requests.length) };
 }

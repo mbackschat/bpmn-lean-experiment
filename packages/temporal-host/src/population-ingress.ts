@@ -96,10 +96,10 @@ import {
 } from "./population-carry.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import {
-  askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRoom, keyShardWrite, noRecords,
+  askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
-import { emptyShard, shardLookup, shardRecord, shardRegister, shardRequest, shardRequestRoom } from "./population-registry.js";
+import { emptyShard, shardLookup, shardRegister } from "./population-registry.js";
 import { joinScanAnswers, type ScanCursor, type ScanPage } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
 import {
@@ -109,6 +109,7 @@ import {
   deploymentSignalStartsQuery,
   deploymentSummaryQuery,
   keyShardReadQuery,
+  keyShardRequestQuery,
   keyShardRoomQuery,
   keyShardWriteUpdate,
   populationCommandUpdate,
@@ -119,9 +120,7 @@ import {
   populationResultQuery,
   registerDeploymentUpdate,
   registryLookupQuery,
-  registryRecordUpdate,
   registryRegisterUpdate,
-  registryRequestQuery,
   rejectionType,
 } from "./protocol.js";
 
@@ -271,13 +270,13 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const records = "summary" in candidate ? await readRegistration(args.population, port.registryReads(candidate.summary)) : noRecords;
       const evaluate = () => registerDeployment(port, frame, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
       const evaluated = evaluate();
-      const [read, keysRefusal] = await Promise.all([
-        activities.readDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId, record: evaluated.record }),
+      const [known, keysRefusal] = await Promise.all([
+        activities.readDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId }),
         keysRoom(args.population, evaluated.writes),
       ]);
-      // Only deployments change the key records, the readings and the ordinal, and they are serialized here, so
+      // Only deployments change the key shards' records, the readings and the ordinal, and they are serialized here, so
       // evaluating again after the reads gives the records the shards measured, over the state the ingress holds now.
-      const settled = requestAnswered(state, request.digest, evaluate(), read.known, read.room ?? keysRefusal);
+      const settled = requestAnswered(state, request.digest, evaluate(), known, keysRefusal);
       if (settled.state === state) return settled.answer;
       if (!admits(settled.state)) return { refused: ingressContinuationCode };
       let registered = settled;
@@ -289,7 +288,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
           deploymentId, admits);
       }
       state = registered.state;
-      // The key records change once the ingress holds the deployment: a command reads them only between deployments.
+      // The records change once the ingress holds the deployment, before it answers: a command reads them only between
+      // deployments, and a repeated request never finds a record the ingress refused.
       const writes = registered.writes;
       if (writes !== null) {
         await Promise.all(writesByShard(writes, keyShardOf).map(([shard, part]) =>
@@ -297,8 +297,6 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       }
       // A new version frees the Timer start ledger entries of the deployment it supersedes.
       admitNow();
-      // The answer is recorded once the ingress holds it, so a repeated request never finds a record the ingress refused.
-      if (registered.record !== null) await activities.recordDeploymentRequest({ population: args.population, record: registered.record });
       return registered.answer;
     });
   }, {
@@ -468,6 +466,7 @@ export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
     });
     setHandler(keyShardReadQuery, (ask) => keyShardRead(state, ask));
     setHandler(keyShardRoomQuery, (writes) => keyShardRoom(state, writes));
+    setHandler(keyShardRequestQuery, (deploymentRequestId) => keyShardRequest(state, deploymentRequestId));
     await condition(() => workflowInfo().continueAsNewSuggested);
     rolling = true;
     await condition(allHandlersFinished);
@@ -490,12 +489,7 @@ export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<v
       state = next;
       return outcome;
     }, { validator });
-    setHandler(registryRecordUpdate, (record) => {
-      state = shardRecord(state, record);
-    }, { validator });
     setHandler(registryLookupQuery, (lookup, from) => shardLookup(state, lookup, from));
-    setHandler(registryRequestQuery, (deploymentRequestId, record) =>
-      ({ known: shardRequest(state, deploymentRequestId), room: record === null ? null : shardRequestRoom(state, record) }));
     await condition(() => workflowInfo().continueAsNewSuggested);
     rolling = true;
     await condition(allHandlersFinished);

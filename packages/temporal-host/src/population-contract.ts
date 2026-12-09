@@ -14,8 +14,8 @@ import type {
   IngressState,
 } from "./population.js";
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
-import type { KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
-import type { DeploymentRequestRecord, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
+import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { ScanCursor, ScanPage } from "./population-scan.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
@@ -228,22 +228,9 @@ export interface RegisteredInShard extends ShardRegistered {
   readonly shard: number;
 }
 
-/** A deployment request's record in its shard and the refusal a new record would meet there (`shardRequestRoom`). */
-export interface DeploymentRequestLookup {
-  readonly known: DeploymentRequestRecord | null;
-  readonly room: string | null;
-}
-
-/** `record` is the record a new request would leave, whose room the shard reports, `null` for none. */
 export interface DeploymentRequestRead {
   readonly population: string;
   readonly deploymentRequestId: string;
-  readonly record: DeploymentRequestRecord | null;
-}
-
-export interface DeploymentRequestWrite {
-  readonly population: string;
-  readonly record: DeploymentRequestRecord;
 }
 
 export interface DeploymentRead {
@@ -295,9 +282,8 @@ export interface PopulationActivities {
   readonly startDeployment: (request: StartDeploymentRequest) => Promise<void>;
   /** Applies a chain's registration in its registry shard, starting the shard if none runs. */
   readonly registerInShard: (request: ShardRegistrationRequest) => Promise<RegisteredInShard>;
-  /** A deployment request's record and room in its shard. */
-  readonly readDeploymentRequest: (request: DeploymentRequestRead) => Promise<DeploymentRequestLookup>;
-  readonly recordDeploymentRequest: (request: DeploymentRequestWrite) => Promise<void>;
+  /** A deployment request's record in its key shard, `null` for none; the deployment's key writes record it. */
+  readonly readDeploymentRequest: (request: DeploymentRequestRead) => Promise<DeploymentRequestRecord | null>;
   /** A deployment's registered summary, `null` when its Workflow holds none. */
   readonly readDeployment: (request: DeploymentRead) => Promise<Wire | null>;
   /** The records one key shard holds of an ask; a shard that never started holds none. */

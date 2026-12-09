@@ -42,12 +42,12 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" } as never,
   registerInShard: { population: "p", registration: { workflowId: "chain" }, admitsNew: true } as never,
-  readDeploymentRequest: { population: "p", deploymentRequestId: "request", record: null },
-  recordDeploymentRequest: { population: "p", record: { deploymentRequestId: "request", digest: "d", answer: { refused: "x" } } },
+  readDeploymentRequest: { population: "p", deploymentRequestId: "request" },
   readDeployment: { population: "p", deploymentId: 1 },
   readKeyShard: { population: "p", shard: 0, ask: { keys: ["k"], names: [] } },
-  keyShardRoom: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] } } },
-  writeKeyShard: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] } } },
+  keyShardRoom: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
+  writeKeyShard: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] },
+    requests: [{ deploymentRequestId: "request", digest: "d", answer: { refused: "x" } }] } },
 };
 
 /** The test's oracle bound on "settles": an Activity that ignores cancellation never does. */

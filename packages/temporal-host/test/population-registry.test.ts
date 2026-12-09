@@ -109,7 +109,7 @@ test("a full shard's registrations stay within its byte room, and one that would
   assert.ok(state.registrationBytes < room, "slim entries of digest Workflow IDs fit a full shard");
   assert.equal(state.registrations[0]?.addresses.length, 1, "addresses are held once, without their occurrences");
   const carried = { ...shardFrame, carried: state };
-  assert.ok(Buffer.byteLength(JSON.stringify(carried)) <= chainCapacity.continuationBytes - registryCapacity.requestBytes);
+  assert.ok(Buffer.byteLength(JSON.stringify(carried)) <= chainCapacity.continuationBytes);
   const wide = { workflowId: "W", processInstanceId: "I", deploymentId: 1, revision: 1,
     addresses: [{ ...signalWait("I"), signal: { name: "s".repeat(room) } }] };
   assert.deepEqual(registry.shardRegister(shardFrame, registry.emptyShard, wide, true, registrationCapacityCode)[1],
@@ -156,18 +156,4 @@ test("a lookup paged across a re-registration and a removal finds every chain st
     "every chain the first page did not reach, the second finds");
   assert.deepEqual(registry.shardLookupAll(state, lookup), Array.from({ length: 299 }, (_, index) => chain(index === 0 ? 0 : index + 1)),
     "a re-registered chain keeps its place");
-});
-
-test("a shard records a request's answer once and refuses a record it has no room for", () => {
-  const record = (index: number) => ({ deploymentRequestId: `r${String(index)}`, digest: "d", answer: { refused: "x" } });
-  let state = registry.emptyShard;
-  for (let index = 0; index < registryCapacity.requests; index += 1) {
-    assert.equal(registry.shardRequestRoom(state, record(index)), null);
-    state = registry.shardRecord(state, record(index));
-  }
-  assert.equal(registry.shardRequestRoom(state, record(-1)), registryShardFullCode);
-  assert.equal(registry.shardRecord(state, { ...record(0), digest: "other" }), state, "a request answers once");
-  assert.deepEqual(registry.shardRequest(state, "r5"), record(5));
-  const wide = { deploymentRequestId: "r".repeat(registryCapacity.requestBytes), digest: "d", answer: { refused: "x" } };
-  assert.equal(registry.shardRequestRoom(registry.emptyShard, wide), carry.ingressContinuationCode);
 });

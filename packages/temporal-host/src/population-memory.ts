@@ -32,12 +32,11 @@ import {
 } from "./population.js";
 import { registryShardOf } from "./population-address.js";
 import {
-  askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRoom, keyShardWrite, noRecords,
+  askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import {
-  emptyShard, registryCapacity, shardLookupAll, shardRecord, shardRegister, shardRequest, shardRequestRoom,
-  type RegistryLookup, type RegistryShardState,
+  emptyShard, registryCapacity, shardLookupAll, shardRegister, type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
 import type { UnsettledEmit } from "./population-contract.js";
@@ -116,25 +115,21 @@ export class MemoryPopulation<P, S, M> {
 
   /**
    * Register a deployment of `program`, or one admission refused with `refused`, as the ingress's serialized handler
-   * does: it reads the key records it needs, its request's shard answers a repeated request and holds the record, and
-   * the key shards take the records it changes.
+   * does: it reads the key records it needs, its request's key shard answers a repeated request, and the key shards
+   * take the records it leaves, its request's record among them.
    */
   deploy(deploymentRequestId: string, digest: string, program: P | { readonly refused: string }, atMs: number): DeploymentAnswer {
     const candidate = typeof program === "object" && program !== null && "refused" in program
       ? program : deploymentCandidate(this.port, program as P);
     const records = "summary" in candidate ? this.readRegistration(this.port.registryReads(candidate.summary)) : noRecords;
     const evaluated = registerDeployment(this.port, this.frame, this.ingress, records, deploymentRequestId, digest, candidate, atMs);
-    const shard = this.spread(deploymentRequestId);
-    const held = this.shards[shard]!;
     const keysRefusal = evaluated.writes === null ? null : writesByShard(evaluated.writes, this.keySpread)
       .map(([keyShard, part]) => keyShardRoom(this.keyShards[keyShard]!, part)).find((room) => room !== null) ?? null;
-    const registered = requestAnswered(this.ingress, digest, evaluated, shardRequest(held, deploymentRequestId),
-      evaluated.record === null ? null : shardRequestRoom(held, evaluated.record) ?? keysRefusal);
+    const registered = requestAnswered(this.ingress, digest, evaluated, this.requestRecord(deploymentRequestId), keysRefusal);
     this.ingress = registered.state;
     for (const [keyShard, part] of registered.writes === null ? [] : writesByShard(registered.writes, this.keySpread)) {
       this.keyShards[keyShard] = keyShardWrite(this.keyShards[keyShard]!, part);
     }
-    if (registered.record !== null) this.shards[shard] = shardRecord(held, registered.record);
     const { answer: deployed, summary } = registered;
     if ("deploymentId" in deployed && summary !== null) {
       this.programs.set(deployed.deploymentId, program as P);
@@ -164,9 +159,13 @@ export class MemoryPopulation<P, S, M> {
     return this.ingress.queue.length + (this.ingress.current === null ? 0 : 1) + this.waiting.length;
   }
 
-  /** The answer a deployment request received, which its shard records; `null` for a request never registered. */
+  /** The answer a deployment request received, which its key shard records; `null` for a request never registered. */
   requested(deploymentRequestId: string): DeploymentAnswer | null {
-    return shardRequest(this.shards[this.spread(deploymentRequestId)]!, deploymentRequestId)?.answer ?? null;
+    return this.requestRecord(deploymentRequestId)?.answer ?? null;
+  }
+
+  private requestRecord(deploymentRequestId: string) {
+    return keyShardRequest(this.keyShards[this.keySpread("request", deploymentRequestId)]!, deploymentRequestId);
   }
 
   /**

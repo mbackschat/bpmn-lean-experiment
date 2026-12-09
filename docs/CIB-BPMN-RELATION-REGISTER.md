@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 107 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 108 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2402,6 +2402,16 @@ CIB Seven `2.2.0` stores whatever a Business Rule Task's mapper returns (`Decisi
 **Evidence:** The cited pinned source; `Feature.Decision.runDecision` and `Admission.Work.Decision.outputEntry`; `packages/kernel/test/work-decision.test.ts` ("a mapped result outside the value domain is unsupported") and the `decision.negativeInteger` and `decision.textTooLong` rows of `packages/kernel/test/admission-refusals-decision.test.ts`. The answer-free [business-rule-hit-policies](../scenarios/open-rows/business-rule-hit-policies/README.md) witnesses `collect-beyond-members-entries` and `collect-beyond-members-list` (33 matching rules under COLLECT, one over the default `containerMembers` of 32) and `negative-integer-output` await the hosted evidence batch.
 
 **Boundary:** The value a decision task writes to its `resultVariable`. A3 lifts `decision.negativeInteger` when it admits negative Integers. A result inside the domain is written as CIB writes it (CIB-EXT-0032).
+
+### CIB-LIM-0140 — a population refuses a deployment of more than 16 process keys or 4 root Message start names, or past 64 keys subscribing one name
+
+**Status:** Host limitation under every profile; refused `host.population.deploymentKeysBound`, `host.population.deploymentMessageStartsBound` and `host.population.messageStartSubscribersBound` before the deployment takes an ordinal; a forward-compatible restriction, widened only by data; not a deviation
+
+BPMN 2.0.2 bounds neither the processes of one definitions document nor the Message start events of one process, and CIB Seven `2.2.0` deploys any number of either: it subscribes each root Message start by name, refusing only a name another process key's current version already subscribes in the tenant (`BpmnDeployer.java:328-363`, CIB-LIM-0028). The Temporal host keeps the compact registry's records in key shards sized by one arithmetic (`keyShardCapacity`), so it bounds what one deployment adds: at most 16 distinct process keys, its root and every other process of its definitions, and at most 4 distinct root Message start names (`populationCapacity.deploymentKeys`, `deploymentMessageStarts`). Each cap is the least power of two at or above twice the most one model holds, and at least 4: over the 3,849 definitions of `model-corpus`, `scenarios` and the external sources the corpus map reads (betsy, the OMG machine-readable examples, the pinned CIB Seven checkout), the most are 5 processes, in the OMG example `Incident Management(Whole Collab).bpmn`, and 2 root Message starts, in six retained scenarios (measured 2026-12-09). The cibseven profiles therefore refuse models CIB accepts beyond either cap. A name record lists the keys whose current deployment subscribes the name; under the cibseven profiles names address (CIB-LIM-0022) and the kernel refuses a second key's subscription as CIB does, so a record lists at most one key, while under a profile whose names do not address a deployment that would make one name's keys pass 64 is refused (`populationCapacity.messageStartSubscribers`).
+
+**Evidence:** Pinned `BpmnDeployer.java:328-363`; `packages/temporal-host/test/population-capacity.test.ts`, "a deployment of more process keys or root Message starts than its bound is refused with that bound's code", "a deployment that would make a Message start name's subscribers pass their bound is refused with that bound's code" and "4,096 deployments at every key, name and identifier bound reach the deployment count's code, never a key shard's"; the measurement is a scratch count over the named sources (**H**, 2026-12-09).
+
+**Boundary:** Deployments to a Temporal-hosted population; a called process's Message starts are never a population's start addresses and are not counted.
 
 ## Extension register
 

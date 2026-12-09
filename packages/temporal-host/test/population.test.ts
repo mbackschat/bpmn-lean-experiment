@@ -140,7 +140,7 @@ test("a deployment request answers once, conflicts with other content, and super
   const orders = { summary: "Orders", identifierBytes: 8, identityBytes: 8 };
   let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [[1, 0, 60_000, []]] };
   // As the ingress registers a request: its shard's record, if any, answers it; otherwise the ingress decides.
-  let records: import("../src/population-registry.ts").DeploymentRequestRecord[] = [];
+  let records: import("../src/population-keys.ts").DeploymentRequestRecord[] = [];
   const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population.ts").DeploymentCandidate, atMs: number) => {
     const known = records.find((record) => record.deploymentRequestId === deploymentRequestId) ?? null;
     const read = "summary" in candidate ? keyShardRead(keys, { keys: [String(candidate.summary)], names: [] }) : noRecords;
@@ -148,7 +148,7 @@ test("a deployment request answers once, conflicts with other content, and super
       population.registerDeployment(kernel, frame, state, read, deploymentRequestId, digest, candidate, atMs), known, null);
     state = registered.state;
     if (registered.writes !== null) keys = keyShardWrite(keys, registered.writes);
-    if (registered.record !== null) records = [...records, registered.record];
+    if (registered.writes !== null) records = [...records, ...registered.writes.requests];
     return registered.answer;
   };
   const deployed = deploy("r1", "d1", orders, 0);

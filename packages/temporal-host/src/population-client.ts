@@ -16,11 +16,10 @@ import {
 import type { HostConfig } from "./host-contract.js";
 import {
   deploymentWorkflowId,
+  keyShardWorkflowId,
   populationCommandDigest,
   populationCommandUpdateId,
   populationIngressWorkflowId,
-  registryShardOf,
-  registryShardWorkflowId,
 } from "./population-address.js";
 import {
   populationIngressWorkflowType,
@@ -33,16 +32,16 @@ import {
   type RegisteredDeployment,
 } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
-import { registryCapacity } from "./population-registry.js";
+import { keyShardOf } from "./population-keys.js";
 import type { PopulationHost } from "./process-port.js";
 import {
   deploymentProgramQuery,
+  keyShardRequestQuery,
   populationBacklogQuery,
   populationCommandUpdate,
   populationDeploymentsQuery,
   populationResultQuery,
   registerDeploymentUpdate,
-  registryRequestQuery,
   rejectionType,
 } from "./protocol.js";
 
@@ -83,15 +82,14 @@ export class PopulationClient implements PopulationHost {
   }
 
   /**
-   * The answer a deployment request received, which its registry shard records, `null` when it was never registered or
-   * its shard never started.
+   * The answer a deployment request received, which its key shard records, `null` when it was never registered or its
+   * shard never started.
    */
   async deployment(deploymentRequestId: string): Promise<DeploymentAnswer | null> {
     try {
-      const shard = registryShardOf(deploymentRequestId, registryCapacity.shards);
-      const read = await this.client.workflow.getHandle(registryShardWorkflowId(this.population, shard))
-        .query(registryRequestQuery, deploymentRequestId, null);
-      return read.known?.answer ?? null;
+      const read = await this.client.workflow.getHandle(keyShardWorkflowId(this.population, keyShardOf("request", deploymentRequestId)))
+        .query(keyShardRequestQuery, deploymentRequestId);
+      return read?.answer ?? null;
     } catch (error) {
       if (error instanceof WorkflowNotFoundError) return null;
       throw error;

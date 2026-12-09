@@ -100,18 +100,34 @@ test("deployments registered over the key records they read answer as the kernel
 
 test("a key shard's records change only as writes say, and writing them again changes nothing", () => {
   const orders = { key: "Orders", count: 1, current: { deploymentId: 1, messageStartNames: ["order"] } };
-  const first = { ordinal: 1, records: { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] } };
+  const first = { ordinal: 1, records: { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] }, requests: [] };
   const written = keys.keyShardWrite(keys.emptyKeyShard, first);
   assert.deepEqual(keys.keyShardWrite(written, first), written);
   assert.ok(written.bytes >= JSON.stringify({ keys: written.keys, names: written.names }).length - JSON.stringify({ keys: [], names: [] }).length);
-  const released = keys.keyShardWrite(written, { ordinal: 2, records: { keys: [], names: [{ name: "order", keys: [] }] } });
+  const released = keys.keyShardWrite(written, { ordinal: 2, records: { keys: [], names: [{ name: "order", keys: [] }] }, requests: [] });
   assert.deepEqual(keys.keyShardRead(released, { keys: [], names: ["order"] }), { keys: [], names: [{ name: "order", keys: [] }] },
     "a name no key subscribes stays, listing none");
   assert.deepEqual(keys.keyShardRead(written, { keys: ["Orders", "Invoices"], names: ["order"] }),
     { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] });
   const wide = { key: "k".repeat(keys.keyShardCapacity.bytes), count: 1, current: null };
-  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { ordinal: 1, records: { keys: [wide], names: [] } }), keys.registryKeysFullCode);
-  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { ordinal: 1, records: { keys: [orders], names: [] } }), null);
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { ordinal: 1, records: { keys: [wide], names: [] }, requests: [] }), keys.registryKeysFullCode);
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { ordinal: 1, records: { keys: [orders], names: [] }, requests: [] }), null);
+});
+
+test("a key shard records a request's answer once, in the shard its identifier spreads to", () => {
+  const record = (id: string, digest = "d") => ({ deploymentRequestId: id, digest, answer: { refused: "x" } });
+  const at = (id: string) => ({ ordinal: 1, records: keys.noRecords, requests: [record(id)] });
+  const written = keys.keyShardWrite(keys.emptyKeyShard, at("r1"));
+  assert.deepEqual(keys.keyShardRequest(written, "r1"), record("r1"));
+  assert.equal(keys.keyShardRequest(written, "r2"), null);
+  assert.equal(keys.keyShardWrite(written, { ...at("r1"), requests: [record("r1", "other")] }).requests.length, 1, "a request answers once");
+  assert.deepEqual(keys.keyShardWrite(written, at("r1")), written);
+  assert.equal(written.bytes, Buffer.byteLength(JSON.stringify(record("r1"))) + 1);
+  const wide = { ordinal: 1, records: keys.noRecords, requests: [record("r".repeat(keys.keyShardCapacity.bytes))] };
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, wide), keys.registryKeysFullCode);
+  const spread = keys.writesByShard({ ordinal: 1, records: { keys: [{ key: "Orders", count: 1, current: null }], names: [] }, requests: [record("r1")] },
+    (kind) => (kind === "request" ? 3 : 1));
+  assert.deepEqual(spread.map(([shard, part]) => [shard, part.records.keys.length, part.requests.length]), [[1, 1, 0], [3, 0, 1]]);
 });
 
 // An Activity's Update may land after a later deployment's write, as a retried attempt whose first try the server took
@@ -120,11 +136,11 @@ test("a late repeat of an older deployment's write leaves the newer records the 
   const first = { ordinal: 1, records: {
     keys: [{ key: "Orders", count: 1, current: { deploymentId: 1, messageStartNames: ["order"] } }],
     names: [{ name: "order", keys: ["Orders"] }],
-  } };
+  }, requests: [] };
   const second = { ordinal: 2, records: {
     keys: [{ key: "Orders", count: 2, current: { deploymentId: 2, messageStartNames: ["purchase"] } }],
     names: [{ name: "order", keys: [] }, { name: "purchase", keys: ["Orders"] }],
-  } };
+  }, requests: [] };
   const newer = keys.keyShardWrite(keys.keyShardWrite(keys.emptyKeyShard, first), second);
   assert.deepEqual(keys.keyShardWrite(newer, first), newer);
   assert.deepEqual(keys.keyShardRead(newer, { keys: ["Orders"], names: ["order", "purchase"] }), second.records);
@@ -156,8 +172,10 @@ test("the read rounds ask each key and name once, the keys a name lists and the 
 
 test("the key spread is the same for the same identifier and fills every shard", () => {
   assert.equal(keys.keyShardOf("key", "Orders"), keys.keyShardOf("key", "Orders"));
+  assert.notEqual(keys.keyShardOf("key", "Orders"), keys.keyShardOf("request", "Orders"), "a record's kind spreads it too");
   const counts = Array.from({ length: keys.keyShardCapacity.shards }, () => 0);
-  for (let index = 0; index < 4_096; index += 1) counts[keys.keyShardOf("key", `P${String(index).padStart(254, "0")}`)]! += 1;
-  // 256 to a shard on average; a shard past 400 would leave 255-character keys short of their room.
-  assert.ok(counts.every((count) => count > 150 && count < 400), JSON.stringify(counts));
+  const identifiers = 64 * keys.keyShardCapacity.shards;
+  for (let index = 0; index < identifiers; index += 1) counts[keys.keyShardOf("key", `P${String(index).padStart(254, "0")}`)]! += 1;
+  // 64 to a shard on average, a Poisson spread's standard deviation 8: every shard lies within 5 of them.
+  assert.ok(counts.every((count) => count > 24 && count < 104), JSON.stringify(counts));
 });

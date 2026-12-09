@@ -5,26 +5,34 @@
  * key records and name records whose hash spreads to it (`keyShardOf`). A deployment reads the records its
  * registration needs (`registryAskNext`), registers over the part of the compact registry they make, which
  * `Kernel.Laws.Population.Deploy.registerSummary_agrees` proves answers as the whole registry does, and writes back the
- * records that changed (`registryWrites`). A shard's room is physical, refused with its own code.
+ * records that changed (`registryWrites`). A deployment request's record, the answer a repeated request gets again, lives
+ * here too, so one arithmetic sizes every record deployments leave. A shard's room is physical, refused with its own code.
  */
 import { canonicalJson } from "./canonical-json.js";
 import { canonicalBytes } from "./capacity.js";
+import type { DeploymentAnswer } from "./population.js";
 import type { KeyRecord } from "./port.js";
 
 export type { KeyRecord } from "./port.js";
 
 /** Host restrictions of the key shards, each refused with a stable code, never a meaning of the construct. */
 export const keyShardCapacity = {
-  shards: 16,
   /**
-   * The bytes one shard's key and name records may take. Within one Query answer (`chainCapacity.queryBytes`), so any
-   * read of a shard answers whole; about 500 records of 255-character keys (CIB's `KEY_` column width), where 4,096
-   * distinct keys spread about 256 to a shard.
+   * A deployment at every bound of `populationCapacity` leaves 12,771 bytes of records, so 4,096 leave 52,309,128
+   * (measured 2026-12-09): 51,083 to a shard on average, under a third of its room. The spread is statistical: the
+   * request records, about 4.6 KB each, dominate a shard's variance, about 10 KB, so a shard's room lies about 11
+   * standard deviations above its mean; names 64 keys share make fewer, larger records, 98,817 bytes in the fullest
+   * shard of that witness. 512 shards left a mean at 62% of the room and about 4 standard deviations of headroom.
+   */
+  shards: 1_024,
+  /**
+   * The bytes one shard's records may take. Within one Query answer (`chainCapacity.queryBytes`), so any read of a shard
+   * answers whole.
    */
   bytes: 163_840,
 } as const;
 
-/** A deployment whose key or name records its key shard has no room for. */
+/** A deployment whose records its key shard has no room for. */
 export const registryKeysFullCode = "host.population.registryKeysFull";
 
 /**
@@ -42,16 +50,27 @@ export interface RegistryRecords {
   readonly names: readonly NameRecord[];
 }
 
+/** The answer a deployment request received, kept so a repeated request answers alike (population contract §2.3). */
+export interface DeploymentRequestRecord {
+  readonly deploymentRequestId: string;
+  readonly digest: string;
+  readonly answer: DeploymentAnswer;
+}
+
 /** The process keys and Message start names asked of the key shards. */
 export interface RegistryAsk {
   readonly keys: readonly string[];
   readonly names: readonly string[];
 }
 
-/** The records one deployment rewrites, stamped with its deploy ordinal. */
+/**
+ * The records one deployment request leaves, stamped with its deploy ordinal: the key and name records it rewrites and
+ * the record of its request, which is written once and never replaced, as a request answers once.
+ */
 export interface KeyWrites {
   readonly ordinal: number;
   readonly records: RegistryRecords;
+  readonly requests: readonly DeploymentRequestRecord[];
 }
 
 /** A record as its shard holds it: with the ordinal of the deployment that wrote it last. */
@@ -65,10 +84,11 @@ export type Stamped<T> = T & { readonly ordinal: number };
 export interface KeyShardState {
   readonly keys: readonly Stamped<KeyRecord>[];
   readonly names: readonly Stamped<NameRecord>[];
+  readonly requests: readonly DeploymentRequestRecord[];
   readonly bytes: number;
 }
 
-export const emptyKeyShard: KeyShardState = { keys: [], names: [], bytes: 0 };
+export const emptyKeyShard: KeyShardState = { keys: [], names: [], requests: [], bytes: 0 };
 export const noRecords: RegistryRecords = { keys: [], names: [] };
 
 /** A held record as a read answers it, without its stamp. */
@@ -89,8 +109,13 @@ export function keyShardRecords(state: KeyShardState): RegistryRecords {
   return { keys: state.keys.map(unstamped<KeyRecord>), names: state.names.map(unstamped<NameRecord>) };
 }
 
+/** The record of request `deploymentRequestId` the shard holds, `null` for none. */
+export function keyShardRequest(state: KeyShardState, deploymentRequestId: string): DeploymentRequestRecord | null {
+  return state.requests.find((record) => record.deploymentRequestId === deploymentRequestId) ?? null;
+}
+
 /** What one record adds to its list: its bytes and a separating comma. */
-const recordBytes = (record: Stamped<KeyRecord | NameRecord>): number => canonicalBytes(record) + 1;
+const recordBytes = (record: Stamped<KeyRecord | NameRecord> | DeploymentRequestRecord): number => canonicalBytes(record) + 1;
 
 /**
  * `list` with `records`, stamped `ordinal`, in place of the records of their identity it holds at an ordinal no later,
@@ -113,7 +138,9 @@ function replaced<T extends KeyRecord | NameRecord>(list: readonly Stamped<T>[],
 export function keyShardWrite(state: KeyShardState, writes: KeyWrites): KeyShardState {
   const [keys, keyBytes] = replaced(state.keys, writes.records.keys, writes.ordinal, (record) => record.key);
   const [names, nameBytes] = replaced(state.names, writes.records.names, writes.ordinal, (record) => record.name);
-  return { keys, names, bytes: state.bytes + keyBytes + nameBytes };
+  const added = writes.requests.filter((record) => keyShardRequest(state, record.deploymentRequestId) === null);
+  const requestBytes = added.reduce((total, record) => total + recordBytes(record), 0);
+  return { keys, names, requests: [...state.requests, ...added], bytes: state.bytes + keyBytes + nameBytes + requestBytes };
 }
 
 /**
@@ -179,15 +206,18 @@ export function registryWrites(read: RegistryRecords, after: readonly KeyRecord[
   return { keys, names };
 }
 
-/** Which key shard a record of a process key or a Message start name lives in (`keyShardOf`). */
-export type RecordSpread = (kind: "key" | "name", id: string) => number;
+/** What a key shard record is of: a process key, a Message start name or a deployment request. */
+export type RecordKind = "key" | "name" | "request";
+
+/** Which key shard a record lives in (`keyShardOf`). */
+export type RecordSpread = (kind: RecordKind, id: string) => number;
 
 /**
- * The key shard the record of a process key or a Message start name lives in: a 32-bit FNV-1a hash of its kind and
- * identifier, finished by MurmurHash3's mixer so the low bits spread too. Workflow code spreads records itself, and the
- * Workflow sandbox has no `node:crypto`; a skewed spread only fills a shard sooner, which refuses with its own code.
+ * The key shard a record lives in: a 32-bit FNV-1a hash of its kind and identifier, finished by MurmurHash3's mixer so
+ * the low bits spread too. Workflow code spreads records itself, and the Workflow sandbox has no `node:crypto`; a skewed
+ * spread only fills a shard sooner, which refuses with its own code.
  */
-export function keyShardOf(kind: "key" | "name", id: string, shards: number = keyShardCapacity.shards): number {
+export function keyShardOf(kind: RecordKind, id: string, shards: number = keyShardCapacity.shards): number {
   const text = canonicalJson([kind, id]);
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index += 1) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
@@ -210,10 +240,16 @@ function byShard<K, N>(keys: readonly K[], names: readonly N[], keyOf: (key: K) 
   return [...shards].sort(([left], [right]) => left - right);
 }
 
-/** `writes` by the key shard each record lives in. */
+/** `writes` by the key shard each record lives in, in shard order. */
 export function writesByShard(writes: KeyWrites, spread: RecordSpread): readonly (readonly [number, KeyWrites])[] {
-  return byShard(writes.records.keys, writes.records.names, (record) => record.key, (record) => record.name, spread)
-    .map(([shard, records]) => [shard, { ordinal: writes.ordinal, records }] as const);
+  const shards = new Map(byShard(writes.records.keys, writes.records.names, (record) => record.key, (record) => record.name, spread)
+    .map(([shard, records]): [number, KeyWrites] => [shard, { ordinal: writes.ordinal, records, requests: [] }]));
+  for (const record of writes.requests) {
+    const shard = spread("request", record.deploymentRequestId);
+    const held = shards.get(shard) ?? { ordinal: writes.ordinal, records: noRecords, requests: [] };
+    shards.set(shard, { ...held, requests: [...held.requests, record] });
+  }
+  return [...shards].sort(([left], [right]) => left - right);
 }
 
 /** `ask` by the key shard each identifier's record lives in. */

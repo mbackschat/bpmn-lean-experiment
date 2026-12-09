@@ -13,14 +13,13 @@ import type { CommandResult } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
 import type { EffectResult, JsonValue, MessageScan, ReachOutcome, Wire } from "./port.js";
-import type { KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
-import type { DeploymentRequestRecord, LookupPage, RegistryLookup, ShardRegistered } from "./population-registry.js";
+import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { LookupPage, RegistryLookup, ShardRegistered } from "./population-registry.js";
 import type {
   ChainRegistration,
   ChainSignalAnswer,
   DeploymentAnswer,
   DeploymentRequest,
-  DeploymentRequestLookup,
   EmitReference,
   EmitVerdict,
   EmitWake,
@@ -93,19 +92,16 @@ export const deploymentSummaryQuery = defineQuery<Wire>("summary");
 
 /** A chain's registration in its registry shard. */
 export const registryRegisterUpdate = defineUpdate<ShardRegistered, [Omit<ShardRegistrationRequest, "population">]>("registryRegister");
-/** A deployment request's record; a record of the request already held is kept. */
-export const registryRecordUpdate = defineUpdate<void, [DeploymentRequestRecord]>("registryRecord");
 /** One page of the chains a lookup finds in the shard, from registration `from` on. */
 export const registryLookupQuery = defineQuery<LookupPage, [lookup: RegistryLookup, from: number]>("registryLookup");
-/** A deployment request's record and the room a new `record` would find (`shardRequestRoom`). */
-export const registryRequestQuery =
-  defineQuery<DeploymentRequestLookup, [deploymentRequestId: string, record: DeploymentRequestRecord | null]>("registryRequest");
 /** The records the key shard holds of an ask; a shard's records fit one answer (`keyShardCapacity.bytes`). */
 export const keyShardReadQuery = defineQuery<RegistryRecords, [ask: RegistryAsk]>("keyShardRead");
 /** The refusal the key shard would give `writes`, `null` when it has room (`keyShardRoom`). */
 export const keyShardRoomQuery = defineQuery<string | null, [writes: KeyWrites]>("keyShardRoom");
 /** The key shard's records replaced by `writes`; writing them again changes nothing. */
 export const keyShardWriteUpdate = defineUpdate<void, [writes: KeyWrites]>("keyShardWrite");
+/** The record of a deployment request the key shard holds, `null` for none. */
+export const keyShardRequestQuery = defineQuery<DeploymentRequestRecord | null, [deploymentRequestId: string]>("keyShardRequest");
 export const deploymentSignalStartsQuery =
   defineQuery<Readonly<{ receivers: readonly Wire[]; refusesVariables: boolean }>, [address: Wire, variables: Wire]>("startReceivers");
 export const deploymentMessageStartsQuery = defineQuery<readonly (readonly [string, Wire])[], [message: Wire]>("messageStartCandidates");

@@ -38,8 +38,8 @@ import {
   type RegistryShardArgs,
   type ScanRequest,
 } from "./population-contract.js";
-import { emptyKeyShard, keyShardRoom, noRecords } from "./population-keys.js";
-import { emptyShard, registryCapacity, shardRequestRoom, type RegistryLookup } from "./population-registry.js";
+import { emptyKeyShard, keyShardOf, keyShardRoom, noRecords } from "./population-keys.js";
+import { registryCapacity, type RegistryLookup } from "./population-registry.js";
 import { PageFill, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { readPages } from "./capacity.js";
 import { drainingCodes } from "./population.js";
@@ -53,6 +53,7 @@ import {
   emitSettledUpdate,
   emitWakeUpdate,
   keyShardReadQuery,
+  keyShardRequestQuery,
   keyShardRoomQuery,
   keyShardWriteUpdate,
   pendingIntentsQuery,
@@ -64,9 +65,7 @@ import {
   populationStartOutcomeQuery,
   populationStartedUpdate,
   registryLookupQuery,
-  registryRecordUpdate,
   registryRegisterUpdate,
-  registryRequestQuery,
 } from "./protocol.js";
 
 type Ingress = (args: PopulationIngressArgs) => Promise<void>;
@@ -250,7 +249,6 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     fireTimerStart: settling(activities.fireTimerStart),
     registerInShard: settling(activities.registerInShard),
     readDeploymentRequest: settling(activities.readDeploymentRequest),
-    recordDeploymentRequest: settling(activities.recordDeploymentRequest),
     readDeployment: settling(activities.readDeployment),
     readKeyShard: settling(activities.readKeyShard),
     keyShardRoom: settling(activities.keyShardRoom),
@@ -337,19 +335,9 @@ export function createPopulationActivities(): PopulationActivities {
       });
       return { ...outcome, shard: registryShardOf(request.registration.workflowId, registryCapacity.shards) };
     },
-    readDeploymentRequest: async (request) => {
-      const { client } = Context.current();
-      const shard = registryShardOf(request.deploymentRequestId, registryCapacity.shards);
-      const read = await unlessGone(() => shardHandle(client, request.population, shard)
-        .query(registryRequestQuery, request.deploymentRequestId, request.record));
-      return read ?? { known: null, room: request.record === null ? null : shardRequestRoom(emptyShard, request.record) };
-    },
-    recordDeploymentRequest: async (request) => {
-      const { client, info } = Context.current();
-      await client.workflow.executeUpdateWithStart(registryRecordUpdate, {
-        args: [request.record], startWorkflowOperation: shardStart(client, request.population, request.record.deploymentRequestId, info.taskQueue),
-      });
-    },
+    readDeploymentRequest: async (request) => await unlessGone(() =>
+      keyShardHandle(Context.current().client, request.population, keyShardOf("request", request.deploymentRequestId))
+        .query(keyShardRequestQuery, request.deploymentRequestId)) ?? null,
     readDeployment: async (request) => unlessGone(() => Context.current().client.workflow
       .getHandle(deploymentWorkflowId(request.population, request.deploymentId)).query(deploymentSummaryQuery)),
     readKeyShard: async (request) => await unlessGone(() => keyShardHandle(Context.current().client, request.population, request.shard)

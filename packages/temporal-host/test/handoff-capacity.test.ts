@@ -230,7 +230,7 @@ test("a deployment the ingress no longer takes once its Workflow started is refu
   const settled = population.startedDeployment(registry, frame, filled, noRecords, "late", "d", candidate, 0, deployed.deploymentId, admits);
   assert.deepEqual(settled.answer, { refused: carry.ingressContinuationCode });
   assert.equal(settled.state.deployments, deployed.deploymentId, "the started Workflow's ordinal is consumed");
-  assert.deepEqual([settled.record, settled.summary], [null, null], "nothing was registered or recorded");
+  assert.deepEqual([settled.writes, settled.summary], [null, null], "nothing was registered or recorded");
   assert.deepEqual(population.registeredDeploymentIds(settled.state), [], "the consumed ordinal names no deployment");
   const next = population.registerDeployment(registry, frame, { ...settled.state, queue: [] }, noRecords, "next", "n", candidate, 0).answer;
   assert.ok("deploymentId" in next && next.deploymentId === deployed.deploymentId + 1, "the next request takes a fresh ordinal");

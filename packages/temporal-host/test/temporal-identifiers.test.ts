@@ -76,12 +76,12 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   startDeployment: { population: longest, deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest } as never,
   registerInShard: { population: longest, registration: { workflowId: longest }, admitsNew: true } as never,
-  readDeploymentRequest: { population: longest, deploymentRequestId: longest, record: null },
-  recordDeploymentRequest: { population: longest, record: { deploymentRequestId: longest, digest: longest, answer: { refused: "x" } } },
+  readDeploymentRequest: { population: longest, deploymentRequestId: longest },
   readDeployment: { population: longest, deploymentId: 1 },
-  readKeyShard: { population: longest, shard: 15, ask: { keys: [longest], names: [] } },
-  keyShardRoom: { population: longest, shard: 15, writes: { ordinal: 4_096, records: { keys: [], names: [] } } },
-  writeKeyShard: { population: longest, shard: 15, writes: { ordinal: 4_096, records: { keys: [], names: [] } } },
+  readKeyShard: { population: longest, shard: 1_023, ask: { keys: [longest], names: [] } },
+  keyShardRoom: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
+  writeKeyShard: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] },
+    requests: [{ deploymentRequestId: longest, digest: longest, answer: { refused: "x" } }] } },
 };
 
 async function outcome(name: keyof PopulationActivities, client: Client): Promise<unknown> {

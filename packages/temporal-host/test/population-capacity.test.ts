@@ -28,12 +28,17 @@ const frame = { population: "P", config: { scheduling: "external", effectStartTo
 
 const hourMs = 3_600_000;
 
-async function program(xml: string): Promise<Program> {
+/** The wire form of the program the reader makes of `xml`. */
+async function programWire(xml: string): Promise<string> {
   const read = await readKernelProgram({
     bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
-  return kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
+  return JSON.stringify(read.program);
+}
+
+async function program(xml: string): Promise<Program> {
+  return kernelPort.decodeProgram(JSON.parse(await programWire(xml)) as JsonValue);
 }
 
 /** A process an unbounded hourly cycle starts, which ends at once, so no chain stays registered. */
@@ -181,11 +186,7 @@ test("the 4,097th deployment of a population is refused with the deployment coun
  */
 async function keyedPrograms(length: number, xml = plainXml): Promise<(index: number) => Program> {
   const placeholder = "K".repeat(length);
-  const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml(placeholder)), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
-  }, kernelProfileOptions([]));
-  if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
-  const wire = JSON.stringify(read.program);
+  const wire = await programWire(xml(placeholder));
   return (index) => kernelPort.decodeProgram(JSON.parse(wire.replaceAll(placeholder, `P${String(index).padStart(length - 1, "0")}`)) as JsonValue);
 }
 
@@ -247,6 +248,78 @@ test("a deployment request past an identifier's byte bound is refused with that 
   assert.ok("deploymentId" in memory.deploy(twoByte(populationCapacity.deploymentRequestIdBytes), "d".repeat(populationCapacity.deploymentDigestBytes),
     atBound(0), 0));
   assert.ok("deploymentId" in memory.deploy("n", "d", await named(populationCapacity.messageStartNameBytes), 0));
+});
+
+/**
+ * Definitions of `keys` processes, each of key `id` with a two-digit suffix, the root's `00`, whose root `names` Message
+ * starts subscribe `name` with a one-digit suffix: the shape whose key and name counts a deployment bounds.
+ */
+const wideXml = (keys: number, names: number) => (id: string, name = "order") => `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+${Array.from({ length: names }, (_, index) => `  <bpmn:message id="M${String(index)}" name="${name}${String(index)}"/>`).join("\n")}
+  <bpmn:process id="${id}00" isExecutable="true">
+${Array.from({ length: names }, (_, index) => `    <bpmn:startEvent id="S${String(index)}"><bpmn:messageEventDefinition messageRef="M${String(index)}"/></bpmn:startEvent>
+    <bpmn:sequenceFlow id="f${String(index)}" sourceRef="S${String(index)}" targetRef="E${String(index)}"/><bpmn:endEvent id="E${String(index)}"/>`).join("\n")}
+  </bpmn:process>
+${Array.from({ length: keys - 1 }, (_, index) => `  <bpmn:process id="${id}${String(index + 1).padStart(2, "0")}" isExecutable="true">
+    <bpmn:startEvent id="T${String(index)}"/><bpmn:sequenceFlow id="g${String(index)}" sourceRef="T${String(index)}" targetRef="F${String(index)}"/><bpmn:endEvent id="F${String(index)}"/>
+  </bpmn:process>`).join("\n")}
+</bpmn:definitions>`;
+
+// The records a deployment leaves grow with its process keys and its root Message start names, so each count has a
+// bound of its own (CIB-LIM-0140); a request past one takes no ordinal and records nothing.
+test("a deployment of more process keys or root Message starts than its bound is refused with that bound's code", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  const { deploymentKeys, deploymentMessageStarts } = populationCapacity;
+  assert.deepEqual(memory.deploy("r", "d", await program(wideXml(deploymentKeys + 1, 1)("Orders")), 0),
+    { refused: population.deploymentKeysBoundCode });
+  assert.deepEqual(memory.deploy("r", "d", await program(wideXml(1, deploymentMessageStarts + 1)("Orders")), 0),
+    { refused: population.deploymentMessageStartsBoundCode });
+  assert.equal(memory.ingress.deployments, 0, "no refusal took an ordinal");
+  assert.equal(memory.requested("r"), null, "no refusal recorded an answer");
+  const answer = memory.deploy("r", "d", await program(wideXml(deploymentKeys, deploymentMessageStarts)("Orders")), 0);
+  assert.ok("deploymentId" in answer && answer.versions.length === deploymentKeys, JSON.stringify(answer));
+});
+
+// Where names do not address (the standards profile) any number of keys may subscribe one name; the name's record lists
+// them all, so the count is bounded: the deployment that would add one key too many is refused, taking no ordinal.
+test("a deployment that would make a Message start name's subscribers pass their bound is refused with that bound's code", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  const subscriber = wideXml(1, 1);
+  for (let index = 0; index < populationCapacity.messageStartSubscribers; index += 1) {
+    const answer = memory.deploy(`r${String(index)}`, "d", await program(subscriber(`K${String(index)}`)), 0);
+    assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer)}`);
+  }
+  const deployments = memory.ingress.deployments;
+  assert.deepEqual(memory.deploy("over", "d", await program(subscriber("Over")), 0),
+    { refused: population.messageStartSubscribersBoundCode });
+  assert.equal(memory.ingress.deployments, deployments, "the refusal took no ordinal");
+  assert.ok("deploymentId" in memory.deploy("again", "d", await program(subscriber("K0")), 0), "a subscribed key deploys again");
+});
+
+// One arithmetic sizes the key shards: a deployment at every bound leaves 16 key records of 255-byte keys, the root's
+// listing 4 names of 255 bytes, 4 name records and its request's record of a 255-byte identifier, a 64-byte digest and
+// 16 versions (CIB-LIM-0140). Their spread over the shards is statistical, so the witness's identifiers are as a caller's.
+test("4,096 deployments at every key, name and identifier bound reach the deployment count's code, never a key shard's", async () => {
+  const keyHole = "K".repeat(populationCapacity.processKeyBytes - 2);
+  const nameHole = "N".repeat(populationCapacity.messageStartNameBytes - 1);
+  const xml = wideXml(populationCapacity.deploymentKeys, populationCapacity.deploymentMessageStarts)(keyHole, nameHole);
+  const wire = await programWire(xml);
+  const widest = (index: number) => kernelPort.decodeProgram(JSON.parse(wire
+    .replaceAll(keyHole, `P${String(index).padStart(keyHole.length - 1, "0")}`)
+    .replaceAll(nameHole, `Q${String(index).padStart(nameHole.length - 1, "0")}`)) as JsonValue);
+  const request = (index: number) => `r${String(index).padStart(populationCapacity.deploymentRequestIdBytes - 1, "0")}`;
+  const digest = "d".repeat(populationCapacity.deploymentDigestBytes);
+  const memory = hourlyPopulation(frame.continuationBytes);
+  for (let index = 0; index < populationCapacity.deployments; index += 1) {
+    const answer = memory.deploy(request(index), digest, widest(index), index);
+    assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer).slice(0, 200)}`);
+  }
+  assert.deepEqual(memory.deploy(request(-1), digest, widest(-1), 0), { refused: population.deploymentCapacityCode });
+  const fullest = Math.max(...memory.keyShards.map((shard) => shard.bytes));
+  assert.ok(fullest <= keys.keyShardCapacity.bytes, `the fullest key shard holds ${String(fullest)} bytes`);
+  const first = memory.requested(request(0));
+  assert.ok(first !== null && "deploymentId" in first && first.deploymentId === 1, "the first request's record answers it again");
 });
 
 /** A process of key `id` an hourly cycle starts at a start event of 255 characters, the longest the witness names. */
@@ -315,7 +388,8 @@ test("a key shard whose records would pass its room refuses the deployment with 
     if (!("deploymentId" in answer)) refused = answer;
   }
   assert.deepEqual(refused, { refused: keys.registryKeysFullCode });
-  assert.ok(index > 400, `${String(index)} keys of 255 characters filled one shard`);
+  // Each deployment leaves its key's record and its request's record, about 700 bytes together.
+  assert.ok(index > 200, `${String(index)} deployments of 255-character keys filled one shard`);
   assert.equal(memory.ingress.deployments, index - 1, "the refusal took no ordinal");
   assert.ok(memory.keyShards[0]!.bytes <= keys.keyShardCapacity.bytes);
   assert.ok("deploymentId" in memory.deploy("again", "d", keyed(0), index), "a new version of a held key still fits");
