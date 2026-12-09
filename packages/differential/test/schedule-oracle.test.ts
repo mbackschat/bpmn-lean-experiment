@@ -2,8 +2,9 @@
  * The schedule oracle's fast lane: admission's `flow.concurrentWrite` and `flow.concurrentInterference` refusals under
  * `BranchSchedule.orderInvariant` against every queue order of the closures they judge (`schedule-oracle.ts`), read
  * through the gate policy (`schedule-oracle-gate.ts`). Fixed rows pin the A5 review's five witness pairs, issue #211's
- * pair, the B1 loop-item twin, the two over-refusal classes R1 and R2 the spike found after the A5 correction, and the
- * documented Signal-resumption bound the first hosted hunt drew (seed 1008); a seeded row shows
+ * pair, two races only the adaptive Signal broadcast and removal reach, the B1 loop-item twin, the two over-refusal
+ * classes R1 and R2 the spike found after the A5 correction, and the documented Signal-resumption bound the first hosted
+ * hunt drew (seed 1008); a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
  * hold no admitted race. The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
@@ -70,7 +71,55 @@ test("schedule oracle: F1's twin races in no order while A5b holds the body for 
   assert.ok(classified.allowlisted.includes("held body release"), JSON.stringify(classified));
 });
 
-// B1 needs a deleted item written again, which no adaptive command does, so its row also runs the review's sequence.
+/**
+ * A Signal catch `K` before a fork into `W1` and `W2`, writers of `a`, or of `a` and `b` when not `racing`: only a
+ * broadcast to `K` begins the branches, so only the adaptive Signal command reaches the race.
+ */
+const signalBeforeSplit = (racing: boolean): Model => (program) => {
+  const [first, firstInner] = writer("W1", "a", "one");
+  const [second, secondInner] = writer("W2", racing ? "a" : "b", "two");
+  return model([start("S"), catchEvent("K", signal()), gateway("F", "parallel"), ...first, ...second, end("E1"), end("E2")],
+    [flow("s", "S", "K"), flow("k", "K", "F"), flow("f1", "F", "W1"), flow("f2", "F", "W2"), flow("w1", "W1", "E1"), flow("w2", "W2", "E2"),
+      ...firstInner, ...secondInner])(program);
+};
+
+test("schedule oracle: a Signal catch before a split writing one name: admission refuses it and a broadcast reaches its race", () => {
+  const admitted = judged(declared(signalBeforeSplit(false)), fixedBounds);
+  assert.equal(admitted.code, null);
+  assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  const refused = judged(declared(signalBeforeSplit(true)), fixedBounds);
+  assert.equal(refused.code, "flow.concurrentWrite");
+  assert.equal(refused.verdict.tier, RaceTier.Data);
+  assert.equal(refused.classified.action, Action.Agree);
+  assert.match(refused.verdict.racing ?? "", /broadcast\(K\)/);
+});
+
+/**
+ * B1's mechanism on a plain variable: `WX` installs `x`, then `U`, then a fork into `H`, a writer of `o` whose Data
+ * Input Association reads `x`, and `U2` before the Conditional catch `C` on `go`, then `O2`, a writer of `o`. `H` holds
+ * only once a command removed `x`, so a later write of `go` and `x` releases `H` beside `C`'s firing.
+ */
+const removedBeforeRelease: Model = (program) => {
+  const [installed, installedInner] = writer("WX", "x", "v");
+  const [held, heldInner] = writer("H", "o", "one", null, { inputs: [mapping("in", variable("x"), "dataAssociation")] });
+  const [written, writtenInner] = writer("O2", "o", "two");
+  return model([start("S"), ...installed, activity("U", userWork()), gateway("F", "parallel"), ...held, end("E1"), activity("U2", userWork()),
+    catchEvent("C", whenPresent("go")), ...written, end("E2")],
+  [flow("s", "S", "WX"), flow("wx", "WX", "U"), flow("u", "U", "F"), flow("fh", "F", "H"), flow("h", "H", "E1"), flow("fu", "F", "U2"),
+    flow("u2", "U2", "C"), flow("c", "C", "O2"), flow("o2", "O2", "E2"), ...installedInner, ...heldInner, ...writtenInner])(program);
+};
+
+test("schedule oracle: a name the model installs, removed and written again, releases a held writer beside a Conditional path: refused, and a removal reaches its race", () => {
+  const { code, verdict, classified } = judged(declared(removedBeforeRelease), { depth: 4, cap: 5040, total: 50_000 });
+  assert.equal(code, "flow.concurrentWrite");
+  assert.equal(verdict.tier, RaceTier.Data);
+  assert.equal(classified.action, Action.Agree);
+  assert.match(verdict.racing ?? "", /remove\([^)]*x[^)]*\)/);
+});
+
+// B1's twin races only after four commands, one a removal, which the adaptive search reaches at depth 4 in about two
+// minutes and its control's whole depth 4 in about three (2026-12-09), so these rows run the review's sequence and
+// `removedBeforeRelease` above pins the adaptive removal on the mechanism's smallest form.
 const b1Script: readonly Stimulus[] = [
   { kind: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "list", value: [text("one")] } }] },
   { kind: "command", occurrence: at("Y"), action: { kind: "completeUserTask", values: [] } },

@@ -16,15 +16,17 @@
  *
  * The verdict is relative to K3's choice relation, the commands tried and the values they write: it falsifies a refusal
  * or an admission, never proves one. Commands adapt to the model (`commandsFor`): start variants, each open User Task's
- * completion, and `setVariables` of every name the model reads and of each alone, aimed at the first open wait, to a
+ * completion, `setVariables` of every name the model reads and of each alone, aimed at the first open wait, a Signal
+ * broadcast to each open Signal subscription, and `removeVariables` of the read names as `setVariables` writes them, to a
  * bounded depth; each value is the literal an equality condition on its name compares with, so a condition that a
  * modeled writer's value makes false and the command's makes true separates the orders that write last, which a
- * presence condition (`isPresent`) never does.
+ * presence condition (`isPresent`) never does, and a removal lets a later write land where a deleted name's declaration
+ * stands (audit B1).
  *
  * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
  */
-import { decodeProgram, firingStimulusFromJson, hostView, hostViewJson, observationJson } from "@bpmn-lean/kernel";
-import type { Outcome, Program, State } from "@bpmn-lean/kernel";
+import { decodeProgram, DeliveryTriggerTag, firingStimulusFromJson, hostView, hostViewJson, InputTag, observationJson, SignalReach } from "@bpmn-lean/kernel";
+import type { Input, Outcome, Program, State, TimerFiring } from "@bpmn-lean/kernel";
 import { runStepScheduled, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
 
 type Json = Record<string, unknown>;
@@ -71,20 +73,22 @@ export function programOf(json: Json): Program {
   return decoded.value;
 }
 
-/** The runs of one command sequence under one schedule: each input's keys, and the state after the last committed one. */
-function runOnce(program: Program, stimuli: readonly Stimulus[], choice: Schedule): Readonly<{ keys: Keys[]; state: State | null }> {
-  let state: State | null = null;
-  const keys: Keys[] = [];
-  for (const [index, raw] of stimuli.entries()) {
-    const parsed = firingStimulusFromJson({ commandId: `c${String(index)}`, ...raw });
-    if (!parsed.ok) throw new Error(`stimulus ${String(index)}: ${parsed.refusal}`);
-    const [, input, firing] = parsed.value;
-    const outcome = runStepScheduled(program, state, input, firing, choice);
-    keys.push(keysOf(program, outcome));
-    if (!outcome.ok) return { keys, state };
-    state = outcome.value;
+/**
+ * The kernel input of the stimulus at `index`. A Signal delivery marked `broadcast` reaches its occurrence as one
+ * receiver of a broadcast does (`reachOccurrence`), each receiver its own step; the wire form only targets one, which
+ * `SignalDelivery.broadcastOnly` rejects.
+ */
+function inputOf(raw: Stimulus, index: number): readonly [Input, TimerFiring | null] {
+  const { broadcast, ...wire } = raw;
+  const parsed = firingStimulusFromJson({ commandId: `c${String(index)}`, ...wire });
+  if (!parsed.ok) throw new Error(`stimulus ${String(index)}: ${parsed.refusal}`);
+  const [, input, firing] = parsed.value;
+  if (broadcast !== true) return [input, firing];
+  if (input.tag !== InputTag.Deliver || input.payload.trigger.tag !== DeliveryTriggerTag.Signal) {
+    throw new Error(`stimulus ${String(index)}: only a Signal delivery is broadcast`);
   }
-  return { keys, state };
+  const trigger = { ...input.payload.trigger, reach: SignalReach.Broadcast };
+  return [{ tag: InputTag.Deliver, payload: { ...input.payload, trigger } }, firing];
 }
 
 export type OrderVerdict = Readonly<{
@@ -95,8 +99,22 @@ export type OrderVerdict = Readonly<{
   witness: readonly [readonly number[], readonly number[]] | null;
 }>;
 
+/** The keys of each input of `inputs` under one schedule, up to and including the first that does not commit. */
+function runOnce(program: Program, inputs: ReadonlyArray<readonly [Input, TimerFiring | null]>, choice: Schedule): Keys[] {
+  let state: State | null = null;
+  const keys: Keys[] = [];
+  for (const [input, firing] of inputs) {
+    const outcome = runStepScheduled(program, state, input, firing, choice);
+    keys.push(keysOf(program, outcome));
+    if (!outcome.ok) return keys;
+    state = outcome.value;
+  }
+  return keys;
+}
+
 /** Every order of `stimuli`'s closures, up to `cap` runs (see the module comment). */
 export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: number): OrderVerdict {
+  const inputs = stimuli.map(inputOf);
   let prefix: number[] = [];
   const exact = new Map<string, number[]>();
   const bags = new Set<string>();
@@ -114,7 +132,7 @@ export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: 
       taken.push(picked);
       return picked;
     };
-    const { keys } = runOnce(program, stimuli, { tag: ScheduleTag.Choose, pick });
+    const keys = runOnce(program, inputs, { tag: ScheduleTag.Choose, pick });
     orders += 1;
     const exactKey = keys.map((key) => key.exact).join("\n");
     const bagKey = keys.map((key) => key.bag).join("\n");
@@ -200,17 +218,10 @@ const bindings = (vocabulary: Vocabulary, names: readonly string[]): Json[] => n
 const nameSets = (reads: readonly string[]): string[][] =>
   [...(reads.length > 0 ? [[...reads]] : []), ...(reads.length > 1 ? reads.map((name) => [name]) : [])];
 
-/** The state the kernel's own order commits after `stimuli`, or `null` when an input does not commit. */
-function defaultState(program: Program, stimuli: readonly Stimulus[]): State | null {
-  let state: State | null = null;
-  for (const [index, raw] of stimuli.entries()) {
-    const parsed = firingStimulusFromJson({ commandId: `c${String(index)}`, ...raw });
-    if (!parsed.ok) throw new Error(`stimulus ${String(index)}: ${parsed.refusal}`);
-    const outcome = runStepScheduled(program, state, parsed.value[1], parsed.value[2], { tag: ScheduleTag.Default });
-    if (!outcome.ok) return null;
-    state = outcome.value;
-  }
-  return state;
+/** The state the kernel's own order commits after `stimulus`, at `index` after `state`, or `null` when it does not commit. */
+function defaultStep(program: Program, state: State | null, stimulus: Stimulus, index: number): State | null {
+  const outcome = runStepScheduled(program, state, ...inputOf(stimulus, index), { tag: ScheduleTag.Default });
+  return outcome.ok ? outcome.value : null;
 }
 
 /** The start variants: no variables, every read name, and each read name alone. */
@@ -218,33 +229,61 @@ export function startsFor(vocabulary: Vocabulary): Stimulus[] {
   return [[], ...nameSets(vocabulary.reads)].map((names) => ({ kind: "start", instanceId: "I", variables: bindings(vocabulary, names) }));
 }
 
+/** The wire Signal trigger `elementId`'s subscription waits for, a catch Event's, a start Event's or a boundary's, else `null`. */
+function signalTriggerOf(json: Json, elementId: string): Json | null {
+  const subscriptions = ((json.elements as Json[] | undefined) ?? []).flatMap((element) => {
+    const body = Object.values(element)[0] as Json;
+    const payload = body.payload as Json;
+    const own = (((payload.role as Json | undefined)?.catch as Json | undefined)?.subscription ?? payload.subscription) as Json | null | undefined;
+    const attached = (((payload.envelope as Json | undefined)?.boundaries as Json[] | undefined) ?? [])
+      .map((entry) => [entry.id as string, entry.subscription as Json] as const);
+    return [[(body.header as Json).id as string, own ?? null] as const, ...attached];
+  });
+  const subscription = subscriptions.find(([id]) => id === elementId)?.[1];
+  const ref = ((((subscription?.trigger as Json | undefined)?.signal as Json | undefined)?.payload as Json | undefined)?.signalRef) as Json | undefined;
+  if (ref === undefined) return null;
+  return { kind: "signal", signalRef: { id: ref.localName, ...(ref.namespace === null ? {} : { namespace: ref.namespace }) } };
+}
+
 /**
- * The commands to try after `prefix`, at the state the kernel's own order commits: each open User Task's completion,
- * bare and with every read name, and `setVariables` of every read name and of each alone, aimed at the first open wait,
- * or without one at the first element whose first activation takes it; a command the kernel's own order does not commit
- * is left out.
+ * The commands to try at `state`, the state the kernel's own order commits after a sequence of `length` stimuli, each
+ * with the state it commits there in that order: each open User Task's completion, bare and with every read name;
+ * `setVariables` of every read name and of each alone, aimed at the first open wait, or without one at the first element
+ * whose first activation takes it; then a broadcast of each open Signal subscription's Signal to it alone; then
+ * `removeVariables` of every read name and of each alone, aimed as `setVariables` is. Every command but a bare completion is
+ * left out where the kernel's own order does not commit it. The Signal and removal commands come after the others, so a sequence the others reach keeps its
+ * place in the search.
  */
-export function commandsFor(program: Program, json: Json, vocabulary: Vocabulary, prefix: readonly Stimulus[]): Stimulus[] {
-  const state = defaultState(program, prefix);
-  if (state === null) return [];
-  const view = hostViewJson(hostView(program, state)) as { status: string; openWaits: Array<{ id: Json; userTask?: unknown }> };
+export function commandsFor(program: Program, json: Json, vocabulary: Vocabulary, state: State, length: number): Array<readonly [Stimulus, State | null]> {
+  const view = hostViewJson(hostView(program, state)) as { status: string; openWaits: Array<{ id: Json; userTask?: unknown; input?: string }> };
   if (view.status !== "running") return [];
-  const commits = (command: Stimulus): boolean => defaultState(program, [...prefix, command]) !== null;
-  const out: Stimulus[] = [];
+  const out: Array<readonly [Stimulus, State | null]> = [];
+  const tried = (command: Stimulus): boolean => {
+    const next = defaultStep(program, state, command, length);
+    if (next !== null) out.push([command, next]);
+    return next !== null;
+  };
   for (const wait of view.openWaits) {
     if (wait.userTask === undefined) continue;
-    out.push({ kind: "command", occurrence: wait.id, action: { kind: "completeUserTask", values: [] } });
-    const submit = { kind: "command", occurrence: wait.id, action: { kind: "completeUserTask", values: bindings(vocabulary, vocabulary.reads) } };
-    if (vocabulary.reads.length > 0 && commits(submit)) out.push(submit);
+    // A bare completion stays even where the kernel's own order fails it, since another order may commit it.
+    const complete: Stimulus = { kind: "command", occurrence: wait.id, action: { kind: "completeUserTask", values: [] } };
+    out.push([complete, defaultStep(program, state, complete, length)]);
+    if (vocabulary.reads.length > 0) {
+      tried({ kind: "command", occurrence: wait.id, action: { kind: "completeUserTask", values: bindings(vocabulary, vocabulary.reads) } });
+    }
   }
   const targets = view.openWaits.length > 0 ? [view.openWaits[0]!.id]
     : ((json.elements as Json[] | undefined) ?? []).map((element) =>
       ({ processInstanceId: "I", elementId: ((Object.values(element)[0] as Json).header as Json).id, activation: 1 }));
-  for (const names of nameSets(vocabulary.reads)) {
-    const write = targets.map((occurrence) => ({ kind: "command", occurrence, action: { kind: "setVariables", values: bindings(vocabulary, names) } }))
-      .find(commits);
-    if (write !== undefined) out.push(write);
+  const firstCommitting = (action: (names: string[]) => Json): void => {
+    for (const names of nameSets(vocabulary.reads)) targets.some((occurrence) => tried({ kind: "command", occurrence, action: action(names) }));
+  };
+  firstCommitting((names) => ({ kind: "setVariables", values: bindings(vocabulary, names) }));
+  for (const wait of view.openWaits) {
+    const trigger = wait.input === "deliver" ? signalTriggerOf(json, wait.id.elementId as string) : null;
+    if (trigger !== null) tried({ kind: "deliver", occurrence: wait.id, trigger, broadcast: true });
   }
+  firstCommitting((names) => ({ kind: "removeVariables", names }));
   return out;
 }
 
@@ -291,23 +330,27 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
     return tier !== RaceTier.Data;
   };
   for (const sequence of scripted) if (!visit(sequence)) return { tier, sequences, orders, truncated, racing };
-  let frontier: Stimulus[][] = startsFor(vocabulary).map((start) => [start]);
+  // Each sequence carries the state the kernel's own order commits after it, which its commands extend.
+  let frontier: Array<readonly [Stimulus[], State | null]> = startsFor(vocabulary).map((start) => [[start], defaultStep(program, null, start, 0)]);
   for (let level = 0; level <= bounds.depth && frontier.length > 0; level += 1) {
-    const next: Stimulus[][] = [];
-    for (const sequence of frontier) {
+    const next: Array<readonly [Stimulus[], State | null]> = [];
+    for (const [sequence, state] of frontier) {
       if (!visit(sequence)) return { tier, sequences, orders, truncated, racing };
-      if (level < bounds.depth) for (const command of commandsFor(program, json, vocabulary, sequence)) next.push([...sequence, command]);
+      if (level < bounds.depth && state !== null) {
+        for (const [command, after] of commandsFor(program, json, vocabulary, state, sequence.length)) next.push([[...sequence, command], after]);
+      }
     }
     frontier = next;
   }
   return { tier, sequences, orders, truncated, racing };
 }
 
-/** A command sequence in one line: `start(a,b) ; set(a)@C ; complete(U with a)`. */
+/** A command sequence in one line: `start(a,b) ; set(a)@C ; completeUserTask(U with a) ; broadcast(K) ; remove(a)@C`. */
 export function describe(sequence: readonly Stimulus[]): string {
   const names = (values: unknown): string => ((values as Json[] | undefined) ?? []).map((entry) => entry.name as string).join(",");
   return sequence.map((stimulus) => {
     if (stimulus.kind === "start") return `start(${names(stimulus.variables)})`;
+    if (stimulus.kind === "deliver") return `${stimulus.broadcast === true ? "broadcast" : "deliver"}(${(stimulus.occurrence as Json).elementId as string})`;
     const action = stimulus.action as Json;
     const at = (stimulus.occurrence as Json).elementId as string;
     if (action.kind === "setVariables") return `set(${names(action.values)})@${at}`;
