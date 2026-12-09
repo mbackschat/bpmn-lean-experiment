@@ -161,8 +161,8 @@ const plainXml = (id: string) => `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
-// The ingress holds each key's current summary, not one per deployment, so versions of a few keys reach the count; the
-// retired versions' summaries live in their deployment Workflows.
+// The ingress holds the current deployments' ordinals, never their summaries, so versions of a few keys reach the count;
+// every deployment's summary lives in its deployment Workflow.
 test("the 4,097th deployment of a population is refused with the deployment count's code, whatever room is left", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   const programs = [await program(plainXml("Orders")), await program(plainXml("Invoices"))];

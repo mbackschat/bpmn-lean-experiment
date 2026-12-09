@@ -48,7 +48,7 @@ export interface PopulationIngressArgs {
   readonly carried: IngressState<Wire> | null;
 }
 
-/** `summary` is the deployment's registered summary, which a retired deployment's readers fetch from it. */
+/** `summary` is the deployment's registered summary, which the ingress reads from it whenever it needs one. */
 export interface DeploymentArgs {
   readonly population: string;
   readonly deploymentId: number;

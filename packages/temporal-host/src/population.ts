@@ -1,9 +1,10 @@
 /**
  * The population ingress's pure decisions ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)):
- * its deployment ordinals and the kernel's compact registry of them, the count of chain registrations its registry
- * shards hold (`population-registry.ts`), its command ledger and queue, consumed Timer start occurrences, and the driver
- * that runs one command or emitted hand-off at a time as a serialized fan-out. A retired deployment's summary lives in
- * its deployment Workflow and a request's answer in a registry shard, so the ingress grows with neither.
+ * its deployment ordinals and the compact registry's readings, whose key and name records the key shards hold
+ * (`population-keys.ts`), the count of chain registrations its registry shards hold (`population-registry.ts`), its
+ * command ledger and queue, consumed Timer start occurrences, and the driver that runs one command or emitted hand-off
+ * at a time as a serialized fan-out. Every deployment's summary lives in its
+ * deployment Workflow and a request's answer in a registry shard, so the ingress grows with neither.
  *
  * The driver is a state machine over plain JSON, except the in-flight fan-out machine, which stays the binding's value
  * between actions (`IngressState`): `advance` takes the next queued item and runs every step that needs no
@@ -176,7 +177,7 @@ export interface InFlight<M> {
   /** The chain of each snapshot receiver not yet reached, by occurrence key; a reached receiver's route is dropped. */
   readonly routes: readonly (readonly [string, string])[];
   readonly reached: number;
-  /** The summaries of retired deployments the item read from their deployment Workflows, by deploy ordinal. */
+  /** The summaries of deployments the item read from their deployment Workflows, by deploy ordinal. */
   readonly summaries: readonly (readonly [number, Wire])[];
   /** The current deployment the command's process key selector named when its record was read, `null` for none. */
   readonly named: number | null;
@@ -232,7 +233,7 @@ export const emptyIngress: IngressState<never> = {
 
 /**
  * What the driver needs answered: a read from or an input to one chain, a scan of the chains the registry shards find
- * by `lookup` or of deployments, a retired deployment's summary, or a start.
+ * by `lookup` or of deployments, a deployment's summary, or a start.
  */
 export type Action =
   | { readonly kind: "readIntents"; readonly workflowId: string; readonly commandId: string }
