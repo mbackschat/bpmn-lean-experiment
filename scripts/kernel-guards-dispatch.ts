@@ -61,6 +61,9 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   // SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 8 (decided 2026-12-08): `step.ts` owns the
   // one site; none exists until the request loop lands, so Lean's budget list, which requires a site, has no entry yet.
   HostRequestTag: 1,
+  // owner decision 2026-12-09 (O-J-5): `Population.Command` guarded, its sites measured then: `population/contract.ts`
+  // `commandId` and `population.ts` `route`; the run's population decoder builds commands through its `kindTable`.
+  CommandTag: 2,
 };
 
 export type GuardedType = Readonly<{ lean: string; enumName: string | null; owners: readonly string[]; leanOwners: readonly string[] }>;

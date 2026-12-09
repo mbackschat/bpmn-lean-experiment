@@ -230,7 +230,7 @@ Dispatch owners per guarded type: the `owners` table of [the dispatch guard](../
 |---|---|
 | any of them, in proofs | `Kernel.Proofs.Step`; and each owner's own `Laws` module for the owner's types (`Laws.F` beside `Kernel.Feature.F`, `Laws.Step` beside `Kernel.Step`); a `Laws` module's compiler-generated equation, unfolding and splitter lemmas of a body it sees are not its matches, while a hand-written match there, in `Laws.IL`, `Laws.State` and `Laws.Hooks` included, is |
 | a type an `Admission.<F>` module may match, in its laws | that module's `Kernel.Laws.Admission.<F>`, which sees its body (KD4) |
-| any of them, at a boundary | one module per package: the host's input mapper, the CIB runner's trigger mapper, the platform's presentation module shared by the history, start and work views |
+| any of them, at a boundary | one module per package: the host's input mapper, the CIB runner's trigger mapper, the platform's presentation module shared by the history, start and work views; for `Population.Command`, the host's population port (owner decision O-J-5, 2026-12-09) |
 
 Codecs and each type's own `Admission` module may also match it.
 
