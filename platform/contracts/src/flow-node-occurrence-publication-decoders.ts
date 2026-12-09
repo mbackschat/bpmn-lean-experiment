@@ -217,15 +217,16 @@ function requireBatch(
 
 /**
  * The lifecycle facts one page shows: no occurrence starts, ends, becomes Ready or is activated twice, none becomes
- * Ready or is activated once it ended, and none is activated in the step that makes it Ready. A page may end or activate
- * an occurrence that began or became Ready before it, so neither needs its earlier fact in the page.
+ * Ready or is activated once it ended, none is activated in the step that makes it Ready, and none the page starts is
+ * activated without having been made Ready, since only a held occurrence is released. A page may end or activate an
+ * occurrence that began or became Ready before it, so neither needs its earlier fact in the page.
  */
 class PageLifecycle {
   readonly #started = new Set<string>();
   readonly #ended = new Set<string>();
   readonly #ready = new Set<string>();
   readonly #activated = new Set<string>();
-  readonly #stepActivated = new Set<string>();
+  readonly #stepActivated = new Map<string, string>();
 
   start(key: FlowNodeOccurrenceKey, label: string): void {
     const text = flowNodeOccurrenceKeyText(key);
@@ -251,10 +252,16 @@ class PageLifecycle {
     if (this.#activated.has(text)) throw new TypeError(`${label} activates an occurrence again`);
     if (this.#ended.has(text)) throw new TypeError(`${label} activates an occurrence that ended`);
     this.#activated.add(text);
-    this.#stepActivated.add(text);
+    this.#stepActivated.set(text, label);
   }
 
+  /** Ends one step: its Ready list was read after its activations, so a never-Ready activation is told only now. */
   closeStep(): void {
+    for (const [text, label] of this.#stepActivated) {
+      if (this.#started.has(text) && !this.#ready.has(text)) {
+        throw new TypeError(`${label} activates an occurrence the page started without making it Ready`);
+      }
+    }
     this.#stepActivated.clear();
   }
 }

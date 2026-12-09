@@ -330,7 +330,7 @@ test("decodes a held occurrence's Ready list and refuses an empty, repeated, end
   ]), /makes an occurrence Ready again/u);
 });
 
-test("decodes a released occurrence's activated list and refuses an empty, repeated, ended, same-step Ready or inexact one", () => {
+test("decodes a released occurrence's activated list and refuses an empty, repeated, ended, same-step Ready, never Ready or inexact one", () => {
   const activatedOnly = pageWithTransitions([{ revision: 1, started: [], ended: [], activated: [reviewTask] }]);
   assert.deepEqual(decodePage(activatedOnly), activatedOnly, "a step that only releases an occurrence held earlier is a step");
   const heldThenReleased = pageWithTransitions([
@@ -351,6 +351,13 @@ test("decodes a released occurrence's activated list and refuses an empty, repea
   rejectPage(pageWithTransitions([
     { revision: 1, started: [start(reviewTask)], ended: [], ready: [reviewTask], activated: [reviewTask] },
   ]), /activates an occurrence in the step that makes it Ready/u);
+  rejectPage(pageWithTransitions([
+    { revision: 1, started: [start(reviewTask)], ended: [] },
+    { revision: 2, started: [], ended: [], activated: [reviewTask] },
+  ]), /activates an occurrence the page started without making it Ready/u);
+  rejectPage(pageWithTransitions([
+    { revision: 1, started: [start(reviewTask)], ended: [], activated: [reviewTask] },
+  ]), /activates an occurrence the page started without making it Ready/u);
 });
 
 test("binds the page to the requested cursor and batch limit", () => {
