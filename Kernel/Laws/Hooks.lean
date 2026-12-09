@@ -99,7 +99,8 @@ theorem itemDetail?_some {α : Type} {ctx : Ctx} {state : State} {ref : Occurren
     obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp made
     obtain ⟨rfl, _⟩ := Prod.mk.inj same
     simp only [Bool.and_eq_true, beq_iff_eq] at matches_
-    exact ⟨mem_ownItemsIn member, matches_.1.1.1, matches_.1.1.2, matches_.1.2, matches_.2⟩
+    exact ⟨mem_ownItemsIn member, matches_.1.1.1, matches_.1.1.2, matches_.1.2,
+      Laws.State.ActivationRole.any_sharesCounter_iff.mp matches_.2⟩
   · simp at made
 
 /-- **The item an input addresses opened first** among the items of the occurrences its reference may name that match
@@ -123,8 +124,8 @@ theorem itemDetail?_first {α : Type} {ctx : Ctx} {state : State} {ref : Occurre
     · cases picked
   refine ⟨earlier, later, same ▸ split, fun other inside element activation named role => ?_⟩
   have skipped := before other inside
-  simp only [element, activation, named, role, beq_self_eq_true, Bool.and_self, ↓reduceIte, Option.map_eq_none_iff]
-    at skipped
+  simp only [element, activation, named, Laws.State.ActivationRole.any_sharesCounter_iff.mpr role, beq_self_eq_true,
+    Bool.and_self, ↓reduceIte, Option.map_eq_none_iff] at skipped
   exact skipped
 
 /-- `itemDetail?` is the first match among the items of the occurrences the reference may name, in their opening order:
@@ -135,7 +136,7 @@ theorem itemDetail?_eq {α : Type} (ctx : Ctx) (state : State) (ref : Occurrence
         if ctx.program.publicId item.element == ref.element &&
             ((state.occurrence? item.id.occurrence).map (·.activation)) == some (.committed ref.activation) &&
             (state.instanceOf item.scope).text == ref.processInstanceId &&
-            ((state.occurrence? item.id.occurrence).map (·.role)) == some ref.role
+            (state.occurrence? item.id.occurrence).any (·.role.sharesCounter ref.role)
         then (detail item.kind.view).map (item, ·) else none := by
   unfold itemDetail?; rfl
 

@@ -265,8 +265,9 @@ theorem uncounted_trigger_rejected :
     obtain ⟨count, member, named⟩ := counted _ (Laws.State.mem_put_new _ _)
     obtain ⟨instance_, element, role, below⟩ := named
     have found := Laws.State.mem_counts.mp member
-    simp only [instance_, element, role, holdingState, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqOrd.compare_eq_iff_eq] at found
-    simp [thrownBy] at found
+    simp only [instance_, element, role, holdingState, Laws.State.triggerKey, thrownBy, Std.ExtTreeMap.getElem?_insert,
+      Std.LawfulEqOrd.compare_eq_iff_eq] at found
+    simp at found
     simp at below
     omega
 
@@ -277,8 +278,9 @@ theorem uncounted_group_rejected :
     obtain ⟨count, member, named⟩ := counted _ (Laws.State.mem_put_new _ _)
     obtain ⟨instance_, element, role, below⟩ := named
     have found := Laws.State.mem_counts.mp member
-    simp only [instance_, element, role, holdingState, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqOrd.compare_eq_iff_eq] at found
-    simp [thrownBy] at found
+    simp only [instance_, element, role, holdingState, Laws.State.triggerKey, thrownBy, Std.ExtTreeMap.getElem?_insert,
+      Std.LawfulEqOrd.compare_eq_iff_eq] at found
+    simp at found
     simp at below
     omega
 

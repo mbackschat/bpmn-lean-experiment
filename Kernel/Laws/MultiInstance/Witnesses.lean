@@ -300,10 +300,10 @@ def startOf (activation : Nat) : StartedFact :=
     sourceType := "userTask" }
 
 theorem begins_in_order : BeginsInOrder [startOf 1, startOf 2] (.named "p") review := by
-  simp [BeginsInOrder, startOf, Nat.compare_eq_lt]
+  simp [BeginsInOrder, startOf, Nat.compare_eq_lt, Laws.State.ActivationRole.isElement_element]
 
 theorem later_item_first_rejected : ¬ BeginsInOrder [startOf 2, startOf 1] (.named "p") review := by
-  simp [BeginsInOrder, startOf, Nat.compare_eq_lt]
+  simp [BeginsInOrder, startOf, Nat.compare_eq_lt, Laws.State.ActivationRole.isElement_element]
 
 theorem sequential_shape :
     SequentialSlots { running with iterations := Iteration.slotsOf [.completed (some (.string "a")), .active secondScope, .waiting] } :=

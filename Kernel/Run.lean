@@ -265,10 +265,7 @@ def run (programPath scenarioPath : String) : IO Json := do
 
 /-! ## Host-view mode -/
 
-def roleName : ActivationRole → String
-  | .element => "element"
-  | .multiInstanceBody => "multiInstanceBody"
-  | .job => "job"
+def roleName (role : ActivationRole) : String := role.spelled?.getD "element"
 
 def keyJson (key : OccurrenceKey) : Json :=
   Json.mkObj [("processInstanceId", Json.str key.processInstanceId.text), ("elementId", Json.str key.element.value),

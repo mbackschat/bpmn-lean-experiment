@@ -4,8 +4,7 @@
  */
 import { isObject, type JsonValue } from "../il/codec.js";
 import { stimulusFromJson } from "../il/codec/stimulus.js";
-import { ActivationRole, type Input, type OccurrenceRef, spelledRole } from "../state.js";
-import { assertNever } from "../il/types.js";
+import { activationRoleSpelled, type Input, type OccurrenceRef, spelledRole } from "../state.js";
 
 export type ScenarioStimulus = readonly [string, Input];
 
@@ -15,16 +14,8 @@ export type ScenarioStimulus = readonly [string, Input];
  */
 export function referenceJson(ref: OccurrenceRef): JsonValue {
   const reference = { processInstanceId: ref.processInstanceId, elementId: ref.element, activation: ref.activation };
-  const role = spelledRole(ref);
-  switch (role) {
-    case ActivationRole.Element:
-      return reference;
-    case ActivationRole.MultiInstanceBody:
-      return { ...reference, role: "multiInstanceBody" };
-    case ActivationRole.Job:
-      return { ...reference, role: "job" };
-  }
-  return assertNever(role);
+  const role = activationRoleSpelled(spelledRole(ref));
+  return role === null ? reference : { ...reference, role };
 }
 
 /** A present value, or JSON null: the schema's nullable members. */

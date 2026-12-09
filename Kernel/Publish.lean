@@ -57,11 +57,8 @@ def scopeRoleRank : ScopeRole → Nat
   | .compensationContext => 5
 
 /-- The role of a restored context whose subject occurrence the counter `role` numbered. -/
-def contextRole : ActivationRole → ScopeRole
-  | .element => .compensationContext
-  | .multiInstanceBody => .multiInstanceBodyCompensationContext
-  -- A job's anchor is never begun, so it completes nothing a context restores.
-  | .job => .compensationContext
+def contextRole (role : ActivationRole) : ScopeRole :=
+  if role.isBody then .multiInstanceBodyCompensationContext else .compensationContext
 
 /-- A variable scope other than the instance root, by its process instance, the element and activation of the
 occurrence that names it (none for a `processInstance`) and its role, with its variables in name order. -/
@@ -91,7 +88,7 @@ def PublishedScope.sameIdentity (a b : PublishedScope) : Bool :=
 parent does. -/
 def ownedByBody (state : State) (scope : ScopeOccurrenceId) : Bool :=
   (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any
-    (·.role == .multiInstanceBody)
+    (·.role.isBody)
 
 /-- Each of `scopes` with the occurrences of `occurrences` standing in it, in one pass that compares by equality only.
 Given the scope occurrences and the occurrences in key order (`State.scopes`, `State.occurrences`), as publication does,
@@ -123,7 +120,7 @@ def publishedScope (state : State) (scope : ScopeOccurrence) (here : List Occurr
     match state.occurrence? id with
     | some owner =>
       .ok (some { processInstanceId, element := some owner.element, activation := owner.activation.number, variables
-                  role := if owner.role == .multiInstanceBody then .multiInstanceBody else .activity })
+                  role := if owner.role.isBody then .multiInstanceBody else .activity })
     | none => .error "published-scope-owner-gone"
   | none, some element, none =>
     match state.slots.compensation.restoredIn? scope.id with

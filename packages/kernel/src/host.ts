@@ -61,6 +61,7 @@ import {
   issueNumber,
   compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedInsertIfNew, type ScopeOccurrenceId,
   roleMember,
+  activationRoleIsJob,
 } from "./state.js";
 import { messageTriggerChannel } from "./hooks.js";
 
@@ -291,7 +292,7 @@ function publicTransition(
     })),
     ended: ended.map(([key, terminal]) => [publicKey(program, key), terminal] as const),
     ready: ready.map((key) => publicKey(program, key)),
-    activated: transition.activated.filter((key) => programPublishesOccurrences(program, key.element) && key.role !== ActivationRole.Job)
+    activated: transition.activated.filter((key) => programPublishesOccurrences(program, key.element) && !activationRoleIsJob(key.role))
       .map((key) => publicKey(program, key)),
     ...(transition.instances === undefined ? {} : {
       instances: transition.instances.map((fact) => ({ ...fact, caller: fact.caller === null ? null : publicKey(program, fact.caller) })),
@@ -351,8 +352,8 @@ function publicJournal(program: Program, journal: readonly Transition[]): Transi
   const published: Transition[] = [];
   for (const transition of journal) {
     const started = transition.started.filter((fact) =>
-      programPublishesOccurrences(program, fact.occurrence.element) && fact.occurrence.role !== ActivationRole.Job);
-    const ended = transition.ended.filter(([key]) => programPublishesOccurrences(program, key.element) && key.role !== ActivationRole.Job);
+      programPublishesOccurrences(program, fact.occurrence.element) && !activationRoleIsJob(fact.occurrence.role));
+    const ended = transition.ended.filter(([key]) => programPublishesOccurrences(program, key.element) && !activationRoleIsJob(key.role));
     const ready = transition.ready.filter((key) => programPublishesOccurrences(program, key.element));
     const kept = transition.element === null || programPublishesOccurrences(program, transition.element) ||
       started.length > 0 || ended.length > 0 || ready.length > 0;

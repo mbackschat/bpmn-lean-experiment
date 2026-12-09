@@ -7,9 +7,10 @@
 import { elementActivity, elementScope, mergeSort, programElement, type ElementId, type Program } from "../il/types.js";
 import { meets, releaseReads } from "../il/reads.js";
 import {
-  ActivationRole, SemanticCause, SignalTag, committed, compareOccurrenceId, keyOf, occurrenceIdParts, occurrenceOf, orderedGet, scopeList,
+  SemanticCause, SignalTag, committed, compareOccurrenceId, keyOf, occurrenceIdParts, occurrenceOf, orderedGet, scopeList,
   semanticFailure, signal,
   type Occurrence, type OccurrenceId, type Outcome, type State, type WriteEvent,
+  activationRoleIsElement,
 } from "../state.js";
 import { ctxPositionLe, heldWithin, inSubtree, takeHeld, type Ctx, type Hooks } from "../hooks.js";
 import { deferred } from "./jobs.js";
@@ -36,7 +37,7 @@ export function releases(ctx: Ctx, writes: readonly WriteEvent[], state: State):
   const le = ctxPositionLe(ctx, state);
   const occurrences = found.flatMap((id) => {
     const occurrence = occurrenceOf(state, id);
-    return occurrence === null || occurrence.role !== ActivationRole.Element ? [] : [occurrence];
+    return occurrence === null || !activationRoleIsElement(occurrence.role) ? [] : [occurrence];
   });
   return mergeSort(occurrences, (a, b) => le(a.position, b.position));
 }
@@ -75,7 +76,7 @@ export function releaseHeld(hooks: Hooks, ctx: Ctx, id: OccurrenceId, state: Sta
   if (orderedGet(state.slots.held, id, compareOccurrenceId) === undefined) return committed(state);
   const occurrence = occurrenceOf(state, id);
   if (occurrence === null) return semanticFailure(SemanticCause.Invariant, "held-occurrence-gone");
-  if (!occurrence.begun || occurrence.role !== ActivationRole.Element ||
+  if (!occurrence.begun || !activationRoleIsElement(occurrence.role) ||
     scopeList(state.scopes).some((scope) => scope.occurrence !== null && compareOccurrenceId(scope.occurrence, id) === 0)) {
     return semanticFailure(SemanticCause.Invariant, "held-occurrence-unready");
   }

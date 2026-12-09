@@ -432,7 +432,7 @@ def itemDetail? {α : Type} (ctx : Ctx) (state : State) (occurrence : Occurrence
     if ctx.program.publicId item.element == occurrence.element &&
         ((state.occurrence? item.id.occurrence).map (·.activation)) == some (.committed occurrence.activation) &&
         (state.instanceOf item.scope).text == occurrence.processInstanceId &&
-        ((state.occurrence? item.id.occurrence).map (·.role)) == some occurrence.role
+        (state.occurrence? item.id.occurrence).any (·.role.sharesCounter occurrence.role)
     then (detail item.kind.view).map (item, ·) else none
 
 /-- The open item with the public identity `occurrence` whose view has the detail `detail` reads. -/

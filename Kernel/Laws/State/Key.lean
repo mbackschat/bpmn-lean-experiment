@@ -593,4 +593,42 @@ theorem rename_calledBy {r : Issue → Issue} (fixes : ∀ n, r (.committed n) =
 @[simp] theorem OccurrenceId.anchor_scope (scope : ScopeOccurrenceId) : (OccurrenceId.anchor scope).scope = scope := by
   simp only [OccurrenceId.anchor]
 
+/-! ### The role's owner functions
+
+What a module outside `ActivationRole`'s owners reads of a role instead of matching or comparing it (guard 1). -/
+
+theorem ActivationRole.sharesCounter_iff {a b : ActivationRole} : a.sharesCounter b = true ↔ a = b := by
+  cases a <;> cases b <;> simp [ActivationRole.sharesCounter, ActivationRole.roleRank]
+
+/-- A role read through `sharesCounter` off an optional record is the role its `map` gives. -/
+theorem ActivationRole.any_sharesCounter_iff {α : Type} {o : Option α} {f : α → ActivationRole} {r : ActivationRole} :
+    o.any (fun x => (f x).sharesCounter r) = true ↔ o.map f = some r := by
+  cases o <;> simp [ActivationRole.sharesCounter_iff]
+
+theorem ActivationRole.isBody_iff {r : ActivationRole} : r.isBody = true ↔ r = .multiInstanceBody := by
+  cases r <;> simp [ActivationRole.isBody]
+
+theorem ActivationRole.isElement_iff {r : ActivationRole} : r.isElement = true ↔ r = .element := by
+  cases r <;> simp [ActivationRole.isElement]
+
+/-- The owner functions' values, so an importer evaluates them without their bodies. -/
+@[simp] theorem ActivationRole.isElement_element : ActivationRole.element.isElement = true := by rfl
+@[simp] theorem ActivationRole.isElement_body : ActivationRole.multiInstanceBody.isElement = false := by rfl
+@[simp] theorem ActivationRole.isElement_job : ActivationRole.job.isElement = false := by rfl
+@[simp] theorem ActivationRole.isBody_element : ActivationRole.element.isBody = false := by rfl
+@[simp] theorem ActivationRole.isBody_body : ActivationRole.multiInstanceBody.isBody = true := by rfl
+@[simp] theorem ActivationRole.isBody_job : ActivationRole.job.isBody = false := by rfl
+@[simp] theorem ActivationRole.isJob_element : ActivationRole.element.isJob = false := by rfl
+@[simp] theorem ActivationRole.isJob_body : ActivationRole.multiInstanceBody.isJob = false := by rfl
+@[simp] theorem ActivationRole.isJob_job : ActivationRole.job.isJob = true := by rfl
+
+/-- A role that is neither the body's nor a job's is the element's own. -/
+theorem ActivationRole.element_of_ne : ∀ role : ActivationRole, role ≠ .multiInstanceBody → role ≠ .job → role = .element
+  | .element, _, _ => rfl
+  | .multiInstanceBody, other, _ => absurd rfl other
+  | .job, _, other => absurd rfl other
+
+theorem ActivationRole.isJob_iff {r : ActivationRole} : r.isJob = true ↔ r = .job := by
+  cases r <;> simp [ActivationRole.isJob]
+
 end Kernel.Laws.State

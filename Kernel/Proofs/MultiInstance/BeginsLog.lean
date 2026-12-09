@@ -183,7 +183,7 @@ theorem MadeInOrder.append_of {earlier later : List StartedFact} {element : Elem
   obtain ⟨two, twoIn, rfl⟩ := List.mem_map.mp bIn
   obtain ⟨oneMember, oneKept⟩ := List.mem_filter.mp oneIn
   obtain ⟨twoMember, twoKept⟩ := List.mem_filter.mp twoIn
-  simp only [Bool.and_eq_true, beq_iff_eq] at oneKept twoKept
+  simp only [Bool.and_eq_true, beq_iff_eq, Laws.State.ActivationRole.isElement_iff] at oneKept twoKept
   exact above one oneMember two twoMember oneKept twoKept
 
 /-- Transitions each in order, each issued after the ones listed before it, list their start facts in order. -/

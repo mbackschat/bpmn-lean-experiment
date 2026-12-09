@@ -228,10 +228,7 @@ occurrence, and `:multiInstanceBody` after it for a body's identity, as the wire
 absence, so two throws of one cascade never start the same instance. -/
 def cascadeInstanceId (commandId : String) (deploymentId : Nat) (startEvent : String) (emitter : OccurrenceRef) :
     String :=
-  let role := match emitter.role with
-    | .element => ""
-    | .multiInstanceBody => ":multiInstanceBody"
-    | .job => ":job"
+  let role := (emitter.role.spelled?.map (":" ++ ·)).getD ""
   let key := s!"{emitter.processInstanceId.utf8ByteSize}:{emitter.processInstanceId}:" ++
     s!"{emitter.element.value.utf8ByteSize}:{emitter.element.value}:{emitter.activation}{role}"
   s!"{startedInstanceId commandId deploymentId startEvent}:{key.utf8ByteSize}:{key}"

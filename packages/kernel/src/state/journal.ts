@@ -5,7 +5,7 @@
  * re-exports it.
  */
 import { type DefinitionRef, elementEnvelope, programElement, type ElementId, type FlowId, type Program } from "../il/types.js";
-import { ActivationRole, type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
+import { activationRoleIsElement, activationRoleIsJob, type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
 import { type InputTag } from "./wait.js";
 
 export enum Terminal { Completed = "completed", Cancelled = "cancelled" }
@@ -71,8 +71,8 @@ export function marks(program: Program, key: OccurrenceKey): readonly [boolean, 
   const found = programElement(program, key.element);
   const envelope = found === null ? null : elementEnvelope(found);
   // A job's anchor carries no asynchronous mark of its element.
-  if (envelope === null || key.role === ActivationRole.Job) return [false, false];
+  if (envelope === null || activationRoleIsJob(key.role)) return [false, false];
   // CIB skips loop marks on a compensation handler (`BpmnParse.java:2416`); admission refuses a Multi-Instance handler.
-  const loop = key.role === ActivationRole.Element ? envelope.multiInstance : null;
+  const loop = activationRoleIsElement(key.role) ? envelope.multiInstance : null;
   return loop === null ? [envelope.asyncBefore, envelope.asyncAfter] : [loop.asyncBefore, loop.asyncAfter];
 }

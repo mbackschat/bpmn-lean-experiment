@@ -169,7 +169,7 @@ def publicTransition (program : Program) (transition : Transition) : Transition 
       { fact with occurrence := publicKey program fact.occurrence, parent := fact.parent.map (publicKey program) }
     ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal)
     ready := transition.ready.map (publicKey program)
-    activated := (transition.activated.filter fun key => program.publishesOccurrences key.element && key.role != .job).map
+    activated := (transition.activated.filter fun key => program.publishesOccurrences key.element && !key.role.isJob).map
       (publicKey program)
     instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) } }
 
@@ -207,8 +207,8 @@ none, DECISIONS-J item 7), and no transition acting on such an element once noth
 def publicJournal (program : Program) (journal : List Transition) : List Transition :=
   journal.filterMap fun transition =>
     let started := transition.started.filter fun fact =>
-      program.publishesOccurrences fact.occurrence.element && fact.occurrence.role != .job
-    let ended := transition.ended.filter fun (key, _) => program.publishesOccurrences key.element && key.role != .job
+      program.publishesOccurrences fact.occurrence.element && !fact.occurrence.role.isJob
+    let ended := transition.ended.filter fun (key, _) => program.publishesOccurrences key.element && !key.role.isJob
     let ready := transition.ready.filter (program.publishesOccurrences ·.element)
     if transition.element.all program.publishesOccurrences || !started.isEmpty || !ended.isEmpty || !ready.isEmpty then
       some (publicTransition program { transition with started, ended, ready })

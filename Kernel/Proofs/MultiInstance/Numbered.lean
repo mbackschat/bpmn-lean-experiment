@@ -361,12 +361,6 @@ structure SlotsOwned (s : State) : Prop where
   bodyOwns : ∀ run ∈ s.slots.multiInstances, BodyOwns s run
   unowned : ∀ run ∈ s.slots.multiInstances, InstancesUnowned s run
 
-/-- A role that is neither a body's nor a job's is the element role. -/
-theorem role_element : ∀ role : ActivationRole, role ≠ .multiInstanceBody → role ≠ .job → role = .element
-  | .element, _, _ => rfl
-  | .multiInstanceBody, other, _ => absurd rfl other
-  | .job, _, other => absurd rfl other
-
 /-- Two running bodies with one active instance scope occurrence are one: the scope occurrence lies directly below each
 body's own, which its body occurrence owns, and bodies are keyed by their occurrence. -/
 theorem slot_run {program : Program} {s : State} (formed : WellFormed program s) (owns : SlotsOwned s)
@@ -400,7 +394,7 @@ theorem slot_instance {program : Program} {s : State} (formed : WellFormed progr
 /-- An instance begun from a queue: its role is the element role. -/
 theorem roleOf_instance {program : Program} {request : BeginRequest} {body : OccurrenceId}
     (on : request.continuation = .multiInstance body) : Step.roleOf program request = .element :=
-  role_element _ (fun roled => absurd on ((Laws.Step.roleOf_body.mp roled).2 body)) Laws.Step.roleOf_notJob
+  Laws.State.ActivationRole.element_of_ne _ (fun roled => absurd on ((Laws.Step.roleOf_body.mp roled).2 body)) Laws.Step.roleOf_notJob
 
 /-- A begin that begins no instance, of an element with a Multi-Instance envelope, numbers apart as a body. -/
 theorem roleOf_other {program : Program} {request : BeginRequest}
@@ -438,7 +432,7 @@ theorem NumberedBy.beginOther {below : Issue → Issue → Prop} {program : Prog
     · obtain ⟨loop, looped⟩ := held.2.looped run member
       have body : role = .multiInstanceBody := bodied (by rw [← fresh.element, named, looped]; exact Option.isSome_some)
       rw [fresh.roled, body] at role'
-      cases role'
+      exact absurd (congrArg ActivationRole.isElement role') (by simp)
   · have below : Laws.State.OccurrenceIssued s (s.beginOccurrence request role sourceType).2.id → False := fun issued =>
       by
       rcases begins.source with ⟨reserved, source⟩ | ⟨_, source⟩ | fresh

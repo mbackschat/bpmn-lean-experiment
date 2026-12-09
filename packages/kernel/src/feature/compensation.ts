@@ -85,6 +85,9 @@ import {
   compensationsGet, orderedFind,
   orderedSize, ownedBy,
   roleMember, type OccurrenceKey,
+  activationRoleIsBody,
+  activationRoleIsElement,
+  activationRoleIsJob,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -121,7 +124,7 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
   const looping = (envelope?.multiInstance ?? null) !== null;
   const isScope = element !== null && elementScope(element) !== null;
   // A job's anchor stands for no activity instance; its element's own completion retained the record already.
-  if (occurrence.role === ActivationRole.Job) return null;
+  if (activationRoleIsJob(occurrence.role)) return null;
   if (isInstance(ctx, occurrence, state)) {
     if (!isScope) return null;
     return [handler, scopeOccurrenceParent(scopeOf(state, occurrence.scope)) ?? occurrence.scope];
@@ -150,7 +153,7 @@ function retainedBefore(ctx: Ctx): (record: Compensable, other: Compensable) => 
         const name = (key: OccurrenceKey): OccurrenceName =>
           ({ processInstanceId: key.processInstanceId, element: key.element, activation: key.activation, ...roleMember(key.role) });
         const order = compareOccurrenceName(name(record.occurrence), name(other.occurrence));
-        return order < 0 || (order === 0 && (record.occurrence.role === ActivationRole.Element || other.occurrence.role === ActivationRole.MultiInstanceBody));
+        return order < 0 || (order === 0 && (activationRoleIsElement(record.occurrence.role) || activationRoleIsBody(other.occurrence.role)));
       };
   }
   return assertNever(ctx.program.options.branchSchedule);

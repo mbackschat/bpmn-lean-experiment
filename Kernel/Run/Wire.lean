@@ -16,11 +16,7 @@ open Lean (Json toJson)
 absent for the element's own counter. -/
 def referenceJson (ref : OccurrenceRef) : Json :=
   Json.mkObj ([("processInstanceId", Json.str ref.processInstanceId), ("elementId", Json.str ref.element.value),
-    ("activation", toJson ref.activation)] ++
-    match ref.role with
-    | .element => []
-    | .multiInstanceBody => [("role", Json.str "multiInstanceBody")]
-    | .job => [("role", Json.str "job")])
+    ("activation", toJson ref.activation)] ++ ref.role.spelled?.toList.map (("role", Json.str ·)))
 
 /-- A present value, or JSON null: the schema's nullable members. -/
 def nullable {α : Type} (value : Option α) (encode : α → Json) : Json :=

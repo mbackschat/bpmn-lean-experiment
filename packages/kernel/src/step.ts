@@ -39,6 +39,8 @@ import {
   itemAt, openKindView, type OccurrenceId,
   compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag,
+  activationRoleIsBody,
+  activationRoleIsJob,
 } from "./state.js";
 import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
@@ -65,7 +67,7 @@ export function signalName(next: Signal): string {
 
 /** The loop characteristics of a body occurrence, read from any element's envelope. */
 function bodyLoop(element: Element, occurrence: Occurrence): readonly [Envelope, MultiInstance] | null {
-  if (occurrence.role !== ActivationRole.MultiInstanceBody) return null;
+  if (!activationRoleIsBody(occurrence.role)) return null;
   const envelope = elementEnvelope(element);
   return envelope === null || envelope.multiInstance === null ? null : [envelope, envelope.multiInstance];
 }
@@ -133,7 +135,7 @@ function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: State): Out
   const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
   // A job's anchor numbers on its element's job counter and only its job completes it (`fireJob`); no begin names one,
   // which this check states in place of a state clause relating begins to anchors.
-  if (occurrence.role === ActivationRole.Job) return semanticFailure(SemanticCause.Invariant, "job-anchor-begun");
+  if (activationRoleIsJob(occurrence.role)) return semanticFailure(SemanticCause.Invariant, "job-anchor-begun");
   const entered = dispatch(hooks, ctx, occurrence, { inner: request.inner }, request.trigger, begun);
   return deferred(ctx.program, begun, entered.ok ? writeStart(hooks, ctx, occurrence.id, request.writes, entered.value) : entered);
 }

@@ -106,6 +106,7 @@ import {
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
   spelledRole,
+  activationRoleSharesCounter,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -773,10 +774,11 @@ export function itemDetailOf<T>(
 ): readonly [OpenItem, T] | null {
   const items = refOccurrences(ctx, state, occurrence).flatMap((found) => ownItems(state, found.id));
   for (const item of inOpenOrder(ctxPositionLe(ctx, state), items)) {
+    const owner = occurrenceOf(state, item.id.occurrence);
     if (programPublicId(ctx.program, item.element) !== occurrence.element ||
-      occurrenceOf(state, item.id.occurrence)?.activation !== occurrence.activation || // a committed activation is its number
+      owner?.activation !== occurrence.activation || // a committed activation is its number
       instanceText(instanceOf(state, item.scope)) !== occurrence.processInstanceId ||
-      occurrenceOf(state, item.id.occurrence)?.role !== spelledRole(occurrence)) continue;
+      owner === null || !activationRoleSharesCounter(owner.role, spelledRole(occurrence))) continue;
     const found = detail(openKindView(item.kind));
     if (found !== null) return [item, found];
   }

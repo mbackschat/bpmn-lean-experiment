@@ -104,7 +104,7 @@ def ScanMatch (ctx : Ctx) (s : State) (ref : OccurrenceRef) (item : OpenItem) : 
   ctx.program.publicId item.element == ref.element &&
     ((s.occurrence? item.id.occurrence).map (·.activation)) == some (.committed ref.activation) &&
     (s.instanceOf item.scope).text == ref.processInstanceId &&
-    ((s.occurrence? item.id.occurrence).map (·.role)) == some ref.role
+    (s.occurrence? item.id.occurrence).any (·.role.sharesCounter ref.role)
 
 /-- The former pass (`Hooks.itemDetail?` before `88e2bf65a`): the first open item, in the order the items opened, that
 matches the reference and carries the detail, with that detail. -/
@@ -144,6 +144,7 @@ theorem candidates_complete {program : Program} {ctx : Ctx} {s : State} {ref : O
     item ∈ inOpenOrder ctx.positionLe ((ctx.refOccurrences s ref).flatMap (s.ownItems ·.id)) := by
   simp only [ScanMatch, Bool.and_eq_true, beq_iff_eq] at scanned
   obtain ⟨⟨⟨element, activation⟩, text⟩, role⟩ := scanned
+  replace role := Laws.State.ActivationRole.any_sharesCounter_iff.mp role
   obtain ⟨occurrence, present, placed⟩ := formed.owned.itemOccurrences item member
   obtain ⟨same, elements, scopes⟩ := placed
   have found := occurrence?_of_mem formed.distinct.occurrencesKeyed present

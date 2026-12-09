@@ -64,7 +64,7 @@ def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Op
   let handler := (element.bind (·.envelope?)).bind (·.compensationHandlers.head?)
   let looping := ((element.bind (·.envelope?)).bind (·.multiInstance)).isSome
   let isScope := (element.bind (·.scope?)).isSome
-  if occurrence.role == .job then none
+  if occurrence.role.isJob then none
   else if isInstance ctx occurrence state then
     if isScope then some (handler, ((state.scopeOf? occurrence.scope).bind (·.parent)).getD occurrence.scope)
     else none
@@ -83,7 +83,7 @@ def retainedBefore (ctx : Ctx) (record other : Compensable) : Bool :=
     match compare (name record.occurrence) (name other.occurrence) with
     | .lt => true
     | .gt => false
-    | .eq => record.occurrence.role == .element || other.occurrence.role == .multiInstanceBody
+    | .eq => record.occurrence.role.isElement || other.occurrence.role.isBody
 
 /-- `Hooks.completed`, before the pipeline disposes of the owned scope: a completed Scope's inner records stay
 compensable (BPMN 2.0.2 §13.5.5). A Scope with a handler keeps them as the children its handler may trigger; one

@@ -79,6 +79,7 @@ import {
   childrenOf,
   openSubscription,
   type JobPhase,
+  activationRoleIsElement,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, ctxRerunsOutputs, evalContext, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
@@ -234,7 +235,7 @@ function openJobs(ctx: Ctx, scope: ScopeOccurrenceId, state: State, jobs: readon
  */
 function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], state: State): Outcome {
   const element = programElement(ctx.program, occurrence.element);
-  if (occurrence.role === ActivationRole.Element && element !== null && elementJobAfter(element)) {
+  if (activationRoleIsElement(occurrence.role) && element !== null && elementJobAfter(element)) {
     return openJobs(ctx, occurrence.scope, state,
       flows.map((flow) => [occurrence.element, { tag: JobPhaseTag.After, flow }] as const));
   }

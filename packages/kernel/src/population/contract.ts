@@ -15,7 +15,7 @@ import type {
   SignalAddress,
   State,
 } from "../state.js";
-import { ActivationRole, spelledRole } from "../state.js";
+import { type ActivationRole, activationRoleSpelled, spelledRole } from "../state.js";
 
 /** Lean's `Except String α`: a population refusal is a harness error with a stable code. */
 export type Refusable<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
@@ -349,15 +349,8 @@ export function startedInstanceId(commandId: string, deploymentId: number, start
  */
 /** The suffix a body's identity adds to an emitter's key in `cascadeInstanceId`. */
 function roleSuffix(role: ActivationRole): string {
-  switch (role) {
-    case ActivationRole.Element:
-      return "";
-    case ActivationRole.MultiInstanceBody:
-      return ":multiInstanceBody";
-    case ActivationRole.Job:
-      return ":job";
-  }
-  return assertNever(role);
+  const spelled = activationRoleSpelled(role);
+  return spelled === null ? "" : `:${spelled}`;
 }
 
 export function cascadeInstanceId(commandId: string, deploymentId: number, startEvent: string, emitter: OccurrenceRef): string {

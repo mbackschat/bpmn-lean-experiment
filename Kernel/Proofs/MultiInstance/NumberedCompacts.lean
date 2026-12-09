@@ -365,9 +365,9 @@ theorem beginsInOrder_of_keys {first second : List StartedFact}
   unfold BeginsInOrder at ordered ⊢
   have read : ∀ facts : List StartedFact,
       (facts.filter fun fact => fact.occurrence.processInstanceId == processInstance &&
-        fact.occurrence.element == element && fact.occurrence.role == .element).map (·.occurrence.activation) =
+        fact.occurrence.element == element && fact.occurrence.role.isElement).map (·.occurrence.activation) =
       ((facts.map (·.occurrence)).filter fun key => key.processInstanceId == processInstance &&
-        key.element == element && key.role == .element).map (·.activation) := by
+        key.element == element && key.role.isElement).map (·.activation) := by
     intro facts
     rw [List.filter_map, List.map_map]
     rfl
@@ -381,15 +381,15 @@ order. -/
 theorem pairwise_renamed {keys : List OccurrenceKey} {f : OccurrenceKey → OccurrenceKey} {element : ElementId}
     {processInstance : InstanceName} {before after : Issue → Issue → Prop}
     (kept : ∀ key, (f key).element = key.element ∧ (f key).role = key.role)
-    (ordered : ((keys.filter fun key => key.element == element && key.role == .element).map (·.activation)).Pairwise before)
+    (ordered : ((keys.filter fun key => key.element == element && key.role.isElement).map (·.activation)).Pairwise before)
     (renamed : ∀ a ∈ keys, ∀ b ∈ keys, a.element = element → b.element = element → a.role = .element →
       b.role = .element → (f a).processInstanceId = processInstance → (f b).processInstanceId = processInstance →
       before a.activation b.activation → after (f a).activation (f b).activation) :
     (((keys.map f).filter fun key => key.processInstanceId == processInstance && key.element == element &&
-      key.role == .element).map (·.activation)).Pairwise after := by
-  let looping := fun key : OccurrenceKey => key.element == element && key.role == .element
+      key.role.isElement).map (·.activation)).Pairwise after := by
+  let looping := fun key : OccurrenceKey => key.element == element && key.role.isElement
   let named := fun key : OccurrenceKey => (f key).processInstanceId == processInstance && (f key).element == element &&
-    (f key).role == .element
+    (f key).role.isElement
   have narrower : ∀ key, named key = true → looping key = true := fun key held => by
     simp only [named, looping, Bool.and_eq_true, beq_iff_eq, (kept key).1, (kept key).2] at held ⊢
     exact ⟨held.1.2, held.2⟩
@@ -407,9 +407,9 @@ theorem pairwise_renamed {keys : List OccurrenceKey} {f : OccurrenceKey → Occu
   obtain ⟨aKeys, aNamed⟩ := List.mem_filter.mp aIn
   obtain ⟨bKeys, bNamed⟩ := List.mem_filter.mp bIn
   have aParts : (f a).processInstanceId = processInstance ∧ a.element = element ∧ a.role = .element := by
-    simpa [named, (kept a).1, (kept a).2, and_assoc] using aNamed
+    simpa [named, (kept a).1, (kept a).2, and_assoc, Laws.State.ActivationRole.isElement_iff] using aNamed
   have bParts : (f b).processInstanceId = processInstance ∧ b.element = element ∧ b.role = .element := by
-    simpa [named, (kept b).1, (kept b).2, and_assoc] using bNamed
+    simpa [named, (kept b).1, (kept b).2, and_assoc, Laws.State.ActivationRole.isElement_iff] using bNamed
   exact renamed a aKeys b bKeys aParts.2.1 bParts.2.1 aParts.2.2 bParts.2.2 aParts.1 bParts.1 held
 
 /-- **Under `declarationDepthFirst` the commit numbers a looping element's start facts in journal order** (what
@@ -428,9 +428,9 @@ theorem orderJournal_madeInOrder {processInstance : InstanceName} {element : Ele
     NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)
   have read : ∀ facts : List StartedFact,
       (facts.filter fun fact => fact.occurrence.processInstanceId == processInstance &&
-        fact.occurrence.element == element && fact.occurrence.role == .element).map (·.occurrence.activation) =
+        fact.occurrence.element == element && fact.occurrence.role.isElement).map (·.occurrence.activation) =
       ((facts.map (·.occurrence)).filter fun key => key.processInstanceId == processInstance &&
-        key.element == element && key.role == .element).map (·.activation) := fun facts => by
+        key.element == element && key.role.isElement).map (·.activation) := fun facts => by
     rw [List.filter_map, List.map_map]
     rfl
   unfold BeginsInOrder

@@ -268,7 +268,7 @@ theorem MadeInOrder.append {facts : List StartedFact} {fact : StartedFact} {elem
   obtain ⟨earlierMember, earlierKept⟩ := List.mem_filter.mp earlierIn
   obtain ⟨lastMember, lastKept⟩ := List.mem_filter.mp lastIn
   rw [List.mem_singleton.mp lastMember] at lastKept ⊢
-  simp only [Bool.and_eq_true, beq_iff_eq] at earlierKept lastKept
+  simp only [Bool.and_eq_true, beq_iff_eq, Laws.State.ActivationRole.isElement_iff] at earlierKept lastKept
   exact above lastKept earlier earlierMember earlierKept
 
 /-- A start fact of a transition the closure journals under `unit` is one of the transitions' before or the

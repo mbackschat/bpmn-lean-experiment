@@ -12,7 +12,7 @@ import { compareParkedPlace, type ParkedIndex, parkedIndexClear, type ParkedPlac
 /** Re-exported for `hooks.ts` and `step/order.ts`, which read the settle record of fresh arrivals through `state.ts`. */
 export { compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival };
 import {
-  ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
+  ActivationRole, activationRoleIsElement, activationRoleIsJob, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
   scopeParent, compareScopeOccurrenceId, compareUnitKey, countMark, countUnmark, type UnitKey,
   type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedGetD, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
@@ -22,7 +22,7 @@ import {
 /** Re-exported for `items.ts`, `raise.ts` and `journal.ts`, as Lean's `Kernel.State.Items`, `Kernel.State.Raise` and
  * `Kernel.State.Journal` see `Kernel.State.Key` only through this module. */
 export {
-  ActivationRole, compareIssue, compareOccurrenceId, type InstanceName, type Issue, issueText, type OccurrenceId, type OccurrenceKey,
+  ActivationRole, activationRoleIsElement, activationRoleIsJob, compareIssue, compareOccurrenceId, type InstanceName, type Issue, issueText, type OccurrenceId, type OccurrenceKey,
   type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
 };
 

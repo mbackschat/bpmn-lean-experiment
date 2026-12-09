@@ -277,7 +277,7 @@ commit numbers activations in issue order (KD5), and a parallel body's begins fo
 order does not bound. -/
 def BeginsInOrder (facts : List StartedFact) (processInstance : InstanceName) (element : ElementId) : Prop :=
   ((facts.filter fun fact => fact.occurrence.processInstanceId == processInstance &&
-      fact.occurrence.element == element && fact.occurrence.role == .element).map
+      fact.occurrence.element == element && fact.occurrence.role.isElement).map
     (·.occurrence.activation)).Pairwise (compare · · = .lt)
 
 /-! ## Slot shapes -/

@@ -227,7 +227,7 @@ that stands its `asyncBefore` as a job leaves that job in place of the arrival (
 token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. -/
 def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state : State) : Outcome := do
   let element := ctx.program.element? occurrence.element
-  if occurrence.role == .element && element.any (·.jobAfter) then
+  if occurrence.role.isElement && element.any (·.jobAfter) then
     (flows.map fun flow => (occurrence.element, JobPhase.after flow)).foldlM (openJob ctx occurrence.scope) state
   else
     let before (flow : FlowId) : Option ElementId :=

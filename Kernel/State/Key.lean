@@ -777,8 +777,10 @@ def OccurrenceId.anchor (scope : ScopeOccurrenceId) : OccurrenceId := { scope, e
 /-- Which counter numbers an occurrence: a Multi-Instance body and its instances number apart, as CIB gives the body
 an activity id of its own (`BpmnParse:185`). An asynchronous continuation's job is numbered on a third counter of its
 element (`job`): its anchor is a reservation that holds the job's item and owns no scope; its job's run completes it,
-which journals facts the published journal drops (`Host.publicJournal`), so a job never shares an identity with an occurrence of its element (CIB's job
-stands without an activity instance, `PvmAtomicOperationTransitionNotifyListenerEnd.java:53`). -/
+which journals facts the published journal drops (`Host.publicJournal`), so a job never shares an identity with an
+occurrence of its element (CIB's job stands without an activity instance,
+`PvmAtomicOperationTransitionNotifyListenerEnd.java:53`). A guarded type: its owners match it, and every other module
+reads it through `isBody`, `isElement`, `isJob`, `sharesCounter` and `spelled?`. -/
 inductive ActivationRole where
   | element
   | multiInstanceBody
@@ -791,6 +793,34 @@ def ActivationRole.roleRank : ActivationRole → Nat
   | .element => 0
   | .multiInstanceBody => 1
   | .job => 2
+
+/-- Whether the role is a Multi-Instance body's counter. A guarded type's owner function: no module outside the role's
+owners compares or matches a role. -/
+def ActivationRole.isBody : ActivationRole → Bool
+  | .element => false
+  | .multiInstanceBody => true
+  | .job => false
+
+/-- Whether the role is the element's own counter. -/
+def ActivationRole.isElement : ActivationRole → Bool
+  | .element => true
+  | .multiInstanceBody => false
+  | .job => false
+
+/-- Whether the role is a job's counter, whose occurrence is a job's anchor. -/
+def ActivationRole.isJob : ActivationRole → Bool
+  | .element => false
+  | .multiInstanceBody => false
+  | .job => true
+
+/-- Whether two roles are one counter. -/
+def ActivationRole.sharesCounter (a b : ActivationRole) : Bool := a.roleRank == b.roleRank
+
+/-- The name a reference spells the role by: none for the element's own counter, which the wire spells by absence. -/
+def ActivationRole.spelled? : ActivationRole → Option String
+  | .element => none
+  | .multiInstanceBody => some "multiInstanceBody"
+  | .job => some "job"
 
 /-- By `ActivationRole.roleRank`; its lawfulness is proved here, where the rank's body is visible, so an importer
 compares roles without unfolding it. -/

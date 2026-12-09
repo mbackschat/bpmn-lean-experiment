@@ -666,6 +666,56 @@ export function roleRank(role: ActivationRole): number {
 }
 
 /**
+ * Lean's `ActivationRole.isBody`: whether the role is a Multi-Instance body's counter. A guarded type's owner function:
+ * no module outside the role's owners compares or matches a role.
+ */
+export function activationRoleIsBody(role: ActivationRole): boolean {
+  switch (role) {
+    case ActivationRole.Element:
+    case ActivationRole.Job:
+      return false;
+    case ActivationRole.MultiInstanceBody:
+      return true;
+  }
+  return assertNever(role);
+}
+
+/** Lean's `ActivationRole.isElement`: whether the role is the element's own counter. */
+export function activationRoleIsElement(role: ActivationRole): boolean {
+  switch (role) {
+    case ActivationRole.Element:
+      return true;
+    case ActivationRole.MultiInstanceBody:
+    case ActivationRole.Job:
+      return false;
+  }
+  return assertNever(role);
+}
+
+/** Lean's `ActivationRole.isJob`: whether the role is a job's counter, whose occurrence is a job's anchor. */
+export function activationRoleIsJob(role: ActivationRole): boolean {
+  switch (role) {
+    case ActivationRole.Element:
+    case ActivationRole.MultiInstanceBody:
+      return false;
+    case ActivationRole.Job:
+      return true;
+  }
+  return assertNever(role);
+}
+
+/** Lean's `ActivationRole.sharesCounter`: whether two roles are one counter. */
+export function activationRoleSharesCounter(left: ActivationRole, right: ActivationRole): boolean {
+  return roleRank(left) === roleRank(right);
+}
+
+/** Lean's `ActivationRole.spelled?`: the name a reference spells the role by, null for the element's own counter. */
+export function activationRoleSpelled(role: ActivationRole): string | null {
+  const member = roleMember(role).role;
+  return member === undefined ? null : member;
+}
+
+/**
  * The roles a reference or name spells: Lean's field is required, but here `Element` is the absent member, as on the
  * wire, because the Temporal host stores committed state in this form and an always-present member breaks the ratified
  * state-byte bound (PC-QUALIFY-10). Read it only through `spelledRole`, so every match stays exhaustive.

@@ -11,10 +11,11 @@
 import { assertNever, BranchSchedule, elementActivity, programElement } from "../il/types.js";
 import { type Ctx } from "../hooks.js";
 import {
-  ActivationRole, breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, occurrenceOf, root, scopeList, freshIssue, type Issue, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
+  breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, occurrenceOf, root, scopeList, freshIssue, type Issue, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
   orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked, parkedList,
   parkedReported, positionUnit, type Signal, type State, type Token, tokenUnit, type UnitKey, compareParkedPlace, type ParkedIndex,
   type ParkedPlace, placeOfArrival, type ScopeOccurrence,
+  activationRoleIsElement,
 } from "../state.js";
 
 /** Lean's `RunLog`: the position at which each unit of the closure ran, from 0. */
@@ -291,7 +292,7 @@ export function activityLocal(ctx: Ctx, state: State, scope: ScopeOccurrence): b
   const occurrence = occurrenceOf(state, scope.occurrence);
   if (occurrence === null) return false;
   const element = programElement(ctx.program, occurrence.element);
-  return element !== null && elementActivity(element) !== null && occurrence.role === ActivationRole.Element;
+  return element !== null && elementActivity(element) !== null && activationRoleIsElement(occurrence.role);
 }
 
 /**
