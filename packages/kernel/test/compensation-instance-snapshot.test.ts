@@ -18,7 +18,7 @@ import { chain, committedState, compensateAll, complete, driveFrom, parts, userT
 
 const text = (value: string): Json => ({ kind: "string", value });
 const held = (value: string): Json => ({ tag: "string", value });
-const counter = (value: number): Json => ({ tag: "int", value, carrier: "unknown" });
+const counter = (value: number): Json => ({ tag: "int", value });
 
 const standards: Json = {};
 const cib: Json = { multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", evaluator: "juel" };

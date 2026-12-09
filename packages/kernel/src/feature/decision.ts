@@ -25,6 +25,7 @@ import {
   type Program,
   type RuleWork,
   type Value,
+  intValue,
 } from "../il/types.js";
 import {
   Comparison,
@@ -109,14 +110,14 @@ function toInteger(value: Value): Result<Value> {
       const unit = 10n ** BigInt(value.scale);
       if (value.coefficient % unit !== 0n) return decisionFailed();
       const whole = value.coefficient / unit;
-      return withinJavaInt(whole) ? committed({ tag: ValueTag.Int, value: Number(whole), carrier: IntClass.Unknown }) : decisionFailed();
+      return withinJavaInt(whole) ? committed(intValue(Number(whole), IntClass.Unknown)) : decisionFailed();
     }
     case ValueTag.String: {
       // dynamic-only(extension CIB-EXT-0032): `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
       if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "decision-conversion-text");
       // `Integer.parseInt` (`IntegerDataTypeTransformer.java:42`)
       const parsed = parseJavaInt(value.value);
-      return parsed === null ? decisionFailed() : committed({ tag: ValueTag.Int, value: Number(parsed), carrier: IntClass.Unknown });
+      return parsed === null ? decisionFailed() : committed(intValue(Number(parsed), IntClass.Unknown));
     }
     case ValueTag.Bool:
       return decisionFailed();
@@ -213,7 +214,7 @@ function literalValue(literal: FeelLiteral): Result<Value> {
       return committed({ tag: ValueTag.String, value: literal.value });
     case FeelLiteralTag.Number:
       return literal.scale === 0 && withinJavaInt(literal.coefficient)
-        ? committed({ tag: ValueTag.Int, value: Number(literal.coefficient), carrier: IntClass.Unknown })
+        ? committed(intValue(Number(literal.coefficient), IntClass.Unknown))
         : failed(FailureTag.Unsupported, "decision-number");
   }
   return assertNever(literal);

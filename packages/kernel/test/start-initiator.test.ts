@@ -75,7 +75,7 @@ const user = (userId: string): unknown => ({ tag: "string", value: userId });
 
 test("a none start installs the issuing user, null without one, and a start variable of that name wins", () => {
   assert.deepEqual(rootVariables(run(program(), startWith())), { starter: user("alice") });
-  assert.deepEqual(rootVariables(run(program(), startWith({}, null))), { starter: { tag: "null", type: { tag: "untyped" } } });
+  assert.deepEqual(rootVariables(run(program(), startWith({}, null))), { starter: { tag: "null" } });
   assert.deepEqual(rootVariables(run(program(), startWith({ variables: [{ name: "starter", value: string("bob") }] }))),
     { starter: user("bob") });
 });
@@ -87,7 +87,7 @@ test("a Message, Signal or Conditional start installs the variable another start
   assert.deepEqual(rootVariables(run(program(), startWith(signalled, { userId: "dave" }))), { starter: user("dave") });
   const evaluated = { trigger: { kind: "condition" }, variables: [{ name: "amount", value: integer(2500) }] };
   assert.deepEqual(rootVariables(run(program(), startWith(evaluated, { userId: "erin" }))),
-    { amount: { tag: "int", value: 2500, carrier: "unknown" }, starter: user("erin") });
+    { amount: { tag: "int", value: 2500 }, starter: user("erin") });
 });
 
 test("under the refused reading the ungated start installs no initiator variable", () => {

@@ -44,6 +44,8 @@ import {
   type Header,
   type MultiInstance,
   type Value,
+  carrierOf,
+  intValue,
 } from "../il/types.js";
 import { multiInstanceCollectionUnder, multiInstanceItemUnder } from "../il/reads.js";
 import {
@@ -162,7 +164,7 @@ function counterLocals(ctx: Ctx, counts: Counts): readonly Binding[] {
     case MultiInstanceCounters.None:
       return [];
     case MultiInstanceCounters.CibLocals:
-      return counts.map(([name, count]): Binding => [name, { tag: ValueTag.Int, value: count, carrier: IntClass.Unknown }]);
+      return counts.map(([name, count]): Binding => [name, intValue(count, IntClass.Unknown)]);
   }
   return assertNever(ctx.program.options.multiInstanceCounters);
 }
@@ -176,7 +178,7 @@ function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): b
       case ValueTag.Int:
         switch (expected.tag) {
           case ValueTag.Int:
-            return actual.value === expected.value && actual.carrier === expected.carrier;
+            return actual.value === expected.value && carrierOf(actual) === carrierOf(expected);
           case ValueTag.Null:
           case ValueTag.Bool:
           case ValueTag.Decimal:

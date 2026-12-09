@@ -14,8 +14,8 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 
 const str = (value: string) => ({ tag: "string", value });
-const int = (value: number) => ({ tag: "int", value, carrier: "unknown" });
-const none = { tag: "null", type: { tag: "untyped" } };
+const int = (value: number) => ({ tag: "int", value });
+const none = { tag: "null" };
 const decisionFailed = { ok: false, failure: { tag: "rolledBack", code: "decision-failed" } };
 const unsupported = (code: string) => ({ ok: false, failure: { tag: "unsupported", code } });
 

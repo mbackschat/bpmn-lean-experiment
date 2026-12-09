@@ -47,6 +47,18 @@ function withBytes(bytes: number): Json {
   return value;
 }
 
+/**
+ * `withBytes` with `["k15", integer]` before the padding String: the canonical JSON counts an Integer's `carrier` only
+ * when the wire writes it, never for the unknown class it omits (`Kernel.valueBytes`).
+ */
+function withIntegerAndBytes(integer: Json, bytes: number): Json {
+  const entries: [string, Json][] = Array.from({ length: 15 }, (_, index) => [`k${String(index).padStart(2, "0")}`, str("x".repeat(1024))]);
+  const without = JSON.stringify(map(...entries, ["k15", integer], ["k16", str("")])).length;
+  const value = map(...entries, ["k15", integer], ["k16", str("x".repeat(bytes - without))]);
+  assert.equal(JSON.stringify(value).length, bytes);
+  return value;
+}
+
 const userTask = (): Json => wired(withOptions(task(activity("T", userWork()))(base()), {
   submission: "installsVariables", undeclaredWrite: "atInstanceRoot",
 }));
@@ -83,6 +95,9 @@ test("a Start value is accepted at each structural bound and rejected one over i
     ["depth", nested(4), nested(5)],
     ["nodes", withNodes(256), withNodes(257)],
     ["bytes", withBytes(16384), withBytes(16385)],
+    ["bytes with an Integer of unknown class", withIntegerAndBytes(int(1), 16384), withIntegerAndBytes(int(1), 16385)],
+    ["bytes with a Long", withIntegerAndBytes({ kind: "integer", value: 1, carrier: "long" }, 16384),
+      withIntegerAndBytes({ kind: "integer", value: 1, carrier: "long" }, 16385)],
     ["members", list(...Array.from({ length: 32 }, () => int(1))), list(...Array.from({ length: 33 }, () => int(1)))],
   ] as const) {
     assert.ok(committed(run(userTask(), startWith(atBound))), `${name} at its bound`);
@@ -119,8 +134,9 @@ test("an Integer keeps the Java class its input names, and one that names none i
   const outcome = run(userTask(), startWith(list(classed(3, "long"), classed(4, "integer"), classed(5, "short"), int(6))));
   assert.ok(outcome.ok);
   const kept = (value: number, carrier: string): unknown => ({ tag: "int", value, carrier });
+  // The unknown class is the absent field (`intValue`), so the host's encoded state spends no byte on it.
   assert.deepEqual(new Map(variablesOf(outcome.value.variables)).get(rootScope),
-    [["payload", { tag: "list", items: [kept(3, "long"), kept(4, "integer"), kept(5, "short"), kept(6, "unknown")] }]]);
+    [["payload", { tag: "list", items: [kept(3, "long"), kept(4, "integer"), kept(5, "short"), { tag: "int", value: 6 }] }]]);
 });
 
 test("a Start value carrying a typed null is rejected at any depth until Product 2's forms deliver one", () => {

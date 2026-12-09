@@ -48,6 +48,9 @@ import {
   type Throw,
   type Trigger,
   type Value,
+  carrierOf,
+  intClassWireName,
+  valueNullType,
 } from "./il/types.js";
 import {
   DeliveryTriggerTag,
@@ -217,16 +220,21 @@ const shellBytes = (shell: string): number => utf8ByteSize(shell);
  * Map entries `name` before `value`; the field order changes no count. A String List is outside the portable value
  * arms and has no measure.
  */
+/** The bytes `,"carrier":"<name>"` adds to an Integer's canonical form, none for the class the wire omits (`Kernel.valueBytes`). */
+function wireCarrierBytes(name: string | null): number {
+  return name === null ? 0 : shellBytes(",\"carrier\":\"\"") + utf8ByteSize(name);
+}
+
 export function valueBytes(value: Value): number | null {
   switch (value.tag) {
     case ValueTag.Null:
       // A typed null is outside the portable arms (`NullType`), as a Double and a Date are until A3.
-      return value.type.tag === NullTypeTag.Untyped ? shellBytes("{\"kind\":\"null\"}") : null;
+      return valueNullType(value).tag === NullTypeTag.Untyped ? shellBytes("{\"kind\":\"null\"}") : null;
     case ValueTag.Bool:
       return shellBytes("{\"kind\":\"boolean\",\"value\":}") + utf8ByteSize(String(value.value));
     case ValueTag.Int:
       return shellBytes("{\"kind\":\"integer\",\"value\":}") + utf8ByteSize(String(value.value)) +
-        (value.carrier === undefined ? 0 : shellBytes(",\"carrier\":\"\"") + utf8ByteSize(value.carrier));
+        wireCarrierBytes(intClassWireName(carrierOf(value)));
     case ValueTag.Decimal:
       return shellBytes("{\"kind\":\"decimal\",\"coefficient\":,\"scale\":}") + stringBytes(value.coefficient.toString()) +
         utf8ByteSize(String(value.scale));
@@ -294,7 +302,7 @@ export const integerBound = 9007199254740991;
 function domainNodes(bounds: Bounds, value: Value, depth: number): number | null {
   switch (value.tag) {
     case ValueTag.Null:
-      return value.type.tag === NullTypeTag.Untyped ? 1 : null;
+      return valueNullType(value).tag === NullTypeTag.Untyped ? 1 : null;
     case ValueTag.Bool:
       return 1;
     case ValueTag.Int:

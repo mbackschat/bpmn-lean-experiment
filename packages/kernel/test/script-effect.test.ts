@@ -71,7 +71,7 @@ test("a Script Task opens one effect whose arguments are the visible variables, 
   const effect = waits[0]?.view.effect ?? null;
   assert.deepEqual(effect === null ? null : [effect.protocol, effect.operation, effect.arguments], [
     "urn:bpmn-lean:effect-protocol:script-v1", "javascript",
-    [["a", { tag: "int", value: 1, carrier: "unknown" }], ["b", { tag: "string", value: "inner" }]],
+    [["a", { tag: "int", value: 1 }], ["b", { tag: "string", value: "inner" }]],
   ]);
 });
 
@@ -80,7 +80,7 @@ test("a Script Task's result is written to the nearest scope holding its result 
   const outcome = apply(current, started(current), result([["b", str("innerB")]]));
   assert.ok(outcome.ok, JSON.stringify(outcome));
   assert.deepEqual(holdings(outcome.value), {
-    null: { a: { tag: "int", value: 1, carrier: "unknown" }, b: { tag: "string", value: "outer" } },
+    null: { a: { tag: "int", value: 1 }, b: { tag: "string", value: "outer" } },
     P: { b: { tag: "string", value: "innerB" } },
   });
 });
@@ -89,7 +89,7 @@ test("a Script Task's result for a name no scope holds reaches the instance root
   const current = program("total");
   const outcome = apply(current, started(current), result([["total", int(2)]]));
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  assert.deepEqual(holdings(outcome.value).null?.total, { tag: "int", value: 2, carrier: "unknown" });
+  assert.deepEqual(holdings(outcome.value).null?.total, { tag: "int", value: 2 });
 });
 
 test("a Script Task's empty result writes nothing", () => {

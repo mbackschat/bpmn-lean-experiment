@@ -79,10 +79,22 @@ export enum ValueTag {
   Map = "map",
 }
 
+/** An Integer's class other than `Unknown`, the form a value stores (`intValue`). */
+export type KnownIntClass = Exclude<IntClass, IntClass.Unknown>;
+/** A null's type other than `Untyped`, the form a value stores (`nullValue`). */
+export type KnownNullType = Exclude<NullType, { readonly tag: NullTypeTag.Untyped }>;
+
+/**
+ * Lean's `Value`, with one difference of representation: an Integer's `Unknown` class and a null's `Untyped` type are the
+ * absent field, so the host's encoded state, which writes this object as it is (`kernel-port.ts`, `encodeState`), spends no
+ * byte on a default (measured 2026-12-09: an always-present `carrier` took the realistic capacity journey over its 256 KiB
+ * state bound). Read the two fields only through `carrierOf` and `valueNullType`, and build values with `intValue` and
+ * `nullValue`.
+ */
 export type Value =
-  | { readonly tag: ValueTag.Null; readonly type: NullType }
+  | { readonly tag: ValueTag.Null; readonly type?: KnownNullType }
   | { readonly tag: ValueTag.Bool; readonly value: boolean }
-  | { readonly tag: ValueTag.Int; readonly value: number; readonly carrier: IntClass }
+  | { readonly tag: ValueTag.Int; readonly value: number; readonly carrier?: KnownIntClass }
   | { readonly tag: ValueTag.Decimal; readonly coefficient: bigint; readonly scale: number }
   /** A Java `double` by its IEEE 754 binary64 bits, an unsigned 64-bit integer, so equality and the wire stay exact. */
   | { readonly tag: ValueTag.Double; readonly bits: bigint }
@@ -94,7 +106,27 @@ export type Value =
   | { readonly tag: ValueTag.Map; readonly entries: readonly (readonly [string, Value])[] };
 
 /** The untyped null (`.null .untyped` in Lean), the null every source but a typed one writes. */
-export const untypedNull: Value = { tag: ValueTag.Null, type: { tag: NullTypeTag.Untyped } };
+export const untypedNull: Value = { tag: ValueTag.Null };
+
+/** Lean's `.int value carrier`. */
+export function intValue(value: number, carrier: IntClass): Value {
+  return carrier === IntClass.Unknown ? { tag: ValueTag.Int, value } : { tag: ValueTag.Int, value, carrier };
+}
+
+/** Lean's `.null type`. */
+export function nullValue(type: NullType): Value {
+  return type.tag === NullTypeTag.Untyped ? untypedNull : { tag: ValueTag.Null, type };
+}
+
+/** An Integer value's class: `Unknown` when it stores none. */
+export function carrierOf(value: { readonly carrier?: KnownIntClass }): IntClass {
+  return value.carrier ?? IntClass.Unknown;
+}
+
+/** A null value's type: `Untyped` when it stores none. */
+export function valueNullType(value: { readonly type?: KnownNullType }): NullType {
+  return value.type ?? { tag: NullTypeTag.Untyped };
+}
 
 /** The Simple Boolean subset, evaluated inside the kernel ([decision](../../../../docs/SIMPLE-BOOLEAN-EXPRESSION-DECISION.md)). */
 export enum SimpleBooleanTag {

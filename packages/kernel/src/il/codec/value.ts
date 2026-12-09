@@ -5,7 +5,8 @@
  * modules read.
  */
 import {
-  IntClass, NullTypeTag, ValueTag, assertNever, compareStrings, intClassInRange, intClassWireName, type NullType, type Value,
+  IntClass, NullTypeTag, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, nullValue, valueNullType,
+  type NullType, type Value,
 } from "../types.js";
 import type { Binding } from "../../state.js";
 
@@ -354,7 +355,7 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
   string,
   (json: unknown) => Decoded<Value>
 >([
-  ["null", (json) => mapDecoded(nullTypeOf(json), (type): Value => ({ tag: ValueTag.Null, type }))],
+  ["null", (json) => mapDecoded(nullTypeOf(json), (type): Value => nullValue(type))],
   ["boolean", (json) => mapDecoded(bool.decode(objValD(json, "value")), (value) => ({ tag: ValueTag.Bool, value }))],
   [
     "integer",
@@ -364,7 +365,7 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
       const carrier = intClassOf(json);
       if (!carrier.ok) return carrier;
       return intClassInRange(carrier.value, value.value)
-        ? accept<Value>({ tag: ValueTag.Int, value: value.value, carrier: carrier.value })
+        ? accept<Value>(intValue(value.value, carrier.value))
         : refuseDecoding(`integer ${value.value} outside its carrier's range`);
     },
   ],
@@ -429,11 +430,11 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
 function valueToJson(value: Value): JsonValue {
   switch (value.tag) {
     case ValueTag.Null:
-      return { kind: "null", ...nullTypeMembers(value.type) };
+      return { kind: "null", ...nullTypeMembers(valueNullType(value)) };
     case ValueTag.Bool:
       return { kind: "boolean", value: value.value };
     case ValueTag.Int: {
-      const carrier = intClassWireName(value.carrier);
+      const carrier = intClassWireName(carrierOf(value));
       return carrier === null ? { kind: "integer", value: value.value } : { carrier, kind: "integer", value: value.value };
     }
     case ValueTag.Decimal:

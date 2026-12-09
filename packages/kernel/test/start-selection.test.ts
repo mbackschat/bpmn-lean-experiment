@@ -212,7 +212,7 @@ test("a Message root start requires a payload exactly when it writes one", () =>
   const writing = startingOn(named, {}, [mapping("received", variable("payload"))]);
   assert.deepEqual(rejected(run(writing, null, startWith(carrying()))), { tag: "rejected", code: "message-payload-required" });
   const started = committed(run(writing, null, startWith(carrying(integer(7)))));
-  assert.deepEqual(new Map(variablesOf(started.variables)).get(rootScope), [["received", { tag: "int", value: 7, carrier: "unknown" }]]);
+  assert.deepEqual(new Map(variablesOf(started.variables)).get(rootScope), [["received", { tag: "int", value: 7 }]]);
   assert.deepEqual(rejected(run(startingOn(named), null, startWith(carrying(integer(7))))),
     { tag: "rejected", code: "message-payload-not-accepted" });
 });

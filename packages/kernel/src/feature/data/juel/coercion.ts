@@ -2,7 +2,7 @@
  * Data: Java's carriers for portable values and the EL coercions between them (`TypeConverterImpl`, EL §1.18), for
  * the Core JUEL evaluator; transcribed from `Kernel/Feature/Data/Juel/Coercion.lean`.
  */
-import { IntClass, ValueTag, assertNever, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
+import { IntClass, ValueTag, assertNever, carrierOf, intValue, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
 import { canonicalDecimal, integerBound } from "../../../hooks.js";
 
 export enum JValTag {
@@ -57,7 +57,7 @@ export function portable(bounds: Bounds, value: JVal): Value | null {
     case JValTag.Bool:
       return { tag: ValueTag.Bool, value: value.value };
     case JValTag.Int:
-      return value.value >= 0n && value.value <= maxSafe ? { tag: ValueTag.Int, value: Number(value.value), carrier: IntClass.Unknown } : null;
+      return value.value >= 0n && value.value <= maxSafe ? intValue(Number(value.value), IntClass.Unknown) : null;
     case JValTag.Decimal:
       return canonicalDecimal(value.coefficient, value.scale)
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient, scale: Number(value.scale) }
@@ -84,7 +84,7 @@ export function fromValue(value: Value): Eval<JVal> {
     case ValueTag.Bool:
       return ok(bool(value.value));
     case ValueTag.Int:
-      return ok({ tag: JValTag.Int, value: BigInt(value.value), carrier: value.carrier });
+      return ok({ tag: JValTag.Int, value: BigInt(value.value), carrier: carrierOf(value) });
     case ValueTag.Decimal:
       return ok({ tag: JValTag.Decimal, coefficient: value.coefficient, scale: BigInt(value.scale) });
     case ValueTag.Double:
@@ -114,7 +114,7 @@ export function siteValue(value: JVal): Value | null {
     case JValTag.Bool:
       return { tag: ValueTag.Bool, value: value.value };
     case JValTag.Int:
-      return value.value >= -maxSafe && value.value <= maxSafe ? { tag: ValueTag.Int, value: Number(value.value), carrier: IntClass.Unknown } : null;
+      return value.value >= -maxSafe && value.value <= maxSafe ? intValue(Number(value.value), IntClass.Unknown) : null;
     case JValTag.Decimal:
       return value.scale < 0n
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient * 10n ** -value.scale, scale: 0 }
