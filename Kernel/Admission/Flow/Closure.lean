@@ -47,13 +47,16 @@ structure Reading where
   /-- Whether an element's run raises an Escalation, after which its thrower goes on unless the catcher interrupts it. -/
   escalates : Element → Bool := fun _ => false
 
-/-- One step of a closure walk: an element a token begins, one that completes, a boundary that fires, or an element a
-raise passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further. -/
+/-- One step of a closure walk: an element a token begins, one that completes, a boundary that fires, an element a raise
+passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further, or the release of a
+held occurrence of an element, which a write may make available and which then begins it as its token's arrival would.
+A release is no entry: its element holds a token while held, which `Concurrency.closedAt` reads. -/
 inductive Visit where
   | enters (element : Element)
   | completes (element : Element)
   | fires (boundary : Boundary)
   | passes (element : Element)
+  | released (element : Element)
 
 /-- A region a closure may remove at once with all the work in it: the interior of `root`, its own occurrence included
 when `inclusive` (an interrupting boundary's host), else only what it holds (an interrupting Event Sub-Process's or a
@@ -254,6 +257,7 @@ def visitSubscription : Visit → Option Subscription
   | .fires boundary => some boundary.subscription
   | .enters element => (element.scope?).bind fun (_, payload) => payload.kind.start?
   | .passes _ => none
+  | .released _ => none
 
 /-- Whether a catcher of `element`'s own process level surely takes an Error of `code` (`none`: any code): a boundary
 of it or of an enclosing Activity, or an Event Sub-Process of an enclosing Scope or of the process level, whose trigger
@@ -335,6 +339,7 @@ def anchors (program : Program) : Visit → List ElementId
   | .fires boundary => ((program.boundary? boundary.id).map (·.1.header.id)).toList
   | .enters started => started.header.parent.toList
   | .passes _ => []
+  | .released _ => []
 
 /-- The elements whose open Signal subscriptions a Signal throw of `element` resumes: they are open only once the work
 that opens them began. -/
@@ -471,6 +476,7 @@ def visitKey : Visit → Nat × ElementId
   | .completes element => (1, element.header.id)
   | .fires boundary => (2, boundary.id)
   | .passes element => (3, element.header.id)
+  | .released element => (4, element.header.id)
 
 /-- Walk one closure from `begun`. Every element, boundary and passed host is taken at most once per kind of visit; a
 write arms every Conditional of the program once, since it may resume one in the same closure (CIB-EXT-0035). A visit
@@ -515,6 +521,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
             (add { footprint := { reads := (footprint program element).reads
                                   writes := (footprint program element).writes.union (reading.writes element) }
                    locals := [], withdraws := [] } (reach element.header.id found), [])
+          | .released element => (found, [Visit.enters element])
           | .completes element => (acts element (add (contribution reading program element) (reach element.header.id found)),
               after reading program walk element ++
                 if walk.ascends && reading.nextInstance element then [Visit.enters element] else [])
@@ -540,6 +547,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
           | .completes element => subscriptionNames program false (heldSubscriptions program false element)
           | .fires _ => {}
           | .passes _ => {}
+          | .released _ => {}
         let removed := endedBy program (found.withdraws.take (found.withdraws.length - withdrawn))
         let found := { found with footprint := found.footprint.union { reads := lifetime.union removed } }
         let arms := !armed && (!found.footprint.writes.names.isEmpty || found.footprint.writes.all)

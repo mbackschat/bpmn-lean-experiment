@@ -80,21 +80,25 @@ export type Reading = Readonly<{
 }>;
 
 /**
- * One step of a closure walk: an element a token begins, one that completes, a boundary that fires, or an element a
- * raise passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further.
+ * One step of a closure walk: an element a token begins, one that completes, a boundary that fires, an element a raise
+ * passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further, or the release of
+ * a held occurrence of an element, which a write may make available and which then begins it as its token's arrival
+ * would. A release is no entry: its element holds a token while held, which `closedAt` reads.
  */
-export enum VisitTag { Enters = "enters", Completes = "completes", Fires = "fires", Passes = "passes" }
+export enum VisitTag { Enters = "enters", Completes = "completes", Fires = "fires", Passes = "passes", Released = "released" }
 
 export type Visit =
   | { readonly tag: VisitTag.Enters; readonly element: Element }
   | { readonly tag: VisitTag.Completes; readonly element: Element }
   | { readonly tag: VisitTag.Fires; readonly boundary: Boundary }
-  | { readonly tag: VisitTag.Passes; readonly element: Element };
+  | { readonly tag: VisitTag.Passes; readonly element: Element }
+  | { readonly tag: VisitTag.Released; readonly element: Element };
 
 export const toEnter = (element: Element): Visit => ({ tag: VisitTag.Enters, element });
 export const toComplete = (element: Element): Visit => ({ tag: VisitTag.Completes, element });
 const toFire = (attached: Boundary): Visit => ({ tag: VisitTag.Fires, boundary: attached });
 export const toPass = (element: Element): Visit => ({ tag: VisitTag.Passes, element });
+export const toRelease = (element: Element): Visit => ({ tag: VisitTag.Released, element });
 
 /**
  * A region a closure may remove at once with all the work in it: the interior of `root`, its own occurrence included
@@ -379,6 +383,7 @@ export function visitSubscription(visit: Visit): Subscription | null {
     case VisitTag.Enters:
       return eventSubProcessStart(visit.element);
     case VisitTag.Passes:
+    case VisitTag.Released:
       return null;
   }
   return assertNever(visit);
@@ -463,6 +468,8 @@ export function visitKey(visit: Visit): string {
       return `2:${visit.boundary.id}`;
     case VisitTag.Passes:
       return `3:${elementHeader(visit.element).id}`;
+    case VisitTag.Released:
+      return `4:${elementHeader(visit.element).id}`;
   }
   return assertNever(visit);
 }
@@ -511,6 +518,7 @@ export function anchors(program: Program, visit: Visit): ElementId[] {
       return parent === null ? [] : [parent];
     }
     case VisitTag.Passes:
+    case VisitTag.Released:
       return [];
   }
   return assertNever(visit);
@@ -767,6 +775,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
         return subscriptionNames(program, false, heldSubscriptions(program, false, visit.element));
       case VisitTag.Fires:
       case VisitTag.Passes:
+      case VisitTag.Released:
         return noNames;
     }
     return assertNever(visit);
@@ -791,6 +800,8 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
         acts(visit.element);
         return [...after(reading, program, walk, visit.element),
           ...(walk.ascends && reading.nextInstance(visit.element) ? [toEnter(visit.element)] : [])];
+      case VisitTag.Released:
+        return [toEnter(visit.element)];
       case VisitTag.Enters: {
         const element = visit.element;
         reached.unshift(elementHeader(element).id);

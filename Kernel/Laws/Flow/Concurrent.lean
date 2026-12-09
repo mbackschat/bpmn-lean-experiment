@@ -55,6 +55,7 @@ def AnchorOf (program : Program) (visit : Visit) (anchor : Element) : Prop :=
   | .fires boundary => ∃ record, program.boundary? boundary.id = some (anchor, record)
   | .enters started => anchor = started
   | .passes _ => False
+  | .released held => anchor = held
 
 /-- An element telling apart two open occurrences of the subscription `visit` resumes: the Scope its anchor lies in,
 or at a called process's level a Call of it; none for a solitary anchor. -/
@@ -78,6 +79,7 @@ def FirstWithdrawal (program : Program) : Visit → Region → Prop
   | .enters element, region => Removal element region
   | .completes _, _ => False
   | .passes _, _ => False
+  | .released _, _ => False
 
 /-- A resumption's first visit removes `element` with the level its token goes on in: the removal reaches `element`
 and is no interruption of `element` itself, whose outflow lies outside it. -/
@@ -554,6 +556,7 @@ def NonInterrupting : Visit → Prop
   | .enters element => ¬ Interrupts element
   | .completes _ => False
   | .passes _ => False
+  | .released _ => False
 
 /-- What a writer's run writes. -/
 def Written (program : Program) (writer : Element) : NameSet := (runFootprint program writer).writes

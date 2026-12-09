@@ -276,6 +276,7 @@ def anchorOf (program : Program) : Visit → Option Element
   | .fires boundary => (program.boundary? boundary.id).map (·.1)
   | .enters started => some started
   | .passes _ => none
+  | .released held => some held
 
 /-- The anchor of the subscription `visit` resumes and the Scopes enclosing it, innermost first: where a block's region
 may hold it (`crossJoin`). -/
@@ -369,6 +370,7 @@ def firstWithdrawals (reading : Reading) (program : Program) : Visit → List Wi
   | .enters started => removal reading started
   | .completes _ => []
   | .passes _ => []
+  | .released _ => []
 
 /-- Whether `first`, an interrupting Event Sub-Process's entry, withdraws the boundary `second` fires, so the boundary
 never fires after it (`State.withdrawHost`, CIB-INT-0044): the boundary's host is the Sub-Process the Event Sub-Process
@@ -523,6 +525,7 @@ def escalationFanOut (reading : Reading) (program : Program) (element : Element)
         | .enters started => !reading.interrupts started
         | .completes _ => false
         | .passes _ => false
+        | .released _ => false
       if beside.isEmpty then none
       else conflict program (continuation reading program element) (pathOf reading program beside)
 

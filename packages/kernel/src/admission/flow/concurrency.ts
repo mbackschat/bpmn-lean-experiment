@@ -434,6 +434,7 @@ export function anchorOf(program: Program, visit: Visit): Element | null {
   switch (visit.tag) {
     case VisitTag.Completes:
     case VisitTag.Enters:
+    case VisitTag.Released:
       return visit.element;
     case VisitTag.Fires:
       return programBoundary(program, visit.boundary.id)?.[0] ?? null;
@@ -570,6 +571,7 @@ function firstWithdrawals(reading: Reading, program: Program, visit: Visit): Wit
       return removal(reading, visit.element);
     case VisitTag.Completes:
     case VisitTag.Passes:
+    case VisitTag.Released:
       return [];
   }
   return assertNever(visit);
@@ -761,6 +763,7 @@ function escalationFanOut(reading: Reading, program: Program, element: Element):
         return !reading.interrupts(visit.element);
       case VisitTag.Completes:
       case VisitTag.Passes:
+      case VisitTag.Released:
         return false;
     }
     return assertNever(visit);

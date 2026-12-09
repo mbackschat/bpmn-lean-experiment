@@ -552,10 +552,12 @@ noncomputable def rejoinFan (program : Program) (beside : Option ElementId) : Fa
           · exact .inr (.rejoined other' own inclusive' (.inr parallel) (Ne.symm ids))
           · exact absurd (Option.some.inj (near.symm.trans near')) ids
     | .resumed (.enters _) _, _, ts, _, _ | .resumed (.fires _) _, _, ts, _, _ | .resumed (.passes _) _, _, ts, _, _
+    | .resumed (.released _) _, _, ts, _, _
     | .flow _, _, ts, _, _ | .child _, _, ts, _, _ | .index _, _, ts, _, _ | .continuation, _, ts, _, _ => exact ts.elim
     | .resumed (.completes _) _, .resumed (.enters _) _, _, tt, _
     | .resumed (.completes _) _, .resumed (.fires _) _, _, tt, _
     | .resumed (.completes _) _, .resumed (.passes _) _, _, tt, _
+    | .resumed (.completes _) _, .resumed (.released _) _, _, tt, _
     | .resumed (.completes _) _, .flow _, _, tt, _ | .resumed (.completes _) _, .child _, _, tt, _
     | .resumed (.completes _) _, .index _, _, tt, _ | .resumed (.completes _) _, .continuation, _, tt, _ => exact tt.elim
 
