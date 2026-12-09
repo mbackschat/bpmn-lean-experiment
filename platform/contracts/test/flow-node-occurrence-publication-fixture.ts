@@ -40,10 +40,15 @@ export const startOccurrenceBatch = {
   fromRevision: startBatch.fromRevision,
   throughRevision: startBatch.throughRevision,
   transitions: [
-    { revision: 1, started: [{ occurrence: startEvent, sourceType: "startEvent" }], ended: [] },
+    {
+      revision: 1,
+      started: [{ occurrence: startEvent, parent: null, sourceType: "startEvent" }],
+      ended: [],
+      instances: [{ processInstanceId: publicationIdentity.processInstanceId, definition: null, businessKey: null, caller: null }],
+    },
     {
       revision: 2,
-      started: [{ occurrence: reviewTask, sourceType: "userTask" }],
+      started: [{ occurrence: reviewTask, parent: null, sourceType: "userTask" }],
       ended: [{ occurrence: startEvent, terminal: "completed" }],
     },
   ],
@@ -75,7 +80,7 @@ export const completeOccurrenceBatch = {
   throughRevision: completeBatch.throughRevision,
   transitions: [
     { revision: 5, started: [], ended: [{ occurrence: reviewTask, terminal: "completed" }] },
-    { revision: 6, started: [{ occurrence: endEvent, sourceType: "endEvent" }], ended: [] },
+    { revision: 6, started: [{ occurrence: endEvent, parent: null, sourceType: "endEvent" }], ended: [] },
     { revision: 7, started: [], ended: [{ occurrence: endEvent, terminal: "completed" }] },
   ],
 } as const satisfies FlowNodeOccurrenceBatch;

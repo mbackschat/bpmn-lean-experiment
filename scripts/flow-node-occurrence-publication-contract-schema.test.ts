@@ -33,8 +33,9 @@ function page() {
       throughRevision: 1,
       transitions: [{
         revision: 1,
-        started: [{ occurrence, sourceType: "startEvent" }],
+        started: [{ occurrence, parent: null, sourceType: "startEvent" }],
         ended: [{ occurrence, terminal: "completed" }],
+        instances: [{ processInstanceId: "Instance_1", definition: null, businessKey: null, caller: null }],
       }],
     }, {
       commandId: "command-again",
@@ -50,15 +51,25 @@ test("validates the strict request, page, and five closed result arms", async ()
   const validPage = page();
   const [first] = validPage.batches;
   const held = (ready: unknown) =>
-    ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [{ occurrence, sourceType: "userTask" }], ended: [], ready }] }] });
+    ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [{ occurrence, parent: null, sourceType: "userTask" }], ended: [], ready }] }] });
   const released = (activated: unknown) =>
     ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [], ended: [], activated }] }] });
+  const nested = (parent: unknown) =>
+    ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [{ occurrence, parent, sourceType: "task" }], ended: [] }] }] });
+  const begun = (instances: unknown) =>
+    ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [], ended: [], instances }] }] });
+  const definitionRef = {
+    key: "Called", namespace: null, version: 1, versionTag: null, deployment: 0, tenant: null, sourceSha256: "b".repeat(64),
+  };
+  const called = { processInstanceId: "call:1:Instance_1:1:Call:1", definition: definitionRef, businessKey: "B", caller: occurrence };
   for (const document of [
     { afterRevision: 0 },
     { afterRevision: Number.MAX_SAFE_INTEGER, limit: 100 },
     validPage,
     held([occurrence]),
     released([occurrence]),
+    nested({ ...occurrence, elementId: "SubProcess_1" }),
+    begun([called]),
     { kind: "available", page: validPage },
     { kind: "notFound" },
     { kind: "unavailable" },
@@ -74,13 +85,21 @@ test("validates the strict request, page, and five closed result arms", async ()
     // A5's activated list likewise: absent when a step releases nothing.
     released([]),
     released([{ ...occurrence, owner: 0 }]),
+    // S13: a started fact always names its parent, null at a root; a step that begins no instance omits the list.
+    { ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [{ occurrence, sourceType: "task" }], ended: [] }] }] },
+    nested({ ...occurrence, owner: 0 }),
+    begun([]),
+    begun([{ ...called, owner: 0 }]),
+    begun([{ ...called, definition: { ...definitionRef, profile: "x" } }]),
+    begun([{ ...called, definition: { key: "Called" } }]),
+    begun([{ processInstanceId: "Instance_1", definition: null, businessKey: null }]),
     { afterRevision: 0, limit: 0 },
     { afterRevision: 0, limit: 101 },
     { ...validPage, privateAnchor: "forbidden" },
     { ...validPage, currentOpen: [] },
     { ...validPage, headRevision: Number.MAX_SAFE_INTEGER + 1 },
     { ...validPage, batches: [{ ...first, committedAtEpochMs: 0 }] },
-    { ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [{ occurrence: { ...occurrence, role: "body" }, sourceType: "task" }], ended: [] }] }] },
+    { ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [{ occurrence: { ...occurrence, role: "body" }, parent: null, sourceType: "task" }], ended: [] }] }] },
     { kind: "notReady" },
     { kind: "partial", page: validPage },
   ]) {

@@ -46,7 +46,10 @@ structure ScopeAppended (before after : State) (entry : ScopeOccurrence) (locals
   offerRounds : after.offerRounds = before.offerRounds := by rfl
   /-- Entering moves no queue key and no outbox (`QueuesKeyed`). -/
   queues : QueuesKeyed before → QueuesKeyed after := by exact id
-  draft : after.draft = before.draft
+  /-- Entering journals no start or end; a called root's instance fact is the draft's only change
+  (`State.enterCalled`). -/
+  started : after.draft.started = before.draft.started
+  ended : after.draft.ended = before.draft.ended
   status : after.status = before.status
   failure : after.failure = before.failure
   instanceId : after.instanceId = before.instanceId
@@ -137,7 +140,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
   have hTokens := enters.tokens
   have hSignals := enters.signals
   have hVars := enters.variables
-  have startsEq : starts after = starts s := by simp [starts, enters.transitions, enters.draft]
+  have startsEq : starts after = starts s := by simp [starts, enters.transitions, enters.started]
   have countedEq : ∀ k, Counted s k → Counted after k := fun _ => Counted.congr enters.activations enters.table
   have queuedEq : ∀ request, Queued after request ↔ Queued s request := by simp [Queued, hSignals, hTokens]
   have parentless : ∀ found ∈ after.scopes, found.parent = none → found.id = State.root := fun found inside orphan => by
@@ -391,7 +394,7 @@ theorem enterScope_wellFormed {s : State} (formed : WellFormed program s) (eleme
       issuer := fun fresh => fresh.issue_issue rfl rfl rfl rfl, occurrenceOrdinals := rfl, scopeMap := rfl,
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
       slotsFrom := fun _ _ held => entered_slots held,
-      variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
+      variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := .same rfl } busy reach formed.tokensIn owners formed.holders formed.resumes
     called formed.triggers stands (ScopeOccurrenceId.parent?_child _ _ _) ownerBegun fun _ none => nomatch none
 
@@ -503,7 +506,7 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
       slotsFrom := fun _ _ held => entered_slots held, occurrenceOrdinals := rfl,
       scopeMap := rfl,
-      variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
+      variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed,
         fun _ _ found => found⟩ } busy reach formed.tokensIn owners formed.holders
       formed.resumes indexed formed.triggers stands

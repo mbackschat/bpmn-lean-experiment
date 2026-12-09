@@ -205,7 +205,7 @@ theorem enters_frame (formed : WellFormed program s) {entry : ScopeOccurrence} {
       enters.instanceId (formed.owned.occurrenceScopes o member)
       fun e inside _ => (members e).mpr (.inl inside))
   refine .quiet enters.instanceId issued (countsGrow_same enters.activations) table
-    (by simp [endKeys, enters.transitions, enters.draft]) (fun o' inside => ?_) fun o member _ => ?_
+    (by simp [endKeys, enters.transitions, enters.ended]) (fun o' inside => ?_) fun o member _ => ?_
   · rw [enters.occurrences] at inside
     exact .inl ⟨o', inside, rfl, keyed o' inside, fun _ => rfl⟩
   · rw [occurrenceIds, enters.occurrences]
@@ -220,7 +220,7 @@ theorem enterScope_frame (formed : WellFormed program s) (element : ElementId) {
   -- back from a bare metavariable.
   refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) {
       occurrenceOrdinals := rfl, scopeMap := rfl, variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩,
-      tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
+      tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := .same rfl } ?_ (by simp) issued
     (.insert_insert formed.issuer rfl)
   exact Laws.State.scopes_fresh formed
@@ -232,7 +232,7 @@ theorem enterCalled_frame (formed : WellFormed program s) (called : Program) {ca
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at issued ⊢
   refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) {
       occurrenceOrdinals := rfl, scopeMap := rfl, variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩,
-      tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
+      tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed,
         fun _ _ found => found⟩ }
     ?_ (by simp) issued (.insert_insert formed.issuer rfl)

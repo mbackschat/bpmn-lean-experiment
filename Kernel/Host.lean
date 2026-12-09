@@ -165,10 +165,12 @@ def publicName (program : Program) (name : OccurrenceName) : OccurrenceName :=
 def publicTransition (program : Program) (transition : Transition) : Transition :=
   { transition with
     element := transition.element.map program.publicId
-    started := transition.started.map fun fact => { fact with occurrence := publicKey program fact.occurrence }
+    started := transition.started.map fun fact =>
+      { fact with occurrence := publicKey program fact.occurrence, parent := fact.parent.map (publicKey program) }
     ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal)
     ready := transition.ready.map (publicKey program)
-    activated := (transition.activated.filter (program.publishesOccurrences ·.element)).map (publicKey program) }
+    activated := (transition.activated.filter (program.publishesOccurrences ·.element)).map (publicKey program)
+    instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) } }
 
 def publicFailure (program : Program) (failure : InstanceFailure) : InstanceFailure :=
   { failure with

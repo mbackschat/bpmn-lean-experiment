@@ -686,7 +686,7 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
         { state with
           transitions := state.transitions.insert unit
             { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
-              activated := state.draft.activated },
+              activated := state.draft.activated, instances := state.draft.instances },
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
       Offers hooks ctx state.writes notified written ∧
       (GroupsRoots written grouped ∧ GroupsQueued written grouped) ∧
@@ -757,7 +757,7 @@ theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cau
       { ({ state with
           transitions := state.transitions.insert unit
             { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
-              activated := state.draft.activated },
+              activated := state.draft.activated, instances := state.draft.instances },
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } : State).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude
   have quiet : ∀ t, hooks.written ctx [] t = .ok t := unwritten ▸ quiet

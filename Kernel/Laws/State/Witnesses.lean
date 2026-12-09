@@ -45,7 +45,7 @@ def armedOccurrences : OccurrenceMap := ofOccurrences [subProcess, innerTask, ou
 def startFact (occurrence : Occurrence) : StartedFact :=
   { occurrence := { processInstanceId := .named "p", element := occurrence.element, activation := occurrence.activation
                     role := occurrence.role }
-    owner := occurrence.scope, sourceType := "task" }
+    parent := none, sourceType := "task" }
 
 def armedState (kind : OpenKind) : State :=
   { sample kind with

@@ -74,9 +74,22 @@ export interface CauseView {
   readonly [field: string]: JsonValue;
 }
 
+/** `parent` is the occurrence owning the nearest enclosing scope when this one began, null at its instance's root. */
 export interface StartedView {
   readonly occurrence: OccurrenceKey;
+  readonly parent: OccurrenceKey | null;
   readonly sourceType: string;
+}
+
+/**
+ * A process instance began (`Kernel.Run.transitionJson`): `definition` is null for the program's own process, which the
+ * root instance runs, and `caller` null for the root instance.
+ */
+export interface InstanceView {
+  readonly processInstanceId: string;
+  readonly definition: JsonValue;
+  readonly businessKey: string | null;
+  readonly caller: OccurrenceKey | null;
 }
 
 export interface EndedView {
@@ -86,8 +99,8 @@ export interface EndedView {
 
 /**
  * One micro-step's occurrence facts (`Kernel.Run.transitionJson`); `ready`, absent when empty, names the occurrences the
- * micro-step leaves in BPMN's Ready state (held, PD2), and `activated`, absent when empty, those it moves from Ready to
- * Active (released, BPMN 2.0.2 §10.4.2).
+ * micro-step leaves in BPMN's Ready state (held, PD2), `activated`, absent when empty, those it moves from Ready to
+ * Active (released, BPMN 2.0.2 §10.4.2), and `instances`, absent when empty, the process instances it began.
  */
 export interface TransitionView {
   readonly cause: CauseView;
@@ -96,6 +109,7 @@ export interface TransitionView {
   readonly ended: readonly EndedView[];
   readonly ready?: readonly OccurrenceKey[];
   readonly activated?: readonly OccurrenceKey[];
+  readonly instances?: readonly InstanceView[];
 }
 
 /** One open wait's address (`Kernel.Run.addressJson`): its Message channel and literal name, or its Signal address. */

@@ -214,10 +214,18 @@ function renameCause(rename: Rename, cause: Cause): Cause {
 function renameTransition(rename: Rename, transition: Transition): Transition {
   return {
     ...transition, cause: renameCause(rename, transition.cause), owner: renameScope(rename, transition.owner),
-    started: transition.started.map((fact) => ({ ...fact, owner: renameScope(rename, fact.owner), occurrence: renameKey(rename, fact.occurrence) })),
+    started: transition.started.map((fact) => ({
+      ...fact, parent: fact.parent === null ? null : renameKey(rename, fact.parent), occurrence: renameKey(rename, fact.occurrence),
+    })),
     ended: transition.ended.map(([key, terminal]) => [renameKey(rename, key), terminal] as const),
     ready: transition.ready.map((key) => renameKey(rename, key)),
     activated: transition.activated.map((key) => renameKey(rename, key)),
+    ...(transition.instances === undefined ? {} : {
+      instances: transition.instances.map((fact) => ({
+        ...fact, processInstanceId: renameInstanceName(fact.processInstanceId, rename),
+        caller: fact.caller === null ? null : renameKey(rename, fact.caller),
+      })),
+    }),
   };
 }
 

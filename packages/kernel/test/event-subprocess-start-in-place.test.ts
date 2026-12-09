@@ -80,7 +80,9 @@ function assertBegunInPlace(program: Program, instance: string): void {
   assert.equal(started.length, 1);
   assert.equal(started[0]!.occurrence.activation, target.activation);
   assert.equal(started[0]!.occurrence.role, target.role);
-  assert.notEqual(started[0]!.owner, target.scope, "the start begins in the Event Sub-Process's own scope occurrence, not its reservation's");
+  // Begun in the reservation's scope occurrence, its parent would be the body `R` or no occurrence at the called root.
+  assert.equal(started[0]!.parent?.element, "H", "the start begins in the Event Sub-Process's own scope occurrence, not its reservation's");
+  assert.deepEqual(started[0]!.parent?.processInstanceId, started[0]!.occurrence.processInstanceId);
 }
 
 test("an interrupting start in a Multi-Instance body instance begins in its own scope occurrence and keeps its activation", () => {

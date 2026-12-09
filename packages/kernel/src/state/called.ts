@@ -5,7 +5,8 @@
  */
 import { type DefinitionRef, type Program, programPublicId } from "../il/types.js";
 import {
-  type Binding, calledBy, compareInstanceName, compareScopeOccurrenceId, enterScope, instanceOf, type Occurrence, orderedModify, type ScopeOccurrenceId,
+  type Binding, calledBy, compareInstanceName, compareScopeOccurrenceId, enterScope, instanceFacts, instanceOf, keyOf, type Occurrence, orderedModify,
+  type ScopeOccurrenceId,
   type State,
 } from "../state.js";
 import { countMark } from "./busy.js";
@@ -34,6 +35,10 @@ export function enterCalled(
       scopes: orderedModify(entered.scopes, id, compareScopeOccurrenceId, (occurrence) => ({ ...occurrence, calledInstance })),
       calledIn: countMark(entered.calledIn, [calledInstance], compareInstanceName),
       slots: { ...entered.slots, instances: [...entered.slots.instances, { root: id, businessKey, definition }] },
+      draft: {
+        ...entered.draft,
+        instances: [...instanceFacts(entered.draft), { processInstanceId: calledInstance, definition, businessKey, caller: keyOf(state, call) }],
+      },
     },
     id,
   ];

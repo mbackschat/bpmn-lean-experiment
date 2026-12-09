@@ -17,7 +17,11 @@ import {
   DefinitionStartStatus,
   ProcessIncidentObservationStatus,
 } from "@bpmn-lean/platform-engine-gateway";
-import { decodePublicEffectIncident, decodePublicWorkTaskId } from "@bpmn-lean/platform-contracts";
+import {
+  decodeFlowNodeOccurrencePublicationResult,
+  decodePublicEffectIncident,
+  decodePublicWorkTaskId,
+} from "@bpmn-lean/platform-contracts";
 import { engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
 import type { MemoryEngineHost } from "@bpmn-lean/engine-api/testing";
 
@@ -132,6 +136,11 @@ test("execution and occurrence pages read from revision 0 under Product 2's publ
   if (occurrences.kind !== "available") return;
   assert.deepEqual(occurrences.page.batches.map((batch) => batch.throughRevision),
     execution.page.batches.map((batch) => batch.throughRevision));
+  // The engine's own page passes Product 2's strict decoder, so a producer field its consumer does not know fails here.
+  assert.deepEqual(decodeFlowNodeOccurrencePublicationResult(occurrences, { definition, processInstanceId, afterRevision: 0 }),
+    occurrences);
+  assert.deepEqual(occurrences.page.batches[0]?.transitions[0]?.instances,
+    [{ processInstanceId, definition: null, businessKey: null, caller: null }], "the start publishes the root instance's record");
   const otherProfile = await new BpmnProcessExecutionPublicationGateway(host).observe({
     ...request, definition: { ...definition, profile: incidentProfile } });
   assert.equal(otherProfile.kind, "integrityFailure");

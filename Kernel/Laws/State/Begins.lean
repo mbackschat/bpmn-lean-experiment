@@ -246,7 +246,7 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   occurrenceMap : after.occurrenceMap =
     (before.occurrenceMap.filter fun _ o => o.id == begun.id || request.reserved != some o.id).insert begun.id begun
   started : after.draft.started =
-    before.draft.started ++ [{ occurrence := key after begun, owner := begun.scope, sourceType }]
+    before.draft.started ++ [{ occurrence := key after begun, parent := before.parentKey request.scope, sourceType }]
   scope : begun.scope = request.scope
   isBegun : begun.begun = true
   source : (∃ reserved, Reserved before after request begun reserved) ∨
@@ -562,7 +562,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   have begunIn : begun ∈ after.occurrences := perm.mem_iff.mpr (by simp only [List.mem_append, List.mem_filter,
       bne_self_eq_false, Bool.false_and, Bool.false_eq_true, and_false, List.mem_cons, List.not_mem_nil, or_false,
       or_true])
-  have startsAfter : starts after = starts before ++ [{ occurrence := key after begun, owner := begun.scope, sourceType }] := by
+  have startsAfter : starts after = starts before ++ [{ occurrence := key after begun, parent := before.parentKey request.scope, sourceType }] := by
     simp only [starts, begins.transitions, begins.started, List.append_assoc]
   -- An occurrence `before` held that is not the begun one stands after it.
   have stays : ∀ occurrence ∈ before.occurrences, occurrence.id ≠ begun.id → request.reserved ≠ some occurrence.id →

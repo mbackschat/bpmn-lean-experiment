@@ -457,7 +457,7 @@ structure StartsReserved (before after : State) (occurrence : Occurrence) (sourc
   changes only there, up to order (`StartsReserved.occurrences`). -/
   occurrenceMap : after.occurrenceMap = before.occurrenceMap.insert occurrence.id { occurrence with begun := true }
   started : after.draft.started =
-    before.draft.started ++ [{ occurrence := key after occurrence, owner := occurrence.scope, sourceType }]
+    before.draft.started ++ [{ occurrence := key after occurrence, parent := before.parentKey occurrence.scope, sourceType }]
   scopeMap : after.scopeMap = before.scopeMap
   scopeOrdinals : after.scopeOrdinals = before.scopeOrdinals
   instances : ∀ x, after.instanceOf x = before.instanceOf x
@@ -560,7 +560,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   have only : ∀ old ∈ before.occurrences, old.id = occurrence.id → old = occurrence := fun old held same =>
     nodup_map_eq formed.distinct.occurrences held member same
   have startsAfter : starts after =
-      starts before ++ [{ occurrence := key before occurrence, owner := occurrence.scope, sourceType }] := by
+      starts before ++ [{ occurrence := key before occurrence, parent := before.parentKey occurrence.scope, sourceType }] := by
     simp only [starts, starts_.transitions, starts_.started, keys, List.append_assoc]
   have keysOther : ∀ old ∈ before.occurrences, old.id ≠ occurrence.id → key before old ≠ key before occurrence :=
     fun old held other same => other (by rw [nodup_map_eq formed.distinct.keys held member same])

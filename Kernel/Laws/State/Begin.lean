@@ -147,8 +147,11 @@ theorem StartsReserved.closeOwnItems {before after : State} {occurrence : Occurr
     key_congr (instanceOf_congr (by rw [closeOwnItems_def] : (after.closeOwnItems id).scopeMap = after.scopeMap)
       (by rw [closeOwnItems_def]) _)
   have started : (after.closeOwnItems id).draft.started = (before.closeOwnItems id).draft.started ++
-      [{ occurrence := key (after.closeOwnItems id) occurrence, owner := occurrence.scope, sourceType }] := by
-    rw [keyed, closeOwnItems_def, closeOwnItems_def]; exact starts_.started
+      [{ occurrence := key (after.closeOwnItems id) occurrence
+         parent := (before.closeOwnItems id).parentKey occurrence.scope, sourceType }] := by
+    have parented : (before.closeOwnItems id).parentKey occurrence.scope = before.parentKey occurrence.scope :=
+      parentKey_congr (by rw [closeOwnItems_def]) (by rw [closeOwnItems_def]) (by rw [closeOwnItems_def]) _
+    rw [keyed, parented, closeOwnItems_def, closeOwnItems_def]; exact starts_.started
   rw [closeOwnItems_def, closeOwnItems_def] at instances started ⊢
   exact { starts_ with
     instances, started, itemMap := ⟨(by rw [starts_.itemMap.1]), starts_.itemMap.2⟩

@@ -3,7 +3,9 @@
  * semantics' Terminate rule. The End starts and completes; every occurrence begun in the terminated region and still
  * open is cancelled exactly once, in the End's own transition, an occurrence of a deeper scope occurrence before one of
  * a shallower, and within one scope occurrence in issue order; the terminated Sub-Process then completes; and no open
- * occurrence outside the region ends. The CIB projection carries no lifecycle, so the oracle is this rule, not CIB
+ * occurrence outside the region ends. Region and depth are read off the published parent of each start (S13): the
+ * witnesses hold no Multi-Instance Activity, so each scope occurrence has an owning occurrence and the parent chain
+ * is the scope chain. The CIB projection carries no lifecycle, so the oracle is this rule, not CIB
  * evidence. The witnesses are `scenarios/open-rows/terminate-containing-region/inner-scope-terminate`, which terminates
  * the nested `SubProcess_Child` and later `SubProcess_Region`, and `region-terminate-with-incident`, which terminates
  * `SubProcess_Region` around a live Event Sub-Process handler, a nested scope and an incident.
@@ -14,8 +16,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
-import { decodeProgram, hooks, scopeList, scopeParent, step, stimulusFromJson } from "@bpmn-lean/kernel";
-import type { ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
+import { decodeProgram, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import type { State } from "@bpmn-lean/kernel";
 
 import { readCaseKernelProgram } from "./kernel-program.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
@@ -23,8 +25,8 @@ import { projectRoot } from "./pipeline-target-support.ts";
 type Transition = State["journal"][number];
 type Key = Transition["started"][number]["occurrence"];
 
-/** An open occurrence: its owning scope occurrence and its issue position among the run's starts. */
-type Open = Readonly<{ owner: ScopeOccurrenceId; issued: number }>;
+/** An open occurrence: its published parent's key text (null at the root) and its issue position among the run's starts. */
+type Open = Readonly<{ parent: string | null; issued: number }>;
 
 const keyOf = (key: Key): string => `${key.element}#${key.activation}/${key.role}`;
 
@@ -35,8 +37,8 @@ type Termination = Readonly<{
   at: number;
   /** The occurrences open just before the End's transition. */
   open: ReadonlyMap<string, Open>;
-  /** Each scope occurrence ever issued in the run, with its parent. */
-  parents: ReadonlyMap<ScopeOccurrenceId, ScopeOccurrenceId | null>;
+  /** Each occurrence ever started in the run, by key text, with its published parent's. */
+  parents: ReadonlyMap<string, string | null>;
 }>;
 
 /** Runs the scenario and records, for every committed input, each transition that starts one of `ends`. */
@@ -49,7 +51,7 @@ async function terminations(name: string, ends: readonly string[]): Promise<Term
   const decoded = decodeProgram(program);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const open = new Map<string, Open>();
-  const parents = new Map<ScopeOccurrenceId, ScopeOccurrenceId | null>();
+  const parents = new Map<string, string | null>();
   const found: Termination[] = [];
   let issued = 0;
   let state: State | null = null;
@@ -62,29 +64,30 @@ async function terminations(name: string, ends: readonly string[]): Promise<Term
       continue;
     }
     state = outcome.value;
-    for (const scope of scopeList(state.scopes)) parents.set(scope.id, scopeParent(scope.id));
     state.journal.forEach((transition, at) => {
       const end = transition.started.find((fact) => ends.includes(fact.occurrence.element));
       if (end !== undefined) {
         found.push({ end: end.occurrence.element, transitions: state!.journal, at, open: new Map(open), parents: new Map(parents) });
       }
-      for (const fact of transition.started) open.set(keyOf(fact.occurrence), { owner: fact.owner, issued: issued++ });
+      for (const fact of transition.started) {
+        const parent = fact.parent === null ? null : keyOf(fact.parent);
+        parents.set(keyOf(fact.occurrence), parent);
+        open.set(keyOf(fact.occurrence), { parent, issued: issued++ });
+      }
       for (const [key] of transition.ended) open.delete(keyOf(key));
     });
   }
   return found;
 }
 
-function depth(parents: ReadonlyMap<ScopeOccurrenceId, ScopeOccurrenceId | null>, scope: ScopeOccurrenceId): number {
+function depth(parents: ReadonlyMap<string, string | null>, parent: string | null): number {
   let levels = 0;
-  for (let current = parents.get(scope) ?? null; current !== null; current = parents.get(current) ?? null) levels += 1;
+  for (let current = parent; current !== null; current = parents.get(current) ?? null) levels += 1;
   return levels;
 }
 
-function within(
-  parents: ReadonlyMap<ScopeOccurrenceId, ScopeOccurrenceId | null>, region: ScopeOccurrenceId, scope: ScopeOccurrenceId,
-): boolean {
-  for (let current: ScopeOccurrenceId | null = scope; current !== null; current = parents.get(current) ?? null) {
+function within(parents: ReadonlyMap<string, string | null>, region: string, parent: string | null): boolean {
+  for (let current = parent; current !== null; current = parents.get(current) ?? null) {
     if (current === region) return true;
   }
   return false;
@@ -94,11 +97,14 @@ function within(
 function checkTermination(termination: Termination, scope: string): string[] {
   const { transitions, at, open, parents, end } = termination;
   const transition = transitions[at]!;
-  const region = transition.owner;
-  const endKey = transition.started.find((fact) => fact.occurrence.element === end)!.occurrence;
+  const endFact = transition.started.find((fact) => fact.occurrence.element === end)!;
+  const endKey = endFact.occurrence;
+  assert.notEqual(endFact.parent, null, "the Terminate End begins inside a Sub-Process");
+  const region = keyOf(endFact.parent!);
+  assert.ok(region.startsWith(`${scope}#`), `the Terminate End's parent is ${scope}`);
   assert.deepEqual(transition.ended.at(-1), [endKey, "completed"], "the Terminate End starts and completes in its transition");
 
-  const expected = [...open].filter(([, entry]) => within(parents, region, entry.owner)).map(([key]) => key).sort();
+  const expected = [...open].filter(([, entry]) => within(parents, region, entry.parent)).map(([key]) => key).sort();
   const cancelled = transition.ended.slice(0, -1);
   assert.ok(cancelled.every(([, terminal]) => terminal === "cancelled"), "every other end in the transition is a cancellation");
   const keys = cancelled.map(([key]) => keyOf(key));
@@ -108,9 +114,9 @@ function checkTermination(termination: Termination, scope: string): string[] {
   const placed = keys.map((key) => open.get(key)!);
   placed.slice(1).forEach((entry, index) => {
     const before = placed[index]!;
-    const [deep, shallow] = [depth(parents, before.owner), depth(parents, entry.owner)];
+    const [deep, shallow] = [depth(parents, before.parent), depth(parents, entry.parent)];
     assert.ok(deep >= shallow, `${keys[index]} at depth ${deep} is cancelled before ${keys[index + 1]} at depth ${shallow}`);
-    if (before.owner === entry.owner) assert.ok(before.issued < entry.issued, `${keys[index]} is cancelled in issue order`);
+    if (before.parent === entry.parent) assert.ok(before.issued < entry.issued, `${keys[index]} is cancelled in issue order`);
   });
 
   const later = transitions.slice(at + 1);
@@ -118,7 +124,7 @@ function checkTermination(termination: Termination, scope: string): string[] {
   assert.deepEqual(completion?.ended.map(([key, terminal]) => [key.element, terminal]), [[scope, "completed"]], `${scope} completes`);
   assert.equal(completion?.cause.tag, "idle", `${scope} completes as its scope occurrence goes idle`);
 
-  const outside = [...open].filter(([key, entry]) => !within(parents, region, entry.owner) && !key.startsWith(`${scope}#`));
+  const outside = [...open].filter(([key, entry]) => !within(parents, region, entry.parent) && !key.startsWith(`${scope}#`));
   const endedLater = new Set(later.flatMap((step) => step.ended.map(([key]) => keyOf(key))));
   for (const [key] of outside) assert.ok(!endedLater.has(key), `${key} outside the region stays open`);
   return cancelled.map(([key]) => key.element);

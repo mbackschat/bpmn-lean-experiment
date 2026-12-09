@@ -365,6 +365,45 @@ theorem instanceOf_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (named
     | cons segment rest ih => simp [State.instanceRoot.go, called, State.stands, found, ih]
   simp [State.instanceOf, State.instanceRoot, go, found, named]
 
+/-- `State.parentKey` reads the scope occurrences, the occurrences and the instance identifier only. -/
+theorem parentKey_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (occurrences : t.occurrenceMap = s.occurrenceMap)
+    (named : t.instanceId = s.instanceId) (x : ScopeOccurrenceId) : t.parentKey x = s.parentKey x := by
+  have found : t.scopeOf? = s.scopeOf? := by funext id; simp [State.scopeOf?, scopes]
+  have held : t.occurrence? = s.occurrence? := by funext id; simp [State.occurrence?, occurrences]
+  have keyed : t.keyOf = s.keyOf := by funext o; simp [State.keyOf, instanceOf_congr scopes named]
+  have go : ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments),
+      State.parentKey.go t segments scope same = State.parentKey.go s segments scope same := by
+    intro segments
+    induction segments with
+    | nil => intro scope same; simp [State.parentKey.go]
+    | cons segment rest ih => intro scope same; simp [State.parentKey.go, found, held, keyed, ih]
+  simp [State.parentKey, go]
+
+/-- `State.parentKey` reads an occurrence only where a standing scope occurrence names it as its owner, so a change
+that adds or removes other occurrences keeps it. -/
+theorem parentKey_owners {s t : State} (scopes : t.scopeMap = s.scopeMap) (named : t.instanceId = s.instanceId)
+    (owners : ∀ entry ∈ s.scopes, ∀ o, entry.occurrence = some o → t.occurrence? o = s.occurrence? o)
+    (x : ScopeOccurrenceId) : t.parentKey x = s.parentKey x := by
+  have found : t.scopeOf? = s.scopeOf? := by funext id; simp [State.scopeOf?, scopes]
+  have keyed : t.keyOf = s.keyOf := by funext o; simp [State.keyOf, instanceOf_congr scopes named]
+  have go : ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments),
+      State.parentKey.go t segments scope same = State.parentKey.go s segments scope same := by
+    intro segments
+    induction segments with
+    | nil => intro scope same; simp [State.parentKey.go]
+    | cons segment rest ih =>
+      intro scope same
+      simp only [State.parentKey.go, found]
+      cases entry : s.scopeOf? scope with
+      | none => rfl
+      | some entry' =>
+        have lookups : entry'.occurrence.bind t.occurrence? = entry'.occurrence.bind s.occurrence? := by
+          cases owner : entry'.occurrence with
+          | none => rfl
+          | some o => simp only [Option.bind_some]; exact owners entry' (scopeOf?_some entry).1 o owner
+        simp only [lookups, keyed, ih]
+  simp [State.parentKey, go]
+
 /-- `State.instanceOf` as a function of the two fields it reads, so a simp normal form (`instanceOf_in`) compares two
 states' readings by those fields alone. -/
 def instanceOfIn (scopes : ScopeMap) (named : String) (x : ScopeOccurrenceId) : InstanceName :=
@@ -372,6 +411,29 @@ def instanceOfIn (scopes : ScopeMap) (named : String) (x : ScopeOccurrenceId) : 
 
 theorem instanceOf_in (t : State) (x : ScopeOccurrenceId) : t.instanceOf x = instanceOfIn t.scopeMap t.instanceId x :=
   (instanceOf_congr (s := t) (t := { instanceId := t.instanceId, scopeMap := t.scopeMap }) rfl rfl x).symm
+
+/-- `State.parentKey` as a function of the three fields it reads, so a simp normal form (`parentKey_in`) compares two
+states' readings by those fields alone. -/
+def parentKeyIn (scopes : ScopeMap) (occurrences : OccurrenceMap) (named : String) (x : ScopeOccurrenceId) :
+    Option OccurrenceKey :=
+  ({ instanceId := named, scopeMap := scopes, occurrenceMap := occurrences } : State).parentKey x
+
+theorem parentKey_in (t : State) (x : ScopeOccurrenceId) :
+    t.parentKey x = parentKeyIn t.scopeMap t.occurrenceMap t.instanceId x :=
+  (parentKey_congr (s := t) (t := { instanceId := t.instanceId, scopeMap := t.scopeMap, occurrenceMap := t.occurrenceMap })
+    rfl rfl rfl x).symm
+
+/-- Adding an occurrence that owns no standing scope occurrence keeps every parent key. -/
+theorem parentKeyIn_insert {scopes : ScopeMap} {occurrences : OccurrenceMap} {named : String} {id : OccurrenceId}
+    (notOwner : ∀ entry ∈ scopeList scopes, entry.occurrence ≠ some id) (o : Occurrence) (x : ScopeOccurrenceId) :
+    parentKeyIn scopes (occurrences.insert id o) named x = parentKeyIn scopes occurrences named x := by
+  unfold parentKeyIn
+  refine parentKey_owners (s := { instanceId := named, scopeMap := scopes, occurrenceMap := occurrences })
+    (t := { instanceId := named, scopeMap := scopes, occurrenceMap := occurrences.insert id o }) rfl rfl
+    (fun entry member o' owner => ?_) x
+  have apart : compare id o' ≠ .eq := fun same =>
+    notOwner entry member (by rw [owner, Std.LawfulEqCmp.eq_of_compare same])
+  simp only [State.occurrence?, Std.ExtTreeMap.getElem?_insert, apart, ite_false]
 
 /-- `State.refsErase` erases through the record the occurrence map holds (`eraseBy`). -/
 theorem refsErase_eq (s : State) (refs : RefIndex) (id : OccurrenceId) :
@@ -511,7 +573,8 @@ theorem beginOccurrence_eq {s : State} {request : BeginRequest} (fresh : request
           issueNext := s.issueNext + 2, occurrenceMap := s.occurrenceMap.insert begun.id begun
           busyCount := s.busyPut begun, idled := s.idlePut begun, reporting := s.reachReported [] [begun.id]
           refs := (s.refsErase s.refs begun.id).insert (s.keyOf begun) begun.id
-          draft := { s.draft with started := s.draft.started ++ [{ occurrence := s.keyOf begun, owner := request.scope, sourceType }] } },
+          draft := { s.draft with started := s.draft.started ++
+            [{ occurrence := s.keyOf begun, parent := s.parentKey request.scope, sourceType }] } },
         begun) := by
   simp [State.beginOccurrence, fresh, State.activate, State.issueOccurrence, State.issue, State.recordStart, State.busyPut,
     State.keyOf, State.idlePut, State.reachReported, State.refsErase, instanceOf_in]
@@ -891,7 +954,8 @@ theorem initial_eq (instanceId : String) (variables : List (String × Value)) (b
       { instanceId
         scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
         variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert State.root (Variables.ofBindings variables)
-        slots := { instances := [{ root := State.root, businessKey }] } } := by
+        slots := { instances := [{ root := State.root, businessKey }] }
+        draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }] } } := by
   simp only [State.initial]
 
 /-! ## Process instances -/
@@ -1020,10 +1084,11 @@ theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOcc
   exact Activated.of_issue_issue issued (by rfl)
 
 /-- `State.recordStart` journals the start under the key its result reads. -/
-private theorem recordStart_started (state : State) (occurrence : Occurrence) (sourceType : String) :
-    (State.recordStart state occurrence sourceType).draft.started = state.draft.started ++ [{
-      occurrence := key (State.recordStart state occurrence sourceType) occurrence, owner := occurrence.scope, sourceType }] := by
-  have same : key (State.recordStart state occurrence sourceType) occurrence = key state occurrence :=
+private theorem recordStart_started (state : State) (occurrence : Occurrence) (parent : Option OccurrenceKey)
+    (sourceType : String) :
+    (State.recordStart state occurrence parent sourceType).draft.started = state.draft.started ++ [{
+      occurrence := key (State.recordStart state occurrence parent sourceType) occurrence, parent, sourceType }] := by
+  have same : key (State.recordStart state occurrence parent sourceType) occurrence = key state occurrence :=
     key_congr (instanceOf_congr (by rfl) (by rfl) _)
   rw [same]
   simp only [State.recordStart, keyOf_eq]

@@ -4,7 +4,7 @@
  * marks an occurrence carries and the activation counter that numbers a key's activation. Part of `state.ts`, which
  * re-exports it.
  */
-import { elementEnvelope, programElement, type ElementId, type FlowId, type Program } from "../il/types.js";
+import { type DefinitionRef, elementEnvelope, programElement, type ElementId, type FlowId, type Program } from "../il/types.js";
 import { ActivationRole, type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
 import { type InputTag } from "./wait.js";
 
@@ -19,11 +19,25 @@ export type Cause =
   | { readonly tag: CauseTag.Arrive; readonly flow: FlowId }
   | { readonly tag: CauseTag.Idle; readonly scope: ScopeOccurrenceId };
 
-/** An occurrence began: its key, its owning scope occurrence and its element's source type. */
+/**
+ * An occurrence began: its key, its parent's key and its element's source type. `parent` is the occurrence that owns the
+ * nearest enclosing scope occurrence, `null` at its process instance's root, written at begin (Lean's `StartedFact`).
+ */
 export interface StartedFact {
   readonly occurrence: OccurrenceKey;
-  readonly owner: ScopeOccurrenceId;
+  readonly parent: OccurrenceKey | null;
   readonly sourceType: string;
+}
+
+/**
+ * A process instance began (Lean's `InstanceFact`): its name, its definition, its business key and the Call occurrence
+ * that called it. The root instance's record names no definition (the program's own process) and no caller.
+ */
+export interface InstanceFact {
+  readonly processInstanceId: InstanceName;
+  readonly definition: DefinitionRef | null;
+  readonly businessKey: string | null;
+  readonly caller: OccurrenceKey | null;
 }
 
 /**
@@ -40,6 +54,13 @@ export interface Transition {
   readonly ended: readonly (readonly [OccurrenceKey, Terminal])[];
   readonly ready: readonly OccurrenceKey[];
   readonly activated: readonly OccurrenceKey[];
+  /** Absent when empty, since the host encodes committed state whole; read through `instanceFacts`. */
+  readonly instances?: readonly InstanceFact[];
+}
+
+/** Lean's `Transition.instances` and `Draft.instances`: the process-instance records, which the record omits when empty. */
+export function instanceFacts(facts: { readonly instances?: readonly InstanceFact[] }): readonly InstanceFact[] {
+  return facts.instances ?? [];
 }
 
 /**

@@ -115,7 +115,7 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   obtain ⟨notified, written, grouped, ⟨notifying, writing, _, rfl⟩⟩ := conclude_ok concluded
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated⟩
+    mid.draft.activated, mid.draft.instances⟩
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
     (by simp only [transition]) (by simp only [transition])
   have framedWritten := framing.written journalledBase notifying writing
@@ -186,7 +186,7 @@ theorem conclude_parked (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   obtain ⟨notified, written, grouped, ⟨notifying, writing, _, rfl⟩⟩ := conclude_ok concluded
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated⟩
+    mid.draft.activated, mid.draft.instances⟩
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
     (by simp only [transition]) (by simp only [transition])
   have framedWritten := framing.written journalledBase notifying writing

@@ -32,7 +32,7 @@ import { orderKey, runPositions, type RunLog } from "./order.js";
 export function journalDraft(unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): State {
   const { draft } = state;
   const transition: Transition = { cause, element, owner, started: draft.started, ended: draft.ended, ready: draft.ready,
-    activated: draft.activated };
+    activated: draft.activated, ...(draft.instances === undefined ? {} : { instances: draft.instances }) };
   return {
     ...state, transitions: orderedInsert(state.transitions, unit, transition, compareUnitKey), offerRounds: offerCounted(state, unit),
     draft: emptyDraft, writes: [],

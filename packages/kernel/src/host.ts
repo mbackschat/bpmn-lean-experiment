@@ -286,10 +286,15 @@ function publicTransition(
   return {
     ...transition,
     element: transition.element === null ? null : programPublicId(program, transition.element),
-    started: started.map((fact) => ({ ...fact, occurrence: publicKey(program, fact.occurrence) })),
+    started: started.map((fact) => ({
+      ...fact, occurrence: publicKey(program, fact.occurrence), parent: fact.parent === null ? null : publicKey(program, fact.parent),
+    })),
     ended: ended.map(([key, terminal]) => [publicKey(program, key), terminal] as const),
     ready: ready.map((key) => publicKey(program, key)),
     activated: transition.activated.filter((key) => programPublishesOccurrences(program, key.element)).map((key) => publicKey(program, key)),
+    ...(transition.instances === undefined ? {} : {
+      instances: transition.instances.map((fact) => ({ ...fact, caller: fact.caller === null ? null : publicKey(program, fact.caller) })),
+    }),
   };
 }
 

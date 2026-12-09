@@ -58,7 +58,7 @@ import {
   type State,
   type Transition,
   type UserTaskDetail,
-  type WaitView, instanceText, nameRef, roleRank, spelledRole,
+  type WaitView, instanceFacts, instanceText, nameRef, roleRank, spelledRole,
 } from "./state.js";
 import { step, stepUnder } from "./step.js";
 import { defaultSchedule, type Schedule } from "./step/order.js";
@@ -428,7 +428,8 @@ function keyJson(key: OccurrenceKey): JsonValue {
 
 /**
  * A transition's cause and occurrence facts, public fields only (PD2): the kernel's scope-occurrence ordinals
- * (`Transition.owner`, a started fact's `owner`, an idle cause's scope) are internal identities and never published.
+ * (`Transition.owner`, an idle cause's scope) are internal identities and never published; a started fact's parent is
+ * published as the parent occurrence's public key.
  */
 function causeJson(cause: Cause): JsonValue {
   switch (cause.tag) {
@@ -448,11 +449,20 @@ function transitionJson(transition: Transition): JsonValue {
   return {
     cause: causeJson(transition.cause),
     element: transition.element,
-    started: transition.started.map((fact) => ({ occurrence: keyJson(fact.occurrence), sourceType: fact.sourceType })),
+    started: transition.started.map((fact) => ({
+      occurrence: keyJson(fact.occurrence), parent: fact.parent === null ? null : keyJson(fact.parent), sourceType: fact.sourceType,
+    })),
     ended: transition.ended.map(([key, terminal]) => ({ occurrence: keyJson(key), terminal })),
     // Absent when empty, so a run that holds nothing publishes what it published before PD2.
     ...(transition.ready.length === 0 ? {} : { ready: transition.ready.map(keyJson) }),
     ...(transition.activated.length === 0 ? {} : { activated: transition.activated.map(keyJson) }),
+    ...(instanceFacts(transition).length === 0 ? {} : {
+      instances: instanceFacts(transition).map((fact) => ({
+        processInstanceId: instanceText(fact.processInstanceId),
+        definition: fact.definition === null ? null : { ...fact.definition },
+        businessKey: nullable(fact.businessKey, jsonString), caller: nullable(fact.caller, keyJson),
+      })),
+    }),
   };
 }
 

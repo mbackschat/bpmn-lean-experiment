@@ -163,10 +163,12 @@ def renameCause : Cause → Cause
 def renameTransition (transition : Transition) : Transition :=
   { transition with cause := renameCause r transition.cause, owner := renameScope r transition.owner
                     started := transition.started.map fun fact =>
-                      { fact with owner := renameScope r fact.owner, occurrence := renameKey r fact.occurrence }
+                      { fact with parent := fact.parent.map (renameKey r), occurrence := renameKey r fact.occurrence }
                     ended := transition.ended.map fun (key, terminal) => (renameKey r key, terminal)
                     ready := transition.ready.map (renameKey r)
-                    activated := transition.activated.map (renameKey r) }
+                    activated := transition.activated.map (renameKey r)
+                    instances := transition.instances.map fun fact =>
+                      { fact with processInstanceId := fact.processInstanceId.rename r, caller := fact.caller.map (renameKey r) } }
 
 /-- The entries of the families the commit may move, as it finds them (`touchedFound`), the parked arrivals looked up
 at the arrivals the renaming may move (`touchedArrivals`). -/

@@ -296,7 +296,7 @@ theorem other_counter_rejected : ¬ CountersHeld secondLocals bodyLocals running
     simp at this
 
 def startOf (activation : Nat) : StartedFact :=
-  { occurrence := { processInstanceId := .named "p", element := review, activation := .committed activation, role := .element }, owner := root
+  { occurrence := { processInstanceId := .named "p", element := review, activation := .committed activation, role := .element }, parent := none
     sourceType := "userTask" }
 
 theorem begins_in_order : BeginsInOrder [startOf 1, startOf 2] (.named "p") review := by

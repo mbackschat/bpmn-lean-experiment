@@ -38,6 +38,9 @@ theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (
             (call.scope.child call.element (.fresh state.issuing state.issueNext)) (some call.id)
           variables := state.variables.insert (call.scope.child call.element (.fresh state.issuing state.issueNext))
             (Variables.ofBindings variables)
+          draft := { state.draft with instances := state.draft.instances ++
+            [{ processInstanceId := (state.instanceOf call.scope).calledBy (program.publicId call.element) call.activation
+               definition, businessKey, caller := state.keyOf call }] }
           slots := { state.slots with
             instances := state.slots.instances ++
               [{ root := call.scope.child call.element (.fresh state.issuing state.issueNext), definition := some definition,

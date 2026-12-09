@@ -107,6 +107,7 @@ structure Draft where
   cancelled : List Occurrence := []
   ready : List OccurrenceKey := []
   activated : List OccurrenceKey := []
+  instances : List InstanceFact := []
 
 /-- The reference index's shape (`State.refs`): an occurrence's identity under its public key, which no two
 occurrences share (`Laws.State.Distinct.keys`). -/
@@ -298,12 +299,14 @@ while no arrival is parked, since only a parked join slot is offered again and p
   if state.slots.parkedMap.isEmpty then state.reporting
   else scopes ++ ids.map (·.scope) ++ state.reporting
 
-/-- A fresh process instance: one root scope occurrence with the given variables (`Variables.ofBindings`). -/
+/-- A fresh process instance: one root scope occurrence with the given variables (`Variables.ofBindings`), and its
+own instance record in the draft, so the start's first micro-step publishes it. -/
 def initial (instanceId : String) (variables : List (String × Value)) (businessKey : Option String := none) : State :=
   { instanceId
     scopeMap := (∅ : ScopeMap).insert root { id := root, element := none, position := 0 }
     variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root (Variables.ofBindings variables)
-    slots := { instances := [{ root, businessKey }] } }
+    slots := { instances := [{ root, businessKey }] }
+    draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }] } }
 
 def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : State :=
   let tokens := flows.map (Token.flow · scope)
@@ -501,10 +504,27 @@ def busyPut (state : State) (occurrence : Occurrence) : TreeMap ScopeOccurrenceI
 def idlePut (state : State) (occurrence : Occurrence) : IdleReports :=
   idleReport state.idled state.issuing ((state.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy)
 
-/-- The journal fact that `occurrence` started, at the moment it begins. -/
-private def recordStart (state : State) (occurrence : Occurrence) (sourceType : String) : State :=
+/-- The public key of the occurrence that owns the nearest scope occurrence from `scope` outward, `none` once the search
+reaches its process instance's root (the process root or a called root) or a scope occurrence that no longer stands.
+A Multi-Instance instance's and a compensation context's scope occurrence own none, so the search climbs past them. -/
+def parentKey (state : State) (scope : ScopeOccurrenceId) : Option OccurrenceKey :=
+  let rec go : (segments : List ScopeSegment) → (scope : ScopeOccurrenceId) → scope.segments = segments → Option OccurrenceKey
+    | [], _, _ => none
+    | _ :: rest, scope, segments =>
+      match state.scopeOf? scope with
+      | none => none
+      | some entry =>
+        if entry.calledInstance.isSome then none
+        else match entry.occurrence.bind state.occurrence? with
+          | some owner => some (state.keyOf owner)
+          | none => go rest (scope.up segments) rfl
+  go scope.segments scope rfl
+
+/-- The journal fact that `occurrence` started under `parent`, at the moment it begins. -/
+private def recordStart (state : State) (occurrence : Occurrence) (parent : Option OccurrenceKey) (sourceType : String) :
+    State :=
   { state with draft := { state.draft with
-      started := state.draft.started ++ [{ occurrence := state.keyOf occurrence, owner := occurrence.scope, sourceType }] } }
+      started := state.draft.started ++ [{ occurrence := state.keyOf occurrence, parent, sourceType }] } }
 
 /-- The journal fact that `occurrence` ended. -/
 def recordEnd (state : State) (key : OccurrenceKey) (terminal : Terminal) : State :=
@@ -515,6 +535,7 @@ with another scope occurrence (DC26), or a fresh occurrence numbered under `role
 so an armed subscription's number is its occurrence's number. -/
 def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     State × Occurrence :=
+  let parent := state.parentKey request.scope
   let reservedOccurrence := request.reserved.bind state.occurrence?
   let (state, occurrence) :=
     match reservedOccurrence with
@@ -546,7 +567,7 @@ def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationR
     occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun
     refs := state.refsErase state.refs begun.id |>.insert (state.keyOf begun) begun.id
     reporting := state.reachReported [] [begun.id] }
-  (recordStart entered begun sourceType, begun)
+  (recordStart entered begun parent sourceType, begun)
 
 /-- Start a reservation's occurrence where it stands: the journal fact only. -/
 def startReserved (state : State) (occurrence : Occurrence) (sourceType : String) : State × Occurrence :=
@@ -556,7 +577,7 @@ def startReserved (state : State) (occurrence : Occurrence) (sourceType : String
     let entered := { state with
       occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun
       reporting := state.reachReported [] [begun.id] }
-    (recordStart entered begun sourceType, begun)
+    (recordStart entered begun (state.parentKey occurrence.scope) sourceType, begun)
 
 /-- A fresh key for an item of `occurrence` in `role`: the running unit's next issue, which the commit renames to the
 occurrence's next item ordinal (DC12). -/

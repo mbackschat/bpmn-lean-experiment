@@ -44,10 +44,10 @@ export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedT
 import { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag } from "./state/token.js";
 export { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag };
 import {
-  type Cause, CauseTag, marks, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, type InstanceFact, instanceFacts, marks, type StartedFact, Terminal, type Transition,
 } from "./state/journal.js";
 export {
-  type Cause, CauseTag, marks, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, type InstanceFact, instanceFacts, marks, type StartedFact, Terminal, type Transition,
 };
 export {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
@@ -240,6 +240,8 @@ export interface Draft {
   readonly cancelled: readonly Occurrence[];
   readonly ready: readonly OccurrenceKey[];
   readonly activated: readonly OccurrenceKey[];
+  /** Absent when empty, since the host encodes committed state whole; read through `instanceFacts`. */
+  readonly instances?: readonly InstanceFact[];
 }
 
 export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready: [], activated: [] };
@@ -403,7 +405,10 @@ export function keyed(bindings: readonly Binding[]): readonly Binding[] {
 
 export const root: ScopeOccurrenceId = rootScope;
 
-/** A fresh process instance: one root scope occurrence with the given variables (`variablesOfBindings`). */
+/**
+ * A fresh process instance: one root scope occurrence with the given variables (`variablesOfBindings`), and its own
+ * instance record in the draft, so the start's first micro-step publishes it.
+ */
 export function initial(instanceId: string, variables: readonly Binding[], businessKey: string | null = null): State {
   return {
     instanceId,
@@ -440,7 +445,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     journal: [],
     intents: [],
     transitions: null, offerRounds: null,
-    draft: emptyDraft,
+    draft: { ...emptyDraft, instances: [{ processInstanceId: instanceId, definition: null, businessKey, caller: null }] },
     busyCount: null,
     idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, offerSeed: null, calledIn: null, leftInstances: null, refs: null,
   };
@@ -667,6 +672,20 @@ export function keyOf(state: State, occurrence: Occurrence): OccurrenceKey {
   };
 }
 
+/**
+ * Lean's `State.parentKey`: the public key of the occurrence that owns the nearest scope occurrence from `scope` outward,
+ * `null` once the search reaches its process instance's root or a scope occurrence that no longer stands.
+ */
+export function parentKey(state: State, scope: ScopeOccurrenceId): OccurrenceKey | null {
+  for (let current = scope; current !== root; current = scopeParent(current) ?? root) {
+    const entry = scopeOf(state, current);
+    if (entry === null || entry.calledInstance !== null) return null;
+    const owner = entry.occurrence === null ? null : occurrenceOf(state, entry.occurrence);
+    if (owner !== null) return keyOf(state, owner);
+  }
+  return null;
+}
+
 /** Lean's `State.refsOf`: the reference index of `state`'s occurrences, built in one pass, what the bulk renaming writes. */
 export function refsOf(state: State): RefIndex {
   return orderedEntries(state.occurrences).reduce<RefIndex>((refs, [, occurrence]) =>
@@ -679,9 +698,9 @@ export function refsErase(state: State, refs: RefIndex, id: OccurrenceId): RefIn
   return occurrence === undefined ? refs : orderedErase(refs, keyOf(state, occurrence), compareOccurrenceKey);
 }
 
-/** The journal fact that `occurrence` started, at the moment it begins. */
-function recordStart(state: State, occurrence: Occurrence, sourceType: string): State {
-  const fact: StartedFact = { occurrence: keyOf(state, occurrence), owner: occurrence.scope, sourceType };
+/** The journal fact that `occurrence` started under `parent`, at the moment it begins. */
+function recordStart(state: State, occurrence: Occurrence, parent: OccurrenceKey | null, sourceType: string): State {
+  const fact: StartedFact = { occurrence: keyOf(state, occurrence), parent, sourceType };
   return { ...state, draft: { ...state.draft, started: [...state.draft.started, fact] } };
 }
 
@@ -701,6 +720,7 @@ export function beginOccurrence(
   role: ActivationRole,
   sourceType: string,
 ): readonly [State, Occurrence] {
+  const parent = parentKey(state, request.scope);
   const reserved = request.reserved === null ? null : occurrenceOf(state, request.reserved);
   let current = state;
   let occurrence: Occurrence;
@@ -733,7 +753,7 @@ export function beginOccurrence(
   const begun: Occurrence = { ...occurrence, scope: request.scope, continuation: request.continuation, incoming: request.incoming, begun: true };
   const reporting = reachReported(current, () => [], [begun.id]);
   const refs = orderedInsert(refsErase(current, current.refs, begun.id), keyOf(current, begun), begun.id, compareOccurrenceKey);
-  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), ...busyPut(current, begun), reporting, refs }, begun, sourceType), begun];
+  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), ...busyPut(current, begun), reporting, refs }, begun, parent, sourceType), begun];
 }
 
 /**
@@ -751,7 +771,7 @@ export function startReserved(state: State, occurrence: Occurrence, sourceType: 
   if (occurrence.begun) return [state, occurrence];
   const begun: Occurrence = { ...occurrence, begun: true };
   const reporting = reachReported(state, () => [], [begun.id]);
-  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun), ...busyPut(state, begun), reporting }, begun, sourceType), begun];
+  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun), ...busyPut(state, begun), reporting }, begun, parentKey(state, occurrence.scope), sourceType), begun];
 }
 
 /**

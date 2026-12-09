@@ -493,7 +493,7 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
   obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨groups, grouping⟩, rfl⟩⟩ := conclude_ok ran
   have fresh : state.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, state.draft.started, state.draft.ended, state.draft.ready,
-    state.draft.activated⟩
+    state.draft.activated, state.draft.instances⟩
   have journalled := phases.journal _ state unit transition holds (Laws.State.getElem?_of_contains fresh)
     (by simp [transition]) (by simp [transition])
   have journalledBase := framing.phases.journal _ state unit transition based (Laws.State.getElem?_of_contains fresh)
@@ -556,7 +556,7 @@ theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
         { mid with
           transitions := mid.transitions.insert unit
             { cause, element, owner, started := mid.draft.started, ended := mid.draft.ended, ready := mid.draft.ready,
-              activated := mid.draft.activated },
+              activated := mid.draft.activated, instances := mid.draft.instances },
           offerRounds := mid.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
       Offers hooks ctx mid.writes notified written ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } ∧
@@ -568,7 +568,7 @@ theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
   obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨-, ⟨apart, fresh, -⟩⟩, rfl⟩⟩ := conclude_ok concluded
   have unrunMid : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated⟩
+    mid.draft.activated, mid.draft.instances⟩
   have journalled := framing.phases.journal _ mid unit transition based (Laws.State.getElem?_of_contains unrunMid)
     (by simp only [transition]) (by simp only [transition])
   have queuedWritten := (framing.written journalled notifying writing).2.2.1

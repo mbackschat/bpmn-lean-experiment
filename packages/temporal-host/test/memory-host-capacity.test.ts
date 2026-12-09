@@ -114,9 +114,10 @@ test("committed state: exactly 256 KiB commits, one byte more refuses the sixtee
 
 test("publication batch: an input publishing exactly 64 KiB commits, one byte more is refused before it is published", async () => {
   const program = await fx.scenarioProgram(fx.automaticLoopModel);
-  // The start runs the automatic loop 52 times in one closure; its command and instance identifiers size its batches.
-  const start = (commandPad: number, instancePad: number): JsonValue => ({
-    kind: "start", commandId: `s${"c".repeat(commandPad)}`, instanceId: `I${"i".repeat(instancePad)}`,
+  // The start runs the automatic loop 52 times in one closure; its command identifier, in both batches, and its business
+  // key, once in the root instance's record (S13), size its batches two bytes and one byte a character.
+  const start = (commandPad: number, keyPad: number): JsonValue => ({
+    kind: "start", commandId: `s${"c".repeat(commandPad)}`, instanceId: "I", businessKey: "k".repeat(keyPad),
     variables: [{ name: "limit", value: fx.int(52) }, { name: "n", value: fx.int(0) }],
   });
   const batch = async (stimulus: JsonValue): Promise<number> => {
@@ -127,10 +128,11 @@ test("publication batch: an input publishing exactly 64 KiB commits, one byte mo
     return canonicalBytes(page.execution[0]) + canonicalBytes(page.occurrences[0]);
   };
   const base = await batch(start(0, 0));
-  const perInstance = await batch(start(0, 1)) - base;
+  assert.equal(await batch(start(0, 1)) - base, 1, "the business key is published once");
+  assert.equal(await batch(start(1, 0)) - base, 2, "the command identifier is published twice");
   const sized = (target: number): JsonValue => {
-    const instancePad = (target - base) % 2 === 0 ? 0 : 1;
-    return start((target - base - perInstance * instancePad) / 2, instancePad);
+    const keyPad = (target - base) % 2;
+    return start((target - base - keyPad) / 2, keyPad);
   };
   assert.equal(await batch(sized(chainCapacity.publicationBatchBytes)), chainCapacity.publicationBatchBytes, "exact fit");
   const host = fresh();

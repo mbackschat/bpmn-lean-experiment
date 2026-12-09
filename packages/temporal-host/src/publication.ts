@@ -4,13 +4,14 @@
  *
  * Every micro-step of a committed input is one revision, numbered across the whole Workflow chain. Each input yields
  * an execution batch, one transition per micro-step with its cause as role, and a flow-node-occurrence batch over the
- * same revisions holding the micro-steps that started, ended or held (Ready) occurrences, empty when none did, so both
+ * same revisions holding the micro-steps that started, ended, held (Ready) or activated occurrences or began process
+ * instances, empty when none did, so both
  * publications page in step. Occurrences keep the kernel's `OccurrenceKey` as their identity; revisions only position them. A Run
  * retains the batches it published; the cursor alone crosses Continue-As-New, so a reader asking for a revision before
  * the Run's first is told it is a gap.
  */
 import { canonicalBytes, chainCapacity } from "./capacity.js";
-import type { CauseView, EndedView, OccurrenceKey, StartedView, TransitionView } from "./port.js";
+import type { CauseView, EndedView, InstanceView, OccurrenceKey, StartedView, TransitionView } from "./port.js";
 
 /**
  * Where numbering stands, and the source type each published element began with: a micro-step can act on an element
@@ -30,13 +31,14 @@ export interface ExecutionTransition {
   readonly sourceType: string | null;
 }
 
-/** `ready` is absent when the micro-step held no occurrence, as the kernel's journal omits it. */
+/** `ready`, `activated` and `instances` are absent when the micro-step has none, as the kernel's journal omits them. */
 export interface OccurrenceTransition {
   readonly revision: number;
   readonly started: readonly StartedView[];
   readonly ended: readonly EndedView[];
   readonly ready?: readonly OccurrenceKey[];
   readonly activated?: readonly OccurrenceKey[];
+  readonly instances?: readonly InstanceView[];
 }
 
 export interface Batch<T> {
@@ -103,10 +105,13 @@ export function appendJournal(log: PublicationLog, commandId: string, journal: r
     });
     const ready = transition.ready ?? [];
     const activated = transition.activated ?? [];
-    if (transition.started.length > 0 || transition.ended.length > 0 || ready.length > 0 || activated.length > 0) {
+    const instances = transition.instances ?? [];
+    if (transition.started.length > 0 || transition.ended.length > 0 || ready.length > 0 || activated.length > 0 ||
+        instances.length > 0) {
       occurrences.push({
         revision, started: transition.started, ended: transition.ended,
         ...(ready.length === 0 ? {} : { ready }), ...(activated.length === 0 ? {} : { activated }),
+        ...(instances.length === 0 ? {} : { instances }),
       });
     }
   });

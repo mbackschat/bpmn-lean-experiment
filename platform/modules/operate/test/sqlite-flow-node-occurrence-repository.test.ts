@@ -16,6 +16,7 @@ import type { FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
 import { firstPage, secondPage } from "./execution-publication-fixture.ts";
 import {
   heldOccurrenceFirstPage,
+  nestedOccurrenceFirstPage,
   occurrenceFirstPage,
   occurrenceRegistration,
   occurrenceSecondPage,
@@ -34,7 +35,7 @@ test("rejects a positive-cursor terminal or start that does not fit the retained
     for (const transition of [
       { revision: 3, started: [], ended: [{ occurrence: { ...taskOccurrence, activation: 2 }, terminal: "completed" }] },
       { revision: 3, started: [], ended: [{ occurrence: startEventOccurrence, terminal: "cancelled" }] },
-      { revision: 3, started: [{ occurrence: taskOccurrence, sourceType: "userTask" }], ended: [] },
+      { revision: 3, started: [{ occurrence: taskOccurrence, parent: null, sourceType: "userTask" }], ended: [] },
     ] as const) {
       const page = occurrenceSecondPage();
       await assert.rejects(() => occurrences.applyPage(registration, {
@@ -113,6 +114,29 @@ test("retains a held occurrence's Ready list through storage and reopen (PD2)", 
     await occurrences.applyPage(registration, heldOccurrenceFirstPage());
     const stored = await occurrences.get(registration.instance.processInstanceId);
     assert.deepEqual(stored?.batches, heldOccurrenceFirstPage().batches);
+    occurrences.close();
+    occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions);
+    assert.deepEqual(await occurrences.get(registration.instance.processInstanceId), stored);
+  } finally {
+    occurrences.close();
+    executions.close();
+    instances.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("retains a started occurrence's parent and a step's process-instance records through storage and reopen (S13)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-occurrence-parent-"));
+  const databaseFile = join(root, "operate.sqlite");
+  const instances = new SqliteProcessInstanceRepository(databaseFile);
+  const executions = new SqliteExecutionPublicationRepository(databaseFile);
+  let occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions);
+  try {
+    const registration = await recordRegistration(instances);
+    await executions.applyPage(registration, firstPage());
+    await occurrences.applyPage(registration, nestedOccurrenceFirstPage());
+    const stored = await occurrences.get(registration.instance.processInstanceId);
+    assert.deepEqual(stored?.batches, nestedOccurrenceFirstPage().batches);
     occurrences.close();
     occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions);
     assert.deepEqual(await occurrences.get(registration.instance.processInstanceId), stored);
@@ -222,6 +246,7 @@ function occurrenceSuffixWithSuccessor(): FlowNodeOccurrencePage {
         ...transition,
         started: [{
           occurrence: { ...taskOccurrence, elementId: "Task_2" },
+          parent: null,
           sourceType: "userTask",
         }],
       }],

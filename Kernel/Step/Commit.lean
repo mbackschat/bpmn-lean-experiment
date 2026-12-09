@@ -25,7 +25,7 @@ def journalDraft (unit : UnitKey) (cause : Cause) (element : Option ElementId) (
     State :=
   let transition : Transition :=
     { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready
-      activated := state.draft.activated }
+      activated := state.draft.activated, instances := state.draft.instances }
   { state with
       transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}
       writes := [] }

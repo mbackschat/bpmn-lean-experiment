@@ -19,14 +19,15 @@ const startJournal: readonly TransitionView[] = [
   {
     cause: { kind: "input", input: "start" },
     element: "StartEvent_1",
-    started: [{ occurrence: key("StartEvent_1"), sourceType: "startEvent" }],
+    started: [{ occurrence: key("StartEvent_1"), parent: null, sourceType: "startEvent" }],
     ended: [{ occurrence: key("StartEvent_1"), terminal: "completed" }],
+    instances: [{ processInstanceId: instance, definition: null, businessKey: null, caller: null }],
   },
   { cause: { kind: "signal", signal: "armScope" }, element: null, started: [], ended: [] },
   {
     cause: { kind: "arrive", flow: "Flow_StartToTask" },
     element: "Task_Probe",
-    started: [{ occurrence: key("Task_Probe"), sourceType: "task" }],
+    started: [{ occurrence: key("Task_Probe"), parent: null, sourceType: "task" }],
     ended: [],
   },
 ];
@@ -89,7 +90,7 @@ export const boundedTaskCompleted: HostView = {
     {
       cause: { kind: "arrive", flow: "Flow_TaskToAfter" },
       element: "AfterTask",
-      started: [{ occurrence: key("AfterTask"), sourceType: "userTask" }],
+      started: [{ occurrence: key("AfterTask"), parent: null, sourceType: "userTask" }],
       ended: [],
     },
   ],
@@ -116,13 +117,13 @@ export const deadlineWon: HostView = {
     {
       cause: { kind: "signal", signal: "complete" },
       element: null,
-      started: [{ occurrence: key("Deadline"), sourceType: "boundaryEvent" }],
+      started: [{ occurrence: key("Deadline"), parent: null, sourceType: "boundaryEvent" }],
       ended: [{ occurrence: key("Deadline"), terminal: "completed" }],
     },
     {
       cause: { kind: "arrive", flow: "Flow_Boundary" },
       element: "Escalate",
-      started: [{ occurrence: key("Escalate"), sourceType: "userTask" }],
+      started: [{ occurrence: key("Escalate"), parent: null, sourceType: "userTask" }],
       ended: [],
     },
   ],
@@ -163,7 +164,7 @@ export const completed: HostView = {
     {
       cause: { kind: "arrive", flow: "Flow_ToEnd" },
       element: "EndEvent_1",
-      started: [{ occurrence: key("EndEvent_1"), sourceType: "endEvent" }],
+      started: [{ occurrence: key("EndEvent_1"), parent: null, sourceType: "endEvent" }],
       ended: [{ occurrence: key("EndEvent_1"), terminal: "completed" }],
     },
     { cause: { kind: "idle" }, element: null, started: [], ended: [] },

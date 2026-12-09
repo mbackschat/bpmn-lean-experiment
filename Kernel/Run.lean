@@ -278,7 +278,8 @@ def terminalName : Terminal → String
   | .cancelled => "cancelled"
 
 /-- A transition's cause and occurrence facts, public fields only (PD2): the kernel's scope-occurrence ordinals
-(`Transition.owner`, a started fact's `owner`, an idle cause's scope) are internal identities and never published. -/
+(`Transition.owner`, an idle cause's scope) are internal identities and never published; a started fact's parent is
+published as the parent occurrence's public key. -/
 def causeJson : Cause → Json
   | .input tag => Json.mkObj [("kind", "input"), ("input", Json.str (inputTagName tag))]
   | .signal name => Json.mkObj [("kind", "signal"), ("signal", Json.str name)]
@@ -290,11 +291,16 @@ def transitionJson (transition : Transition) : Json :=
   Json.mkObj ([("cause", causeJson transition.cause),
     ("element", match transition.element with | some element => Json.str element.value | none => Json.null),
     ("started", Json.arr (transition.started.map fun fact =>
-      Json.mkObj [("occurrence", keyJson fact.occurrence), ("sourceType", Json.str fact.sourceType)]).toArray),
+      Json.mkObj [("occurrence", keyJson fact.occurrence),
+        ("parent", nullable fact.parent keyJson),
+        ("sourceType", Json.str fact.sourceType)]).toArray),
     ("ended", Json.arr (transition.ended.map fun (key, terminal) =>
       Json.mkObj [("occurrence", keyJson key), ("terminal", Json.str (terminalName terminal))]).toArray)] ++
     (if transition.ready.isEmpty then [] else [("ready", Json.arr (transition.ready.map keyJson).toArray)]) ++
-    (if transition.activated.isEmpty then [] else [("activated", Json.arr (transition.activated.map keyJson).toArray)]))
+    (if transition.activated.isEmpty then [] else [("activated", Json.arr (transition.activated.map keyJson).toArray)]) ++
+    (if transition.instances.isEmpty then [] else [("instances", Json.arr (transition.instances.map fun fact =>
+      Json.mkObj [("processInstanceId", Json.str fact.processInstanceId.text), ("definition", nullable fact.definition toJson),
+        ("businessKey", nullable fact.businessKey Json.str), ("caller", nullable fact.caller keyJson)]).toArray)]))
 
 def waitJson (wait : Host.OpenWait) : Json :=
   let view := wait.view
