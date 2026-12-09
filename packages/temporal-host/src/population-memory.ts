@@ -10,6 +10,7 @@
  */
 import {
   admitWaiting,
+  addressKeyRoom,
   admitsNewRegistration,
   advance,
   answer,
@@ -258,7 +259,7 @@ export class MemoryPopulation<P, S, M> {
     const shard = this.spread(registration.workflowId);
     const frame = { population: this.frame.population, shard };
     const [next, outcome] = shardRegister(frame, this.shards[shard]!, registration, admitsNewRegistration(this.ingress, 0),
-      registrationCapacityCode);
+      registrationCapacityCode, addressKeyRoom(this.ingress, 0));
     this.shards[shard] = next;
     this.ingress = withRegistered(this.ingress, shard, outcome);
     return outcome.refused;

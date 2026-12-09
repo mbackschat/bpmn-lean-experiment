@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 109 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 110 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2422,6 +2422,16 @@ BPMN 2.0.2 types an element's `id` as `xsd:ID` and bounds its length nowhere. CI
 **Evidence:** The cited pinned schema; `packages/temporal-host/test/memory-host-capacity.test.ts`, "a deployment or start whose element identifier passes its byte bound is refused with its own code" (**H**, 2026-12-09).
 
 **Boundary:** Programs deployed to a Temporal-hosted population or started as a single instance.
+
+### CIB-LIM-0143 — a population holds at most 8,192 waiting chains or 65,536 registered address keys, whichever is reached first
+
+**Status:** Host limitation under every profile; refused `host.population.registrationCapacity` for a new chain past 8,192 and `host.population.addressKeyCapacity` for a registration whose distinct addresses would pass 65,536 across the population, both before the registration applies; a forward-compatible restriction, widened only by data; not a deviation
+
+BPMN 2.0.2 bounds neither the instances waiting on Messages or Signals nor the waits of one instance, and CIB Seven `2.2.0` keeps one event subscription row per open wait in `ACT_RU_EVENT_SUBSCR`, bounded only by its database. The Temporal host keeps, for each process chain with open Message or Signal waits, the keys of its distinct wait addresses in registry shard Workflows (`runRegistryShard`), which a scan reads to find the chains a Message or Signal may reach. A chain's committed state bounds its waits, about 414 at the cheapest measured wait, so the population bounds the keys as well as the chains (`populationCapacity.registrations`, `populationCapacity.addressKeys`): eight keys a chain at the chain count, and the arithmetic that sizes the 256 shards ([kernel architecture, Registry shards](kernel/ARCHITECTURE-SPEC.md#temporal-hosting-and-refinement-preflight)). A chain leaving, or registering fewer addresses, is never refused, and frees what it held. A refused registration leaves its chain running, unreachable by a Message or Signal scan until it registers within the counts.
+
+**Evidence:** `packages/temporal-host/test/population-registry.test.ts`, "the population counts its chains across the shards its spread fills: the 8,193rd new chain meets the count", "8,192 chains each waiting on a Message of its own 16 KiB correlation value reach the count, never a shard's room" and "chains of 414 distinct Message addresses reach the address-key count before the chain count, never a shard's room" (**H**, 2026-12-09).
+
+**Boundary:** Chains of a Temporal-hosted population with open Message or Signal waits; a single-instance chain registers nothing.
 
 ## Extension register
 

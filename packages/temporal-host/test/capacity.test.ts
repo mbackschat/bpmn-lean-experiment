@@ -193,7 +193,8 @@ test("a near-full ingress refuses a command at admission, keeping room for the a
   const refused = population.enqueueCommand(frame, state, "c", "broadcast", command, "d", []);
   assert.equal("refused" in refused ? refused.refused : "accepted", carry.ingressContinuationCode);
   // Healthy: nothing changed, and once the state shrinks, the same command is taken.
-  const shrunk = { ...state, readings: "x".repeat(chainCapacity.continuationBytes - chainCapacity.queryBytes - 5_000) };
+  // Beside the readings the state at rest counts every registry shard's counts at their widest, about 16 KB at 256 shards.
+  const shrunk = { ...state, readings: "x".repeat(chainCapacity.continuationBytes - chainCapacity.queryBytes - 25_000) };
   assert.ok("ticket" in population.enqueueCommand(frame, shrunk, "c", "broadcast", command, "d", []));
 });
 

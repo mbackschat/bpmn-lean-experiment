@@ -133,7 +133,7 @@ export function restingIngressBytes<M>(frame: IngressFrame, state: IngressState<
  * without an admission (`withRegistered`), so its room is held from the start.
  */
 const registeredAtMost = Array.from({ length: registryCapacity.shards },
-  () => ({ count: registryCapacity.registrations, version: Number.MAX_SAFE_INTEGER }));
+  () => ({ count: registryCapacity.registrations, keys: Number.MAX_SAFE_INTEGER, version: Number.MAX_SAFE_INTEGER }));
 
 /** `state` carried whole, its item in flight included, with the ledger yielding as in `fittedAtRest`; `null` if impossible. */
 export function fittedIngress<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>): IngressState<M> | null {

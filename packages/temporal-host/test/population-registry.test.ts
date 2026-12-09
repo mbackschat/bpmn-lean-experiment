@@ -14,11 +14,12 @@ const carry = await import(new URL("../dist/population-carry.js", import.meta.ur
 const { MemoryPopulation, heldChains } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
   typeof import("../src/population-memory.ts");
 const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
+const codec = await import(new URL("../dist/wire-codec.js", import.meta.url).href) as typeof import("../src/wire-codec.ts");
 const { keyedLookup, keyedRegistration } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 
 const { populationCapacity, registrationCapacityCode } = population;
-const { registryCapacity, registryShardFullCode } = registry;
+const { addressKeyCapacityCode, registryCapacity, registryShardFullCode } = registry;
 const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
@@ -81,6 +82,24 @@ test("8,192 chains each waiting on a Message of its own 16 KiB correlation value
   assert.deepEqual(memory.shards.flatMap((shard) => registry.shardLookupAll(shard, lookup)), [chain(7)], "a lookup by the value finds its chain");
 });
 
+// A chain holds a key per distinct address of its open waits, about 414 at most within its state row, so the population
+// counts the keys too: 8,192 such chains would hold 3.4 million, which no registry shard count carries.
+test("chains of 414 distinct Message addresses reach the address-key count before the chain count, never a shard's room", () => {
+  const keysEach = 414;
+  const { memory, commit } = waitingPopulation(undefined, (instanceId) => Array.from({ length: keysEach }, (_, index) => ({
+    occurrence: { processInstanceId: instanceId, elementId: `C${String(index)}`, activation: 1 },
+    message: { name: "M", channel: { name: "M", correlation: `${instanceId}:${String(index)}` } },
+  })));
+  const fits = Math.floor(populationCapacity.addressKeys / keysEach);
+  for (let index = 0; index < fits; index += 1) assert.equal(commit(chain(index)), null, chain(index));
+  assert.equal(population.registeredAddressKeys(memory.ingress), fits * keysEach);
+  assert.equal(commit("Inew"), addressKeyCapacityCode);
+  assert.equal(population.registeredChains(memory.ingress), fits, "the refused chain holds nothing");
+  assert.ok(memory.shards.every((shard) => shard.registrationBytes < registry.shardRoom(shardFrame)));
+  assert.equal(commit(chain(1), true), null, "a chain leaving frees its keys");
+  assert.equal(commit("Inext"), null, "which the next chain takes");
+});
+
 test("a shard at its own cap refuses a new chain with its own code, though the population's count would take it", () => {
   // A planted spread that sends every chain to shard 0.
   const { memory, commit } = waitingPopulation(() => 0);
@@ -93,7 +112,7 @@ test("a shard at its own cap refuses a new chain with its own code, though the p
 });
 
 test("near the count, a registration waits for those at their shards, so concurrent new chains never pass it", () => {
-  const near = population.withRegistered(population.emptyIngress, 3, { count: populationCapacity.registrations - 1, version: 1 });
+  const near = population.withRegistered(population.emptyIngress, 3, { count: populationCapacity.registrations - 1, keys: 0, version: 1 });
   assert.ok(population.admitsNewRegistration(near, 0));
   assert.equal(population.admitsNewRegistration(near, 1), false, "one already at its shard may take the last place");
 });
@@ -102,12 +121,12 @@ test("near the count, a registration waits for those at their shards, so concurr
 // answers the shard's count again, and answers reaching the ingress out of order never undo a later one.
 test("the count takes each shard's latest count, so a retried registration and answers out of order keep it exact", () => {
   const registration = { workflowId: "W", processInstanceId: "I", deploymentId: 1, revision: 1, addresses: [signalWait("I")] };
-  const [once, first] = registry.shardRegister(shardFrame, registry.emptyShard, keyedRegistration(registration), true, registrationCapacityCode);
-  const [twice, retried] = registry.shardRegister(shardFrame, once, keyedRegistration(registration), true, registrationCapacityCode);
-  assert.deepEqual(first, { count: 1, version: 1, refused: null });
-  assert.deepEqual(retried, { count: 1, version: 1, refused: null }, "the retry changed nothing");
+  const [once, first] = registry.shardRegister(shardFrame, registry.emptyShard, keyedRegistration(registration), true, registrationCapacityCode, populationCapacity.addressKeys);
+  const [twice, retried] = registry.shardRegister(shardFrame, once, keyedRegistration(registration), true, registrationCapacityCode, populationCapacity.addressKeys);
+  assert.deepEqual(first, { count: 1, keys: 1, version: 1, refused: null });
+  assert.deepEqual(retried, { count: 1, keys: 1, version: 1, refused: null }, "the retry changed nothing");
   assert.equal(twice, once);
-  const [, second] = registry.shardRegister(shardFrame, once, keyedRegistration({ ...registration, workflowId: "W2" }), true, registrationCapacityCode);
+  const [, second] = registry.shardRegister(shardFrame, once, keyedRegistration({ ...registration, workflowId: "W2" }), true, registrationCapacityCode, populationCapacity.addressKeys);
   let state = population.withRegistered(population.emptyIngress, 0, first);
   state = population.withRegistered(state, 0, retried);
   state = population.withRegistered(state, 0, second);
@@ -121,7 +140,7 @@ test("a full shard's registrations stay within its byte room, and one that would
   let state = registry.emptyShard;
   for (let index = 0; index < registryCapacity.registrations; index += 1) {
     [state] = registry.shardRegister(shardFrame, state, keyedRegistration({ workflowId: `bpmn-chain-sha256:${"f".repeat(64)}${String(index)}`,
-      processInstanceId: "I", deploymentId: 4_096, revision: 1, addresses: [signalWait("I"), signalWait("I")] }), true, registrationCapacityCode);
+      processInstanceId: "I", deploymentId: 4_096, revision: 1, addresses: [signalWait("I"), signalWait("I")] }), true, registrationCapacityCode, populationCapacity.addressKeys);
   }
   assert.equal(state.registrations.length, registryCapacity.registrations);
   assert.ok(state.registrationBytes < room, "slim entries of digest Workflow IDs fit a full shard");
@@ -129,8 +148,8 @@ test("a full shard's registrations stay within its byte room, and one that would
   const carried = { ...shardFrame, carried: state };
   assert.ok(Buffer.byteLength(JSON.stringify(carried)) <= chainCapacity.continuationBytes);
   const wide = keyedRegistration({ workflowId: "w".repeat(room), processInstanceId: "I", deploymentId: 1, revision: 1, addresses: [signalWait("I")] });
-  assert.deepEqual(registry.shardRegister(shardFrame, registry.emptyShard, wide, true, registrationCapacityCode)[1],
-    { count: 0, version: 0, refused: carry.ingressContinuationCode });
+  assert.deepEqual(registry.shardRegister(shardFrame, registry.emptyShard, wide, true, registrationCapacityCode, populationCapacity.addressKeys)[1],
+    { count: 0, keys: 0, version: 0, refused: carry.ingressContinuationCode });
 });
 
 test("a lookup answers a page at a time, in registration order, every match once", () => {
@@ -138,8 +157,8 @@ test("a lookup answers a page at a time, in registration order, every match once
   for (let index = 0; index < 600; index += 1) {
     const message = index % 2 === 0 ? { name: "M", channel: null } : { name: "N", channel: null };
     [state] = registry.shardRegister(shardFrame, state, keyedRegistration({ workflowId: chain(index), processInstanceId: chain(index),
-      deploymentId: 1 + (index % 3), revision: 1, addresses: [{ occurrence: { processInstanceId: chain(index), elementId: "Catch", activation: 1 }, message }] }),
-    true, registrationCapacityCode);
+      deploymentId: 1 + (index % 3), revision: 1, addresses: [{ message }] }),
+    true, registrationCapacityCode, populationCapacity.addressKeys);
   }
   const lookup = { kind: "message", name: "M", channel: null, deployments: null } as const;
   const first = registry.shardLookup(state, keyedLookup(lookup), 0);
@@ -158,13 +177,13 @@ test("a lookup paged across a re-registration and a removal finds every chain st
   const wait = (index: number, revision: number, waiting = true) => keyedRegistration({ workflowId: chain(index), processInstanceId: chain(index),
     deploymentId: 1, revision, addresses: waiting ? [signalWait(chain(index))] : [] });
   let state = registry.emptyShard;
-  for (let index = 0; index < 300; index += 1) [state] = registry.shardRegister(shardFrame, state, wait(index, 1), true, registrationCapacityCode);
+  for (let index = 0; index < 300; index += 1) [state] = registry.shardRegister(shardFrame, state, wait(index, 1), true, registrationCapacityCode, populationCapacity.addressKeys);
   const lookup = keyedLookup({ kind: "signal", address: { name: "S" } });
   const first = registry.shardLookup(state, lookup, 0);
   assert.ok(first.next !== null);
   // Between the two page Queries: chain 0 registers again, still waiting, and chain 1 stops waiting.
-  [state] = registry.shardRegister(shardFrame, state, wait(0, 2), true, registrationCapacityCode);
-  [state] = registry.shardRegister(shardFrame, state, wait(1, 2, false), true, registrationCapacityCode);
+  [state] = registry.shardRegister(shardFrame, state, wait(0, 2), true, registrationCapacityCode, populationCapacity.addressKeys);
+  [state] = registry.shardRegister(shardFrame, state, wait(1, 2, false), true, registrationCapacityCode, populationCapacity.addressKeys);
   const second = registry.shardLookup(state, lookup, first.next);
   assert.equal(second.next, null);
   const found = [...first.chains, ...second.chains].map(([workflowId]) => workflowId);
@@ -173,4 +192,24 @@ test("a lookup paged across a re-registration and a removal finds every chain st
     "every chain the first page did not reach, the second finds");
   assert.deepEqual(registry.shardLookupAll(state, lookup), Array.from({ length: 299 }, (_, index) => chain(index === 0 ? 0 : index + 1)),
     "a re-registered chain keeps its place");
+});
+
+// A chain sends its registration to its Activity with values and all, since Workflow code has no `node:crypto` for the
+// keys. Every distinct string its addresses hold comes from its committed state or its program, which their rows bound
+// (256 and 192 KiB), so written once each, about 414 waits (the cheapest measured, 633 bytes of state each, 2026-12-09)
+// keep the request far below Temporal's 2 MB payload limit; listed whole, a long Message name repeats in every channel.
+test("a chain's widest registration request sends each address once and each string once, well within one payload", () => {
+  const name = "n".repeat(150 * 1_024);
+  const waits = Array.from({ length: 414 }, (_, index) => ({
+    occurrence: { processInstanceId: "I", elementId: `C${String(index)}`, activation: 1 },
+    message: { name, channel: { name, correlation: { tag: "string", value: `${String(index)}:${"v".repeat(600)}` } } },
+  }));
+  const addresses = registry.distinctAddresses([...waits, ...waits]);
+  assert.equal(addresses.length, 414, "each address once, without its occurrence");
+  assert.ok(Buffer.byteLength(JSON.stringify(waits)) > 2 * 1_024 * 1_024, "listed whole it passes the payload limit");
+  const sent = codec.internStrings(addresses as unknown as Wire);
+  assert.ok(Buffer.byteLength(JSON.stringify(sent)) < 512 * 1_024, `sent, ${String(Buffer.byteLength(JSON.stringify(sent)))} B`);
+  const registration = { workflowId: "W", processInstanceId: "I", deploymentId: 1, revision: 1 };
+  assert.deepEqual(keyedRegistration({ ...registration, addresses: codec.expandStrings(sent) as unknown as typeof addresses }),
+    keyedRegistration({ ...registration, addresses: waits }));
 });

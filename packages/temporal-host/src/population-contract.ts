@@ -16,7 +16,7 @@ import type {
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { KeyedRegistration, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
-import type { ScanCursor, ScanPage } from "./population-scan.js";
+import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
 export const populationIngressWorkflowType = "runPopulationIngress";
@@ -132,9 +132,10 @@ export interface SignalQuestion {
 }
 
 /** One chain's answer to a Signal scan. */
+/** A chain's Signal answer as its Query gives it, its receivers packed (`PackedReceivers`). */
 export interface ChainSignalAnswer {
   readonly instanceId: string | null;
-  readonly receivers: readonly Wire[];
+  readonly receivers: PackedReceivers;
   readonly refusesVariables: boolean;
 }
 
@@ -171,10 +172,13 @@ export interface PopulationStartRequest {
   readonly request: Wire;
 }
 
-/** A chain's registration of its open waits' addresses, values and all; the Activity forwards their keys (`keyedRegistration`). */
+/**
+ * A chain's registration as its Workflow sends it: its distinct addresses, values and all, as `internStrings` writes
+ * them, so a name or value its addresses repeat is sent once; the Activity forwards their keys (`keyedRegistration`).
+ */
 export interface RegistrationRequest {
   readonly population: string;
-  readonly registration: ChainRegistration;
+  readonly registration: Omit<ChainRegistration, "addresses"> & { readonly addresses: JsonValue };
 }
 
 /** An emit offer; `handedBack` is the ingress Run that last handed the chain's deferred emits back (`emitUpdateId`). */
@@ -217,11 +221,15 @@ export interface StartDeploymentRequest {
   readonly summary: Wire;
 }
 
-/** A registration a shard applies: `admitsNew` whether the population's count takes a new chain. */
+/**
+ * A registration a shard applies: `admitsNew` whether the population's count takes a new chain, `keyRoom` the address
+ * keys the population's count lets it add (`addressKeyRoom`).
+ */
 export interface ShardRegistrationRequest {
   readonly population: string;
   readonly registration: KeyedRegistration;
   readonly admitsNew: boolean;
+  readonly keyRoom: number;
 }
 
 /** A shard's answer to a registration, beside the shard the registration's Workflow ID spreads to. */

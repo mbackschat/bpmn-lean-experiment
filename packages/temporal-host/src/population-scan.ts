@@ -6,7 +6,9 @@
  * reads the answer, so the driver decides over the whole answer as before.
  */
 import { canonicalBytes } from "./capacity.js";
-import type { Answer } from "./population.js";
+import type { Answer, ChainSignals } from "./population.js";
+import type { JsonValue, MessageScan, Wire } from "./port.js";
+import { expandStrings, internStrings } from "./wire-codec.js";
 
 /**
  * The bytes of entries one page holds: entries join a page while it stays within this, and a page holds at least one,
@@ -30,8 +32,58 @@ export interface ScanCursor {
 
 export type ScanAnswer = Extract<Answer, { readonly kind: "signalScan" | "messageScan" | "messageStarts" | "conditionalStarts" }>;
 
+/**
+ * A chain's receivers as they travel from its Query to the ingress: `internStrings` of the list, so the instance
+ * identity and the element identifiers its receivers repeat travel once each, and `count`, the list's length. The
+ * ingress restores the list before its driver reads it (`unpackScanAnswer`).
+ */
+export interface PackedReceivers {
+  readonly count: number;
+  readonly packed: JsonValue;
+}
+
+export function packReceivers(receivers: readonly JsonValue[]): PackedReceivers {
+  return { count: receivers.length, packed: internStrings([...receivers]) };
+}
+
+function unpackReceivers<R extends Wire>(receivers: PackedReceivers): readonly R[] {
+  const list = expandStrings(receivers.packed);
+  if (!Array.isArray(list) || list.length !== receivers.count) throw new TypeError("malformed packed receivers");
+  return list as readonly R[];
+}
+
+/** A chain's Signal answer as its Query gives it. */
+export type PackedChainSignals = Omit<ChainSignals, "receivers"> & { readonly receivers: PackedReceivers };
+
+/** A chain's Message answer as its Query gives it. */
+export type PackedMessageScan = Exclude<MessageScan, { readonly kind: "receivers" }> | { readonly kind: "receivers"; readonly receivers: PackedReceivers };
+
+/** A scan page's answer as it travels: each chain's receivers packed. */
+export type PackedScanAnswer =
+  | Exclude<ScanAnswer, { readonly kind: "signalScan" | "messageScan" }>
+  | { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
+  | { readonly kind: "messageScan"; readonly chains: readonly { readonly workflowId: string; readonly scan: PackedMessageScan }[] };
+
+export function packMessageScan(scan: MessageScan): PackedMessageScan {
+  return scan.kind === "receivers" ? { kind: "receivers", receivers: packReceivers(scan.receivers as readonly JsonValue[]) } : scan;
+}
+
+/** `answer` with every chain's receivers restored. */
+export function unpackScanAnswer(answer: PackedScanAnswer): ScanAnswer {
+  switch (answer.kind) {
+    case "signalScan":
+      return { ...answer, chains: answer.chains.map((chain) => ({ ...chain, receivers: unpackReceivers(chain.receivers) })) };
+    case "messageScan":
+      return { kind: answer.kind, chains: answer.chains.map(({ workflowId, scan }) => ({ workflowId,
+        scan: scan.kind === "receivers" ? { kind: "receivers", receivers: unpackReceivers<readonly [Wire, Wire]>(scan.receivers) } : scan })) };
+    case "messageStarts":
+    case "conditionalStarts":
+      return answer;
+  }
+}
+
 export interface ScanPage {
-  readonly answer: ScanAnswer;
+  readonly answer: PackedScanAnswer;
   readonly next: ScanCursor | null;
 }
 

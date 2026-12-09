@@ -43,8 +43,8 @@ function populationClient(chains: number, deployments: number): Client {
     const shard = address.registryShardOf(workflowId, registry.registryCapacity.shards);
     const [state, registered] = registry.shardRegister({ population, shard }, shards[shard]!, address.keyedRegistration({
       workflowId, processInstanceId: identity(index), deploymentId: 1, revision: 1,
-      addresses: [{ occurrence: { processInstanceId: identity(index), elementId: "Catch", activation: 1 }, signal }],
-    }), true, registrationCapacityCode);
+      addresses: [{ signal }],
+    }), true, registrationCapacityCode, populationCapacity.addressKeys);
     assert.equal(registered.refused, null);
     shards[shard] = state;
   }
@@ -60,7 +60,7 @@ function populationClient(chains: number, deployments: number): Client {
         }
         const index = chainIndex.get(workflowId);
         if (index !== undefined && query.name === "signalReceivers") {
-          return { instanceId: identity(index), receivers: [receiver(index)], refusesVariables: false };
+          return { instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]), refusesVariables: false };
         }
         if (byDeployment.has(workflowId) && query.name === "startReceivers") return { receivers: [], refusesVariables: false };
         throw new Error(`unexpected Query ${query.name} of ${workflowId}`);
@@ -86,13 +86,30 @@ test("a Signal scan of every registered chain at the widest identities answers p
   }
   assert.ok(scan.scanPageBytes + scan.scanPageEnvelopeBytes < payloadLimit);
   for (const page of pages) assert.ok(canonicalBytes(page) <= scan.scanPageBytes + scan.scanPageEnvelopeBytes, `a page of ${String(canonicalBytes(page))} B`);
-  const joined = scan.joinScanAnswers(pages.map((page) => page.answer));
+  const joined = scan.joinScanAnswers(pages.map((page) => scan.unpackScanAnswer(page.answer)));
   assert.equal(joined.kind, "signalScan");
   if (joined.kind !== "signalScan") return;
   // Compared as one text each: the deep-equality budget refuses lists this long (ENGINEERING-POLICY.md).
   assert.equal(joined.chains.map((entry) => entry.workflowId).sort().join("\n"),
     Array.from({ length: chains }, (_, index) => chainId(index)).sort().join("\n"), "every chain once");
   assert.equal(joined.starts.map((start) => start.deploymentId).join(","), action.deployments.join(","), "every deployment once, in the order named");
+});
+
+// A chain's receivers each name its instance identity and their element; at the widest, about 414 open waits fit the
+// 256 KiB state row (633 bytes each at the cheapest measured, 2026-12-09), an identity of 1,024 control characters
+// takes 6 bytes each in canonical JSON, and each element identifier 255 bytes. Listed whole that is about 2.7 MB, past
+// Temporal's 2 MB payload limit; packed, the identity travels once.
+test("a chain's widest Signal answer travels within one page, its identity once, and unpacks to its receivers", () => {
+  const waits = 414;
+  const wideIdentity = "\u0001".repeat(defaultBounds.instanceIdentityBytes);
+  const receivers = Array.from({ length: waits }, (_, index) =>
+    ({ processInstanceId: wideIdentity, elementId: `E${String(index).padStart(254, "0")}`, activation: index + 1 }));
+  assert.ok(canonicalBytes(receivers) > payloadLimit, `whole, ${String(canonicalBytes(receivers))} B`);
+  const packed = scan.packReceivers(receivers);
+  assert.ok(canonicalBytes(packed) <= 140 * 1_024, `packed, ${String(canonicalBytes(packed))} B`);
+  const answer = { kind: "signalScan", chains: [{ workflowId: "W", instanceId: wideIdentity, receivers: packed, refusesVariables: false }], starts: [] } as const;
+  const restored = scan.unpackScanAnswer(answer);
+  assert.equal(restored.kind === "signalScan" && JSON.stringify(restored.chains[0]?.receivers), JSON.stringify(receivers));
 });
 
 test("a page counts each entry with the comma before it, so entries filling the bound exactly leave the last for the next page", () => {

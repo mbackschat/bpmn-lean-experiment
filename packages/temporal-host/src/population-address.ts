@@ -10,8 +10,8 @@ import { createHash } from "node:crypto";
 
 import { canonicalJson } from "./canonical-json.js";
 import type { ChainRegistration, EmitReference, PopulationCommandRequest } from "./population-contract.js";
-import type { AddressKey, KeyedLookup, KeyedRegistration, RegistryLookup } from "./population-registry.js";
-import type { JsonValue, WaitAddressView } from "./port.js";
+import type { AddressKey, KeyedLookup, KeyedRegistration, RegistryLookup, WaitAddress } from "./population-registry.js";
+import type { JsonValue } from "./port.js";
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -82,11 +82,15 @@ export function registrationUpdateId(registration: KeyedRegistration): string {
   return `register:${sha256(canonicalJson([registration.workflowId, registration.revision, registration.addresses]))}`;
 }
 
-/** The key a shard holds and matches for a part of an address: the SHA-256 of its canonical JSON. */
-const partKey = (part: JsonValue): string => sha256(canonicalJson(part));
+/**
+ * The key a shard holds and matches for a part of an address: the first 128 bits of the SHA-256 of its canonical JSON.
+ * Two parts sharing a key only make a lookup name a chain that then reaches nothing, which a scan leaves out, so a
+ * shorter key costs no meaning; it halves what a registration holds.
+ */
+const partKey = (part: JsonValue): string => sha256(canonicalJson(part)).slice(0, 32);
 
 /** A wait's address as the population holds it (`AddressKey`). */
-export function addressKey(address: Omit<WaitAddressView, "occurrence">): AddressKey {
+export function addressKey(address: WaitAddress): AddressKey {
   return {
     ...address.message === undefined ? {} : { message: {
       channel: partKey(address.message.channel), ...address.message.name === undefined ? {} : { name: partKey(address.message.name) },
@@ -101,7 +105,7 @@ export function addressKey(address: Omit<WaitAddressView, "occurrence">): Addres
  */
 export function keyedRegistration(registration: ChainRegistration): KeyedRegistration {
   const keys = new Map<string, AddressKey>();
-  for (const { occurrence: _occurrence, ...address } of registration.addresses) {
+  for (const address of registration.addresses) {
     const key = addressKey(address);
     keys.set(canonicalJson(key), key);
   }

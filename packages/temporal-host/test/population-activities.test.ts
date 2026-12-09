@@ -36,12 +36,13 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   startPopulation: { population: "p", config: {}, deploymentId: 1, instanceId: "instance", request: {} } as never,
   readPopulationIntents: { workflowId: "chain", commandId: "command" },
   settlePopulationEmit: { workflowId: "chain", commandId: "command" },
-  registerPopulation: { population: "p", registration: { workflowId: "chain", processInstanceId: "i", deploymentId: 1, revision: 1, addresses: [] } },
+  registerPopulation: { population: "p", registration: { workflowId: "chain", processInstanceId: "i", deploymentId: 1, revision: 1,
+    addresses: { strings: [], body: [] } } },
   emitPopulation: { population: "p", reference: {}, handedBack: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", commandIds: ["command"] } },
   startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" } as never,
-  registerInShard: { population: "p", registration: { workflowId: "chain" }, admitsNew: true } as never,
+  registerInShard: { population: "p", registration: { workflowId: "chain" }, admitsNew: true, keyRoom: 0 } as never,
   readDeploymentRequest: { population: "p", deploymentRequestId: "request" },
   readDeployment: { population: "p", deploymentId: 1 },
   readKeyShard: { population: "p", shard: 0, ask: { keys: ["k"], names: [] } },
@@ -89,13 +90,13 @@ test("a registration names the same Update ID at the ingress and at its shard on
   const registration = (revision: number) => ({ workflowId: "chain", processInstanceId: "I", deploymentId: 1, revision, addresses: [] });
   const ids = async (revision: number) => {
     const ingress = updateIdClient(null);
-    const shard = updateIdClient({ count: 0, version: 1, refused: null });
+    const shard = updateIdClient({ count: 0, keys: 0, version: 1, refused: null });
     const activities = createPopulationActivities();
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await new MockActivityEnvironment(undefined, { client: ingress.client })
-        .run(activities.registerPopulation, { population: "p", registration: registration(revision) });
+        .run(activities.registerPopulation, { population: "p", registration: { ...registration(revision), addresses: { strings: [], body: [] } } });
       await new MockActivityEnvironment(undefined, { client: shard.client })
-        .run(activities.registerInShard, { population: "p", registration: registration(revision), admitsNew: true });
+        .run(activities.registerInShard, { population: "p", registration: registration(revision), admitsNew: true, keyRoom: 0 });
     }
     return [...ingress.updateIds, ...shard.updateIds];
   };

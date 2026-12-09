@@ -41,7 +41,8 @@ import {
   type ScanRequest,
 } from "./population-contract.js";
 import { emptyKeyShard, keyShardOf, keyShardRoom, noRecords } from "./population-keys.js";
-import { registryCapacity, type RegistryLookup } from "./population-registry.js";
+import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
+import { expandStrings } from "./wire-codec.js";
 import { PageFill, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { readPages } from "./capacity.js";
 import { drainingCodes } from "./population.js";
@@ -171,7 +172,7 @@ async function scan(client: Client, population: string, action: ScanAction, from
       const question = { address: action.address, emitter: action.emitter };
       const [chains, rest] = await chainPage(client, population, action.lookup, at, fill, async (workflowId) => {
         const answered = await unlessGone(() => chain(workflowId).query(populationSignalQuery, question));
-        return answered === null || answered.instanceId === null || answered.receivers.length === 0 ? null : { workflowId, ...answered };
+        return answered === null || answered.instanceId === null || answered.receivers.count === 0 ? null : { workflowId, ...answered };
       });
       if (rest !== null) return { answer: { kind: "signalScan", chains, starts: [] }, next: rest };
       const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill, async (deploymentId) => {
@@ -185,7 +186,7 @@ async function scan(client: Client, population: string, action: ScanAction, from
     case "scanMessage": {
       const [chains, next] = await chainPage(client, population, action.lookup, at, fill, async (workflowId) => {
         const scanned = await unlessGone(() => chain(workflowId).query(populationMessageQuery, action.publication));
-        return scanned === null || (scanned.kind === "receivers" && scanned.receivers.length === 0) ? null : { workflowId, scan: scanned };
+        return scanned === null || (scanned.kind === "receivers" && scanned.receivers.count === 0) ? null : { workflowId, scan: scanned };
       });
       return { answer: { kind: "messageScan", chains }, next };
     }
@@ -307,7 +308,8 @@ export function createPopulationActivities(): PopulationActivities {
         .executeUpdate(emitSettledUpdate, { args: [request.commandId] }));
     },
     registerPopulation: async (request) => {
-      const registration = keyedRegistration(request.registration);
+      const registration = keyedRegistration({ ...request.registration,
+        addresses: expandStrings(request.registration.addresses) as unknown as readonly WaitAddress[] });
       return ingress(Context.current().client, request.population)
         .executeUpdate(populationRegisterUpdate, { args: [registration], updateId: registrationUpdateId(registration) });
     },
@@ -336,7 +338,8 @@ export function createPopulationActivities(): PopulationActivities {
     registerInShard: async (request) => {
       const { client, info } = Context.current();
       const outcome = await client.workflow.executeUpdateWithStart(registryRegisterUpdate, {
-        args: [{ registration: request.registration, admitsNew: request.admitsNew }], updateId: registrationUpdateId(request.registration),
+        args: [{ registration: request.registration, admitsNew: request.admitsNew, keyRoom: request.keyRoom }],
+        updateId: registrationUpdateId(request.registration),
         startWorkflowOperation: shardStart(client, request.population, request.registration.workflowId, info.taskQueue),
       });
       return { ...outcome, shard: registryShardOf(request.registration.workflowId, registryCapacity.shards) };

@@ -371,7 +371,7 @@ test("the ingress's widest state at rest between commands leaves room for an adm
   } as import("../src/population.ts").IngressState<Wire>;
   const resting = carry.restingIngressBytes(frame, state);
   const room = frame.continuationBytes - carry.answerReserve(frame) - resting;
-  // The widest state, measured 2026-12-09: 155,703 bytes at rest, leaving 106,418 for queued items.
+  // The widest state, measured 2026-12-09: 171,927 bytes at rest with 256 registry shards' counts, leaving 90,194 for queued items.
   assert.ok(room > 64 * 1_024, `${String(room)} bytes of room beside ${String(resting)} at rest`);
   assert.ok(carry.admittedAtRest(frame, state) !== null);
 });

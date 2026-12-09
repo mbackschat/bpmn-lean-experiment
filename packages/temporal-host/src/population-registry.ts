@@ -8,12 +8,19 @@
  */
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
-import type { JsonValue } from "./port.js";
+import type { JsonValue, WaitAddressView } from "./port.js";
 
 
 /** Host restrictions of one registry shard, each refused with a stable code, never a meaning of the construct. */
 export const registryCapacity = {
-  shards: 16,
+  /**
+   * The registrations hold at most 65,536 address keys of 101 bytes each, a Message's channel and name keys with their
+   * comma, beside 8,192 entries of at most 1,109 bytes, a 1,000-byte Workflow ID among them: about 15.7 MB, 61 KB to a
+   * shard on average, an eighth of its room. Chains spread by a hash, so the fill is statistical; a chain holds at most
+   * about 414 keys, about 43 KB, and 200 spreads of 138 such chains beside 8,054 one-key chains filled the fullest shard
+   * to 300 KB of its 448 KiB (scratch simulation, 2026-12-09), where 128 shards reached 374 KB.
+   */
+  shards: 256,
   /** Registrations one shard holds at most, whatever the population's count. */
   registrations: 1_024,
   /** Matching chains one lookup page answers at most. */
@@ -22,11 +29,26 @@ export const registryCapacity = {
 
 /** A registration its shard has no room for, though the population's count would take it. */
 export const registryShardFullCode = "host.population.registryShardFull";
+/** A registration that would hold more address keys across the population than `populationCapacity.addressKeys`. */
+export const addressKeyCapacityCode = "host.population.addressKeyCapacity";
 const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
+
+/** A wait's address without its occurrence, which a lookup never reads. */
+export type WaitAddress = Omit<WaitAddressView, "occurrence">;
+
+/** The distinct addresses of `addresses`, without their occurrences, in first-seen order. */
+export function distinctAddresses(addresses: readonly WaitAddress[]): readonly WaitAddress[] {
+  const distinct = new Map<string, WaitAddress>();
+  for (const { message, signal } of addresses) {
+    const address = { ...message === undefined ? {} : { message }, ...signal === undefined ? {} : { signal } };
+    distinct.set(canonicalJson(address), address);
+  }
+  return [...distinct.values()];
+}
 
 /**
  * A wait's address as the population holds it, without its occurrence, which a lookup never reads: each part a lookup
- * matches as the SHA-256 of its canonical JSON (`addressKey`), never its value. Lookups match parts by canonical
+ * matches as the first 128 bits of the SHA-256 of its canonical JSON (`addressKey`), never its value. Lookups match parts by canonical
  * equality, so equal keys answer as equal values do; two values sharing a key would only make a lookup name a chain
  * that then reaches nothing, which a scan leaves out. A match never needs the value back: the chain answers it.
  */
@@ -66,6 +88,8 @@ export interface ShardRegistration {
 export interface RegistryShardState {
   readonly registrations: readonly ShardRegistration[];
   readonly registrationBytes: number;
+  /** The address keys the registrations hold together. */
+  readonly keys: number;
   readonly version: number;
   readonly sequence: number;
 }
@@ -76,12 +100,13 @@ export interface RegistryShardFrame {
   readonly shard: number;
 }
 
-export const emptyShard: RegistryShardState = { registrations: [], registrationBytes: 0, version: 0, sequence: 0 };
+export const emptyShard: RegistryShardState = { registrations: [], registrationBytes: 0, keys: 0, version: 0, sequence: 0 };
 
 /** What the registrations of a shard of `frame` may add to its argument: the continuation bound less the empty argument's bytes. */
 export function shardRoom(frame: RegistryShardFrame): number {
   const most = Number.MAX_SAFE_INTEGER;
-  return chainCapacity.continuationBytes - canonicalBytes({ ...frame, carried: { ...emptyShard, registrationBytes: most, version: most, sequence: most } });
+  return chainCapacity.continuationBytes -
+    canonicalBytes({ ...frame, carried: { ...emptyShard, registrationBytes: most, keys: most, version: most, sequence: most } });
 }
 
 /**
@@ -90,6 +115,7 @@ export function shardRoom(frame: RegistryShardFrame): number {
  */
 export interface ShardRegistered {
   readonly count: number;
+  readonly keys: number;
   readonly version: number;
   readonly refused: string | null;
 }
@@ -100,32 +126,35 @@ const entryBytes = (entry: unknown, count: number): number => canonicalBytes(ent
 /**
  * `state` with a chain's registration: a later or equal revision replaces the chain's, no addresses removes it. A new
  * chain is refused with `refusedNew` unless `admitsNew` (the population's count is the ingress's), then with
- * `registryShardFullCode` past the shard's own cap, and any registration the shard could not carry across
- * Continue-As-New with `host.capacity.continuation`.
+ * `registryShardFullCode` past the shard's own cap; a registration adding more address keys than `keyRoom`, the
+ * population's room the ingress found, with `addressKeyCapacityCode`; and any registration the shard could not carry
+ * across Continue-As-New with `host.capacity.continuation`. A removal or a registration holding fewer keys is never refused.
  */
 export function shardRegister(frame: RegistryShardFrame, state: RegistryShardState, registration: KeyedRegistration,
-  admitsNew: boolean, refusedNew: string): readonly [RegistryShardState, ShardRegistered] {
+  admitsNew: boolean, refusedNew: string, keyRoom: number): readonly [RegistryShardState, ShardRegistered] {
   const as = (next: RegistryShardState, refused: string | null = null): readonly [RegistryShardState, ShardRegistered] =>
-    [next, { count: next.registrations.length, version: next.version, refused }];
+    [next, { count: next.registrations.length, keys: next.keys, version: next.version, refused }];
   const at = state.registrations.findIndex((entry) => entry.workflowId === registration.workflowId);
   const held = at < 0 ? undefined : state.registrations[at];
   if (held !== undefined && held.revision > registration.revision) return as(state);
   const others = held === undefined ? state.registrations : [...state.registrations.slice(0, at), ...state.registrations.slice(at + 1)];
   const without = held === undefined ? state.registrationBytes : state.registrationBytes - entryBytes(held, others.length);
+  const heldKeys = held?.addresses.length ?? 0;
   if (registration.addresses.length === 0) {
     return held === undefined ? as(state)
-      : as({ ...state, registrations: others, registrationBytes: without, version: state.version + 1 });
+      : as({ ...state, registrations: others, registrationBytes: without, keys: state.keys - heldKeys, version: state.version + 1 });
   }
   if (held === undefined && !admitsNew) return as(state, refusedNew);
   if (held === undefined && state.registrations.length >= registryCapacity.registrations) return as(state, registryShardFullCode);
   const entry = slimRegistration(registration, held?.sequence ?? state.sequence);
   // The same registration again, as a retried Update brings it, changes nothing.
   if (held !== undefined && canonicalJson(held) === canonicalJson(entry)) return as(state);
+  if (entry.addresses.length - heldKeys > keyRoom) return as(state, addressKeyCapacityCode);
   const bytes = without + entryBytes(entry, others.length);
   if (bytes > shardRoom(frame)) return as(state, ingressContinuationCode);
   // A held chain keeps its place, so a lookup paging by sequence reaches it once.
   const registrations = held === undefined ? [...state.registrations, entry] : state.registrations.map((other, index) => index === at ? entry : other);
-  return as({ ...state, registrations, registrationBytes: bytes, version: state.version + 1,
+  return as({ ...state, registrations, registrationBytes: bytes, keys: state.keys + entry.addresses.length - heldKeys, version: state.version + 1,
     sequence: held === undefined ? state.sequence + 1 : state.sequence });
 }
 

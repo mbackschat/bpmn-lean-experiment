@@ -12,7 +12,8 @@ import type { TextPage } from "./capacity.js";
 import type { CommandResult } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
-import type { EffectResult, JsonValue, MessageScan, ReachOutcome, Wire } from "./port.js";
+import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { PackedMessageScan } from "./population-scan.js";
 import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { KeyedLookup, KeyedRegistration, LookupPage, ShardRegistered } from "./population-registry.js";
 import type {
@@ -107,7 +108,7 @@ export const deploymentMessageStartsQuery = defineQuery<readonly (readonly [stri
 export const deploymentConditionalStartsQuery = defineQuery<readonly string[]>("conditionalStarts");
 
 export const populationSignalQuery = defineQuery<ChainSignalAnswer, [SignalQuestion]>("signalReceivers");
-export const populationMessageQuery = defineQuery<MessageScan, [publication: Wire]>("messageReceivers");
+export const populationMessageQuery = defineQuery<PackedMessageScan, [publication: Wire]>("messageReceivers");
 /** The `HeldIntents` of a command, `null` once settled or never held. */
 export const pendingIntentsQuery = defineQuery<TextPage, [commandId: string, from: number]>("pendingIntents");
 export const populationDeliverUpdate = defineUpdate<ReachOutcome, [PopulationDelivery]>("populationDeliver");

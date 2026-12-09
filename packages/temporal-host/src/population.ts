@@ -22,12 +22,12 @@ import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
-import type { RegistryLookup } from "./population-registry.js";
+import type { RegistryLookup, WaitAddress } from "./population-registry.js";
 import {
   consumeTimer, emptyTimerLedger, timerConsumed, timerLedgerEntries, withoutDeployments, type NextOccurrence, type TimerLedger,
 } from "./population-timers.js";
 import type {
-  CommandView, JsonValue, MessageScan, OccurrenceId, PopulationPort, WaitAddressView, ReachOutcome, ResolutionParts,
+  CommandView, JsonValue, MessageScan, OccurrenceId, PopulationPort, ReachOutcome, ResolutionParts,
   KeyRecord, SelectorView, Wire,
 } from "./port.js";
 
@@ -35,6 +35,12 @@ import type {
 export const populationCapacity = {
   receivers: 1_000,
   registrations: 8_192,
+  /**
+   * The address keys the registrations hold together, eight a chain at the registration count: a chain holds a key per
+   * distinct address of its open waits, about 414 at most (the cheapest wait measured takes 633 bytes of its 256 KiB
+   * state, 2026-12-09), so this, not the chain count, bounds what the registry shards hold (`registryCapacity.shards`).
+   */
+  addressKeys: 65_536,
   deployments: 4_096,
   ledger: 1_024,
   queue: 256,
@@ -130,7 +136,7 @@ export interface ChainRegistration {
   readonly processInstanceId: string;
   readonly deploymentId: number;
   readonly revision: number;
-  readonly addresses: readonly WaitAddressView[];
+  readonly addresses: readonly WaitAddress[];
 }
 
 /** The Signals one committed input of a chain left, which the ingress reads from the chain when it reaches them. */
@@ -471,9 +477,24 @@ export function admitsNewRegistration<M>(state: IngressState<M>, pending: number
   return registeredChains(state) + pending < populationCapacity.registrations;
 }
 
-/** A registry shard's count of registrations at its `version`. */
+/**
+ * The address keys a registration may add, with registrations holding `pendingKeys` keys still at their shards, each
+ * counted whole since its shard decides how many it adds; a shard refuses a registration adding more
+ * (`addressKeyCapacityCode`), so a removal or a registration holding fewer keys is never refused by the count.
+ */
+export function addressKeyRoom<M>(state: IngressState<M>, pendingKeys: number): number {
+  return populationCapacity.addressKeys - registeredAddressKeys(state) - pendingKeys;
+}
+
+/** The address keys the registry shards hold. */
+export function registeredAddressKeys<M>(state: IngressState<M>): number {
+  return state.registered.reduce((sum, shard) => sum + shard.keys, 0);
+}
+
+/** A registry shard's count of registrations and of the address keys they hold, at its `version`. */
 export interface ShardCount {
   readonly count: number;
+  readonly keys: number;
   readonly version: number;
 }
 
@@ -487,8 +508,8 @@ export function withRegistered<M>(state: IngressState<M>, shard: number, outcome
   const held = state.registered[shard];
   if (held !== undefined && held.version >= outcome.version) return state;
   const registered = Array.from({ length: Math.max(state.registered.length, shard + 1) },
-    (_, index) => state.registered[index] ?? { count: 0, version: 0 });
-  registered[shard] = { count: outcome.count, version: outcome.version };
+    (_, index) => state.registered[index] ?? { count: 0, keys: 0, version: 0 });
+  registered[shard] = { count: outcome.count, keys: outcome.keys, version: outcome.version };
   return { ...state, registered };
 }
 

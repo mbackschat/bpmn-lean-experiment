@@ -109,7 +109,6 @@ import {
   type KernelPort,
   type PopulationPort,
   type ReachOutcome,
-  type WaitAddressView,
 } from "./port.js";
 import {
   RunKind,
@@ -141,7 +140,10 @@ import {
   type ProcessResult,
   type RunProcessArgs,
 } from "./protocol.js";
+import { distinctAddresses, type WaitAddress } from "./population-registry.js";
+import { packMessageScan, packReceivers } from "./population-scan.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
+import { internStrings } from "./wire-codec.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.Publish.statusName`). */
 const running = "running";
@@ -236,10 +238,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let emits: readonly UnsettledEmit[] = carried?.emits ?? [];
   let startOutcome: ReachOutcome | null = carried?.startOutcome ?? null;
   const ended = (): boolean => instance === null || instance.view.status !== running;
-  /** The open waits' addresses the population ingress should hold: none once the instance ended or halted. */
-  const addressesDue = (): readonly WaitAddressView[] => {
+  /** The open waits' distinct addresses the population ingress should hold: none once the instance ended or halted. */
+  const addressesDue = (): readonly WaitAddress[] => {
     const view = instance?.view;
-    return view === undefined || halt !== null || view.status !== running ? [] : view.addresses ?? [];
+    return view === undefined || halt !== null || view.status !== running ? [] : distinctAddresses(view.addresses ?? []);
   };
   const populationOwed = (): boolean => scope !== null && canonicalJson(addressesDue()) !== (populationRegistered ?? canonicalJson([]));
   /** The registration barrier: resolves once the waits committed so far are registered, or nothing will register them. */
@@ -265,14 +267,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     revision: log.cursor.revision, view: instance === null ? null : snapshotView(instance.view), halt,
   }, from));
   setHandler(populationSignalQuery, (question) => instance === null || halt !== null
-    ? { instanceId: null, receivers: [], refusesVariables: false }
+    ? { instanceId: null, receivers: packReceivers([]), refusesVariables: false }
     : {
         instanceId: populationPort.instanceIdOf(instance.state),
-        receivers: populationPort.signalReceivers(program, instance.state, question.address, question.emitter),
+        receivers: packReceivers(populationPort.signalReceivers(program, instance.state, question.address, question.emitter)),
         refusesVariables: populationPort.refusesSignalVariables(program),
       });
-  setHandler(populationMessageQuery, (publication) => instance === null || halt !== null ? { kind: "receivers", receivers: [] } as const
-    : populationPort.messageReceivers(program, instance.state, publication));
+  setHandler(populationMessageQuery, (publication) => packMessageScan(instance === null || halt !== null ? { kind: "receivers", receivers: [] }
+    : populationPort.messageReceivers(program, instance.state, publication)));
   setHandler(pendingIntentsQuery, (commandId, from) =>
     textPage(emits.find((emit) => emit.commandId === commandId)?.held ?? null, from));
   setHandler(populationStartOutcomeQuery, (from) => textPage(startOutcome, from));
@@ -319,7 +321,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   /** What the chain carries beside its state once a candidate with `view` commits, with its ledger and emit entries. */
   const carryOf = (view: HostView, delivery: readonly [string, ReachOutcome] | null, emit: UnsettledEmit | null): PopulationCarry => ({
-    registeredAddresses: scope === null || view.status !== running ? [] : (view.addresses ?? []) as unknown as JsonValue,
+    registeredAddresses: scope === null || view.status !== running ? [] : distinctAddresses(view.addresses ?? []) as unknown as JsonValue,
     deliveries: delivery === null ? deliveries : [...deliveries, delivery].slice(-deliveryLedgerCapacity),
     emits: emit === null ? emits : [...emits, emit],
     startOutcome,
@@ -492,7 +494,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         population: scope.population,
         registration: {
           workflowId: workflowInfo().workflowId, processInstanceId: populationPort.instanceIdOf(instance.state),
-          deploymentId: scope.deploymentId, revision: log.cursor.revision, addresses,
+          deploymentId: scope.deploymentId, revision: log.cursor.revision, addresses: internStrings(addresses as unknown as JsonValue),
         },
       });
       if (refused !== null) {

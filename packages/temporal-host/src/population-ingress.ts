@@ -63,6 +63,7 @@ import {
   answer,
   commandRefusal,
   configurationConflict,
+  addressKeyRoom,
   admitsNewRegistration,
   deploymentCandidate,
   emptyIngress,
@@ -99,7 +100,7 @@ import {
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { emptyShard, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
-import { joinScanAnswers, type ScanCursor, type ScanPage } from "./population-scan.js";
+import { joinScanAnswers, unpackScanAnswer, type ScanCursor, type ScanPage } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
 import {
   deploymentConditionalStartsQuery,
@@ -172,7 +173,7 @@ async function scanned(population: string, action: ScanRequest["action"]): Promi
     pages.push(page);
     from = page.next;
   } while (from !== null);
-  return joinScanAnswers(pages.map((page) => page.answer));
+  return joinScanAnswers(pages.map((page) => unpackScanAnswer(page.answer)));
 }
 
 async function perform(population: PopulationIngressArgs, action: Action): Promise<Answer> {
@@ -315,21 +316,27 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     },
   });
 
-  /** Registrations at their shards, which may each add a chain to the count. */
+  /** Registrations at their shards, which may each add a chain to the count, and the address keys they hold. */
   let pendingRegistrations = 0;
+  let pendingKeys = 0;
   setHandler(populationRegisterUpdate, async (registration) => {
     const refused = registrationRefusal(state, registration);
     if (refused !== null) return refused;
-    // Near the count a registration waits for those at their shards, so the count decides whether it adds a chain exactly.
-    await condition(() => pendingRegistrations === 0 || admitsNewRegistration(state, pendingRegistrations));
+    // Near either count a registration waits for those at their shards, so the count decides what it adds exactly.
+    const keys = registration.addresses.length;
+    await condition(() => pendingRegistrations === 0 ||
+      (admitsNewRegistration(state, pendingRegistrations) && addressKeyRoom(state, pendingKeys) >= keys));
     const admitsNew = admitsNewRegistration(state, pendingRegistrations);
+    const keyRoom = addressKeyRoom(state, pendingKeys);
     pendingRegistrations += 1;
+    pendingKeys += keys;
     try {
-      const outcome = await activities.registerInShard({ population: args.population, registration, admitsNew });
+      const outcome = await activities.registerInShard({ population: args.population, registration, admitsNew, keyRoom });
       state = withRegistered(state, outcome.shard, outcome);
       return outcome.refused;
     } finally {
       pendingRegistrations -= 1;
+      pendingKeys -= keys;
     }
   }, {
     // A registration may grow the carry the rollover measured; its chain's Activity retries into the next Run.
@@ -487,8 +494,8 @@ export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<v
     const validator = (_input: unknown): void => {
       if (rolling) throw rollingOver("the registry shard");
     };
-    setHandler(registryRegisterUpdate, ({ registration, admitsNew }) => {
-      const [next, outcome] = shardRegister(frame, state, registration, admitsNew, registrationCapacityCode);
+    setHandler(registryRegisterUpdate, ({ registration, admitsNew, keyRoom }) => {
+      const [next, outcome] = shardRegister(frame, state, registration, admitsNew, registrationCapacityCode, keyRoom);
       state = next;
       return outcome;
     }, { validator });
