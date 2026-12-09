@@ -13,6 +13,7 @@ Every scenario binds the DMN resource [decisions.dmn](decisions.dmn) by its exac
 - [value-outputs.bpmn](value-outputs.bpmn): one Business Rule Task per table of [value-outputs.dmn](value-outputs.dmn), selected by `policy` as in `hit-policies.bpmn` and mapped `singleEntry` to `result`; the schedules on it bind `value-outputs.dmn` instead of `decisions.dmn`.
 - [result-bounds.bpmn](result-bounds.bpmn): two Business Rule Tasks over the table `manyMatches` of [result-bounds.dmn](result-bounds.dmn), mapped `collectEntries` and `resultList` to `result` and selected by `policy` (`collect-entries`, `result-list`); the schedules on it bind `result-bounds.dmn`.
 - [negative-output.bpmn](negative-output.bpmn): one Business Rule Task over the table `minusOne` of [negative-output.dmn](negative-output.dmn), mapped `singleEntry` to `result`, then *Inspect result*; the schedule on it binds `negative-output.dmn`.
+- [output-class.bpmn](output-class.bpmn): four Business Rule Tasks over the tables of [output-class.dmn](output-class.dmn), selected by `probe` and mapped to `result` (`number-contains` and `collect-contains` and `map-contains-value` over `numberThree` as `singleEntry`, `collectEntries` and `singleResult`, `text-contains` over `textThree` as `singleEntry`), then *Hold the stored result across a wait*, then one *Read the stored result* task whose input `hit` reads `result` with Java `equals`: `${ids.contains(result)}`, `${result.contains(id)}` or `${result.containsValue(id)}`; the schedules on it bind `output-class.dmn`.
 
 Every number below is a numeric String that the decision's `integer` type reference converts.
 
@@ -61,6 +62,13 @@ The tables of [value-outputs.dmn](value-outputs.dmn) witness output values of ea
 |---|---|---|---|
 | `manyMatches` | COLLECT | `score` | 33 rules `-` → Integer `n` `1` to `33` |
 | `minusOne` | UNIQUE | `score` | `-` → Integer `points` `-1` |
+
+[output-class.dmn](output-class.dmn) separates the Java class of an `integer` output, which `IntegerDataTypeTransformer` always makes an `Integer` ([CIB-EXT-0032](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)); each table reads the Integer `score`.
+
+| Table | Hit policy | Input | Rules (test → output) |
+|---|---|---|---|
+| `numberThree` | UNIQUE | `score` | `-` → Integer `n` from the number `3` |
+| `textThree` | UNIQUE | `score` | `-` → Integer `n` from the text `"3"` |
 
 ## Schedules
 
@@ -125,6 +133,14 @@ Every schedule starts the process; the two on `decision-contexts.bpmn` that reac
 | [collect-beyond-members-entries](collect-beyond-members-entries.scenario.json) | `manyMatches` `collectEntries`, `score = "1"` | 33 matching rules mapped to a list one member longer than the kernel's `containerMembers` of 32. Predicted CIB answer: `result` is the list of the 33 Integers, which the kernel answers `unsupported` (`decision-result-outside-domain`). |
 | [collect-beyond-members-list](collect-beyond-members-list.scenario.json) | `manyMatches` `resultList`, `score = "1"` | The same mapped to a list of 33 entry maps. Predicted CIB answer: `result` is that list; the kernel answers `unsupported`. |
 | [negative-integer-output](negative-integer-output.scenario.json) | `minusOne` `singleEntry`, `score = "1"` | A negative output under `integer`. Predicted CIB answer: `result` is the Integer `-1`; the kernel refuses the deployment (`decision.negativeInteger`) until A3 admits negative Integers. |
+| [output-number-contains-integer](output-number-contains-integer.scenario.json) | `numberThree` `singleEntry`, `ids` the list of the Integer 3 of class `Integer`, `score = "1"` | `${ids.contains(result)}` after the wait, against a start Integer of the output's class. Predicted CIB answer: `hit` is `true`. |
+| [output-number-contains-long](output-number-contains-long.scenario.json) | `numberThree` `singleEntry`, `ids` the list of the Integer 3 of class `Long`, `score = "1"` | The same against a `Long`, which Java `equals` tells from the output's `Integer`. Predicted CIB answer: `hit` is `false`. |
+| [output-text-contains-integer](output-text-contains-integer.scenario.json) | `textThree` `singleEntry`, `ids` the list of the Integer 3 of class `Integer`, `score = "1"` | `${ids.contains(result)}` after the wait, against a start Integer of the output's class. Predicted CIB answer: `hit` is `true`. |
+| [output-text-contains-long](output-text-contains-long.scenario.json) | `textThree` `singleEntry`, `ids` the list of the Integer 3 of class `Long`, `score = "1"` | The same against a `Long`, which Java `equals` tells from the output's `Integer`. Predicted CIB answer: `hit` is `false`. |
+| [output-collect-contains-integer](output-collect-contains-integer.scenario.json) | `numberThree` `collectEntries`, `id` the Integer 3 of class `Integer`, `score = "1"` | `${result.contains(id)}` after the wait, against a start Integer of the output's class. Predicted CIB answer: `hit` is `true`. |
+| [output-collect-contains-long](output-collect-contains-long.scenario.json) | `numberThree` `collectEntries`, `id` the Integer 3 of class `Long`, `score = "1"` | The same against a `Long`, which Java `equals` tells from the output's `Integer`. Predicted CIB answer: `hit` is `false`. |
+| [output-map-contains-value-integer](output-map-contains-value-integer.scenario.json) | `numberThree` `singleResult`, `id` the Integer 3 of class `Integer`, `score = "1"` | `${result.containsValue(id)}` after the wait, against a start Integer of the output's class. Predicted CIB answer: `hit` is `true`. |
+| [output-map-contains-value-long](output-map-contains-value-long.scenario.json) | `numberThree` `singleResult`, `id` the Integer 3 of class `Long`, `score = "1"` | The same against a `Long`, which Java `equals` tells from the output's `Integer`. Predicted CIB answer: `hit` is `false`. |
 
 ## Observation boundary
 

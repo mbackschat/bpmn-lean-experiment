@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_OutputClass" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:output-class">
+  <process id="Process_OutputClass" name="One integer decision output per probe, selected by the start variable probe, read after a wait" isExecutable="true">
+    <startEvent id="ApplicantReceived" name="Applicant received" />
+    <exclusiveGateway id="Select" name="Select probe" gatewayDirection="Diverging" default="Flow_NoProbe" />
+    <businessRuleTask id="NumberEntry" name="singleEntry of numberThree" camunda:decisionRef="numberThree"
+                      camunda:mapDecisionResult="singleEntry" camunda:resultVariable="result" />
+    <businessRuleTask id="TextEntry" name="singleEntry of textThree" camunda:decisionRef="textThree"
+                      camunda:mapDecisionResult="singleEntry" camunda:resultVariable="result" />
+    <businessRuleTask id="NumberList" name="collectEntries of numberThree" camunda:decisionRef="numberThree"
+                      camunda:mapDecisionResult="collectEntries" camunda:resultVariable="result" />
+    <businessRuleTask id="NumberMap" name="singleResult of numberThree" camunda:decisionRef="numberThree"
+                      camunda:mapDecisionResult="singleResult" camunda:resultVariable="result" />
+    <exclusiveGateway id="Merge" name="Merge" gatewayDirection="Converging" />
+    <userTask id="Hold" name="Hold the stored result across a wait" />
+    <exclusiveGateway id="Route" name="Select read" gatewayDirection="Diverging" default="Flow_NoRead" />
+    <userTask id="ReadElement" name="Read the stored result">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="hit">${ids.contains(result)}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <userTask id="ReadList" name="Read the stored result">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="hit">${result.contains(id)}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <userTask id="ReadMap" name="Read the stored result">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="hit">${result.containsValue(id)}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <exclusiveGateway id="ReadMerge" name="Read merge" gatewayDirection="Converging" />
+    <endEvent id="ApplicantClosed" name="Applicant closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="ApplicantReceived" targetRef="Select" />
+    <sequenceFlow id="Flow_ToNumberEntry" sourceRef="Select" targetRef="NumberEntry">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'number-contains'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_NumberEntryDone" sourceRef="NumberEntry" targetRef="Merge" />
+    <sequenceFlow id="Flow_ToTextEntry" sourceRef="Select" targetRef="TextEntry">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'text-contains'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_TextEntryDone" sourceRef="TextEntry" targetRef="Merge" />
+    <sequenceFlow id="Flow_ToNumberList" sourceRef="Select" targetRef="NumberList">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'collect-contains'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_NumberListDone" sourceRef="NumberList" targetRef="Merge" />
+    <sequenceFlow id="Flow_ToNumberMap" sourceRef="Select" targetRef="NumberMap">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'map-contains-value'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_NumberMapDone" sourceRef="NumberMap" targetRef="Merge" />
+    <sequenceFlow id="Flow_NoProbe" sourceRef="Select" targetRef="Merge" />
+    <sequenceFlow id="Flow_Merged" sourceRef="Merge" targetRef="Hold" />
+    <sequenceFlow id="Flow_Held" sourceRef="Hold" targetRef="Route" />
+    <sequenceFlow id="Flow_NoRead" sourceRef="Route" targetRef="ReadMerge" />
+    <sequenceFlow id="Flow_ToReadElement" sourceRef="Route" targetRef="ReadElement">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'number-contains' || probe == 'text-contains'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_ReadElementDone" sourceRef="ReadElement" targetRef="ReadMerge" />
+    <sequenceFlow id="Flow_ToReadList" sourceRef="Route" targetRef="ReadList">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'collect-contains'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_ReadListDone" sourceRef="ReadList" targetRef="ReadMerge" />
+    <sequenceFlow id="Flow_ToReadMap" sourceRef="Route" targetRef="ReadMap">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'map-contains-value'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_ReadMapDone" sourceRef="ReadMap" targetRef="ReadMerge" />
+    <sequenceFlow id="Flow_Read" sourceRef="ReadMerge" targetRef="ApplicantClosed" />
+  </process>
+</definitions>

@@ -101,24 +101,25 @@ function convertScalar(ref: TypeRef, value: Value): Result<Value> {
   return assertNever(ref);
 }
 
+/** Every converted value is a Java `Integer`: `IntegerDataTypeTransformer` gives `Variables.integerValue` (`:32-39`). */
 function toInteger(value: Value): Result<Value> {
   switch (value.tag) {
     case ValueTag.Int:
-      return withinJavaInt(value.value) ? committed(value) : decisionFailed();
+      return withinJavaInt(value.value) ? committed(intValue(value.value, IntClass.Integer)) : decisionFailed();
     case ValueTag.Decimal: {
       // dynamic-only(extension CIB-EXT-0032): CIB reads a Number through `doubleValue`, exact only up to 15 significant digits
       if (significantDigits(value.coefficient) > 15) return failed(FailureTag.Unsupported, "decision-conversion-range");
       const unit = 10n ** BigInt(value.scale);
       if (value.coefficient % unit !== 0n) return decisionFailed();
       const whole = value.coefficient / unit;
-      return withinJavaInt(whole) ? committed(intValue(Number(whole), IntClass.Unknown)) : decisionFailed();
+      return withinJavaInt(whole) ? committed(intValue(Number(whole), IntClass.Integer)) : decisionFailed();
     }
     case ValueTag.String: {
       // dynamic-only(extension CIB-EXT-0032): `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
       if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "decision-conversion-text");
-      // `Integer.parseInt` (`IntegerDataTypeTransformer.java:42`)
+      // `Integer.parseInt` (`IntegerDataTypeTransformer.java:60`)
       const parsed = parseJavaInt(value.value);
-      return parsed === null ? decisionFailed() : committed(intValue(Number(parsed), IntClass.Unknown));
+      return parsed === null ? decisionFailed() : committed(intValue(Number(parsed), IntClass.Integer));
     }
     case ValueTag.Bool:
       return decisionFailed();
@@ -204,7 +205,11 @@ function readInput(variables: Entries, input: DecisionInput): Result<Value> {
   return assertNever(input.expression);
 }
 
-/** A literal as the value FEEL yields: a whole number within `int` is a Java integral number. */
+/**
+ * A literal as the value FEEL yields: a whole number within `int` is a Java integral number. Its class stays unknown,
+ * since admission lets a number output through only under `integer`, whose conversion makes it an `Integer`, or under
+ * `string`; feel-scala's `JavaValueMapper` yields a `Long` for it, which an untyped number output would keep.
+ */
 function literalValue(literal: FeelLiteral): Result<Value> {
   switch (literal.tag) {
     case FeelLiteralTag.Null:

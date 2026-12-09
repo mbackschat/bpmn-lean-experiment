@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_OutputClass" name="The Java class of an integer output" namespace="urn:bpmn-lean:business-rule-hit-policies:output-class">
+  <decision id="numberThree" name="The number 3 under integer">
+    <decisionTable id="DecisionTable_numberThree" hitPolicy="UNIQUE">
+      <input id="Input_numberThree" label="Score">
+        <inputExpression id="InputExpression_numberThree" typeRef="integer"><text>score</text></inputExpression>
+      </input>
+      <output id="Output_numberThree_n" name="n" typeRef="integer" />
+      <rule id="Rule_numberThree_1">
+        <inputEntry id="InputEntry_numberThree_1"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_numberThree_1_1"><text>3</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <decision id="textThree" name="The text 3 under integer">
+    <decisionTable id="DecisionTable_textThree" hitPolicy="UNIQUE">
+      <input id="Input_textThree" label="Score">
+        <inputExpression id="InputExpression_textThree" typeRef="integer"><text>score</text></inputExpression>
+      </input>
+      <output id="Output_textThree_n" name="n" typeRef="integer" />
+      <rule id="Rule_textThree_1">
+        <inputEntry id="InputEntry_textThree_1"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_textThree_1_1"><text>&quot;3&quot;</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

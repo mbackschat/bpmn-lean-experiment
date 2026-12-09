@@ -29,20 +29,21 @@ never converted; a value whose Java form the kernel does not decide is `unsuppor
 def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   match typeRef, value with
   | _, .null type => .ok (.null type)
-  | .integer, .int n _ => if withinJavaInt n then .ok (.int n .unknown) else .error failed
+  -- every converted value is a Java `Integer`: `IntegerDataTypeTransformer` gives `Variables.integerValue` (`:32-39`)
+  | .integer, .int n _ => if withinJavaInt n then .ok (.int n .integer) else .error failed
   | .integer, .decimal coefficient scale =>
     -- dynamic-only(extension CIB-EXT-0032): CIB reads a Number through `doubleValue`, exact only up to 15 significant digits
     if significantDigits coefficient > 15 then .error (.unsupported "decision-conversion-range")
     else if coefficient % (10 : Int) ^ scale != 0 then .error failed
     else
       let n := coefficient / (10 : Int) ^ scale
-      if withinJavaInt n then .ok (.int n .unknown) else .error failed
+      if withinJavaInt n then .ok (.int n .integer) else .error failed
   | .integer, .string text =>
     -- dynamic-only(extension CIB-EXT-0032): `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
     if !isAscii text then .error (.unsupported "decision-conversion-text")
-    -- `Integer.parseInt` (`IntegerDataTypeTransformer.java:42`)
+    -- `Integer.parseInt` (`IntegerDataTypeTransformer.java:60`)
     else match parseJavaInt? text with
-      | some n => .ok (.int n .unknown)
+      | some n => .ok (.int n .integer)
       | none => .error failed
   | .integer, .bool _ => .error failed
   | .boolean, .bool value => .ok (.bool value)
@@ -78,7 +79,9 @@ def readInput (variables : List (String × Value)) (input : DecisionInput) : Exc
   | .variable _, none => .error (.unsupported "decision-input-type")
   | .foreign _, _ => .error (.unsupported "decision-input-expression")
 
-/-- A literal as the value FEEL yields: a whole number within `int` is a Java integral number. -/
+/-- A literal as the value FEEL yields: a whole number within `int` is a Java integral number. Its class stays unknown,
+since admission lets a number output through only under `integer`, whose conversion makes it an `Integer`, or under
+`string`; feel-scala's `JavaValueMapper` yields a `Long` for it, which an untyped number output would keep. -/
 def literalValue : FeelLiteral → Except Failure Value
   | .null => .ok (.null .untyped)
   | .bool value => .ok (.bool value)
