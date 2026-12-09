@@ -248,8 +248,8 @@ test("a failed job's incident publishes the record an effect's incident does, at
     }),
   });
   const effect = { processInstanceId: instance, elementId: "Task", activation: 1 };
-  const effectWait = jobJourney(effectProgram,
-    [{ kind: "effectResult", commandId: "fail", occurrence: effect, outcome: { kind: "technicalFailure" } }])[0]?.[2];
+  const effectFailure = (commandId: string): Json => ({ kind: "effectResult", commandId, occurrence: effect, outcome: { kind: "technicalFailure" } });
+  const effectWait = jobJourney(effectProgram, [effectFailure("fail-1"), effectFailure("fail-2"), effectFailure("fail-3")])[2]?.[2];
   const jobWait = jobJourney(marked(), [fire("run-1"), fire("run-2"), fire("run-3")])[2]?.[2];
   const shape = (wait: Json | undefined, subject: string): Json => {
     const { [subject]: failed, ...rest } = detailOf(wait) ?? {};
@@ -284,11 +284,11 @@ test("an effect result whose continuation fails with a model cause fails the eff
     }),
   });
   const effect = { processInstanceId: instance, elementId: "Task", activation: 1 };
-  /** The result command's trace entry and, after it, `Task`'s open wait's detail kind. */
-  const answer = (json: Json, outcome: Json): unknown[] => {
-    const stimuli = [scenario.stimuli[0], { kind: "effectResult", commandId: "result", occurrence: effect, outcome }];
-    const trace = (runScenario(json, { ...scenario, stimuli }) as { trace: Json[] }).trace;
-    const at = trace.findIndex((entry) => entry["commandId"] === "result");
+  /** After `runs` results, one per run of `Task`'s job, the last one's trace entry and `Task`'s open wait's detail kind. */
+  const answer = (json: Json, outcome: Json, runs = 3): unknown[] => {
+    const results = Array.from({ length: runs }, (_, run) => ({ kind: "effectResult", commandId: `result-${run}`, occurrence: effect, outcome }));
+    const trace = (runScenario(json, { ...scenario, stimuli: [scenario.stimuli[0], ...results] }) as { trace: Json[] }).trace;
+    const at = trace.findIndex((entry) => entry["commandId"] === `result-${runs - 1}`);
     const waits = trace[at + 1]?.["kind"] === "state" ? (trace[at + 1]!["openWaits"] as Json[]) : [];
     return [trace[at]?.["outcome"], trace[at]?.["code"], detailOf(waits.find((wait) => (wait["id"] as Json)["elementId"] === "Task"))?.["kind"]];
   };
@@ -296,7 +296,8 @@ test("an effect result whose continuation fails with a model cause fails the eff
   const business = { kind: "businessFailure", code: "E", message: "e", outputs: [] };
   assert.deepEqual(answer(reading("incident"), success), ["committed", undefined, "incident"]);
   assert.deepEqual(answer(reading("incident"), business), ["committed", undefined, "incident"]);
-  assert.deepEqual(answer(reading("rolledBack"), success), ["semanticFailure", "undeclared-write", "effect"]);
+  assert.deepEqual(answer(reading("incident"), success, 2), ["committed", undefined, "effect"]);
+  assert.deepEqual(answer(reading("rolledBack"), success, 1), ["semanticFailure", "undeclared-write", "effect"]);
 });
 
 test("a job fires only at its due time, as a Timer does: another time is not due, a later wake commits", () => {

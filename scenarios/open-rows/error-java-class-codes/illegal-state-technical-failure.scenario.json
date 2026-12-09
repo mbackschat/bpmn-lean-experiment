@@ -26,6 +26,30 @@
       "outcome": {
         "kind": "technicalFailure"
       }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "s02-fail-settle-run-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Settle",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "s02-fail-settle-run-3",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Settle",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
     }
   ],
   "options": {

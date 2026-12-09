@@ -78,6 +78,30 @@
       }
     },
     {
+      "kind": "effectResult",
+      "commandId": "fail-send-run-2",
+      "occurrence": {
+        "processInstanceId": "Order_1",
+        "elementId": "SendNotice",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "fail-send-run-3",
+      "occurrence": {
+        "processInstanceId": "Order_1",
+        "elementId": "SendNotice",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
       "kind": "command",
       "commandId": "retry-send",
       "occurrence": {

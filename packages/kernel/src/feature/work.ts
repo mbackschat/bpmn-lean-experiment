@@ -99,7 +99,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
-  behind, bodyJobInstance, inValueDomain, messageTriggerChannel, type Ctx,
+  behind, bodyJobInstance, inValueDomain, lowered, messageTriggerChannel, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
@@ -812,9 +812,12 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
         // dynamic-only(mechanism PLAN:J): CIB fails the Multi-Instance body's job, which the kernel crosses (CIB-LIM-0145)
         return failed(FailureTag.Unsupported, "job.multiInstanceBody");
       }
-      // Each failure is the next incident generation of the occurrence, so a command its issuer took from an earlier
-      // incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2 after one retry).
-      const effect = { ...detail, failures: detail.failures + 1 };
+      // One failed run of the effect's job lowers its retries (`lowered`); the effect waits for its next run until none
+      // is left, when its incident opens as the next incident generation of the occurrence, so a command its issuer
+      // took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2).
+      const retries = lowered(detail.retries);
+      if (retries !== 0) return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: { ...detail, retries } }));
+      const effect = { ...detail, failures: detail.failures + 1, retries: 0 };
       const cancellable = ctx.program.options.incidentProcessCancellation;
       return committed(rekindItem(state, item.id, {
         tag: OpenKindTag.Incident,
@@ -826,9 +829,9 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
 }
 
 /**
- * A retry reopens the failed effect with the same occurrence (CIB-EXT-0013); cancelling the incident's process ends the
- * whole instance as cancelled, keeping its root's Process variables, under a profile that selects it (CIB-EXT-0014,
- * CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root Process
+ * A retry reopens the failed effect with the same occurrence and one run left (CIB-EXT-0013); cancelling the incident's
+ * process ends the whole instance as cancelled, keeping its root's Process variables, under a profile that selects it
+ * (CIB-EXT-0014, CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root Process
  * instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`).
  * `command` in `step/inputs.ts` has refused a stale generation and an uncancellable incident first, for an incident item
  * and a failed job or Timer alike.
@@ -837,7 +840,8 @@ export function retryIncident(_ctx: Ctx, item: OpenItem, incident: IncidentDetai
   const subject = incident.subject;
   switch (subject.tag) {
     case IncidentSubjectTag.Effect:
-      return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: subject.detail }));
+      // `command` admits a retry of one run only (`incident-retry-count`), CIB's `setJobRetries(1)`.
+      return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: { ...subject.detail, retries: 1 } }));
   }
   return assertNever(subject.tag);
 }

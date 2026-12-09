@@ -93,13 +93,15 @@ test("a business failure raises from the throw's occurrence and the enclosing Su
 
 test("a technical failure opens an incident whose retry reopens the same send occurrence", () => {
   const program = flat(bound);
-  const failed = run(program, answer("T", { kind: "technicalFailure" }));
+  // The effect's job runs three times before its incident opens.
+  const failing = [1, 2, 3].map(() => answer("T", { kind: "technicalFailure" }));
+  const failed = run(program, ...failing);
   assert.deepEqual(items(failed), ["T:incident"]);
-  const retried = run(program, answer("T", { kind: "technicalFailure" }),
+  const retried = run(program, ...failing,
     { kind: "command", occurrence: at("T"), action: { kind: "retryIncident", generation: 1 } });
   assert.deepEqual(valuesOf(retried.openItems).map((item) => [item.element, item.id.occurrence]), valuesOf(failed.openItems).map((item) => [item.element, item.id.occurrence]));
   assert.deepEqual(items(retried), ["T:effect"]);
-  const ended = run(program, answer("T", { kind: "technicalFailure" }),
+  const ended = run(program, ...failing,
     { kind: "command", occurrence: at("T"), action: { kind: "retryIncident", generation: 1 } }, success("T"), success("E"));
   assert.equal(ended.status, "completed");
 });

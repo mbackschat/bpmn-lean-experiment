@@ -43,6 +43,7 @@ export const effectOpen: HostView = {
       operation: "urn:bpmn-lean:effect-operation:probe-v1",
       arguments: [{ name: "amount", value: { kind: "integer", value: 42 } }],
       failures: 0,
+      retries: null,
     },
   }],
   journal: startJournal,
@@ -55,15 +56,26 @@ export const incidentOpen: HostView = {
   journal: [{ cause: { kind: "input", input: "effectResult" }, element: null, started: [], ended: [] }],
 };
 
-/** `retryIncident` reopened the effect with the same activation and one recorded failure. */
+/** `retryIncident` reopened the effect with the same activation, one recorded failure and one run left. */
 export const effectRetried: HostView = {
   status: "running",
   openWaits: [{
     id: occurrence("Task_Probe"),
     input: "effectResult",
-    effect: { ...effectOpen.openWaits[0]!.effect!, failures: 1 },
+    effect: { ...effectOpen.openWaits[0]!.effect!, failures: 1, retries: 1 },
   }],
   journal: [{ cause: { kind: "input", input: "command" }, element: null, started: [], ended: [] }],
+};
+
+/** A failed run of the effect's job left it open for its next run, with two runs left. */
+export const effectFailedRun: HostView = {
+  status: "running",
+  openWaits: [{
+    id: occurrence("Task_Probe"),
+    input: "effectResult",
+    effect: { ...effectOpen.openWaits[0]!.effect!, retries: 2 },
+  }],
+  journal: [{ cause: { kind: "input", input: "effectResult" }, element: null, started: [], ended: [] }],
 };
 
 /** `activity-boundary-timer`: a User Task with an interrupting boundary timer due at 1000 ms. */
@@ -151,6 +163,7 @@ export const scriptOpen: HostView = {
       operation: "javascript",
       arguments: [{ name: "price", value: { kind: "integer", value: 3 } }],
       failures: 0,
+      retries: null,
     },
   }],
   journal: startJournal,

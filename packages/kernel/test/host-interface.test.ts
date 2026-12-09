@@ -206,8 +206,9 @@ test("an incident command naming another generation than the open incident's is 
   const program = admitted(withOptions(replace(base(), "T", activity("T", serviceWork())),
     { technicalFailure: "incident", incidentProcessCancellation: true }));
   const occurrence = { processInstanceId: "Instance_1", elementId: "T", activation: 1 };
-  const failed = committed(run(program, committed(run(program, null, begin())),
-    { kind: "effectResult", commandId: "fail", occurrence, outcome: { kind: "technicalFailure" } }));
+  // The effect's job runs three times before its incident opens.
+  const failure: Json = { kind: "effectResult", commandId: "fail", occurrence, outcome: { kind: "technicalFailure" } };
+  const failed = [1, 2, 3].reduce((state) => committed(run(program, state, failure)), committed(run(program, null, begin())));
   const command = (kind: string, generation: number): Json => ({ kind: "command", commandId: kind, occurrence, action: { kind, generation } });
   for (const kind of ["retryIncident", "cancelIncidentProcess"]) {
     const stale = run(program, failed, command(kind, 2));

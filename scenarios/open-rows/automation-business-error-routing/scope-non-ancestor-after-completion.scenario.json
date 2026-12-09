@@ -65,6 +65,50 @@
           }
         ]
       }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "refuse-decide-run-2",
+      "occurrence": {
+        "processInstanceId": "Applicant_1",
+        "elementId": "Decide",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "SCREENING_FAILED",
+        "outputs": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "late"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "refuse-decide-run-3",
+      "occurrence": {
+        "processInstanceId": "Applicant_1",
+        "elementId": "Decide",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "SCREENING_FAILED",
+        "outputs": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "late"
+            }
+          }
+        ]
+      }
     }
   ],
   "options": {

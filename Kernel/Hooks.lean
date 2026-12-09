@@ -251,6 +251,15 @@ def Ctx.recordedIssuer (ctx : Ctx) (state : State) (behind : Bool) : Except Fail
     else if crossed ctx.program state then .error (.unsupported "issuer-after-async-boundary")
     else .ok (some issuer)
 
+/-- The retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), an effect's included
+(`EffectDetail.retries`), under the default failed-job handling the profile environment pins (CIB-CFG-0008), which no
+retry cycle changes (`job.retryCycle`). -/
+def defaultJobRetries : Nat := 3
+
+/-- One retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure: what one failed run of a job, a
+Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
+def lowered (retries : Option Nat) : Nat := retries.getD defaultJobRetries - 1
+
 /-- Whether the order position `a` comes no later than `b` in the closure in progress (DC13): every site that orders
 open items or other positions reads this. -/
 def Ctx.positionLe (ctx : Ctx) : Issue → Issue → Bool := Issue.notAfter ctx.issuerOrder

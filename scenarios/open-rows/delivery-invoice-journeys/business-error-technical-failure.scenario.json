@@ -67,6 +67,30 @@
       }
     },
     {
+      "kind": "effectResult",
+      "commandId": "report-validate-technical-failure-run-2",
+      "occurrence": {
+        "processInstanceId": "invoice",
+        "elementId": "Validate",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "report-validate-technical-failure-run-3",
+      "occurrence": {
+        "processInstanceId": "invoice",
+        "elementId": "Validate",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
       "kind": "command",
       "commandId": "correct-data-without-error",
       "occurrence": {

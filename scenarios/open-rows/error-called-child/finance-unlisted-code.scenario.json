@@ -79,6 +79,50 @@
           }
         ]
       }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "fail-assess-finance-run-2",
+      "occurrence": {
+        "processInstanceId": "call:10:Instance_1:13:ReviewFinance:1",
+        "elementId": "Assess",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "DOSSIER_LOST",
+        "outputs": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "rejected"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "fail-assess-finance-run-3",
+      "occurrence": {
+        "processInstanceId": "call:10:Instance_1:13:ReviewFinance:1",
+        "elementId": "Assess",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "DOSSIER_LOST",
+        "outputs": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "rejected"
+            }
+          }
+        ]
+      }
     }
   ],
   "options": {

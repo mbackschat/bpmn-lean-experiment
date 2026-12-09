@@ -67,8 +67,9 @@ export function timerKey(id: OccurrenceId, deadlineMs: number): string {
   return `timer:${JSON.stringify([...identity(id), deadlineMs])}`;
 }
 
-export function effectKey(id: OccurrenceId, failures: number): string {
-  return `effect:${JSON.stringify([...identity(id), failures])}`;
+/** One run of an effect's job: a failed run leaves the effect open with fewer `retries`, which is new work. */
+export function effectKey(id: OccurrenceId, failures: number, retries: number | null): string {
+  return `effect:${JSON.stringify([...identity(id), failures, retries])}`;
 }
 
 /**
@@ -87,7 +88,7 @@ export function planHost(
   const scripts: ScriptRequest[] = [];
   for (const wait of view.openWaits) {
     if (wait.effect === undefined) continue;
-    const key = effectKey(wait.id, wait.effect.failures);
+    const key = effectKey(wait.id, wait.effect.failures, wait.effect.retries);
     const script = scriptOf(wait);
     if (script === null) {
       effects.push({

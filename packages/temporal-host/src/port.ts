@@ -38,12 +38,17 @@ export interface Binding {
   readonly value: JsonValue;
 }
 
-/** `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. */
+/**
+ * `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation and one
+ * run left. `retries` is the runs of its job left once one failed, `null` before the first failure: each failed run is
+ * an input of its own, after which the effect waits for its next run, so the pair names one run.
+ */
 export interface EffectView {
   readonly protocol: string;
   readonly operation: string;
   readonly arguments: readonly Binding[];
   readonly failures: number;
+  readonly retries: number | null;
 }
 
 export interface IncidentView {

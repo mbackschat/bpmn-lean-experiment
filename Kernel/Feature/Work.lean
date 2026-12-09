@@ -435,24 +435,28 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
         -- dynamic-only(mechanism PLAN:J): CIB fails the Multi-Instance body's job, which the kernel crosses (CIB-LIM-0145)
         .error (.unsupported "job.multiInstanceBody")
       else
-      -- Each failure is the next incident generation of the occurrence, so a command its issuer took from an earlier
-      -- incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2 after one retry).
-      let effect := { detail with failures := detail.failures + 1 }
+      -- One failed run of the effect's job lowers its retries (`lowered`); the effect waits for its next run until none
+      -- is left, when its incident opens as the next incident generation of the occurrence, so a command its issuer
+      -- took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2).
+      let retries := lowered detail.retries
+      if retries != 0 then .ok (state.rekindItem item.id (.effect { detail with retries := some retries })) else
+      let effect := { detail with failures := detail.failures + 1, retries := some 0 }
       .ok (state.rekindItem item.id
         (.incident { subject := .effect effect, generation := effect.failures
                      cancellable := ctx.program.options.incidentProcessCancellation, cause := message }))
   -- What a host could not represent is known only once the effect ran.
   | .unsupported code => .error (.unsupported code)
 
-/-- A retry reopens the failed effect with the same occurrence (CIB-EXT-0013); cancelling the incident's process
-ends the whole instance as cancelled, keeping its root's Process variables, under a profile that selects it
-(CIB-EXT-0014, CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root
+/-- A retry reopens the failed effect with the same occurrence and one run left (CIB-EXT-0013); cancelling the
+incident's process ends the whole instance as cancelled, keeping its root's Process variables, under a profile that
+selects it (CIB-EXT-0014, CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root
 Process instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`).
 `Step.command` has refused a stale generation and an uncancellable incident first, for an incident item and a failed
 job or Timer alike. -/
 def retryIncident (_ : Ctx) (item : OpenItem) (incident : IncidentDetail) (state : State) : Outcome :=
   match incident.subject with
-  | .effect effect => .ok (state.rekindItem item.id (.effect effect))
+  -- `Step.command` admits a retry of one run only (`incident-retry-count`), CIB's `setJobRetries(1)`.
+  | .effect effect => .ok (state.rekindItem item.id (.effect { effect with retries := some 1 }))
 
 /-- See `retryIncident`. -/
 def cancelIncidentProcess (_ : Ctx) (state : State) : Outcome :=

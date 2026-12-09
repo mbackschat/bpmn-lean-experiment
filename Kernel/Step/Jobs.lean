@@ -40,13 +40,6 @@ def jobRun (failure : ContinuationFailure) (outcome : Outcome) (fail : Unit → 
     | .error (.semanticFailure .invariant _), _ | .error (.rejected _ _), _ | .error (.unsupported _), _
     | .error (.request _), _ | .ok _, _ => outcome
 
-/-- The retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), under the default failed-job
-handling the profile environment pins (CIB-CFG-0008), which no retry cycle changes (`job.retryCycle`). -/
-def defaultJobRetries : Nat := 3
-
-/-- One retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure. -/
-def lowered (retries : Option Nat) : Nat := retries.getD defaultJobRetries - 1
-
 /-- The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): one retry fewer
 (`lowered`), so its third failure opens its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`). -/
 def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (state : State) : Outcome :=

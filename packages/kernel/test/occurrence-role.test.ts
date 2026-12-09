@@ -93,9 +93,12 @@ test("an effect result addressed to the body's identity reaches no instance's ef
 });
 
 test("an instance's incident is retried by the instance's identity and never by the body's", () => {
-  const trace = run([start, fail("fail", instance), retry("retry-body", body), retry("retry-instance", instance)]);
-  assert.deepEqual(outcomes(trace), ["start:committed", "fail:committed", "retry-body:rejected:unknown-incident", "retry-instance:committed"]);
-  assert.deepEqual(waits(run([start, fail("fail", instance)])), [
+  // The effect's job runs three times before its incident opens.
+  const failing = [fail("fail-1", instance), fail("fail-2", instance), fail("fail", instance)];
+  const trace = run([start, ...failing, retry("retry-body", body), retry("retry-instance", instance)]);
+  assert.deepEqual(outcomes(trace), ["start:committed", "fail-1:committed", "fail-2:committed", "fail:committed",
+    "retry-body:rejected:unknown-incident", "retry-instance:committed"]);
+  assert.deepEqual(waits(run([start, ...failing])), [
     `incident:${JSON.stringify(instance)}`, `effect:${JSON.stringify({ ...instance, activation: 2 })}`,
   ]);
 });

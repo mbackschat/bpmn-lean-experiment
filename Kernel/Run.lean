@@ -318,7 +318,7 @@ def waitJson (wait : Host.OpenWait) : Json :=
     (if view.criteria.isEmpty then [] else [("criteria", Json.arr (view.criteria.map Json.str).toArray)]) ++
     optional "effect" view.effect (fun effect => Json.mkObj [("protocol", Json.str effect.protocol),
       ("operation", Json.str effect.operation), ("arguments", Codec.bindingsToJson effect.arguments),
-      ("failures", toJson effect.failures)]) ++
+      ("failures", toJson effect.failures), ("retries", nullable effect.retries toJson)]) ++
     optional "incident" view.openIncident? (fun (generation, cancellable) => Json.mkObj [("generation", toJson generation),
       ("cancellable", toJson cancellable)]) ++
     optional "userTask" view.userTask (fun task => Json.mkObj (

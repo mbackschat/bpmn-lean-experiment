@@ -8,7 +8,7 @@ import { ContinuationFailure, assertNever, type Program } from "../il/types.js";
 import {
   EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, failed, type EffectInput, type Outcome, type State, type TimerInput,
 } from "../state.js";
-import { crossed, itemDetailOf, type Ctx, type Hooks } from "../hooks.js";
+import { crossed, itemDetailOf, lowered, type Ctx, type Hooks } from "../hooks.js";
 
 /**
  * `outcome`, unless it rolls back or fails with a `Model` cause after `state` crossed a transaction boundary: CIB commits
@@ -74,12 +74,6 @@ export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: () 
 }
 
 /**
- * Lean's `defaultJobRetries`: the retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), under the
- * default failed-job handling the profile environment pins (CIB-CFG-0008), which no retry cycle changes (`job.retryCycle`).
- */
-export const defaultJobRetries = 3;
-
-/**
  * The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): one retry fewer, counted
  * from `defaultJobRetries` before its first failure, so its third failure opens its incident (`jobIncidentOpen`,
  * `timerIncidentOpen`).
@@ -90,9 +84,4 @@ export function jobFailure(hooks: Hooks, ctx: Ctx, data: TimerInput, state: Stat
   const timer = itemDetailOf(ctx, state, data.occurrence, (view) => view.timer);
   if (timer !== null) return hooks.setJobRetries(ctx, timer[0], lowered(timer[1].retries), state);
   return failed(FailureTag.Rejected, "unknown-job");
-}
-
-/** One retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure. */
-function lowered(retries: number | null): number {
-  return Math.max((retries ?? defaultJobRetries) - 1, 0);
 }

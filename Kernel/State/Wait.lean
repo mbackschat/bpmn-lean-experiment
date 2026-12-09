@@ -105,7 +105,8 @@ structure Issuer where
 /-- `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation.
 `issuer` is the issuer of the unit that opened it (`Ctx.recordedIssuer`), as CIB runs a synchronous delegate and its
 continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
-`retries` is the executions left once one failed, as CIB counts an external job's retries; nothing fills it. -/
+`retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, none before the first
+failure, when the job has `defaultJobRetries` (`Feature.Work.effectResult`). -/
 structure EffectDetail where
   protocol : String
   operation : String

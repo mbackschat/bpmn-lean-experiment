@@ -471,6 +471,22 @@ export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Resu
 }
 
 /**
+ * Lean's `defaultJobRetries`: the retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), an
+ * effect's included (`EffectDetail.retries`), under the default failed-job handling the profile environment pins
+ * (CIB-CFG-0008), which no retry cycle changes (`job.retryCycle`).
+ */
+export const defaultJobRetries = 3;
+
+/**
+ * Lean's `lowered`: one retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure: what one failed
+ * run of a job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens
+ * at none.
+ */
+export function lowered(retries: number | null): number {
+  return Math.max((retries ?? defaultJobRetries) - 1, 0);
+}
+
+/**
  * Lean's `Ctx.positionLe`: whether the order position `left` comes no later than `right` in the closure in progress
  * (DC13), reading the units of pending positions from `state`'s issue table; every site that orders open items or other
  * positions reads this.

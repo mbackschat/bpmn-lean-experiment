@@ -40,6 +40,30 @@
     },
     {
       "kind": "effectResult",
+      "commandId": "s02-report-failure-ServiceTask_Notify-2-run-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Notify",
+        "activation": 2
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "s02-report-failure-ServiceTask_Notify-2-run-3",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Notify",
+        "activation": 2
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
       "commandId": "s03-effect-ServiceTask_Notify-1",
       "occurrence": {
         "processInstanceId": "Instance_1",
