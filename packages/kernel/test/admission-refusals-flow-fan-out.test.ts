@@ -330,13 +330,13 @@ const heldTogether = (parallel: boolean) => {
 };
 
 /**
- * A fork into the User Task `A`, then `G`, a writer of `x`, then `W`, a writer of `outcome` when `writes`, else the End;
- * and the parallel Multi-Instance Sub-Process `B` over `items`, which holds while `items` is unset
- * (`MultiInstanceInputFailure.hold`) and goes on to `BW`, a writer of `outcome`. Every write may release `B`, whose
- * release continues past its body's completion (A5 decision 12).
+ * A fork into the User Task `A`, then `G`, a writer of `items`, then `W`, a writer of `outcome` when `writes`, else the
+ * End; and the parallel Multi-Instance Sub-Process `B` over `items`, which holds while `items` is unset
+ * (`MultiInstanceInputFailure.hold`) and goes on to `BW`, a writer of `outcome`. `G`'s write of the collection may
+ * release `B`, whose release continues past its body's completion (A5 decision 12).
  */
 const releasedBody = (writes: boolean) => {
-  const [supplied, suppliedInner] = writer("G", "x", "set");
+  const [supplied, suppliedInner] = writer("G", "items", "set");
   const [next, nextInner] = writes ? writer("W", "outcome", "writer") : [[], []];
   const [after, afterInner] = writer("BW", "outcome", "released");
   return model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, ...next, end("E"),
@@ -449,6 +449,22 @@ const rejoinedBeside = (name: string) => {
     flow("u2", "U2", "J2"), flow("u3", "U3", "G"), flow("g1", "G", "J1", simpleBoolean()),
     flow("g2", "G", "J2", simpleBoolean()), flow("j1", "J1", "W1"), flow("w1", "W1", "E1"), flow("j2", "J2", "W2"),
     flow("w2", "W2", "E2"), ...firstInner, ...secondInner]);
+};
+
+/**
+ * A5 review witness F1: the control can never wake its two units together, the mutation can. `S → P`, a fork into
+ * the parallel Multi-Instance Sub-Process `M` over `items`, held while `items` is unset, and the User Task `U2`, then
+ * `G`, a writer of `name`, then `W`, a writer of `name` too. A held body's release reads only its
+ * collection, so a write of another name wakes nothing of `M`'s (F1).
+ */
+const bodyBesideWriters = (name: string) => {
+  const [first, firstInner] = writer("G", name, "1");
+  const [next, nextInner] = writer("W", name, "2");
+  return model([start("S"), gateway("P", "parallel"), scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }),
+    start("MS", null, [], "M"), activity("U", userWork(), {}, "M"), end("ME", "none", "M"), end("E1"),
+    activity("U2", userWork()), ...first, ...next, end("E2")],
+  [flow("f", "S", "P"), flow("pm", "P", "M"), flow("pu", "P", "U2"), flow("m1", "MS", "U"), flow("m2", "U", "ME"),
+    flow("e1", "M", "E1"), flow("u2", "U2", "G"), flow("g", "G", "W"), flow("w", "W", "E2"), ...firstInner, ...nextInner]);
 };
 
 const rows: Row[] = [
@@ -571,6 +587,12 @@ const rows: Row[] = [
     description: "a write's continuation beside the path of a held Sub-Process the write releases, writing the same name (W9)",
     mutate: releaseBesideWriter(true),
     control: releaseBesideWriter(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a write's continuation beside a parallel Multi-Instance body its write of the collection may release (F1)",
+    mutate: bodyBesideWriters("items"),
+    control: bodyBesideWriters("other"),
   },
   {
     code: "flow.concurrentWrite",

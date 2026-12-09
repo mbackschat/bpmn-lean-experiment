@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Hooks
+public import Kernel.IL.Reads
 public import Kernel.Feature.MultiInstance.Opening
 
 /-! # Multi-Instance Activities
@@ -36,22 +37,15 @@ def output? : Iteration → Option Value
   | .waiting => none
   | .active _ => none
 
-/-- The collection a loop reads under the profile's binding: the Data Association reading the reader folds into
-`count`, or the variable `loopDataInputRef` names (CIB-INT-0014, `BpmnParse#parseMultiInstanceLoopCharacteristics`),
-which a loop without that element, given by `camunda:collection`, does not have. -/
+/-- The collection a loop reads under the profile's binding (`MultiInstance.collectionUnder`, which the release of a held
+body reads too). -/
 def collectionOf (ctx : Ctx) (loop : MultiInstance) (items : Expression) : Expression :=
-  match ctx.program.options.multiInstanceBinding, loop.loopDataInputRef with
-  | .loopReferences, some name => .variable name
-  | .loopReferences, none => items
-  | .dataAssociations, _ => items
+  loop.collectionUnder ctx.program.options.multiInstanceBinding items
 
-/-- The local each instance holds its item in under the profile's binding: the Data Input the item's association
-feeds, or the `inputDataItem`'s `name`, none when it has no name, else `camunda:elementVariable`, which admission
-admits only without an `inputDataItem` (CIB-INT-0014, `BpmnParse.java:1863-1873`). -/
+/-- The local each instance holds its item in under the profile's binding (`MultiInstance.itemUnder`, which admission
+reads too). -/
 def itemName (ctx : Ctx) (loop : MultiInstance) : Option String :=
-  match ctx.program.options.multiInstanceBinding with
-  | .dataAssociations => loop.inputDataItem
-  | .loopReferences => loop.inputDataItemName <|> loop.elementVariable
+  loop.itemUnder ctx.program.options.multiInstanceBinding
 
 /-- The run of the body occurrence `body`, under its key. -/
 def runOf? (state : State) (body : OccurrenceId) : Option MultiInstanceRun :=

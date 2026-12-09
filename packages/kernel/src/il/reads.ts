@@ -3,10 +3,16 @@
  * reads, over-approximated where the text cannot show it: a JUEL or foreign expression reads every name, a
  * Multi-Instance definition reads every name when its element begins, and so does a Script Task, whose effect opens with
  * every visible variable. `il/footprint.ts` builds branch footprints from these reads, and `step/release.ts` releases a
- * held occurrence on a write of a name its element reads when it begins (`beginReads`).
+ * held occurrence on a write of a name its InputSet's availability reads (`releaseReads`), which is narrower than what it
+ * reads as it begins (`beginReads`).
  */
 import {
   copiedMappings,
+  InstanceCountTag,
+  MappingDialect,
+  MultiInstanceBinding,
+  MultiInstanceInputFailure,
+  type MultiInstance,
   MappingSourceTag,
   ParameterNodeTag,
   type MappingSource,
@@ -149,13 +155,89 @@ export function beginReads(program: Program, element: Element): NameSet {
 }
 
 /**
- * What a held occurrence of `element` reads when its InputSet is evaluated again at its release (`step/release.ts`):
- * what it reads when it begins (`beginReads`) and a Call's copied inputs, whose Data Input Association sources it maps
- * into the called instance as it begins (`feature/work/call.ts#invoke`). A write of a name outside it cannot make a held
- * occurrence's InputSet available.
+ * The value copies a Call maps into its called instance, none for other work: the one extraction admission, the runtime
+ * and the laws share.
  */
-export function releaseReads(program: Program, element: Element): NameSet {
+export function callInputs(element: Element): readonly Mapping[] {
   const activity = elementActivity(element);
   const call = activity === null ? null : workCall(activity[1].work);
-  return union(beginReads(program, element), call === null ? noNames : mappingReads(copiedMappings(call.inputs)));
+  return call === null ? [] : copiedMappings(call.inputs);
+}
+
+/**
+ * What the sources of `mappings`' Data Associations read: the only mappings whose failed source leaves an InputSet
+ * unavailable (`evaluateMappingsWith`), where an input parameter's rolls the command back and a `callVariable` copy reads
+ * null.
+ */
+export const associationReads = (mappings: readonly Mapping[]): NameSet =>
+  mappingReads(mappings.filter((mapping) => mapping.dialect === MappingDialect.DataAssociation));
+
+/**
+ * The local each instance of a loop holds its item in under `binding`: the Data Input the item's association feeds, or
+ * the `inputDataItem`'s `name`, none when it has no name, else `camunda:elementVariable`, which admission admits only
+ * without an `inputDataItem` (CIB-INT-0014, `BpmnParse.java:1863-1873`).
+ */
+export function multiInstanceItemUnder(loop: MultiInstance, binding: MultiInstanceBinding): string | null {
+  switch (binding) {
+    case MultiInstanceBinding.DataAssociations:
+      return loop.inputDataItem;
+    case MultiInstanceBinding.LoopReferences:
+      return loop.inputDataItemName ?? loop.elementVariable;
+  }
+  return assertNever(binding);
+}
+
+/**
+ * The expression a loop's collection is read from under `binding`: the Data Association reading the reader folds into
+ * the count, or the variable `loopDataInputRef` names (CIB-INT-0014, `BpmnParse#parseMultiInstanceLoopCharacteristics`),
+ * which a loop given by `camunda:collection` does not have.
+ */
+export function multiInstanceCollectionUnder(loop: MultiInstance, binding: MultiInstanceBinding, items: Expression): Expression {
+  switch (binding) {
+    case MultiInstanceBinding.LoopReferences:
+      return loop.loopDataInputRef === null ? items : { tag: ExpressionTag.Variable, name: loop.loopDataInputRef };
+    case MultiInstanceBinding.DataAssociations:
+      return items;
+  }
+  return assertNever(binding);
+}
+
+/**
+ * What a Multi-Instance body reads as its entry reads the count or the collection (`feature/multi-instance.ts#entryRead`);
+ * nothing for a loop with both or neither, whose entry is `unsupported` whatever the variables hold.
+ */
+export function loopEntryReads(binding: MultiInstanceBinding, loop: MultiInstance): NameSet {
+  const count = loop.count;
+  switch (count.tag) {
+    case InstanceCountTag.Collection:
+      return expressionReads(multiInstanceCollectionUnder(loop, binding, count.items));
+    case InstanceCountTag.Cardinality:
+      return expressionReads(count.count);
+    case InstanceCountTag.CountAndCollection:
+    case InstanceCountTag.Absent:
+      return noNames;
+  }
+  return assertNever(count);
+}
+
+/**
+ * What a Multi-Instance body of `element` reads on entry where an unavailable read holds it
+ * (`MultiInstanceInputFailure.Hold`); nothing under `Rollback`, where it never holds, or without a loop.
+ */
+export function heldLoopReads(program: Program, element: Element): NameSet {
+  if (program.options.multiInstanceInputFailure !== MultiInstanceInputFailure.Hold) return noNames;
+  const loop = elementEnvelope(element)?.multiInstance ?? null;
+  return loop === null ? noNames : loopEntryReads(program.options.multiInstanceBinding, loop);
+}
+
+/**
+ * The names a held occurrence of `element`'s InputSet availability reads when it is evaluated again at its release
+ * (`step/release.ts`), exactly those whose value can turn an unavailable read available: the sources of its Data Input
+ * Associations, its envelope's (`feature/work.ts#arriveActivity`, `feature/scopes.ts#enter`) and a Call's copies
+ * (`feature/work/call.ts#invoke`), and for a Multi-Instance body under `Hold` its count or collection (`heldLoopReads`).
+ * No input parameter, whose failure rolls back rather than holds, no work's own reads (a Script Task's snapshot, a
+ * decision's inputs) and no completion condition is among them, though `beginReads` counts them for the walk.
+ */
+export function releaseReads(program: Program, element: Element): NameSet {
+  return union(associationReads([...(elementEnvelope(element)?.inputs ?? []), ...callInputs(element)]), heldLoopReads(program, element));
 }

@@ -96,36 +96,37 @@ def MayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Prop :
     (∀ name, trigger.variableName = some name → written.all = true ∨ name ∈ written.names) ∧
     (program.options.conditionalRetrigger = .eachWrite ∨ (expressionReads trigger.condition).meets written = true)
 
-/-- The value copies a Call maps into its called instance, none for other work. -/
-def callCopies (element : Element) : List Mapping :=
-  ((element.activity?.bind fun (_, payload) => payload.work.call?).map fun work => copiedMappings work.inputs).getD []
+/-- A loop of `scope` installs `name` in each instance before the instance's work arrives: its item local under the
+profile's binding (`MultiInstance.itemUnder`), unless a write of an undeclared name lands at the instance root
+(`UndeclaredWrite.atInstanceRoot`), where a command may delete the local and a later write make the name available
+again. -/
+def LoopItem (program : Program) (scope : Element) (name : String) : Prop :=
+  program.options.undeclaredWrite ≠ .atInstanceRoot ∧ ∃ loop, (scope.envelope?).bind (·.multiInstance) = some loop ∧
+    loop.itemUnder program.options.multiInstanceBinding = some name
 
-/-- A loop of `scope` installs `name` in each instance before the instance's work arrives: its element variable or
-input data item. -/
-def LoopItem (scope : Element) (name : String) : Prop :=
-  ∃ loop, (scope.envelope?).bind (·.multiInstance) = some loop ∧
-    (loop.elementVariable = some name ∨ loop.inputDataItem = some name ∨ loop.inputDataItemName = some name)
-
-/-- `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: it reads every
-name, or a name no loop of it or around it installs (`LoopItem`). -/
+/-- `element` has a Data Input Association, its envelope's or a Call's (`callInputs`), whose source may be unavailable:
+it reads every name, or a name no loop of it or around it installs (`LoopItem`). -/
 def Associated (program : Program) (element : Element) : Prop :=
-  ∃ mapping, (mapping ∈ (element.envelope?.map (·.inputs)).getD [] ∨ mapping ∈ callCopies element) ∧
+  ∃ mapping, (mapping ∈ (element.envelope?.map (·.inputs)).getD [] ∨ mapping ∈ callInputs element) ∧
     mapping.dialect = .dataAssociation ∧ ((sourceReads mapping.source).all = true ∨
       ∃ name ∈ (sourceReads mapping.source).names, ∀ scope, (scope = element ∨ Ancestor program element scope) →
-        ¬ LoopItem scope name)
+        ¬ LoopItem program scope name)
 
 /-- An occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2): an Activity,
 embedded Sub-Process or Transaction with a Data Input Association whose source may be unavailable (`Associated`), or a
-Multi-Instance body under `MultiInstanceInputFailure.hold`; never an Event Sub-Process. -/
+Multi-Instance body under `MultiInstanceInputFailure.hold` whose count or collection reads a name (`heldLoopReads`);
+never an Event Sub-Process. -/
 def MayHold (program : Program) (element : Element) : Prop :=
-  ¬ EventSubProcess element ∧ ∃ envelope, element.envelope? = some envelope ∧
-    (Associated program element ∨
-      (envelope.multiInstance.isSome = true ∧ program.options.multiInstanceInputFailure = .hold))
+  ¬ EventSubProcess element ∧ element.envelope?.isSome = true ∧
+    (Associated program element ∨ (heldLoopReads program element).all = true ∨ (heldLoopReads program element).names ≠ [])
 
-/-- The names whose write may release a held occurrence of `element`: what its arrival reads as it begins and a Call's
-input copies. -/
+/-- The names whose write may release a held occurrence of `element`, those its InputSet's availability reads: the
+sources of its Data Input Associations, its envelope's and a Call's copies, and a held Multi-Instance body's count or
+collection (`heldLoopReads`); never an input parameter's source, its work's own reads or a completion condition. -/
 def ReleaseReads (program : Program) (element : Element) : NameSet :=
-  (beginReads program element).union (mappingReads (callCopies element))
+  (mappingReads ((((element.envelope?.map (·.inputs)).getD []) ++ callInputs element).filter
+      fun mapping => decide (mapping.dialect = .dataAssociation))).union
+    (heldLoopReads program element)
 
 /-- What one write of `written` may wake: a Conditional resumption it may make true, or the release of a held
 occurrence whose availability it may change, deletions included (A5 R2, R4). -/

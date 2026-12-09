@@ -18,10 +18,10 @@ public section
 
 namespace Kernel.Step
 
-/-- Whether a write of `name` may change the availability of a held occurrence of `element`: `name` is among what the
-element reads when its InputSet is evaluated again (`releaseReads`), which holds every name that evaluation reads
-(`Laws.Step.triggers_of_inputs`, `Laws.Step.triggers_of_callInputs`). A write the evaluation does not read releases
-nothing; one it reads releases the occurrence even where the result cannot change, an empty release. -/
+/-- Whether a write of `name` may change the availability of a held occurrence of `element`: `name` is among what its
+InputSet's availability reads when it is evaluated again (`releaseReads`), exactly the Data Association sources and a
+held body's count or collection (`Laws.Step.triggers_iff`). A write of no such name releases nothing; one of such a name
+releases the occurrence even where the result cannot change, an empty release. -/
 def triggers (program : Program) (element : ElementId) (name : String) : Bool :=
   (program.element? element).any fun element => (releaseReads program element).meets { names := [name] }
 

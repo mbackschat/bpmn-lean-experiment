@@ -96,23 +96,88 @@ theorem NameSet.union_holds {left right : NameSet} {name : String}
   · exact .inl (.inr all)
   · exact .inr (.inr named)
 
-/-- What a release reads holds every name an element's input mappings read (`releaseReads`). -/
-theorem releaseReads_holds_inputs (program : Program) {element : Element} {envelope : Envelope}
-    (enveloped : element.envelope? = some envelope) {name : String}
-    (reads : (mappingReads envelope.inputs).all = true ∨ name ∈ (mappingReads envelope.inputs).names) :
-    (releaseReads program element).all = true ∨ name ∈ (releaseReads program element).names := by
-  refine NameSet.union_holds (.inl (NameSet.union_holds (.inl ?_)))
-  simp only [enveloped, Option.map_some, Option.getD_some]
-  exact NameSet.union_holds (.inl reads)
+/-- A union holds exactly the names either side holds. -/
+theorem NameSet.union_holds_iff {left right : NameSet} {name : String} :
+    ((left.union right).all = true ∨ name ∈ (left.union right).names) ↔
+      ((left.all = true ∨ name ∈ left.names) ∨ (right.all = true ∨ name ∈ right.names)) := by
+  simp only [NameSet.union, Bool.or_eq_true, List.mem_append]
+  constructor
+  · rintro ((all | all) | (named | named))
+    · exact .inl (.inl all)
+    · exact .inr (.inl all)
+    · exact .inl (.inr named)
+    · exact .inr (.inr named)
+  · rintro ((all | named) | (all | named))
+    · exact .inl (.inl all)
+    · exact .inr (.inl named)
+    · exact .inl (.inr all)
+    · exact .inr (.inr named)
 
-/-- What a release reads holds every name a Call's copied inputs read (`releaseReads`). -/
-theorem releaseReads_holds_callInputs (program : Program) {element : Element} {work : CallWork}
-    (call : (element.activity?.bind fun (_, payload) => payload.work.call?) = some work) {name : String}
-    (reads : (mappingReads (copiedMappings work.inputs)).all = true ∨ name ∈ (mappingReads (copiedMappings work.inputs)).names) :
-    (releaseReads program element).all = true ∨ name ∈ (releaseReads program element).names := by
-  refine NameSet.union_holds (.inr ?_)
-  simp only [call, Option.map_some, Option.getD_some]
-  exact reads
+/-- A set meets the one-name set of `name` exactly when it holds `name`. -/
+theorem NameSet.meets_single_iff {names : NameSet} {name : String} :
+    names.meets { names := [name] } = true ↔ names.all = true ∨ name ∈ names.names := by
+  unfold NameSet.meets
+  simp only [Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_cons, Bool.not_false, Bool.or_true, Bool.false_and,
+    List.any_eq_true, List.contains_cons, List.contains_nil, Bool.or_false, beq_iff_eq, and_true]
+  constructor
+  · rintro (all | ⟨other, named, same⟩)
+    · exact .inl all
+    · exact .inr (same ▸ named)
+  · rintro (all | named)
+    · exact .inl all
+    · exact .inr ⟨name, named, rfl⟩
+
+/-- What a mapping list reads holds exactly the names some mapping's source reads (`mappingReads`). -/
+theorem mappingReads_holds_iff {mappings : List Mapping} {name : String} :
+    ((mappingReads mappings).all = true ∨ name ∈ (mappingReads mappings).names) ↔
+      ∃ mapping ∈ mappings, (sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names := by
+  have general : ∀ (rest : List Mapping) (init : NameSet),
+      ((rest.foldl (fun found mapping => found.union (sourceReads mapping.source)) init).all = true ∨
+        name ∈ (rest.foldl (fun found mapping => found.union (sourceReads mapping.source)) init).names) ↔
+      ((init.all = true ∨ name ∈ init.names) ∨
+        ∃ mapping ∈ rest, (sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names) := by
+    intro rest
+    induction rest with
+    | nil => intro init; simp
+    | cons head tail ih =>
+      intro init
+      rw [List.foldl_cons, ih, NameSet.union_holds_iff]
+      simp only [List.mem_cons, or_and_right, exists_or, exists_eq_left, or_assoc]
+  unfold mappingReads
+  rw [general]
+  simp
+
+/-- **What a release reads is exactly what the InputSet's availability reads** (`releaseReads`): a name the source of a
+Data Association among an element's input mappings and a Call's copies (`callInputs`) reads, or a held Multi-Instance
+body's count or collection (`heldLoopReads`); no input parameter, no work's own read and no completion condition. -/
+theorem releaseReads_holds_iff {program : Program} {element : Element} {name : String} :
+    ((releaseReads program element).all = true ∨ name ∈ (releaseReads program element).names) ↔
+      (∃ mapping ∈ ((element.envelope?.map (·.inputs)).getD []) ++ callInputs element,
+          mapping.dialect = .dataAssociation ∧
+            ((sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names)) ∨
+        ((heldLoopReads program element).all = true ∨ name ∈ (heldLoopReads program element).names) := by
+  unfold releaseReads associationReads
+  rw [NameSet.union_holds_iff, mappingReads_holds_iff]
+  simp only [List.mem_filter, decide_eq_true_eq]
+  constructor
+  · rintro (⟨mapping, ⟨member, association⟩, reads⟩ | loop)
+    · exact .inl ⟨mapping, member, association, reads⟩
+    · exact .inr loop
+  · rintro (⟨mapping, member, association, reads⟩ | loop)
+    · exact .inl ⟨mapping, ⟨member, association⟩, reads⟩
+    · exact .inr loop
+
+/-- A name none of a loop's item locals carries is not its item local under either binding (`MultiInstance.itemUnder`). -/
+theorem itemUnder_ne {loop : MultiInstance} {binding : MultiInstanceBinding} {name : String}
+    (data : loop.inputDataItem ≠ some name) (named : loop.inputDataItemName ≠ some name)
+    (element : loop.elementVariable ≠ some name) : loop.itemUnder binding ≠ some name := by
+  unfold MultiInstance.itemUnder
+  split
+  · exact data
+  · intro same
+    cases found : loop.inputDataItemName with
+    | none => rw [found] at same; exact element same
+    | some other => rw [found] at same; exact named (found.trans same)
 
 /-- One footprint writing a name the other reads or writes races it (`Footprint.races`, read by names). -/
 theorem races_of_writes (own other : Footprint) (name : String) (writes : own.writes.all = true ∨ name ∈ own.writes.names)

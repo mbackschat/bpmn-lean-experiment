@@ -44,6 +44,7 @@ import {
   type MultiInstance,
   type Value,
 } from "../il/types.js";
+import { multiInstanceCollectionUnder, multiInstanceItemUnder } from "../il/reads.js";
 import {
   ContinuationTag,
   FailureTag,
@@ -107,34 +108,14 @@ function completedOutputs(instances: readonly Iteration[]): readonly Value[] {
   });
 }
 
-/**
- * The collection a loop reads under the profile's binding: the Data Association reading the reader folds into `count`,
- * or the variable `loopDataInputRef` names (CIB-INT-0014, `BpmnParse#parseMultiInstanceLoopCharacteristics`), which a
- * loop without that element, given by `camunda:collection`, does not have.
- */
+/** The collection a loop reads under the profile's binding (`multiInstanceCollectionUnder`, which the release of a held body reads too). */
 function collectionOf(ctx: Ctx, loop: MultiInstance, items: Expression): Expression {
-  switch (ctx.program.options.multiInstanceBinding) {
-    case MultiInstanceBinding.LoopReferences:
-      return loop.loopDataInputRef === null ? items : { tag: ExpressionTag.Variable, name: loop.loopDataInputRef };
-    case MultiInstanceBinding.DataAssociations:
-      return items;
-  }
-  return assertNever(ctx.program.options.multiInstanceBinding);
+  return multiInstanceCollectionUnder(loop, ctx.program.options.multiInstanceBinding, items);
 }
 
-/**
- * The local each instance holds its item in under the profile's binding: the Data Input the item's association feeds,
- * or the `inputDataItem`'s `name`, none when it has no name, else `camunda:elementVariable`, which admission admits only
- * without an `inputDataItem` (CIB-INT-0014, `BpmnParse.java:1863-1873`).
- */
+/** The local each instance holds its item in under the profile's binding (`multiInstanceItemUnder`, which admission reads too). */
 function itemName(ctx: Ctx, loop: MultiInstance): string | null {
-  switch (ctx.program.options.multiInstanceBinding) {
-    case MultiInstanceBinding.DataAssociations:
-      return loop.inputDataItem;
-    case MultiInstanceBinding.LoopReferences:
-      return loop.inputDataItemName ?? loop.elementVariable;
-  }
-  return assertNever(ctx.program.options.multiInstanceBinding);
+  return multiInstanceItemUnder(loop, ctx.program.options.multiInstanceBinding);
 }
 
 /** Lean's `runOf?`: the run of the body occurrence `body`, under its key. */

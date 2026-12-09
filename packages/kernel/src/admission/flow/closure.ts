@@ -7,9 +7,6 @@
 import {
   ConditionalRetrigger,
   MappingDialect,
-  MultiInstanceInputFailure,
-  copiedMappings,
-  type Mapping,
   assertNever,
   elementActivity,
   elementIsCompensationActivity,
@@ -37,6 +34,7 @@ import {
   throwView,
   triggerCondition,
   triggerView,
+  UndeclaredWrite,
   UnhandledError,
   workCall,
   type Boundary,
@@ -51,7 +49,8 @@ import {
 } from "../../il/types.js";
 import { conditionNames, footprint, joined, type Footprint } from "../../il/footprint.js";
 import {
-  beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, sourceReads, union, type NameSet,
+  beginReads, callInputs, expressionReads, heldLoopReads, mappingReads, meets, multiInstanceItemUnder, noNames, releaseReads, sourceReads,
+  union, type NameSet,
 } from "../../il/reads.js";
 import { onward, programEnteredChildren } from "../../il/paths.js";
 import { flowTargets, leaving, routing } from "../flow.js";
@@ -410,17 +409,16 @@ export function mayMakeTrue(program: Program, written: NameSet, visit: Visit): b
     (program.options.conditionalRetrigger === ConditionalRetrigger.EachWrite || meets(expressionReads(trigger.condition), written));
 }
 
-/** The value copies a Call maps into its called instance, none for other work. */
-export function callInputs(element: Element): readonly Mapping[] {
-  const activity = elementActivity(element);
-  const call = activity === null ? null : workCall(activity[1].work);
-  return call === null ? [] : copiedMappings(call.inputs);
-}
-
-/** The names a loop of `element` installs in each instance before its work arrives: its element variable and input data item. */
-export function instanceItems(element: Element): string[] {
+/**
+ * The name a loop of `element` installs in each instance before its work arrives, its item local under the profile's
+ * binding (`multiInstanceItemUnder`), and none under `UndeclaredWrite.AtInstanceRoot`, where a command may delete that
+ * local and a later write of its name, landing at the instance root, may make it available again.
+ */
+export function instanceItems(program: Program, element: Element): string[] {
+  if (program.options.undeclaredWrite === UndeclaredWrite.AtInstanceRoot) return [];
   const loop = elementEnvelope(element)?.multiInstance ?? null;
-  return loop === null ? [] : [loop.elementVariable, loop.inputDataItem, loop.inputDataItemName].filter((name) => name !== null);
+  const item = loop === null ? null : multiInstanceItemUnder(loop, program.options.multiInstanceBinding);
+  return item === null ? [] : [item];
 }
 
 /**
@@ -428,7 +426,7 @@ export function instanceItems(element: Element): string[] {
  * reads a name no loop around it, or of it, installs in every instance before the instance's work arrives (`instanceItems`).
  */
 export function holdsInput(program: Program, element: Element): boolean {
-  const provided = [element, ...ancestors(program, elementHeader(element).parent)].flatMap(instanceItems);
+  const provided = [element, ...ancestors(program, elementHeader(element).parent)].flatMap((scope) => instanceItems(program, scope));
   return [...(elementEnvelope(element)?.inputs ?? []), ...callInputs(element)].some((mapping) => {
     const reads = sourceReads(mapping.source);
     return mapping.dialect === MappingDialect.DataAssociation && (reads.all || reads.names.some((name) => !provided.includes(name)));
@@ -438,15 +436,16 @@ export function holdsInput(program: Program, element: Element): boolean {
 /**
  * Whether an occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2), so
  * that a later write may release it: an Activity, embedded Sub-Process or Transaction with a Data Input Association
- * whose source may be unavailable (`holdsInput`), or a Multi-Instance body under `MultiInstanceInputFailure.Hold`. An
- * Event Sub-Process holds nothing.
+ * whose source may be unavailable (`holdsInput`), or a Multi-Instance body under `MultiInstanceInputFailure.Hold` whose
+ * count or collection reads a name (`heldLoopReads`), since a literal never leaves it unavailable. An Event Sub-Process
+ * holds nothing.
  */
 export function mayHold(program: Program, element: Element): boolean {
   const envelope = elementEnvelope(element);
   const scope = elementScope(element);
   if (envelope === null || (scope !== null && scopeKindStart(scope[1].kind) !== null)) return false;
-  return holdsInput(program, element) ||
-    (envelope.multiInstance !== null && program.options.multiInstanceInputFailure === MultiInstanceInputFailure.Hold);
+  const loop = heldLoopReads(program, element);
+  return holdsInput(program, element) || loop.all || loop.names.length > 0;
 }
 
 /** The releases of every element that may hold (`mayHold`). */

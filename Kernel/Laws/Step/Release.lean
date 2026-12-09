@@ -15,10 +15,11 @@ What `Kernel.Step.Release` queues and runs, read as equations the step laws use:
 queue are `release` signals appended to its batch (`queueReleases_eq`), none without writes; a release that commits
 changed nothing, or ran its occurrence's Activity or Scope arrival again from the state without its held entry, for a
 begun occurrence of the element role that owns no scope occurrence, and recorded its activation (`releaseHeld_ok`). A write
-of any name an element's availability evaluation reads, its input mappings' sources and a Call's copied inputs'
-(`Feature.Work.arriveActivity`, `Feature.Work.Call.invoke`, `Feature.Scopes.enter`), triggers the release of a held
-occurrence of it (`triggers_of_inputs`, `triggers_of_callInputs`); `recordActivation` is the one writer of `Draft.activated`
-(`recordActivation_activated`), which holding leaves alone (`hold_activated`).
+triggers the release of a held occurrence exactly when it writes a name the InputSet's availability reads: a Data
+Association source among its input mappings and a Call's copies (`Feature.Work.arriveActivity`,
+`Feature.Work.Call.invoke`, `Feature.Scopes.enter`), or a held body's count or collection (`triggers_iff`);
+`recordActivation` is the one writer of `Draft.activated` (`recordActivation_activated`), which holding leaves alone
+(`hold_activated`).
 -/
 
 @[expose] public section
@@ -65,26 +66,20 @@ theorem queueReleases_induction (motive : State → Prop)
   | nil => exact holds
   | cons occurrence rest ih => exact ih _ (step _ _ holds)
 
-/-- **The triggers cover an element's input mappings** (R2): a write of a name its input mappings read, or of any name
-when they read every name, triggers the release of a held occurrence of the element. -/
-theorem triggers_of_inputs {program : Program} {id : ElementId} {element : Element} (found : program.element? id = some element)
-    {envelope : Envelope} (enveloped : element.envelope? = some envelope) {name : String}
-    (reads : (mappingReads envelope.inputs).all = true ∨ name ∈ (mappingReads envelope.inputs).names) :
-    triggers program id name = true := by
+/-- **The triggers are exactly what the InputSet's availability reads** (R2): a write of `name` triggers the release of a
+held occurrence of the element `id` names exactly when the source of a Data Association among its input mappings and a
+Call's copies (`callInputs`) reads `name` or every name, or a held Multi-Instance body's count or collection does
+(`heldLoopReads`). The evaluator reads no other name of those sources (`expressionReads`, as the Conditional triggers
+assume too), so a write outside them cannot change whether the InputSet is available. -/
+theorem triggers_iff {program : Program} {id : ElementId} {element : Element} (found : program.element? id = some element)
+    {name : String} :
+    triggers program id name = true ↔
+      (∃ mapping ∈ ((element.envelope?.map (·.inputs)).getD []) ++ callInputs element,
+          mapping.dialect = .dataAssociation ∧
+            ((sourceReads mapping.source).all = true ∨ name ∈ (sourceReads mapping.source).names)) ∨
+        ((heldLoopReads program element).all = true ∨ name ∈ (heldLoopReads program element).names) := by
   simp only [triggers, found, Option.any_some]
-  exact Laws.IL.NameSet.meets_of_holds (Laws.IL.releaseReads_holds_inputs program enveloped reads)
-    (.inr (List.mem_singleton_self _))
-
-/-- **The triggers cover a Call's copied inputs** (R2): a write of a name they read triggers the release of a held
-occurrence of the Call. -/
-theorem triggers_of_callInputs {program : Program} {id : ElementId} {element : Element}
-    (found : program.element? id = some element) {work : CallWork}
-    (call : (element.activity?.bind fun (_, payload) => payload.work.call?) = some work) {name : String}
-    (reads : (mappingReads (copiedMappings work.inputs)).all = true ∨ name ∈ (mappingReads (copiedMappings work.inputs)).names) :
-    triggers program id name = true := by
-  simp only [triggers, found, Option.any_some]
-  exact Laws.IL.NameSet.meets_of_holds (Laws.IL.releaseReads_holds_callInputs program call reads)
-    (.inr (List.mem_singleton_self _))
+  rw [Laws.IL.NameSet.meets_single_iff, Laws.IL.releaseReads_holds_iff]
 
 theorem recordActivation_eq (state : State) (occurrence : Occurrence) :
     recordActivation state occurrence =
