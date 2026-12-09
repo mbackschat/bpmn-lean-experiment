@@ -25,11 +25,12 @@ const user = { user: { payload: { name: null, assignee: null, candidateUsers: []
   dueDate: null, followUpDate: null, priority: null, description: null } } };
 
 /** `Start → S → End`; `S` loops over `items` and runs `Inner → Review → InnerEnd`. */
-function program(mode: string, kind: Json | string = "embedded", loop: Json = {}): Json {
+function program(mode: string, kind: Json | string = "embedded", loop: Json = {}, options: Json = {}): Json {
   return {
     ...slice,
     options: { ...(slice["options"] as Json), evaluator: "juel", multiInstanceBinding: "loopReferences",
-      multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" },
+      multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
+      ...options },
     elements: [
       { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_S"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
       { scope: { header: header("S", "subProcess"), payload: { kind, children: ["Inner", "Review", "InnerEnd"],
@@ -97,4 +98,24 @@ test("a Transaction loop runs its instances as a Sub-Process loop does", () => {
 test("a Sub-Process loop naming an output data item no instance fills is refused", () => {
   assert.deepEqual(journey(program("parallel", "embedded", { outputDataItem: "result" }), [start]),
     [["unsupported", "multiInstance.instanceResult"]]);
+});
+
+test("a submission that rewrites an instance's loopCounter with its value continues only as a Java Integer, in both modes", () => {
+  // The submission reaches the instance's own `loopCounter` (CIB-EXT-0005). CIB's sequential body reads it back as an
+  // `Integer` (`SequentialMultiInstanceActivityBehavior.java:48`), so another class fails there; the kernel claims no
+  // value but the one it wrote (CIB-LIM-0020).
+  const installs = { submission: "installsVariables", undeclaredWrite: "atInstanceRoot" };
+  const rewrite = (carrier: Json): Json => ({ ...complete(1), action: { kind: "completeUserTask",
+    values: [{ name: "loopCounter", value: { kind: "integer", value: 0, ...carrier } }] } });
+  const outcome = (json: Json, carrier: Json): unknown => {
+    const trace = (runScenario(json, { kind: "scenario", id: "mi", profile: "p", stimuli: [start, rewrite(carrier)] }) as { trace: Json[] }).trace;
+    const command = trace.filter((entry) => entry["kind"] === "command").at(-1);
+    return [command?.["outcome"], command?.["code"] ?? null];
+  };
+  for (const mode of ["parallel", "sequential"]) {
+    const json = program(mode, "embedded", {}, installs);
+    assert.deepEqual(outcome(json, {}), ["unsupported", "multiInstance.resultShadowsInstance"], mode);
+    assert.deepEqual(outcome(json, { carrier: "long" }), ["unsupported", "multiInstance.resultShadowsInstance"], mode);
+    assert.deepEqual(outcome(json, { carrier: "integer" }), ["committed", null], mode);
+  }
 });

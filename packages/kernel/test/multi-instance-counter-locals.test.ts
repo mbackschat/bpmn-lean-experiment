@@ -85,6 +85,24 @@ test("a sequential body keeps one active instance and the count from entry (CIB-
   ]);
 });
 
+/** Per state, the class of every counter local published in any scope, `unknown` where it names none. */
+function counterClasses(json: Json, stimuli: Json[]): string[][] {
+  const counters = new Set(["loopCounter", "nrOfInstances", "nrOfActiveInstances", "nrOfCompletedInstances"]);
+  const trace = (runScenario(json, { kind: "scenario", id: "mi", profile: "p", stimuli }) as { trace: Json[] }).trace;
+  return trace.filter((entry) => entry["kind"] === "state").map((state) => (state["scopes"] as Json[]).flatMap((entry) =>
+    (entry["variables"] as Json[]).filter((variable) => counters.has(String(variable["name"])))
+      .map((variable) => `${String(variable["name"])}:${String((variable["value"] as Json)["carrier"] ?? "unknown")}`)));
+}
+
+test("every counter local is a Java Integer: at begin, at a parallel completion and at the next sequential instance", () => {
+  // CIB autoboxes the `int` it computes (`MultiInstanceActivityBehavior.java:76-77`, `:196-198`).
+  const integers = (count: number): string[] => [
+    "nrOfActiveInstances:integer", "nrOfCompletedInstances:integer", "nrOfInstances:integer", ...Array<string>(count).fill("loopCounter:integer"),
+  ];
+  assert.deepEqual(counterClasses(program("parallel"), [start, result(2)]), [integers(3), integers(2)]);
+  assert.deepEqual(counterClasses(program("sequential"), [start, result(1)]), [integers(1), integers(1)]);
+});
+
 test("under the standards counters no counter is held", () => {
   assert.deepEqual(scopes(program("parallel", { ...cib, evaluator: "simpleBoolean", multiInstanceCounters: "none",
     multiInstanceInputFailure: "hold", multiInstanceCount: "integer" }), [start])[0],

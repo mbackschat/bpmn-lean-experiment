@@ -748,6 +748,7 @@
         "profile.messageNames.addresses.orderInvariant",
         "profile.multiInstanceCollection.sequentialReread",
         "profile.multiInstanceCompensation.perInstance",
+        "profile.multiInstanceCount.integer",
         "profile.multiInstanceCounters.cibLocals",
         "profile.multiInstanceCounters.cibLocals.orderInvariant",
         "profile.multiInstanceCounters.none",

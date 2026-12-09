@@ -45,8 +45,8 @@ def secondInstance : Occurrence :=
 
 def firstOwned : ScopeOccurrence := { id := firstScope, element := some review, position := 0 }
 def secondOwned : ScopeOccurrence := { id := secondScope, element := some review, position := 0 }
-def firstLocals : List (String × Value) := [("item", .string "x"), ("loopCounter", .int 0 .unknown)]
-def secondLocals : List (String × Value) := [("item", .string "x"), ("loopCounter", .int 1 .unknown)]
+def firstLocals : List (String × Value) := [("item", .string "x"), ("loopCounter", .int 0 .integer)]
+def secondLocals : List (String × Value) := [("item", .string "x"), ("loopCounter", .int 1 .integer)]
 
 def rootEntry : ScopeOccurrence := { id := root, element := none, position := 0 }
 def bodyEntry : ScopeOccurrence := { id := bodyScope, element := some review, position := 0, occurrence := some bodyKey }
@@ -262,7 +262,7 @@ theorem one_based_rejected :
     ¬ SlotsCounted { entered with scopeMap := outerScopes }
       { entered with
         variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert firstScope
-          ((∅ : Variables).insert "loopCounter" (.int 1 .unknown)) } :=
+          ((∅ : Variables).insert "loopCounter" (.int 1 .integer)) } :=
   fun counted => by
     obtain ⟨_, found, entry⟩ :=
       counted running (by simp [entered]) 0 firstScope (by simp [running])
@@ -275,7 +275,7 @@ theorem one_based_rejected :
     simp at entry
 
 def bodyLocals : List (String × Value) :=
-  [("nrOfInstances", .int 2 .unknown), ("nrOfActiveInstances", .int 2 .unknown), ("nrOfCompletedInstances", .int 0 .unknown)]
+  [("nrOfInstances", .int 2 .integer), ("nrOfActiveInstances", .int 2 .integer), ("nrOfCompletedInstances", .int 0 .integer)]
 
 def reviews (mode : MultiInstanceMode) : MultiInstance := { mode, count := .cardinality (.literal (.int 2 .unknown)) }
 
@@ -286,13 +286,13 @@ theorem counters_held : CountersHeld firstLocals bodyLocals running (reviews .pa
 /-- A sequential body counts one active instance, so two break `CountersHeld`. -/
 theorem sequential_active_rejected : ¬ CountersHeld firstLocals bodyLocals running (reviews .sequential) 0 :=
   fun ⟨_, _, active, _⟩ => by
-    have : some (Value.int 2 .unknown) = some (Value.int (1 : Nat) .unknown) := active
+    have : some (Value.int 2 .integer) = some (Value.int (1 : Nat) .integer) := active
     simp at this
 
 /-- The second instance's `loopCounter` read for the first breaks `CountersHeld`. -/
 theorem other_counter_rejected : ¬ CountersHeld secondLocals bodyLocals running (reviews .parallel) 0 :=
   fun ⟨counter, _⟩ => by
-    have : some (Value.int 1 .unknown) = some (Value.int (0 : Nat) .unknown) := counter
+    have : some (Value.int 1 .integer) = some (Value.int (0 : Nat) .integer) := counter
     simp at this
 
 def startOf (activation : Nat) : StartedFact :=

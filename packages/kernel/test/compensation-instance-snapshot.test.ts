@@ -18,7 +18,8 @@ import { chain, committedState, compensateAll, complete, driveFrom, parts, userT
 
 const text = (value: string): Json => ({ kind: "string", value });
 const held = (value: string): Json => ({ tag: "string", value });
-const counter = (value: number): Json => ({ tag: "int", value });
+// A counter is a Java `Integer` (`MultiInstanceActivityBehavior.java:76-77`), and its snapshot copies the class with the value.
+const counter = (value: number): Json => ({ tag: "int", value, carrier: "integer" });
 
 const standards: Json = {};
 const cib: Json = { multiInstanceBinding: "loopReferences", multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", evaluator: "juel" };

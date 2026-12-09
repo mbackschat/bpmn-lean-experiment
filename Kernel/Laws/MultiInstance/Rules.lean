@@ -242,7 +242,7 @@ occurrence was issued since `before` has a variable set there binding it. -/
 def SlotsCounted (before after : State) : Prop :=
   ∀ run ∈ after.slots.multiInstances, ∀ (index : Nat) (scope : ScopeOccurrenceId),
     run.instances[index]? = some (.active scope) → ¬ Laws.State.ScopeIssued before scope →
-    ∃ entries, after.variables[scope]? = some entries ∧ entries["loopCounter"]? = some (Value.int index .unknown)
+    ∃ entries, after.variables[scope]? = some entries ∧ entries["loopCounter"]? = some (Value.int index .integer)
 
 /-- The number of a body's filled slots. -/
 def filledCount (run : MultiInstanceRun) : Nat :=
@@ -265,10 +265,10 @@ scope occurrence, `bodyLocals`, the count, the active instances and the filled s
 (`MultiInstanceActivityBehavior:196-204`). -/
 def CountersHeld (instanceLocals bodyLocals : List (String × Value)) (run : MultiInstanceRun) (loop : MultiInstance)
     (index : Nat) : Prop :=
-  instanceLocals.lookup "loopCounter" = some (.int index .unknown) ∧
-    bodyLocals.lookup "nrOfInstances" = some (.int run.instances.length .unknown) ∧
-    bodyLocals.lookup "nrOfActiveInstances" = some (.int (activeCount loop.mode run) .unknown) ∧
-    bodyLocals.lookup "nrOfCompletedInstances" = some (.int (filledCount run) .unknown)
+  instanceLocals.lookup "loopCounter" = some (.int index .integer) ∧
+    bodyLocals.lookup "nrOfInstances" = some (.int run.instances.length .integer) ∧
+    bodyLocals.lookup "nrOfActiveInstances" = some (.int (activeCount loop.mode run) .integer) ∧
+    bodyLocals.lookup "nrOfCompletedInstances" = some (.int (filledCount run) .integer)
 
 /-- Instances begin in generation order: within one input's journal the start facts of `element` in the process
 instance `processInstance` carry increasing activations, so with `NumberedInOrder` the instance of item `k` begins before

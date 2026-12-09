@@ -12,7 +12,8 @@ export function assertNever(value: never): never {
 
 /**
  * Which Java class carries an Integer value: CIB keeps `Integer`, `Long` and `Short` apart, and Java `equals` and a
- * value's stored type observe it. `Unknown` where no source records the class. JUEL's evaluation carries the same class.
+ * value's stored type observe it. `Unknown` where no input, evaluation or selected relation fixes the class. JUEL's
+ * evaluation carries the same class.
  */
 export enum IntClass {
   Unknown = "unknown",

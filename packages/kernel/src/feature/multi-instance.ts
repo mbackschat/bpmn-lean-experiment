@@ -156,20 +156,20 @@ function instanceCounts(index: number): Counts {
 
 /**
  * `counts` as the execution locals CIB holds them in (`MultiInstanceActivityBehavior:196-198`) under
- * `MultiInstanceCounters.cibLocals`; the standards reading holds none, Table 10.30's counts being instance attributes no
- * expression names.
+ * `MultiInstanceCounters.cibLocals`, each a Java `Integer`, the class CIB autoboxes its `int` counts as (`:76-77`); the
+ * standards reading holds none, Table 10.30's counts being instance attributes no expression names.
  */
 function counterLocals(ctx: Ctx, counts: Counts): readonly Binding[] {
   switch (ctx.program.options.multiInstanceCounters) {
     case MultiInstanceCounters.None:
       return [];
     case MultiInstanceCounters.CibLocals:
-      return counts.map(([name, count]): Binding => [name, intValue(count, IntClass.Unknown)]);
+      return counts.map(([name, count]): Binding => [name, intValue(count, IntClass.Integer)]);
   }
   return assertNever(ctx.program.options.multiInstanceCounters);
 }
 
-/** Whether `variables` hold exactly the counter locals of `counts`. */
+/** Whether `variables` hold exactly the counter locals of `counts`, each with its value and its class. */
 function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): boolean {
   return counterLocals(ctx, counts).every(([name, expected]) => {
     const actual = variables.find(([held]) => held === name)?.[1];

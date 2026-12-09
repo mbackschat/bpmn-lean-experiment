@@ -14,8 +14,9 @@ public section
 namespace Kernel
 
 /-- Which Java class carries an Integer value: CIB keeps `Integer`, `Long` and `Short` apart (`IntegerValue`,
-`LongValue`, `ShortValue`), and Java `equals` and a value's stored type observe it. `unknown` where no source records
-the class: the kernel never claims one it was not given (CIB-LIM-0010). JUEL's evaluation carries the same class. -/
+`LongValue`, `ShortValue`), and Java `equals` and a value's stored type observe it. `unknown` where no input, evaluation
+or selected relation fixes the class: the kernel never claims one it was not given (CIB-LIM-0010). JUEL's evaluation
+carries the same class. -/
 inductive IntClass where
   | unknown
   | integer

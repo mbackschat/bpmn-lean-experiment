@@ -69,22 +69,25 @@ def instanceCounts (index : Nat) : List (String × Nat) :=
   (multiInstanceCounterNames.take 1).map (·, index)
 
 /-- `counts` as the execution locals CIB holds them in (`MultiInstanceActivityBehavior:196-198`) under
-`MultiInstanceCounters.cibLocals`; the standards reading holds none, Table 10.30's counts being instance attributes no
-expression names. -/
+`MultiInstanceCounters.cibLocals`, each a Java `Integer`, the class CIB autoboxes its `int` counts as (`:76-77`); the
+standards reading holds none, Table 10.30's counts being instance attributes no expression names. -/
 def counterLocals (ctx : Ctx) (counts : List (String × Nat)) : List (String × Value) :=
   match ctx.program.options.multiInstanceCounters with
   | .none => []
-  | .cibLocals => counts.map fun (name, count) => (name, .int count .unknown)
+  | .cibLocals => counts.map fun (name, count) => (name, .int count .integer)
 
-/-- Whether `variables` hold exactly the counter locals of `counts`. -/
+/-- Whether `variables` hold exactly the counter locals of `counts`, each with its value and its class. -/
 def holdsCounts (ctx : Ctx) (variables : List (String × Value)) (counts : List (String × Nat)) : Bool :=
-  (counterLocals ctx counts).all fun (name, _) =>
-    match variables.lookup name, counts.lookup name with
-    | some actual, some expected =>
+  (counterLocals ctx counts).all fun (name, expected) =>
+    match variables.lookup name with
+    | some actual =>
       match actual with
-      | .int actual carrier => actual == expected && carrier == .unknown
+      | .int actual carrier =>
+        match expected with
+        | .int expected expectedClass => actual == expected && carrier == expectedClass
+        | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
       | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
-    | _, _ => false
+    | none => false
 
 /-- Queue the begins of instances already entered, in item order. Under `declarationDepthFirst` a parallel body defers
 them onto the closure's work stack, instance 0 on top: CIB creates every instance's execution, then starts them from the

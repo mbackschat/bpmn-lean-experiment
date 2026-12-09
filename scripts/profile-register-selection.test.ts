@@ -57,10 +57,11 @@ test("refuses a selection claim anywhere in the status and accepts an explicit n
 });
 
 /**
- * An Integer's Java class is the input's own (`carrier`), never a profile default: a default class would become profile
- * meaning and silently class every Product 2 input that names none, where REST, a script or a form hands CIB an
+ * An input Integer's Java class is the input's own (`carrier`), never a profile default: a default class would become
+ * profile meaning and silently class every Product 2 input that names none, where REST, a script or a form hands CIB an
  * `Integer` (S1-F1 option (a), rejected 2026-12-09; CIB-CFG-0009). No profile document and no `ProfileOptions` member,
- * in either kernel, may carry one.
+ * in either kernel, may carry one. The guard concerns input defaults only: a class the kernel writes as part of a
+ * selected relation's meaning, a Multi-Instance counter's `Integer` under `cibLocals` (CIB-INT-0018), is no option.
  */
 function integerClassDefaults(sources: Readonly<{
   profiles: ReadonlyMap<string, unknown>; typeScriptOptions: string; leanOptions: string;

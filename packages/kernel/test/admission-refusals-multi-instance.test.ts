@@ -370,6 +370,13 @@ export const rows: readonly Row[] = [
     control: juelLooping(),
   },
   {
+    // CIB's counters are Java `int`s (`MultiInstanceActivityBehavior.java:76-77`), which the standards count exceeds.
+    code: "profile.multiInstanceCount.integer",
+    description: "CIB's counters beside the standards count reading, for a program with a loop",
+    mutate: juelLooping({}, { multiInstanceCount: "integer" }),
+    control: juelLooping(),
+  },
+  {
     code: "profile.multiInstanceCounters.cibLocals",
     description: "a Simple Boolean profile selecting CIB's counters, for a program with a loop",
     mutate: (program: Json) => withOptions(looping()(program), { multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst" }),

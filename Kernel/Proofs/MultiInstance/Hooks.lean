@@ -526,7 +526,7 @@ theorem instanceCompleted_countersHeld {ctx : Ctx} {body : OccurrenceId} {occurr
   rw [instanceCounts] at instanceHeld
   rw [bodyCounts] at bodyHeld
   have held := @Laws.MultiInstance.holdsCounts_lookup ctx
-  exact ⟨held cib instanceHeld rfl (by simp), held cib bodyHeld rfl (by simp), held cib bodyHeld rfl (by simp),
-    held cib bodyHeld rfl (by simp)⟩
+  exact ⟨held cib instanceHeld (by simp), held cib bodyHeld (by simp), held cib bodyHeld (by simp),
+    held cib bodyHeld (by simp)⟩
 
 end Kernel.Proofs.MultiInstance
