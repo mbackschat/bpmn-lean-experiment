@@ -340,6 +340,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   },
   deploymentSummary: (program) => toWire(deploymentSummary(program)),
   identifierBytes,
+  identityBytes: (program) => program.options.bounds.instanceIdentityBytes,
   emptyRegistry: toWire(emptyCompactRegistry),
   registerSummary: (registry, deploymentId, candidate, atMs) => {
     const compact = decode<CompactRegistry>(registry);

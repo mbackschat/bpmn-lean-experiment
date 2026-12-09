@@ -366,8 +366,17 @@ async function readHandoffPrograms(): Promise<HandoffPrograms> {
     <sequenceFlow id="f1" sourceRef="Start" targetRef="Merge" /><sequenceFlow id="f2" sourceRef="Merge" targetRef="Catch" />
     <sequenceFlow id="f3" sourceRef="Catch" targetRef="Merge" />
   </process>`)),
-    filler: await scenarioProgram("scenarios/intermediate-catch-message/process.bpmn"),
+    filler: withIdentityBound(await scenarioProgram("scenarios/intermediate-catch-message/process.bpmn"), 8_192),
   };
+}
+
+/**
+ * `program` with instance identities of up to `bytes` UTF-8 bytes (`Bounds.instanceIdentityBytes`, OD14), which a
+ * population holds a chain to: the filler's long identity is what makes its registration hold room.
+ */
+function withIdentityBound(program: JsonValue, bytes: number): JsonValue {
+  const wire = program as { options: { bounds: Readonly<Record<string, JsonValue>> } };
+  return { ...wire, options: { ...wire.options, bounds: { ...wire.options.bounds, instanceIdentityBytes: bytes } } } as JsonValue;
 }
 
 /** The Workflow IDs of the hand-off witness's chains. */
@@ -377,7 +386,7 @@ export interface HandoffChains {
   readonly filler: string;
 }
 
-/** The filler's instance identity: its registration holds about 10 KB at the ingress. */
+/** The filler's instance identity, within its program's raised bound: its registration holds about 10 KB at the ingress. */
 export const fillerInstanceId = `Filler_${"f".repeat(5_000)}`;
 
 /** The Message delivery that closes the filler's wait, which removes its registration. */

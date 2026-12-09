@@ -141,10 +141,12 @@ test("a registration that would leave no room for an answer under the continuati
   const bytes = (state: IngressState) => carry.restingIngressBytes(frame, state);
   // What an admission may fill: the continuation bound less the room the answer in flight may take.
   const bound = chainCapacity.continuationBytes - carry.answerReserve(frame);
-  const entry = bytes({ ...emptyIngress, registrations: [registration(0)] }) - bytes(emptyIngress);
+  const deployed: IngressState = { ...emptyIngress, registry: [{ deploymentRequestId: "r", digest: "d", deploymentId: 1,
+    answer: { deploymentId: 1, versions: [], deployedAtMs: 0 }, key: "k", summary: "s", identifierBytes: 8, identityBytes: 4_096 }] };
+  const entry = bytes({ ...deployed, registrations: [registration(0)] }) - bytes(deployed);
   // Longer ordinals widen later entries by up to eight bytes.
-  const count = Math.floor((bound - bytes(emptyIngress)) / (entry + 9)) - 1;
-  const base: IngressState = { ...emptyIngress, registrations: Array.from({ length: count }, (_, index) => registration(index)) };
+  const count = Math.floor((bound - bytes(deployed)) / (entry + 9)) - 1;
+  const base: IngressState = { ...deployed, registrations: Array.from({ length: count }, (_, index) => registration(index)) };
   const unpadded = bytes({ ...base, registrations: [...base.registrations, registration(count, "W")] });
   const fits = registration(count, `W${"x".repeat(bound - unpadded)}`);
   const [held, refusal] = register(base, fits);
@@ -165,16 +167,16 @@ test("a deployment request answers once, conflicts with other content, and super
     registerSummary: (_registry, deploymentId, candidate) => ({ summary: candidate, key: String(candidate), versions: [[String(candidate), deploymentId]], registry: null }),
   });
   let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [{ deploymentId: 1, startEvent: "T", watermark: 60_000, above: [] }] };
-  const [first, deployed] = registerDeployment(kernel, state, "r1", "d1", { summary: "Orders", identifierBytes: 8 }, 0);
+  const [first, deployed] = registerDeployment(kernel, state, "r1", "d1", { summary: "Orders", identifierBytes: 8, identityBytes: 8 }, 0);
   assert.deepEqual(deployed, { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 });
-  assert.deepEqual(registerDeployment(kernel, first, "r1", "d1", { summary: "Orders", identifierBytes: 8 }, 5)[1], deployed);
-  assert.deepEqual(registerDeployment(kernel, first, "r1", "other", { summary: "Orders", identifierBytes: 8 }, 5)[1], { refused: population.deploymentRequestConflictCode });
+  assert.deepEqual(registerDeployment(kernel, first, "r1", "d1", { summary: "Orders", identifierBytes: 8, identityBytes: 8 }, 5)[1], deployed);
+  assert.deepEqual(registerDeployment(kernel, first, "r1", "other", { summary: "Orders", identifierBytes: 8, identityBytes: 8 }, 5)[1], { refused: population.deploymentRequestConflictCode });
   const [refused, refusal] = registerDeployment(kernel, first, "r2", "d2", { refused: "deployment.messageStartName" }, 5);
   assert.deepEqual(refusal, { refused: "deployment.messageStartName" });
   state = refused;
   assert.equal(state.deployments, 2, "a refused deployment takes its ordinal");
   assert.equal(state.timers.length, 1);
-  const [redeployed, again] = registerDeployment(kernel, state, "r3", "d3", { summary: "Orders", identifierBytes: 8 }, 10);
+  const [redeployed, again] = registerDeployment(kernel, state, "r3", "d3", { summary: "Orders", identifierBytes: 8, identityBytes: 8 }, 10);
   assert.deepEqual(again, { deploymentId: 3, versions: [["Orders", 3]], deployedAtMs: 10 });
   assert.deepEqual(population.deploymentOf(redeployed, "r2"), refusal);
   assert.equal(population.deploymentOf(redeployed, "never"), null);
@@ -462,9 +464,11 @@ test("a cascade whose delivery the host refuses midway ends there and settles wi
   assert.ok(entries.slice(11).every((entry) => entry.kind !== "delivered"), "nothing is delivered after the refusal");
 });
 
-// Each instance a cascade starts takes an identity that embeds its emitter's (`cascadeInstanceId`, #126), so one entry
-// grows with the cascade's depth and its answer quadratically: about 900 KB at 200 receivers (measured 2026-11-13).
-test("a cascade of Signal starts that rethrow their Signal stops at the Query bound, and the ingress goes on", async () => {
+/**
+ * A population of one process the Signal *go* starts, which throws *go* again and holds a User Task, so each start
+ * starts the next, under its program's identity bound or `identityBytes`; the answer to broadcasting *go*.
+ */
+async function relayPopulation(identityBytes: number | null) {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t:relay">
   <signal id="Signal_Go" name="go" />
@@ -480,7 +484,9 @@ test("a cascade of Signal starts that rethrow their Signal stops at the Query bo
     bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
-  const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
+  const decoded = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
+  const program = identityBytes === null ? decoded
+    : { ...decoded, options: { ...decoded.options, bounds: { ...decoded.options.bounds, instanceIdentityBytes: identityBytes } } };
   const memory = new MemoryPopulation(binding.populationPort, kernelPort.hostView, populationCapacity.receivers,
     heldChains(new Map<string, PopulationChain<Program, State>>()), frame);
   memory.deploy("d", "digest", program, 0);
@@ -488,6 +494,23 @@ test("a cascade of Signal starts that rethrow their Signal stops at the Query bo
   const answer = answerOf(memory.command("go", "broadcast", go, "go", 10)) as { resolution: { entries: { kind: string; code?: string }[] } };
   const entries = answer.resolution.entries;
   assert.deepEqual(entries.slice(0, -1).map((entry) => entry.kind), entries.slice(0, -1).map(() => "started"));
+  return { memory, answer, entries };
+}
+
+// Each instance a cascade starts takes an identity that embeds its emitter's (`cascadeInstanceId`, #126), so it grows
+// with the cascade's depth until a start would pass the identity bound (OD14).
+test("a cascade of Signal starts that rethrow their Signal stops at the identity bound, and the ingress goes on", async () => {
+  const { memory, entries } = await relayPopulation(null);
+  assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.instanceIdentityBoundCode]);
+  const later = answerOf(memory.command("none", "evaluateConditions", { kind: "evaluateConditions", commandId: "none", variables: [] }, "n", 20)) as
+    { resolution: { kind: string; code?: string } };
+  assert.deepEqual(later.resolution, { kind: "rejected", code: "no-conditional-start" }, "the ingress takes the next command");
+});
+
+// Under a bound of 16 KiB the answer, whose entries grow with the depth, reaches the Query bound first: about 900 KB at
+// 200 receivers (measured 2026-11-13).
+test("a cascade of Signal starts that rethrow their Signal stops at the Query bound, and the ingress goes on", async () => {
+  const { memory, answer, entries } = await relayPopulation(16_384);
   assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.fanOutCapacityCode]);
   assert.ok(entries.length < populationCapacity.receivers, `the bytes stop it before the receiver cap (${String(entries.length)} entries)`);
   assert.ok(capacity.canonicalBytes({ kind: "settled", answer }) <= chainCapacity.queryBytes, "the answer fits the Query bound");

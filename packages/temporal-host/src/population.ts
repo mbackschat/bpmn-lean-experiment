@@ -14,7 +14,7 @@
 import { leastRefusal } from "@bpmn-lean/kernel";
 
 import { canonicalJson } from "./canonical-json.js";
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
@@ -57,6 +57,11 @@ export const chainGoneCode = "workflow-closed";
  * identity): the start is refused, never attached to the other chain or waited on.
  */
 export const instanceIdentityInUseCode = "host.population.instanceIdentityInUse";
+/**
+ * A population start or a chain registration naming an instance identity longer than its deployment's bound (OD14):
+ * the fan-out's stop reserve holds an identity of that bound at most (`stopRoom`).
+ */
+export const instanceIdentityBoundCode = "host.population.instanceIdentityBound";
 /** A caller's chain configuration differs from the one its population's ingress runs with. */
 export const configurationConflictCode = "host.population.configurationConflict";
 
@@ -70,10 +75,22 @@ export interface RegistryEntry {
   readonly summary: Wire | null;
   /** The canonical bytes of its program's longest element identifier (`PopulationPort.identifierBytes`), 0 if refused. */
   readonly identifierBytes: number;
+  /** Its program's instance identity bound (`PopulationPort.identityBytes`), 0 if refused. */
+  readonly identityBytes: number;
 }
 
-/** A deployment to register: its summary and the bytes of its longest identifier, or the refusal of its admission. */
-export type DeploymentCandidate = { readonly summary: Wire; readonly identifierBytes: number } | { readonly refused: string };
+/**
+ * A deployment to register: its summary, the bytes of its longest identifier and its identity bound, or the refusal of
+ * its admission.
+ */
+export type DeploymentCandidate =
+  | { readonly summary: Wire; readonly identifierBytes: number; readonly identityBytes: number }
+  | { readonly refused: string };
+
+/** The candidate a program admission accepted registers as. */
+export function deploymentCandidate<P, S, M>(port: PopulationPort<P, S, M>, program: P): DeploymentCandidate {
+  return { summary: port.deploymentSummary(program), identifierBytes: port.identifierBytes(program), identityBytes: port.identityBytes(program) };
+}
 
 /** A registered deployment's ordinal, each key's version and its deploy time, the origin of its Timer starts. */
 export type DeploymentAnswer =
@@ -286,14 +303,15 @@ function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressSt
   const base = { deploymentRequestId, digest, deploymentId };
   if ("refused" in outcome) {
     const answer = { refused: outcome.refused };
-    return [{ ...state, deployments: deploymentId, registry: [...state.registry, { ...base, answer, key: null, summary: null, identifierBytes: 0 }] }, answer];
+    return [{ ...state, deployments: deploymentId, registry: [...state.registry, { ...base, answer, key: null, summary: null, identifierBytes: 0, identityBytes: 0 }] }, answer];
   }
   const answer = { deploymentId, versions: outcome.versions, deployedAtMs: atMs };
   const superseded = new Set(state.registry.filter((entry) => entry.key === outcome.key).map((entry) => entry.deploymentId));
   return [{
     ...state,
     deployments: deploymentId,
-    registry: [...state.registry, { ...base, answer, key: outcome.key, summary: outcome.summary, identifierBytes: "refused" in candidate ? 0 : candidate.identifierBytes }],
+    registry: [...state.registry, { ...base, answer, key: outcome.key, summary: outcome.summary,
+      identifierBytes: "refused" in candidate ? 0 : candidate.identifierBytes, identityBytes: "refused" in candidate ? 0 : candidate.identityBytes }],
     compact: outcome.registry,
     timers: withoutDeployments(state.timers, superseded),
   }, answer];
@@ -310,6 +328,9 @@ export function register<M>(frame: IngressFrame, state: IngressState<M>, registr
   const others = state.registrations.filter((entry) => entry.workflowId !== registration.workflowId);
   if (registration.addresses.length === 0) return [{ ...state, registrations: others }, null];
   if (held === undefined && others.length >= populationCapacity.registrations) return [state, registrationCapacityCode];
+  if (utf8Bytes(registration.processInstanceId) > (registeredEntry(state, registration.deploymentId)?.identityBytes ?? 0)) {
+    return [state, instanceIdentityBoundCode];
+  }
   const next = { ...state, registrations: [...others, registration] };
   // A chain re-registers at every commit; one that does not grow cannot take the ingress past the bound.
   if (held !== undefined && canonicalBytes(registration) <= canonicalBytes(held)) return [next, null];
@@ -446,6 +467,12 @@ function startFailure<P, S, M>(port: PopulationPort<P, S, M>, outcome: Exclude<R
   }
 }
 
+/** The failure a population start of `instanceId` records when the identity is past its deployment's bound, else null. */
+function identityFailure<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, deploymentId: number, instanceId: string): Wire | null {
+  return utf8Bytes(instanceId) > (registeredEntry(state, deploymentId)?.identityBytes ?? 0)
+    ? port.capacityFailure(instanceIdentityBoundCode) : null;
+}
+
 function inFlight<M>(state: IngressState<M>): InFlight<M> {
   if (state.current === null) throw new TypeError("no population item is in flight");
   return state.current;
@@ -530,6 +557,10 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
         return rejected(port, started, ingressContinuationCode);
       }
       const instanceId = port.timerInstanceId(view.deploymentId, view.startEvent, view.dueMs);
+      const refusedIdentity = identityFailure(port, state, view.deploymentId, instanceId);
+      if (refusedIdentity !== null) {
+        return resolve(port, started, { kind: "fanOut", entries: [port.failedEntry(port.startReceiver(view.deploymentId, view.startEvent), refusedIdentity)] });
+      }
       return withPhase(started, {
         kind: "rootStart", deploymentId: view.deploymentId, startEvent: view.startEvent, instanceId,
         request: port.timerStartRequest(instanceId, view.startEvent),
@@ -601,13 +632,13 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
         const workflowId = current.routes.find(([key]) => key === occurrenceKey(view.occurrence))?.[1];
         if (workflowId === undefined) {
           const target = port.skippedEntry(port.receiverTarget(next.receiver));
-          if (!roomFor(port, state, phase, entryBytes(port, target), 0, limit)) return [withPhase(state, spent(port, phase)), null];
+          if (!roomFor(port, state, phase, entryBytes(port, target), limit)) return [withPhase(state, spent(port, phase)), null];
           return [withPhase(state, recorded(port, phase, target, [], "")), null];
         }
         if (next.emission === null) throw new TypeError("an occurrence is reached only by a Signal");
         // Reached only with room for the entry it commits with; one that fails commits nothing (`answered`).
         const delivered = port.deliveredEntry(port.receiverTarget(next.receiver));
-        if (!roomFor(port, state, phase, entryBytes(port, delivered), 0, limit)) return [withPhase(state, spent(port, phase)), null];
+        if (!roomFor(port, state, phase, entryBytes(port, delivered), limit)) return [withPhase(state, spent(port, phase)), null];
         return [state, { kind: "deliver", workflowId, deliveryId: deliveryId(current),
           delivery: port.signalDelivery(next.emission, port.receiverTarget(next.receiver)) }];
       }
@@ -616,10 +647,12 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
         : port.emissionStartedId(next.emission, commandIdOfFlight(current), view.deploymentId, view.startEvent);
       const summary = registeredEntry(state, view.deploymentId)?.summary;
       if (summary === undefined || summary === null) throw new TypeError(`deployment ${String(view.deploymentId)} is not registered`);
-      const started = port.startedEntry(summary, instanceId, view.startEvent);
-      if (!roomFor(port, state, phase, entryBytes(port, started), canonicalBytes(instanceId), limit)) {
-        return [withPhase(state, spent(port, phase)), null];
-      }
+      // A start past the identity bound is never made: its failure is recorded as the start's would be.
+      const refusedIdentity = identityFailure(port, state, view.deploymentId, instanceId);
+      const entry = refusedIdentity === null
+        ? port.startedEntry(summary, instanceId, view.startEvent) : port.failedEntry(next.receiver, refusedIdentity);
+      if (!roomFor(port, state, phase, entryBytes(port, entry), limit)) return [withPhase(state, spent(port, phase)), null];
+      if (refusedIdentity !== null) return [withPhase(state, recorded(port, phase, entry, [], "")), null];
       if (next.emission === null) {
         if (current.command === null) throw new TypeError("a start the command names needs its command");
         return [state, { kind: "start", deploymentId: view.deploymentId, instanceId, request: port.conditionStart(current.command, instanceId, view.startEvent) }];
@@ -773,6 +806,10 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
       const refusal = port.startRefusal(summary, current.command);
       if (refusal !== null) return resolve(port, state, refusal);
       const instanceId = port.startedInstanceId(commandIdOfFlight(current), only.deploymentId, only.startEvent);
+      const refusedIdentity = identityFailure(port, state, only.deploymentId, instanceId);
+      if (refusedIdentity !== null) {
+        return resolve(port, state, { kind: "fanOut", entries: [port.failedEntry(port.startReceiver(only.deploymentId, only.startEvent), refusedIdentity)] });
+      }
       return withPhase(state, { kind: "rootStart", deploymentId: only.deploymentId, startEvent: only.startEvent, instanceId,
         request: port.messageStart(current.command, instanceId, only.startEvent, only.channel), consumes: null });
     }
@@ -836,7 +873,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
       // The started entry is a receiver the bound counts (`Kernel.Population.Signals.cascadeCommitted`).
       const budget = capacity - 1;
       return withPhase({ ...state, timers }, fanningOut(port, current, port.cascadeBegin(commandIdOfFlight(current), outcome.instanceId,
-        outcome.intents, budget), budget, { kind: "fanOut", prefix: [entry] }, canonicalBytes(phase.instanceId)), { reached: current.reached + 1 });
+        outcome.intents, budget), budget, { kind: "fanOut", prefix: [entry] }), { reached: current.reached + 1 });
     }
     case "fanOut": {
       const next = port.fanOutNext(phase.machine);
@@ -849,12 +886,11 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
       const reached = current.reached + 1;
       // A receiver that committed was reached only with room for its entry (`fanOutAction`); one that did not commits
       // nothing, so when its entry leaves no room the fan-out stops at it instead.
-      const unless = (entry: Wire, instanceIdBytes: number): Phase<M> | null =>
-        roomFor(port, state, phase, entryBytes(port, entry), instanceIdBytes, limit) ? null : spent(port, phase);
-      const record = (entry: Wire, intents: readonly Wire[], emitter: string, instanceIdBytes = 0): IngressState<M> =>
-        withPhase(state, recorded(port, phase, entry, intents, emitter, instanceIdBytes), { reached });
+      const unless = (entry: Wire): Phase<M> | null => roomFor(port, state, phase, entryBytes(port, entry), limit) ? null : spent(port, phase);
+      const record = (entry: Wire, intents: readonly Wire[], emitter: string): IngressState<M> =>
+        withPhase(state, recorded(port, phase, entry, intents, emitter), { reached });
       const uncommitted = (entry: Wire, extra: Partial<Pick<InFlight<M>, "routes">> = {}): IngressState<M> =>
-        withPhase(state, unless(entry, 0) ?? recorded(port, phase, entry, [], ""), { reached, ...extra });
+        withPhase(state, unless(entry) ?? recorded(port, phase, entry, [], ""), { reached, ...extra });
       if (next.view.kind === "occurrence") {
         const target = port.receiverTarget(next.receiver);
         const key = occurrenceKey(next.view.occurrence);
@@ -878,7 +914,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
         ? port.startedInstanceId(commandIdOfFlight(current), next.view.deploymentId, next.view.startEvent)
         : port.emissionStartedId(next.emission, commandIdOfFlight(current), next.view.deploymentId, next.view.startEvent);
       if (outcome.kind === "committed") {
-        return record(port.startedEntry(summary, instanceId, next.view.startEvent), outcome.intents, outcome.instanceId, canonicalBytes(instanceId));
+        return record(port.startedEntry(summary, instanceId, next.view.startEvent), outcome.intents, outcome.instanceId);
       }
       return uncommitted(port.failedEntry(next.receiver, startFailure(port, outcome)));
     }

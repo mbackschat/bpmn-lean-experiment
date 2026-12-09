@@ -11,6 +11,7 @@ import {
   admitWaiting,
   advance,
   answer,
+  deploymentCandidate,
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
@@ -91,7 +92,7 @@ export class MemoryPopulation<P, S, M> {
   /** Register a deployment of `program`, or one admission refused with `refused`. */
   deploy(deploymentRequestId: string, digest: string, program: P | { readonly refused: string }, atMs: number): DeploymentAnswer {
     const candidate = typeof program === "object" && program !== null && "refused" in program
-      ? program : { summary: this.port.deploymentSummary(program as P), identifierBytes: this.port.identifierBytes(program as P) };
+      ? program : deploymentCandidate(this.port, program as P);
     const [ingress, deployed] = registerDeployment(this.port, this.frame, this.ingress, deploymentRequestId, digest, candidate, atMs);
     this.ingress = ingress;
     if ("deploymentId" in deployed && !("refused" in candidate)) this.programs.set(deployed.deploymentId, program as P);

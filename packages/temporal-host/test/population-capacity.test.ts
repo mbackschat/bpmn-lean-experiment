@@ -19,6 +19,7 @@ const { MemoryPopulation, heldChains } = await import(new URL("../dist/populatio
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
 const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
+const answer = await import(new URL("../dist/population-answer.js", import.meta.url).href) as typeof import("../src/population-answer.ts");
 const { populationCapacity } = population;
 
 const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
@@ -82,4 +83,71 @@ test("a firing that would list a 4,097th ledger entry is refused with the ledger
   assert.deepEqual(fire(memory, 4_098, 4_100 * hourMs), { kind: "rejected", code: population.timerLedgerCapacityCode });
   assert.ok(started(fire(memory, 1, 4_100 * hourMs)), "the first occurrence moves the watermark past every listed one");
   assert.equal(timerLedger.timerLedgerEntries(memory.ingress.timers), 1);
+});
+
+/** A process a Signal *go* starts and that then waits for the Signal *stop*, so its chain stays registered. */
+const signalStartXml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:signal id="Go" name="go"/><bpmn:signal id="Stop" name="stop"/>
+  <bpmn:process id="Started" isExecutable="true">
+    <bpmn:startEvent id="OnGo"><bpmn:signalEventDefinition signalRef="Go"/></bpmn:startEvent>
+    <bpmn:sequenceFlow id="f1" sourceRef="OnGo" targetRef="Wait"/>
+    <bpmn:intermediateCatchEvent id="Wait"><bpmn:signalEventDefinition signalRef="Stop"/></bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="f2" sourceRef="Wait" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`;
+
+const identityBound = binding.populationPort.identityBytes;
+
+/** The command ID whose population start names an instance identity of exactly `bytes` UTF-8 bytes. */
+function commandIdFor(bytes: number): string {
+  let commandId = "";
+  while (Buffer.byteLength(binding.populationPort.startedInstanceId(commandId, 1, "OnGo")) < bytes) commandId += "c";
+  assert.equal(Buffer.byteLength(binding.populationPort.startedInstanceId(commandId, 1, "OnGo")), bytes);
+  return commandId;
+}
+
+function broadcast(memory: ReturnType<typeof hourlyPopulation>, commandId: string) {
+  const command = { kind: "broadcast", commandId, variables: [], address: { signalRef: { id: "Go", namespace: "urn:t" } } };
+  return resolutionOf(memory.command(commandId, "broadcast", command, commandId, 0)) as { entries: { kind: string; code?: string }[] };
+}
+
+// OD14: the fan-out reserves the stop entry of an identity at the deployment's bound, so no identity it names may be
+// longer, a started one included.
+test("a population start naming an identity past its deployment's bound is recorded failed with the identity code, one at it starts", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  const signalled = await program(signalStartXml);
+  memory.deploy("d", "digest", signalled, 0);
+  const bound = identityBound(signalled);
+  assert.equal(broadcast(memory, commandIdFor(bound)).entries[0]?.kind, "started");
+  const past = broadcast(memory, commandIdFor(bound + 1)).entries[0];
+  assert.deepEqual([past?.kind, past?.code], ["failed", population.instanceIdentityBoundCode]);
+});
+
+test("a chain registering an identity past its deployment's bound is refused with the identity code, one at it registers", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  const signalled = await program(signalStartXml);
+  memory.deploy("d", "digest", signalled, 0);
+  const bound = identityBound(signalled);
+  const startAs = (instanceId: string) => {
+    const step = kernelPort.step(signalled, null, kernelPort.decodeStimulus({ kind: "start", commandId: instanceId, instanceId, startEvent: "OnGo", variables: [] }).input);
+    if (!step.committed) throw new Error(`the start did not commit: ${step.code}`);
+    memory.committed(instanceId, 1, signalled, step.state, instanceId);
+  };
+  startAs("x".repeat(bound));
+  assert.equal(memory.halts.get("x".repeat(bound)), undefined);
+  assert.equal(memory.ingress.registrations.length, 1);
+  startAs("é".repeat(Math.ceil((bound + 1) / 2)));
+  assert.equal(memory.halts.get("é".repeat(Math.ceil((bound + 1) / 2))), population.instanceIdentityBoundCode);
+  assert.equal(memory.ingress.registrations.length, 1, "the refused chain holds no registration");
+});
+
+test("the fan-out's stop reserve is the entry of an identity at the deployments' bound, however short the registered ones", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  const signalled = await program(signalStartXml);
+  memory.deploy("d", "digest", signalled, 0);
+  const identifiers = binding.populationPort.identifierBytes(signalled);
+  // Escaping makes a control character six bytes of canonical JSON: the most UTF-8 bytes of identity can take.
+  const reserve = binding.populationPort.stopEntryBytes(6 * identityBound(signalled) + 2, identifiers);
+  assert.equal(answer.stopRoom(binding.populationPort, memory.ingress), reserve);
 });

@@ -11,28 +11,26 @@ import type { JsonValue, PopulationPort, ResolutionParts, Wire } from "./port.js
 /**
  * What a fan-out's entries make of its item's settled ledger entry, kept as each is recorded so none is measured twice:
  * `growth` is that entry's bytes were it to settle now, less the identifiers its queue entry carried (`answerReserve`),
- * `listBytes` what the entry list adds with its first entry (a committed delivery leaves out an empty `cascade`), and
- * `instanceIdBytes` the longest identity of an instance the fan-out started, which a later receiver may name.
+ * and
+ * `listBytes` what the entry list adds with its first entry (a committed delivery leaves out an empty `cascade`).
  */
 export interface AnswerBytes {
   readonly growth: number;
   readonly entries: number;
   readonly listBytes: number;
-  readonly instanceIdBytes: number;
 }
 
 /** The bytes a committed delivery's resolution adds with a first cascade entry: `,"cascade":[]` around it. */
 const cascadeListBytes = canonicalBytes({ kind: "", cascade: [] }) - canonicalBytes({ kind: "" });
 
 /** The fan-out of `machine` as its item's answer begins: measured once, with the entries `finish` already holds. */
-export function fanningOut<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>, machine: M, budget: number, finish: Finish,
-  instanceIdBytes = 0): Phase<M> {
+export function fanningOut<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>, machine: M, budget: number, finish: Finish): Phase<M> {
   const item = current.item;
   if (finish.kind === "emit") {
     if (item.kind !== "emit") throw new TypeError("only an emit cascades its hand-off");
     const { workflowId, commandId } = item.reference;
     const growth = canonicalBytes({ kind: "emit", workflowId, commandId, entries: [] }) - canonicalBytes(workflowId) - canonicalBytes(commandId);
-    return { kind: "fanOut", machine, budget, finish, spent: false, answer: { growth, entries: 0, listBytes: 0, instanceIdBytes } };
+    return { kind: "fanOut", machine, budget, finish, spent: false, answer: { growth, entries: 0, listBytes: 0 } };
   }
   if (item.kind !== "command" || current.view === null) throw new TypeError("only a command resolves");
   const parts: ResolutionParts = finish.kind === "fanOut"
@@ -45,7 +43,7 @@ export function fanningOut<P, S, M>(port: PopulationPort<P, S, M>, current: InFl
     canonicalBytes(item.commandId) - canonicalBytes(item.digest);
   const entries = finish.kind === "fanOut" ? finish.prefix.length : 0;
   return { kind: "fanOut", machine, budget, finish, spent: false,
-    answer: { growth, entries, listBytes: finish.kind === "committed" ? cascadeListBytes : 0, instanceIdBytes } };
+    answer: { growth, entries, listBytes: finish.kind === "committed" ? cascadeListBytes : 0 } };
 }
 
 /** `bytes` with one more entry of `entryBytes`. */
@@ -58,30 +56,38 @@ export function entryBytes<P, S, M>(port: PopulationPort<P, S, M>, entry: Wire):
 }
 
 /**
- * The largest stop entry a later receiver may need: its instance is a registered chain's or one this fan-out started,
- * and its element or start event one of a registered program's (`RegistryEntry.identifierBytes`).
+ * The largest stop entry a later receiver may need: its instance identity within a registered program's bound, which
+ * every registration, population start and Call keeps (OD14), and its element or start event one of a registered
+ * program's (`RegistryEntry.identifierBytes`). A fan-out cannot see every registration a sharded registry holds, so the
+ * reserve reads the bound, never the identities registered.
  */
-export function stopRoom<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, instanceIdBytes: number): number {
-  const instances = state.registrations.reduce((longest, entry) => Math.max(longest, canonicalBytes(entry.processInstanceId)), instanceIdBytes);
+export function stopRoom<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): number {
+  const identities = state.registry.reduce((longest, entry) => Math.max(longest, entry.identityBytes), 0);
   const identifiers = state.registry.reduce((longest, entry) => Math.max(longest, entry.identifierBytes), 0);
-  return port.stopEntryBytes(instances, identifiers);
+  return port.stopEntryBytes(identityCanonicalBytes(identities), identifiers);
+}
+
+/**
+ * The most canonical bytes an identity of `utf8Bytes` UTF-8 bytes takes: a control character is one byte that JSON
+ * escapes as six (`\u001f`), and no character takes more bytes escaped than that per byte of its UTF-8.
+ */
+function identityCanonicalBytes(utf8Bytes: number): number {
+  return 6 * utf8Bytes + canonicalBytes("");
 }
 
 /**
  * Whether the fan-out may record an entry of `bytes` and still stop at any later receiver within `limit`, the most an
  * answer may grow the ingress (`answerReserve`), which keeps a command's `populationResult` within the Query bound.
- * `instanceIdBytes` is the identity the entry's receiver starts, if any.
  */
 export function roomFor<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, phase: Extract<Phase<M>, { kind: "fanOut" }>,
-  bytes: number, instanceIdBytes: number, limit: number): boolean {
-  const started = Math.max(phase.answer.instanceIdBytes, instanceIdBytes);
-  return withEntry(withEntry(phase.answer, bytes), stopRoom(port, state, started)).growth <= limit;
+  bytes: number, limit: number): boolean {
+  return withEntry(withEntry(phase.answer, bytes), stopRoom(port, state)).growth <= limit;
 }
 
 /** Whether a fan-out just begun could stop at its first receiver within `limit`; one that could not is refused before any. */
 export function stoppable<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, phase: Phase<M>, limit: number): boolean {
   if (phase.kind !== "fanOut") return true;
-  return withEntry(phase.answer, stopRoom(port, state, phase.answer.instanceIdBytes)).growth <= limit;
+  return withEntry(phase.answer, stopRoom(port, state)).growth <= limit;
 }
 
 /** The fan-out with no receiver left to spend, so it stops at the receiver it was about to reach, by the answer's bytes. */
@@ -91,8 +97,6 @@ export function spent<P, S, M>(port: PopulationPort<P, S, M>, phase: Extract<Pha
 
 /** The phase with the entry `entry` recorded for the receiver it reached, measured once. */
 export function recorded<P, S, M>(port: PopulationPort<P, S, M>, phase: Extract<Phase<M>, { kind: "fanOut" }>, entry: Wire,
-  intents: readonly Wire[], emitter: string, instanceIdBytes = 0): Phase<M> {
-  const answer = withEntry(phase.answer, entryBytes(port, entry));
-  return { ...phase, machine: port.fanOutRecord(phase.machine, entry, intents, emitter),
-    answer: { ...answer, instanceIdBytes: Math.max(answer.instanceIdBytes, instanceIdBytes) } };
+  intents: readonly Wire[], emitter: string): Phase<M> {
+  return { ...phase, machine: port.fanOutRecord(phase.machine, entry, intents, emitter), answer: withEntry(phase.answer, entryBytes(port, entry)) };
 }

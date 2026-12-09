@@ -53,6 +53,7 @@ import {
   answer,
   commandRefusal,
   configurationConflict,
+  deploymentCandidate,
   deploymentOf,
   emptyIngress,
   enqueueCommand,
@@ -189,7 +190,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const program = kernel.decodeProgram(request.program);
       const refusal = kernel.admit(program);
       const candidate = refusal === null
-        ? { summary: port.deploymentSummary(program), identifierBytes: port.identifierBytes(program) } : { refused: refusal };
+        ? deploymentCandidate(port, program) : { refused: refusal };
       // One instant for both evaluations: Workflow time advances across the Activity's await, and the answer's
       // `deployedAtMs` must be the one the registry records and `deployment` reports.
       const atMs = Date.now();

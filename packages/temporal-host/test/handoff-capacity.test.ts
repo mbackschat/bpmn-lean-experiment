@@ -166,7 +166,7 @@ test("while the ingress rolls over, an admission is refused once the whole carry
   const machinePort = port({ machineWire: (machine: Wire) => machine });
   const window: IngressState = { ...population.emptyIngress, tickets: 1, current: { item, ordinal: 0, atMs: 0, command: null, view: null,
     phase: { kind: "fanOut", machine: "m".repeat(300_000), budget: 1, finish: { kind: "emit" },
-      answer: { growth: 0, entries: 0, listBytes: 0, instanceIdBytes: 0 }, spent: false }, routes: [], reached: 0 } };
+      answer: { growth: 0, entries: 0, listBytes: 0 }, spent: false }, routes: [], reached: 0 } };
   assert.notEqual(carry.fittedIngress(machinePort, frame, window), null, "the carry fits as the rollover begins");
   const command = { kind: "broadcast", payload: "p".repeat(50_000) };
   const fill = (admits: (candidate: IngressState) => boolean) => {
@@ -211,7 +211,7 @@ test("three repeats of a command whose answer filled the Query bound settle in o
 // request would take it and find the started Workflow holding this program.
 test("a deployment the ingress no longer takes once its Workflow started is refused and still consumes its ordinal", () => {
   const registry = port({ emptyRegistry: null, registerSummary: (_registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: null }) });
-  const candidate = { summary: "s".repeat(1_000), identifierBytes: 1 };
+  const candidate = { summary: "s".repeat(1_000), identifierBytes: 1, identityBytes: 1 };
   const base = restingAt(admissible - 5_000);
   const [first, deployed] = population.registerDeployment(registry, frame, base, "late", "d", candidate, 0);
   assert.ok(first !== base && "deploymentId" in deployed, "the first evaluation registers it");
