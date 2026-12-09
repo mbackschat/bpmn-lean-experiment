@@ -99,6 +99,12 @@ verify_differential() {
   ./scripts/pnpm.sh run test:differential:built
 }
 
+# The schedule oracle's seeded hunt, its own hosted slice; `all` leaves it out, since `differential` already runs its
+# fixed rows and seed, and the hunt's value is a seed no earlier run drew.
+verify_schedule_oracle() {
+  ./scripts/pnpm.sh run test:schedule-oracle:hosted:built
+}
+
 # Every hosted lane runs before the stage fails, so one lane's failure never hides another's witnesses.
 verify_temporal() {
   temporal_status=0
@@ -131,7 +137,8 @@ case "${1:-all}" in
   lean-growth) verify_lean_growth ;;
   runtime) verify_common; verify_runtime ;;
   differential) build_verification_typescript; verify_differential ;;
+  schedule-oracle) build_verification_typescript; verify_schedule_oracle ;;
   temporal) verify_temporal ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-growth|runtime|differential|temporal|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-growth|runtime|differential|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
 esac

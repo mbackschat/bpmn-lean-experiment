@@ -52,9 +52,10 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.match(showcaseWorkflow, /test:pre-push:showcase/u);
   assert.match(uiWorkflow, /test:pre-push:ui/u);
   assert.match(verifyWorkflow, /node scripts\/ci-change-selection\.ts/u);
-  assert.equal(matches(verifyWorkflow, /if: needs\.changes\.outputs\.product1 == 'true'/gu), 8);
+  assert.equal(matches(verifyWorkflow, /if: needs\.changes\.outputs\.product1 == 'true'/gu), 9);
   assert.match(verifyWorkflow, /^  verify_lean:$/mu);
   assert.match(verifyWorkflow, /^  verify_differential:$/mu);
+  assert.match(verifyWorkflow, /^  verify_schedule_oracle:$/mu);
   assert.match(verifyWorkflow, /^  verify_lean_checks:$/mu);
   // Guard 22's growth probe builds its own clone, so it waits for no other Lean job.
   assert.match(verifyWorkflow, /^  verify_lean_growth:$/mu);
@@ -76,7 +77,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.match(verifyWorkflow, /run: \.\/scripts\/verify\.sh temporal\n/u);
   assert.match(verifyWorkflow, /run: \.\/scripts\/verify\.sh pipeline\n/u);
   assert.match(verifyWorkflow, /name: verify-complete/u);
-  assert.match(verifyWorkflow, /test "\$\{\{ needs\.changes\.outputs\.product1 \}\}" = "false" \|\| \{\n            test "\$\{\{ needs\.verify_lean\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_checks\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_growth\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_bound\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_runtime\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_pipeline\.result \}\}" = "success"\n          \}/u);
+  assert.match(verifyWorkflow, /test "\$\{\{ needs\.changes\.outputs\.product1 \}\}" = "false" \|\| \{\n            test "\$\{\{ needs\.verify_lean\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_checks\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_growth\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_bound\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_runtime\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_schedule_oracle\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_pipeline\.result \}\}" = "success"\n          \}/u);
   assert.doesNotMatch(uiWorkflow, /test:platform-operations-checkpoint/u);
   assert.doesNotMatch(platformWorkflow, /playwright|chromium|test:ui-quality/iu);
   assert.doesNotMatch(platformWorkflow, /postgres(?:ql)?:18\.4|BPMN_TEST_POSTGRES_URL/iu);

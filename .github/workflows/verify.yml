@@ -611,6 +611,68 @@ jobs:
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
           test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
 
+
+  # The schedule oracle (packages/differential/test/schedule-oracle.hosted-test.ts): admission's order-invariance refusals
+  # against every queue order of seeded generated shapes and of the admitted corpus scenarios; the seed rotates with the run
+  # and is printed first, so a failure replays with SCHEDULE_ORACLE_SEED. The 15-minute hunt plus build stays below 70%.
+  verify_schedule_oracle:
+    name: verify schedule oracle
+    needs: changes
+    if: needs.changes.outputs.product1 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Require clean committed HEAD
+        run: node scripts/clean-committed-head.ts
+
+      - name: Hunt order races
+        env:
+          CI: "true"
+          SCHEDULE_ORACLE_SECONDS: "900"
+        run: ./scripts/verify.sh schedule-oracle
+
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 30
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   verify_temporal:
     name: verify Temporal
     needs:
@@ -841,6 +903,7 @@ jobs:
       - verify_lean_bound
       - verify_runtime
       - verify_differential
+      - verify_schedule_oracle
       - verify_temporal
       - verify_pipeline
       - replace_cib_evidence
@@ -859,6 +922,7 @@ jobs:
           echo "Lean growth probe result: ${{ needs.verify_lean_growth.result }}"
           echo "runtime verification result: ${{ needs.verify_runtime.result }}"
           echo "differential verification result: ${{ needs.verify_differential.result }}"
+          echo "schedule oracle result: ${{ needs.verify_schedule_oracle.result }}"
           echo "Temporal verification result: ${{ needs.verify_temporal.result }}"
           echo "integration verification result: ${{ needs.verify_pipeline.result }}"
           echo "CIB evidence replay result: ${{ needs.replace_cib_evidence.result }}"
@@ -869,6 +933,7 @@ jobs:
             test "${{ needs.verify_lean_bound.result }}" = "success"
             test "${{ needs.verify_runtime.result }}" = "success"
             test "${{ needs.verify_differential.result }}" = "success"
+            test "${{ needs.verify_schedule_oracle.result }}" = "success"
             test "${{ needs.verify_temporal.result }}" = "success"
             test "${{ needs.verify_pipeline.result }}" = "success"
           }
