@@ -32,7 +32,7 @@ function liveCounts(register: string): Map<string, Count> {
   return counts;
 }
 
-/** The disagreements between the dashboard and the entries; empty when every row matches. */
+/** The disagreements between the dashboard and the entries, and every identifier held by two entries; empty when none. */
 export function dashboardFindings(register: string): string[] {
   const findings: string[] = [];
   const counts = liveCounts(register);
@@ -50,5 +50,10 @@ export function dashboardFindings(register: string): string[] {
     }
   }
   for (const prefix of counts.keys()) if (!lanes.has(prefix)) findings.push(`CIB-${prefix}: no dashboard lane`);
+  // registerStatuses keys by identifier, so a second entry under one identifier would vanish from every guard reading
+  // it; parallel branches each allocated CIB-LIM-0099 (2026-12-09), which only a merge would have joined.
+  const headings = new Map<string, number>();
+  for (const match of register.matchAll(/^### (CIB-[A-Z]+-\d{4})\b/gmu)) headings.set(match[1]!, (headings.get(match[1]!) ?? 0) + 1);
+  for (const [id, count] of headings) if (count > 1) findings.push(`${id}: ${count} entries`);
   return findings;
 }
