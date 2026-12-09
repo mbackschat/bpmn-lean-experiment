@@ -41,10 +41,32 @@ def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=
       -- A job's anchor carries no asynchronous mark of its element.
       | .job, _ => (false, false)
 
+/-- Whether the occurrence `key` is an instance of a Multi-Instance body marked `asyncBefore` whose loop marks no instance
+`asyncBefore`: CIB begins the body and its instances in the body's job (`BpmnParse#parseMultiInstanceLoopCharacteristics`),
+which runs the instance's delegate and fails when it fails (`ExecuteJobHelper.java:56-64`). The kernel crosses the body's
+mark (`marks`), so such an instance's effect records no issuer (`behind`) and its failure, which would fail the body's
+job, is `unsupported` (`Feature.Work.effectResult`, PLAN:J's body job). -/
+def bodyJobInstance (program : Program) (key : OccurrenceKey) : Bool :=
+  match program.element? key.element with
+  | none => false
+  | some element =>
+    match element.envelope? with
+    | none => false
+    | some envelope =>
+      match key.role, envelope.multiInstance with
+      | .element, some loop => envelope.asyncBefore && !loop.asyncBefore
+      | .element, none | .multiInstanceBody, _ | .job, _ => false
+
+/-- Whether the occurrence `key` runs past an `asyncBefore` boundary that begins it: its own mark (`marks`), or its
+body's when it is an instance (`bodyJobInstance`). An effect it opens records no issuer (`Ctx.recordedIssuer`), as CIB's
+job runs unauthenticated (`ExecuteJobsCmd.java:92-101`). -/
+def behind (program : Program) (key : OccurrenceKey) : Bool :=
+  (marks program key).1 || bodyJobInstance program key
+
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
 micro-step's draft. The kernel reads the marks only here and where an effect records its issuer
-(`Feature.Work.asyncBefore`). -/
+(`behind`). -/
 def crossed (program : Program) (state : State) : Bool :=
   let marked (started : List StartedFact) (ended : List (OccurrenceKey × Terminal)) :=
     started.any (fun fact => (marks program fact.occurrence).1) ||

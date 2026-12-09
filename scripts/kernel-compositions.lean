@@ -533,7 +533,7 @@ theorem deferred_of_admit {program : Program} (admitted : AdmissionRegistry.admi
 /-- `Laws.Hooks.recordedIssuer_unmarked` on an admitted `orderInvariant` program. -/
 theorem recordedIssuer_of_admit {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
     (invariant : ctx.program.options.branchSchedule = .orderInvariant) (state : State) (key : OccurrenceKey) :
-    ctx.recordedIssuer state (marks ctx.program key).1 = .ok ctx.issuer :=
+    ctx.recordedIssuer state (behind ctx.program key) = .ok ctx.issuer :=
   Laws.Hooks.recordedIssuer_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant) state key
 
 end KernelCompositions

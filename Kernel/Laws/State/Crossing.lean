@@ -6,7 +6,8 @@ import all Kernel.State.Crossing
 /-! # Laws of crossing a transaction boundary inside an input
 
 What `Kernel.State.Crossing` reads: a program none of whose elements carries a mark no job stands for (`Unmarked`) gives
-every key no mark (`marks_unmarked`), so no input crosses a boundary (`crossed_unmarked`). Admission establishes it under
+every key no mark (`marks_unmarked`) and no occurrence a boundary behind it (`behind_unmarked`), so no input crosses a
+boundary (`crossed_unmarked`). Admission establishes it under
 `BranchSchedule.orderInvariant` (`Laws.AdmissionRegistry.unmarked_of_admit`, root decision OD-1 2026-12-09), so there
 `Step.deferred` and `Ctx.recordedIssuer` read no run order. Nothing executable imports this module.
 -/
@@ -33,6 +34,20 @@ an outgoing flow. `Laws.AdmissionRegistry.unmarked_of_admit` discharges it for e
 theorem marks_unmarked {program : Program} (unmarked : Unmarked program) (key : OccurrenceKey) :
     marks program key = (false, false) := by
   unfold marks
+  split
+  next => rfl
+  next element found =>
+    split
+    next => rfl
+    next envelope enveloped =>
+      obtain ⟨body, instances, before, after⟩ := unmarked found enveloped
+      split <;> simp_all
+
+/-- In a program with no mark no job stands for, no occurrence runs past a boundary that begins it. -/
+theorem behind_unmarked {program : Program} (unmarked : Unmarked program) (key : OccurrenceKey) :
+    behind program key = false := by
+  unfold behind bodyJobInstance
+  rw [marks_unmarked unmarked]
   split
   next => rfl
   next element found =>

@@ -10,7 +10,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { mapping, serviceWork, simpleBoolean } from "./admission-refusal-support.ts";
+import {
+  activity, base, loop, mapping, replace, serviceWork, simpleBoolean, wired, withOptions,
+} from "./admission-refusal-support.ts";
 import { decodeProgram, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
 
 type Json = Record<string, unknown>;
@@ -304,4 +306,40 @@ test("a job fires only at its due time, as a Timer does: another time is not due
   const outcomes = (stimulus: Json): unknown[] => jobJourney(marked(), [stimulus]).map(([, outcome]) => outcome);
   assert.deepEqual(outcomes(at(5)), ["rejected"]);
   assert.deepEqual(outcomes(at(0, 5)), ["committed"]);
+});
+
+test("an instance's effect failing behind an asyncBefore Multi-Instance body is unsupported, where CIB fails the body's job", () => {
+  // CIB runs the body and its instances in one job, whose failure the kernel, crossing the body's mark, cannot answer;
+  // an instance marked `asyncBefore` has its own job, whose failure is the instance's incident (the control).
+  const looped = (instanceMarked: boolean) => {
+    const json = withOptions(replace(base(), "T", activity("T", serviceWork(), {
+      asyncBefore: true, multiInstance: loop({ outputDataItem: null, asyncBefore: instanceMarked }),
+    })), { branchSchedule: "declarationDepthFirst", technicalFailure: "incident", continuationFailure: "incident" });
+    const decoded = decodeProgram(wired(json));
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    return decoded.value;
+  };
+  const answers = (instanceMarked: boolean): unknown[] => {
+    const program = looped(instanceMarked);
+    const result = (activation: number, outcome: Json): Json => ({
+      kind: "effectResult", commandId: `result-${activation}`, outcome,
+      occurrence: { processInstanceId: "I", elementId: "T", activation },
+    });
+    let state = null;
+    const out: unknown[] = [];
+    for (const stimulus of [
+      { kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] },
+      result(1, { kind: "success", outputs: [] }),
+      result(2, { kind: "technicalFailure" }),
+    ]) {
+      const input = stimulusFromJson(stimulus);
+      assert.ok(input.ok, input.ok ? "" : input.refusal);
+      const outcome = step(program, state, input.value[1]);
+      out.push(outcome.ok ? "committed" : outcome.failure);
+      if (outcome.ok) state = outcome.value;
+    }
+    return out;
+  };
+  assert.deepEqual(answers(false), ["committed", "committed", { tag: "unsupported", code: "job.multiInstanceBody" }]);
+  assert.deepEqual(answers(true), ["committed", "committed", "committed"]);
 });

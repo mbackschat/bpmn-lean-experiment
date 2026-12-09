@@ -38,10 +38,32 @@ export function marks(program: Program, key: OccurrenceKey): readonly [boolean, 
 }
 
 /**
+ * Lean's `bodyJobInstance`: whether the occurrence `key` is an instance of a Multi-Instance body marked `asyncBefore`
+ * whose loop marks no instance `asyncBefore`: CIB begins the body and its instances in the body's job, which runs the
+ * instance's delegate and fails when it fails (`ExecuteJobHelper.java:56-64`). The kernel crosses the body's mark, so
+ * such an instance's effect records no issuer (`behind`) and its failure is `unsupported` (`effectResult` in
+ * `feature/work.ts`, PLAN:J's body job).
+ */
+export function bodyJobInstance(program: Program, key: OccurrenceKey): boolean {
+  const found = programElement(program, key.element);
+  const envelope = found === null ? null : elementEnvelope(found);
+  if (envelope === null || !activationRoleIsElement(key.role) || envelope.multiInstance === null) return false;
+  return envelope.asyncBefore && !envelope.multiInstance.asyncBefore;
+}
+
+/**
+ * Lean's `behind`: whether the occurrence `key` runs past an `asyncBefore` boundary that begins it: its own mark
+ * (`marks`), or its body's when it is an instance (`bodyJobInstance`). An effect it opens records no issuer
+ * (`recordedIssuer`), as CIB's job runs unauthenticated (`ExecuteJobsCmd.java:92-101`).
+ */
+export function behind(program: Program, key: OccurrenceKey): boolean {
+  return marks(program, key)[0] || bodyJobInstance(program, key);
+}
+
+/**
  * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
  * completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
- * micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`asyncBefore` in
- * `feature/work.ts`).
+ * micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`behind`).
  */
 export function crossed(program: Program, state: State): boolean {
   const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>

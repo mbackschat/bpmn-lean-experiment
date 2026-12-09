@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+  id="Definitions_ContinuationMultiInstanceBody"
+  targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:multi-instance-body">
+  <bpmn:itemDefinition id="ItemDefinition_String" itemKind="Information" structureRef="xsd:string" isCollection="false" />
+  <bpmn:itemDefinition id="ItemDefinition_StringList" itemKind="Information" isCollection="true" />
+  <bpmn:process id="Process_ContinuationMultiInstanceBody" isExecutable="true">
+    <bpmn:dataObject id="DataObject_Recipients" itemSubjectRef="ItemDefinition_StringList" isCollection="true" />
+    <bpmn:dataObjectReference id="DataObjectReference_Recipients" dataObjectRef="DataObject_Recipients" />
+    <bpmn:startEvent id="Started" />
+    <bpmn:sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Notify" />
+    <bpmn:serviceTask
+      id="Notify"
+      name="Notify recipient"
+      implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="${bpmnLeanEffectHandler}"
+      camunda:asyncBefore="true">
+      <bpmn:ioSpecification id="IoSpecification_Notify">
+        <bpmn:dataInput id="DataInput_Recipients" itemSubjectRef="ItemDefinition_StringList" isCollection="true" />
+        <bpmn:dataInput id="DataInput_Recipient" itemSubjectRef="ItemDefinition_String" isCollection="false" />
+        <bpmn:inputSet id="InputSet_Notify">
+          <bpmn:dataInputRefs>DataInput_Recipients</bpmn:dataInputRefs>
+          <bpmn:dataInputRefs>DataInput_Recipient</bpmn:dataInputRefs>
+          <bpmn:outputSetRefs>OutputSet_Notify</bpmn:outputSetRefs>
+        </bpmn:inputSet>
+        <bpmn:outputSet id="OutputSet_Notify">
+          <bpmn:inputSetRefs>InputSet_Notify</bpmn:inputSetRefs>
+        </bpmn:outputSet>
+      </bpmn:ioSpecification>
+      <bpmn:dataInputAssociation id="DataInputAssociation_Recipients">
+        <bpmn:sourceRef>DataObjectReference_Recipients</bpmn:sourceRef>
+        <bpmn:targetRef>DataInput_Recipients</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataInputAssociation id="DataInputAssociation_Recipient">
+        <bpmn:sourceRef>InputDataItem_Recipient</bpmn:sourceRef>
+        <bpmn:targetRef>DataInput_Recipient</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopDataInputRef>DataInput_Recipients</bpmn:loopDataInputRef>
+        <bpmn:inputDataItem id="InputDataItem_Recipient" name="recipient" itemSubjectRef="ItemDefinition_String" isCollection="false" />
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:serviceTask>
+    <bpmn:sequenceFlow id="Flow_Notified" sourceRef="Notify" targetRef="Close" />
+    <bpmn:userTask id="Close" name="Close notification run" />
+    <bpmn:sequenceFlow id="Flow_Closed" sourceRef="Close" targetRef="Done" />
+    <bpmn:endEvent id="Done" />
+  </bpmn:process>
+</bpmn:definitions>

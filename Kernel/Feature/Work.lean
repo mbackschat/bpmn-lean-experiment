@@ -228,10 +228,10 @@ def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (payload : ActivityPayload)
   let result := if writes.isEmpty then state else state.signal (.write scope writes .outward)
   .ok (result.signal (.complete occurrence.id .outgoing written .outward))
 
-/-- Whether the Activity occurrence `occurrence` begins past its own `asyncBefore` boundary (`marks`), where CIB runs its
-delegate in a job, so its effect records no issuer (`Ctx.recordedIssuer`). -/
+/-- Whether the Activity occurrence `occurrence` begins past an `asyncBefore` boundary, its own or its Multi-Instance
+body's (`behind`), where CIB runs its delegate in a job, so its effect records no issuer (`Ctx.recordedIssuer`). -/
 def asyncBefore (ctx : Ctx) (state : State) (occurrence : Occurrence) : Bool :=
-  (marks ctx.program (state.keyOf occurrence)).1
+  behind ctx.program (state.keyOf occurrence)
 
 /-- An Activity's occurrence began. An input mapping whose source is unavailable makes the InputSet unavailable, and
 the occurrence waits for it ([BPMN 2.0.2 §10.4.2](../../docs/reference/bpmn-2.0.2/README.md)), held in
@@ -397,8 +397,9 @@ which is written to the nearest scope holding each name before the Activity leav
 (`ScriptTaskActivityBehavior.java:56-59`), and its OutputSet, the rest. A BPMN error raises from the Activity with the
 occurrence as host, which leaves only once its catcher is known (`mappedErrorOutputs`): it writes no outputs (BPMN 2.0.2
 §13.3.2) unless the profile maps them on the error path (CIB-EXT-0004, -0009, -0016). A technical failure has no BPMN
-meaning (§13.3.3 defines only a fault) and refuses unless the profile opens an incident (CIB-EXT-0013, CIB-CFG-0008). An
-unsupported result ends the input as `unsupported` with the host's code. -/
+meaning (§13.3.3 defines only a fault) and refuses unless the profile opens an incident (CIB-EXT-0013, CIB-CFG-0008),
+which an instance whose body's job CIB would fail does not (`bodyJobInstance`). An unsupported result ends the input as
+`unsupported` with the host's code. -/
 def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state : State) : Outcome :=
   -- A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09).
   let envelope := (ctx.program.element? item.element).bind (·.envelope?)
@@ -430,6 +431,10 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     | .hostFailure, _ => .error (.unsupported "effect-technical-failure")
     | .incident, none => .error (.semanticFailure .invariant "effect-result-without-effect")
     | .incident, some detail =>
+      if (state.occurrence? item.id.occurrence).any (bodyJobInstance ctx.program <| state.keyOf ·) then
+        -- dynamic-only(mechanism PLAN:J): CIB fails the Multi-Instance body's job, which the kernel crosses (CIB-LIM-0145)
+        .error (.unsupported "job.multiInstanceBody")
+      else
       -- Each failure is the next incident generation of the occurrence, so a command its issuer took from an earlier
       -- incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2 after one retry).
       let effect := { detail with failures := detail.failures + 1 }

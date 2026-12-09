@@ -26,12 +26,12 @@ theorem positionLe_eq (ctx : Ctx) : ctx.positionLe = Issue.notAfter ctx.issuerOr
   simp only [Ctx.positionLe]
 
 /-- In a program with no mark no job stands for, an effect records the running input's issuer, whatever its
-occurrence's key: under `orderInvariant` that is every admitted program (`Laws.AdmissionRegistry.unmarked_of_admit`), so
-the issuer reads no run order (T53's twin). -/
+occurrence's key (`behind`, which `Feature.Work.asyncBefore` reads): under `orderInvariant` that is every admitted
+program (`Laws.AdmissionRegistry.unmarked_of_admit`), so the issuer reads no run order (T53's twin). -/
 theorem recordedIssuer_unmarked {ctx : Ctx} (unmarked : Laws.State.Unmarked ctx.program) (state : State)
-    (key : OccurrenceKey) : ctx.recordedIssuer state (marks ctx.program key).1 = .ok ctx.issuer := by
+    (key : OccurrenceKey) : ctx.recordedIssuer state (behind ctx.program key) = .ok ctx.issuer := by
   unfold Ctx.recordedIssuer
-  split <;> simp_all [Laws.State.marks_unmarked unmarked, Laws.State.crossed_unmarked unmarked]
+  split <;> simp_all [Laws.State.behind_unmarked unmarked, Laws.State.crossed_unmarked unmarked]
 
 /-- An expression evaluated from `scope` reads the variables visible from it and the logical time. -/
 theorem evalContext_eq (state : State) (program : Program) (scope : ScopeOccurrenceId) :

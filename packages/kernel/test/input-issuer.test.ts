@@ -13,7 +13,8 @@ import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-p
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, catchEvent, duration, flow, replace, serviceWork, signalThrow, throwing, userWork, wired, withOptions,
+  activity, append, base, catchEvent, duration, flow, loop, replace, serviceWork, signalThrow, throwing, userWork, wired,
+  withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -51,6 +52,17 @@ const service = (marked = false): Program => {
   return admitted(marked ? withOptions(program, { branchSchedule: "declarationDepthFirst" }) : program);
 };
 
+/**
+ * `S -> T -> E` with `T` a parallel Multi-Instance Service Task, one instance per item, whose body is `asyncBefore`, under
+ * `declarationDepthFirst`: the standards schedule refuses the body's mark (DC8).
+ */
+const bodyMarked = admitted(withOptions(replace(base(), "T", activity("T", serviceWork(), {
+  asyncBefore: true,
+  multiInstance: loop({ outputDataItem: null }),
+})), { branchSchedule: "declarationDepthFirst" }));
+/** A start whose two `items` give `bodyMarked` its two instances. */
+const startItems = (issuer: Json | null = null): Json =>
+  ({ ...startAs(issuer), variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] });
 /** `S -> A -> T -> E`: the abstract Task `A` is `asyncBefore`, and `T` a Service Task behind it. */
 const behindBoundary = admitted({
   ...append(replace(base(), "T", activity("T", serviceWork())), activity("A", "manual", { asyncBefore: true })),
@@ -136,4 +148,9 @@ test("a thrown Signal's intent carries the thrower's issuer", () => {
   assert.deepEqual(committed(run(thrown, null, startAs(alice))).intents.map((intent) => intent.issuer),
     [{ userId: "alice", groupIds: ["clerks"] }]);
   assert.deepEqual(committed(run(thrown, null, startAs())).intents.map((intent) => intent.issuer), [null]);
+});
+
+test("an instance of an asyncBefore Multi-Instance body records no issuer, as CIB's body job runs it unauthenticated", () => {
+  assert.deepEqual(effectDetails(committed(run(bodyMarked, null, startItems(alice)))), [null, null]);
+  assert.deepEqual(effectDetails(committed(run(bodyMarked, null, startItems()))), [null, null]);
 });

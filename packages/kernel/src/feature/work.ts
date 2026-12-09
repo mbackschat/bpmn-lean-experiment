@@ -99,7 +99,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
-  inValueDomain, marks, messageTriggerChannel, type Ctx,
+  behind, bodyJobInstance, inValueDomain, messageTriggerChannel, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
@@ -443,11 +443,12 @@ export const defaultWorkHooks: WorkHooks = {
 };
 
 /**
- * Lean's `asyncBefore`: whether the Activity occurrence `occurrence` begins past its own `asyncBefore` boundary (`marks`),
- * where CIB runs its delegate in a job, so its effect records no issuer (`ctxRecordedIssuer`).
+ * Lean's `asyncBefore`: whether the Activity occurrence `occurrence` begins past an `asyncBefore` boundary, its own or
+ * its Multi-Instance body's (`behind`), where CIB runs its delegate in a job, so its effect records no issuer
+ * (`ctxRecordedIssuer`).
  */
 function asyncBefore(ctx: Ctx, state: State, occurrence: Occurrence): boolean {
-  return marks(ctx.program, keyOf(state, occurrence))[0];
+  return behind(ctx.program, keyOf(state, occurrence));
 }
 
 /**
@@ -806,6 +807,11 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
       return failed(FailureTag.Unsupported, "effect-technical-failure");
     case TechnicalFailure.Incident: {
       if (detail === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-effect");
+      const owner = occurrenceOf(state, item.id.occurrence);
+      if (owner !== null && bodyJobInstance(ctx.program, keyOf(state, owner))) {
+        // dynamic-only(mechanism PLAN:J): CIB fails the Multi-Instance body's job, which the kernel crosses (CIB-LIM-0145)
+        return failed(FailureTag.Unsupported, "job.multiInstanceBody");
+      }
       // Each failure is the next incident generation of the occurrence, so a command its issuer took from an earlier
       // incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2 after one retry).
       const effect = { ...detail, failures: detail.failures + 1 };
