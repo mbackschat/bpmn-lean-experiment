@@ -42,14 +42,12 @@ kept `WellFormed` and `rel` (`Laws.State.BegunFrom`, `Laws.State.RaisesFrom`); a
 `program`, which names the root by the Call's authored identifier, for a present begun Call of the element role, of an
 Activity the program declares, that owns no called root yet (`Laws.Work.WorkOps.enterCalled`). -/
 structure OccursAlongside (program : Program) (rel : State → Prop) : Prop where
-  reserve : ∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope → Reservable program element →
+  /-- A reservation on the counter `role`: a subscription's on its element's own (`Reservable`), a job's anchor on its
+  element's job counter (`Laws.IL.JobAnchorable`). -/
+  reserve : ∀ s element scope role, WellFormed program s → Laws.Step.ScopeStands s scope →
+    (role = .element ∧ Reservable program element ∨ role = .job ∧ Laws.IL.JobAnchorable program element) →
     Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
-    rel (s.reserve element scope).1
-  /-- A job's anchor, reserved on the job counter of an element a job may number on (`Laws.IL.JobAnchorable`). -/
-  reserveJob : ∀ s element scope, WellFormed program s → Laws.Step.ScopeStands s scope →
-    Laws.IL.JobAnchorable program element →
-    Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope → rel s →
-    rel (s.reserve element scope .job).1
+    rel (s.reserve element scope role).1
   occur : ∀ s element scope leave writes rule, WellFormed program s →
     (BoundaryOf program element ∨ PendingIn rel element) →
     Laws.Flow.OccurAnchored (fun t => WellFormed program t ∧ rel t) program s element scope leave → rel s →
@@ -514,7 +512,7 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
     (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
     rel (s.openSubscription kind element scope host passive).1 := by
   refine side.frame (s.reserve element scope).1 _ ?_
-    (occurs.reserve s element scope formed stands reservable anchored kept)
+    (occurs.reserve s element scope .element formed stands (.inl ⟨rfl, reservable⟩) anchored kept)
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
@@ -528,7 +526,7 @@ theorem FrameAlongside.openJob {program : Program} {srel : State → Prop} (side
     (anchored : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s element scope) :
     rel (s.openSubscription kind element scope host passive .job).1 := by
   refine side.frame (s.reserve element scope .job).1 _ ?_
-    (occurs.reserveJob s element scope formed stands anchorable anchored kept)
+    (occurs.reserve s element scope .job formed stands (.inr ⟨rfl, anchorable⟩) anchored kept)
   rw [Laws.State.openSubscription_eq s kind element scope host passive .job, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope .job |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)

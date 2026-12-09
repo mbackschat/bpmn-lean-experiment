@@ -354,8 +354,7 @@ theorem runsFramed_frameAlongside (program : Program) : StoresAlongside program 
 
 /-- Subscriptions' reservations and queued occurrences keep the lane's slot invariant but its numbering. -/
 theorem runsFramed_occursAlongside (program : Program) : OccursAlongside program (RunsFramed program) where
-  reserve s element scope _ _ _ _ kept := reserve_runsFramed s element scope kept
-  reserveJob s element scope _ _ _ _ kept := reserve_runsFramed s element scope kept .job
+  reserve s element scope role _ _ _ _ kept := reserve_runsFramed s element scope kept role
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.carry (.equal rfl rfl rfl rfl)

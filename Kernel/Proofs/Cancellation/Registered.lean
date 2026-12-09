@@ -637,11 +637,8 @@ theorem registeredOps_alongside {rel : State → Prop} (ops : Proofs.Step.Regist
 identity and enters none. -/
 theorem scopesKept_occursAlongside (before : State) (program : Program) :
     OccursAlongside program (ScopesKept before) where
-  reserve s element scope formed _ _ _ kept :=
-    have reserves := Laws.State.reserve_reserves s element scope
-    kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
-  reserveJob s element scope formed _ _ _ kept :=
-    have reserves := Laws.State.reserve_reserves s element scope .job
+  reserve s element scope role formed _ _ _ kept :=
+    have reserves := Laws.State.reserve_reserves s element scope role
     kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
@@ -796,8 +793,7 @@ theorem endsKept_closureAlongside (b : State) (program : Program) :
 (`Kernel.Laws.Step.EndsFrames`). -/
 theorem endsKept_occursAlongside (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) :
     OccursAlongside program (Laws.Step.EndsKept b x) where
-  reserve _ element _ formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem)
-  reserveJob _ element _ formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem .job)
+  reserve _ element _ role formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem role)
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)

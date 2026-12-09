@@ -341,9 +341,8 @@ theorem since_frameAlongside (b : State) (program : Program) :
 `Laws.Step.EndsStep` says, keep the draft's starts and keep every body's record. -/
 theorem since_occursAlongside (b : State) (program : Program) :
     OccursAlongside program fun s => Unstarted b s ∧ Snapshots b s where
-  reserve _ element scope formed stands _ _ kept := ⟨kept.1.reserve formed stands.mem, kept.2.reserve element scope⟩
-  reserveJob _ element scope formed stands _ _ kept :=
-    ⟨kept.1.reserve formed stands.mem .job, kept.2.reserve element scope .job⟩
+  reserve _ element scope role formed stands _ _ kept :=
+    ⟨kept.1.reserve formed stands.mem role, kept.2.reserve element scope role⟩
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩

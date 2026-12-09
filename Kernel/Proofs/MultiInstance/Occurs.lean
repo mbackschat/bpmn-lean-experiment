@@ -64,6 +64,12 @@ theorem reservable_unlooped {program : Program} {element : ElementId} (apart : I
     rw [same] at finds
     simp [LoopOf, finds, bare.1] at looped
 
+/-- An element a reservation on any counter may reserve loops in no program whose identifiers are unique. -/
+theorem reservableOn_unlooped {program : Program} {element : ElementId} {role : ActivationRole} (apart : IdsUnique program)
+    (on : role = .element ∧ Reservable program element ∨ role = .job ∧ Laws.IL.JobAnchorable program element) :
+    ∀ loop, ¬ LoopOf program element loop :=
+  on.elim (fun held => reservable_unlooped apart held.2) fun held => jobAnchorable_unlooped held.2
+
 /-- A reservation pending in a state whose queued signals are among `s`'s, with `s`'s compensation runs, is pending in
 `s`. -/
 theorem pending_of_sublist {s t : State} (signals : ∀ signal ∈ Laws.State.allSignals t, signal ∈ Laws.State.allSignals s)

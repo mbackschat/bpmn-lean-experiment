@@ -85,8 +85,7 @@ theorem keyed_alongside : Alongside program Keyed :=
     runs := fun _ _ _ _ _ held => held }
 
 theorem keyed_occurs : OccursAlongside program Keyed where
-  reserve _ element scope _ _ _ _ held := keyed_reserve held element scope
-  reserveJob _ element scope _ _ _ _ held := keyed_reserve held element scope .job
+  reserve _ element scope role _ _ _ _ held := keyed_reserve held element scope role
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held

@@ -749,8 +749,7 @@ theorem callsFormed_stores (program : Program) : StoresAlongside program (CallsF
 
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the lane invariant. -/
 theorem callsFormed_occursAlongside (program : Program) : OccursAlongside program (CallsFormed program) where
-  reserve _ element _ formed stands _ _ held := held.reserved formed element stands.mem
-  reserveJob _ element _ formed stands _ _ held := held.reserved formed element stands.mem .job
+  reserve _ element _ role formed stands _ _ held := held.reserved formed element stands.mem role
   occur _ element scope leave writes rule _ _ _ held := held.signal (.occur element scope leave writes rule)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := held.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _

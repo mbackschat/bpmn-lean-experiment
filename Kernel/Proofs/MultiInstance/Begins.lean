@@ -465,8 +465,7 @@ pending in a state that kept the relation, none of which loops under a program w
 theorem beginsKept_occursAlongside (program : Program) (T : TreeMap UnitKey Transition compare) (log : RunLog)
     (unit : UnitKey) :
     OccursAlongside program (BeginsKept program T log unit) where
-  reserve s _ scope _ _ reservable _ held := held.reserve (fun apart => reservable_unlooped apart reservable) scope
-  reserveJob s _ scope _ _ anchorable _ held := held.reserve (fun _ => jobAnchorable_unlooped anchorable) scope .job
+  reserve s _ scope role _ _ on _ held := held.reserve (fun apart => reservableOn_unlooped apart on) scope role
   occur s element scope leave writes rule _ named _ held := held.signal _ fun apart other inside => by
     rw [List.mem_singleton.mp inside]
     exact named.elim (boundaryOf_unlooped apart) (PendingIn.unlooped fun _ kept => (kept apart).1.occurs)

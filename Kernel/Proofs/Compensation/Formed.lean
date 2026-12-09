@@ -788,8 +788,7 @@ where a throw queues its compensation or raises: its trigger is fresh (`thrower_
 the thrower's, was issued. -/
 theorem formed_occursAlongside (program : Program) (precedes : Compensable → Compensable → Prop) :
     OccursAlongside program (Formed precedes) where
-  reserve s element scope well _ _ _ kept := kept.reserve well element scope
-  reserveJob s element scope well _ _ _ kept := kept.reserve well element scope .job
+  reserve s element scope role well _ _ _ kept := kept.reserve well element scope role
   occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate s scope activity trigger leave element at_ resumed _ source _ kept :=
     formed_compensate program precedes s scope activity trigger leave element at_ resumed source kept

@@ -493,10 +493,8 @@ theorem placedStores (program : Program) : StoresAlongside program (Placing prog
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the placement lane under
 its premise. -/
 theorem placedOccursAlongside (program : Program) : OccursAlongside program (Placing program) where
-  reserve _ _ _ formed stands _ anchored held refs := (held refs).reserved formed (stands_present stands)
-    (anchored_placed refs formed (held refs) (anchored.mono (placing_held refs)) (stands_present stands))
-  reserveJob _ _ _ formed stands _ anchored held refs := (held refs).reserved formed (stands_present stands)
-    (anchored_placed refs formed (held refs) (anchored.mono (placing_held refs)) (stands_present stands)) .job
+  reserve _ _ _ role formed stands _ anchored held refs := (held refs).reserved formed (stands_present stands)
+    (anchored_placed refs formed (held refs) (anchored.mono (placing_held refs)) (stands_present stands)) role
   occur _ _ _ _ _ _ formed _ anchored held refs :=
     (held refs).signalled (.ofOccur (occurAnchored_placed refs formed (held refs) anchored))
   compensate s _ _ _ _ _ _ _ _ cleared anchored held refs := by

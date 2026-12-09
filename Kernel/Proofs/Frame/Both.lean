@@ -135,12 +135,9 @@ theorem alongside_both (a : Alongside program A) (b : Alongside program B) : Alo
 /-- `OccursAlongside` of two properties together. -/
 theorem occursAlongside_both (a : OccursAlongside program A) (b : OccursAlongside program B) :
     OccursAlongside program fun s => A s ∧ B s where
-  reserve s element scope formed stands reservable anchored held :=
-    ⟨a.reserve s element scope formed stands reservable (anchored.mono left) held.1,
-      b.reserve s element scope formed stands reservable (anchored.mono right) held.2⟩
-  reserveJob s element scope formed stands anchorable anchored held :=
-    ⟨a.reserveJob s element scope formed stands anchorable (anchored.mono left) held.1,
-      b.reserveJob s element scope formed stands anchorable (anchored.mono right) held.2⟩
+  reserve s element scope role formed stands on anchored held :=
+    ⟨a.reserve s element scope role formed stands on (anchored.mono left) held.1,
+      b.reserve s element scope role formed stands on (anchored.mono right) held.2⟩
   occur s element scope leave writes rule formed origin anchored held :=
     ⟨a.occur s element scope leave writes rule formed (origin.imp_right (pendingIn_mono fun _ both => both.1))
         (anchored.mono left) held.1,

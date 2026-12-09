@@ -211,8 +211,7 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
 
 /-- Subscriptions' reservations, queued occurrences, compensations and raises, and a Call's entry keep `Continued`. -/
 theorem continued_occursAlongside (program : Program) : OccursAlongside program Continued where
-  reserve _ element scope formed _ _ _ kept := kept.reserve formed element scope
-  reserveJob _ element scope formed _ _ _ kept := kept.reserve formed element scope .job
+  reserve _ element scope role formed _ _ _ kept := kept.reserve formed element scope role
   occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate _ _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
