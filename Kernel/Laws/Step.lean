@@ -423,7 +423,6 @@ theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state nex
     (ran : begin hooks ctx request state = .ok next) :
     ∃ sourceType begun occurrence entered, ctx.program.sourceType? request.element = some sourceType ∧
       state.beginOccurrence request (roleOf ctx.program request) sourceType = (begun, occurrence) ∧
-      occurrence.role ≠ .job ∧
       dispatch hooks ctx occurrence { inner := request.inner } request.trigger begun = .ok entered ∧
       writeStart hooks ctx occurrence.id request.writes entered = .ok next := by
   unfold begin at ran
@@ -431,11 +430,8 @@ theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state nex
   · rename_i sourceType known
     obtain ⟨_, _, ran⟩ := bind_ok ran
     dsimp only at ran
-    split at ran
-    · cases ran
-    rename_i unjob
     obtain ⟨entered, dispatched, written⟩ := bind_ok (deferred_ok ran)
-    exact ⟨sourceType, _, _, entered, known, by simp, fun same => unjob (by rw [same]; rfl), dispatched, written⟩
+    exact ⟨sourceType, _, _, entered, known, by simp, dispatched, written⟩
   · simp at ran
 
 /-- A begin writes no start values, or writes them outward from the scope occurrence its occurrence owns. -/

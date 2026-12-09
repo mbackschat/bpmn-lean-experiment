@@ -425,7 +425,7 @@ private theorem Begins.keyNew {before after : State} {request : BeginRequest} {r
   rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | fresh
   · obtain ⟨_, facts⟩ := (admitted reserved.id (by simp only [names, reservation.named, Option.toList_some,
       List.cons_append, List.nil_append, List.mem_cons, Option.mem_toList, true_or])).1
-    obtain ⟨unbegun, _, instance_⟩ := facts reserved reservation.member rfl
+    obtain ⟨unbegun, _, instance_, _⟩ := facts reserved reservation.member rfl
     have keyed : key before begun = key before reserved := by
       simp only [key, begins.scope, instance_ stands, reservation.element, reservation.activation, reservation.role]
     rw [keyed]
@@ -436,7 +436,7 @@ private theorem Begins.keyNew {before after : State} {request : BeginRequest} {r
     · exact (formed.occurrencesCounted reserved reservation.member).congr reservation.activations (begins.table formed.issuer)
   · obtain ⟨_, facts⟩ := (admitted reserved.id (by simp only [names, rekeyed.named, Option.toList_some,
       List.cons_append, List.nil_append, List.mem_cons, Option.mem_toList, true_or])).1
-    obtain ⟨unbegun, _, instance_⟩ := facts reserved rekeyed.member rfl
+    obtain ⟨unbegun, _, instance_, _⟩ := facts reserved rekeyed.member rfl
     have keyed : key before begun = key before reserved := by
       simp only [key, begins.scope, instance_ stands, rekeyed.element, rekeyed.activation, rekeyed.role]
     rw [keyed]
@@ -506,6 +506,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
+    (unjob : role ≠ .job)
     (covered : BeginCovered before request) (busy : BusyCounted after) (reach : ReachCounted after)
     (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap) :
     WellFormed program after := by
@@ -801,8 +802,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
         refine ⟨issued _ below, fun occurrence member same => ?_⟩
         rcases members occurrence member with rfl | ⟨old, _⟩
         · exact absurd (same ▸ named) (unclaimed other queuedBefore)
-        · obtain ⟨unbegun, free, instance_⟩ := facts occurrence old same
-          refine ⟨unbegun, by simpa only [begins.items, ne_eq] using free, fun present => ?_⟩
+        · obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence old same
+          refine ⟨unbegun, by simpa only [begins.items, ne_eq] using free, fun present => ?_, unjob⟩
           rw [begins.instances, begins.instances]
           exact instance_ (by simpa only [scopeIds, List.mem_map, begins.scopes] using present)
       signalsApart := by simpa only [begins.signals] using formed.claimed.signalsApart
@@ -848,13 +849,13 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       · exact .inl fun event => fresh.roled.trans (roled (fresh.element ▸ event))
     · exact .inr ⟨found, old, rfl, rfl⟩
   case bodyRoles =>
-    refine formed.bodyRoles.transport fun found inside body => ?_
+    refine formed.bodyRoles.transport fun found inside _ => ?_
     rcases members found inside with rfl | ⟨old, _⟩
     · rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | fresh
       · exact .inr ⟨reserved, reservation.member, reservation.element.symm, reservation.role.symm⟩
       · exact .inr ⟨reserved, rekeyed.member, rekeyed.element.symm, rekeyed.role.symm⟩
       · rw [fresh.element]
-        exact .inl (bodied (fresh.roled.symm.trans body))
+        exact .inl ⟨fun body => bodied (fresh.roled.symm.trans body), fun job => absurd (fresh.roled.symm.trans job) unjob⟩
     · exact .inr ⟨found, old, rfl, rfl⟩
   -- No open item waits on the begun occurrence, as for `AttachedReserved`.
   case issuer => exact begins.issuer formed.issuer

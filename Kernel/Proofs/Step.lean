@@ -77,7 +77,7 @@ theorem exclusiveArrival : ExclusiveArrival := by
   obtain ⟨reached, reachedTarget, begun_⟩ := Laws.Step.arrive_ok arrived
   have same : reached = gateway := Option.some.inj (reachedTarget.symm.trans target)
   subst same
-  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, _, ⟨dispatched, written⟩⟩⟩⟩ := Laws.Step.begin_ok begun_
+  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := Laws.Step.begin_ok begun_
   obtain ⟨_, unwritten⟩ := (Laws.Step.writeStart_ok written).resolve_right fun ⟨nonempty, _⟩ => nonempty (by simp)
   subst unwritten
   have fresh := Laws.State.beginOccurrence_fresh (state := { state with issuing := unit, issueNext := 0 })
@@ -152,7 +152,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     housed := fun _ _ _ formed member => Laws.State.housed_wellFormed formed member
     issued := fun _ _ _ formed member => formed.issued.occurrences _ member
     keyed := fun _ _ formed => formed.distinct.items
-    bodied := fun _ _ occurrence formed member => formed.bodyRoles occurrence member
+    bodied := fun _ _ occurrence formed member => (formed.bodyRoles occurrence member).1
     newest := fun _ s request role sourceType formed => by
       rw [(Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).started]
       simp
@@ -172,8 +172,8 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     endInstance := fun _ le _ _ _ formed recorded => by
       rw [Laws.Step.endInstance_eq]
       exact Laws.State.endInstance_wellFormed formed recorded
-    begin := fun _ _ request role sourceType formed stands admitted roled bodied _ _ =>
-      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 roled bodied admitted.2.2.2,
+    begin := fun _ _ request role sourceType formed stands admitted roled bodied assigned _ =>
+      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 roled bodied (assigned ▸ Laws.Step.roleOf_notJob) admitted.2.2.2,
         Laws.State.begin_entry formed request role sourceType (mem stands) admitted.1 admitted.2.1
           admitted.2.2.1⟩
     reserve := fun _ _ element scope formed stands _ _ => Laws.State.reserve_wellFormed formed element scope (mem stands)
@@ -282,7 +282,7 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openSubscription_wellFormed formed (.job detail) element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (fun _ none => by cases none) false (Laws.State.job_awaits detail) .job
-      (fun evented => by rw [anchorable.unevented] at evented; cases evented) nofun
+      (fun evented => by rw [anchorable.unevented] at evented; cases evented) nofun fun _ => anchorable.unstarted
 
 /-- Flow's join operations record (`Laws.Flow.JoinOps`) of `WellFormed`, what a join completes having settled. -/
 theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws.State.Settled where

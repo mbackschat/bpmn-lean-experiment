@@ -116,9 +116,6 @@ def begin (hooks : Hooks) (ctx : Ctx) (request : BeginRequest) (state : State) :
   let some sourceType := ctx.program.sourceType? request.element | .error (.semanticFailure .invariant "begin-without-element")
   requireScope state request.scope
   let (state, occurrence) := state.beginOccurrence request (roleOf ctx.program request) sourceType
-  -- A job's anchor numbers on its element's job counter and only its job completes it (`Feature.Subscriptions.fireJob`);
-  -- no begin names one, which this check states in place of a state clause relating begins to anchors.
-  if occurrence.role == .job then .error (.semanticFailure .invariant "job-anchor-begun") else
   deferred ctx.program state do
     let entered ← dispatch hooks ctx occurrence { inner := request.inner } request.trigger state
     writeStart hooks ctx occurrence.id request.writes entered

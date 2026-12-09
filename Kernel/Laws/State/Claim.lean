@@ -274,8 +274,8 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
   obtain ⟨⟨below, facts⟩, ⟨unnamed, uncompleted, unslotted⟩, _⟩ := ready id innerId
   refine ⟨⟨cleared.occurrenceGrows _ below, fun found inside same => ?_⟩, fun request queued => ?_,
     fun leave writes rule completed => ?_, fun completes => unslotted ?_⟩
-  · obtain ⟨unbegun, free, instance_⟩ := facts found ((cleared.occurrences found).mp inside).1 same
-    refine ⟨unbegun, fun item held => free item ((cleared.items item).mp held).1, fun stands => ?_⟩
+  · obtain ⟨unbegun, free, instance_, unjob⟩ := facts found ((cleared.occurrences found).mp inside).1 same
+    refine ⟨unbegun, fun item held => free item ((cleared.items item).mp held).1, fun stands => ?_, unjob⟩
     rw [cleared.instances _ stands, cleared.instances _ (formedAfter.owned.occurrenceScopes found inside)]
     exact instance_ present
   · exact unnamed request (queued.shrink (fun _ member => cleared.signals ▸ member) (fun _ member => cleared.tokensSublist.subset member))
@@ -336,8 +336,8 @@ theorem enterScope_inner {s : State} (formed : WellFormed program s) (element : 
   refine ⟨formedAfter, occurrences, List.mem_map.mpr ⟨_, entryMember, entryId⟩, fun id innerId => ?_⟩
   obtain ⟨⟨below, facts⟩, unnamed, uncompleted, unslotted⟩ := claimable id innerId
   refine ⟨⟨issued _ below, fun found inside same => ?_⟩, ?_⟩
-  · obtain ⟨unbegun, free, instance_⟩ := facts found (occurrences ▸ inside) same
-    refine ⟨unbegun, items ▸ free, fun _ => ?_⟩
+  · obtain ⟨unbegun, free, instance_, unjob⟩ := facts found (occurrences ▸ inside) same
+    refine ⟨unbegun, items ▸ free, fun _ => ?_, unjob⟩
     rw [← entryId, child, kept _ present, kept _ (formed.owned.occurrenceScopes found (occurrences ▸ inside))]
     exact instance_ present
   · exact unclaimed id ⟨unnamed, uncompleted, unslotted⟩

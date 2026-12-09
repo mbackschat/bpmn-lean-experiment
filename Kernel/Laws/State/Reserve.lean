@@ -164,7 +164,8 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     (stands : scope ∈ scopeIds before) (busy : BusyCounted after) (reach : ReachCounted after)
     (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap)
     (roled : ((program.element? element).bind (·.event?)).isSome = true → counter = .element)
-    (unbodied : counter ≠ .multiInstanceBody) :
+    (unbodied : counter ≠ .multiInstanceBody)
+    (unstarted : counter = .job → ((program.element? element).bind (·.start?)).isSome = false) :
     WellFormed program after ∧ ∀ request, Queued after request → reserved.id ∉ names request := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (reserves.instances _)
   have grows : ScopeGrows before after :=
@@ -374,8 +375,8 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
         refine ⟨occurrenceGrows _ below, fun occurrence member same => ?_⟩
         rcases members occurrence member with rfl | old
         · exact absurd (same ▸ below) fresh
-        · obtain ⟨unbegun, free, instance_⟩ := facts occurrence old same
-          refine ⟨unbegun, by simpa only [reserves.items, ne_eq] using free, fun present => ?_⟩
+        · obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence old same
+          refine ⟨unbegun, by simpa only [reserves.items, ne_eq] using free, fun present => ?_, unjob⟩
           rw [reserves.instances, reserves.instances]
           exact instance_ (by simpa only [scopeIds, List.mem_map, reserves.scopes] using present)
       signalsApart := by simpa only [reserves.signals] using formed.claimed.signalsApart
@@ -414,9 +415,10 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     · exact .inl fun evented => reserves.role.trans (roled (reserves.kind ▸ evented))
     · exact .inr ⟨found, old, rfl, rfl⟩
   case bodyRoles =>
-    refine formed.bodyRoles.transport fun found inside body => ?_
+    refine formed.bodyRoles.transport fun found inside _ => ?_
     rcases members found inside with rfl | old
-    · exact absurd (reserves.role.symm.trans body) unbodied
+    · exact .inl ⟨fun body => absurd (reserves.role.symm.trans body) unbodied,
+        fun job => reserves.kind ▸ unstarted (reserves.role.symm.trans job)⟩
     · exact .inr ⟨found, old, rfl, rfl⟩
   case issuer => exact reserves.issuer formed.issuer
   case busy => exact busy
@@ -771,8 +773,8 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
         refine ⟨issued _ below, fun found inside same => ?_⟩
         rcases members found inside with rfl | ⟨old, _⟩
         · exact absurd (same ▸ named) (unnamed request (queuedBefore request queued))
-        · obtain ⟨oldUnbegun, free, instance_⟩ := facts found old same
-          refine ⟨oldUnbegun, by simpa only [starts_.items, ne_eq] using free, fun present => ?_⟩
+        · obtain ⟨oldUnbegun, free, instance_, unjob⟩ := facts found old same
+          refine ⟨oldUnbegun, by simpa only [starts_.items, ne_eq] using free, fun present => ?_, unjob⟩
           rw [starts_.instances, starts_.instances]
           exact instance_ (by simpa only [scopeIds, List.mem_map, starts_.scopes] using present)
       signalsApart := by simpa only [starts_.signals] using formed.claimed.signalsApart

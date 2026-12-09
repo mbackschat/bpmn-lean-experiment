@@ -322,8 +322,8 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       refine ⟨nodup, fun id named => ?_⟩
       obtain ⟨below, facts⟩ := beginnable id named
       refine ⟨below, fun occurrence member same => ?_⟩
-      obtain ⟨unbegun, free, instance_⟩ := facts occurrence member same
-      refine ⟨unbegun, fun item inside => ?_, fun present => by rw [instances, instances]; exact instance_ present⟩
+      obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence member same
+      refine ⟨unbegun, fun item inside => ?_, fun present => by rw [instances, instances]; exact instance_ present, unjob⟩
       obtain ⟨old, oldInside, rfl⟩ := back item inside
       simp only [keeps]
       exact free old oldInside
@@ -706,10 +706,10 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
       refine ⟨nodup, fun id named => ?_⟩
       obtain ⟨issuedBelow, facts⟩ := beginnable id named
       refine ⟨issuedBelow, fun found present same => ?_⟩
-      obtain ⟨unbegun, free, instance_⟩ := facts found present same
+      obtain ⟨unbegun, free, instance_, unjob⟩ := facts found present same
       refine ⟨unbegun, fun waiting inside => ?_, fun stands => by
         rw [instances, instances]
-        exact instance_ stands⟩
+        exact instance_ stands, unjob⟩
       rcases members waiting inside with old | rfl
       · exact free waiting old
       · refine ⟨fun equal => unnamed request queued (equal ▸ named), fun hung => ?_⟩
@@ -793,12 +793,13 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
       occurrence.scope = scope) (passive : Bool)
     (waits : AwaitsTrigger kind) (role : ActivationRole := .element)
     (roled : ((program.element? element).bind (·.event?)).isSome = true → role = .element := by exact fun _ => rfl)
-    (unbodied : role ≠ .multiInstanceBody := by nofun) :
+    (unbodied : role ≠ .multiInstanceBody := by nofun)
+    (unstarted : role = .job → ((program.element? element).bind (·.start?)).isSome = false := by nofun) :
     WellFormed program (s.openSubscription kind element scope host passive role).1 := by
   rw [openSubscription_eq s kind element scope host passive role]
   have reserves := reserve_reserves s element scope role
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
-    (reserves.reach formed.reach) (reserve_refs formed.refs element scope role) roled unbodied
+    (reserves.reach formed.reach) (reserve_refs formed.refs element scope role) roled unbodied unstarted
   generalize s.reserve element scope role = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves reserved unnamed ⊢

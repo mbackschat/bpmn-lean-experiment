@@ -40,7 +40,6 @@ import {
   compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag,
   activationRoleIsBody,
-  activationRoleIsJob,
 } from "./state.js";
 import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
@@ -133,9 +132,6 @@ function begin(hooks: Hooks, ctx: Ctx, request: BeginRequest, state: State): Out
   const missing = requireScope(state, request.scope);
   if (missing !== null) return missing;
   const [begun, occurrence] = beginOccurrence(state, request, roleOf(ctx.program, request), sourceType);
-  // A job's anchor numbers on its element's job counter and only its job completes it (`fireJob`); no begin names one,
-  // which this check states in place of a state clause relating begins to anchors.
-  if (activationRoleIsJob(occurrence.role)) return semanticFailure(SemanticCause.Invariant, "job-anchor-begun");
   const entered = dispatch(hooks, ctx, occurrence, { inner: request.inner }, request.trigger, begun);
   return deferred(ctx.program, begun, entered.ok ? writeStart(hooks, ctx, occurrence.id, request.writes, entered.value) : entered);
 }

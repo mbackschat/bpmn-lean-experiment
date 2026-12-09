@@ -749,14 +749,14 @@ theorem thrower_fresh {program : Program} {precedes : Compensable → Compensabl
     rw [queued, compensation, begins.slots] at inside
     rw [← keyOf]
     rcases begins.source with ⟨reserved, taken⟩ | ⟨reserved, taken⟩ | issued
-    · obtain ⟨unbegun, -, placed⟩ := (began.reserved reserved.id taken.named).2 reserved taken.member rfl
+    · obtain ⟨unbegun, -, placed, -⟩ := (began.reserved reserved.id taken.named).2 reserved taken.member rfl
       have same : triggerKey { processInstanceId := t.instanceOf occurrence.scope, element := occurrence.element,
                                activation := occurrence.activation, role := .element } = Laws.State.key before reserved := by
         unfold triggerKey Laws.State.key
         rw [instances, begins.scope, placed began.scope, taken.element, taken.activation, ← taken.role, began.role]
       rw [same]
       exact holds.2.triggers.unreserved reserved taken.member unbegun trigger inside
-    · obtain ⟨unbegun, -, placed⟩ := (began.reserved reserved.id taken.named).2 reserved taken.member rfl
+    · obtain ⟨unbegun, -, placed, -⟩ := (began.reserved reserved.id taken.named).2 reserved taken.member rfl
       have same : triggerKey { processInstanceId := t.instanceOf occurrence.scope, element := occurrence.element,
                                activation := occurrence.activation, role := .element } = Laws.State.key before reserved := by
         unfold triggerKey Laws.State.key

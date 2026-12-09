@@ -379,8 +379,8 @@ theorem disarm_ready {state : State} {scope : ScopeOccurrenceId} {inner : Option
   have sub := Laws.State.disarm_occurrences state host
   refine ⟨⟨?_, fun o member same => ?_⟩, ?_, fun found member same => lies found (sub.subset member) same⟩
   · rw [Laws.State.disarm_def]; exact issued
-  · obtain ⟨unbegun, free, inst⟩ := facts o (sub.subset member) same
-    refine ⟨unbegun, fun item inside => free item (Laws.State.disarm_items state host inside), fun present => ?_⟩
+  · obtain ⟨unbegun, free, inst, unjob⟩ := facts o (sub.subset member) same
+    refine ⟨unbegun, fun item inside => free item (Laws.State.disarm_items state host inside), fun present => ?_, unjob⟩
     have same : (state.disarm host).scopeMap = state.scopeMap := by rw [Laws.State.disarm_def]
     have named : (state.disarm host).instanceId = state.instanceId := by rw [Laws.State.disarm_def]
     rw [Laws.State.instanceOf_congr same named, Laws.State.instanceOf_congr same named]

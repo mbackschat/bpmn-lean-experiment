@@ -741,12 +741,13 @@ structure RenameCovered (s : State) : Prop where
   committed : TouchedCommitted s.slots.compensation
 
 /-- The reservation `id` may begin in the scope occurrence `scope`: it was issued, and while it stands it is unbegun, no
-item waits for it or hangs on it, and it lies in `scope`'s process instance, so its key is the one its begin journals
-(`State.beginOccurrence` places a reservation in the request's scope occurrence). -/
+item waits for it or hangs on it, it lies in `scope`'s process instance, so its key is the one its begin journals
+(`State.beginOccurrence` places a reservation in the request's scope occurrence), and it is no job's anchor, which only
+its job's run completes (`Feature.Subscriptions.fireJob`; PROPOSAL AD8: the clause `Step.begin` relies on). -/
 def Beginnable (s : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Prop :=
   OccurrenceIssued s id ∧ ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.begun = false ∧
     (∀ item ∈ itemList s.openItems, item.id.occurrence ≠ id ∧ item.attachedTo ≠ some id) ∧
-    (scope ∈ scopeIds s → s.instanceOf scope = s.instanceOf occurrence.scope)
+    (scope ∈ scopeIds s → s.instanceOf scope = s.instanceOf occurrence.scope) ∧ occurrence.role ≠ .job
 
 /-- A feature slot, a queued compensation or a queued raise will complete the occurrence `id`: a join parks it, a
 Multi-Instance body runs on it, a compensation run resumes it once it ends, or it is the Activity a raise leaves once
@@ -948,10 +949,12 @@ def RaisesSound (program : Program) (s : State) : Prop :=
 `Step.roleOf` numbers a body only for such an element, a reservation numbers under the element's own counter
 (`State.reserve`), and an occurrence keeps its role. So `Step.dispatch` hands every body to
 `Hooks.arriveMultiInstance` (`Step.bodyLoop?`), and every other hook an occurrence numbered under its element's
-counter. -/
+counter. An occurrence on its element's job counter, a job's anchor, is of no start Event (`Program.jobAnchorable`), so
+the start Event's reservation a begin names is no job's anchor (`Beginnable`). -/
 def BodyRoles (program : Program) (s : State) : Prop :=
-  ∀ occurrence ∈ s.occurrences, occurrence.role = .multiInstanceBody →
-    (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true
+  ∀ occurrence ∈ s.occurrences, (occurrence.role = .multiInstanceBody →
+    (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) ∧
+    (occurrence.role = .job → ((program.element? occurrence.element).bind (·.start?)).isSome = false)
 
 /-- Every open item waits for an occurrence numbered under its element's own counter, or an asynchronous continuation's
 job for its anchor on the element's job counter, never a Multi-Instance body: `State.openItem` opens an item only for the

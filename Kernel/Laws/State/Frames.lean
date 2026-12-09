@@ -386,8 +386,8 @@ theorem ReservationsClaimed.shrink {before after : State} (claimed : Reservation
     refine ⟨nodup, fun id named => ?_⟩
     obtain ⟨below, facts⟩ := beginnable id named
     refine ⟨issued _ below, fun occurrence member same => ?_⟩
-    obtain ⟨unbegun, free, instance_⟩ := facts occurrence (occurrences occurrence member) same
-    refine ⟨unbegun, fun item inside => free item (items item inside), fun present => ?_⟩
+    obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence (occurrences occurrence member) same
+    refine ⟨unbegun, fun item inside => free item (items item inside), fun present => ?_, unjob⟩
     rw [instances _ present, instances _ (housed occurrence member)]
     exact instance_ (scopes _ present)
   signalsApart := apart_fewer signals claimed.signalsApart
@@ -588,8 +588,8 @@ theorem Beginnable.congr {before after : State} {scope : ScopeOccurrenceId} {id 
     (instances : ∀ x, after.instanceOf x = before.instanceOf x) : Beginnable after scope id := by
   obtain ⟨below, facts⟩ := beginnable
   refine ⟨issued _ below, fun occurrence member same => ?_⟩
-  obtain ⟨unbegun, free, instance_⟩ := facts occurrence (occurrences ▸ member) same
-  refine ⟨unbegun, items ▸ free, fun present => ?_⟩
+  obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence (occurrences ▸ member) same
+  refine ⟨unbegun, items ▸ free, fun present => ?_, unjob⟩
   rw [instances, instances]
   exact instance_ (by simpa only [scopeIds, List.mem_map, scopes] using present)
 
@@ -680,14 +680,18 @@ theorem EventRoles.shrink {program : Program} {before after : State} (roles : Ev
 /-- A body keeps its element's Multi-Instance envelope through a change each of whose bodies is of an element with
 one, or carries the element and role of an occurrence before. -/
 theorem BodyRoles.transport {program : Program} {before after : State} (bodies : BodyRoles program before)
-    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.role = .multiInstanceBody →
-      (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true ∨
+    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.role ≠ .element →
+      ((occurrence.role = .multiInstanceBody →
+        (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) ∧
+      (occurrence.role = .job → ((program.element? occurrence.element).bind (·.start?)).isSome = false)) ∨
       ∃ old ∈ before.occurrences, old.element = occurrence.element ∧ old.role = occurrence.role) :
-    BodyRoles program after := fun occurrence member body => by
-  rcases occurrences occurrence member body with loops | ⟨old, held, element, role⟩
-  · exact loops
-  · rw [← element]
-    exact bodies old held (role.trans body)
+    BodyRoles program after := fun occurrence member => by
+  by_cases own : occurrence.role = .element
+  · exact ⟨fun body => absurd (own.symm.trans body) nofun, fun job => absurd (own.symm.trans job) nofun⟩
+  rcases occurrences occurrence member own with fits | ⟨old, held, element, role⟩
+  · exact fits
+  · rw [← element, ← role]
+    exact bodies old held
 
 theorem BodyRoles.shrink {program : Program} {before after : State} (bodies : BodyRoles program before)
     (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences) : BodyRoles program after :=

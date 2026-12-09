@@ -314,7 +314,7 @@ theorem envelopeless_body_rejected (kind : OpenKind) {program : Program}
     (single : (((program.element? ⟨"Outer"⟩).bind (·.envelope?)).bind (·.multiInstance)).isSome = false) :
     ¬ BodyRoles program { sample kind with occurrenceMap := ofOccurrences [{ outerTask with role := .multiInstanceBody }] } :=
   fun bodies => by
-    have := bodies { outerTask with role := .multiInstanceBody } (by simp) rfl
+    have := (bodies { outerTask with role := .multiInstanceBody } (by simp)).1 rfl
     simp [outerTask, single] at this
 
 /-- Under a program that declares `Outer` an Event, a raise from its begun occurrence `outerKey` is `Raisable`. -/

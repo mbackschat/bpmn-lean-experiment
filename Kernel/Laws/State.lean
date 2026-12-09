@@ -579,6 +579,18 @@ theorem beginOccurrence_eq {s : State} {request : BeginRequest} (fresh : request
   simp [State.beginOccurrence, fresh, State.activate, State.issueOccurrence, State.issue, State.recordStart, State.busyPut,
     State.keyOf, State.idlePut, State.reachReported, State.refsErase, instanceOf_in]
 
+/-- A fresh begin numbers its occurrence under the role it is given. -/
+theorem beginOccurrence_role_fresh {state : State} {request : BeginRequest} (role : ActivationRole) (sourceType : String)
+    (found : request.reserved.bind state.occurrence? = none) : (state.beginOccurrence request role sourceType).2.role = role := by
+  simp only [State.beginOccurrence, found, State.recordStart]
+
+/-- A begin of a reservation keeps the reservation's role. -/
+theorem beginOccurrence_role_reserved {state : State} {request : BeginRequest} (role : ActivationRole) (sourceType : String)
+    {reserved : Occurrence} (found : request.reserved.bind state.occurrence? = some reserved) :
+    (state.beginOccurrence request role sourceType).2.role = reserved.role := by
+  simp only [State.beginOccurrence, found, State.recordStart]
+  split <;> rfl
+
 /-- `beginOccurrence` holds the occurrence it begins, begun. -/
 theorem beginOccurrence_mem (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     (state.beginOccurrence request role sourceType).2 ∈ (state.beginOccurrence request role sourceType).1.occurrences ∧

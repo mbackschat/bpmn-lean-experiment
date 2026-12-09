@@ -272,8 +272,8 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       obtain ⟨idBelow, facts⟩ := beginnable id named
       refine ⟨occurrenceGrows _ idBelow, fun occurrence member same => ?_⟩
       rw [hOcc] at member
-      obtain ⟨unbegun, free, instance_⟩ := facts occurrence member same
-      refine ⟨unbegun, by rw [hItems]; exact free, fun present => ?_⟩
+      obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence member same
+      refine ⟨unbegun, by rw [hItems]; exact free, fun present => ?_, unjob⟩
       rcases (idsMem _).mp present with old | new
       · rw [instances _ old, instances _ (formed.owned.occurrenceScopes occurrence member)]
         exact instance_ old

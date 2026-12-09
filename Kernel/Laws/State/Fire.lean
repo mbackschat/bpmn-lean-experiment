@@ -45,7 +45,7 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
       elements := fun _ => by have a := closeItem_elements formed.elements item.id; rw [closeItem_eq] at a; exact a }
       rfl formed.startedOnce  (by have b := closeItem_busy formed.busy formed.distinct.items item.id; rw [closeItem_eq] at b; exact b)
       (by have r := closeItem_reach formed.reach formed.distinct.items item.id; rw [closeItem_eq] at r; exact r), ?_⟩
-  obtain ⟨waited, present, named, ⟨_, placed⟩⟩ := formed.owned.itemOccurrences item member
+  obtain ⟨waited, present, named, ⟨elementOf, placed⟩⟩ := formed.owned.itemOccurrences item member
   have closed : ∀ other ∈ itemList ({ s with openItems := s.openItems.erase item.id } : State).openItems,
       other ∈ itemList s.openItems ∧ other ≠ item :=
     fun other inside => have ⟨old, differ⟩ := (mem_itemList_erase formed.distinct.items).mp (inside)
@@ -58,9 +58,14 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
     exact differ ((formed.typed other old started).2.1 item member same.symm).symm
   obtain ⟨unbegun, alone, uncompleted, _⟩ := formed.typed item member started
   have unbegunWaited := unbegun waited present named
+  -- A start Event's reservation is no job's anchor, which is of no start Event (`BodyRoles`).
+  have unjob : ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.role ≠ .job := fun found inside same job => by
+    have unstarted := (formed.bodyRoles found inside).2 job
+    rw [atWaited found inside same, elementOf, started] at unstarted
+    cases unstarted
   refine ⟨⟨named ▸ formed.issued.occurrences waited present, fun found inside same => ⟨unbegun found inside same,
     fun other held => ⟨fun equal => (closed other held).2 (alone other (closed other held).1 equal), fun hangs => ?_⟩,
-    fun _ => by rw [atWaited found inside same, placed]⟩⟩, ⟨waited_unnamed formed member, uncompleted, fun completes => ?_⟩,
+    fun _ => by rw [atWaited found inside same, placed], unjob found inside same⟩⟩, ⟨waited_unnamed formed member, uncompleted, fun completes => ?_⟩,
     fun found inside same => (atWaited found inside same) ▸ placed⟩
   · obtain ⟨host, hostIn, hostNamed, ⟨hostBegun, _⟩⟩ := formed.owned.attachments other (closed other held).1 _ hangs
     rw [atWaited host hostIn hostNamed] at hostBegun
@@ -105,8 +110,8 @@ theorem Fired.transport {s t : State} {item : OpenItem} (fired : Fired program s
   refine ⟨⟨issued _ below, fun found inside same => ?_⟩, ⟨fun request named => unnamed request (queued request named),
     fun leave writes rule queued => uncompleted leave writes rule (completes leave writes rule queued), fun slotted => ?_⟩,
     fun found inside same => placed found (old found inside same) same⟩
-  · obtain ⟨unbegun, free, instance_⟩ := facts found (old found inside same) same
-    refine ⟨unbegun, fun other held => ?_, fun present => ?_⟩
+  · obtain ⟨unbegun, free, instance_, unjob⟩ := facts found (old found inside same) same
+    refine ⟨unbegun, fun other held => ?_, fun present => ?_, unjob⟩
     · rcases items other held with kept | ⟨fresh, hangs⟩
       · exact free other kept
       · refine ⟨fun same => fresh (by rw [same]; exact below), fun hung => ?_⟩

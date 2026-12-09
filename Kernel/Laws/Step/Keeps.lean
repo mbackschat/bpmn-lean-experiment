@@ -190,7 +190,17 @@ theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
     {request : BeginRequest} {state after : State} (holds : inv ctx.program state) (admitted : Admitted state request)
     (origin : BeginOrigin pick inv ctx.program state request) (ran : begin hooks ctx request state = .ok after) :
     inv ctx.program after := by
-  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, unjob, ⟨dispatched, written⟩⟩⟩⟩ := begin_ok ran
+  obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := begin_ok ran
+  -- No begin names a job's anchor (`Laws.State.Beginnable`), and a fresh one numbers under `roleOf`, never a job's.
+  have unjob : occurrence.role ≠ .job := by
+    have named : (state.beginOccurrence request (roleOf ctx.program request) sourceType).2 = occurrence := by rw [made]
+    cases found : request.reserved.bind state.occurrence? with
+    | none => rw [← named, Laws.State.beginOccurrence_role_fresh _ _ found]; exact roleOf_notJob
+    | some reserved =>
+      obtain ⟨id, reservedId, lookup⟩ := Option.bind_eq_some_iff.mp found
+      obtain ⟨member, sameId⟩ := Laws.State.occurrence?_some lookup
+      rw [← named, Laws.State.beginOccurrence_role_reserved _ _ found]
+      exact ((admitted.2.1 id (by simp [Laws.State.names, reservedId])).1.2 reserved member sameId).2.2.2
   have begunHolds := phases.begin _ state request (roleOf ctx.program request) sourceType holds (begin_scope ran) admitted
     roleOf_event (fun body => (roleOf_body.mp body).1) rfl origin
   have begunMember := facts.begun state request (roleOf ctx.program request) sourceType

@@ -360,13 +360,13 @@ theorem beginOccurrence_frame (formed : WellFormed program s) {request : BeginRe
       rcases begins.source with ⟨reserved, facts⟩ | ⟨reserved, rekeyed⟩ | fresh
       · have named : reserved.id ∈ Laws.State.names request := by simp [Laws.State.names, facts.named]
         obtain ⟨_, beginnable⟩ := (admitted.2.1 reserved.id named).1
-        obtain ⟨unbegun, _, sameInstance⟩ := beginnable reserved facts.member rfl
+        obtain ⟨unbegun, _, sameInstance, _⟩ := beginnable reserved facts.member rfl
         refine .inl ⟨reserved, facts.member, facts.id, ?_, fun begun => by simp [unbegun] at begun⟩
         simp [key, begins.instances, begins.scope, sameInstance present, facts.element, facts.activation,
           facts.role]
       · have named : reserved.id ∈ Laws.State.names request := by simp [Laws.State.names, rekeyed.named]
         obtain ⟨_, beginnable⟩ := (admitted.2.1 reserved.id named).1
-        obtain ⟨unbegun, _, sameInstance⟩ := beginnable reserved rekeyed.member rfl
+        obtain ⟨unbegun, _, sameInstance, _⟩ := beginnable reserved rekeyed.member rfl
         have absent : reserved.id ∉ occurrenceIds t := by
           rw [occurrenceIds, ((begins.occurrences formed.distinct.occurrencesKeyed).map _).mem_iff, List.map_append,
             List.mem_append]

@@ -221,7 +221,18 @@ theorem JobAnchorable.unevented {program : Program} {element : ElementId} (ancho
   | none => rfl
   | some located =>
     rw [found] at anchorable
-    have := (Bool.and_eq_true_iff.mp anchorable).1
+    have := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp anchorable).1).1
+    simpa [Option.isNone_iff_eq_none] using this
+
+/-- A job's anchor is no start Event's. -/
+theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
+    ((program.element? element).bind (·.start?)).isSome = false := by
+  unfold JobAnchorable Program.jobAnchorable at anchorable
+  cases found : program.element? element with
+  | none => rfl
+  | some located =>
+    rw [found] at anchorable
+    have := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp anchorable).1).2
     simpa [Option.isNone_iff_eq_none] using this
 
 /-- A job's anchor's element declares no Multi-Instance loop. -/

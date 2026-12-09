@@ -703,12 +703,12 @@ theorem compact_eventRoles {program : Program} (ran : compactSpec schedule start
 /-- **`BodyRoles` across the commit** (`bodyRoles`). -/
 theorem compact_bodyRoles {program : Program} (ran : compactSpec schedule start log s = .ok t) (bodies : BodyRoles program s) :
     BodyRoles program t := by
-  intro occurrence member body
+  intro occurrence member
   obtain ⟨original, originalIn, mapped⟩ := compact_occurrence_of ran member
   have element := mapped.element
   have role := mapped.role
-  rw [element]
-  exact bodies original originalIn (by rw [← role]; exact body)
+  rw [element, role]
+  exact bodies original originalIn
 
 /-- **`ReservationsClaimed` across the commit** (`claimed`, eight fields): an attached item's reservation is renamed with
 it, and nothing is queued. -/
