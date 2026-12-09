@@ -363,9 +363,10 @@ final class CibSevenCommandExecutor {
         if (!incidentsEnabled) {
           throw new IllegalStateException("A technical failure needs the scenario's options.incidents");
         }
-        retriesAfterFirstFailure = failUntilIncident(job);
+        retriesAfterFirstFailure = failUntilIncident(job, () -> {});
       } else {
-        retriesAfterFirstFailure = executeToCompletion(job, initialRetries);
+        retriesAfterFirstFailure =
+            executeToCompletion(job, initialRetries, () -> effects.arm(result.occurrence().elementId(), result.outcome()));
       }
     } finally {
       effects.disarm();
@@ -381,14 +382,23 @@ final class CibSevenCommandExecutor {
             retriesAfterFirstFailure));
   }
 
-  private Long executeToCompletion(JobHandle job, int initialRetries) {
+  private Long executeToCompletion(JobHandle job, int initialRetries, Runnable rearm) {
     var management = engine.getManagementService();
     Long retriesAfterFirstFailure = null;
     try {
       CibSevenAuthentication.executeJob(engine, job.jobId());
     } catch (RuntimeException failure) {
       if (schedule != CibEffectExecutionSchedule.FAIL_AFTER_MUTATION_ONCE) {
-        throw failure;
+        // The continuation a delivered result reaches failed inside the job, which CIB retains with one retry fewer:
+        // CIB-EXT-0026's reading runs it as a technical failure until its incident opens.
+        CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+        var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
+        if (!incidentsEnabled || failed == null || failed.getRetries() != initialRetries - 1) {
+          throw failure;
+        }
+        // The rolled-back run consumed the armed result; each rerun answers with the same delivered result.
+        failUntilIncident(job, rearm);
+        return (long) failed.getRetries();
       }
       var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
       if (failed == null || failed.getRetries() != initialRetries - 1) {
@@ -403,7 +413,7 @@ final class CibSevenCommandExecutor {
     return retriesAfterFirstFailure;
   }
 
-  private Long failUntilIncident(JobHandle job) {
+  private Long failUntilIncident(JobHandle job, Runnable rearm) {
     var management = engine.getManagementService();
     Long retriesAfterFirstFailure = null;
     while (true) {
@@ -413,6 +423,7 @@ final class CibSevenCommandExecutor {
         break;
       }
       var before = current.getRetries();
+      rearm.run();
       try {
         CibSevenAuthentication.executeJob(engine, job.jobId());
       } catch (RuntimeException expected) {
