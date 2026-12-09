@@ -356,7 +356,7 @@ const releasedBody = (writes: boolean) => {
 const releasedTwice = (writes: boolean) => (program: Json): Json => {
   const [supplied, suppliedInner] = writer("G", "x", "set");
   const inputs = { inputs: [mapping("input", variable("x"), "dataAssociation")] };
-  const held = writes ? writer("B", "outcome", "released", "M", inputs)
+  const held: [Json[], Json[]] = writes ? writer("B", "outcome", "released", "M", inputs)
     : [[scope("B", "embedded", {}, inputs, "M"), start("BS", null, [], "B"), end("BE", "none", "B")], [flow("Bs", "BS", "BE")]];
   return withOptions(model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, end("E"),
     scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }), start("MS", null, [], "M"),
