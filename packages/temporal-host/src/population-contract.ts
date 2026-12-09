@@ -14,7 +14,7 @@ import type {
   IngressState,
 } from "./population.js";
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
-import type { KeyShardState, RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { DeploymentRequestRecord, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
@@ -275,7 +275,7 @@ export interface KeyShardRead {
 export interface KeyShardWrite {
   readonly population: string;
   readonly shard: number;
-  readonly writes: RegistryRecords;
+  readonly writes: KeyWrites;
 }
 
 export interface PopulationActivities {

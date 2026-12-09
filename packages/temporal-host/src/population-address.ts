@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 
 import { canonicalJson } from "./canonical-json.js";
-import type { EmitReference, PopulationCommandRequest } from "./population-contract.js";
+import type { ChainRegistration, EmitReference, PopulationCommandRequest } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -68,6 +68,17 @@ export function deliveryUpdateId(deliveryId: string): string {
  */
 export function emitUpdateId(reference: EmitReference, handedBack: string | null): string {
   return `emit:${sha256(canonicalJson([reference.workflowId, reference.commandId, handedBack]))}`;
+}
+
+/**
+ * A chain registration's Update ID, the same at the ingress and at its shard. Temporal answers a repeated Update ID
+ * with its first execution within a Run, so an Activity's retry waits on its first attempt's Update instead of
+ * applying the registration a second time, which could land after the chain's next registration: after a removal it
+ * put the chain back. A Run that ended finished every Update it took, so a retry in the next Run applies the same
+ * registration again, unchanged.
+ */
+export function registrationUpdateId(registration: ChainRegistration): string {
+  return `register:${sha256(canonicalJson([registration.workflowId, registration.revision, registration.addresses]))}`;
 }
 
 /**

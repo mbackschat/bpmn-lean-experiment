@@ -13,7 +13,7 @@ import type { CommandResult } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
 import type { EffectResult, JsonValue, MessageScan, ReachOutcome, Wire } from "./port.js";
-import type { RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { DeploymentRequestRecord, LookupPage, RegistryLookup, ShardRegistered } from "./population-registry.js";
 import type {
   ChainRegistration,
@@ -103,9 +103,9 @@ export const registryRequestQuery =
 /** The records the key shard holds of an ask; a shard's records fit one answer (`keyShardCapacity.bytes`). */
 export const keyShardReadQuery = defineQuery<RegistryRecords, [ask: RegistryAsk]>("keyShardRead");
 /** The refusal the key shard would give `writes`, `null` when it has room (`keyShardRoom`). */
-export const keyShardRoomQuery = defineQuery<string | null, [writes: RegistryRecords]>("keyShardRoom");
+export const keyShardRoomQuery = defineQuery<string | null, [writes: KeyWrites]>("keyShardRoom");
 /** The key shard's records replaced by `writes`; writing them again changes nothing. */
-export const keyShardWriteUpdate = defineUpdate<void, [writes: RegistryRecords]>("keyShardWrite");
+export const keyShardWriteUpdate = defineUpdate<void, [writes: KeyWrites]>("keyShardWrite");
 export const deploymentSignalStartsQuery =
   defineQuery<Readonly<{ receivers: readonly Wire[]; refusesVariables: boolean }>, [address: Wire, variables: Wire]>("startReceivers");
 export const deploymentMessageStartsQuery = defineQuery<readonly (readonly [string, Wire])[], [message: Wire]>("messageStartCandidates");

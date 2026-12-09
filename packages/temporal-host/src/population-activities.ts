@@ -21,6 +21,7 @@ import {
   keyShardWorkflowId,
   populationIngressWorkflowId,
   processInstanceWorkflowId,
+  registrationUpdateId,
   registryShardOf,
   registryShardWorkflowId,
 } from "./population-address.js";
@@ -274,7 +275,7 @@ export function createPopulationActivities(): PopulationActivities {
         .executeUpdate(emitSettledUpdate, { args: [request.commandId] }));
     },
     registerPopulation: async (request) => ingress(Context.current().client, request.population)
-      .executeUpdate(populationRegisterUpdate, { args: [request.registration] }),
+      .executeUpdate(populationRegisterUpdate, { args: [request.registration], updateId: registrationUpdateId(request.registration) }),
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
     // the retry reaches the next Run.
     emitPopulation: async (request) => ingress(Context.current().client, request.population)
@@ -300,7 +301,7 @@ export function createPopulationActivities(): PopulationActivities {
     registerInShard: async (request) => {
       const { client, info } = Context.current();
       const outcome = await client.workflow.executeUpdateWithStart(registryRegisterUpdate, {
-        args: [{ registration: request.registration, admitsNew: request.admitsNew }],
+        args: [{ registration: request.registration, admitsNew: request.admitsNew }], updateId: registrationUpdateId(request.registration),
         startWorkflowOperation: shardStart(client, request.population, request.registration.workflowId, info.taskQueue),
       });
       return { ...outcome, shard: registryShardOf(request.registration.workflowId, registryCapacity.shards) };

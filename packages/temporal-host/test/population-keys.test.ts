@@ -82,12 +82,15 @@ test("deployments registered over the key records they read answer as the kernel
     }
     assert.ok(memory.ingress.deployments > memory.ingress.currentIds.length, `seed ${String(seed)} superseded a deployment`);
     assert.deepEqual(memory.ingress.currentIds, whole.current.map((entry) => entry.deploymentId), "the ingress holds the current deployments");
-    // The records are the whole registry's, no more: each name lists exactly the keys whose current entry subscribes it.
-    const listed = memory.keyShards.flatMap((shard) => shard.names.map((record) => [record.name, [...record.keys].sort()] as const));
+    // The records are the whole registry's, no more: each name lists exactly the keys whose current entry subscribes it,
+    // and a name no key subscribes any longer lists none.
+    const held = memory.keyShards.map(keys.keyShardRecords);
+    const listed = held.flatMap((shard) => shard.names.filter((record) => record.keys.length > 0)
+      .map((record) => [record.name, [...record.keys].sort()] as const));
     const subscribed = names.map((name) => [name, whole.current.filter((entry) => entry.messageStartNames.includes(name)).map((entry) => entry.key).sort()] as const)
       .filter(([, held]) => held.length > 0).sort(([left], [right]) => byCodeUnit(left, right));
     assert.deepEqual(listed.sort(([left], [right]) => byCodeUnit(left, right)), subscribed, `seed ${String(seed)} name records`);
-    assert.deepEqual(memory.keyShards.flatMap((shard) => shard.keys).sort((left, right) => byCodeUnit(left.key, right.key)),
+    assert.deepEqual(held.flatMap((shard) => shard.keys).sort((left, right) => byCodeUnit(left.key, right.key)),
       whole.counts.map(([key, count]) => {
         const current = whole.current.find((entry) => entry.key === key);
         return { key, count, current: current === undefined ? null : { deploymentId: current.deploymentId, messageStartNames: current.messageStartNames } };
@@ -97,16 +100,34 @@ test("deployments registered over the key records they read answer as the kernel
 
 test("a key shard's records change only as writes say, and writing them again changes nothing", () => {
   const orders = { key: "Orders", count: 1, current: { deploymentId: 1, messageStartNames: ["order"] } };
-  const written = keys.keyShardWrite(keys.emptyKeyShard, { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] });
-  assert.equal(keys.keyShardWrite(written, { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] }).bytes, written.bytes);
+  const first = { ordinal: 1, records: { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] } };
+  const written = keys.keyShardWrite(keys.emptyKeyShard, first);
+  assert.deepEqual(keys.keyShardWrite(written, first), written);
   assert.ok(written.bytes >= JSON.stringify({ keys: written.keys, names: written.names }).length - JSON.stringify({ keys: [], names: [] }).length);
-  const released = keys.keyShardWrite(written, { keys: [], names: [{ name: "order", keys: [] }] });
-  assert.deepEqual(released.names, [], "a name no key subscribes leaves");
+  const released = keys.keyShardWrite(written, { ordinal: 2, records: { keys: [], names: [{ name: "order", keys: [] }] } });
+  assert.deepEqual(keys.keyShardRead(released, { keys: [], names: ["order"] }), { keys: [], names: [{ name: "order", keys: [] }] },
+    "a name no key subscribes stays, listing none");
   assert.deepEqual(keys.keyShardRead(written, { keys: ["Orders", "Invoices"], names: ["order"] }),
     { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] });
   const wide = { key: "k".repeat(keys.keyShardCapacity.bytes), count: 1, current: null };
-  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { keys: [wide], names: [] }), keys.registryKeysFullCode);
-  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { keys: [orders], names: [] }), null);
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { ordinal: 1, records: { keys: [wide], names: [] } }), keys.registryKeysFullCode);
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { ordinal: 1, records: { keys: [orders], names: [] } }), null);
+});
+
+// An Activity's Update may land after a later deployment's write, as a retried attempt whose first try the server took
+// late: the older write must change nothing, or it would restore a superseded current entry or list a key again.
+test("a late repeat of an older deployment's write leaves the newer records the shard holds", () => {
+  const first = { ordinal: 1, records: {
+    keys: [{ key: "Orders", count: 1, current: { deploymentId: 1, messageStartNames: ["order"] } }],
+    names: [{ name: "order", keys: ["Orders"] }],
+  } };
+  const second = { ordinal: 2, records: {
+    keys: [{ key: "Orders", count: 2, current: { deploymentId: 2, messageStartNames: ["purchase"] } }],
+    names: [{ name: "order", keys: [] }, { name: "purchase", keys: ["Orders"] }],
+  } };
+  const newer = keys.keyShardWrite(keys.keyShardWrite(keys.emptyKeyShard, first), second);
+  assert.deepEqual(keys.keyShardWrite(newer, first), newer);
+  assert.deepEqual(keys.keyShardRead(newer, { keys: ["Orders"], names: ["order", "purchase"] }), second.records);
 });
 
 test("a new version leaves the names its key's current deployment subscribed and joins the ones it subscribes", () => {

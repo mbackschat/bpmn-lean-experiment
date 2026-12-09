@@ -80,8 +80,8 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   recordDeploymentRequest: { population: longest, record: { deploymentRequestId: longest, digest: longest, answer: { refused: "x" } } },
   readDeployment: { population: longest, deploymentId: 1 },
   readKeyShard: { population: longest, shard: 15, ask: { keys: [longest], names: [] } },
-  keyShardRoom: { population: longest, shard: 15, writes: { keys: [], names: [] } },
-  writeKeyShard: { population: longest, shard: 15, writes: { keys: [], names: [] } },
+  keyShardRoom: { population: longest, shard: 15, writes: { ordinal: 4_096, records: { keys: [], names: [] } } },
+  writeKeyShard: { population: longest, shard: 15, writes: { ordinal: 4_096, records: { keys: [], names: [] } } },
 };
 
 async function outcome(name: keyof PopulationActivities, client: Client): Promise<unknown> {

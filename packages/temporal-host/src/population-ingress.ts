@@ -95,8 +95,8 @@ import {
 } from "./population-carry.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import {
-  askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRoom, keyShardWrite, noRecords, recordsByShard,
-  registrationReads, withRecords, type RegistryAsk, type RegistryRecords,
+  askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRoom, keyShardWrite, noRecords,
+  registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { emptyShard, shardLookup, shardRecord, shardRegister, shardRequest, shardRequestRoom } from "./population-registry.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
@@ -156,9 +156,9 @@ async function readRegistration(population: string, wanted: RegistryAsk): Promis
 }
 
 /** The first refusal a key shard would give `writes`, `null` when every shard it changes has room. */
-async function keysRoom(population: string, writes: RegistryRecords | null): Promise<string | null> {
+async function keysRoom(population: string, writes: KeyWrites | null): Promise<string | null> {
   if (writes === null) return null;
-  const rooms = await Promise.all(recordsByShard(writes, keyShardOf).map(([shard, part]) =>
+  const rooms = await Promise.all(writesByShard(writes, keyShardOf).map(([shard, part]) =>
     activities.keyShardRoom({ population, shard, writes: part })));
   return rooms.find((room) => room !== null) ?? null;
 }
@@ -278,7 +278,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       // The key records change once the ingress holds the deployment: a command reads them only between deployments.
       const writes = registered.writes;
       if (writes !== null) {
-        await Promise.all(recordsByShard(writes, keyShardOf).map(([shard, part]) =>
+        await Promise.all(writesByShard(writes, keyShardOf).map(([shard, part]) =>
           activities.writeKeyShard({ population: args.population, shard, writes: part })));
       }
       // A new version frees the Timer start ledger entries of the deployment it supersedes.
@@ -448,7 +448,7 @@ export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
       state = keyShardWrite(state, writes);
     }, {
       // An Update reaching a Run continuing as new fails as transport does; its Activity's retry reaches the next Run.
-      validator: (_writes: RegistryRecords) => {
+      validator: (_writes: KeyWrites) => {
         if (rolling) throw rollingOver("the key shard");
       },
     });

@@ -20,7 +20,7 @@ import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes }
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
-import { registryWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
+import { registryWrites, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
 import type { DeploymentRequestRecord, RegistryLookup } from "./population-registry.js";
 import {
   consumeTimer, emptyTimerLedger, timerConsumed, timerLedgerEntries, withoutDeployments, type NextOccurrence, type TimerLedger,
@@ -320,7 +320,7 @@ export interface DeploymentRegistration<M> {
   readonly answer: DeploymentAnswer;
   readonly record: DeploymentRequestRecord | null;
   readonly summary: Wire | null;
-  readonly writes: RegistryRecords | null;
+  readonly writes: KeyWrites | null;
 }
 
 /**
@@ -371,7 +371,7 @@ export function startedDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame:
 }
 
 function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, read: RegistryRecords,
-  candidate: DeploymentCandidate, atMs: number): readonly [IngressState<M>, DeploymentAnswer, Wire | null, RegistryRecords | null] {
+  candidate: DeploymentCandidate, atMs: number): readonly [IngressState<M>, DeploymentAnswer, Wire | null, KeyWrites | null] {
   const deploymentId = state.deployments + 1;
   const refusedAt = (refusal: string): readonly [IngressState<M>, DeploymentAnswer, null, null] =>
     [{ ...state, deployments: deploymentId, refused: [...state.refused, deploymentId] }, { refused: refusal }, null, null];
@@ -391,7 +391,7 @@ function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressSt
     identityBytes: Math.max(state.identityBytes, candidate.identityBytes),
     identifierBytes: Math.max(state.identifierBytes, candidate.identifierBytes),
     timers: superseded === null ? state.timers : withoutDeployments(state.timers, new Set([superseded])),
-  }, answer, outcome.summary, registryWrites(read, port.registryRecords(outcome.registry), outcome.key)];
+  }, answer, outcome.summary, { ordinal: deploymentId, records: registryWrites(read, port.registryRecords(outcome.registry), outcome.key) }];
 }
 
 /** The deploy ordinals of the registered deployments, in deploy order; a refused request holds an ordinal but no deployment. */

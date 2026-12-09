@@ -46,8 +46,8 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   recordDeploymentRequest: { population: "p", record: { deploymentRequestId: "request", digest: "d", answer: { refused: "x" } } },
   readDeployment: { population: "p", deploymentId: 1 },
   readKeyShard: { population: "p", shard: 0, ask: { keys: ["k"], names: [] } },
-  keyShardRoom: { population: "p", shard: 0, writes: { keys: [], names: [] } },
-  writeKeyShard: { population: "p", shard: 0, writes: { keys: [], names: [] } },
+  keyShardRoom: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] } } },
+  writeKeyShard: { population: "p", shard: 0, writes: { ordinal: 4_096, records: { keys: [], names: [] } } },
 };
 
 /** The test's oracle bound on "settles": an Activity that ignores cancellation never does. */
@@ -69,3 +69,38 @@ for (const name of Object.keys(requests) as (keyof PopulationActivities)[]) {
     assert.ok(outcome instanceof CancelledFailure, `${name} answered ${String(outcome)}`);
   });
 }
+
+/** A client that records each Update ID a call names and answers `answer`. */
+function updateIdClient(answer: unknown): { readonly client: Client; readonly updateIds: (string | undefined)[] } {
+  const updateIds: (string | undefined)[] = [];
+  const workflow = {
+    getHandle: () => ({
+      executeUpdate: async (_update: unknown, options?: { readonly updateId?: string }) => { updateIds.push(options?.updateId); return answer; },
+    }),
+    executeUpdateWithStart: async (_update: unknown, options: { readonly updateId?: string }) => { updateIds.push(options.updateId); return answer; },
+  };
+  return { client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client, updateIds };
+}
+
+// A registration whose first attempt's Update the server took late would otherwise apply after its chain's next
+// registration: after a removal it put a ghost entry back. One Update ID per registration makes a retry wait on the first
+// attempt's Update, so a chain registers again only once its registration applied, at the ingress and at the shard.
+test("a registration names the same Update ID at the ingress and at its shard on every attempt, and a later revision another", async () => {
+  const registration = (revision: number) => ({ workflowId: "chain", processInstanceId: "I", deploymentId: 1, revision, addresses: [] });
+  const ids = async (revision: number) => {
+    const ingress = updateIdClient(null);
+    const shard = updateIdClient({ count: 0, version: 1, refused: null });
+    const activities = createPopulationActivities();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await new MockActivityEnvironment(undefined, { client: ingress.client })
+        .run(activities.registerPopulation, { population: "p", registration: registration(revision) });
+      await new MockActivityEnvironment(undefined, { client: shard.client })
+        .run(activities.registerInShard, { population: "p", registration: registration(revision), admitsNew: true });
+    }
+    return [...ingress.updateIds, ...shard.updateIds];
+  };
+  const first = await ids(1);
+  assert.ok(first.every((id) => typeof id === "string" && id === first[0]), JSON.stringify(first));
+  const later = await ids(2);
+  assert.notEqual(later[0], first[0]);
+});

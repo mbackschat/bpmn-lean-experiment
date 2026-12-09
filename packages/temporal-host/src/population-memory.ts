@@ -33,7 +33,7 @@ import {
 import { registryShardOf } from "./population-address.js";
 import {
   askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRoom, keyShardWrite, noRecords,
-  recordsByShard, registrationReads, withRecords, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
+  registrationReads, withRecords, writesByShard, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import {
   emptyShard, registryCapacity, shardLookupAll, shardRecord, shardRegister, shardRequest, shardRequestRoom,
@@ -126,12 +126,12 @@ export class MemoryPopulation<P, S, M> {
     const evaluated = registerDeployment(this.port, this.frame, this.ingress, records, deploymentRequestId, digest, candidate, atMs);
     const shard = this.spread(deploymentRequestId);
     const held = this.shards[shard]!;
-    const keysRefusal = evaluated.writes === null ? null : recordsByShard(evaluated.writes, this.keySpread)
+    const keysRefusal = evaluated.writes === null ? null : writesByShard(evaluated.writes, this.keySpread)
       .map(([keyShard, part]) => keyShardRoom(this.keyShards[keyShard]!, part)).find((room) => room !== null) ?? null;
     const registered = requestAnswered(this.ingress, digest, evaluated, shardRequest(held, deploymentRequestId),
       evaluated.record === null ? null : shardRequestRoom(held, evaluated.record) ?? keysRefusal);
     this.ingress = registered.state;
-    for (const [keyShard, part] of registered.writes === null ? [] : recordsByShard(registered.writes, this.keySpread)) {
+    for (const [keyShard, part] of registered.writes === null ? [] : writesByShard(registered.writes, this.keySpread)) {
       this.keyShards[keyShard] = keyShardWrite(this.keyShards[keyShard]!, part);
     }
     if (registered.record !== null) this.shards[shard] = shardRecord(held, registered.record);
