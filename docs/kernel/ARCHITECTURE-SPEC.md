@@ -261,7 +261,7 @@ Codecs and each type's own `Admission` module may also match it.
 
 ### Hub census
 
-A hub is a change that every consumer must learn about (causes 1 and 2). Before a design that extends a state, IL, wire or law type, adds a hook, or changes what a state component may hold at a commit or quiet point is adopted, a census of what it touches looks for each of three forms:
+A hub is a change that every consumer must learn about (causes 1 and 2). Before a design that extends a state, IL, wire or law type, adds a hook, or changes what a state component may hold at a commit or quiet point is adopted, a census of what it touches looks for each of three forms. [The census tool](../../scripts/hub-census.ts) measures all three; a design spike runs `node scripts/hub-census.ts --base <its base>` and reports the delta, every count a lower bound:
 
 | Form | Measured as |
 |---|---|
