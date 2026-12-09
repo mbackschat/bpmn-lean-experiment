@@ -106,32 +106,58 @@ def atActivity (ctx : Ctx) (item : OpenItem) (onActivity : Header → ActivityPa
   | some (header, payload) => onActivity header payload
   | none => .error (.semanticFailure .invariant "activity-item-without-activity")
 
+/-- A command's transition. Every action but a variable command names an occurrence (`command-subject-instance`). A
+variable command acts from the occurrence's own scope outward, its input-mapped locals first (DATA-SEMANTICS-SPEC,
+Scope data), as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`);
+its other forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
+(`variable-local`), which writes the occurrence's own scope occurrence (`State.localScope?`), refused for good where the
+occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
+refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). -/
 def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) : Outcome :=
-  let incident (resolve : OpenItem → IncidentDetail → Outcome) : Outcome :=
-    match itemDetail? ctx state input.occurrence (·.incident) with
+  let atOccurrence (act : OccurrenceRef → Outcome) : Outcome :=
+    match input.subject with
+    | .occurrence ref => act ref
+    | .processInstance _ => .error (.rejected "command-subject-instance")
+  let incident (resolve : OpenItem → IncidentDetail → Outcome) : Outcome := atOccurrence fun ref =>
+    match itemDetail? ctx state ref (·.incident) with
     | none => .error (.rejected "unknown-incident")
     | some (item, detail) => resolve item detail
-  -- A variable command acts from the occurrence's own scope outward, its input-mapped locals first (DATA-SEMANTICS-SPEC,
-  -- Scope data), as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`).
-  let variables (act : ScopeOccurrenceId → Signal) : Outcome :=
-    match occurrenceOf? ctx state input.occurrence with
-    | none => .error (.rejected "unknown-occurrence")
-    | some occurrence => .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
-  match input.action with
-  | .completeUserTask values =>
-    match item? ctx state input.occurrence (·.userTask) with
+  let userTask (act : OpenItem → Outcome) : Outcome := atOccurrence fun ref =>
+    match item? ctx state ref (·.userTask) with
     | none => .error (.rejected "unknown-user-task")
-    | some item => atActivity ctx item fun header payload =>
-      hooks.completeUserTask ctx header payload item values state
+    | some item => act item
+  let variables (isLocal : Bool) (act : ScopeOccurrenceId → Signal) : Outcome :=
+    match input.subject with
+    -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; an instance's variable command is H3's
+    | .processInstance _ => .error (.unsupported "variable-subject-instance")
+    | .occurrence ref =>
+      match occurrenceOf? ctx state ref with
+      | none => .error (.rejected "unknown-occurrence")
+      | some occurrence =>
+        if isLocal then
+          if (state.localScope? occurrence.id).isSome then
+            -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a local variable command is H3's
+            .error (.unsupported "variable-local")
+          else
+            -- dynamic-only(mechanism CIB-LIM-0099): an input, which no admission sees; the kernel keeps no per-path frame
+            .error (.unsupported "variable-local-without-scope")
+        else .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
+  match input.action with
+  | .completeUserTask values => userTask fun item => atActivity ctx item fun header payload =>
+    hooks.completeUserTask ctx header payload item values state
   | .retryIncident generation retries dueMs => incident fun item detail =>
     -- The kernel holds no job's retry count or due date (AD8): a retry runs the failed work once more, at once.
     if retries != 1 then .error (.rejected "incident-retry-count")
     else if dueMs.isSome then .error (.rejected "incident-retry-due")
     else hooks.retryIncident ctx item detail generation state
   | .cancelIncidentProcess generation => incident fun _ detail => hooks.cancelIncidentProcess ctx detail generation state
-  | .setVariables values =>
-    admitValues ctx.program.options.bounds (values.map (·.2)) *> variables fun scope => .write scope values .outward
-  | .removeVariables names => variables fun scope => .remove scope names
+  | .setVariables values isLocal =>
+    admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values .outward
+  | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names
+  -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Error is H3's
+  | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
+  -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's
+  | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
 
 def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state : State) : Outcome :=
   match item? ctx state input.occurrence (·.effect) with

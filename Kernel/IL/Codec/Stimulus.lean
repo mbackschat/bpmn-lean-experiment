@@ -5,7 +5,7 @@ public import Kernel.IL.Codec
 /-! # Scenario stimulus codecs
 
 The scenario contract's input side ([schema](../../../contracts/schemas/scenario.schema.json)): Message channels,
-occurrence identities and the five stimulus forms, each decoded into the kernel input of the same name, and the name
+occurrence identities and the six stimulus forms, each decoded into the kernel input of the same name, and the name
 of each failure outcome; and an input's issuing user. A stimulus outside these forms refuses the scenario. Every object is read strictly: a key
 outside its form, a missing required key or a `null` member refuses it with a `Kernel.Codec` strict-decoding code.
 -/
@@ -111,6 +111,16 @@ def startTriggerFromJson (json : Json) : Except String StartTrigger := do
   | "condition" => fields json ["kind"]; pure .condition
   | other => throw s!"unknown start trigger kind {other}"
 
+/-- A variable command's optional `local`: absent is `false`. -/
+def localFlag (json : Json) : Except String Bool :=
+  match optionalField json "local" with
+  | none => pure false
+  | some flag => flag.getBool?
+
+/-- Optional bindings at `field`: absent is `[]`. -/
+def optionalBindings (json : Json) (field : String) : Except String (List (String × Value)) :=
+  if (optionalField json field).isSome then bindingsAt json field else pure []
+
 def commandActionFromJson (json : Json) : Except String CommandAction := do
   match ← kindOf json with
   | "completeUserTask" => fields json ["kind", "values"]; pure (.completeUserTask (← bindingsAt json "values"))
@@ -124,11 +134,28 @@ def commandActionFromJson (json : Json) : Except String CommandAction := do
   | "cancelIncidentProcess" =>
     fields json ["kind", "generation"]
     pure (.cancelIncidentProcess (← json.getObjValAs? Nat "generation"))
-  | "setVariables" => fields json ["kind", "values"]; pure (.setVariables (← bindingsAt json "values"))
+  | "setVariables" =>
+    fields json ["kind", "values"] ["local"]
+    pure (.setVariables (← bindingsAt json "values") (← localFlag json))
   | "removeVariables" =>
-    fields json ["kind", "names"]
-    pure (.removeVariables (← json.getObjValAs? (List String) "names"))
+    fields json ["kind", "names"] ["local"]
+    pure (.removeVariables (← json.getObjValAs? (List String) "names") (← localFlag json))
+  | "raiseError" =>
+    fields json ["kind", "code"] ["message", "variables"]
+    pure (.raiseError (← json.getObjValAs? String "code") (← optionalString json "message")
+      (← optionalBindings json "variables"))
+  | "raiseEscalation" =>
+    fields json ["kind", "code"] ["variables"]
+    pure (.raiseEscalation (← json.getObjValAs? String "code") (← optionalBindings json "variables"))
   | other => throw s!"unknown command action kind {other}"
+
+/-- A command's subject: its `occurrence` or its `processInstanceId`, exactly one. -/
+def commandSubjectFromJson (json : Json) : Except String CommandSubject := do
+  match optionalField json "occurrence", optionalField json "processInstanceId" with
+  | some occurrence, none => .occurrence <$> occurrenceFromJson occurrence
+  | none, some _ => .processInstance <$> json.getObjValAs? String "processInstanceId"
+  | some _, some _ => throw s!"{malformedCode}: a command names an occurrence or a processInstanceId, not both"
+  | none, none => throw s!"{missingField}: occurrence"
 
 def deliveryTriggerFromJson (json : Json) : Except String DeliveryTrigger := do
   match ← kindOf json with
@@ -253,7 +280,8 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
   | "start" =>
     fields json (common ++ ["instanceId", "variables"])
       ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers"]
-  | "command" => fields json (common ++ ["occurrence", "action"]) ["at", "conditionChoices", "issuer", "answers"]
+  | "command" =>
+    fields json (common ++ ["action"]) ["occurrence", "processInstanceId", "at", "conditionChoices", "issuer", "answers"]
   | "deliver" =>
     fields json (common ++ ["occurrence", "trigger"])
       ["correlation", "payload", "variables", "at", "conditionChoices", "issuer", "answers"]
@@ -282,7 +310,7 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
                      variables := ← bindingsAt json "variables", trigger := trigger.getD .none
                      businessKey := ← optionalString json "businessKey", atMs, conditionChoices, issuer, answers }, firing)
     | "command" =>
-      pure (.command { occurrence := ← occurrence (), action := ← commandActionFromJson (← json.getObjVal? "action")
+      pure (.command { subject := ← commandSubjectFromJson json, action := ← commandActionFromJson (← json.getObjVal? "action")
                        atMs, conditionChoices, issuer, answers }, none)
     | "deliver" =>
       let entries ← ((optionalField json "correlation").getD (Json.arr #[])).getArr?

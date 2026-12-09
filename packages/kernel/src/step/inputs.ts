@@ -10,7 +10,7 @@ import {
   type Value, ValueTag,
 } from "../il/types.js";
 import {
-  ActivationRole, CommandActionTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, ownScope,
+  ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, localScope, ownScope,
   semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, type IncidentDetail, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
@@ -28,29 +28,49 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
     instanceText(instanceOf(state, occurrence.scope)) === ref.processInstanceId) ?? null;
 }
 
+/**
+ * Lean's `command`: a command's transition. Every action but a variable command names an occurrence
+ * (`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals
+ * first, as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`); its other
+ * forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
+ * (`variable-local`), which writes the occurrence's own scope occurrence (`localScope`), refused for good where the
+ * occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
+ * refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`).
+ */
 export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: State): Outcome {
-  const incident = (resolve: (item: OpenItem, detail: IncidentDetail) => Outcome): Outcome => {
-    const found = itemDetailOf(ctx, state, input.occurrence, (view) => view.incident);
+  const subject = input.subject;
+  const atOccurrence = (act: (ref: OccurrenceRef) => Outcome): Outcome =>
+    subject.tag === CommandSubjectTag.Occurrence ? act(subject.ref) : failed(FailureTag.Rejected, "command-subject-instance");
+  const incident = (resolve: (item: OpenItem, detail: IncidentDetail) => Outcome): Outcome => atOccurrence((ref) => {
+    const found = itemDetailOf(ctx, state, ref, (view) => view.incident);
     return found === null ? failed(FailureTag.Rejected, "unknown-incident") : resolve(found[0], found[1]);
-  };
-  // A variable command acts from the occurrence's own scope outward, its input-mapped locals first, as CIB's
-  // `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`).
-  const variables = (act: (scope: ScopeOccurrenceId) => Signal): Outcome => {
-    const occurrence = occurrenceOfRef(ctx, state, input.occurrence);
-    return occurrence === null
-      ? failed(FailureTag.Rejected, "unknown-occurrence")
-      : committed(enqueue(state, act(ownScope(state, occurrence.id, occurrence.scope))));
+  });
+  const userTask = (act: (item: OpenItem) => Outcome): Outcome => atOccurrence((ref) => {
+    const item = itemOf(ctx, state, ref, (view) => view.userTask);
+    return item === null ? failed(FailureTag.Rejected, "unknown-user-task") : act(item);
+  });
+  const variables = (isLocal: boolean, act: (scope: ScopeOccurrenceId) => Signal): Outcome => {
+    // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; an instance's variable command is H3's
+    if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "variable-subject-instance");
+    const occurrence = occurrenceOfRef(ctx, state, subject.ref);
+    if (occurrence === null) return failed(FailureTag.Rejected, "unknown-occurrence");
+    if (isLocal) {
+      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a local variable command is H3's
+      if (localScope(state, occurrence.id) !== null) return failed(FailureTag.Unsupported, "variable-local");
+      // dynamic-only(mechanism CIB-LIM-0099): an input, which no admission sees; the kernel keeps no per-path frame
+      return failed(FailureTag.Unsupported, "variable-local-without-scope");
+    }
+    return committed(enqueue(state, act(ownScope(state, occurrence.id, occurrence.scope))));
   };
   const action = input.action;
   switch (action.tag) {
-    case CommandActionTag.CompleteUserTask: {
-      const item = itemOf(ctx, state, input.occurrence, (view) => view.userTask);
-      if (item === null) return failed(FailureTag.Rejected, "unknown-user-task");
-      const element = programElement(ctx.program, item.element);
-      const activity = element === null ? null : elementActivity(element);
-      if (activity === null) return semanticFailure(SemanticCause.Invariant, "activity-item-without-activity");
-      return hooks.completeUserTask(ctx, activity[0], activity[1], item, action.values, state);
-    }
+    case CommandActionTag.CompleteUserTask:
+      return userTask((item) => {
+        const element = programElement(ctx.program, item.element);
+        const activity = element === null ? null : elementActivity(element);
+        if (activity === null) return semanticFailure(SemanticCause.Invariant, "activity-item-without-activity");
+        return hooks.completeUserTask(ctx, activity[0], activity[1], item, action.values, state);
+      });
     case CommandActionTag.RetryIncident:
       return incident((item, detail) => {
         // The kernel holds no job's retry count or due date (AD8): a retry runs the failed work once more, at once.
@@ -61,9 +81,16 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     case CommandActionTag.CancelIncidentProcess:
       return incident((_item, detail) => hooks.cancelIncidentProcess(ctx, detail, action.generation, state));
     case CommandActionTag.SetVariables:
-      return admitThen(ctx.program.options.bounds, action.values.map(([, value]) => value), () => variables((scope) => ({ tag: SignalTag.Write, scope, writes: action.values, rule: WriteRule.Outward })));
+      return admitThen(ctx.program.options.bounds, action.values.map(([, value]) => value),
+        () => variables(action.isLocal, (scope) => ({ tag: SignalTag.Write, scope, writes: action.values, rule: WriteRule.Outward })));
     case CommandActionTag.RemoveVariables:
-      return variables((scope) => ({ tag: SignalTag.Remove, scope, names: action.names }));
+      return variables(action.isLocal, (scope) => ({ tag: SignalTag.Remove, scope, names: action.names }));
+    case CommandActionTag.RaiseError:
+      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Error is H3's
+      return userTask(() => failed(FailureTag.Unsupported, "user-task-raise-error"));
+    case CommandActionTag.RaiseEscalation:
+      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's
+      return userTask(() => failed(FailureTag.Unsupported, "user-task-raise-escalation"));
   }
   return assertNever(action);
 }

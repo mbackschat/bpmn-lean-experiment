@@ -1,11 +1,13 @@
 module
 
 public import Kernel.Laws.Step
+import all Kernel.Step.Inputs
 
 /-! # Laws of the step function: what a committed input is made of
 
-The body-free consequences of `Kernel.Laws.Step`'s input equations (`step_eq`, `onRunning_eq`, `command_eq`,
-`deliverEffectResult_eq`): which phases a committed input ran, what a committed command or effect result ran, and the
+The bodies of `Kernel.Step.Inputs`, which this module alone opens (`command_eq`, `deliverEffectResult_eq`, the clock's,
+the issuer's and the occurrence lookup's facts), and the consequences of `Kernel.Laws.Step`'s input equations
+(`step_eq`, `onRunning_eq`): which phases a committed input ran, what a committed command or effect result ran, and the
 rejection of an input no lookup addresses. It opens no body of `Kernel.Step`; it rewrites by those equations and
 composes `Kernel.Laws.Step`'s lemmas. Nothing executable imports this module.
 -/
@@ -15,6 +17,112 @@ public section
 namespace Kernel.Laws.Step
 
 open Kernel Kernel.Step
+
+/-! ## The bodies of `Kernel.Step.Inputs`
+
+The equations and lookups of the input bodies this module alone opens. -/
+
+/-- `Step.command` restated, with `Step.atActivity` unfolded. -/
+theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : State} :
+    command hooks ctx data state =
+      let atOccurrence (act : OccurrenceRef → Outcome) : Outcome :=
+        match data.subject with
+        | .occurrence ref => act ref
+        | .processInstance _ => .error (.rejected "command-subject-instance")
+      let incident (resolve : OpenItem → IncidentDetail → Outcome) : Outcome := atOccurrence fun ref =>
+        match itemDetail? ctx state ref (·.incident) with
+        | none => .error (.rejected "unknown-incident")
+        | some (item, detail) => resolve item detail
+      let userTask (act : OpenItem → Outcome) : Outcome := atOccurrence fun ref =>
+        match item? ctx state ref (·.userTask) with
+        | none => .error (.rejected "unknown-user-task")
+        | some item => act item
+      let variables (isLocal : Bool) (act : ScopeOccurrenceId → Signal) : Outcome :=
+        match data.subject with
+        | .processInstance _ => .error (.unsupported "variable-subject-instance")
+        | .occurrence ref =>
+          match occurrenceOf? ctx state ref with
+          | none => .error (.rejected "unknown-occurrence")
+          | some occurrence =>
+            if isLocal then
+              if (state.localScope? occurrence.id).isSome then .error (.unsupported "variable-local")
+              else .error (.unsupported "variable-local-without-scope")
+            else .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
+      match data.action with
+      | .completeUserTask values => userTask fun item =>
+        match (ctx.program.element? item.element).bind (·.activity?) with
+        | some (header, payload) => hooks.completeUserTask ctx header payload item values state
+        | none => .error (.semanticFailure .invariant "activity-item-without-activity")
+      | .retryIncident generation retries dueMs => incident fun item detail =>
+        if retries != 1 then .error (.rejected "incident-retry-count")
+        else if dueMs.isSome then .error (.rejected "incident-retry-due")
+        else hooks.retryIncident ctx item detail generation state
+      | .cancelIncidentProcess generation => incident fun _ detail => hooks.cancelIncidentProcess ctx detail generation state
+      | .setVariables values isLocal =>
+        admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values .outward
+      | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names
+      | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
+      | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation") := by
+  unfold command atActivity; rfl
+
+theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state : State} :
+    deliverEffectResult hooks ctx data state =
+      match item? ctx state data.occurrence (·.effect) with
+      | none => .error (.rejected "unknown-effect")
+      | some item => hooks.effectResult ctx item data.outcome state := by
+  unfold deliverEffectResult; rfl
+
+/-- The clock fails only by rejecting the input's time. -/
+theorem advanceClock_error {at? : Option Nat} {state : State} {failure : Failure}
+    (ran : advanceClock at? state = .error failure) : ∃ code, failure = .rejected code := by
+  unfold advanceClock at ran
+  split at ran <;> (try split at ran) <;> first | simp at ran; done | exact ⟨_, (Except.error.inj ran).symm⟩
+
+/-- An input's issuing user fails only by being rejected. -/
+theorem admitIssuer_error {bounds : Bounds} {tag : InputTag} {issuer : Option Issuer} {failure : Failure}
+    (ran : admitIssuer bounds tag issuer = .error failure) : ∃ code, failure = .rejected code := by
+  unfold admitIssuer at ran
+  cases issuer with
+  | none => cases ran
+  | some issuer =>
+    cases tag <;> dsimp only at ran <;> (repeat' split at ran) <;>
+      first | (cases ran; done) | exact ⟨_, (Except.error.inj ran).symm⟩
+
+/-- What an input states besides its payload, its issuing user and its ranking of competing Conditional items, fails
+only by being rejected. -/
+theorem admitHead_error {hooks : Hooks} {ctx : Ctx} {tag : InputTag} {failure : Failure}
+    (ran : admitHead hooks ctx tag = .error failure) : ∃ code, failure = .rejected code := by
+  unfold admitHead at ran
+  simp only [bind, Except.bind] at ran
+  split at ran
+  · rename_i issued
+    cases ran
+    exact admitIssuer_error issued
+  · split at ran <;> (try split at ran) <;> first | simp at ran; done | exact ⟨_, (Except.error.inj ran).symm⟩
+
+/-- What `Step.occurrenceOf?` finds is an occurrence of the state with the reference's element, activation and
+instance, numbered under its element's counter, and begun or waited for by an open item. -/
+theorem occurrenceOf?_some {ctx : Ctx} {state : State} {ref : OccurrenceRef} {occurrence : Occurrence}
+    (found : occurrenceOf? ctx state ref = some occurrence) : occurrence ∈ state.occurrences ∧
+      (ctx.program.publicId occurrence.element = ref.element ∧ occurrence.activation = .committed ref.activation ∧
+        (state.instanceOf occurrence.scope).text = ref.processInstanceId) ∧ occurrence.role = ref.role ∧
+      (occurrence.begun = true ∨ ∃ item ∈ itemList state.openItems, item.id.occurrence = occurrence.id) := by
+  unfold occurrenceOf? at found
+  have holds := List.find?_some found
+  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.any_eq_true] at holds
+  obtain ⟨_, read⟩ := Laws.Hooks.mem_refOccurrences (List.mem_of_find?_eq_some found)
+  refine ⟨(Laws.State.occurrence?_some read).1, ⟨holds.1.2, holds.1.1.2, holds.2⟩, holds.1.1.1.2,
+    holds.1.1.1.1.imp_right fun ⟨item, inside, same⟩ => ⟨item, Laws.Hooks.mem_ownItems inside, same⟩⟩
+
+/-- The clock stays, or moves to the input's time. -/
+theorem advanceClock_ok {at? : Option Nat} {state after : State} (ran : advanceClock at? state = .ok after) :
+    after = state ∨ ∃ atMs, after = { state with logicalTimeMs := atMs } := by
+  unfold advanceClock at ran
+  split at ran
+  · exact .inl (Except.ok.inj ran).symm
+  · split at ran
+    · simp at ran
+    · exact .inr ⟨_, (Except.ok.inj ran).symm⟩
 
 /-- A committed input on a running instance ran its transition as one micro-step, from the instance's state with an
 empty journal and intents and the clock advanced to the input's time; then the closure settled, and the journal was put
@@ -121,7 +229,7 @@ theorem onRunning_rejects {hooks : Hooks} {ctx : Ctx} {input : Input} {state : S
 /-- An addressed input whose occurrence reference neither `occurrenceOf?` nor `itemDetail?` finds, on any state that
 agrees with the before-state on what they read, is rejected. -/
 theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input : Input} {ref : OccurrenceRef}
-    (addressed : (∃ data : CommandInput, input = .command data ∧ data.occurrence = ref) ∨
+    (addressed : (∃ data : CommandInput, input = .command data ∧ data.subject = .occurrence ref) ∨
       (∃ data : TimerInput, input = .timerFire data ∧ data.occurrence = ref) ∨
       ∃ data : EffectInput, input = .effectResult data ∧ data.occurrence = ref)
     (unknown : ∀ (ctx : Ctx) (s : State), ctx.program = program → s.occurrences = state.occurrences →
@@ -134,27 +242,29 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
   have itemNone : ∀ s, Agrees state s → ∀ {α : Type} (detail : WaitView → Option α),
       item? (inputCtx hooks program input) s ref detail = none := fun s agrees _ detail =>
     Laws.Hooks.item?_none ((lookups s agrees).2 detail)
-  rcases addressed with ⟨data, rfl, rfl⟩ | ⟨data, rfl, rfl⟩ | ⟨data, rfl, rfl⟩
+  rcases addressed with ⟨data, rfl, subject⟩ | ⟨data, rfl, rfl⟩ | ⟨data, rfl, rfl⟩
   · rw [step_eq]
     refine onRunning_rejects fun s agrees => ?_
     rw [command_eq]
     have items : ∀ {α : Type} (detail : WaitView → Option α),
-        item? (inputCtx hooks program (.command data)) s data.occurrence detail = none := itemNone s agrees
+        item? (inputCtx hooks program (.command data)) s ref detail = none := itemNone s agrees
     have details : ∀ {α : Type} (detail : WaitView → Option α),
-        itemDetail? (inputCtx hooks program (.command data)) s data.occurrence detail = none := (lookups s agrees).2
+        itemDetail? (inputCtx hooks program (.command data)) s ref detail = none := (lookups s agrees).2
     have occurrences := (lookups s agrees).1
     simp only [inputCtx] at items details occurrences
     cases data.action with
-    | completeUserTask values => simp [items]
-    | retryIncident generation retries dueMs => simp [details]
-    | cancelIncidentProcess generation => simp [details]
-    | setVariables values =>
-      simp only [occurrences, SeqRight.seqRight, Except.bind]
+    | completeUserTask values => simp [subject, items]
+    | retryIncident generation retries dueMs => simp [subject, details]
+    | cancelIncidentProcess generation => simp [subject, details]
+    | setVariables values isLocal =>
+      simp only [subject, occurrences, SeqRight.seqRight, Except.bind]
       split
       · rename_i failure failed
         exact ⟨"value-outside-domain", by rw [Laws.Hooks.admitValues_error failed]⟩
       · simp
-    | removeVariables names => simp [occurrences]
+    | removeVariables names isLocal => simp [subject, occurrences]
+    | raiseError code message variables => simp [subject, items]
+    | raiseEscalation code variables => simp [subject, items]
   · rw [step_eq]
     apply rejected_timerJob
     apply onRunning_rejects
@@ -178,12 +288,12 @@ whatever the hooks and the before-state: the values are admitted before any hook
 theorem step_refusesValues {hooks : Hooks} {program : Program} {before : Option State} {input : Input}
     {values : List (String × Value)} {failure : Failure}
     (submits : (∃ payload : StartInput, input = .start payload ∧ payload.variables = values) ∨
-      ∃ payload : CommandInput, input = .command payload ∧ payload.action = .setVariables values)
+      ∃ payload : CommandInput, input = .command payload ∧ ∃ isLocal, payload.action = .setVariables values isLocal)
     (refused : admitValues program.options.bounds (values.map (·.2)) = .error failure) :
     ∃ code, step hooks program before input = .error (.rejected code) := by
   have rejected := Laws.Hooks.admitValues_error refused
   subst rejected
-  rcases submits with ⟨payload, rfl, rfl⟩ | ⟨payload, rfl, action⟩
+  rcases submits with ⟨payload, rfl, rfl⟩ | ⟨payload, rfl, isLocal, action⟩
   · rw [step_eq]
     cases before with
     | some _ => exact ⟨_, rfl⟩
@@ -200,41 +310,61 @@ theorem step_refusesValues {hooks : Hooks} {program : Program} {before : Option 
 theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state after : State}
     (ran : command hooks ctx data state = .ok after) : Commands hooks ctx state after := by
   rw [command_eq] at ran
-  cases action : data.action with
-  | completeUserTask values =>
-    simp only [action] at ran
-    cases found : item? ctx state data.occurrence (·.userTask) with
-    | none => simp [found] at ran
-    | some item =>
-      simp only [found] at ran
+  cases subject : data.subject with
+  | processInstance id =>
+    cases action : data.action with
+    | setVariables values isLocal =>
+      simp only [subject, action] at ran
+      obtain ⟨_, _, ran⟩ := bind_ok ran
+      simp at ran
+    | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
+    | raiseEscalation _ _ => simp [subject, action] at ran
+  | occurrence ref =>
+    cases action : data.action with
+    | completeUserTask values =>
+      simp only [subject, action] at ran
+      cases found : item? ctx state ref (·.userTask) with
+      | none => simp [found] at ran
+      | some item =>
+        simp only [found] at ran
+        split at ran
+        · exact .completeUserTask (Laws.Hooks.item?_mem found) ‹_› ran
+        · simp at ran
+    | retryIncident generation retries dueMs =>
+      simp only [subject, action] at ran
       split at ran
-      · exact .completeUserTask (Laws.Hooks.item?_mem found) ‹_› ran
-      · simp at ran
-  | retryIncident generation retries dueMs =>
-    simp only [action] at ran
-    split at ran
-    · simp at ran
-    · split at ran
       · simp at ran
       · split at ran
         · simp at ran
-        · exact .retryIncident (Laws.Hooks.itemDetail?_mem ‹_›) (Laws.Hooks.itemDetail?_view ‹_›) ran
-  | cancelIncidentProcess generation =>
-    simp only [action] at ran
-    split at ran
-    · simp at ran
-    · exact .cancelIncidentProcess ran
-  | setVariables values =>
-    simp only [action] at ran
-    obtain ⟨_, _, ran⟩ := bind_ok ran
-    split at ran
-    · simp at ran
-    · exact .write (Except.ok.inj ran).symm
-  | removeVariables names =>
-    simp only [action] at ran
-    split at ran
-    · simp at ran
-    · exact .remove (Except.ok.inj ran).symm
+        · split at ran
+          · simp at ran
+          · exact .retryIncident (Laws.Hooks.itemDetail?_mem ‹_›) (Laws.Hooks.itemDetail?_view ‹_›) ran
+    | cancelIncidentProcess generation =>
+      simp only [subject, action] at ran
+      split at ran
+      · simp at ran
+      · exact .cancelIncidentProcess ran
+    | setVariables values isLocal =>
+      simp only [subject, action] at ran
+      obtain ⟨_, _, ran⟩ := bind_ok ran
+      split at ran
+      · simp at ran
+      · split at ran
+        · split at ran <;> simp at ran
+        · exact .write (Except.ok.inj ran).symm
+    | removeVariables names isLocal =>
+      simp only [subject, action] at ran
+      split at ran
+      · simp at ran
+      · split at ran
+        · split at ran <;> simp at ran
+        · exact .remove (Except.ok.inj ran).symm
+    | raiseError code message variables =>
+      simp only [subject, action] at ran
+      split at ran <;> simp at ran
+    | raiseEscalation code variables =>
+      simp only [subject, action] at ran
+      split at ran <;> simp at ran
 
 theorem deliverEffectResult_ok {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state after : State}
     (ran : deliverEffectResult hooks ctx data state = .ok after) :

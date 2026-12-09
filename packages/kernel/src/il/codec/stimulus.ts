@@ -27,6 +27,7 @@ import { kindTable } from "./value.js";
 import {
   ActivationRole,
   CommandActionTag,
+  CommandSubjectTag,
   CriterionTargetTag,
   DeliveryTriggerTag,
   EffectOutcomeTag,
@@ -40,6 +41,7 @@ import {
   noStartTrigger,
   type Binding,
   type CommandAction,
+  type CommandSubject,
   type ConditionChoice,
   type CorrelationMatch,
   type CriterionTarget,
@@ -315,14 +317,50 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
     return { tag: CommandActionTag.CancelIncidentProcess, generation: get(nat.decode(objValD(json, "generation"))) };
   },
   [CommandActionTag.SetVariables]: (json) => {
-    fields(json, ["kind", "values"]);
-    return { tag: CommandActionTag.SetVariables, values: bindingsAt(json, "values") };
+    fields(json, ["kind", "values"], ["local"]);
+    return { tag: CommandActionTag.SetVariables, values: bindingsAt(json, "values"), isLocal: localFlag(json) };
   },
   [CommandActionTag.RemoveVariables]: (json) => {
-    fields(json, ["kind", "names"]);
-    return { tag: CommandActionTag.RemoveVariables, names: stringList(objValD(json, "names")) };
+    fields(json, ["kind", "names"], ["local"]);
+    return { tag: CommandActionTag.RemoveVariables, names: stringList(objValD(json, "names")), isLocal: localFlag(json) };
+  },
+  [CommandActionTag.RaiseError]: (json) => {
+    fields(json, ["kind", "code"], ["message", "variables"]);
+    return {
+      tag: CommandActionTag.RaiseError, code: get(stringField(json, "code")), message: optionalString(json, "message"),
+      variables: optionalBindings(json, "variables"),
+    };
+  },
+  [CommandActionTag.RaiseEscalation]: (json) => {
+    fields(json, ["kind", "code"], ["variables"]);
+    return { tag: CommandActionTag.RaiseEscalation, code: get(stringField(json, "code")), variables: optionalBindings(json, "variables") };
   },
 });
+
+/** A variable command's optional `local`: absent is `false`. */
+function localFlag(json: unknown): boolean {
+  const flag = optionalField(json, "local");
+  if (flag === undefined) return false;
+  if (typeof flag !== "boolean") throw new Refusal("expected JSON boolean");
+  return flag;
+}
+
+/** Optional bindings at `field`: absent is `[]`. */
+function optionalBindings(json: unknown, field: string): readonly Binding[] {
+  return optionalField(json, field) === undefined ? [] : bindingsAt(json, field);
+}
+
+/** A command's subject: its `occurrence` or its `processInstanceId`, exactly one. */
+function commandSubjectFromJson(json: unknown): CommandSubject {
+  const occurrence = optionalField(json, "occurrence");
+  const instance = optionalField(json, "processInstanceId");
+  if (occurrence !== undefined && instance === undefined) return { tag: CommandSubjectTag.Occurrence, ref: get(occurrenceFromJson(occurrence)) };
+  if (occurrence === undefined && instance !== undefined) {
+    return { tag: CommandSubjectTag.ProcessInstance, processInstanceId: get(stringField(json, "processInstanceId")) };
+  }
+  if (occurrence !== undefined) throw new Refusal(`${CodecRefusalCode.Malformed}: a command names an occurrence or a processInstanceId, not both`);
+  throw new Refusal(`${CodecRefusalCode.MissingField}: occurrence`);
+}
 
 function commandActionFromJson(json: unknown): CommandAction {
   const kind = get(kindOf(json));
@@ -579,8 +617,8 @@ const inputs = kindTable<InputTag, InputReader>({
     return [{ tag: InputTag.Start, payload }, firing];
   },
   [InputTag.Command]: (json, head) => {
-    const ref = occurrenceAt(json);
-    return [{ tag: InputTag.Command, payload: { occurrence: ref, action: commandActionFromJson(present(json, "action")), ...head } }, null];
+    const subject = commandSubjectFromJson(json);
+    return [{ tag: InputTag.Command, payload: { subject, action: commandActionFromJson(present(json, "action")), ...head } }, null];
   },
   [InputTag.Deliver]: (json, head) => {
     const rawCorrelation = optionalField(json, "correlation");
@@ -621,7 +659,7 @@ function inputFromJson(json: unknown, kind: string, head: InputHead): readonly [
 /** Each input kind's required and optional members besides `kind` and `commandId`. */
 const stimulusForms = kindTable<InputTag, readonly [readonly string[], readonly string[]]>({
   [InputTag.Start]: [["instanceId", "variables"], ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers"]],
-  [InputTag.Command]: [["occurrence", "action"], ["at", "conditionChoices", "issuer", "answers"]],
+  [InputTag.Command]: [["action"], ["occurrence", "processInstanceId", "at", "conditionChoices", "issuer", "answers"]],
   [InputTag.Deliver]: [["occurrence", "trigger"], ["correlation", "payload", "variables", "at", "conditionChoices", "issuer", "answers"]],
   [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices", "issuer", "answers"]],
   [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices", "issuer", "answers"]],

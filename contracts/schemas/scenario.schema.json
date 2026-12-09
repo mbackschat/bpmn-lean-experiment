@@ -832,7 +832,6 @@
       "required": [
         "kind",
         "commandId",
-        "occurrence",
         "action"
       ],
       "properties": {
@@ -844,6 +843,9 @@
         },
         "occurrence": {
           "$ref": "#/$defs/occurrenceId"
+        },
+        "processInstanceId": {
+          "$ref": "#/$defs/nonEmptyString"
         },
         "action": {
           "$ref": "#/$defs/commandAction"
@@ -857,7 +859,30 @@
         "issuer": {
           "$ref": "#/$defs/issuer"
         }
-      }
+      },
+      "description": "A command addresses an occurrence by its public identity or a process instance by its identifier, exactly one; only a variable command acts on a process instance, which the kernel refuses as unsupported `variable-subject-instance` until its stage (H3).",
+      "oneOf": [
+        {
+          "properties": {
+            "occurrence": {
+              "$ref": "#/$defs/occurrenceId"
+            }
+          },
+          "required": [
+            "occurrence"
+          ]
+        },
+        {
+          "properties": {
+            "processInstanceId": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          },
+          "required": [
+            "processInstanceId"
+          ]
+        }
+      ]
     },
     "commandAction": {
       "oneOf": [
@@ -928,6 +953,10 @@
             },
             "values": {
               "$ref": "#/$defs/bindings"
+            },
+            "local": {
+              "description": "CIB's `set`/`removeVariablesLocal`: the occurrence's own scope occurrence, never the search outward; the kernel refuses it as unsupported (`variable-local` until H3, `variable-local-without-scope` for an occurrence that owns no scope occurrence, CIB-LIM-0099).",
+              "type": "boolean"
             }
           }
         },
@@ -947,6 +976,53 @@
               "items": {
                 "$ref": "#/$defs/nonEmptyString"
               }
+            },
+            "local": {
+              "description": "CIB's `set`/`removeVariablesLocal`: the occurrence's own scope occurrence, never the search outward; the kernel refuses it as unsupported (`variable-local` until H3, `variable-local-without-scope` for an occurrence that owns no scope occurrence, CIB-LIM-0099).",
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.handleBpmnError` on a User Task: its variables set on the task's execution, then the Error thrown from it; the kernel refuses it as unsupported `user-task-raise-error` until its stage (H3).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "code"
+          ],
+          "properties": {
+            "kind": {
+              "const": "raiseError"
+            },
+            "code": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "message": {
+              "type": "string"
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.handleEscalation` on a User Task: its variables set on the task's execution, then the Escalation thrown from it; the kernel refuses it as unsupported `user-task-raise-escalation` until its stage (H3).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "code"
+          ],
+          "properties": {
+            "kind": {
+              "const": "raiseEscalation"
+            },
+            "code": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
             }
           }
         }

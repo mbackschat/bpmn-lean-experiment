@@ -143,6 +143,8 @@ export enum CommandActionTag {
   CancelIncidentProcess = "cancelIncidentProcess",
   SetVariables = "setVariables",
   RemoveVariables = "removeVariables",
+  RaiseError = "raiseError",
+  RaiseEscalation = "raiseEscalation",
 }
 
 /**
@@ -150,16 +152,38 @@ export enum CommandActionTag {
  * issued against an incident that has since been resolved or reopened is rejected rather than applied to another one. A
  * retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry and no
  * due date are accepted (`step/inputs.ts`), since the kernel holds no job's retry count or due date (AD8).
+ *
+ * A variable command's `isLocal` is CIB's `setVariablesLocal`/`removeVariablesLocal` (`AbstractVariableScope.java:327-345`
+ * is the non-local search): a local write targets the addressed occurrence's own scope occurrence, never a per-path frame.
+ * `raiseError` and `raiseEscalation` are CIB's `TaskService.handleBpmnError`/`handleEscalation` on a User Task, which set
+ * `variables` on the task's execution and then throw from it (`TaskEntity.java:1771-1805`). `command` refuses every form
+ * but a current one until its stage (H3).
  */
 export type CommandAction =
   | { readonly tag: CommandActionTag.CompleteUserTask; readonly values: readonly Binding[] }
   | { readonly tag: CommandActionTag.RetryIncident; readonly generation: number; readonly retries: number; readonly dueMs: number | null }
   | { readonly tag: CommandActionTag.CancelIncidentProcess; readonly generation: number }
-  | { readonly tag: CommandActionTag.SetVariables; readonly values: readonly Binding[] }
-  | { readonly tag: CommandActionTag.RemoveVariables; readonly names: readonly string[] };
+  | { readonly tag: CommandActionTag.SetVariables; readonly values: readonly Binding[]; readonly isLocal: boolean }
+  | { readonly tag: CommandActionTag.RemoveVariables; readonly names: readonly string[]; readonly isLocal: boolean }
+  | { readonly tag: CommandActionTag.RaiseError; readonly code: string; readonly message: string | null; readonly variables: readonly Binding[] }
+  | { readonly tag: CommandActionTag.RaiseEscalation; readonly code: string; readonly variables: readonly Binding[] };
+
+export enum CommandSubjectTag {
+  ProcessInstance = "processInstance",
+  Occurrence = "occurrence",
+}
+
+/**
+ * What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
+ * occurrence by its public identity, as they name an execution, task or job. Only the variable commands act on an
+ * instance, and `command` refuses that form until its stage (H3); every other action names an occurrence.
+ */
+export type CommandSubject =
+  | { readonly tag: CommandSubjectTag.ProcessInstance; readonly processInstanceId: string }
+  | { readonly tag: CommandSubjectTag.Occurrence; readonly ref: OccurrenceRef };
 
 export interface CommandInput {
-  readonly occurrence: OccurrenceRef;
+  readonly subject: CommandSubject;
   readonly action: CommandAction;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];

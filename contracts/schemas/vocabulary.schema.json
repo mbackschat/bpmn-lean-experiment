@@ -114,7 +114,9 @@
         "retryIncident",
         "cancelIncidentProcess",
         "setVariables",
-        "removeVariables"
+        "removeVariables",
+        "raiseError",
+        "raiseEscalation"
       ]
     },
     "effectOutcome": {

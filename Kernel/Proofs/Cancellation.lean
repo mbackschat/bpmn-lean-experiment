@@ -59,7 +59,7 @@ def Designates (program : Program) (state : State) (ref : OccurrenceRef) (occurr
 
 /-- The input addresses the occurrence with public identity `ref`: a command, a timer firing or an effect result. -/
 def AddressedTo (input : Input) (ref : OccurrenceRef) : Prop :=
-  (∃ payload : CommandInput, input = .command payload ∧ payload.occurrence = ref) ∨
+  (∃ payload : CommandInput, input = .command payload ∧ payload.subject = .occurrence ref) ∨
     (∃ payload : TimerInput, input = .timerFire payload ∧ payload.occurrence = ref) ∨
     ∃ payload : EffectInput, input = .effectResult payload ∧ payload.occurrence = ref
 

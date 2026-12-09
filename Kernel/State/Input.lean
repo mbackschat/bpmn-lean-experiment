@@ -120,16 +120,31 @@ structure StartInput where
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
 one. A retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry
-and no due date are accepted (`Step.command`), since the kernel holds no job's retry count or due date (AD8). -/
+and no due date are accepted (`Step.command`), since the kernel holds no job's retry count or due date (AD8).
+
+A variable command's `isLocal` is CIB's `setVariablesLocal`/`removeVariablesLocal` (`AbstractVariableScope.java:327-345`
+is the non-local search): a local write targets the addressed occurrence's own scope occurrence, never a per-path frame.
+`raiseError` and `raiseEscalation` are CIB's `TaskService.handleBpmnError`/`handleEscalation` on a User Task, which set
+`variables` on the task's execution and then throw from it (`TaskEntity.java:1771-1805`). `Step.command` refuses every
+form but a current one until its stage (H3). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
   | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)
   | cancelIncidentProcess (generation : Nat)
-  | setVariables (values : List (String × Value))
-  | removeVariables (names : List String)
+  | setVariables (values : List (String × Value)) (isLocal : Bool := false)
+  | removeVariables (names : List String) (isLocal : Bool := false)
+  | raiseError (code : String) (message : Option String) (variables : List (String × Value))
+  | raiseEscalation (code : String) (variables : List (String × Value))
+
+/-- What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
+occurrence by its public identity, as they name an execution, task or job. Only the variable commands act on an
+instance, and `Step.command` refuses that form until its stage (H3); every other action names an occurrence. -/
+inductive CommandSubject where
+  | processInstance (processInstanceId : String)
+  | occurrence (ref : OccurrenceRef)
 
 structure CommandInput where
-  occurrence : OccurrenceRef
+  subject : CommandSubject
   action : CommandAction
   /-- The input's logical time (`Input.atMs`). -/
   atMs : Option Nat := none

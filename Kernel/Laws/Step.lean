@@ -11,7 +11,6 @@ public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
 import all Kernel.Step
-import all Kernel.Step.Inputs
 import all Kernel.Step.Context
 
 /-! # Laws of the step function
@@ -25,7 +24,7 @@ made of, phase by phase; and which hook or state operation each committed body r
 ([module table](../../docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape)), and it holds only these body
 equations; it names no feature, no registry and no law of a feature, so a feature edit never rebuilds it. The bodies of
 `Kernel.Step.Commit`, `Kernel.Step.Jobs`, `Kernel.Step.Stale` and `Kernel.Step.Offer` are their own `Laws` modules'
-(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`), whose facts this module composes and re-exports. Nothing executable imports this module.
+(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
 
 What the registered hooks do is `Kernel.Laws.Registry`'s and each feature's `Laws` module's; an input body is restated
 whole here (`step_eq` and its siblings) and `Kernel.Laws.Step.Inputs` derives from it what a committed or rejected input
@@ -485,7 +484,7 @@ theorem endInstance_eq {status : InstanceStatus} {failure : Option InstanceFailu
 /-! ### The inputs' bodies
 
 Each input body of `Kernel.Step` restated whole, so `Kernel.Laws.Step.Inputs` reads what a committed or rejected input
-ran without opening `Kernel.Step`. -/
+ran without opening `Kernel.Step`; it restates the bodies of `Kernel.Step.Inputs` itself. -/
 
 theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
     step hooks program before input =
@@ -543,42 +542,6 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
             (← microStep hooks ctx unit (.input tag) none State.root transition start))) := by
   unfold onRunning; rfl
 
-/-- `Step.command` restated, with `Step.atActivity` unfolded. -/
-theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : State} :
-    command hooks ctx data state =
-      let incident (resolve : OpenItem → IncidentDetail → Outcome) : Outcome :=
-        match itemDetail? ctx state data.occurrence (·.incident) with
-        | none => .error (.rejected "unknown-incident")
-        | some (item, detail) => resolve item detail
-      let variables (act : ScopeOccurrenceId → Signal) : Outcome :=
-        match occurrenceOf? ctx state data.occurrence with
-        | none => .error (.rejected "unknown-occurrence")
-        | some occurrence => .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
-      match data.action with
-      | .completeUserTask values =>
-        match item? ctx state data.occurrence (·.userTask) with
-        | none => .error (.rejected "unknown-user-task")
-        | some item =>
-          match (ctx.program.element? item.element).bind (·.activity?) with
-          | some (header, payload) => hooks.completeUserTask ctx header payload item values state
-          | none => .error (.semanticFailure .invariant "activity-item-without-activity")
-      | .retryIncident generation retries dueMs => incident fun item detail =>
-        if retries != 1 then .error (.rejected "incident-retry-count")
-        else if dueMs.isSome then .error (.rejected "incident-retry-due")
-        else hooks.retryIncident ctx item detail generation state
-      | .cancelIncidentProcess generation => incident fun _ detail => hooks.cancelIncidentProcess ctx detail generation state
-      | .setVariables values =>
-        admitValues ctx.program.options.bounds (values.map (·.2)) *> variables fun scope => .write scope values .outward
-      | .removeVariables names => variables fun scope => .remove scope names := by
-  unfold command atActivity; rfl
-
-theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state : State} :
-    deliverEffectResult hooks ctx data state =
-      match item? ctx state data.occurrence (·.effect) with
-      | none => .error (.rejected "unknown-effect")
-      | some item => hooks.effectResult ctx item data.outcome state := by
-  unfold deliverEffectResult; rfl
-
 /-- A micro-step of a unit the closure has not run whose body rejects rejects: no transaction boundary turns a rejection into another failure
 (`Step.deferred`). -/
 theorem microStep_rejected {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
@@ -595,34 +558,6 @@ theorem microStep_invariant {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause 
     (faulted : body { state with issuing := unit, issueNext := 0 } = .error (.semanticFailure .invariant code)) :
     microStep hooks ctx unit cause element owner body state = .error (.semanticFailure .invariant code) := by
   simp [microStep, bind, Except.bind, unrun, unseeded, faulted, deferred_invariant]
-
-/-- The clock fails only by rejecting the input's time. -/
-theorem advanceClock_error {at? : Option Nat} {state : State} {failure : Failure}
-    (ran : advanceClock at? state = .error failure) : ∃ code, failure = .rejected code := by
-  unfold advanceClock at ran
-  split at ran <;> (try split at ran) <;> first | simp at ran; done | exact ⟨_, (Except.error.inj ran).symm⟩
-
-/-- An input's issuing user fails only by being rejected. -/
-theorem admitIssuer_error {bounds : Bounds} {tag : InputTag} {issuer : Option Issuer} {failure : Failure}
-    (ran : admitIssuer bounds tag issuer = .error failure) : ∃ code, failure = .rejected code := by
-  unfold admitIssuer at ran
-  cases issuer with
-  | none => cases ran
-  | some issuer =>
-    cases tag <;> dsimp only at ran <;> (repeat' split at ran) <;>
-      first | (cases ran; done) | exact ⟨_, (Except.error.inj ran).symm⟩
-
-/-- What an input states besides its payload, its issuing user and its ranking of competing Conditional items, fails
-only by being rejected. -/
-theorem admitHead_error {hooks : Hooks} {ctx : Ctx} {tag : InputTag} {failure : Failure}
-    (ran : admitHead hooks ctx tag = .error failure) : ∃ code, failure = .rejected code := by
-  unfold admitHead at ran
-  simp only [bind, Except.bind] at ran
-  split at ran
-  · rename_i issued
-    cases ran
-    exact admitIssuer_error issued
-  · split at ran <;> (try split at ran) <;> first | simp at ran; done | exact ⟨_, (Except.error.inj ran).symm⟩
 
 /-- A committed absorb left the micro-step's state as it was, or ran the micro-step's sole completion after taking it
 off the queue. -/
@@ -934,25 +869,6 @@ theorem signalWork_targets (hooks hooks' : Hooks) (ctx ctx' : Ctx) (signal : Sig
       (signalWork hooks ctx signal).acts = (signalWork hooks' ctx' signal).acts := by
   cases signal <;> simp [signalWork]
 
-/-! ### What an addressed input's lookups read
-
-The body fact behind `Kernel.Laws.Step.Inputs.step_unknown`: what an occurrence lookup finds; that a timer firing and an
-effect result pass a rejection through is `Kernel.Laws.Step.Jobs`'. -/
-
-/-- What `Step.occurrenceOf?` finds is an occurrence of the state with the reference's element, activation and
-instance, numbered under its element's counter, and begun or waited for by an open item. -/
-theorem occurrenceOf?_some {ctx : Ctx} {state : State} {ref : OccurrenceRef} {occurrence : Occurrence}
-    (found : occurrenceOf? ctx state ref = some occurrence) : occurrence ∈ state.occurrences ∧
-      (ctx.program.publicId occurrence.element = ref.element ∧ occurrence.activation = .committed ref.activation ∧
-        (state.instanceOf occurrence.scope).text = ref.processInstanceId) ∧ occurrence.role = ref.role ∧
-      (occurrence.begun = true ∨ ∃ item ∈ itemList state.openItems, item.id.occurrence = occurrence.id) := by
-  unfold occurrenceOf? at found
-  have holds := List.find?_some found
-  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.any_eq_true] at holds
-  obtain ⟨_, read⟩ := Laws.Hooks.mem_refOccurrences (List.mem_of_find?_eq_some found)
-  refine ⟨(Laws.State.occurrence?_some read).1, ⟨holds.1.2, holds.1.1.2, holds.2⟩, holds.1.1.1.2,
-    holds.1.1.1.1.imp_right fun ⟨item, inside, same⟩ => ⟨item, Laws.Hooks.mem_ownItems inside, same⟩⟩
-
 /-! ### What each body ran
 
 Which hook or state operation each committed body of `Kernel.Step` ran, and what `Step` had established when it ran it:
@@ -966,16 +882,6 @@ theorem begin_scope {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state 
   · obtain ⟨_, required, _⟩ := bind_ok ran
     exact requireScope_stands required
   · simp at ran
-
-/-- The clock stays, or moves to the input's time. -/
-theorem advanceClock_ok {at? : Option Nat} {state after : State} (ran : advanceClock at? state = .ok after) :
-    after = state ∨ ∃ atMs, after = { state with logicalTimeMs := atMs } := by
-  unfold advanceClock at ran
-  split at ran
-  · exact .inl (Except.ok.inj ran).symm
-  · split at ran
-    · simp at ran
-    · exact .inr ⟨_, (Except.ok.inj ran).symm⟩
 
 /-- A fired item goes back to its Activity's hook, or to `Hooks.trigger`. -/
 theorem fireItem_ok {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state after : State}
