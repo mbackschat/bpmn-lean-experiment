@@ -529,14 +529,6 @@ def escalationFanOut (reading : Reading) (program : Program) (element : Element)
       if beside.isEmpty then none
       else conflict program (continuation reading program element) (pathOf reading program beside)
 
-/-- Whether a write of `written` may make true the Conditional subscription `visit` resumes: under
-`ConditionalRetrigger.edge` only a write of a name its condition reads can turn it true (BPMN 2.0.2 Tables 10.89, 10.90);
-under `eachWrite` every write its filters pass fires it while it holds (CIB-EXT-0035). -/
-def mayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Bool :=
-  (visitSubscription visit).any fun subscription => (subscription.trigger.condition?).any fun trigger =>
-    trigger.variableName.all (fun name => written.all || written.names.contains name) &&
-      (program.options.conditionalRetrigger == .eachWrite || (expressionReads trigger.condition).meets written)
-
 /-- Whether two Conditional resumptions are one contest, whose order the input's ranking decides
 (`Kernel.Feature.Subscriptions.resolveContests`, CIB-LIM-0053): one's first visit removes the other's anchor or
 withdraws its boundary (`withdrawsHostBoundary`), or both are arms of one Event-Based Gateway. -/
@@ -595,55 +587,12 @@ def armingFanOut (reading : Reading) (program : Program) (element : Element) : O
     else (paths.filter fun (visit, _) => !clears visit).findSome? fun (_, path) => conflict program path entry) <|>
     rivals paths
 
-/-- The value copies a Call maps into its called instance, none for other work. -/
-def callInputs (element : Element) : List Mapping :=
-  ((element.activity?.bind fun (_, payload) => payload.work.call?).map fun work => copiedMappings work.inputs).getD []
-
-/-- The names a loop of `element` installs in each instance before its work arrives: its element variable and input
-data item. -/
-def instanceItems (element : Element) : List String :=
-  (((element.envelope?).bind (·.multiInstance)).map fun loop =>
-    loop.elementVariable.toList ++ loop.inputDataItem.toList ++ loop.inputDataItemName.toList).getD []
-
-/-- Whether `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: one that
-reads a name no loop around it, or of it, installs in every instance before the instance's work arrives (`instanceItems`). -/
-def holdsInput (program : Program) (element : Element) : Bool :=
-  let provided := (element :: ancestors program program.elements.length element.header.parent).flatMap instanceItems
-  (((element.envelope?.map (·.inputs)).getD []) ++ callInputs element).any fun mapping =>
-    decide (mapping.dialect = .dataAssociation) &&
-      ((sourceReads mapping.source).all || (sourceReads mapping.source).names.any (!provided.contains ·))
-
-/-- Whether an occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2), so
-that a later write may release it: an Activity, embedded Sub-Process or Transaction with a Data Input Association whose
-source may be unavailable (`holdsInput`), or a Multi-Instance body under `MultiInstanceInputFailure.hold`. An Event
-Sub-Process holds nothing. -/
-def mayHold (program : Program) (element : Element) : Bool :=
-  !((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && element.envelope?.any fun envelope =>
-    holdsInput program element || (envelope.multiInstance.isSome && decide (program.options.multiInstanceInputFailure = .hold))
-
 /-- Whether no release of `element` can happen while `writer` runs inside it: its level is entered once at a time
 (`solitary`) and it holds no looping instance apart from its body, so its one occurrence that could hold runs the
 writer instead. -/
 def holdsWriter (reading : Reading) (program : Program) (writer element : Element) : Bool :=
   solitary reading program element && !(((element.envelope?).bind (·.multiInstance)).isSome && holdsInput program element) &&
     (ancestors program program.elements.length writer.header.parent).any (·.header.id == element.header.id)
-
-/-- The names whose write may release a held occurrence of `element`: what its arrival reads as it begins
-(`beginReads`, every name for a Multi-Instance body) and a Call's input copies, so every name its InputSet's
-availability reads. -/
-def releaseReads (program : Program) (element : Element) : NameSet :=
-  (beginReads program element).union (mappingReads (callInputs element))
-
-/-- The releases of every element that may hold (`mayHold`). -/
-def releasable (program : Program) : List Visit :=
-  (program.elements.filter (mayHold program)).map Visit.released
-
-/-- What one write of `written` may wake: the Conditional resumptions it may make true (`mayMakeTrue`) and the releases
-of the held occurrences whose availability it may change (`releaseReads`), deletions included. -/
-def writeWakes (program : Program) (written : NameSet) : List Visit :=
-  (conditionalCatches program).filter (mayMakeTrue program written) ++
-    ((program.elements.filter fun element => mayHold program element && (releaseReads program element).meets written).map
-      Visit.released)
 
 /-- Under `BranchSchedule.orderInvariant`, a write's Conditional firings may not conflict with the writer's continuation
 nor with each other: `Kernel.Feature.Subscriptions.offerWrites` queues the firings of the items one write makes true

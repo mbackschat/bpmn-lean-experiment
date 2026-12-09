@@ -10,10 +10,6 @@
  */
 import {
   BranchSchedule,
-  ConditionalRetrigger,
-  MappingDialect,
-  MultiInstanceInputFailure,
-  copiedMappings,
   assertNever,
   definitionRefEquals,
   elementActivity,
@@ -40,21 +36,16 @@ import {
   programTarget,
   scopeKindStart,
   throwView,
-  triggerCondition,
   type CalledProcess,
   type Element,
   type ElementId,
   type Flow,
   type FlowId,
   type Header,
-  type Mapping,
   type Program,
   workCall,
 } from "../../il/types.js";
-import {
-  QueuingMechanism, QueuingSite, beginReads, expressionReads, joined, mappingReads, meets, queuedAt, queuingMechanisms, races,
-  sourceReads, union, type NameSet,
-} from "../../il/footprint.js";
+import { QueuingMechanism, QueuingSite, joined, queuedAt, queuingMechanisms, races, type NameSet } from "../../il/footprint.js";
 import { flowReaches, onward, programEnteredChildren } from "../../il/paths.js";
 import {
   VisitTag,
@@ -70,11 +61,14 @@ import {
   contribution,
   handler,
   handlersOf,
+  holdsInput,
   interruption,
+  mayHold,
   mayRemove,
   onwardVisits,
   originsOf,
   reaches,
+  releasable,
   removal,
   signalled,
   startingSubProcesses,
@@ -83,7 +77,7 @@ import {
   toEnter,
   toRelease,
   visitKey,
-  visitSubscription,
+  writeWakes,
   type Closure,
   type Reading,
   type Visit,
@@ -778,18 +772,6 @@ function escalationFanOut(reading: Reading, program: Program, element: Element):
 }
 
 /**
- * Whether a write of `written` may make true the Conditional subscription `visit` resumes: under
- * `ConditionalRetrigger.Edge` only a write of a name its condition reads can turn it true (BPMN 2.0.2 Tables 10.89,
- * 10.90); under `EachWrite` every write its filters pass fires it while it holds (CIB-EXT-0035).
- */
-function mayMakeTrue(program: Program, written: NameSet, visit: Visit): boolean {
-  const subscription = visitSubscription(visit);
-  const trigger = subscription === null ? null : triggerCondition(subscription.trigger);
-  return trigger !== null && (trigger.variableName === null || written.all || written.names.includes(trigger.variableName)) &&
-    (program.options.conditionalRetrigger === ConditionalRetrigger.EachWrite || meets(expressionReads(trigger.condition), written));
-}
-
-/**
  * Whether `first`, an interrupting Event Sub-Process's entry, withdraws the boundary `second` fires, so the boundary
  * never fires after it (`state/removal.ts` `withdrawHost`, CIB-INT-0044): the boundary's host is the Sub-Process the
  * Event Sub-Process lies directly in, and no Multi-Instance body, whose boundaries hang on the body rather than on the
@@ -884,38 +866,6 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
 }
 
 /**
- * Whether an occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2), so
- * that a later write may release it: an Activity, embedded Sub-Process or Transaction with a Data Input Association
- * whose source may be unavailable (`holdsInput`), or a Multi-Instance body under `MultiInstanceInputFailure.Hold`. An
- * Event Sub-Process holds nothing.
- */
-function mayHold(program: Program, element: Element): boolean {
-  const envelope = elementEnvelope(element);
-  const scope = elementScope(element);
-  if (envelope === null || (scope !== null && scopeKindStart(scope[1].kind) !== null)) return false;
-  return holdsInput(program, element) ||
-    (envelope.multiInstance !== null && program.options.multiInstanceInputFailure === MultiInstanceInputFailure.Hold);
-}
-
-/**
- * Whether `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: one that
- * reads a name no loop around it, or of it, installs in every instance before the instance's work arrives (`instanceItems`).
- */
-function holdsInput(program: Program, element: Element): boolean {
-  const provided = [element, ...ancestors(program, elementHeader(element).parent)].flatMap(instanceItems);
-  return [...(elementEnvelope(element)?.inputs ?? []), ...callInputs(element)].some((mapping) => {
-    const reads = sourceReads(mapping.source);
-    return mapping.dialect === MappingDialect.DataAssociation && (reads.all || reads.names.some((name) => !provided.includes(name)));
-  });
-}
-
-/** The names a loop of `element` installs in each instance before its work arrives: its element variable and input data item. */
-function instanceItems(element: Element): string[] {
-  const loop = elementEnvelope(element)?.multiInstance ?? null;
-  return loop === null ? [] : [loop.elementVariable, loop.inputDataItem, loop.inputDataItemName].filter((name) => name !== null);
-}
-
-/**
  * Whether no release of `element` can happen while `writer` runs inside it: its level is entered once at a time
  * (`solitary`) and it holds no looping instance apart from its body, so its one occurrence that could hold runs the
  * writer instead.
@@ -924,35 +874,6 @@ function holdsWriter(reading: Reading, program: Program, writer: Element, elemen
   const id = elementHeader(element).id;
   return solitary(reading, program, element) && !(elementEnvelope(element)?.multiInstance != null && holdsInput(program, element)) &&
     ancestors(program, elementHeader(writer).parent).some((scope) => elementHeader(scope).id === id);
-}
-
-/** The value copies a Call maps into its called instance, none for other work. */
-function callInputs(element: Element): readonly Mapping[] {
-  const activity = elementActivity(element);
-  const call = activity === null ? null : workCall(activity[1].work);
-  return call === null ? [] : copiedMappings(call.inputs);
-}
-
-/**
- * The names whose write may release a held occurrence of `element`: what its arrival reads as it begins (`beginReads`,
- * every name for a Multi-Instance body) and a Call's input copies, so every name its InputSet's availability reads.
- */
-function releaseReads(program: Program, element: Element): NameSet {
-  return union(beginReads(program, element), mappingReads(callInputs(element)));
-}
-
-/** The releases of every element that may hold (`mayHold`). */
-function releasable(program: Program): Visit[] {
-  return program.elements.filter((element) => mayHold(program, element)).map(toRelease);
-}
-
-/**
- * What one write of `written` may wake: the Conditional resumptions it may make true (`mayMakeTrue`) and the releases of
- * the held occurrences whose availability it may change (`releaseReads`), deletions included.
- */
-function writeWakes(program: Program, written: NameSet): Visit[] {
-  return [...conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit)),
-    ...releasable(program).filter((visit) => visit.tag === VisitTag.Released && meets(releaseReads(program, visit.element), written))];
 }
 
 /**
