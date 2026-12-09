@@ -37,7 +37,7 @@ export enum PropertyClassTag {
   /**
    * Carried to admission as a retained item for the profile's inert table (AD1, AD6): a standard property pinned CIB
    * never reads whose BPMN meaning the IL has no field for, inert where a profile's relation lists it and refused
-   * elsewhere.
+   * elsewhere; one some readings carry is retained only where none did (`ReadContext.readStandard`).
    */
   Retained = "retained",
 }
@@ -95,7 +95,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["BoundaryEvent.id", consumed],
   ["BusinessRuleTask.extensionElements", consumed],
   ["BusinessRuleTask.id", consumed],
-  ["BusinessRuleTask.implementation", consumed],
+  ["BusinessRuleTask.implementation", retained],
   ["CallActivity.calledElement", consumed],
   ["CallActivity.extensionElements", consumed],
   ["CallActivity.id", consumed],
@@ -352,7 +352,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["Message.name", consumed],
   ["MessageEventDefinition.extensionElements", consumed],
   ["MessageEventDefinition.messageRef", consumed],
-  ["MessageEventDefinition.operationRef", consumed],
+  ["MessageEventDefinition.operationRef", retained],
   ["MessageFlow.documentation", inert(InertGroup.Documentation)],
   ["MessageFlow.extensionElements", consumed],
   ["MessageFlow.id", inert(InertGroup.Collaboration)],
@@ -381,7 +381,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["Operation.extensionElements", consumed],
   ["Operation.id", consumed],
   ["Operation.implementationRef", refused],
-  ["Operation.inMessageRef", typing],
+  ["Operation.inMessageRef", consumed],
   ["Operation.name", inert(InertGroup.Name)],
   ["Operation.outMessageRef", typing],
   ["OutputSet.dataOutputRefs", checked(Check.DataSets)],
@@ -447,7 +447,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["ReceiveTask.instantiate", consumed],
   ["ReceiveTask.ioSpecification", consumed],
   ["ReceiveTask.messageRef", consumed],
-  ["ReceiveTask.operationRef", consumed],
+  ["ReceiveTask.operationRef", retained],
   ["Relationship.direction", refused],
   ["Relationship.source", refused],
   ["Relationship.target", refused],
@@ -472,7 +472,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["SendTask.id", consumed],
   ["SendTask.implementation", consumed],
   ["SendTask.messageRef", consumed],
-  ["SendTask.operationRef", consumed],
+  ["SendTask.operationRef", retained],
   ["SequenceFlow.conditionExpression", consumed],
   ["SequenceFlow.extensionElements", consumed],
   ["SequenceFlow.id", consumed],
@@ -482,7 +482,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["ServiceTask.extensionElements", consumed],
   ["ServiceTask.id", consumed],
   ["ServiceTask.implementation", consumed],
-  ["ServiceTask.operationRef", consumed],
+  ["ServiceTask.operationRef", retained],
   ["Signal.id", consumed],
   ["Signal.name", consumed],
   ["Signal.structureRef", typing],

@@ -1191,6 +1191,14 @@
         },
         "form": "attribute",
         "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://www.omg.org/spec/BPMN/20100524/MODEL",
+          "localName": "operationRef"
+        },
+        "form": "attribute",
+        "readOn": []
       }
     ]
   },

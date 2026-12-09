@@ -2,7 +2,7 @@ import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { eventEnvelope, fixed, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
-import { declaredImplementation, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed } from "./binding.js";
+import { declaredImplementation, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operationOf } from "./binding.js";
 import {
   eventCondition, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueCopy, valueSource, variableCopies,
 } from "./data.js";
@@ -155,6 +155,7 @@ function correlationCriteria(ctx: ReadContext, owner: ElementRecord, ownerId: st
   });
 }
 
+
 /**
  * The `MessageTrigger` of a Message Event Definition or Receive Task: the Message's identifier, which addresses it, its
  * `name`, a literal or, with an expression marker, a JUEL value as CIB reads it (`BpmnParse.java:454-465`), and its
@@ -162,7 +163,7 @@ function correlationCriteria(ctx: ReadContext, owner: ElementRecord, ownerId: st
  */
 export function messageTrigger(ctx: ReadContext, owner: ElementRecord, event: ElementRecord): KernelJson {
   const message = reference(owner, "messageRef", "bpmn:Message");
-  const operation = reference(owner, "operationRef", "bpmn:Operation");
+  const operation = operationOf(ctx, owner, message);
   return {
     messageRef: message === null ? null : requireId(message),
     name: message === null || typeof message.name !== "string" ? null : valueSource(message.name),
@@ -290,7 +291,7 @@ function messageThrow(ctx: ReadContext, event: ElementRecord, definition: Elemen
   const binding = declared === null ? null : effectBinding(ctx, definition);
   const key = declared === null ? null : delegateRoot(ctx, definition);
   const message = reference(definition, "messageRef", "bpmn:Message");
-  const operation = reference(definition, "operationRef", "bpmn:Operation");
+  const operation = operationOf(ctx, definition, message);
   return {
     binding,
     messageRef: message === null ? null : requireId(message),

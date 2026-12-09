@@ -4,6 +4,7 @@ import { envelopeFor, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
 import {
   activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operation,
+  operationOf,
 } from "./binding.js";
 import {
   associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
@@ -197,14 +198,16 @@ function receiveWork(ctx: ReadContext, element: ElementRecord): KernelJson {
 }
 
 function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
+  const message = reference(element, "messageRef", "bpmn:Message");
+  const operation = operationOf(ctx, element, message);
   return ctor("send", { payload: {
     binding: effectBinding(ctx, element),
     delegateRoot: delegateRoot(ctx, element),
     fields: fieldInjections(ctx, element),
     recipient: null,
     correlation: [],
-    messageRef: optionalId(reference(element, "messageRef", "bpmn:Message") ?? {}),
-    operationRef: optionalId(reference(element, "operationRef", "bpmn:Operation") ?? {}),
+    messageRef: optionalId(message ?? {}),
+    operationRef: optionalId(operation ?? {}),
     properties: extensionProperties(ctx, element),
   } });
 }

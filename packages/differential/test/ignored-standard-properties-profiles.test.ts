@@ -3,7 +3,8 @@
  * Store without a capacity states no bound, so it is inert under every profile (CIB-AGR-0041). A User Task's
  * `implementation` names a technology the kernel has no binding for: a profile selecting CIB-LIM-0097 holds it inert, as
  * CIB does, and any other refuses it (`extension.retained`). Each form has a control that differs from it only in the
- * property and is admitted under every profile.
+ * property and is admitted under every profile. A task's `operationRef` beside the CIB implementation
+ * that keys it is held alike, so its verdict is its control's under CIB-LIM-0097.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -53,5 +54,24 @@ test("a User Task's implementation is inert under CIB-LIM-0097 and refused under
     }
     assert.deepEqual(await admission(document(`implementation="##unspecified"`), profile), { status: "accepted" }, profile);
     assert.deepEqual(await admission(document(""), profile), { status: "accepted" }, profile);
+  }
+});
+
+/** `S -> Charge -> E`, a Service Task keyed by its Java class and carrying `attributes`, beside an Operation. */
+const keyedTask = (attributes: string): Uint8Array => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_Keyed" targetNamespace="urn:bpmn-lean:test:ignored"><bpmn:message id="M"/>
+<bpmn:interface id="If" name="If"><bpmn:operation id="O" name="O"><bpmn:inMessageRef>M</bpmn:inMessageRef></bpmn:operation></bpmn:interface>
+<bpmn:process id="Process_Keyed" isExecutable="true"><bpmn:startEvent id="S"/>
+<bpmn:serviceTask id="Charge" camunda:class="org.example.Charge" ${attributes}/><bpmn:endEvent id="E"/>
+<bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Charge"/><bpmn:sequenceFlow id="f2" sourceRef="Charge" targetRef="E"/>
+</bpmn:process></bpmn:definitions>`);
+
+test("a keyed task's Operation is inert under CIB-LIM-0097, its control's verdict, and refused otherwise", async () => {
+  for (const profile of profiles) {
+    const control = await admission(keyedTask(""), profile);
+    const verdict = await admission(keyedTask(`operationRef="O"`), profile);
+    if (selects(profile, "CIB-LIM-0097")) assert.deepEqual(verdict, control, profile);
+    else assert.equal(verdict.status, "rejected", profile);
   }
 });

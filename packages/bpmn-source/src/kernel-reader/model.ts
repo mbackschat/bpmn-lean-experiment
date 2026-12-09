@@ -238,6 +238,11 @@ export type ReadContext = Readonly<{
   /** `attribute` without consuming it: a check of a value admission still classifies by the inert table (AD1). */
   peekAttribute: (element: ElementRecord, localName: string) => string | null;
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
+  /**
+   * Records that a reading carried the standard property `property` of `element`, which the containment walk then does
+   * not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others leave unread.
+   */
+  readStandard: (element: ElementRecord, property: string) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
   noteDeploymentFact: (kind: DeploymentForm, element: string | null) => void;
 }>;

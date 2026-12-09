@@ -476,6 +476,17 @@ export const rows: readonly Row[] = [
     control: { xml: model(withData(fill)) },
   },
   {
+    // An Operation beside another Message is retained for the profile's inert table (CIB-LIM-0100); a definition without
+    // an identifier cannot be named by admission's refusal.
+    code: "reader.unknownProperty",
+    description: "an Operation whose input is not its catch's Message, on a definition without an identifier",
+    evidence: "MessageEventDefinition.operationRef",
+    refused: { xml: catching(`<bpmn:messageEventDefinition messageRef="N"><bpmn:operationRef>O</bpmn:operationRef></bpmn:messageEventDefinition>`,
+      `${operation}<bpmn:message id="N"/>`) },
+    control: { xml: catching(`<bpmn:messageEventDefinition messageRef="M"><bpmn:operationRef>O</bpmn:operationRef></bpmn:messageEventDefinition>`,
+      `${operation}<bpmn:message id="N"/>`) },
+  },
+  {
     code: "source.extensionAlias",
     description: "an assignee in both the Camunda and the Activiti namespace, of which CIB reads only the Camunda one",
     refused: { xml: activitiModel(`<bpmn:userTask id="T" camunda:assignee="ann" activiti:assignee="bob"/>`), relations: [activitiAlias] },
@@ -518,6 +529,57 @@ const retainedRows: ReadonlyArray<Readonly<{ description: string; source: Case; 
     description: "a User Task's implementation technology, a standard property the IL has no field for",
     source: { xml: model(`<bpmn:userTask id="T" implementation="##WebService"/><bpmn:userTask id="U" implementation="##unspecified"/>`) },
     retained: [{ name: { namespace: bpmnUri, localName: "implementation" }, elementType: "bpmn:UserTask", element: "T", form: "attribute" }],
+  },
+  {
+    // BPMN 2.0.2 Table 8.66: an Operation consumes its input Message; another Message beside it, its output included,
+    // has no reviewed reading (CIB-LIM-0100).
+    description: "an Operation whose input is not the Message its catch, Receive Task, Send Task or throw names",
+    source: { xml: model(`<bpmn:intermediateCatchEvent id="C"><bpmn:messageEventDefinition id="CD" messageRef="N"><bpmn:operationRef>O</bpmn:operationRef></bpmn:messageEventDefinition></bpmn:intermediateCatchEvent>
+      <bpmn:receiveTask id="R" messageRef="N" operationRef="O"/><bpmn:sendTask id="S" messageRef="N" operationRef="O"/>
+      <bpmn:intermediateThrowEvent id="T"><bpmn:messageEventDefinition id="TD" messageRef="N"><bpmn:operationRef>O</bpmn:operationRef></bpmn:messageEventDefinition></bpmn:intermediateThrowEvent>`,
+    `${operation.replace("</bpmn:inMessageRef>", "</bpmn:inMessageRef><bpmn:outMessageRef>N</bpmn:outMessageRef>")}<bpmn:message id="N"/>`) },
+    retained: [
+      { name: { namespace: bpmnUri, localName: "operationRef" }, elementType: "bpmn:MessageEventDefinition", element: "CD", form: "attribute" },
+      { name: { namespace: bpmnUri, localName: "operationRef" }, elementType: "bpmn:ReceiveTask", element: "R", form: "attribute" },
+      { name: { namespace: bpmnUri, localName: "operationRef" }, elementType: "bpmn:SendTask", element: "S", form: "attribute" },
+      { name: { namespace: bpmnUri, localName: "operationRef" }, elementType: "bpmn:MessageEventDefinition", element: "TD", form: "attribute" },
+    ],
+  },
+  {
+    description: "nothing of an Operation whose input is the Message its catch, Receive Task, Send Task or throw names",
+    source: { xml: model(`<bpmn:intermediateCatchEvent id="C"><bpmn:messageEventDefinition id="CD" messageRef="M"><bpmn:operationRef>O</bpmn:operationRef></bpmn:messageEventDefinition></bpmn:intermediateCatchEvent>
+      <bpmn:receiveTask id="R" messageRef="M" operationRef="O"/><bpmn:sendTask id="S" messageRef="M" operationRef="O"/><bpmn:receiveTask id="A" operationRef="O"/>
+      <bpmn:intermediateThrowEvent id="T"><bpmn:messageEventDefinition id="TD" messageRef="M"><bpmn:operationRef>O</bpmn:operationRef></bpmn:messageEventDefinition></bpmn:intermediateThrowEvent>`,
+    operation) },
+    retained: [],
+  },
+  {
+    // CIB runs the decision and reads no BPMN `implementation` (CIB-LIM-0097); Table 10.11 names the technology there.
+    description: "a decision task's implementation technology, which its decision reference leaves unread",
+    source: { xml: model(`<bpmn:businessRuleTask id="T" implementation="urn:x" camunda:decisionRef="d"/>`) },
+    retained: [{ name: { namespace: bpmnUri, localName: "implementation" }, elementType: "bpmn:BusinessRuleTask", element: "T", form: "attribute" }],
+  },
+  {
+    // The technology is half of the binding source a lookup compares (`boundBy`), so a key that no binding matched read
+    // it; the Operation no binding source names.
+    description: "a task's Operation beside the CIB implementation that keys it, and none of its technology",
+    source: { xml: model(`<bpmn:serviceTask id="T" implementation="urn:x" operationRef="O" camunda:class="x.Y"/>
+      <bpmn:sendTask id="S" implementation="urn:x" camunda:delegateExpression="\${d}"/>
+      <bpmn:businessRuleTask id="R" implementation="urn:x" camunda:class="x.Y"/>`, operation) },
+    retained: [
+      { name: { namespace: bpmnUri, localName: "operationRef" }, elementType: "bpmn:ServiceTask", element: "T", form: "attribute" },
+    ],
+  },
+  {
+    description: "a Service Task's Operation beside the binding that selects its effect, which matches on the technology alone",
+    source: { xml: model(`<bpmn:serviceTask id="T" implementation="urn:bpmn-lean:effect:compensation-single-effect-v1" operationRef="O"/>`, operation) },
+    retained: [{ name: { namespace: bpmnUri, localName: "operationRef" }, elementType: "bpmn:ServiceTask", element: "T", form: "attribute" }],
+  },
+  {
+    // The control: without a CIB implementation the technology is the effect's protocol and the Operation its operation.
+    description: "nothing of a Service Task whose BPMN implementation and Operation select its effect",
+    source: { xml: model(`<bpmn:serviceTask id="T" implementation="urn:x" operationRef="O"/>`, operation) },
+    retained: [],
   },
   {
     description: "an Activiti extension element under a profile not selecting CIB-EXT-0051, retained whole",

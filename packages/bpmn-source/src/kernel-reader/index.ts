@@ -89,14 +89,17 @@ function selectRootProcess(definitions: ElementRecord, processes: ReadonlyArray<
 function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<typeof parseKernelSource>>, scan: Scan,
   processes: ReadonlyArray<ElementRecord>, namespaces: ReadonlySet<string | undefined>,
   deploymentFacts: DeploymentFactJson[],
-): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
+): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string>; standardReadBy: (element: ElementRecord) => ReadonlySet<string> } {
   const compensation = indexCompensation(scan.nodes, scan.containers);
   // Flows keep document order, never the identifiers', so every `outgoing` list is declaration order: CIB's branch
   // schedule (CIB-OP-0016) and Exclusive candidate order read it, and a renaming cannot change either (PC-BASIC-03).
   const flows = scan.flows;
   const tracker = createExtensionTracker(definitions, namespaces);
+  const standardRead = new Map<ElementRecord, Set<string>>();
   return {
     ...tracker,
+    readStandard: (element, property) => standardRead.set(element, (standardRead.get(element) ?? new Set<string>()).add(property)),
+    standardReadBy: (element) => standardRead.get(element) ?? new Set<string>(),
     definitions,
     rootProcess: selectRootProcess(definitions, processes, scan.nodes),
     processes,
@@ -340,7 +343,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
         declarations: processDeclarations(process) }));
     const retainedExtensions = requireClassified({
-      definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes, extensionNamespaces,
+      definitions: ctx.definitions, consumedBy: ctx.consumedBy, standardReadBy: ctx.standardReadBy, inertAttributes: ctx.inertAttributes,
+      extensionNamespaces,
     });
     diagramDeploymentFacts(ctx.definitions, parsed.unresolvedNotation, ctx.noteDeploymentFact);
     const program: KernelJson = {

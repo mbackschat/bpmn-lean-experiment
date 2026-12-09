@@ -36,6 +36,8 @@ const unwalked: ReadonlySet<string> = new Set(["bpmn:ExtensionElements", "bpmn:R
 export interface Classified {
   readonly definitions: ElementRecord;
   readonly consumedBy: (element: ElementRecord) => ReadonlySet<string>;
+  /** The standard properties of each element a reading carried (`ReadContext.readStandard`), which are not retained. */
+  readonly standardReadBy: (element: ElementRecord) => ReadonlySet<string>;
   readonly inertAttributes: ReadonlySet<string>;
   /** The namespaces read as CIB's (`extensionNamespacesOf`). */
   readonly extensionNamespaces: ReadonlySet<string | undefined>;
@@ -87,7 +89,7 @@ function walk(classified: Classified, element: ElementRecord, retained: Retained
     if (parserKeys.has(property)) continue;
     const declared = descriptor.propertiesByName[property];
     if (declared?.isVirtual === true || !present(element, property)) continue;
-    applyClass(element, property, propertyClass(element, property), retained);
+    applyClass(classified, element, property, propertyClass(element, property), retained);
     if (declared?.isReference === true) continue;
     const value = element[property];
     for (const child of asElementArray(value) ?? (asElement(value) === undefined ? [] : [asElement(value) as ElementRecord])) {
@@ -98,7 +100,7 @@ function walk(classified: Classified, element: ElementRecord, retained: Retained
 }
 
 function applyClass(
-  element: ElementRecord, property: string, row: PropertyClass | undefined, retained: RetainedExtensionJson[],
+  classified: Classified, element: ElementRecord, property: string, row: PropertyClass | undefined, retained: RetainedExtensionJson[],
 ): void {
   const where = `${String(element.$type)}.${property}`;
   if (row === undefined) throw new ReadRefusal(ReadRefusalCode.UnknownProperty, optionalId(element), where);
@@ -113,6 +115,7 @@ function applyClass(
       check(element, property, row.check);
       return;
     case PropertyClassTag.Retained: {
+      if (classified.standardReadBy(element).has(property)) return;
       // As for extension content, an element without an identifier cannot be named by admission's refusal.
       const id = optionalId(element);
       if (id === null) throw new ReadRefusal(ReadRefusalCode.UnknownProperty, id, where);

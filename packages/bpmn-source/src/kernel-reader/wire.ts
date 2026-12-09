@@ -309,9 +309,11 @@ function inertExtensions(selects: (id: string) => boolean): InertExtensionJson[]
     ...(selects("CIB-AGR-0037") ? [inertEntry("element", camundaNamespace, "properties",
       ["bpmn:ServiceTask", "bpmn:SendTask", "bpmn:BusinessRuleTask", "bpmn:IntermediateThrowEvent", "bpmn:EndEvent"])] : []),
     ...(selects("CIB-AGR-0038") ? camundaReadMap.map(([localName, readOn]) => inertEntry("attribute", camundaNamespace, localName, readOn)) : []),
-    // A standard property the reader carries for this table (`PropertyClassTag.Retained`): a User Task's
-    // `implementation`, which pinned CIB reads on no element (no `implementation` read in `engine/src/main/java`).
-    ...(selects("CIB-LIM-0097") ? [inertEntry("attribute", bpmnNamespace, "implementation", [])] : []),
+    // The standard properties the reader carries for this table (`PropertyClassTag.Retained`): a User Task's
+    // `implementation`, a task's `implementation` and `operationRef` no reading carried, and an Operation beside another
+    // Message (CIB-LIM-0100), which pinned CIB reads on no element (no read of either in `engine/src/main/java`).
+    ...(selects("CIB-LIM-0097") ? [inertEntry("attribute", bpmnNamespace, "implementation", []),
+      inertEntry("attribute", bpmnNamespace, "operationRef", [])] : []),
   ];
 }
 
