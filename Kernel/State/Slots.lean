@@ -547,12 +547,14 @@ def clearRuns (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiI
     (inside : List ScopeOccurrenceId) : MultiInstanceMap :=
   inside.foldl (clearRun owner) runs
 
-/-- A process instance's own facts: its root scope occurrence, its business key and, for a called instance, the
-definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03, PC-MESSAGE-08). -/
+/-- A process instance's own facts: its root scope occurrence, its business key, for a called instance the definition
+its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03, PC-MESSAGE-08), and whether it is
+suspended (`SuspensionState`). -/
 structure InstanceData where
   root : ScopeOccurrenceId
   businessKey : Option String := none
   definition : Option DefinitionRef := none
+  suspension : SuspensionState := .active
 
 /-- Feature-owned data. `parkedMap` holds the occurrences that reached a join and wait for its other incoming flows
 (`Kernel.Feature.Flow`), by occurrence, `FeatureSlots.parked` its list view; `heldMap` holds those at an Activity whose InputSet is unavailable

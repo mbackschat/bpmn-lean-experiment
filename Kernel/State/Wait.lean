@@ -106,13 +106,24 @@ structure EffectDetail where
   issuer : Option Issuer := none
   retries : Option Nat := none
 
+/-- Whether a process instance or a job is suspended: CIB excludes a suspended execution from Signal broadcast and
+Message correlation and acquires no suspended job (`EventSubscription.xml:144,155,170`,
+`DefaultCorrelationHandler.java:131`), so a population fan-out reads it. Every instance and job is `active` until the
+owner scopes suspension's behaviour (O-S-2, recommended for P2); the shape is here so that scope changes no state shape. -/
+inductive SuspensionState where
+  | active
+  | suspended
+  deriving DecidableEq
+
 /-- The job of an `asyncBefore` continuation no effect stands for, which the kernel runs as an input of its own (AD8):
-due at `dueMs`, with `retries` the executions left once one failed and `failures` its incidents. No feature opens a job
-item until the job model's stage fills `Hooks.failJob`; the shape is here so that stage changes no state shape. -/
+due at `dueMs`, with `retries` the executions left once one failed, `failures` its incidents and `suspension` whether
+it is suspended. No feature opens a job item until the job model's stage fills `Hooks.failJob`; the shape is here so
+that stage changes no state shape. -/
 structure JobDetail where
   dueMs : Nat
   retries : Option Nat := none
   failures : Nat := 0
+  suspension : SuspensionState := .active
 
 /-- A failed job no effect stands for, which the kernel runs as an input of its own (AD8): an asynchronous continuation's
 (`JobDetail`), or a Timer's firing, which CIB runs as a job too (`TimerEntity` is a `JobEntity`; `timer-job-failure`).

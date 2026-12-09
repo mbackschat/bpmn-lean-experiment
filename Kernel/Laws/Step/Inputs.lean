@@ -48,6 +48,13 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
               if (state.localScope? occurrence.id).isSome then .error (.unsupported "variable-local")
               else .error (.unsupported "variable-local-without-scope")
             else .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
+      let suspension : Outcome :=
+        match data.subject with
+        | .processInstance _ => .error (.unsupported "suspension-instance")
+        | .occurrence ref =>
+          match item? ctx state ref (·.job) with
+          | none => .error (.rejected "unknown-job")
+          | some _ => .error (.unsupported "suspension-job")
       match data.action with
       | .completeUserTask values => userTask fun item =>
         match (ctx.program.element? item.element).bind (·.activity?) with
@@ -62,7 +69,8 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values .outward
       | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names
       | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
-      | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation") := by
+      | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
+      | .suspend | .activate => suspension := by
   unfold command atActivity; rfl
 
 theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state : State} :
@@ -265,6 +273,8 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | removeVariables names isLocal => simp [subject, occurrences]
     | raiseError code message variables => simp [subject, items]
     | raiseEscalation code variables => simp [subject, items]
+    | suspend => simp [subject, items]
+    | activate => simp [subject, items]
   · rw [step_eq]
     apply rejected_timerJob
     apply onRunning_rejects
@@ -318,7 +328,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       obtain ⟨_, _, ran⟩ := bind_ok ran
       simp at ran
     | completeUserTask _ | retryIncident _ _ _ | cancelIncidentProcess _ | removeVariables _ _ | raiseError _ _ _
-    | raiseEscalation _ _ => simp [subject, action] at ran
+    | raiseEscalation _ _ | suspend | activate => simp [subject, action] at ran
   | occurrence ref =>
     cases action : data.action with
     | completeUserTask values =>
@@ -363,6 +373,9 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       simp only [subject, action] at ran
       split at ran <;> simp at ran
     | raiseEscalation code variables =>
+      simp only [subject, action] at ran
+      split at ran <;> simp at ran
+    | suspend | activate =>
       simp only [subject, action] at ran
       split at ran <;> simp at ran
 

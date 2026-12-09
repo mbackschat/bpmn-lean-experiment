@@ -335,6 +335,14 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
     fields(json, ["kind", "code"], ["variables"]);
     return { tag: CommandActionTag.RaiseEscalation, code: get(stringField(json, "code")), variables: optionalBindings(json, "variables") };
   },
+  [CommandActionTag.Suspend]: (json) => {
+    fields(json, ["kind"]);
+    return { tag: CommandActionTag.Suspend };
+  },
+  [CommandActionTag.Activate]: (json) => {
+    fields(json, ["kind"]);
+    return { tag: CommandActionTag.Activate };
+  },
 });
 
 /** A variable command's optional `local`: absent is `false`. */

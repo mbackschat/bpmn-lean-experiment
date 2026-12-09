@@ -35,7 +35,9 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
  * forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
  * (`variable-local`), which writes the occurrence's own scope occurrence (`localScope`), refused for good where the
  * occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
- * refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`).
+ * refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
+ * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job`; a job no open item holds is
+ * `unknown-job`).
  */
 export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: State): Outcome {
   const subject = input.subject;
@@ -61,6 +63,13 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
       return failed(FailureTag.Unsupported, "variable-local-without-scope");
     }
     return committed(enqueue(state, act(ownScope(state, occurrence.id, occurrence.scope))));
+  };
+  const suspension = (): Outcome => {
+    // dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
+    if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "suspension-instance");
+    if (itemOf(ctx, state, subject.ref, (view) => view.job) === null) return failed(FailureTag.Rejected, "unknown-job");
+    // dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
+    return failed(FailureTag.Unsupported, "suspension-job");
   };
   const action = input.action;
   switch (action.tag) {
@@ -91,6 +100,9 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     case CommandActionTag.RaiseEscalation:
       // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's
       return userTask(() => failed(FailureTag.Unsupported, "user-task-raise-escalation"));
+    case CommandActionTag.Suspend:
+    case CommandActionTag.Activate:
+      return suspension();
   }
   return assertNever(action);
 }

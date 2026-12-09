@@ -112,7 +112,9 @@ Scope data), as CIB's `setVariables` on the waiting activity's execution does (`
 its other forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
 (`variable-local`), which writes the occurrence's own scope occurrence (`State.localScope?`), refused for good where the
 occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
-refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). -/
+refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
+is refused until the owner scopes suspension (`suspension-instance`, `suspension-job`; a job no open item holds is
+`unknown-job`). -/
 def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) : Outcome :=
   let atOccurrence (act : OccurrenceRef → Outcome) : Outcome :=
     match input.subject with
@@ -142,6 +144,15 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
             -- dynamic-only(mechanism CIB-LIM-0099): an input, which no admission sees; the kernel keeps no per-path frame
             .error (.unsupported "variable-local-without-scope")
         else .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
+  let suspension : Outcome :=
+    match input.subject with
+    -- dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
+    | .processInstance _ => .error (.unsupported "suspension-instance")
+    | .occurrence ref =>
+      match item? ctx state ref (·.job) with
+      | none => .error (.rejected "unknown-job")
+      -- dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
+      | some _ => .error (.unsupported "suspension-job")
   match input.action with
   | .completeUserTask values => userTask fun item => atActivity ctx item fun header payload =>
     hooks.completeUserTask ctx header payload item values state
@@ -158,6 +169,7 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's
   | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
+  | .suspend | .activate => suspension
 
 def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state : State) : Outcome :=
   match item? ctx state input.occurrence (·.effect) with

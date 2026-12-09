@@ -4,7 +4,7 @@
  */
 import { assertNever, compareStrings, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { type OccurrenceRef } from "./input.js";
-import { type Binding } from "./wait.js";
+import { type Binding, type StoredSuspension } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
 import { eraseRange, rangeKeys, rangeValues } from "./range.js";
@@ -581,13 +581,15 @@ export function parkedEquals(left: Parked, right: Parked): boolean {
 }
 
 /**
- * A process instance's own facts: its root scope occurrence, its business key and, for a called instance, the
- * definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03, PC-MESSAGE-08).
+ * A process instance's own facts: its root scope occurrence, its business key, for a called instance the definition its
+ * Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03, PC-MESSAGE-08), and whether it is
+ * suspended, absent when active (`suspensionOf`).
  */
 export interface InstanceData {
   readonly root: ScopeOccurrenceId;
   readonly businessKey: string | null;
   readonly definition: DefinitionRef | null;
+  readonly suspension?: StoredSuspension;
 }
 
 /**

@@ -147,6 +147,8 @@ def commandActionFromJson (json : Json) : Except String CommandAction := do
   | "raiseEscalation" =>
     fields json ["kind", "code"] ["variables"]
     pure (.raiseEscalation (← json.getObjValAs? String "code") (← optionalBindings json "variables"))
+  | "suspend" => fields json ["kind"]; pure .suspend
+  | "activate" => fields json ["kind"]; pure .activate
   | other => throw s!"unknown command action kind {other}"
 
 /-- A command's subject: its `occurrence` or its `processInstanceId`, exactly one. -/

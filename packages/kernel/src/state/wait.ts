@@ -132,14 +132,39 @@ export interface EffectDetail {
 }
 
 /**
+ * Whether a process instance or a job is suspended: CIB excludes a suspended execution from Signal broadcast and Message
+ * correlation and acquires no suspended job (`EventSubscription.xml:144,155,170`, `DefaultCorrelationHandler.java:131`),
+ * so a population fan-out reads it. Every instance and job is `Active` until the owner scopes suspension's behaviour
+ * (O-S-2, recommended for P2); the shape is here so that scope changes no state shape.
+ */
+export enum SuspensionState {
+  Active = "active",
+  Suspended = "suspended",
+}
+
+/**
+ * The `suspension` member a state record stores: Lean's field is required, but here `Active` is the absent member, because
+ * the Temporal host stores committed state whole and an always-present member costs every record its bytes. Read it only
+ * through `suspensionOf`.
+ */
+export type StoredSuspension = Exclude<SuspensionState, SuspensionState.Active>;
+
+/** A record's suspension: absent is `Active`. */
+export function suspensionOf(record: { readonly suspension?: StoredSuspension }): SuspensionState {
+  return record.suspension ?? SuspensionState.Active;
+}
+
+/**
  * The job of an `asyncBefore` continuation no effect stands for, which the kernel runs as an input of its own (AD8): due
- * at `dueMs`, with `retries` the executions left once one failed and `failures` its incidents. No feature opens a job
- * item until the job model's stage fills `Hooks.failJob`; the shape is here so that stage changes no state shape.
+ * at `dueMs`, with `retries` the executions left once one failed, `failures` its incidents and `suspension` whether it is
+ * suspended (`suspensionOf`). No feature opens a job item until the job model's stage fills `Hooks.failJob`; the shape is
+ * here so that stage changes no state shape.
  */
 export interface JobDetail {
   readonly dueMs: number;
   readonly retries: number | null;
   readonly failures: number;
+  readonly suspension?: StoredSuspension;
 }
 
 /**

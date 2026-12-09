@@ -220,7 +220,8 @@ def slotRows : List Field := [
   -- `InstanceData`
   content ``Kernel.InstanceData.root,
   content ``Kernel.InstanceData.businessKey,
-  content ``Kernel.InstanceData.definition]
+  content ``Kernel.InstanceData.definition,
+  content ``Kernel.InstanceData.suspension]
 
 /-- The rows of the compensation records. -/
 def compensationRows : List Field := [

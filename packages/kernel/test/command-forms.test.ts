@@ -1,13 +1,14 @@
 /**
- * The command forms carried in the shape and refused until their stage (H3): a command addressed to a process instance
+ * The command forms carried in the shape and refused until their stage: a command addressed to a process instance
  * instead of an occurrence, a local variable command (CIB's `setVariablesLocal`), and a User Task's raised Error or
- * Escalation (CIB's `TaskService.handleBpmnError`/`handleEscalation`). Each runs through lean-paired.ts, so the Lean
- * kernel answers it too. `Start → T → End`, `T` a User Task, under the standards profile of `base()`.
+ * Escalation (CIB's `TaskService.handleBpmnError`/`handleEscalation`), each until H3; suspending or activating an
+ * instance or a job until the owner scopes suspension. Each runs through lean-paired.ts, so the Lean kernel answers it
+ * too. `Start → T → End`, `T` a User Task, under the standards profile of `base()`.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { runScenario, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
 
 import { activity, base, literalValue, mapping, task, userWork, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -61,6 +62,26 @@ test("a local variable command targets the occurrence's own scope occurrence: un
     [["committed", null], ["committed", null], ["committed", null]]);
 });
 
+test("suspending or activating an instance is unsupported until the owner scopes it; an occurrence no job holds is rejected", () => {
+  for (const kind of ["suspend", "activate"]) {
+    assert.deepEqual(outcomes(plainTask, command({ kind }, { processInstanceId: "I" })),
+      [["committed", null], ["unsupported", "suspension-instance"]]);
+    // No feature opens a job item before the job model's stage, so `suspension-job` has no reachable case yet.
+    assert.deepEqual(outcomes(plainTask, command({ kind })), [["committed", null], ["rejected", "unknown-job"]]);
+  }
+});
+
+test("an active instance stores no suspension member", () => {
+  const decoded = decodeProgram(wired(plainTask));
+  assert.ok(decoded.ok);
+  const input = stimulusFromJson(start);
+  assert.ok(input.ok);
+  const started = step(decoded.value, null, input.value[1]);
+  assert.ok(started.ok);
+  const [record] = started.value.slots.instances;
+  assert.ok(record !== undefined && !("suspension" in record));
+});
+
 const refusal = (stimulus: Json): string => {
   const decoded = stimulusFromJson(stimulus);
   return decoded.ok ? "accepted" : decoded.refusal.split(":")[0] ?? decoded.refusal;
@@ -72,4 +93,5 @@ test("a command names exactly one subject, and a variable command's `local` is a
   assert.equal(refusal(command({ kind: "setVariables", values, local: "yes" })), "codec.malformed");
   assert.equal(refusal(command({ kind: "raiseError", code: "E", payload: 1 })), "codec.unknownField");
   assert.equal(refusal(command({ kind: "raiseError", code: "E" }, { processInstanceId: "I" })), "accepted");
+  assert.equal(refusal(command({ kind: "suspend", cascade: true })), "codec.unknownField");
 });

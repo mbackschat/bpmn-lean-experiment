@@ -1025,6 +1025,32 @@
               "$ref": "#/$defs/bindings"
             }
           }
+        },
+        {
+          "description": "CIB's `RuntimeService.suspendProcessInstanceById` or `ManagementService.suspendJobById`, addressed to a process instance or to a job's occurrence; the kernel refuses it as unsupported (`suspension-instance`, `suspension-job`) until the owner scopes suspension's behaviour, and a job no open item holds as rejected `unknown-job`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "suspend"
+            }
+          }
+        },
+        {
+          "description": "CIB's `RuntimeService.activateProcessInstanceById` or `ManagementService.activateJobById`, addressed to a process instance or to a job's occurrence; the kernel refuses it as unsupported (`suspension-instance`, `suspension-job`) until the owner scopes suspension's behaviour, and a job no open item holds as rejected `unknown-job`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "activate"
+            }
+          }
         }
       ]
     },

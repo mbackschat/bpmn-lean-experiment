@@ -131,7 +131,11 @@ A variable command's `isLocal` is CIB's `setVariablesLocal`/`removeVariablesLoca
 is the non-local search): a local write targets the addressed occurrence's own scope occurrence, never a per-path frame.
 `raiseError` and `raiseEscalation` are CIB's `TaskService.handleBpmnError`/`handleEscalation` on a User Task, which set
 `variables` on the task's execution and then throw from it (`TaskEntity.java:1771-1805`). `Step.command` refuses every
-form but a current one until its stage (H3). -/
+form but a current one until its stage (H3).
+
+`suspend` and `activate` are CIB's suspension of a process instance or a job and its reverse
+(`RuntimeService#suspendProcessInstanceById`, `ManagementService#suspendJobById`), which `SuspensionState` records;
+`Step.command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
   | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)
@@ -140,10 +144,12 @@ inductive CommandAction where
   | removeVariables (names : List String) (isLocal : Bool := false)
   | raiseError (code : String) (message : Option String) (variables : List (String × Value))
   | raiseEscalation (code : String) (variables : List (String × Value))
+  | suspend
+  | activate
 
 /-- What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
-occurrence by its public identity, as they name an execution, task or job. Only the variable commands act on an
-instance, and `Step.command` refuses that form until its stage (H3); every other action names an occurrence. -/
+occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands
+act on an instance, and `Step.command` refuses that form until its stage; every other action names an occurrence. -/
 inductive CommandSubject where
   | processInstance (processInstanceId : String)
   | occurrence (ref : OccurrenceRef)

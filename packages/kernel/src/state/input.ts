@@ -150,6 +150,8 @@ export enum CommandActionTag {
   RemoveVariables = "removeVariables",
   RaiseError = "raiseError",
   RaiseEscalation = "raiseEscalation",
+  Suspend = "suspend",
+  Activate = "activate",
 }
 
 /**
@@ -163,6 +165,10 @@ export enum CommandActionTag {
  * `raiseError` and `raiseEscalation` are CIB's `TaskService.handleBpmnError`/`handleEscalation` on a User Task, which set
  * `variables` on the task's execution and then throw from it (`TaskEntity.java:1771-1805`). `command` refuses every form
  * but a current one until its stage (H3).
+ *
+ * `suspend` and `activate` are CIB's suspension of a process instance or a job and its reverse
+ * (`RuntimeService#suspendProcessInstanceById`, `ManagementService#suspendJobById`), which `SuspensionState` records;
+ * `command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2).
  */
 export type CommandAction =
   | { readonly tag: CommandActionTag.CompleteUserTask; readonly values: readonly Binding[] }
@@ -171,7 +177,9 @@ export type CommandAction =
   | { readonly tag: CommandActionTag.SetVariables; readonly values: readonly Binding[]; readonly isLocal: boolean }
   | { readonly tag: CommandActionTag.RemoveVariables; readonly names: readonly string[]; readonly isLocal: boolean }
   | { readonly tag: CommandActionTag.RaiseError; readonly code: string; readonly message: string | null; readonly variables: readonly Binding[] }
-  | { readonly tag: CommandActionTag.RaiseEscalation; readonly code: string; readonly variables: readonly Binding[] };
+  | { readonly tag: CommandActionTag.RaiseEscalation; readonly code: string; readonly variables: readonly Binding[] }
+  | { readonly tag: CommandActionTag.Suspend }
+  | { readonly tag: CommandActionTag.Activate };
 
 export enum CommandSubjectTag {
   ProcessInstance = "processInstance",
@@ -180,8 +188,8 @@ export enum CommandSubjectTag {
 
 /**
  * What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
- * occurrence by its public identity, as they name an execution, task or job. Only the variable commands act on an
- * instance, and `command` refuses that form until its stage (H3); every other action names an occurrence.
+ * occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands
+ * act on an instance, and `command` refuses that form until its stage; every other action names an occurrence.
  */
 export type CommandSubject =
   | { readonly tag: CommandSubjectTag.ProcessInstance; readonly processInstanceId: string }
