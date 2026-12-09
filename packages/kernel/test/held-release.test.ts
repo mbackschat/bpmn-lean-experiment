@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { decodeProgram, hostViewJson, valuesOf } from "./lean-paired.ts";
 
 import {
-  activity, append, base, boundary, callWork, catchEvent, definitionRef, duration, end, errorTrigger, flow, gateway, juel, mapping, scope,
+  activity, append, base, boundary, callWork, catchEvent, definitionRef, duration, end, errorTrigger, eventSubProcess, flow, gateway, juel, loop, mapping, scope,
   serviceWork, start, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -184,4 +184,103 @@ test("W12: an interrupting Error boundary whose catch writes a held occurrence's
   assert.deepEqual(open, ["Late"]);
   assert.equal(held, 0);
   assert.deepEqual(activated(journal), []);
+});
+
+/** The cibseven-2.2.0 profile's option selections (`profiles/cibseven-2.2.0/README.md`), whose branch schedule is CIB's. */
+const cibseven = {
+  submission: "installsVariables", undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot",
+  technicalFailure: "incident", incidentProcessCancellation: true, abnormalScopeEnd: "completesNormally",
+  unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack", compensationHandlerFailure: "propagatesFromHandler",
+  implicitCompensation: "everySubProcess", errorCatchVariables: "eventScope", multiInstanceBinding: "loopReferences",
+  multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none", multiInstanceCounters: "cibLocals",
+  multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
+  effectResultValues: "activityLocals", outputContext: "activityScope", conditionOrder: "beforeOutputs", evaluator: "juel",
+  businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused", inclusiveJoinReach: "outgoingOnly",
+  branchSchedule: "declarationDepthFirst", conditionalRetrigger: "eachWrite", conditionalStart: "submittedContext",
+  calledElementResolution: "cibKey", compensationReferenceScope: "eventSubProcessParent", messageThrowForms: "cibForms",
+  malformedTimer: "rollsBackArming", messageNames: "addresses", messageCorrelation: "apiCriteria", deliveryVariables: "installs",
+  scopeStart: "required", signalNames: "addresses", signalPayload: "variables", signalDelivery: "occurrenceTargeted",
+  transactionMethods: "compatibilityAsCompensate", calledBusinessKey: "evaluated", startForm: "initialMetadata",
+  implementationKeys: "opaque", initiator: "installsActor", structuredParameters: "built", taskDescription: "published",
+  deploymentErrors: "cibDeployment", soleConditionalOutflow: "evaluated", startOutflow: "endsPath", levelEnd: "implicit",
+  linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
+};
+const underCib = (program: Json): Json => wired(withOptions(program, cibseven));
+
+test("cibseven: a write of its source releases a held User Task, Call and Sub-Process under CIB's schedule", () => {
+  const region = scope("R", "embedded", {}, { inputs: reads("missing") });
+  const task = underCib(forked(heldTask("missing")));
+  const sub = underCib(forked(region, [start("RS", null, [], "R"), activity("RT", userWork(), {}, "R"), end("RE", "none", "R")],
+    [flow("r1", "RS", "RT"), flow("r2", "RT", "RE")]));
+  const call = underCib(calling(activity("T", callWork({ inputs: [mapping("memo", variable("missing"), "dataAssociation")] }))));
+  for (const [program, element, opened] of [[task, "T", ["T", "W"]], [sub, "R", ["RT", "W"]], [call, "T", ["CT", "W"]]] as const) {
+    assert.deepEqual(run(program, []).held, 1, element);
+    const { open, held, journal } = run(program, [], write("W", [["missing", str("here")]]));
+    assert.deepEqual(open, opened, element);
+    assert.equal(held, 0, element);
+    assert.deepEqual(activated(journal), [key(element)], element);
+  }
+});
+
+test("cibseven: one write's Conditional firing runs before the release it queues behind it", () => {
+  // `P` forks into the held `T`, which reads `x`, the writer `W`, and the Conditional catch `C` on `flag` before the User
+  // Task `CT`; one command writes `x` and `flag`.
+  const flag = { condition: { payload: { condition: juel({ identifier: { name: "flag" } }), variableName: null, variableEvents: [] } } };
+  const program = underCib(forked(heldTask("x"), [catchEvent("C", flag), activity("CT", userWork()), end("E3")],
+    [flow("p3", "P", "C"), flow("c", "C", "CT"), flow("ct", "CT", "E3")]));
+  const { open, journal } = run(program, [], write("W", [["flag", { kind: "boolean", value: true }], ["x", str("here")]]));
+  assert.deepEqual(open, ["CT", "T", "W"]);
+  const firing = journal.findIndex((transition) => ((transition.ended as Json[] | undefined) ?? [])
+    .some((fact) => JSON.stringify(fact).includes("\"elementId\":\"C\"")));
+  const release = journal.findIndex((transition) => ((transition.activated as Json[] | undefined) ?? []).length > 0);
+  assert.ok(firing >= 0 && release >= 0, JSON.stringify(journal));
+  assert.ok(firing < release, `firing ${firing}, release ${release}`);
+});
+
+test("a held Transaction is released by a write of its input's source and enters its children", () => {
+  const region = scope("R", { transaction: { payload: { method: "compensate" } } }, {}, { inputs: reads("missing") });
+  const program = forked(region, [start("RS", null, [], "R"), activity("RT", userWork(), {}, "R"), end("RE", "none", "R")],
+    [flow("r1", "RS", "RT"), flow("r2", "RT", "RE")]);
+  assert.equal(run(program, []).held, 1);
+  const { open, held, journal } = run(program, [], write("W", [["missing", str("here")]]));
+  assert.deepEqual(open, ["RT", "W"]);
+  assert.equal(held, 0);
+  assert.deepEqual(activated(journal), [key("R")]);
+});
+
+test("PLAN:A5b: a held Multi-Instance body stays held after a write of its collection, with no release", () => {
+  const body = scope("B", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) });
+  const program = forked(body, [start("BS", null, [], "B"), end("BE", "none", "B")], [flow("bs", "BS", "BE")]);
+  assert.equal(run(program, []).held, 1);
+  const { open, held, journal } = run(program, [], write("W", [["items", { kind: "list", value: [str("a")] }]]));
+  assert.deepEqual(open, ["W"]);
+  assert.equal(held, 1);
+  assert.deepEqual(releases(journal), []);
+  assert.deepEqual(activated(journal), []);
+});
+
+test("an Event Sub-Process entered with an unavailable input source is unsupported, since it cannot wait in Ready", () => {
+  // The root's non-interrupting Conditional Event Sub-Process `K` on `go` reads the unset `missing` as it begins.
+  const go = { condition: { payload: { condition: juel({ identifier: { name: "go" } }), variableName: null, variableEvents: [] } } };
+  const program = wired(withOptions({
+    ...base(),
+    elements: [start("S"), activity("W", userWork()), end("E"),
+      scope("K", eventSubProcess(go, false), {}, { inputs: reads("missing") }),
+      start("KS", go, [], "K"), end("KE", "none", "K")],
+    flows: [flow("f", "S", "W"), flow("w", "W", "E"), flow("k", "KS", "KE")],
+  }, { ...rootWrites, evaluator: "juel" }));
+  const outcome = driveFrom(program, [], write("W", [["go", { kind: "boolean", value: true }]]));
+  assert.deepEqual(JSON.parse(JSON.stringify(outcome)), { ok: false, failure: { tag: "unsupported", code: "event-subprocess-input-unavailable" } });
+});
+
+test("a Call's return with an unavailable output source fails the instance as a semantic failure", () => {
+  // `T`'s Data Output Association reads `absent`, which the called instance never sets.
+  const program = calling(activity("T", callWork({ inputs: [], outputs: [mapping("result", variable("absent"), "dataAssociation")] })));
+  const decoded = decodeProgram(program);
+  assert.ok(decoded.ok);
+  const waits = (hostViewJson(decoded.value, run(program, []).state) as { openWaits: Array<{ id: Json; userTask: Json | null }> }).openWaits;
+  const called = waits.find((wait) => (wait.id as { elementId: string }).elementId === "CT");
+  assert.ok(called !== undefined, JSON.stringify(waits));
+  const outcome = driveFrom(program, [], { kind: "command", occurrence: called.id, action: { kind: "completeUserTask", values: [] } });
+  assert.deepEqual(JSON.parse(JSON.stringify(outcome)), { ok: false, failure: { tag: "semanticFailure", cause: "model", code: "mapping-source-unavailable" } });
 });
