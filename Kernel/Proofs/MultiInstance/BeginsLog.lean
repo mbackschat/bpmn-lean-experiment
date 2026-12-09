@@ -348,7 +348,7 @@ theorem logged_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cau
         (inv := fun program s => WellFormed program s ∧
           BeginsKept program (mid.transitions.insert unit transition) log unit s)
         (fun _ _ _ kept ran => (contract _ _ _).cancelled _ _ _ _ kept ran) _ _ _ journalled notifying) wrote)
-    fun _ _ kept => ⟨formed.queueRelease _ _ _ kept.1, kept.2.signal _ fun _ _ inside => by simp [Laws.Step.occursOf] at inside⟩
+    fun _ _ kept => ⟨formed.queueRelease _ _ _ kept.1, kept.2.signal _ fun _ _ inside => by simp [Laws.Step.occursOf_release] at inside⟩
   obtain ⟨settled, writtenIssuing, writtenFrame⟩ := kept.2 apart
   have bounded := (order apart).bounded
   have units : ∀ fact ∈ blockFacts (mid.transitions.insert unit transition) ++ written.draft.started, ∀ u i,

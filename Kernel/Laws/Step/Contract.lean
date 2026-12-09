@@ -185,6 +185,9 @@ def occursOf (signals : List Signal) : List ElementId :=
     | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
     | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
 
+/-- A release reserves no element, so a proof outside the Signal owners reads this instead of unfolding `occursOf`. -/
+theorem occursOf_release (occurrence : OccurrenceId) : occursOf [Signal.release occurrence] = [] := rfl
+
 /-- An element is among the queued reservations exactly when an `occur` signal or a compensation that resumes by
 one reserves it. -/
 theorem mem_occursOf {signals : List Signal} {element : ElementId} :
