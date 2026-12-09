@@ -12,7 +12,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import {
-  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale,
+  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale, typeScriptFindings,
   stageBudgetFindings, stageBudgets, stealTicks, worstModule,
 } from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
@@ -594,6 +594,15 @@ test("the measured lane parses module timings, enforces its bounds and rejects a
     "G15 clean: Kernel.Step took 45.0 s, above 30 s",
   ]);
   assert.match(buildFindings("clean", 1, 180, [])[0] ?? "", /read no module timings/u);
+});
+
+// Verify run 48339039922 read the kernel tests at 60.6 s on a runner that took twice as long over unchanged tests.
+test("guard 15 holds the kernel tests to their bound in seconds on the reference runner, as it holds the Lean builds", () => {
+  assert.deepEqual(typeScriptFindings("kernel tests", 60.6, 60, 0.5), []);
+  assert.deepEqual(typeScriptFindings("kernel tests", 60.6, 60, 1.2), [
+    "G15 kernel tests: 72.7 s on the reference runner (60.6 s here), above the 60 s bound",
+  ]);
+  assert.deepEqual(typeScriptFindings("kernel tests", 61, 60), ["G15 kernel tests: 61.0 s, above the 60 s bound"]);
 });
 
 test("the growth probe holds the copies' build to its bound per copy and its modules to guard 15's", () => {

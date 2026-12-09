@@ -86,7 +86,11 @@ verify_runtime() {
   build_verification_typescript
   ./scripts/pnpm.sh run test:kernel
   ./scripts/pnpm.sh run test:temporal-host
-  # Guard 15's TypeScript bounds need node_modules, which only this lane installs.
+  # Guard 15's TypeScript bounds need node_modules, which only this lane installs. Its timings are read on the reference
+  # runner, as the Lean lanes' are: a raw reading failed on a runner twice as slow over unchanged tests (Verify run
+  # 48339039922).
+  KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
+  export KERNEL_BUILD_REFERENCE_CPU
   node scripts/kernel-build-budget.ts typescript
   ./scripts/pnpm.sh run test:bpmn-source:built
   ./scripts/test-cibseven-oracle.sh

@@ -9,8 +9,8 @@
  * namespaces and holds the copies' build to a bound per copy (`budgetSeconds.featureCopy`) and the fourfold kernel to the
  * same edit and module bounds: build cost that grows with the features fails here, while the code is still small.
  * `typescript` needs `node_modules`, which the hosted Lean lane does not install, so the runtime lane runs it.
- * `calibrate` builds a pinned reference and prints its CPU seconds, so `lean` and `growth` hold their Lean timings to
- * the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by up to 1.7x.
+ * `calibrate` builds a pinned reference and prints its CPU seconds, so `lean`, `growth` and `typescript` hold their timings
+ * to the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by up to 1.7x.
  *
  * Scope: reads the repository and writes only inside one temporary clone, removed on exit; never a repository file.
  * Effect: none on the working tree. Bounds change only by owner decision.
@@ -145,7 +145,7 @@ export const calibration = {
   referenceCpuSeconds: 55.2,
 } as const;
 
-/** The environment variable through which the `calibrate` mode's reference CPU seconds reach `lean` and `growth`. */
+/** The environment variable through which the `calibrate` mode's reference CPU seconds reach `lean`, `growth` and `typescript`. */
 export const referenceCpuVariable = "KERNEL_BUILD_REFERENCE_CPU";
 
 /**
@@ -454,7 +454,7 @@ function inClone(body: (lean: Lean, directory: string) => string[]): string[] {
 
 /**
  * Build the calibration reference (`calibration`) in a fresh clone and print its CPU seconds alone on stdout, which
- * `verify.sh` hands to `lean` and `growth` (`referenceCpuVariable`), so one reference build serves both. Without
+ * `verify.sh` hands to the timed mode its lane runs, `lean`, `growth` or `typescript` (`referenceCpuVariable`). Without
  * `/proc` it prints nothing; `runnerScale` then fails the hosted lane and leaves a local run uncalibrated.
  */
 function calibrate(): string[] {
@@ -527,16 +527,23 @@ function growthProbe(): string[] {
   })];
 }
 
+/** Guard 15 on a TypeScript timing: its wall clock scaled by `factor` to the reference runner, as `buildFindings` does. */
+export function typeScriptFindings(label: string, seconds: number, limit: number, factor = 1): string[] {
+  return seconds * factor > limit ? [`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`] : [];
+}
+
 function measureTypeScript(): string[] {
+  const scale = runnerScale(process.env);
   const run = (command: string, args: readonly string[], label: string, limit: number): string[] => {
     const started = performance.now();
     const result = spawnSync(command, [...args], { cwd: repositoryRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
     const seconds = (performance.now() - started) / 1000;
-    console.log(`${label}: ${seconds.toFixed(1)} s`);
+    console.log(`${label}: ${timing(seconds, scale.factor)}`);
     if (result.status !== 0) return [`G15 ${label} failed\n${result.stdout}${result.stderr}`];
-    return seconds > limit ? [`G15 ${label}: ${seconds.toFixed(1)} s, above the ${limit} s bound`] : [];
+    return typeScriptFindings(label, seconds, limit, scale.factor);
   };
   return [
+    ...scale.findings,
     ...run("./node_modules/.bin/tsc", ["-p", "packages/kernel/tsconfig.json", "--noEmit"], "kernel type check", budgetSeconds.typeCheck),
     // Node expands the glob itself; a file list here would be a census guard 14 forbids.
     ...run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", "packages/kernel/test/*.test.ts"], "kernel tests", budgetSeconds.tests),
