@@ -496,3 +496,13 @@ test("an external-source selection names only locked sources of its scope and to
   }
   assert.deepEqual(await readdir(root), []);
 });
+
+test("only the external-root helper reads BPMN_EXTERNAL_ROOT in TypeScript", async () => {
+  // A hand-kept consumer list above missed the shape-ledger guard, which read the variable itself and skipped when it was
+  // unset (2026-12-09); scanning every TypeScript source keeps the default `../oss` and the no-skip rule for all of them.
+  const readers: string[] = [];
+  for await (const file of glob("{scripts,packages,model-corpus}/**/*.ts", { cwd: projectRoot, exclude: (name) => name === "node_modules" || name === "dist" })) {
+    if (/process\.env(?:\["|\.)BPMN_EXTERNAL_ROOT/u.test(await readFile(path.join(projectRoot, file), "utf8"))) readers.push(file);
+  }
+  assert.deepEqual(readers, ["scripts/external-root.ts"]);
+});

@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { externalRoot } from "./external-root.ts";
 import { repositoryRoot } from "./kernel-guard-scan.ts";
 import { extractApi, extractJobs, extractParse, extractState, extractXsd, type Item } from "./shape-ledger-extract.ts";
 import {
@@ -107,17 +108,14 @@ test("an extracted item without a row, a row without an item and a twice-extract
   ]);
 });
 
-// The pinned CIB checkout and OMG schema are external inputs: present only where BPMN_EXTERNAL_ROOT names them.
-const externalRoot = process.env["BPMN_EXTERNAL_ROOT"];
-test("the pinned CIB source and BPMN schema extract exactly the ledger's keys", {
-  skip: externalRoot === undefined ? "BPMN_EXTERNAL_ROOT names no external checkout" : false,
-}, () => {
-  const root = externalRoot ?? "";
-  const cib = path.join(root, "cibseven/cibseven");
+// The pinned CIB checkout and OMG schema are external inputs, required as the metamodel check requires its corpus: a
+// skip where they are absent would leave the ledger's completeness unchecked without a failure.
+test("the pinned CIB source and BPMN schema extract exactly the ledger's keys", () => {
+  const cib = path.join(externalRoot, "cibseven/cibseven");
   assert.ok(existsSync(cib), `${cib}: BPMN_EXTERNAL_ROOT holds no pinned CIB checkout; ./scripts/setup-external-sources.sh research cibseven/cibseven provisions it`);
   const pin = read("scripts/external-sources.lock").split("\n").map((l) => l.split("\t")).find((c) => c[1] === "cibseven/cibseven")?.[4];
   assert.equal(execFileSync("git", ["-C", cib, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), pin);
-  const xsd = path.join(root, "omg-bpmn-2.0.2/machine-readable/Semantic.xsd");
+  const xsd = path.join(externalRoot, "omg-bpmn-2.0.2/machine-readable/Semantic.xsd");
   const table = JSON.parse(read("packages/bpmn-source/src/bpmn-2.0.2-schema-table.json")) as { source: { artifact: string; sha256: string }[] };
   assert.equal(createHash("sha256").update(readFileSync(xsd)).digest("hex"), table.source.find((s) => s.artifact === "Semantic.xsd")?.sha256);
   const extract: Readonly<Record<Denominator, () => Item[]>> = {
