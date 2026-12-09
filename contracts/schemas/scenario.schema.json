@@ -1063,6 +1063,14 @@
           "$ref": "#/$defs/bindings",
           "description": "Variables the delivery carries beside its payload; the kernel installs them under a profile that selects DeliveryVariables.installs and otherwise rejects a non-empty list as delivery-variables-not-admitted."
         },
+        "localVariables": {
+          "$ref": "#/$defs/bindings",
+          "description": "Variables a Message delivery sets on the receiving execution itself (CIB's setVariablesLocal); refused as delivery-variables-local until H3, and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
+        },
+        "triggeredScopeVariables": {
+          "$ref": "#/$defs/bindings",
+          "description": "Variables a Message delivery sets on the scope its firing triggers (CIB's setVariablesToTriggeredScope); refused as delivery-variables-triggered-scope until H3, and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
+        },
         "at": {
           "$ref": "#/$defs/logicalTime"
         },

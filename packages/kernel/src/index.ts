@@ -69,7 +69,7 @@ export type {
   Answers, Binding, BroadcastIntent, ConditionChoice, CorrelationMatch, EffectOutcome, Failure, HostAnswer, HostRequest, Input, Issuer, Leave,
   MessageChannel, OccurrenceRef, Outcome, RecordedFailure, ScopeOccurrenceId, ScriptRequest, SignalAddress, StartInput, StartTrigger, State,
 } from "./state.js";
-export { leastRefusal, messageReceivers, messageStartCandidates } from "./population/messages.js";
+export { leastRefusal, messageReceivers, messageStartCandidates, publicationFormRefusal } from "./population/messages.js";
 export {
   FanOutNextTag,
   PendingTag,
@@ -105,6 +105,7 @@ export {
   StimulusTag,
   FanOutEntryTag,
   MessageAddressTag,
+  PublicationCardinality,
   PublishMode,
   ReceiverTag,
   ResolutionTag,

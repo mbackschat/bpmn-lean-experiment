@@ -309,9 +309,9 @@ export interface PopulationPort<P, S, M> {
     { readonly summary: Wire; readonly key: string; readonly versions: readonly (readonly [string, number])[] } | { readonly refused: string };
   readonly currentDeployments: (registry: readonly Wire[]) => readonly number[];
   /**
-   * A publication's refusal when `criteriaRefusal` refuses its criteria under the reading of any deployment in `registry`,
-   * decided once for the command before any receiver or start is sought (`Kernel.Population.Messages.publish`), else
-   * `null`: the receiver scan reads refused criteria as no match.
+   * A publication's refusal when `publicationFormRefusal` refuses its form, or else `criteriaRefusal` its criteria under
+   * the reading of any deployment in `registry`, decided once for the command before any receiver or start is sought
+   * (`Kernel.Population.Messages.publish`), else `null`: the receiver scan reads refused criteria as no match.
    */
   readonly publicationRefusal: (registry: readonly Wire[], command: Wire) => ResolutionParts | null;
   /**

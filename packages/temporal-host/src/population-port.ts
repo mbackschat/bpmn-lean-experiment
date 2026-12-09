@@ -48,6 +48,7 @@ import {
   messageReceivers,
   messageStartCandidates,
   populationCommandFromJson,
+  publicationFormRefusal,
   reachOccurrence,
   refusesSignalVariables,
   registerSummary,
@@ -353,7 +354,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const issued = decode<Command>(command);
     if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
     const readings = registry.map((wire) => decode<DeploymentSummary>(wire).messageCorrelation);
-    return criteriaRefusalParts(criteriaRefusal(readings, issued.publication.mode === PublishMode.StartOnly, issued.publication.criteria));
+    return criteriaRefusalParts(publicationFormRefusal(issued.publication)
+      ?? criteriaRefusal(readings, issued.publication.mode === PublishMode.StartOnly, issued.publication.criteria));
   },
   startRefusal: (summary, command) => {
     const issued = decode<Command>(command);
@@ -487,8 +489,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       tag: InputTag.Deliver,
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
-        payload: publication.payload as Value | null, variables: publication.variables, atMs, conditionChoices: [], issuer: null,
-        answers: [],
+        payload: publication.payload as Value | null, variables: publication.variables, localVariables: publication.localVariables,
+        triggeredScopeVariables: publication.triggeredScopeVariables, atMs, conditionChoices: [], issuer: null, answers: [],
       },
     }));
   },

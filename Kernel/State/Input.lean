@@ -76,13 +76,18 @@ structure CorrelationMatch where
 
 /-- A Message or Signal delivered to the subscription `occurrence` names. `variables` are the delivery's own variables
 beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `Kernel.Step` rejects a non-empty list
-(`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.installs`. -/
+(`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.installs`. CIB's three variable
+targets are three lists, since one correlation may set all three (`EventHandlerImpl.java:56-70`): `variables` outward
+from the receiving execution, `localVariables` on it, and `triggeredScopeVariables` on the scope the firing triggers;
+the last two are refused until H3 (`Feature.Subscriptions.delivered`). -/
 structure DeliveryInput where
   occurrence : OccurrenceRef
   trigger : DeliveryTrigger
   correlation : List CorrelationMatch := []
   payload : Option Value := none
   variables : List (String × Value) := []
+  localVariables : List (String × Value) := []
+  triggeredScopeVariables : List (String × Value) := []
   /-- The input's logical time (`Input.atMs`). -/
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/

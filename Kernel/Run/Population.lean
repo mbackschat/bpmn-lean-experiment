@@ -117,6 +117,15 @@ def publishModeFromJson : String → Except String Population.PublishMode
   | "startOnly" => pure .startOnly
   | other => harnessRefusal "population-publication-mode" other
 
+/-- A publication's cardinality: absent is `exactlyOne`. -/
+def cardinalityFromJson : Option Json → Except String Population.PublicationCardinality
+  | none => pure .exactlyOne
+  | some json => do
+    match ← json.getStr? with
+    | "exactlyOne" => pure .exactlyOne
+    | "all" => pure .all
+    | other => harnessRefusal "population-publication-cardinality" other
+
 def publicationFromJson (json : Json) : Except String Population.Publication := do
   let address ← json.getObjVal? "address"
   let message : Population.MessageAddress ← match optional address "channel", optional address "name" with
@@ -131,7 +140,10 @@ def publicationFromJson (json : Json) : Except String Population.Publication := 
          variables := ← Codec.bindingsAt json "variables"
          businessKey := ← businessKeyOf json
          mode := ← publishModeFromJson (← json.getObjValAs? String "mode")
-         issuer := ← Codec.optionalIssuer json }
+         issuer := ← Codec.optionalIssuer json
+         localVariables := ← Codec.optionalBindings json "localVariables"
+         triggeredScopeVariables := ← Codec.optionalBindings json "triggeredScopeVariables"
+         cardinality := ← cardinalityFromJson (optional json "cardinality") }
 
 /-- A population command step, or `none` for another step kind. -/
 def populationCommandFromJson (json : Json) : String → Except String (Option Population.Command)

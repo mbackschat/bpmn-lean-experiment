@@ -78,6 +78,12 @@ export enum PublishMode {
 }
 
 /** A Message publication; `criteria` are read as the profile's `messageCorrelation` says. */
+/** How many receivers a publication correlates: exactly one, or every one it reaches (CIB's `correlateAll`). */
+export enum PublicationCardinality {
+  ExactlyOne = "exactlyOne",
+  All = "all",
+}
+
 export interface Publication {
   readonly commandId: string;
   readonly definition: DefinitionSelector | null;
@@ -89,6 +95,9 @@ export interface Publication {
   readonly mode: PublishMode;
   /** The publisher's issuing user (`Input.issuer`), which every delivery and start the publication causes carries. */
   readonly issuer: Issuer | null;
+  readonly localVariables: readonly Binding[];
+  readonly triggeredScopeVariables: readonly Binding[];
+  readonly cardinality: PublicationCardinality;
 }
 
 export enum ReceiverTag {

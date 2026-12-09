@@ -265,7 +265,8 @@ export function reachOccurrence(
     tag: InputTag.Deliver,
     payload: {
       occurrence: target, trigger: { tag: DeliveryTriggerTag.Signal, address, reach: SignalReach.Broadcast },
-      correlation: [], payload: null, variables, atMs, conditionChoices: [], issuer, answers: [],
+      correlation: [], payload: null, variables, localVariables: [], triggeredScopeVariables: [], atMs, conditionChoices: [], issuer,
+      answers: [],
     },
   });
   return { skipped: false, outcome };

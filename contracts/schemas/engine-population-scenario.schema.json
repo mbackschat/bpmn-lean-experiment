@@ -191,6 +191,14 @@
         "variables": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings"
         },
+        "localVariables": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings",
+          "description": "Variables set on the receiving execution itself (CIB's setVariablesLocal); refused as publication-variables-local until H2."
+        },
+        "triggeredScopeVariables": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings",
+          "description": "Variables set on the scope the firing triggers (CIB's setVariablesToTriggeredScope); refused as publication-variables-triggered-scope until H2."
+        },
         "businessKey": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
         },
@@ -199,6 +207,13 @@
             "any",
             "executionsOnly",
             "startOnly"
+          ]
+        },
+        "cardinality": {
+          "description": "How many receivers the publication correlates: exactlyOne (absent) or all, CIB's correlateAll, which is refused as publication-correlate-all until a reviewed contract admits it.",
+          "enum": [
+            "exactlyOne",
+            "all"
           ]
         },
         "issuer": {

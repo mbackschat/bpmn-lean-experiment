@@ -47,8 +47,7 @@ theorem delivered_found {ctx : Ctx} {data : DeliveryInput} {state : State} {item
   dsimp only at ran
   repeat' split at ran
   all_goals cases ran
-  · exact .inl ‹_›
-  · exact .inr ‹_›
+  all_goals first | exact .inl ‹_› | exact .inr ‹_›
 
 /-! ## Preservation
 

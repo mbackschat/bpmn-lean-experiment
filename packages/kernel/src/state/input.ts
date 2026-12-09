@@ -91,7 +91,10 @@ export interface CorrelationMatch { readonly target: CriterionTarget; readonly e
 /**
  * A Message or Signal delivered to the subscription `occurrence` names. `variables` are the delivery's own variables
  * beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `step` rejects a non-empty list
- * (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.Installs`.
+ * (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.Installs`. CIB's three variable
+ * targets are three lists, since one correlation may set all three (`EventHandlerImpl.java:56-70`): `variables` outward
+ * from the receiving execution, `localVariables` on it, and `triggeredScopeVariables` on the scope the firing triggers;
+ * the last two are refused until H3 (`feature/subscriptions/delivery.ts#delivered`).
  */
 export interface DeliveryInput {
   readonly occurrence: OccurrenceRef;
@@ -99,6 +102,8 @@ export interface DeliveryInput {
   readonly correlation: readonly CorrelationMatch[];
   readonly payload: Value | null;
   readonly variables: readonly Binding[];
+  readonly localVariables: readonly Binding[];
+  readonly triggeredScopeVariables: readonly Binding[];
   /** The input's logical time (`Input.atMs`). */
   readonly atMs: number | null;
   /** The input's ranking of competing Conditional items (`Input.conditionChoices`). */

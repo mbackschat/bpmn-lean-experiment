@@ -284,7 +284,8 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
     fields json (common ++ ["action"]) ["occurrence", "processInstanceId", "at", "conditionChoices", "issuer", "answers"]
   | "deliver" =>
     fields json (common ++ ["occurrence", "trigger"])
-      ["correlation", "payload", "variables", "at", "conditionChoices", "issuer", "answers"]
+      ["correlation", "payload", "variables", "localVariables", "triggeredScopeVariables", "at", "conditionChoices", "issuer",
+       "answers"]
   | "timerFire" =>
     fields json (common ++ ["occurrence", "logicalTimeMs"]) ["at", "conditionChoices", "issuer", "answers"]
   | "effectResult" => fields json (common ++ ["occurrence", "outcome"]) ["at", "conditionChoices", "issuer", "answers"]
@@ -317,7 +318,9 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
       pure (.deliver { occurrence := ← occurrence (), trigger := ← deliveryTriggerFromJson (← json.getObjVal? "trigger")
                        correlation := ← entries.toList.mapM correlationFromJson
                        payload := ← (optionalField json "payload").mapM valueAt
-                       variables := ← if (optionalField json "variables").isSome then bindingsAt json "variables" else pure []
+                       variables := ← optionalBindings json "variables"
+                       localVariables := ← optionalBindings json "localVariables"
+                       triggeredScopeVariables := ← optionalBindings json "triggeredScopeVariables"
                        atMs, conditionChoices, issuer, answers }, none)
     | "timerFire" =>
       pure (.timerFire { occurrence := ← occurrence (), logicalTimeMs := ← json.getObjValAs? Nat "logicalTimeMs"

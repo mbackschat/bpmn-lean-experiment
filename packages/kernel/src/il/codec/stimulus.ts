@@ -424,6 +424,9 @@ export const decodeCorrelation = (json: unknown): Decoded<CorrelationMatch> => d
 export const decodeSignalAddress = (json: unknown): Decoded<SignalAddress> => decoding(() => signalAddressFromJson(json));
 export const decodeStrictValue = (json: unknown): Decoded<Value> => decoding(() => valueAt(json));
 export const decodeBindings = (json: unknown, field: string): Decoded<readonly Binding[]> => decoding(() => bindingsAt(json, field));
+/** Optional bindings at `field`: absent is `[]`. */
+export const decodeOptionalBindings = (json: unknown, field: string): Decoded<readonly Binding[]> =>
+  decoding(() => optionalBindings(json, field));
 /** Lean's `optionalIssuer`: an object's optional `issuer`, absent for an unauthenticated call. */
 export const decodeOptionalIssuer = (json: unknown): Decoded<Issuer | null> => decoding(() => optionalIssuer(json));
 
@@ -628,9 +631,12 @@ const inputs = kindTable<InputTag, InputReader>({
     const trigger = deliveryTriggerFromJson(present(json, "trigger"));
     const correlation = entries.map(correlationFromJson);
     const payload = optionalField(json, "payload");
-    const variables = optionalField(json, "variables") === undefined ? [] : bindingsAt(json, "variables");
+    const variables = optionalBindings(json, "variables");
+    const localVariables = optionalBindings(json, "localVariables");
+    const triggeredScopeVariables = optionalBindings(json, "triggeredScopeVariables");
     const delivery = {
-      occurrence: ref, trigger, correlation, payload: payload === undefined ? null : valueAt(payload), variables, ...head,
+      occurrence: ref, trigger, correlation, payload: payload === undefined ? null : valueAt(payload), variables, localVariables,
+      triggeredScopeVariables, ...head,
     };
     return [{ tag: InputTag.Deliver, payload: delivery }, null];
   },
@@ -660,7 +666,10 @@ function inputFromJson(json: unknown, kind: string, head: InputHead): readonly [
 const stimulusForms = kindTable<InputTag, readonly [readonly string[], readonly string[]]>({
   [InputTag.Start]: [["instanceId", "variables"], ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers"]],
   [InputTag.Command]: [["action"], ["occurrence", "processInstanceId", "at", "conditionChoices", "issuer", "answers"]],
-  [InputTag.Deliver]: [["occurrence", "trigger"], ["correlation", "payload", "variables", "at", "conditionChoices", "issuer", "answers"]],
+  [InputTag.Deliver]: [
+    ["occurrence", "trigger"],
+    ["correlation", "payload", "variables", "localVariables", "triggeredScopeVariables", "at", "conditionChoices", "issuer", "answers"],
+  ],
   [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices", "issuer", "answers"]],
   [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices", "issuer", "answers"]],
   [InputTag.CancelInstance]: [["processInstanceId"], ["at", "conditionChoices", "issuer", "answers"]],

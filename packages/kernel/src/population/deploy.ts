@@ -40,6 +40,7 @@ export {
   DeploymentOutcomeTag,
   FanOutEntryTag,
   MessageAddressTag,
+  PublicationCardinality,
   PublishMode,
   ReceiverTag,
   ResolutionTag,

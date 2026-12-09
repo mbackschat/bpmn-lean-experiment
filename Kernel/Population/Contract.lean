@@ -54,7 +54,15 @@ inductive PublishMode where
   | startOnly
   deriving DecidableEq
 
-/-- A Message publication; `criteria` are read as the profile's `messageCorrelation` says. -/
+/-- How many receivers a publication correlates: exactly one, or every one it reaches (CIB's `correlateAll`). -/
+inductive PublicationCardinality where
+  | exactlyOne
+  | all
+  deriving DecidableEq
+
+/-- A Message publication; `criteria` are read as the profile's `messageCorrelation` says. `variables`,
+`localVariables` and `triggeredScopeVariables` are CIB's three variable targets, as a delivery carries them
+(`DeliveryInput`); the last two and `cardinality := .all` are refused until H2 (`publicationFormRefusal`). -/
 structure Publication where
   commandId : String
   definition : Option DefinitionSelector
@@ -66,6 +74,9 @@ structure Publication where
   mode : PublishMode
   /-- The publisher's issuing user (`Input.issuer`), which every delivery and start the publication causes carries. -/
   issuer : Option Issuer := none
+  localVariables : List (String × Value) := []
+  triggeredScopeVariables : List (String × Value) := []
+  cardinality : PublicationCardinality := .exactlyOne
 
 /-- A receiver of a fan-out: a waiting occurrence, or a start Event of a deployment. -/
 inductive Receiver where
