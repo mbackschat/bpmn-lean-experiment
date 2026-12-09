@@ -102,15 +102,16 @@ def jobs (envelope : Envelope) : Option String :=
   else if cycles.any (!·.isEmpty) then some "job.retryCycle"
   else none
 
-/-- The first position of the element whose mark no job stands for (`marks` in `Kernel.State.Journal`): a Multi-Instance
-body's or instance's `asyncBefore`, then `asyncAfter`; a compensation handler's mark; an Event Sub-Process's; the
-`asyncBefore` of an element its scope begins without a flow; an `asyncAfter` with no outgoing flow. -/
+/-- The first position of the element whose mark no job stands for (`marks` in `Kernel.State.Crossing`): a
+Multi-Instance body's or instance's `asyncBefore`, then `asyncAfter`; a compensation handler's mark; an Event
+Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` with no outgoing flow;
+any other `asyncBefore` no job stands for, an effect host's. -/
 def deferredPosition (element : Element) : Option String := do
   let envelope ← element.envelope?
   let loop := envelope.multiInstance
   let before := envelope.asyncBefore || loop.any (·.asyncBefore)
   let after := envelope.asyncAfter || loop.any (·.asyncAfter)
-  -- An effect host's `asyncBefore` stands no job of its own (`Element.jobStanding`); its effect's wait stands for CIB's.
+  -- An effect host's `asyncBefore` stands no job of its own (`Element.jobStanding`), so only the last arm refuses it.
   let standing := envelope.asyncBefore && element.jobStanding
   let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
   if loop.isSome && before then some "job.asynchronous.multiInstanceBefore"
@@ -118,13 +119,18 @@ def deferredPosition (element : Element) : Option String := do
   else if element.isCompensationActivity && (standing || after) then some "job.asynchronous.compensationHandler"
   else if eventSubProcess && (before || after) then some "job.asynchronous.eventSubProcess"
   else if standing && element.beginsImplicitly then some "job.asynchronous.implicitStart"
-  else if after && element.outgoing.isEmpty then some "job.asynchronous.noOutflow"
+  -- The last two arms read what `marks` reads: a non-looping element's marks are no job's only where these hold.
+  else if after && !(element.jobAfter && !element.outgoing.isEmpty) then some "job.asynchronous.noOutflow"
+  else if envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty) then
+    some "job.asynchronous.effectHost"
   else none
 
 /-- An asynchronous continuation no job stands for, which the kernel runs inside the input that reaches it
 (`Step.deferred`, CIB-EXT-0027), is refused under `BranchSchedule.orderInvariant` (DC8, owner decision 2026-12-09),
 where whether a closure fails after crossing it would depend on the order its units ran in. An effect host's
-`asyncBefore` stays admitted, as its effect's wait stands for CIB's job (CIB-EXT-0001). -/
+`asyncBefore` is refused too (`job.asynchronous.effectHost`, root decision OD-1 2026-12-09, T53): its effect's wait
+stands for CIB's job (CIB-EXT-0001), but the kernel still crosses the mark inside the input. So no admitted
+`orderInvariant` program carries a mark `marks` reads (`Laws.AdmissionRegistry.unmarked_of_admit`). -/
 def deferredContinuation (schedule : BranchSchedule) (element : Element) : Option String :=
   match schedule with
   | .declarationDepthFirst => none

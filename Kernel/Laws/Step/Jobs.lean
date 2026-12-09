@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Step.Jobs
+public import Kernel.Laws.State.Crossing
 import all Kernel.Step.Jobs
 
 /-! # Laws of the step function: job failures
@@ -37,6 +38,14 @@ theorem deferred_rejected {program : Program} {state : State} {code : String} :
 theorem deferred_invariant {program : Program} {state : State} {code : String} :
     deferred program state (.error (.semanticFailure .invariant code)) = .error (.semanticFailure .invariant code) := by
   simp [deferred]
+
+/-- In a program with no mark no job stands for, every outcome passes a transaction boundary unchanged: under
+`orderInvariant` that is every admitted program (`Laws.AdmissionRegistry.unmarked_of_admit`), so whether an input's
+closure fails there reads no run order (T53). -/
+theorem deferred_unmarked {program : Program} (unmarked : Laws.State.Unmarked program) (state : State)
+    (outcome : Outcome) : deferred program state outcome = outcome := by
+  unfold deferred
+  split <;> simp [Laws.State.crossed_unmarked unmarked]
 
 /-- A committed effect result committed the continuation of the result it reports, or of the technical failure
 `Step.effectContinuation` substitutes. -/

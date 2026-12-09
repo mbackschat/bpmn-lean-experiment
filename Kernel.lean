@@ -126,6 +126,7 @@ public import Kernel.Laws.State.Clear
 public import Kernel.Laws.State.Committed
 public import Kernel.Laws.State.Count
 public import Kernel.Laws.State.Counters
+public import Kernel.Laws.State.Crossing
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Enter
 public import Kernel.Laws.State.Fields
@@ -315,6 +316,7 @@ public import Kernel.State.Busy
 public import Kernel.State.CallDepth
 public import Kernel.State.Called
 public import Kernel.State.Criteria
+public import Kernel.State.Crossing
 public import Kernel.State.Failure
 public import Kernel.State.Input
 public import Kernel.State.Issue

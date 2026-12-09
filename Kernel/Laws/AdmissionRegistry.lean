@@ -5,6 +5,7 @@ public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
+public import Kernel.Laws.State.Crossing
 import Kernel.Laws.Admission.Data
 import Kernel.Laws.Admission.MultiInstance
 import Kernel.Laws.Admission.Propagation
@@ -306,6 +307,27 @@ theorem publicIdsApart_of_admit {program : Program} (admitted : AdmissionRegistr
       first.header.origin.sourceId = second.header.origin.sourceId → first.header.id = second.header.id :=
   fun _ firstMember _ secondMember process source => Laws.Admission.Data.origin_apart
     (origin_of_admit admitted firstMember) (origin_of_admit admitted secondMember) process source
+
+/-- An element that passed its own check passed its asynchronous continuations' (`Admission.Work.deferredContinuation`),
+which comes last. -/
+theorem deferred_of_element {program : Program} {throws : List Element} {element : Element}
+    (passed : AdmissionRegistry.element program throws element = none) :
+    Admission.Work.deferredContinuation program.options.branchSchedule element = none := by
+  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  exact passed.2.2
+
+/-- **The crossing premise on admitted programs** (root decision OD-1, 2026-12-09). Under `orderInvariant` an admitted
+program carries no `asyncBefore` or `asyncAfter` mark no job stands for (DC8's positions and an effect host's
+`asyncBefore`, `Admission.Work.deferredPosition`): `Laws.State.Unmarked`, so no input crosses a transaction boundary
+(`Laws.State.crossed_unmarked`) and `Step.deferred` and `Ctx.recordedIssuer` read no run order there (T53). -/
+theorem unmarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) : Laws.State.Unmarked program := by
+  unfold Laws.State.Unmarked
+  intro _ element _ found enveloped
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  rw [invariant] at passed
+  exact Laws.Admission.Work.unmarked_of_deferredPosition
+    (Laws.Admission.Work.deferredPosition_of_continuation passed) enveloped
 
 /-! Each lemma below names one check of an element's own; it alone reads where the check sits among the others, so a
 reordering breaks one lemma rather than every proof that reads the check. -/

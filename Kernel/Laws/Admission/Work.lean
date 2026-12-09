@@ -34,4 +34,23 @@ theorem instanceBody_of_activity {program : Program} {header : Header} {payload 
   | some _ => rfl
   | none => simp [body, looped] at enveloped; repeat' split at enveloped <;> simp_all
 
+/-- Under `orderInvariant` an element passes its asynchronous continuations' check only where it passes
+`deferredPosition`. -/
+theorem deferredPosition_of_continuation {element : Element}
+    (passed : deferredContinuation .orderInvariant element = none) : deferredPosition element = none := by
+  simpa only [deferredContinuation] using passed
+
+/-- An element that passed `deferredPosition` carries no mark no job stands for, in the terms `marks` reads
+(`Laws.State.Unmarked`): its loop's marks and a looping element's own are unset, and a non-looping element's
+`asyncBefore` has its job and an incoming flow, its `asyncAfter` its jobs and an outgoing flow. -/
+theorem unmarked_of_deferredPosition {element : Element} (passed : deferredPosition element = none)
+    {envelope : Envelope} (enveloped : element.envelope? = some envelope) :
+    (envelope.multiInstance.isSome → envelope.asyncBefore = false ∧ envelope.asyncAfter = false) ∧
+    (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
+    (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
+    (envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty)) = false := by
+  simp only [deferredPosition, enveloped, Option.bind_eq_bind, Option.bind_some] at passed
+  iterate 7 (split at passed; · simp at passed)
+  cases looped : envelope.multiInstance <;> simp_all
+
 end Kernel.Laws.Admission.Work

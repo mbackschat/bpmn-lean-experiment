@@ -94,12 +94,12 @@ import {
   type UserTaskDetail,
   SemanticCause,
   semanticFailure,
-  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf, marks,
+  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf,
   requested,
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
-  inValueDomain, messageTriggerChannel, type Ctx,
+  inValueDomain, marks, messageTriggerChannel, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";

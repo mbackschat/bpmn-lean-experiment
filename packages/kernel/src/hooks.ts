@@ -61,7 +61,6 @@ import {
   committed,
   failed,
   failedWith,
-  crossed,
   instanceOf, instanceRoot, instanceText,
   keyOf,
   keyed,
@@ -117,6 +116,8 @@ import { putHeld } from "./state/summarized.js";
 // The closure's token take, re-exported to `step.ts`, as Lean's `Kernel.Hooks` re-exports `Kernel.State.Summarized`
 // (guard 15).
 export { offerCounted, rekindItem, takeToken } from "./state/summarized.js";
+export { crossed, marks } from "./state/crossing.js";
+import { crossed } from "./state/crossing.js";
 export { heldWithin, inSubtree, inside, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 

@@ -48,7 +48,7 @@ Adopted kernel owner document (W0 extraction, 2026-11-09). The kernel modules it
 
 - Each instance of a Service Task body opens its own effect, identified by the instance's occurrence; an effect result addresses exactly one instance, and a result for an instance not open (not yet begun, ended, or never generated) is rejected with the state unchanged. A sequential body opens the next effect only after the current instance completed; a technical failure turns only the addressed instance's effect into an incident, which a retry turns back.
 - Argument ownership is claimed at identity level only: which instance's effect a result reaches. Under the standards binding a Multi-Instance Activity admits no input mapping, and under `loopReferences` its own input mappings may not read the instance ([counters and the item](#counters-and-the-item-at-every-instance-site)), so an instance's effect carries no per-instance argument, and CIB publishes none for an asynchronous effect; that the item reaches the instance is shown by its local, not by an argument. Per-instance argument values belong to PC-MI-10.
-- The marks on the loop characteristics put a transaction boundary before each instance begins or after it completes; the Activity's own marks bound the body ([CIB-EXT-0027](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0027--an-asynchronous-continuation-commits-the-input-at-its-boundary), `marks` in `Kernel.State.Journal`).
+- The marks on the loop characteristics put a transaction boundary before each instance begins or after it completes; the Activity's own marks bound the body ([CIB-EXT-0027](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0027--an-asynchronous-continuation-commits-the-input-at-its-boundary), `marks` in `Kernel.State.Crossing`).
 
 ### Publication
 

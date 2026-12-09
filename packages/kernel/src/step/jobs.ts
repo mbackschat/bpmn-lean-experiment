@@ -6,9 +6,9 @@
  */
 import { ContinuationFailure, assertNever, type Program } from "../il/types.js";
 import {
-  EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, crossed, failed, type EffectInput, type Outcome, type State, type TimerInput,
+  EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, failed, type EffectInput, type Outcome, type State, type TimerInput,
 } from "../state.js";
-import { itemDetailOf, type Ctx, type Hooks } from "../hooks.js";
+import { crossed, itemDetailOf, type Ctx, type Hooks } from "../hooks.js";
 
 /**
  * `outcome`, unless it rolls back or fails with a `Model` cause after `state` crossed a transaction boundary: CIB commits

@@ -684,6 +684,7 @@
         "il.reference",
         "job.asynchronous.boundary",
         "job.asynchronous.compensationHandler",
+        "job.asynchronous.effectHost",
         "job.asynchronous.event",
         "job.asynchronous.eventSubProcess",
         "job.asynchronous.gateway",

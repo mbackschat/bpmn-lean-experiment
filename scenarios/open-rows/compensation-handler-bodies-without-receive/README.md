@@ -6,6 +6,8 @@ This directory serves [PC-COMPENSATION-04](../../../docs/PRACTICAL-CIB7-COVERAGE
 
 [handler-bodies](handler-bodies.bpmn): the Sub-Process `SubProcess_Wrap` forks into three Human Tasks, each with a Compensation Boundary Event whose handler has a different form. `UserTask_Plan` is associated with the Sub-Process `SubProcess_UndoPlan` (Human Task `UserTask_UndoPlanReview`, then the Service Task `ServiceTask_UndoPlanNotify`, answered by `effectResult`); `UserTask_Quote` with the Human Task `UserTask_UndoQuote`; `UserTask_Ship` with the Call Activity `CallActivity_UndoShip` of `Process_UndoShip` (Human Task `UserTask_Reverse`). After the join, an untargeted Intermediate throw and `UserTask_After` end the Sub-Process, followed by `UserTask_Wrapped`. An interrupting `PT60S` Timer Boundary Event `Boundary_Abandon` on the Sub-Process leads to `UserTask_Abandoned`. The called instance is addressed by its derived identity `call:10:Instance_1:21:CallActivity_UndoShip:1`.
 
+[handler-bodies-standards](handler-bodies-standards.bpmn) is the same model without `ServiceTask_UndoPlanNotify`'s `camunda:asyncBefore`, which the `bpmn-2.0.2` profile refuses on an effect host (`job.asynchronous.effectHost`, root decision OD-1 2026-12-09) and which carries no BPMN meaning; the `-standards` schedules run it.
+
 ## Schedules
 
 | Schedule | Journey | Question it separates |

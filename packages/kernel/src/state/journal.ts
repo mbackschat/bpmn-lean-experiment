@@ -1,14 +1,11 @@
 /**
  * The occurrence journal, transcribed from `Kernel/State/Journal.lean`: the facts each micro-step records about the
- * occurrences it began and ended, each named by its public key (`key.ts`'s `OccurrenceKey`), the transaction-boundary
- * marks an occurrence carries and the activation counter that numbers a key's activation. Part of `state.ts`, which
+ * occurrences it began and ended, each named by its public key (`key.ts`'s `OccurrenceKey`) and the activation counter
+ * that numbers a key's activation. Part of `state.ts`, which
  * re-exports it.
  */
-import {
-  type DefinitionRef, elementEnvelope, elementIncoming, elementJobAfter, elementJobBefore, elementOutgoing, programElement,
-  type ElementId, type FlowId, type Program,
-} from "../il/types.js";
-import { activationRoleIsElement, activationRoleIsJob, type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
+import { type DefinitionRef, type ElementId, type FlowId } from "../il/types.js";
+import { type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
 import { type InputTag } from "./wait.js";
 
 export enum Terminal { Completed = "completed", Cancelled = "cancelled" }
@@ -64,26 +61,4 @@ export interface Transition {
 /** Lean's `Transition.instances` and `Draft.instances`: the process-instance records, which the record omits when empty. */
 export function instanceFacts(facts: { readonly instances?: readonly InstanceFact[] }): readonly InstanceFact[] {
   return facts.instances ?? [];
-}
-
-/**
- * Lean's `marks`: the `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses: a
- * Multi-Instance Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
- * `BpmnParse#parseMultiInstanceLoopCharacteristics`). A mark a job stands for (PLAN:J design D) is none, as the job's run
- * is a transaction of its own; an element with no incoming flow begins without a job, and one with no outgoing flow
- * leaves none, so their marks stay.
- */
-export function marks(program: Program, key: OccurrenceKey): readonly [boolean, boolean] {
-  const found = programElement(program, key.element);
-  const envelope = found === null ? null : elementEnvelope(found);
-  // A job's anchor carries no asynchronous mark of its element.
-  if (found === null || envelope === null || activationRoleIsJob(key.role)) return [false, false];
-  // CIB skips loop marks on a compensation handler (`BpmnParse.java:2416`); admission refuses a Multi-Instance handler.
-  const loop = activationRoleIsElement(key.role) ? envelope.multiInstance : null;
-  if (loop !== null) return [loop.asyncBefore, loop.asyncAfter];
-  if (!activationRoleIsElement(key.role)) return [envelope.asyncBefore, envelope.asyncAfter];
-  return [
-    envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
-    envelope.asyncAfter && !(elementJobAfter(found) && elementOutgoing(found).length > 0),
-  ];
 }

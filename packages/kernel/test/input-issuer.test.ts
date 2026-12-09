@@ -13,7 +13,7 @@ import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-p
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, catchEvent, duration, flow, replace, serviceWork, signalThrow, throwing, userWork, wired,
+  activity, append, base, catchEvent, duration, flow, replace, serviceWork, signalThrow, throwing, userWork, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -42,8 +42,14 @@ const startAs = (issuer: Json | null = null): Json =>
   ({ kind: "start", commandId: "start", instanceId: "I", variables: [], ...(issuer === null ? {} : { issuer }) });
 const at = (elementId: string): Json => ({ processInstanceId: "I", elementId, activation: 1 });
 
-/** `S -> T -> E` with `T` a Service Task, `asyncBefore` when `marked`. */
-const service = (marked = false): Program => admitted(replace(base(), "T", activity("T", serviceWork(), { asyncBefore: marked })));
+/**
+ * `S -> T -> E` with `T` a Service Task, `asyncBefore` when `marked`, then under `declarationDepthFirst`: the standards
+ * schedule refuses an effect host's mark (`job.asynchronous.effectHost`).
+ */
+const service = (marked = false): Program => {
+  const program = replace(base(), "T", activity("T", serviceWork(), { asyncBefore: marked }));
+  return admitted(marked ? withOptions(program, { branchSchedule: "declarationDepthFirst" }) : program);
+};
 
 /** `S -> A -> T -> E`: the abstract Task `A` is `asyncBefore`, and `T` a Service Task behind it. */
 const behindBoundary = admitted({

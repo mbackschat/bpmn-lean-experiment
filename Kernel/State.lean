@@ -260,17 +260,6 @@ structure State where
   (`State.renameTouched`) rebuilds it or moves it at the entries the closure touched. -/
   refs : RefIndex := ∅
 
-/-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
-completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
-micro-step's draft. The kernel reads the marks only here and where an effect records its issuer
-(`Feature.Work.asyncBefore`). -/
-def crossed (program : Program) (state : State) : Bool :=
-  let marked (started : List StartedFact) (ended : List (OccurrenceKey × Terminal)) :=
-    started.any (fun fact => (marks program fact.occurrence).1) ||
-      ended.any fun (key, terminal) => terminal == .completed && (marks program key).2
-  state.transitions.any (fun _ transition => marked transition.started transition.ended) ||
-    marked state.draft.started state.draft.ended
-
 abbrev Outcome := Except Failure State
 
 /-- `bindings` with only the last binding of each name, where that binding stands: the bindings `Variables.ofBindings`

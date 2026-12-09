@@ -45,10 +45,10 @@ export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedT
 import { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag } from "./state/token.js";
 export { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag };
 import {
-  type Cause, CauseTag, type InstanceFact, instanceFacts, marks, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
 } from "./state/journal.js";
 export {
-  type Cause, CauseTag, type InstanceFact, instanceFacts, marks, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
 };
 export {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
@@ -375,19 +375,6 @@ export interface State {
 /** Lean's `RefIndex` (`State.refs`): an occurrence's identity under its public key, which no two occurrences share. */
 export type RefIndex = OrderedMap<OccurrenceKey, OccurrenceId>;
 
-/**
- * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
- * completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
- * micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`asyncBefore` in
- * `feature/work.ts`).
- */
-export function crossed(program: Program, state: State): boolean {
-  const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>
-    started.some((fact) => marks(program, fact.occurrence)[0]) ||
-      ended.some(([key, terminal]) => terminal === Terminal.Completed && marks(program, key)[1]);
-  return orderedAny(state.transitions, (_, transition) => marked(transition.started, transition.ended)) ||
-    marked(state.draft.started, state.draft.ended);
-}
 
 export type Outcome = Result<State>;
 

@@ -268,8 +268,9 @@ a `settle` that fails where another schedule commits fails by its fuel or its wo
 each micro-step the size of the whole state, so one schedule can exceed it where another commits (KD8 finding 1, an
 owner decision since K3 measured a closure's issued identities linear in its micro-steps, flat or growing). Not yet true of the kernel either: `Step.deferred` reads `State.crossed`, so whether a
 unit fails can depend on which boundary the schedule crossed first (probes P01 and P13). Under `orderInvariant`
-admission refuses every crossed mark but an effect host's `asyncBefore` (DC8, `Admission.Work.deferredContinuation`),
-which still crosses (T53). -/
+admission refuses every crossed mark (DC8 and root decision OD-1, `Admission.Work.deferredContinuation`), so on an
+admitted program `deferred` is the identity (`Laws.AdmissionRegistry.unmarked_of_admit`, `Laws.Step.deferred_unmarked`),
+which K5b's proof takes from admission (T53). -/
 def FailureSideAgrees (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start : State) (committed : State × Step.RunLog)
     (outcome : Except Failure (State × Step.RunLog)),

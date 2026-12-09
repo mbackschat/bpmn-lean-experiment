@@ -52,6 +52,9 @@ const deferredRows: Row[] = [
   ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncAfter", markedEventSubProcess({ asyncAfter: true })],
   ["job.asynchronous.implicitStart", "a Task its Sub-Process's implicit start begins, marked asyncBefore", implicitChild({ asyncBefore: true })],
   ["job.asynchronous.noOutflow", "a Task with no outgoing flow marked asyncAfter", implicitChild({ asyncAfter: true })],
+  ["job.asynchronous.effectHost", "a Service Task marked asyncBefore", withTask(serviceWork(), { asyncBefore: true })],
+  ["job.asynchronous.effectHost", "an effect host its Sub-Process's implicit start begins, marked asyncBefore",
+    (program: Json) => append(task(scope("T", "embedded"))(program), activity("C", serviceWork(), { incoming: [], outgoing: [], asyncBefore: true }, "T"))],
 ].map(([code, description, mutate]) => ({
   code: code as string, description: `${description as string} under orderInvariant`, mutate: mutate as (program: Json) => Json,
   control: depthFirst(mutate as (program: Json) => Json),
