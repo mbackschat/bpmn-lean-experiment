@@ -14,9 +14,8 @@ import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
 import type { EffectResult, JsonValue, MessageScan, ReachOutcome, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
-import type { LookupPage, RegistryLookup, ShardRegistered } from "./population-registry.js";
+import type { KeyedLookup, KeyedRegistration, LookupPage, ShardRegistered } from "./population-registry.js";
 import type {
-  ChainRegistration,
   ChainSignalAnswer,
   DeploymentAnswer,
   DeploymentRequest,
@@ -76,7 +75,7 @@ export const publicationQuery = defineQuery<PublicationPage, [afterRevision: num
 export const settleUpdate = defineUpdate<number>("settle");
 export const registerDeploymentUpdate = defineUpdate<DeploymentAnswer, [DeploymentRequest]>("registerDeployment");
 /** A chain's registration; answers the ingress's refusal code, `null` when registered. */
-export const populationRegisterUpdate = defineUpdate<string | null, [ChainRegistration]>("register");
+export const populationRegisterUpdate = defineUpdate<string | null, [KeyedRegistration]>("register");
 export const populationCommandUpdate = defineUpdate<PopulationCommandOutcome, [PopulationCommandRequest]>("command");
 export const populationEmitUpdate = defineUpdate<EmitVerdict, [EmitReference]>("emit");
 /** A command's recorded answer, `{kind: "pending"}` while queued or in flight, `{kind: "unknown"}` otherwise. */
@@ -93,7 +92,7 @@ export const deploymentSummaryQuery = defineQuery<Wire>("summary");
 /** A chain's registration in its registry shard. */
 export const registryRegisterUpdate = defineUpdate<ShardRegistered, [Omit<ShardRegistrationRequest, "population">]>("registryRegister");
 /** One page of the chains a lookup finds in the shard, from registration `from` on. */
-export const registryLookupQuery = defineQuery<LookupPage, [lookup: RegistryLookup, from: number]>("registryLookup");
+export const registryLookupQuery = defineQuery<LookupPage, [lookup: KeyedLookup, from: number]>("registryLookup");
 /** The records the key shard holds of an ask; a shard's records fit one answer (`keyShardCapacity.bytes`). */
 export const keyShardReadQuery = defineQuery<RegistryRecords, [ask: RegistryAsk]>("keyShardRead");
 /** The refusal the key shard would give `writes`, `null` when it has room (`keyShardRoom`). */

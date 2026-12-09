@@ -19,6 +19,8 @@ import {
   deploymentWorkflowId,
   emitUpdateId,
   keyShardWorkflowId,
+  keyedLookup,
+  keyedRegistration,
   populationIngressWorkflowId,
   processInstanceWorkflowId,
   registrationUpdateId,
@@ -125,11 +127,12 @@ function shardStart(client: Client, population: string, key: string, taskQueue: 
 async function chainPage<E>(client: Client, population: string, lookup: RegistryLookup, at: ScanCursor, fill: PageFill,
   read: (workflowId: string) => Promise<E | null>): Promise<readonly [readonly E[], ScanCursor | null]> {
   const entries: E[] = [];
+  const keyed = keyedLookup(lookup);
   for (let shard = at.shard; shard < registryCapacity.shards; shard += 1) {
     const handle = shardHandle(client, population, shard);
     for (let from: number | null = shard === at.shard ? at.sequence : 0; from !== null;) {
       const sequence: number = from;
-      const page = await unlessGone(() => handle.query(registryLookupQuery, lookup, sequence));
+      const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, sequence));
       if (page === null) break;
       const answers = await Promise.all(page.chains.map(([workflowId]) => read(workflowId)));
       for (const [index, answer] of answers.entries()) {
@@ -303,8 +306,11 @@ export function createPopulationActivities(): PopulationActivities {
       await unlessGone(() => client.workflow.getHandle(request.workflowId)
         .executeUpdate(emitSettledUpdate, { args: [request.commandId] }));
     },
-    registerPopulation: async (request) => ingress(Context.current().client, request.population)
-      .executeUpdate(populationRegisterUpdate, { args: [request.registration], updateId: registrationUpdateId(request.registration) }),
+    registerPopulation: async (request) => {
+      const registration = keyedRegistration(request.registration);
+      return ingress(Context.current().client, request.population)
+        .executeUpdate(populationRegisterUpdate, { args: [registration], updateId: registrationUpdateId(registration) });
+    },
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
     // the retry reaches the next Run.
     emitPopulation: async (request) => ingress(Context.current().client, request.population)

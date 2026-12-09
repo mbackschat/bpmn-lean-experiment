@@ -46,7 +46,6 @@ import {
 
 import type {
   Answer,
-  ChainRegistration,
   CommandAnswer,
   DeploymentAnswer,
   DeploymentArgs,
@@ -99,7 +98,7 @@ import {
   askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
-import { emptyShard, shardLookup, shardRegister } from "./population-registry.js";
+import { emptyShard, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
 import { joinScanAnswers, type ScanCursor, type ScanPage } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
 import {
@@ -334,7 +333,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
   }, {
     // A registration may grow the carry the rollover measured; its chain's Activity retries into the next Run.
-    validator: (_registration: ChainRegistration) => {
+    validator: (_registration: KeyedRegistration) => {
       if (rolling) throw rollingOver();
     },
   });

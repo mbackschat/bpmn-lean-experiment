@@ -36,7 +36,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   startPopulation: { population: "p", config: {}, deploymentId: 1, instanceId: "instance", request: {} } as never,
   readPopulationIntents: { workflowId: "chain", commandId: "command" },
   settlePopulationEmit: { workflowId: "chain", commandId: "command" },
-  registerPopulation: { population: "p", registration: {} } as never,
+  registerPopulation: { population: "p", registration: { workflowId: "chain", processInstanceId: "i", deploymentId: 1, revision: 1, addresses: [] } },
   emitPopulation: { population: "p", reference: {}, handedBack: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", commandIds: ["command"] } },
   startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },

@@ -457,7 +457,7 @@ export function registeredDeploymentIds<M>(state: IngressState<M>): readonly num
  * The refusal of a chain's registration before its shard is asked: an identity past the population's identity bound
  * (`instanceIdentityBoundCode`). A registration that removes the chain is never refused.
  */
-export function registrationRefusal<M>(state: IngressState<M>, registration: ChainRegistration): string | null {
+export function registrationRefusal<M>(state: IngressState<M>, registration: { readonly processInstanceId: string; readonly addresses: readonly unknown[] }): string | null {
   if (registration.addresses.length === 0) return null;
   return utf8Bytes(registration.processInstanceId) > state.identityBytes ? instanceIdentityBoundCode : null;
 }

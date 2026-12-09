@@ -70,7 +70,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   startPopulation: { population: longest, config: {}, deploymentId: 1, instanceId: longest, request: {} } as never,
   readPopulationIntents: { workflowId: "chain", commandId: longest },
   settlePopulationEmit: { workflowId: "chain", commandId: longest },
-  registerPopulation: { population: longest, registration: {} } as never,
+  registerPopulation: { population: longest, registration: { workflowId: "chain", processInstanceId: longest, deploymentId: 1, revision: 1, addresses: [] } },
   emitPopulation: { population: longest, reference: { workflowId: "chain", commandId: longest, count: 1, digest: "" }, handedBack: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", commandIds: ["command"] } },
   startDeployment: { population: longest, deploymentId: 1, program: {}, summary: null },

@@ -10,7 +10,8 @@ import { createHash } from "node:crypto";
 
 import { canonicalJson } from "./canonical-json.js";
 import type { ChainRegistration, EmitReference, PopulationCommandRequest } from "./population-contract.js";
-import type { JsonValue } from "./port.js";
+import type { AddressKey, KeyedLookup, KeyedRegistration, RegistryLookup } from "./population-registry.js";
+import type { JsonValue, WaitAddressView } from "./port.js";
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -77,13 +78,51 @@ export function emitUpdateId(reference: EmitReference, handedBack: string | null
  * put the chain back. A Run that ended finished every Update it took, so a retry in the next Run applies the same
  * registration again, unchanged.
  */
-export function registrationUpdateId(registration: ChainRegistration): string {
+export function registrationUpdateId(registration: KeyedRegistration): string {
   return `register:${sha256(canonicalJson([registration.workflowId, registration.revision, registration.addresses]))}`;
 }
 
+/** The key a shard holds and matches for a part of an address: the SHA-256 of its canonical JSON. */
+const partKey = (part: JsonValue): string => sha256(canonicalJson(part));
+
+/** A wait's address as the population holds it (`AddressKey`). */
+export function addressKey(address: Omit<WaitAddressView, "occurrence">): AddressKey {
+  return {
+    ...address.message === undefined ? {} : { message: {
+      channel: partKey(address.message.channel), ...address.message.name === undefined ? {} : { name: partKey(address.message.name) },
+    } },
+    ...address.signal === undefined ? {} : { signal: partKey(address.signal) },
+  };
+}
+
 /**
- * The registry shard a chain's registration or a deployment request's record lives in, spread by the digest of its
- * key, the chain's Workflow ID or the request identifier, so no address gathers its chains in one shard (HD2).
+ * A chain's registration as the ingress and its shard take it: each distinct address's key, in first-seen order. The
+ * Activity that forwards the chain's registration makes it, since Workflow code has no `node:crypto`.
+ */
+export function keyedRegistration(registration: ChainRegistration): KeyedRegistration {
+  const keys = new Map<string, AddressKey>();
+  for (const { occurrence: _occurrence, ...address } of registration.addresses) {
+    const key = addressKey(address);
+    keys.set(canonicalJson(key), key);
+  }
+  return { workflowId: registration.workflowId, processInstanceId: registration.processInstanceId, deploymentId: registration.deploymentId,
+    revision: registration.revision, addresses: [...keys.values()] };
+}
+
+/** `lookup` as a shard matches it (`KeyedLookup`). */
+export function keyedLookup(lookup: RegistryLookup): KeyedLookup {
+  switch (lookup.kind) {
+    case "signal":
+      return { kind: "signal", address: partKey(lookup.address) };
+    case "message":
+      return { kind: "message", name: lookup.name === null ? null : partKey(lookup.name),
+        channel: lookup.channel === null ? null : partKey(lookup.channel), deployments: lookup.deployments };
+  }
+}
+
+/**
+ * The registry shard a chain's registration lives in, spread by the digest of its Workflow ID, so no address gathers its
+ * chains in one shard (HD2).
  */
 export function registryShardOf(key: string, shards: number): number {
   return Number.parseInt(sha256(canonicalJson(["registryShard", key])).slice(0, 8), 16) % shards;

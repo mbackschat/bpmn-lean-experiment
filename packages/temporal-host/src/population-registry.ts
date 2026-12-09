@@ -1,14 +1,15 @@
 /**
  * A population's registry shards, pure (HD2, [population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)):
- * each holds the registrations of the chains its spread assigns it, slimmed to the addresses a lookup reads. Chains spread by their Workflow ID's digest, not by
+ * each holds the registrations of the chains its spread assigns it, slimmed to the keys of the addresses a lookup reads
+ * (`AddressKey`), so a registration's bytes never grow with its channel values. Chains spread by their Workflow ID's digest, not by
  * address: every chain waiting on one Message or Signal would otherwise land in one shard. So a lookup reads every
  * shard, a page of matching chains at a time, and the ingress counts registrations across them
  * (`populationCapacity.registrations`); a shard's own cap is physical, refused with its own code.
  */
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
-import type { ChainRegistration } from "./population.js";
-import type { JsonValue, WaitAddressView } from "./port.js";
+import type { JsonValue } from "./port.js";
+
 
 /** Host restrictions of one registry shard, each refused with a stable code, never a meaning of the construct. */
 export const registryCapacity = {
@@ -23,8 +24,25 @@ export const registryCapacity = {
 export const registryShardFullCode = "host.population.registryShardFull";
 const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
 
-/** A wait's address without its occurrence, which a lookup never reads. */
-export type ShardAddress = Omit<WaitAddressView, "occurrence">;
+/**
+ * A wait's address as the population holds it, without its occurrence, which a lookup never reads: each part a lookup
+ * matches as the SHA-256 of its canonical JSON (`addressKey`), never its value. Lookups match parts by canonical
+ * equality, so equal keys answer as equal values do; two values sharing a key would only make a lookup name a chain
+ * that then reaches nothing, which a scan leaves out. A match never needs the value back: the chain answers it.
+ */
+export interface AddressKey {
+  readonly message?: { readonly channel: string; readonly name?: string };
+  readonly signal?: string;
+}
+
+/** A chain's registration as the ingress and its shard take it: its addresses' keys, each once. */
+export interface KeyedRegistration {
+  readonly workflowId: string;
+  readonly processInstanceId: string;
+  readonly deploymentId: number;
+  readonly revision: number;
+  readonly addresses: readonly AddressKey[];
+}
 
 /**
  * A chain's registration as its shard holds it: its addresses, deduplicated, at its publication `revision`. `sequence`
@@ -36,7 +54,7 @@ export interface ShardRegistration {
   readonly workflowId: string;
   readonly deploymentId: number;
   readonly revision: number;
-  readonly addresses: readonly ShardAddress[];
+  readonly addresses: readonly AddressKey[];
 }
 
 /**
@@ -85,7 +103,7 @@ const entryBytes = (entry: unknown, count: number): number => canonicalBytes(ent
  * `registryShardFullCode` past the shard's own cap, and any registration the shard could not carry across
  * Continue-As-New with `host.capacity.continuation`.
  */
-export function shardRegister(frame: RegistryShardFrame, state: RegistryShardState, registration: ChainRegistration,
+export function shardRegister(frame: RegistryShardFrame, state: RegistryShardState, registration: KeyedRegistration,
   admitsNew: boolean, refusedNew: string): readonly [RegistryShardState, ShardRegistered] {
   const as = (next: RegistryShardState, refused: string | null = null): readonly [RegistryShardState, ShardRegistered] =>
     [next, { count: next.registrations.length, version: next.version, refused }];
@@ -111,9 +129,9 @@ export function shardRegister(frame: RegistryShardFrame, state: RegistryShardSta
     sequence: held === undefined ? state.sequence + 1 : state.sequence });
 }
 
-function slimRegistration(registration: ChainRegistration, sequence: number): ShardRegistration {
-  const keyed = new Map<string, ShardAddress>();
-  for (const { occurrence: _occurrence, ...address } of registration.addresses) keyed.set(canonicalJson(address), address);
+function slimRegistration(registration: KeyedRegistration, sequence: number): ShardRegistration {
+  const keyed = new Map<string, AddressKey>();
+  for (const address of registration.addresses) keyed.set(canonicalJson(address), address);
   return { sequence, workflowId: registration.workflowId, deploymentId: registration.deploymentId, revision: registration.revision,
     addresses: [...keyed.values()] };
 }
@@ -126,6 +144,11 @@ export type RegistryLookup =
   | { readonly kind: "signal"; readonly address: JsonValue }
   | { readonly kind: "message"; readonly name: string | null; readonly channel: JsonValue; readonly deployments: readonly number[] | null };
 
+/** A lookup as a shard takes it: each part it matches as its key (`AddressKey`, `keyedLookup`). */
+export type KeyedLookup =
+  | { readonly kind: "signal"; readonly address: string }
+  | { readonly kind: "message"; readonly name: string | null; readonly channel: string | null; readonly deployments: readonly number[] | null };
+
 /**
  * One page of a lookup: the matching chains from sequence `from` on, and the sequence the next page starts at, if any.
  * A chain that registers between two pages is found by the next if it is new, or if it was not yet reached.
@@ -136,23 +159,21 @@ export interface LookupPage {
   readonly next: number | null;
 }
 
-function matcher(lookup: RegistryLookup): (entry: ShardRegistration) => boolean {
+function matcher(lookup: KeyedLookup): (entry: ShardRegistration) => boolean {
   switch (lookup.kind) {
-    case "signal": {
-      const key = canonicalJson(lookup.address);
-      return (entry) => entry.addresses.some((held) => held.signal !== undefined && canonicalJson(held.signal) === key);
-    }
+    case "signal":
+      return (entry) => entry.addresses.some((held) => held.signal === lookup.address);
     case "message": {
-      const channel = lookup.channel === null ? null : canonicalJson(lookup.channel);
+      const { channel, name } = lookup;
       return (entry) => (lookup.deployments === null || lookup.deployments.includes(entry.deploymentId)) &&
         entry.addresses.some((held) => held.message !== undefined &&
-          (channel === null ? held.message.name === lookup.name : canonicalJson(held.message.channel) === channel));
+          (channel === null ? held.message.name !== undefined && held.message.name === name : held.message.channel === channel));
     }
   }
 }
 
 /** The page of chains `lookup` finds from sequence `from` on, at most `registryCapacity.pageEntries`. */
-export function shardLookup(state: RegistryShardState, lookup: RegistryLookup, from: number): LookupPage {
+export function shardLookup(state: RegistryShardState, lookup: KeyedLookup, from: number): LookupPage {
   const matches = matcher(lookup);
   const chains: (readonly [string, number])[] = [];
   for (const entry of state.registrations) {
@@ -164,7 +185,7 @@ export function shardLookup(state: RegistryShardState, lookup: RegistryLookup, f
 }
 
 /** Every chain `lookup` finds in one shard, page by page as a reader of its Workflow reads them. */
-export function shardLookupAll(state: RegistryShardState, lookup: RegistryLookup): readonly string[] {
+export function shardLookupAll(state: RegistryShardState, lookup: KeyedLookup): readonly string[] {
   const chains: string[] = [];
   for (let from: number | null = 0; from !== null;) {
     const read = shardLookup(state, lookup, from);

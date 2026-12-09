@@ -15,7 +15,7 @@ import type {
 } from "./population.js";
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
-import type { RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
+import type { KeyedRegistration, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { ScanCursor, ScanPage } from "./population-scan.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
@@ -171,6 +171,7 @@ export interface PopulationStartRequest {
   readonly request: Wire;
 }
 
+/** A chain's registration of its open waits' addresses, values and all; the Activity forwards their keys (`keyedRegistration`). */
 export interface RegistrationRequest {
   readonly population: string;
   readonly registration: ChainRegistration;
@@ -219,7 +220,7 @@ export interface StartDeploymentRequest {
 /** A registration a shard applies: `admitsNew` whether the population's count takes a new chain. */
 export interface ShardRegistrationRequest {
   readonly population: string;
-  readonly registration: ChainRegistration;
+  readonly registration: KeyedRegistration;
   readonly admitsNew: boolean;
 }
 

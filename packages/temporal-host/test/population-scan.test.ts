@@ -41,10 +41,10 @@ function populationClient(chains: number, deployments: number): Client {
   for (let index = 0; index < chains; index += 1) {
     const workflowId = chainId(index);
     const shard = address.registryShardOf(workflowId, registry.registryCapacity.shards);
-    const [state, registered] = registry.shardRegister({ population, shard }, shards[shard]!, {
+    const [state, registered] = registry.shardRegister({ population, shard }, shards[shard]!, address.keyedRegistration({
       workflowId, processInstanceId: identity(index), deploymentId: 1, revision: 1,
       addresses: [{ occurrence: { processInstanceId: identity(index), elementId: "Catch", activation: 1 }, signal }],
-    }, true, registrationCapacityCode);
+    }), true, registrationCapacityCode);
     assert.equal(registered.refused, null);
     shards[shard] = state;
   }
@@ -56,7 +56,7 @@ function populationClient(chains: number, deployments: number): Client {
       query: async (query: { readonly name: string }, ...args: unknown[]): Promise<unknown> => {
         const shard = byShard.get(workflowId);
         if (shard !== undefined && query.name === "registryLookup") {
-          return registry.shardLookup(shard, args[0] as import("../src/population-registry.ts").RegistryLookup, args[1] as number);
+          return registry.shardLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup, args[1] as number);
         }
         const index = chainIndex.get(workflowId);
         if (index !== undefined && query.name === "signalReceivers") {

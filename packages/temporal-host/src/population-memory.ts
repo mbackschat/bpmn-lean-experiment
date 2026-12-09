@@ -30,13 +30,13 @@ import {
   type EmitReference,
   type IngressState,
 } from "./population.js";
-import { registryShardOf } from "./population-address.js";
+import { keyedLookup, keyedRegistration, registryShardOf } from "./population-address.js";
 import {
   askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import {
-  emptyShard, registryCapacity, shardLookupAll, shardRegister, type RegistryLookup, type RegistryShardState,
+  emptyShard, registryCapacity, shardLookupAll, shardRegister, type KeyedRegistration, type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
 import type { UnsettledEmit } from "./population-contract.js";
@@ -242,7 +242,7 @@ export class MemoryPopulation<P, S, M> {
     this.revisions.set(workflowId, revision);
     const view = this.hostView(program, state);
     const addresses = view.status === running ? view.addresses ?? [] : [];
-    const registration = { workflowId, processInstanceId: this.port.instanceIdOf(state), deploymentId, revision, addresses };
+    const registration = keyedRegistration({ workflowId, processInstanceId: this.port.instanceIdOf(state), deploymentId, revision, addresses });
     const refused = this.register(registration);
     // As on Temporal, a refused chain halts after that commit and keeps no wait the population could reach.
     if (refused !== null) {
@@ -252,7 +252,7 @@ export class MemoryPopulation<P, S, M> {
   }
 
   /** A chain's registration as the ingress's handler applies it in the chain's shard; its refusal, if any. */
-  private register(registration: Parameters<typeof registrationRefusal>[1]): string | null {
+  private register(registration: KeyedRegistration): string | null {
     const refused = registrationRefusal(this.ingress, registration);
     if (refused !== null) return refused;
     const shard = this.spread(registration.workflowId);
@@ -266,7 +266,8 @@ export class MemoryPopulation<P, S, M> {
 
   /** Every chain `lookup` finds across the shards, in shard order, as the scan Activity reads them. */
   private lookup(lookup: RegistryLookup): readonly string[] {
-    return this.shards.flatMap((shard) => shardLookupAll(shard, lookup));
+    const keyed = keyedLookup(lookup);
+    return this.shards.flatMap((shard) => shardLookupAll(shard, keyed));
   }
 
   private summary(deploymentId: number): Wire {
