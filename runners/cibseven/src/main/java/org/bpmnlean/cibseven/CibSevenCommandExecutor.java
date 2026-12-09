@@ -308,9 +308,6 @@ final class CibSevenCommandExecutor {
         || fire.firedAtMs() < nowMs) {
       return Execution.of(REJECTED);
     }
-    if (!incidentsEnabled) {
-      throw new IllegalStateException("A continuation job's run needs the scenario's options.incidents");
-    }
     ClockUtil.setCurrentTime(new Date(logicalEpoch.getTime() + fire.firedAtMs()));
     var management = engine.getManagementService();
     var before = management.createJobQuery().jobId(job.jobId()).singleResult().getRetries();
@@ -318,6 +315,9 @@ final class CibSevenCommandExecutor {
       CibSevenAuthentication.executeJob(engine, job.jobId());
     } catch (RuntimeException failure) {
       CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+      if (!incidentsEnabled) {
+        throw new IllegalStateException("A failing continuation job needs the scenario's options.incidents", failure);
+      }
       var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
       if (failed == null || failed.getRetries() != before - 1) {
         throw new IllegalStateException("CIB did not decrement the failed continuation job", failure);
