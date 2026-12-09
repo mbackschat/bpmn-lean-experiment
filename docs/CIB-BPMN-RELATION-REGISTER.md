@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 105 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 106 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2382,6 +2382,16 @@ CIB Seven `2.2.0`'s job executor never acquires a job at zero retries (`mapping/
 **Evidence:** The cited pinned source (**H**, 2026-12-09); `packages/kernel/test/async-boundary.test.ts`, "a failed job's incident takes the commands an effect's does, with the same refusals"; `packages/kernel/test/work-effect-incident.test.ts`.
 
 **Boundary:** `setJobRetries` and `setJobRetriesAsync` with a count other than one or a due date, and on a job without an incident.
+
+### CIB-LIM-0139 — the CIB runner releases no job for a mark the kernel crosses
+
+**Status:** Known limitation of the CIB comparison within reviewed scope; the runner refuses the scenario as a harness failure; not a deviation
+
+CIB stands every `asyncBefore` and `asyncAfter` mark as a job (CIB-EXT-0027). The kernel stands a job only for a mark an arrival by a flow meets, or a completion leaving by a flow leaves, on an Activity or a Sub-Process other than an Event Sub-Process, neither looping (`Element.jobBefore`, `Element.jobAfter`); it crosses every other mark inside the input, as CIB reaches the same committed state once that job has run. A crossed mark's job is no input of the scenario, and the runner does not release it by itself, so a projection that meets one refuses with `Unsupported asynchronous continuation at <activity>: the kernel crosses the mark inside the input, where CIB stands a job (CIB-LIM-0139)` (`CibSevenOpenWaitProjector#continuation`). Releasing it inside the command that created it is the forward path; the kernel's failure split for such a mark (`async-boundary-failure`) would then need the runner to tell a failed release from the command's own failure.
+
+**Evidence:** `CibSevenContinuationJobTest`; single-scenario probes against CIB Seven `2.2.0` (2026-12-09, not retained): a parallel Multi-Instance User Task with `asyncBefore` on the Activity leaves one job at `Each#multiInstanceBody`, and with it on `multiInstanceLoopCharacteristics` one job per instance at `Each`, where the kernel publishes both instances' User Tasks after the start.
+
+**Boundary:** A Multi-Instance body's or instance's mark that no effect's wait stands for, an Event's or Gateway's, an Event Sub-Process's, an element begun without a flow (an implicit start or a compensation handler) and an `asyncAfter` with no outgoing flow. A Script or Business Rule Task's `asyncBefore` is refused as `Unsupported asynchronous continuation at <activity>` for the runner reading no script or decision continuation yet.
 
 ## Extension register
 

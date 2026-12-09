@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ContinuationMi" targetNamespace="urn:bpmn-lean:runner-test:continuation-mi-instance">
+  <process id="Process_ContinuationMi" isExecutable="true">
+    <startEvent id="Started" />
+    <userTask id="Each">
+      <multiInstanceLoopCharacteristics isSequential="false" camunda:asyncBefore="true">
+        <loopCardinality xsi:type="tFormalExpression">2</loopCardinality>
+      </multiInstanceLoopCharacteristics>
+    </userTask>
+    <userTask id="Review" />
+    <endEvent id="Done" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Each" />
+    <sequenceFlow id="Flow_Each" sourceRef="Each" targetRef="Review" />
+    <sequenceFlow id="Flow_Review" sourceRef="Review" targetRef="Done" />
+  </process>
+</definitions>

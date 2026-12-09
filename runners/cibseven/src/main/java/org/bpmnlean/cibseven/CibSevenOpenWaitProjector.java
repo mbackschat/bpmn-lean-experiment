@@ -50,14 +50,18 @@ import org.cibseven.bpm.engine.task.Task;
 import org.cibseven.bpm.model.bpmn.BpmnModelInstance;
 import org.cibseven.bpm.model.bpmn.instance.Activity;
 import org.cibseven.bpm.model.bpmn.instance.BaseElement;
+import org.cibseven.bpm.model.bpmn.instance.BusinessRuleTask;
 import org.cibseven.bpm.model.bpmn.instance.CatchEvent;
 import org.cibseven.bpm.model.bpmn.instance.ConditionalEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.Message;
 import org.cibseven.bpm.model.bpmn.instance.MessageEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.Operation;
 import org.cibseven.bpm.model.bpmn.instance.ReceiveTask;
+import org.cibseven.bpm.model.bpmn.instance.ScriptTask;
 import org.cibseven.bpm.model.bpmn.instance.SendTask;
+import org.cibseven.bpm.model.bpmn.instance.SequenceFlow;
 import org.cibseven.bpm.model.bpmn.instance.ServiceTask;
+import org.cibseven.bpm.model.bpmn.instance.SubProcess;
 import org.cibseven.bpm.model.bpmn.instance.UserTask;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputOutput;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputParameter;
@@ -389,27 +393,67 @@ final class CibSevenOpenWaitProjector {
             remaining(recurrence(timer.getRepeat()), occurrences.chainFirings(instance.engineId(), job.getId()));
         projection.waits().add(
             wait(instance, elementId, activation, new TimerDetail(deadlineMs, recurrence), handle));
-      } else if (MessageJobDeclaration.ASYNC_AFTER.equals(definition.getJobConfiguration())
-          || (MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
-              && !(instance.model().getModelElementById(elementId) instanceof ServiceTask)
-              && !(instance.model().getModelElementById(elementId) instanceof SendTask))) {
-        projectContinuation(instance, occurrences, projection, job, elementId, executable, handle);
-      } else if (instance.model().getModelElementById(elementId) instanceof ServiceTask task) {
+      } else if (MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
+          && instance.model().getModelElementById(elementId) instanceof ServiceTask task) {
         projectEffect(instance, occurrences, projection, job,
             new DelegatedTask(
                 task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
                 task.getCamundaDelegateExpression()),
             executable, handle);
-      } else if (instance.model().getModelElementById(elementId) instanceof SendTask task) {
+      } else if (MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
+          && instance.model().getModelElementById(elementId) instanceof SendTask task) {
         projectEffect(instance, occurrences, projection, job,
             new DelegatedTask(
                 task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
                 task.getCamundaDelegateExpression()),
             executable, handle);
       } else {
-        throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId);
+        switch (continuation(instance.model(), elementId, definition.getJobConfiguration())) {
+          case JOB -> projectContinuation(instance, occurrences, projection, job, elementId, executable, handle);
+          case CROSSED -> throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId
+              + ": the kernel crosses the mark inside the input, where CIB stands a job (CIB-LIM-0139)");
+          case UNREAD -> throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId);
+        }
       }
     }
+  }
+
+  /** How the kernel reads a CIB continuation job that stands no effect. */
+  private enum Continuation {
+    /** The kernel's job wait (`Element.jobBefore`, `Element.jobAfter`). */
+    JOB,
+    /** A mark the kernel crosses inside the input (CIB-EXT-0027). */
+    CROSSED,
+    /** A mark on work this runner does not read: a Script or Business Rule Task's `asyncBefore`. */
+    UNREAD
+  }
+
+  /**
+   * Whether the kernel stands the mark as a job of its own (`Element.jobBefore`, `Element.jobAfter`,
+   * `packages/kernel/src/il/types.ts`): an `asyncBefore` an arrival by a flow meets, or an `asyncAfter` a completion
+   * leaves by a flow, on an Activity or a Sub-Process other than an Event Sub-Process, neither with a loop. Every other
+   * mark the kernel crosses: a Multi-Instance body's (CIB's activity `<id>#multiInstanceBody`, `BpmnParse.java:185`)
+   * and its instances', an Event's or Gateway's, an Event Sub-Process's, an element begun without a flow (an implicit
+   * start or a compensation handler), and an `asyncAfter` with no outgoing flow.
+   */
+  private static Continuation continuation(BpmnModelInstance model, String elementId, String configuration) {
+    if (!(model.getModelElementById(elementId) instanceof Activity activity)
+        || activity.getLoopCharacteristics() != null
+        || (activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())) {
+      return Continuation.CROSSED;
+    }
+    // `FlowNode#getOutgoing` reads the optional `outgoing` child elements, which a model need not declare, so the flows
+    // are found by their `sourceRef` and `targetRef`.
+    var flows = model.getModelElementsByType(SequenceFlow.class);
+    if (MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
+      return flows.stream().anyMatch(flow -> flow.getSource() == activity) ? Continuation.JOB : Continuation.CROSSED;
+    }
+    if (flows.stream().noneMatch(flow -> flow.getTarget() == activity) || activity.isForCompensation()) {
+      return Continuation.CROSSED;
+    }
+    return activity instanceof ScriptTask || activity instanceof BusinessRuleTask
+        ? Continuation.UNREAD
+        : Continuation.JOB;
   }
 
   /**

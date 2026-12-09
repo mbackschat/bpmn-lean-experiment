@@ -1,0 +1,146 @@
+package org.bpmnlean.cibseven;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.Test;
+
+/**
+ * An asynchronous continuation's job the kernel stands as a job of its own is an open wait on its element's job counter
+ * (`ActivationRole.job`, CIB-OP-0008): a `timerFire` runs it, a failing run lowers its retries until its incident opens,
+ * and a retry reopens it. The witnesses are `scenarios/open-rows/continuation-job-failure`; a mark the kernel crosses
+ * inside the input is refused (CIB-LIM-0139).
+ */
+public class CibSevenContinuationJobTest {
+
+  private static final Path PROJECT_ROOT = Path.of("../..").toAbsolutePath().normalize();
+  private static final String WITNESSES = "scenarios/open-rows/continuation-job-failure/";
+  private static final String RESOURCES = "runners/cibseven/src/test/resources/org/bpmnlean/cibseven/";
+
+  @Test
+  public void runsAnAsyncBeforeJobToItsIncidentAndAgainAfterARetry() throws Exception {
+    var result = run(WITNESSES + "before-job.scenario.json", CibEffectExecutionSchedule.INCIDENT_REPORT_RETRY_SUCCESS);
+    assertEquals("committed", result.get("outcome").get("outcome").asText());
+    assertEquals(
+        List.of("job", "job", "job", "incident:1", "job", "incident:2"), details(result, "Prepare"));
+    for (var wait : waits(result, "Prepare")) {
+      assertEquals("job", wait.get("id").get("role").asText());
+      assertEquals(1L, wait.get("id").get("activation").asLong());
+    }
+    assertEquals(List.of(3L, 2L, 1L, 0L, 1L, 0L), retries(result));
+  }
+
+  @Test
+  public void runsAnAsyncAfterJobLeftByAUserTasksCompletion() throws Exception {
+    var result = run(WITNESSES + "after-job.scenario.json", CibEffectExecutionSchedule.INCIDENT_REPORT_RETRY_SUCCESS);
+    assertEquals(List.of("userTask", "job", "job", "job", "incident:1"), details(result, "Review"));
+  }
+
+  /** The second successful result reaches the same job, whose second incident is the effect's second failure. */
+  @Test
+  public void failsAnEffectsJobWhenTheContinuationItsResultReachesFails() throws Exception {
+    var result = run(WITNESSES + "after-effect.scenario.json", CibEffectExecutionSchedule.INCIDENT_REPORT_RETRY_SUCCESS);
+    assertEquals(List.of("effect", "incident:1", "effect", "incident:2"), details(result, "Charge"));
+    var last = waits(result, "Charge").getLast();
+    assertEquals(2L, last.get("detail").get("effect").get("failures").asLong());
+  }
+
+  @Test
+  public void numbersTheJobAfterOneItsCommandRemovedAsTheElementsSecond() throws Exception {
+    var result = run(WITNESSES + "removed-job.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var prepare = waits(result, "Prepare");
+    assertEquals(1, prepare.size());
+    assertEquals(2L, prepare.getFirst().get("id").get("activation").asLong());
+    assertEquals("completed", states(result).getLast().get("status").asText());
+  }
+
+  /** CIB creates one job per outgoing flow in the flows' declaration order, the order the kernel opens them in. */
+  @Test
+  public void numbersAnAsyncAftersJobsInFlowOrder() throws Exception {
+    var result = run(WITNESSES + "after-two-flows.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var states = states(result);
+    assertEquals(List.of("Split:1", "Split:2"), names(states.get(0)));
+    assertEquals(List.of("Split:1", "TaskB:1"), names(states.get(1)));
+    assertEquals(List.of("TaskA:1", "TaskB:1"), names(states.get(2)));
+  }
+
+  @Test
+  public void refusesAMultiInstanceBodysMarkTheKernelCrosses() {
+    var failure = assertThrows(IllegalStateException.class,
+        () -> run(RESOURCES + "CibSevenContinuationJobTest.mi-body.json", CibEffectExecutionSchedule.PLAIN_SUCCESS));
+    assertTrue(failure.getMessage(), failure.getMessage().contains(
+        "Unsupported asynchronous continuation at Each#multiInstanceBody: the kernel crosses the mark"));
+  }
+
+  @Test
+  public void refusesAMultiInstanceInstancesMarkTheKernelCrosses() {
+    var failure = assertThrows(IllegalStateException.class,
+        () -> run(RESOURCES + "CibSevenContinuationJobTest.mi-instance.json", CibEffectExecutionSchedule.PLAIN_SUCCESS));
+    assertTrue(failure.getMessage(), failure.getMessage().contains(
+        "Unsupported asynchronous continuation at Each: the kernel crosses the mark"));
+  }
+
+  private static JsonNode run(String scenario, CibEffectExecutionSchedule schedule) throws Exception {
+    try (var runner = CibSevenScenarioRunner.create()) {
+      var result = runner.run(ScenarioJson.read(PROJECT_ROOT.resolve(scenario)), PROJECT_ROOT, schedule);
+      return new ObjectMapper().readTree(ScenarioJson.write(result));
+    }
+  }
+
+  private static List<JsonNode> states(JsonNode result) {
+    var states = new ArrayList<JsonNode>();
+    for (var observation : result.get("trace")) {
+      if ("state".equals(observation.get("kind").asText())) {
+        states.add(observation);
+      }
+    }
+    return states;
+  }
+
+  private static List<JsonNode> waits(JsonNode result, String elementId) {
+    var found = new ArrayList<JsonNode>();
+    for (var state : states(result)) {
+      for (var wait : state.get("openWaits")) {
+        if (elementId.equals(wait.get("id").get("elementId").asText())) {
+          found.add(wait);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** Each state's wait at the element by its kind, an incident with its generation. */
+  private static List<String> details(JsonNode result, String elementId) {
+    return waits(result, elementId).stream()
+        .map(wait -> wait.get("detail"))
+        .map(detail -> "incident".equals(detail.get("kind").asText())
+            ? "incident:" + detail.get("generation").asLong()
+            : detail.get("kind").asText())
+        .toList();
+  }
+
+  private static List<String> names(JsonNode state) {
+    var names = new ArrayList<String>();
+    for (var wait : state.get("openWaits")) {
+      names.add(wait.get("id").get("elementId").asText() + ":" + wait.get("id").get("activation").asLong());
+    }
+    return names;
+  }
+
+  /** The job's retries after each command, from the incident diagnostics. */
+  private static List<Long> retries(JsonNode result) {
+    var retries = new ArrayList<Long>();
+    for (var snapshot : result.get("diagnostics").get("incidentJobs")) {
+      for (var job : snapshot.get("jobs")) {
+        retries.add(job.get("retries").asLong());
+      }
+    }
+    return retries;
+  }
+}
