@@ -79,13 +79,13 @@ That each phase `Step` runs itself keeps `WellFormed` (`Laws.Step.Phases`, which
 
 /-- An input's reset keeps no start fact: it empties the journal, the transitions and the draft. -/
 theorem starts_reset (s : State) :
-    (starts { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion }).Sublist (starts s) := by
+    (starts { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder }).Sublist (starts s) := by
   simp [starts]
 
 /-- `Step.onRunning` starts an input from an empty journal, intents, transitions and draft, on a committed state, whose
 transitions the commit emptied (`Laws.Step.orderJournal_closed`), so the issue table loses no unit that ran. -/
 theorem reset_wellFormed {s : State} (formed : WellFormed program s) (committed : Committed s) :
-    WellFormed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    WellFormed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } :=
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
@@ -327,55 +327,6 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       obtain ⟨old, oldInside, rfl⟩ := back item inside
       simp only [keeps]
       exact free old oldInside
-
-/-- Taking a position keeps a state well-formed: no clause reads the position counter. -/
-theorem takeCompletion_wellFormed {s : State} (formed : WellFormed program s) : WellFormed program s.takeCompletion.1 := by
-  rw [takeCompletion_eq]
-  show WellFormed program { s with nextCompletion := s.nextCompletion + 1 }
-  have keys : key { s with nextCompletion := s.nextCompletion + 1 } = key s :=
-    funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
-  have sameItems : (itemList ({ s with nextCompletion := s.nextCompletion + 1 } : State).openItems) = itemList s.openItems :=
-    items_congr rfl
-  exact {
-  issued := ⟨formed.issued.occurrences, fun item member => formed.issued.items item (items_same member rfl),
-    formed.issued.scopes, formed.issued.positions,
-    formed.issued.occurrencePositions,
-      formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩
-  distinct := ⟨formed.distinct.occurrencesKeyed, formed.distinct.items, formed.distinct.scopesKeyed, keys ▸ formed.distinct.keys⟩
-  startedOnce := formed.startedOnce
-  activations := formed.activations.congr rfl
-  reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
-  owned := { formed.owned with
-    itemScopes := fun item member => formed.owned.itemScopes item (items_same member rfl), itemOccurrences := fun item member => formed.owned.itemOccurrences item (items_same member rfl), attachments := fun item member => formed.owned.attachments item (items_same member rfl) }
-  rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
-    Within.congr (s := s) (t := { s with nextCompletion := s.nextCompletion + 1 }) rfl (formed.rooted.2.2 scope member)⟩
-  failure := formed.failure
-  queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends,
-    formed.queue.completes, formed.queue.compensates,
-      fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩⟩
-  counted := formed.counted
-  occurrencesCounted := by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted
-  ownedBelow := formed.ownedBelow
-  claimed := formed.claimed.shrink (fun _ member => items_same member rfl) (fun _ member => member)
-    formed.owned.occurrenceScopes (fun _ member => member) (fun _ _ => by apply instanceOf_congr <;> rfl) (.refl _)
-    (.refl _) (.refl _) (.refl _)
-  settled := formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member)
-    (fun _ queued => queued) (fun _ member => member) (fun _ member => .inl member)
-  attachedReserved := by unfold AttachedReserved; rw [sameItems]; exact formed.attachedReserved
-  typed := by unfold Typed; rw [sameItems]; exact formed.typed
-  worked := by unfold Worked; rw [sameItems]; exact formed.worked
-  roles := formed.roles
-  bodyRoles := formed.bodyRoles
-  itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
-  raises := formed.raises.same rfl rfl rfl rfl rfl rfl
-  issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
-  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
-  refs := by unfold RefsIndexed; rw [keys]; exact formed.refs
-  triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedArrived := formed.parkedArrived,
-  parkedIndexed := formed.parkedIndexed, rounds := formed.rounds, queues := formed.queues
-  covered := formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl)
-    (.refl _) (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) (fun _ queued => queued) fun _ => id }
 
 /-- Queuing a signal keeps a state well-formed when the queue stays sound and the claims single, and, should it be a
 completion, it completes no start Event's reservation an item holds. -/
@@ -859,7 +810,8 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
     (reach : ReachCounted t) (holders : HoldersIndexed t.slots.compensation) (resumes : ResumesCounted t.slots.compensation)
     (triggers : TriggersCounted t.slots.compensation) (parked : ∀ waiting ∈ t.slots.parked, waiting.occurrence.scope ∈ scopeIds s)
     (targets : ParkedTargets program t.slots.parkedMap) (arrived : ParkedArrived t) (indexed : ParkedIndexed t)
-    (slots : SlotsCovered s t.slots) (same : SlotsOnly s t := by exact {}) : WellFormed program t := by
+    (slots : SlotsCovered s t.slots) (same : SlotsOnly s t := by exact {})
+    (order : s.nextOrder ≤ t.nextOrder := by exact Nat.le_refl _) : WellFormed program t := by
   rw [same.eq] at settled busy reach holders resumes triggers parked targets arrived indexed ⊢
   have keys : key (SlotsOnly.onto s t) = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList (SlotsOnly.onto s t).openItems) = itemList s.openItems := items_congr rfl
@@ -905,7 +857,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   covered := ⟨formed.covered.scopes, formed.covered.occurrences, formed.covered.continuations, formed.covered.activations,
     formed.covered.itemPositions, formed.covered.items, slots.held, slots.bodies, slots.touched, formed.covered.begins,
     slots.runsStanding, slots.resumesIssued, slots.runTriggers,
-    slots.records.keep (.refl _) (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) (fun _ => id) (fun _ => id),
+    slots.records.keep (.refl _) (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) (fun _ => id) (fun _ _ => id) order,
     slots.committed⟩ }
 
 /-- Holding an occurrence that stands keeps a state well-formed: it stands in its scope occurrence under an issued key. -/

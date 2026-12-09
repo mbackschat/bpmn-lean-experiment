@@ -349,6 +349,6 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
         slots := { state.slots with parkedBy := ∅, touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies
                                     compensation := { state.slots.compensation with
                                       touchedRuns := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRuns
-                                      touchedRetained := if state.issued.isEmpty then 0 else state.slots.compensation.touchedRetained } } }
+                                      touchedRetained := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRetained } } }
 
 end Kernel.Step

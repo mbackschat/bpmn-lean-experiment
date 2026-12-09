@@ -150,8 +150,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
       List.not_mem_nil, false_implies, implies_true]
   busy := initial_busy instanceId variables businessKey
   holders := fun _ _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty,
-      not_false_eq_true, getElem?_neg, reduceCtorEq, List.mem_map, Prod.exists, exists_and_right, exists_eq_right,
-      false_and, exists_false]
+      not_false_eq_true, getElem?_neg, reduceCtorEq, false_and, exists_false]
   resumes := by rw [initial_eq]; exact ReachCounts.none
   reach := initial_reach instanceId variables businessKey
   called := initial_called instanceId variables businessKey
@@ -168,9 +167,10 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
     refine ⟨fun entry member _ => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun request queued => ?_,
       fun run member => by simp [initial_eq] at member, fun run member => by simp [initial_eq] at member,
       fun run member => by simp [initial_eq] at member,
-      ⟨fun _ member => by simp [initial_eq] at member, fun _ member => by simp [initial_eq] at member,
+      ⟨fun _ _ found => by simp [initial_eq] at found, fun _ member => by simp [initial_eq] at member,
+        fun _ member => by simp [initial_eq] at member, fun _ member => by simp [initial_eq] at member,
         fun _ member => by simp [initial_eq] at member, fun _ member => by simp [initial_eq] at member⟩,
-      ⟨fun _ member => by simp [initial_eq] at member, fun _ member => by simp [initial_eq] at member⟩⟩ <;>
+      ⟨fun _ member => by simp [initial_eq] at member, fun _ _ found => by simp [initial_eq] at found⟩⟩ <;>
       simp only [initial_eq, scopes_eq, mem_scopeList_single, occurrences_eq, occurrenceList_empty, itemList_empty,
         List.not_mem_nil, false_implies, implies_true, Std.ExtTreeMap.getElem?_empty, reduceCtorEq] at *
     · subst member; simp

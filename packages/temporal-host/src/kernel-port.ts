@@ -49,6 +49,14 @@ import {
   parkedMapOf,
   runList,
   runMapOf,
+  recordsOfSorted,
+  joinsList,
+  joinsOfList,
+  runningOfSorted,
+  instancesList,
+  instancesOfList,
+  orderedValues,
+  type InstanceData,
   scopeList,
   scopeMapOf,
   scopeParent,
@@ -78,6 +86,7 @@ import {
   type Parked,
   type Program,
   type ScopeOccurrence,
+  type Issue,
   type ScopeOccurrenceId,
   type ScopeSlot,
   type ActivationSlot,
@@ -200,11 +209,12 @@ type WireState = Omit<
   readonly scopeOrdinals: readonly (readonly [ScopeSlot, number])[];
   readonly occurrenceOrdinals: readonly (readonly [ScopeSlot, number])[];
   readonly activations: readonly (readonly [ActivationSlot, number])[];
-  readonly slots: Omit<FeatureSlots, "parked" | "held" | "multiInstances" | "compensation"> & {
+  readonly slots: Omit<FeatureSlots, "parked" | "parkedIndex" | "parkedBy" | "touchedBodies" | "held" | "multiInstances" | "compensation" | "instances"> & {
+    readonly instances: readonly (InstanceData & { readonly root: ScopeOccurrenceId })[];
     readonly parked: readonly Parked[];
     readonly held: readonly Held[];
     readonly multiInstances: readonly WireMultiInstanceRun[];
-    readonly compensation: Omit<Compensations, "retained" | "runs" | "holders" | "resumes" | "triggers"> & {
+    readonly compensation: Omit<Compensations, "retained" | "runs" | "holders" | "resumes" | "triggers" | "touchedRuns" | "touchedRetained"> & {
       readonly retained: readonly WireCompensable[];
       readonly runs: readonly WireRun[];
     };
@@ -213,22 +223,34 @@ type WireState = Omit<
 
 /** A record whose variable snapshot, and each kept child's, travels as its list view in name order. */
 type WireChild = Omit<CompensableChild, "snapshot"> & { readonly snapshot: readonly KernelBinding[] };
+/**
+ * A record's children and a run's pending records travel as their list view in completion order; `running` as
+ * `[context, record]` pairs in context order, `joins` as the completions in readiness-ordinal order, so an index is the
+ * ordinal, and `readied` as completions. A committed state holds committed completions only, plain numbers.
+ */
 /** A Multi-Instance run as the codec writes it: its instances as their list view, without the indexes over them. */
 type WireMultiInstanceRun = Omit<MultiInstanceRun, "iterations" | "begun" | "completed" | "active"> & { readonly instances: readonly Iteration[] };
 type WireCompensable = Omit<Compensable, "snapshot" | "children"> & { readonly snapshot: readonly KernelBinding[]; readonly children: readonly WireChild[] };
-type WireRun = Omit<CompensationRun, "pending" | "running"> & {
+type WireRun = Omit<CompensationRun, "pending" | "running" | "joins" | "readied"> & {
   readonly pending: readonly WireCompensable[];
   readonly running: readonly (readonly [ScopeOccurrenceId, WireCompensable])[];
+  readonly joins: readonly Issue[];
+  readonly readied: readonly Issue[];
 };
 
 function wireRecord(record: Compensable): WireCompensable {
   return {
-    ...record, snapshot: variableList(record.snapshot), children: record.children.map((child) => ({ ...child, snapshot: variableList(child.snapshot) })),
+    ...record, snapshot: variableList(record.snapshot),
+    children: orderedValues(record.children).map((child) => ({ ...child, snapshot: variableList(child.snapshot) })),
   };
 }
 
 function wireRun(run: CompensationRun): WireRun {
-  return { ...run, pending: run.pending.map(wireRecord), running: run.running.map(([context, record]) => [context, wireRecord(record)] as const) };
+  return {
+    ...run, pending: orderedValues(run.pending).map(wireRecord),
+    running: orderedEntries(run.running).map(([context, record]) => [context, wireRecord(record)] as const),
+    joins: joinsList(run.joins), readied: orderedEntries(run.readied).map(([completion]) => completion),
+  };
 }
 
 /** A Multi-Instance run as the codec writes it: its instances' list view in the place the instances held, no index. */
@@ -242,12 +264,19 @@ function snapshotOf(bindings: readonly KernelBinding[]): Compensable["snapshot"]
 
 function stateRecord(record: WireCompensable): Compensable {
   return {
-    ...record, snapshot: snapshotOf(record.snapshot), children: record.children.map((child) => ({ ...child, snapshot: snapshotOf(child.snapshot) })),
+    ...record, snapshot: snapshotOf(record.snapshot),
+    children: keyed("slots.compensation.children", recordsOfSorted(record.children.map((child) =>
+      [child.completion, { ...child, snapshot: snapshotOf(child.snapshot) }] as const))),
   };
 }
 
 function stateRun(run: WireRun): CompensationRun {
-  return { ...run, pending: run.pending.map(stateRecord), running: run.running.map(([context, record]) => [context, stateRecord(record)] as const) };
+  return {
+    ...run, pending: keyed("slots.compensation.pending", recordsOfSorted(run.pending.map((record) => [record.completion, stateRecord(record)] as const))),
+    running: keyed("slots.compensation.running", runningOfSorted(run.running.map(([context, record]) => [context, stateRecord(record)] as const))),
+    joins: keyed("slots.compensation.joins", joinsOfList(run.joins)),
+    readied: keyed("slots.compensation.readied", recordsOfSorted(run.readied.map((completion) => [completion, true as const] as const))),
+  };
 }
 
 /**
@@ -327,7 +356,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // nor the called-instance index and the committed idle reports, which the scope occurrences and the busy index determine
   // (`idleSeed`), nor the running-context, resume and trigger indexes, which the runs determine (DC29), nor the parking order
   // index, which the parked arrivals determine at rank 0, a run rank living only in a settle record (DC4): decoding rebuilds them
-  // (`restoreIndexes`). Nor the offer seed, which decoding widens to every parked arrival's scope occurrence (`restoreIndexes`). Nor the idle reports, the token index, the offer index, the reach reports and the instances the closure left, empty at commit (`orderJournal`). Every keyed family travels as its list view in key order, the decode
+  // (`restoreIndexes`). Nor the offer seed, which decoding widens to every parked arrival's scope occurrence (`restoreIndexes`). Nor the idle reports, the token index, the offer index, the reach reports and the instances the closure left, empty at commit (`orderJournal`), nor the closure's marks of the compensation runs and records and of the Multi-Instance runs it touched (`touchedRuns`, `touchedRetained`, `touchedBodies`), which the commit clears: the encoder refuses a state that still holds one, and the decode sets them empty. Every keyed family travels as its list view in key order, the decode
   // rebuilding its map (`keyed`).
   encodeState: (state) => {
     const {
@@ -344,7 +373,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
     if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
     const { holders, resumes, triggers, touchedRuns, touchedRetained, ...compensation } = committed.slots.compensation;
-    if (touchedRuns !== null || touchedRetained !== 0) throw new Error("a committed state holds a closure's compensation mark");
+    if (touchedRuns !== null || touchedRetained !== null) throw new Error("a committed state holds a closure's compensation mark");
     const { parkedIndex, parkedBy, touchedBodies, ...kept } = committed.slots;
     if (orderedEntries(parkedIndex).some(([place]) => place.tie.rank !== 0)) throw new Error("a committed state holds a run rank");
     if (parkedBy !== null) throw new Error("a committed state holds a unit key");
@@ -352,7 +381,8 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     const slots = {
       ...kept, parked: parkedList(committed.slots.parked), held: heldList(committed.slots.held),
       multiInstances: multiInstanceList(committed.slots.multiInstances).map(wireMultiInstanceRun),
-      compensation: { ...compensation, retained: compensation.retained.map(wireRecord), runs: runList(compensation.runs).map(wireRun) },
+      compensation: { ...compensation, retained: orderedValues(compensation.retained).map(wireRecord), runs: runList(compensation.runs).map(wireRun) },
+      instances: instancesList(committed.slots.instances),
     };
     const occurrences = occurrenceList(committed.occurrences);
     const scopes = scopeList(committed.scopes);
@@ -382,12 +412,13 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
         (iteration.tag !== IterationTag.Active || scopeParent(iteration.scope) === run.scope)
         && (iteration.tag === IterationTag.Waiting || index === 0 || run.instances[index - 1]!.tag !== IterationTag.Waiting))));
     const compensation = {
-      ...wire.slots.compensation, retained: wire.slots.compensation.retained.map(stateRecord),
+      ...wire.slots.compensation,
+      retained: keyed("slots.compensation.retained", recordsOfSorted(wire.slots.compensation.retained.map((record) => [record.completion, stateRecord(record)] as const))),
       runs: keyed("slots.compensation.runs", runMapOf(wire.slots.compensation.runs.map(stateRun))), holders: null, resumes: null,
-      triggers: null, touchedRuns: null, touchedRetained: 0,
+      triggers: null, touchedRuns: null, touchedRetained: null,
     };
     const slots: FeatureSlots = {
-      ...wire.slots, parked: parkedMapOf(wire.slots.parked), parkedIndex: null, parkedBy: null, touchedBodies: null, held: keyed("slots.held", heldMapOf(wire.slots.held)),
+      ...wire.slots, instances: keyed("slots.instances", instancesOfList(wire.slots.instances)), parked: parkedMapOf(wire.slots.parked), parkedIndex: null, parkedBy: null, touchedBodies: null, held: keyed("slots.held", heldMapOf(wire.slots.held)),
       multiInstances: keyed("slots.multiInstances", multiInstanceMapOf(wire.slots.multiInstances.map(({ instances, ...run }) => ({ ...run, ...runIndexes(instances) })))), compensation,
     };
     const bound = program.options.bounds.instanceIdentityBytes;

@@ -266,7 +266,7 @@ theorem phases_nested (phases : Phases WellFormed) : Phases NestedInv :=
 /-- Resetting a committed state's journal for the next input keeps the pair. -/
 theorem reset_nested {program : Program} {state : State} (holds : NestedInv program state) (committed : Committed state) :
     NestedInv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅,
-                                   draft := {}, writes := [], completionBase := state.nextCompletion } :=
+                                   draft := {}, writes := [], completionBase := state.nextOrder } :=
   ⟨reset_wellFormed holds.1 committed, holds.2.same rfl rfl rfl rfl⟩
 
 end Kernel.Laws.Step

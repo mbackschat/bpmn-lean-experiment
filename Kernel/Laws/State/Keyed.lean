@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State.Map
+public import Kernel.Laws.State.Submap
 
 /-! # Laws of a ranked map whose values carry their keys
 
@@ -30,6 +31,35 @@ variable {key : ν → κ}
 
 theorem mem_values {m : TreeMap κ ν compare} {value : ν} : value ∈ values m ↔ ∃ k : κ, m[k]? = some value := by
   simp [values, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some]
+
+omit [Std.LawfulEqOrd κ] in
+/-- The map's own value list (`Std.ExtTreeMap.values`, which the kernel reads) is `values`. -/
+theorem values_eq (m : TreeMap κ ν compare) : m.values = values m := by
+  -- `Std` states no lemma of `values` in this toolchain (v4.34.1); it is the right fold of the values by definition,
+  -- which the public `foldr_eq_foldr_toList` reads as the entries' list.
+  have fold : m.values = m.foldr (fun _ value rest => value :: rest) [] := by
+    rcases m with ⟨⟨q⟩⟩
+    induction q using Quotient.inductionOn with
+    | h t => rfl
+  rw [fold, Std.ExtTreeMap.foldr_eq_foldr_toList, values]
+  generalize m.toList = entries
+  induction entries with
+  | nil => rfl
+  | cons head rest ih => simp [ih]
+
+theorem mem_values_iff {m : TreeMap κ ν compare} {value : ν} : value ∈ m.values ↔ ∃ k : κ, m[k]? = some value := by
+  rw [values_eq, mem_values]
+
+/-- Erasing a key the map does not hold keeps the map. -/
+theorem erase_of_absent {m : TreeMap κ ν compare} {k : κ} (absent : m.contains k = false) : m.erase k = m := by
+  apply Std.ExtTreeMap.ext_getElem?
+  intro other
+  rw [Std.ExtTreeMap.getElem?_erase]
+  split
+  · rename_i same
+    rw [← Std.LawfulEqOrd.eq_of_compare same]
+    exact (Std.ExtTreeMap.getElem?_eq_none_of_contains_eq_false absent).symm
+  · rfl
 
 theorem mem_values_keyed {m : TreeMap κ ν compare} (keyed : KeyedOn key m) {value : ν} :
     value ∈ values m ↔ m[key value]? = some value := by
@@ -90,6 +120,16 @@ omit [Std.LawfulEqOrd κ] in
 
 omit [Std.LawfulEqOrd κ] in
 theorem values_empty : values (∅ : TreeMap κ ν compare) = [] := by simp [values]
+
+/-- The empty map holds no value. -/
+theorem empty_values : (∅ : TreeMap κ ν compare).values = [] := by rw [values_eq, values_empty]
+
+/-- A map is empty exactly when it holds no value. -/
+theorem values_eq_nil {m : TreeMap κ ν compare} : m.values = [] ↔ m = ∅ := by
+  rw [values_eq, values, List.map_eq_nil_iff, Std.ExtTreeMap.toList_eq_nil_iff]
+
+/-- The empty map has no key. -/
+theorem empty_keys : (∅ : TreeMap κ ν compare).keys = [] := Std.ExtTreeMap.keys_eq_nil_iff.mpr rfl
 
 omit [Std.LawfulEqOrd κ] in
 theorem keyedOn_empty : KeyedOn key (∅ : TreeMap κ ν compare) := by intro k value h; simp at h
@@ -180,6 +220,39 @@ theorem mem_values_insert_sub {m : TreeMap κ ν compare} {k : κ} {new value : 
   split at found
   · exact .inl (Option.some.inj found).symm
   · exact .inr (mem_values.mpr ⟨k', found⟩)
+
+/-- A key of a map with one more insert is the inserted one or an old one. -/
+theorem mem_keys_insert {m : TreeMap κ ν compare} {k x : κ} {new : ν} : x ∈ (m.insert k new).keys ↔ x = k ∨ x ∈ m.keys := by
+  rw [Std.ExtTreeMap.mem_keys, Std.ExtTreeMap.mem_keys, Std.ExtTreeMap.mem_insert]
+  constructor
+  · rintro (same | old)
+    · exact .inl (Std.LawfulEqCmp.eq_of_compare same).symm
+    · exact .inr old
+  · rintro (rfl | old)
+    · exact .inl Std.ReflCmp.compare_self
+    · exact .inr old
+
+omit [Std.LawfulEqOrd κ] in
+/-- An entry of a map with a key erased is an old one. -/
+theorem getElem?_erase_of {m : TreeMap κ ν compare} {k x : κ} {value : ν} (found : (m.erase k)[x]? = some value) :
+    m[x]? = some value := by
+  rw [Std.ExtTreeMap.getElem?_erase] at found
+  split at found
+  · cases found
+  · exact found
+
+/-- A value of a map with a key erased is an old one. -/
+theorem mem_values_erase_of {m : TreeMap κ ν compare} {k : κ} {value : ν} (member : value ∈ (m.erase k).values) :
+    value ∈ m.values := by
+  obtain ⟨x, found⟩ := mem_values_iff.mp member
+  exact mem_values_iff.mpr ⟨x, getElem?_erase_of found⟩
+
+/-- A value of a map with one more insert is the inserted one or an old one (`mem_values_insert_sub`). -/
+theorem mem_values_insert_of {m : TreeMap κ ν compare} {k : κ} {new value : ν} (member : value ∈ (m.insert k new).values) :
+    value = new ∨ value ∈ m.values := by
+  rw [values_eq] at member
+  rw [values_eq]
+  exact mem_values_insert_sub member
 
 /-- Inserting under a key no value carries leaves every value in place. -/
 theorem mem_values_insert_fresh {m : TreeMap κ ν compare} (keyed : KeyedOn key m) {k : κ} {new value : ν} (named : key new = k)
@@ -293,6 +366,33 @@ theorem modify_insert_self (m : TreeMap κ ν compare) (k : κ) (v : ν) (f : ν
 /-- The map of `list`, each value under its own key: how a witness writes a family. -/
 def ofList (key : ν → κ) (list : List ν) : TreeMap κ ν compare := list.foldl (fun m value => m.insert (key value) value) ∅
 
+/-- A fold of inserts holds a key exactly when the map did or an inserted value carries it. -/
+theorem contains_foldl :
+    ∀ (list : List ν) (m : TreeMap κ ν compare) (k : κ),
+      (list.foldl (fun m value => m.insert (key value) value) m).contains k = true ↔
+        m.contains k = true ∨ ∃ value ∈ list, key value = k
+  | [], m, k => by simp
+  | value :: rest, m, k => by
+    rw [List.foldl_cons, contains_foldl rest, Std.ExtTreeMap.contains_insert]
+    simp only [Bool.or_eq_true, beq_iff_eq, List.mem_cons, exists_eq_or_imp]
+    have same : compare (key value) k = .eq ↔ key value = k :=
+      ⟨Std.LawfulEqOrd.eq_of_compare, fun eq => eq ▸ Std.ReflCmp.compare_self⟩
+    rw [same]
+    constructor
+    · rintro ((h | h) | h)
+      · exact .inr (.inl h)
+      · exact .inl h
+      · exact .inr (.inr h)
+    · rintro (h | h | h)
+      · exact .inl (.inr h)
+      · exact .inl (.inl h)
+      · exact .inr h
+
+/-- The keys of `ofList key list` are the keys of its values. -/
+theorem mem_ofList_keys {list : List ν} {k : κ} : k ∈ (ofList key list).keys ↔ ∃ value ∈ list, key value = k := by
+  rw [Std.ExtTreeMap.mem_keys, Std.ExtTreeMap.mem_iff_contains, ofList, contains_foldl]
+  simp
+
 theorem keyedOn_foldl (list : List ν) {m : TreeMap κ ν compare} (keyed : KeyedOn key m) :
     KeyedOn key (list.foldl (fun m value => m.insert (key value) value) m) := by
   induction list generalizing m with
@@ -337,16 +437,6 @@ theorem values_keys {m : TreeMap κ ν compare} (keyed : KeyedOn key m) : (value
 theorem values_nodup {m : TreeMap κ ν compare} (keyed : KeyedOn key m) : ((values m).map key).Nodup := by
   rw [values_keys keyed, List.Nodup, List.pairwise_map]
   exact Std.ExtTreeMap.distinct_keys_toList.imp fun ne eq => ne (by rw [eq]; exact Std.ReflCmp.compare_self)
-
-/-- `after` holds some of `before`'s values, each under the same key. -/
-def Sub (after before : TreeMap κ ν compare) : Prop := ∀ (k : κ) (value : ν), after[k]? = some value → before[k]? = some value
-
-omit [Std.LawfulEqOrd κ] in
-theorem Sub.refl (m : TreeMap κ ν compare) : Sub m m := fun _ _ h => h
-
-omit [Std.LawfulEqOrd κ] in
-theorem Sub.trans {a b c : TreeMap κ ν compare} (one : Sub b a) (two : Sub c b) : Sub c a :=
-  fun k value h => one k value (two k value h)
 
 theorem Sub.filter (f : κ → ν → Bool) (m : TreeMap κ ν compare) : Sub (m.filter f) m := by
   intro k value h
@@ -405,6 +495,22 @@ theorem mem_values_foldl_sub {list : List ν} {m : TreeMap κ ν compare} {value
       · exact .inr (List.mem_cons_self ..)
       · exact .inl old
     · exact .inr (List.mem_cons_of_mem _ inRest)
+
+/-- A value of the map of `list` is one of `list`'s. -/
+theorem mem_ofList_sub {list : List ν} {value : ν} (member : value ∈ values (ofList key list)) : value ∈ list := by
+  rcases mem_values_foldl_sub member with absent | found
+  · simp [values_empty] at absent
+  · exact found
+
+/-- The map of `list` holds a key no more often than `list` does: once, if `list` holds it. -/
+theorem count_ofList_le [BEq κ] [LawfulBEq κ] (list : List ν) (k : κ) :
+    ((values (ofList key list)).map key).count k ≤ (list.map key).count k := by
+  by_cases inside : k ∈ (values (ofList key list)).map key
+  · rw [(values_nodup (keyedOn_ofList list)).count_of_mem inside]
+    obtain ⟨value, member, rfl⟩ := List.mem_map.mp inside
+    exact List.count_pos_iff.mpr (List.mem_map_of_mem (mem_ofList_sub member))
+  · rw [List.count_eq_zero_of_not_mem inside]
+    exact Nat.zero_le _
 
 /-- A fold of inserts holds every inserted key. -/
 theorem key_mem_foldl {list : List ν} {m : TreeMap κ ν compare} (keyed : KeyedOn key m) :
@@ -701,29 +807,39 @@ theorem rebuild_self (m : TreeMap κ β compare) : m.foldl (fun acc k v => acc.i
     rw [keyed, found] at this
     rw [hit]; simp [this]
 
+/-- Every entry of a map rebuilt by inserting each entry moved by `move` is an old entry moved, whether or not the move
+keeps keys apart. -/
+theorem foldMove_getElem? {move : κ → β → κ × β} {m : TreeMap κ β compare} {y : κ} {v : β}
+    (found : (m.foldl (fun (acc : TreeMap κ β compare) k v => acc.insert (move k v).1 (move k v).2) ∅)[y]? = some v) :
+    ∃ e : κ × β, m[e.1]? = some e.2 ∧ move e.1 e.2 = (y, v) := by
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList] at found
+  have step : ∀ (entries : List (κ × β)) (acc : TreeMap κ β compare),
+      (entries.foldl (fun acc e => acc.insert (move e.1 e.2).1 (move e.1 e.2).2) acc)[y]? = some v →
+        acc[y]? = some v ∨ ∃ e ∈ entries, move e.1 e.2 = (y, v) := by
+    intro entries
+    induction entries with
+    | nil => exact fun _ held => .inl held
+    | cons e rest ih =>
+      intro acc held
+      rcases ih _ held with inAcc | ⟨w, inside, moved⟩
+      · rw [Std.ExtTreeMap.getElem?_insert] at inAcc
+        split at inAcc
+        · next same =>
+          cases inAcc
+          refine .inr ⟨e, List.mem_cons_self, ?_⟩
+          rw [← Std.LawfulEqOrd.eq_of_compare same]
+        · exact .inl inAcc
+      · exact .inr ⟨w, List.mem_cons_of_mem _ inside, moved⟩
+  rcases step _ _ found with empty | ⟨e, inside, moved⟩
+  · simp at empty
+  · exact ⟨e, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside, moved⟩
+
 /-- Every entry of a re-keyed map is an old entry under a renamed key, its value mapped. -/
 theorem rekey_getElem? {f : κ → κ} {g : β → β} {m : TreeMap κ β compare} {k : κ} {v : β}
     (found : (m.foldl (fun (acc : TreeMap κ β compare) k v => acc.insert (f k) (g v)) ∅)[k]? = some v) :
     ∃ k' v', m[k']? = some v' ∧ f k' = k ∧ g v' = v := by
-  rw [Std.ExtTreeMap.foldl_eq_foldl_toList] at found
-  have step : ∀ (entries : List (κ × β)) (acc : TreeMap κ β compare),
-      (entries.foldl (fun acc entry => acc.insert (f entry.1) (g entry.2)) acc)[k]? = some v →
-        acc[k]? = some v ∨ ∃ entry ∈ entries, f entry.1 = k ∧ g entry.2 = v := by
-    intro entries
-    induction entries with
-    | nil => exact fun _ found => .inl found
-    | cons entry rest ih =>
-      intro acc found
-      rcases ih _ found with here | ⟨other, inside, named, value⟩
-      · rw [Std.ExtTreeMap.getElem?_insert] at here
-        split at here
-        · rename_i same
-          exact .inr ⟨entry, List.mem_cons_self, Std.LawfulEqCmp.eq_of_compare same, Option.some.inj here⟩
-        · exact .inl here
-      · exact .inr ⟨other, List.mem_cons_of_mem _ inside, named, value⟩
-  rcases step _ _ found with empty | ⟨entry, inside, named, value⟩
-  · simp at empty
-  · exact ⟨entry.1, entry.2, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside, named, value⟩
+  obtain ⟨e, inside, moved⟩ := foldMove_getElem? (move := fun k v => (f k, g v)) found
+  exact ⟨e.1, e.2, inside, congrArg Prod.fst moved, congrArg Prod.snd moved⟩
 
 /-- Re-keying under a renaming that keeps the map's keys apart keeps each entry, under its renamed key. -/
 theorem rekey_getElem?_of {f : κ → κ} {g : β → β} {m : TreeMap κ β compare} {k : κ} {v : β}

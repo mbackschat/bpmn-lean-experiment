@@ -83,7 +83,7 @@ def ActsIn (signal : Signal) (scope : ScopeOccurrenceId) : Prop :=
     scope ∈ (Step.signalWork hooks ctx signal).scopes ∨ scope ∈ (Step.signalWork hooks ctx signal).requires
 
 /-- Nothing a later micro-step or the observation boundary reads changed but the journal: the scope tree, occurrences,
-open items, tokens, variables, queued signals, feature slots, the occurrence, position, completion and activation
+open items, tokens, variables, queued signals, feature slots, the occurrence, position and activation
 counters, status, failure and the running batch's intents are as they were. -/
 structure Inert (before after : State) : Prop where
   scopes : after.scopes = before.scopes
@@ -95,7 +95,6 @@ structure Inert (before after : State) : Prop where
   slots : after.slots = before.slots
   occurrenceOrdinals : after.occurrenceOrdinals = before.occurrenceOrdinals
   nextOrder : after.nextOrder = before.nextOrder
-  nextCompletion : after.nextCompletion = before.nextCompletion
   activations : after.activations = before.activations
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -337,9 +336,6 @@ theorem scopesKept_alongside (before : State) (program : Program) : Alongside pr
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
-  takeCompletion s kept := by
-    rw [Laws.State.takeCompletion_eq]
-    exact kept.shrink (.refl _) (.refl _)
   enterScope s element parent locals owner formed stands _ kept := by
     have fresh := Laws.State.enterScope_fresh formed.historic formed.issuer element stands locals owner
     rw [Laws.State.enterScope_eq] at fresh ⊢

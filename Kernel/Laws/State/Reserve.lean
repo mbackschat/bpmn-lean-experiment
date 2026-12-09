@@ -49,6 +49,7 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   offerRounds : after.offerRounds = before.offerRounds := by rfl
   outboxes : after.outboxes = before.outboxes := by rfl
   issuing : after.issuing = before.issuing
+  nextOrder : after.nextOrder = before.nextOrder := by rfl
   draft : after.draft = before.draft
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -226,7 +227,8 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
       formed.covered.resumesIssued.grow grows (fun _ member => reserves.slots ▸ member),
       fun run member => activated.counted formed.issuer (formed.covered.runTriggers run (reserves.slots ▸ member)),
       formed.covered.records.keep table grows occurrenceGrows (fun _ member => reserves.slots ▸ member)
-        (fun _ member => reserves.slots ▸ member), by rw [reserves.slots]; exact formed.covered.committed⟩
+        (fun _ _ member => reserves.slots ▸ member) (Nat.le_of_eq reserves.nextOrder.symm),
+      by rw [reserves.slots]; exact formed.covered.committed⟩
     · rcases members found inside with rfl | held
       · rw [reserves.freshKey] at committed; cases committed
       · exact formed.covered.occurrences found held committed
@@ -485,6 +487,7 @@ structure StartsReserved (before after : State) (occurrence : Occurrence) (sourc
   issued : after.issued = before.issued
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
+  nextOrder : after.nextOrder = before.nextOrder := by rfl
   queued : after.queuedTokens = before.queuedTokens := by rfl
   index : after.tokensIn = before.tokensIn := by rfl
   ownersIndex : after.owners = before.owners := by rfl
@@ -603,7 +606,8 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
       fun run member => (formed.covered.runTriggers run (starts_.slots ▸ member)).congr starts_.activations
         (fun _ _ held => starts_.issued ▸ held),
       formed.covered.records.keep (fun _ _ held => starts_.issued ▸ held) grows issued (fun _ member => starts_.slots ▸ member)
-        (fun _ member => starts_.slots ▸ member), by rw [starts_.slots]; exact formed.covered.committed⟩
+        (fun _ _ member => starts_.slots ▸ member) (Nat.le_of_eq starts_.nextOrder.symm),
+      by rw [starts_.slots]; exact formed.covered.committed⟩
     · obtain ⟨was, held, same, ⟨position, activation, continuation⟩⟩ := old found inside
       rw [← position, ← activation, ← continuation]
       exact formed.covered.occurrences was held (same ▸ committed)

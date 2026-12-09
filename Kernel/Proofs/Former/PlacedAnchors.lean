@@ -124,14 +124,14 @@ theorem element?_member {program : Program} (ids : Laws.MultiInstance.IdsUnique 
     (member : element ∈ program.elements) : program.element? element.header.id = some element :=
   Laws.IL.element?_unique member rfl fun _ other named => nodup_map_unique ids.headers other member named
 
-/-- An element of the process an instance entry of a called root records is placed in that called root. -/
-theorem placed_called {program : Program} {s : State} (formed : WellFormed program s) (lane : PlacedLane program s)
+/-- An element of the process the instance entry of a called root records is placed in that called root. -/
+theorem placed_called {program : Program} {s : State} (formed : WellFormed program s)
     {root : ScopeOccurrence} (member : root ∈ s.scopes) {name : InstanceName} (called : root.calledInstance = some name)
-    {entry : InstanceData} (inside : entry ∈ s.slots.instances) (rooted : entry.root = root.id) {element : ElementId}
+    {entry : InstanceData} (inside : s.slots.instances[root.id]? = some entry) {element : ElementId}
     (same : definitionAt program element = entry.definition) : PlacedIn program s element root.id :=
-  fun other otherIn otherRoot => by
-    rw [instanceRoot_called formed member called, ← rooted] at otherRoot
-    rw [nodup_map_unique lane.rootsApart otherIn inside otherRoot]
+  fun other found => by
+    rw [instanceRoot_called formed member called, inside] at found
+    rw [← Option.some.inj found]
     exact same
 
 /-! ## Anchors -/
@@ -187,17 +187,16 @@ theorem childrenOf_placed {program : Program} {s : State} (refs : ReferencesPlac
     obtain ⟨process, processFound, top⟩ := rest
     obtain ⟨name, calledName⟩ := Option.isSome_iff_exists.mp called
     have defined : process.definition = definition := by simpa using List.find?_some processFound
-    exact placed_called formed lane member calledName (List.mem_of_find?_eq_some boundFound)
-      (by simpa using List.find?_some boundFound)
+    exact placed_called formed member calledName boundFound
       (by rw [refs.processChildren process (List.mem_of_find?_eq_some processFound) child top, binds, defined])
   rw [found, Option.bind_some] at children
   rcases elementOf : entry.element with _ | element
   · rw [elementOf] at children
     have rootId := (formed.rooted.2.1 entry member).mp ((lane.rootBare entry member).mp elementOf)
-    intro other otherIn rooted
-    rw [rootId, instanceRoot_root formed] at rooted
+    intro other found
+    rw [rootId, instanceRoot_root formed] at found
     rw [refs.rootChildren child children]
-    exact ((lane.rootDefinition other otherIn).mp rooted).symm
+    exact ((lane.rootDefinition _ other found).mp rfl).symm
   rw [elementOf] at children
   refine PlacedIn.alike ?_ (refs.children element child children)
   rcases parentOf : entry.parent with _ | parent
@@ -206,30 +205,24 @@ theorem childrenOf_placed {program : Program} {s : State} (refs : ReferencesPlac
   rcases calledOf : entry.calledInstance with _ | name
   · exact (lane.scopes entry member element parent elementOf parentOf (parent_present formed member parentOf)).rooted
       (instanceRoot_child formed member calledOf parentOf)
-  obtain ⟨recorded, recordedIn, rooted⟩ := lane.placed.entered entry member (by simp [calledOf])
-  obtain ⟨bound, boundFound⟩ : ∃ bound, s.slots.instances.find? (·.root == entry.id) = some bound :=
-    Option.isSome_iff_exists.mp (List.find?_isSome.mpr ⟨recorded, recordedIn, by simp [rooted]⟩)
-  have notRoot : bound.root ≠ State.root := fun same => by
-    have : entry.id = State.root := by
-      have := List.find?_some boundFound
-      simp at this
-      rw [← this, same]
-    rw [(formed.rooted.2.1 entry member).mpr this] at parentOf
+  obtain ⟨bound, boundFound⟩ := lane.placed.entered entry member (by simp [calledOf])
+  have notRoot : entry.id ≠ State.root := fun same => by
+    rw [(formed.rooted.2.1 entry member).mpr same] at parentOf
     cases parentOf
   have none := unbound entry found (by simp [calledOf]) bound boundFound
-  exact absurd ((lane.rootDefinition bound (List.mem_of_find?_eq_some boundFound)).mpr none) notRoot
+  exact absurd ((lane.rootDefinition _ bound boundFound).mpr none) notRoot
 
 /-- An element at the top level of the process a called root runs (`Laws.Flow.CalledAnchor`) is placed there. -/
 theorem calledAnchor_placed {program : Program} {s : State} (refs : ReferencesPlaced program)
-    (formed : WellFormed program s) (lane : PlacedLane program s) {anchor : ElementId} {scope : ScopeOccurrenceId}
+    (formed : WellFormed program s) {anchor : ElementId} {scope : ScopeOccurrenceId}
     (called : Laws.Flow.CalledAnchor program s anchor scope) : PlacedIn program s anchor scope := by
   obtain ⟨rootFacts, entry, inside, rest⟩ := called
   obtain ⟨root, member, named, isCalled⟩ := rootFacts
-  obtain ⟨rooted, process, processMem, rest⟩ := rest
+  obtain ⟨process, processMem, rest⟩ := rest
   obtain ⟨binds, child, top, childNamed⟩ := rest
   obtain ⟨name, calledName⟩ := Option.isSome_iff_exists.mp isCalled
   rw [← named]
-  exact placed_called formed lane member calledName inside (rooted.trans named.symm)
+  exact placed_called formed member calledName (named ▸ inside)
     (by rw [← childNamed, refs.processChildren process processMem child top, binds])
 
 /-- A record's subject and handler are among the elements it names. -/
@@ -258,10 +251,10 @@ theorem anchoredBy_placed {program : Program} {s : State} (refs : ReferencesPlac
     exact (lane.scopes entry member anchor parent named parentOf (parent_present formed member parentOf)).rooted
       (instanceRoot_child formed member free parentOf)
   · exact childrenOf_placed refs formed lane inside stands
-  · exact calledAnchor_placed refs formed lane called
+  · exact calledAnchor_placed refs formed called
   · exact lane.runs run member stands
-  · obtain ⟨record, pending, names⟩ := rest
-    refine lane.pending run member stands record pending anchor ?_
+  · obtain ⟨completion, record, pending, names⟩ := rest
+    refine lane.pending run member stands record (Laws.State.Keyed.mem_values_iff.mpr ⟨completion, pending⟩) anchor ?_
     rcases names with rfl | named
     · exact subject_mem record
     · exact handler_mem named

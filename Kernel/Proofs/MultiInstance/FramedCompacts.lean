@@ -21,6 +21,12 @@ open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
 
 /-! ## Running bodies across the commit -/
 
+/-- A handler context a run holds is a key of its running map: `Laws.MultiInstance.InstancesUnheld` reads the map's
+`contains`, `StoresHeldOrFresh` and `Laws.State.RunPlaced` its keys. -/
+theorem mem_running_keys {run : CompensationRun} {scope : ScopeOccurrenceId} :
+    scope ∈ run.running.keys ↔ run.running.contains scope = true := by
+  rw [Std.ExtTreeMap.mem_keys, Std.ExtTreeMap.mem_iff_contains]
+
 section Runs
 
 variable {schedule : BranchSchedule} {start : State} {log : RunLog} {s t : State}
@@ -29,10 +35,10 @@ variable {schedule : BranchSchedule} {start : State} {log : RunLog} {s t : State
 theorem compact_contexts (ran : compactSpec schedule start log s = .ok t)
     (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation) {other : CompensationRun}
     (member : other ∈ t.slots.compensation.runs) :
-    ∃ old ∈ s.slots.compensation.runs,
-      other.running.map (·.1) = (old.running.map (·.1)).map (renameScope (commitRenaming schedule start log s)) := by
+    ∃ old ∈ s.slots.compensation.runs, ∀ context ∈ other.running.keys,
+      ∃ was ∈ old.running.keys, renameScope (commitRenaming schedule start log s) was = context := by
   obtain ⟨old, inside, rfl⟩ := compact_runs_of ran moved member
-  exact ⟨old, inside, by simp [List.map_map, Function.comp_def]⟩
+  exact ⟨old, inside, fun _ active => renamedRun_running_keys active⟩
 
 end Runs
 
@@ -195,29 +201,32 @@ theorem orderJournal_instancesUnheld (formed : WellFormed program state) (counte
     (instances : ∀ run ∈ state.slots.multiInstances, ∀ (index : Nat) (scope : ScopeOccurrenceId),
       run.instances[index]? = some (.active scope) → ∃ entry ∈ state.scopes, entry.id = scope ∧ entry.parent = some run.scope)
     (unheld : ∀ run ∈ state.slots.multiInstances, ∀ scope, Iteration.active scope ∈ run.instances →
-      ∀ other ∈ state.slots.compensation.runs, scope ∉ other.running.map (·.1))
+      ∀ other ∈ state.slots.compensation.runs, other.running.contains scope = false)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     ∀ run ∈ after.slots.multiInstances, ∀ scope, Iteration.active scope ∈ run.instances →
-      ∀ other ∈ after.slots.compensation.runs, scope ∉ other.running.map (·.1) := by
+      ∀ other ∈ after.slots.compensation.runs, other.running.contains scope = false := by
   have ran := orderJournal_spec formed counted batches made
   have moved := ordered_moved (schedule := schedule) (log := log) formed counted batches
   have facts := ordered_facts log formed counted batches
   have counted := facts.counted
   have issued := facts.issued
   have rooted := facts.rooted
-  intro run member scope active other otherIn held
+  intro run member scope active other otherIn
+  refine Bool.eq_false_iff.mpr fun contained => ?_
+  have held := mem_running_keys.mpr contained
   obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
   obtain ⟨original, activeOld, rfl⟩ := renamed_active active
   obtain ⟨index, indexed⟩ := List.mem_iff_getElem?.mp activeOld
   obtain ⟨slot, slotIn, slotId, -⟩ := instances old inside index original indexed
   obtain ⟨before, beforeIn, contexts⟩ := compact_contexts ran moved otherIn
-  rw [contexts] at held
-  obtain ⟨context, contextIn, same⟩ := List.mem_map.mp held
+  obtain ⟨context, contextIn, same⟩ := contexts _ held
   have contextIssued := (formed.settled.runsPlaced before beforeIn).2 context contextIn
   have equal : context = original := by
     rw [← slotId]
     exact renameScope_apart counted rooted contextIssued.1 (List.mem_map_of_mem slotIn) (by rw [slotId]; exact same)
-  exact unheld old inside original activeOld before beforeIn (equal ▸ contextIn)
+  have free := unheld old inside original activeOld before beforeIn
+  rw [← equal, ← Bool.not_eq_true, ← mem_running_keys] at free
+  exact free contextIn
 
 /-- **`RunFramed.shaped` across the commit** (`SlotsShaped`, stated over the bodies of `SequentialSlots`,
 `ParallelSlots` and `OutputsFit`): renaming keeps every slot's kind and output. -/

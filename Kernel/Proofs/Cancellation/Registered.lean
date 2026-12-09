@@ -137,12 +137,11 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
 
 /-- Leaving a scope occurrence keeps no instance entry it did not have. -/
 private theorem leaveScope_entries (s : State) (scope : ScopeOccurrenceId) :
-    ∀ entry ∈ (s.leaveScope le scope).slots.instances, entry ∈ s.slots.instances := by
-  intro entry inside
-  rw [Laws.State.leaveScope_slots_eq] at inside
+    Laws.State.Keyed.Sub (s.leaveScope le scope).slots.instances s.slots.instances := by
+  rw [Laws.State.leaveScope_slots_eq]
   obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := le) s scope []
-  rw [shape] at inside
-  exact (List.mem_filter.mp (List.mem_filter.mp inside).1).1
+  rw [shape]
+  exact (Laws.State.Keyed.Sub.filter _ _).trans (Laws.State.Keyed.Sub.erase _ _)
 
 /-- The bodies' slot records after `next` is set in a state `t`: each held in `t`, or `next`, anchored in `t`. -/
 private theorem setRun_anchored {inv : State → Prop} {program : Program} {t : State} {next : MultiInstanceRun}
@@ -251,10 +250,10 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
 /-- A clearing keeps no scope occurrence and no instance entry it did not have. -/
 private theorem cleared_within (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (∀ entry ∈ (s.clearInside le scope keep).scopes, entry ∈ s.scopes) ∧
-      ∀ entry ∈ (s.clearInside le scope keep).slots.instances, entry ∈ s.slots.instances := by
+      Laws.State.Keyed.Sub (s.clearInside le scope keep).slots.instances s.slots.instances := by
   obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := le) s scope keep
-  exact ⟨fun _ inside => (Laws.State.clearInside_shrinks s scope keep).1.subset inside, fun _ inside => by
-    rw [shape] at inside; exact (List.mem_filter.mp inside).1⟩
+  exact ⟨fun _ inside => (Laws.State.clearInside_shrinks s scope keep).1.subset inside, by
+    rw [shape]; exact Laws.State.Keyed.Sub.filter _ _⟩
 
 theorem propagationOps_alongside {program : Program} (side : FrameAlongside program rel)
     (occurs : OccursAlongside program rel)
@@ -368,7 +367,7 @@ private theorem item_completesFrom {program : Program} {s t : State} (formed : W
   .inl fun selected same flow inside => by
     obtain ⟨occurrence, present, waits⟩ := formed.owned.itemOccurrences item member
     obtain ⟨identity, element, -⟩ := waits
-    exact ⟨s, ⟨formed, kept⟩, occurrences, fun _ inside => scopes ▸ inside, fun _ inside => instances ▸ inside,
+    exact ⟨s, ⟨formed, kept⟩, occurrences, fun _ inside => scopes ▸ inside, fun _ _ found => instances ▸ found,
       .inl ⟨occurrence, present, identity, occurrence, present, rfl, .inl (element ▸ named selected same flow inside)⟩⟩
 
 /-- Reopening a fired item's subscription reserves a fresh occurrence, so the occurrences of the item's identity are
@@ -589,7 +588,7 @@ theorem compensationOps_alongside {program : Program} (side : StoresAlongside pr
       (fun run member _ inside => .inl ⟨run, runs run member, inside⟩)
       (fun run member _ at_ leave resumed => .inl (.inr (.inr ⟨run, runs run member, at_, leave, resumed⟩)))
       (provenance.mono fun _ => False.elim) holds.2 reporting reported⟩
-  takeCompletion s holds := ⟨ops.takeCompletion s holds.1, side.takeCompletion s holds.2⟩
+  issuePosition s holds := ⟨ops.issuePosition s holds.1, side.issuePosition holds.2 holds.1.issuer⟩
   issued := ops.issued
   fail s failure holds := ⟨ops.fail s failure holds.1, side.signal holds.2 _⟩
 
@@ -745,9 +744,6 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
-    exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  takeCompletion _ kept := by
-    rw [Laws.State.takeCompletion_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   enterScope s element parent locals owner formed stands _ kept :=
     kept.step formed (Laws.Step.enterScope_frame formed element stands locals owner)

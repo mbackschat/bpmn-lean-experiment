@@ -586,108 +586,147 @@ def KeyTabled (s : State) (k : OccurrenceKey) : Prop :=
   (∀ unit index, k.activation = .fresh unit index → ∃ slot, s.issued[Issue.fresh unit index]? = some (.activation slot)) ∧
     NameTabled s k.processInstanceId
 
-/-- A compensation record's scope occurrence was issued and its keys, its children's included, are tabled. -/
-def RecordTabled (s : State) (record : Compensable) : Prop :=
-  ScopeIssued s record.scope ∧ KeyTabled s record.occurrence ∧ ∀ child ∈ record.children, KeyTabled s child.occurrence
+/-- A compensation position (a record's completion, a kept record's group entry, a join or a readied mark) is a committed
+one below the position counter or one the closure issued, tabled in the position slot: so the commit numbers it
+(DC13) above every committed one, and renaming keeps the positions that key records apart. -/
+def PositionTabled (s : State) : Issue → Prop
+  | .committed ordinal => ordinal < s.nextOrder
+  | position@(.fresh _ _) => s.issued[position]? = some .position
 
-/-- Every compensation record retained or claimed by a run is tabled, and every run leaves an issued occurrence, so the
-commit renames each to a committed one (`TouchedCommitted` after it): a record keys a completed occurrence
-(`Feature.Compensation.completed`) or a child of a record, in a scope occurrence that stood, and a run leaves the
-occurrence a caught Cancel's Transaction ran as (`Feature.Propagation`). -/
+/-- A kept record's key and positions are tabled. -/
+def ChildTabled (s : State) (child : CompensableChild) : Prop :=
+  KeyTabled s child.occurrence ∧ PositionTabled s child.completion ∧ ∀ position ∈ child.group, PositionTabled s position
+
+/-- A compensation record's scope occurrence was issued and its keys and positions, its children's included, are
+tabled. -/
+def RecordTabled (s : State) (record : Compensable) : Prop :=
+  ScopeIssued s record.scope ∧ KeyTabled s record.occurrence ∧ PositionTabled s record.completion ∧
+    ∀ (k : Issue) (child : CompensableChild), record.children[k]? = some child → PositionTabled s k ∧ ChildTabled s child
+
+/-- Every compensation record retained or claimed by a run is tabled under a tabled key, every join and readied mark
+tabled, and every run leaves an issued occurrence, so the commit renames each to a committed one (`TouchedCommitted`
+after it): a record keys a completed occurrence (`Feature.Compensation.completed`) or a child of a record, in a scope
+occurrence that stood, and a run leaves the occurrence a caught Cancel's Transaction ran as (`Feature.Propagation`). -/
 structure RecordsTabled (s : State) (compensation : Compensations) : Prop where
-  retained : ∀ record ∈ compensation.retained, RecordTabled s record
-  pending : ∀ run ∈ compensation.runs, ∀ record ∈ run.pending, RecordTabled s record
-  running : ∀ run ∈ compensation.runs, ∀ held ∈ run.running, RecordTabled s held.2
+  retained : ∀ (k : Issue) (record : Compensable), compensation.retained[k]? = some record → PositionTabled s k ∧ RecordTabled s record
+  pending : ∀ run ∈ compensation.runs, ∀ (k : Issue) (record : Compensable), run.pending[k]? = some record → PositionTabled s k ∧ RecordTabled s record
+  running : ∀ run ∈ compensation.runs, ∀ (context : ScopeOccurrenceId) (record : Compensable), run.running[context]? = some record → RecordTabled s record
+  joins : ∀ run ∈ compensation.runs, ∀ (k : Issue), k ∈ run.joins → PositionTabled s k
+  readied : ∀ run ∈ compensation.runs, ∀ (k : Issue), k ∈ run.readied → PositionTabled s k
   leaves : ∀ run ∈ compensation.runs, LeaveIssued s run.leave
 
 /-- A key with a committed activation in a resolved process instance. -/
 def KeyCommitted (k : OccurrenceKey) : Prop :=
   k.activation.isFresh = false ∧ k.processInstanceId.unresolved = false
 
-/-- A compensation record holding no fresh issue under its issued scope occurrence and its tabled keys. -/
+/-- A kept record holding no fresh issue in its key and positions. -/
+def ChildCommitted (child : CompensableChild) : Prop :=
+  KeyCommitted child.occurrence ∧ child.completion.isFresh = false ∧ ∀ position ∈ child.group, position.isFresh = false
+
+/-- A compensation record holding no fresh issue under its issued scope occurrence, its tabled keys and positions. -/
 def RecordCommitted (record : Compensable) : Prop :=
-  record.scope.fresh = false ∧ KeyCommitted record.occurrence ∧ ∀ child ∈ record.children, KeyCommitted child.occurrence
+  record.scope.fresh = false ∧ KeyCommitted record.occurrence ∧ record.completion.isFresh = false ∧
+    ∀ (k : Issue) (child : CompensableChild), record.children[k]? = some child → k.isFresh = false ∧ ChildCommitted child
 
 /-- A compensation run holding no fresh issue where its identities were issued or tabled (`RunsStanding`,
 `RecordsTabled`, `SlotsSettled`): its scope occurrence, trigger, records, contexts, the occurrence it leaves and where
 it resumes; a group's context is its scope occurrence (`RunPlaced`). Stated by constructor equations for the resume. -/
 def RunCommitted (run : CompensationRun) : Prop :=
-  run.scope.fresh = false ∧ KeyCommitted (triggerKey run.trigger) ∧ (∀ record ∈ run.pending, RecordCommitted record) ∧
-    (∀ held ∈ run.running, held.1.fresh = false ∧ RecordCommitted held.2) ∧
+  run.scope.fresh = false ∧ KeyCommitted (triggerKey run.trigger) ∧
+    (∀ (k : Issue) (record : Compensable), run.pending[k]? = some record → k.isFresh = false ∧ RecordCommitted record) ∧
+    (∀ (context : ScopeOccurrenceId) (record : Compensable), run.running[context]? = some record → context.fresh = false ∧ RecordCommitted record) ∧
+    (∀ (k : Issue), k ∈ run.joins → k.isFresh = false) ∧ (∀ (k : Issue), k ∈ run.readied → k.isFresh = false) ∧
     (∀ id, run.leave = some id → id.ordinal.isFresh = false) ∧
     (∀ id leave, run.resume = some (.complete id leave) → id.ordinal.isFresh = false) ∧
     ∀ element scope leave, run.resume = some (.occur element scope leave) → scope.fresh = false
 
-/-- **The compensation a closure did not write holds no fresh issue** (DC12, DC21): every run it did not mark
-(`Compensations.touchedRuns`), and the retained records before the trailing ones it may have written
+/-- **The compensation a closure did not write holds no fresh issue** (DC12, DC13, DC21): every run it did not mark
+(`Compensations.touchedRuns`), and every retained record it did not mark, under its key
 (`Compensations.touchedRetained`), so the commit renames only what the closure wrote (`State.renameSlots`). A commit
 leaves no mark and every identity committed. -/
 def TouchedCommitted (compensation : Compensations) : Prop :=
   (∀ run ∈ compensation.runs, compensation.touchedRuns.contains run.key = false → RunCommitted run) ∧
-    ∀ record ∈ compensation.retained.take (compensation.retained.length - compensation.touchedRetained),
-      RecordCommitted record
+    ∀ (k : Issue) (record : Compensable), compensation.retained[k]? = some record →
+      compensation.touchedRetained.contains k = false → k.isFresh = false ∧ RecordCommitted record
 
-/-- `after` keeps a sublist of `before`'s retained records, and its marks: as many trailing records as it keeps. -/
+/-- `after` keeps some of `before`'s retained records, each under its key, and its marks: a record `before` marked that
+`after` keeps stays marked, and so does every run. -/
 structure MarksKept (before after : Compensations) : Prop where
-  retained : after.retained.Sublist before.retained
+  retained : ∀ (k : Issue) (record : Compensable), after.retained[k]? = some record → before.retained[k]? = some record
+  marks : ∀ (k : Issue), before.touchedRetained.contains k = true → after.retained.contains k = true →
+    after.touchedRetained.contains k = true
   runs : ∀ k, before.touchedRuns.contains k = true → after.touchedRuns.contains k = true
-  flag : min after.retained.length before.touchedRetained ≤ after.touchedRetained
 
 theorem MarksKept.same (compensation : Compensations) : MarksKept compensation compensation :=
-  ⟨.refl _, fun _ => id, Nat.min_le_right _ _⟩
-
-/-- A sublist's records before its trailing `marked` lie before `list`'s trailing `trailing`, once `marked` covers the
-sublist's part of them: the leading part of a sublist comes from the leading part of the list. -/
-theorem mem_take_of_sublist {α : Type} {list sub : List α} {trailing marked : Nat} (kept : sub.Sublist list)
-    (covers : min sub.length trailing ≤ marked) {x : α} (member : x ∈ sub.take (sub.length - marked)) :
-    x ∈ list.take (list.length - trailing) := by
-  rw [← List.take_append_drop (list.length - trailing) list] at kept
-  obtain ⟨front, back, rfl, parts⟩ := List.sublist_append_iff.mp kept
-  obtain ⟨inFront, inBack⟩ := parts
-  have short : back.length ≤ trailing := by
-    have := inBack.length_le; simp only [List.length_drop] at this; omega
-  rw [List.length_append] at member covers
-  rw [List.take_append_of_le_length (by omega)] at member
-  exact inFront.subset (List.mem_of_mem_take member)
+  ⟨fun _ _ found => found, fun _ marked _ => marked, fun _ => id⟩
 
 theorem KeyTabled.grow {s t : State} (table : TableGrows s t) {k : OccurrenceKey} (tabled : KeyTabled s k) : KeyTabled t k :=
   ⟨fun unit index fresh => let ⟨slot, held⟩ := tabled.1 unit index fresh; ⟨slot, table _ _ held⟩, tabled.2.grow table⟩
 
-theorem RecordTabled.grow {s t : State} (table : TableGrows s t) (grows : ScopeGrows s t) {record : Compensable}
-    (tabled : RecordTabled s record) : RecordTabled t record :=
-  ⟨grows.issued tabled.1, tabled.2.1.grow table, fun child member => (tabled.2.2 child member).grow table⟩
+theorem PositionTabled.grow {s t : State} (table : TableGrows s t) (order : s.nextOrder ≤ t.nextOrder) {position : Issue}
+    (tabled : PositionTabled s position) : PositionTabled t position := by
+  cases position with
+  | committed ordinal => exact Nat.lt_of_lt_of_le tabled order
+  | fresh unit index => exact table _ _ tabled
+
+theorem ChildTabled.grow {s t : State} (table : TableGrows s t) (order : s.nextOrder ≤ t.nextOrder)
+    {child : CompensableChild} (tabled : ChildTabled s child) : ChildTabled t child :=
+  ⟨tabled.1.grow table, tabled.2.1.grow table order, fun position member => (tabled.2.2 position member).grow table order⟩
+
+theorem RecordTabled.grow {s t : State} (table : TableGrows s t) (order : s.nextOrder ≤ t.nextOrder) (grows : ScopeGrows s t)
+    {record : Compensable} (tabled : RecordTabled s record) : RecordTabled t record :=
+  ⟨grows.issued tabled.1, tabled.2.1.grow table, tabled.2.2.1.grow table order, fun k child found =>
+    ⟨((tabled.2.2.2 k child found).1).grow table order, ((tabled.2.2.2 k child found).2).grow table order⟩⟩
 
 /-- Runs and records kept from a state whose issue table and histories grow stay tabled. -/
 theorem RecordsTabled.keep {s t : State} {c c' : Compensations} (tabled : RecordsTabled s c) (table : TableGrows s t)
     (grows : ScopeGrows s t) (issued : OccurrenceGrows s t) (runs : ∀ run ∈ c'.runs, run ∈ c.runs)
-    (retained : ∀ record ∈ c'.retained, record ∈ c.retained) : RecordsTabled t c' where
-  retained record member := (tabled.retained record (retained record member)).grow table grows
-  pending run member record held := (tabled.pending run (runs run member) record held).grow table grows
-  running run member held inside := (tabled.running run (runs run member) held inside).grow table grows
+    (retained : ∀ (k : Issue) (record : Compensable), c'.retained[k]? = some record → c.retained[k]? = some record)
+    (order : s.nextOrder ≤ t.nextOrder := by exact Nat.le_refl _) :
+    RecordsTabled t c' where
+  retained k record found :=
+    ⟨(tabled.retained k record (retained k record found)).1.grow table order,
+      (tabled.retained k record (retained k record found)).2.grow table order grows⟩
+  pending run member k record held :=
+    ⟨(tabled.pending run (runs run member) k record held).1.grow table order,
+      (tabled.pending run (runs run member) k record held).2.grow table order grows⟩
+  running run member context record inside :=
+    (tabled.running run (runs run member) context record inside).grow table order grows
+  joins run member k inside := (tabled.joins run (runs run member) k inside).grow table order
+  readied run member k inside := (tabled.readied run (runs run member) k inside).grow table order
   leaves run member id left := issued _ (tabled.leaves run (runs run member) id left)
 
 /-- Fewer runs and records stay tabled. -/
 theorem RecordsTabled.sub {s : State} {c c' : Compensations} (tabled : RecordsTabled s c) (runs : ∀ run ∈ c'.runs, run ∈ c.runs)
-    (retained : ∀ record ∈ c'.retained, record ∈ c.retained) : RecordsTabled s c' where
-  retained record member := tabled.retained record (retained record member)
+    (retained : ∀ (k : Issue) (record : Compensable), c'.retained[k]? = some record → c.retained[k]? = some record) :
+    RecordsTabled s c' where
+  retained k record found := tabled.retained k record (retained k record found)
   pending run member := tabled.pending run (runs run member)
   running run member := tabled.running run (runs run member)
+  joins run member := tabled.joins run (runs run member)
+  readied run member := tabled.readied run (runs run member)
   leaves run member := tabled.leaves run (runs run member)
 
 /-- Runs kept with their marks keep what the closure did not write committed. -/
 theorem TouchedCommitted.keep {c c' : Compensations} (committed : TouchedCommitted c) (runs : ∀ run ∈ c'.runs, run ∈ c.runs)
     (marks : MarksKept c c') : TouchedCommitted c' := by
-  refine ⟨fun run member unmarked => committed.1 run (runs run member) ?_, fun record member =>
-    committed.2 record (mem_take_of_sublist marks.retained marks.flag member)⟩
+  refine ⟨fun run member unmarked => committed.1 run (runs run member) ?_, fun k record found unmarked =>
+    committed.2 k record (marks.retained k record found) ?_⟩
+  rotate_left
+  · cases mark : c.touchedRetained.contains k
+    · rfl
+    · rw [marks.marks k mark (Std.ExtTreeMap.contains_eq_isSome_getElem?.trans (by rw [found]; rfl))] at unmarked
+      cases unmarked
   cases mark : c.touchedRuns.contains run.key
   · rfl
   · rw [marks.runs _ mark] at unmarked; cases unmarked
 
 /-- Filtering the retained records keeps the marks. -/
-theorem MarksKept.filter {before after : Compensations} (kept : MarksKept before after) (p : Compensable → Bool) :
+theorem MarksKept.filter {before after : Compensations} (kept : MarksKept before after) (p : Issue → Compensable → Bool) :
     MarksKept before { after with retained := after.retained.filter p } :=
-  ⟨(List.filter_sublist).trans kept.retained, kept.runs, by
-    have := List.length_filter_le p after.retained; have := kept.flag; simp only; omega⟩
+  ⟨fun k record found => kept.retained k record (getElem?_of_filter found),
+    fun k marked held => kept.marks k marked (Std.ExtTreeMap.contains_of_contains_filter held),
+    kept.runs⟩
 
 /-- Runs kept from a state whose standing scope occurrences stay keep standing. -/
 theorem RunsStanding.keep {s t : State} (standing : RunsStanding s)
@@ -847,7 +886,7 @@ the run in a scope occurrence that stands (`Compensation.release`); a group's ne
 the one it runs in. -/
 def RunPlaced (s : State) (run : CompensationRun) : Prop :=
   (∀ context, run.resume = some (.group context) → context = run.scope) ∧
-    ∀ context ∈ run.running.map (·.1), ScopeIssued s context ∧
+    ∀ context ∈ run.running.keys, ScopeIssued s context ∧
       ∀ entry ∈ s.scopes, entry.id = context → entry.parent = some run.scope
 
 /-- A compensation run in `scope` may end with `resume`: the occurrence it completes has begun, the group context it
@@ -1247,7 +1286,7 @@ def sample (kind : OpenKind) : State :=
   { instanceId := "p", scopeMap := sampleScopes, occurrenceMap := sampleOccurrences
     variables := ((∅ : TreeMap ScopeOccurrenceId Variables compare).insert processRoot ((∅ : Variables).insert "a" (.int 1 .unknown))).insert
       subScope ∅
-    openItems := ofItems [innerItem kind, outerItem kind], nextCompletion := 7
+    openItems := ofItems [innerItem kind, outerItem kind]
     itemOrdinals := ((∅ : Std.ExtTreeMap OccurrenceId Nat compare).insert innerKey 1).insert outerKey 1
     occurrenceOrdinals := sampleCounters
     scopeOrdinals := (∅ : Std.ExtTreeMap ScopeSlot Nat compare).insert { parent := processRoot, element := ⟨"Sub"⟩ } 1

@@ -55,7 +55,7 @@ def messageReceivers (hooks : Hooks) (program : Program) (state : State) (public
       | .channel channel => some channel
       | .name name => if view.name == some name then view.channel else none
     let keyed := publication.businessKey.all fun key =>
-      ((state.slots.instances.find? (·.root == state.instanceRoot item.scope)).bind (·.businessKey)) == some key
+      (state.slots.instances[state.instanceRoot item.scope]?.bind (·.businessKey)) == some key
     -- A wait the business key excludes is not reached, so its key is never evaluated.
     channel?.bind fun channel => if keyed then
       some (occurrence program state item, channel, hooks.correlates ctx item channel publication.criteria state)

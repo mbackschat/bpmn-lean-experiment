@@ -420,7 +420,7 @@ theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurre
       Laws.State.enterCalled_root state program occurrence variables process.definition businessKey
     obtain ⟨child, child_inside, child_named⟩ := top
     rw [Laws.State.signal_eq]
-    exact ⟨⟨entry, armedScopes ▸ inside, named, called⟩, _, armedInstances ▸ recorded, rfl, process, listed, rfl, child,
+    exact ⟨⟨entry, armedScopes ▸ inside, named, called⟩, _, armedInstances ▸ recorded, process, listed, rfl, child,
       child_inside, child_named⟩
   have stands : ∃ entry ∈ (armed (state.enterCalled program occurrence variables process.definition businessKey).1).scopes,
       entry.id = (state.enterCalled program occurrence variables process.definition businessKey).2 := by

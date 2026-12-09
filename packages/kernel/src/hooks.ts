@@ -106,7 +106,7 @@ import {
   type WriteEvent,
   SemanticCause,
   semanticFailure,
-  issueNotAfter, type Issue, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
+  issueNotAfter, type Issue, type IssueTable, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
   spelledRole,
@@ -454,11 +454,22 @@ export interface Ctx {
    */
   readonly issuerOrder: (a: UnitKey, b: UnitKey) => number;
   /**
+   * `step.ts`: a fresh issue's place in the closure's run order (DC13): under `declarationDepthFirst` its `orderKey`,
+   * `[0, 0]` under `orderInvariant` and by default (`unitCtx`). A compensation record keeps its completion's
+   * (`Compensable.rank`), so its order outlives the commit's renaming. `issued` resolves a fresh issue's unit.
+   */
+  readonly issueRank: (issued: IssueTable, issue: Issue) => readonly [number, number];
+  /**
    * `step.ts`: under `declarationDepthFirst`, the fresh arrivals parked before the running unit, each at its place by its
    * issuing unit's run position (`runsOf`, DC14), which only `feature/flow.ts` and `step/offer.ts` read; empty under
    * `orderInvariant` (`unitCtx`). A read checks each place against the parked map.
    */
   readonly parkedRuns: ParkedIndex;
+}
+
+/** Lean's default `Ctx.issueRank`: no place in a run order, `[0, 0]`. */
+export function unranked(): readonly [number, number] {
+  return [0, 0];
 }
 
 /**

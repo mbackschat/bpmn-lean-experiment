@@ -33,9 +33,9 @@ open Kernel.Laws.State (WellFormed allSignals)
 
 /-! ## The relation -/
 
-/-- The readiness work of the join `completion` of `run`: the work at the join's index in the run. -/
-abbrev joinWork (run : CompensationRun) (completion : Nat) : Signal :=
-  .compensationReady run.scope run.trigger (run.joins.idxOf completion)
+/-- The readiness work of the join `completion` of `run`: the work at the join's readiness ordinal in the run. -/
+abbrev joinWork (run : CompensationRun) (completion : Issue) : Signal :=
+  .compensationReady run.scope run.trigger (run.joins.getD completion 0)
 
 /-- Where readiness work under the root `key` stands: queued under `key` alone, or in the running batch; the unit of
 `key` running; or run in the closure. -/
@@ -47,7 +47,7 @@ def Lands (s : State) (signal : Signal) (key : UnitKey) : Prop :=
 stands and each join it holds readied, the join's work stands at the readiness root the run reaches with it (`Lands`).
 Without it a join could stay readied while its readiness work was dropped, and the closure would end with it. -/
 def ReadiedQueued (s : State) : Prop :=
-  ∀ run ∈ s.slots.compensation.runs, ∀ completion ∈ run.readied, ∀ key, Reaches run (run.joins.idxOf completion) key →
+  ∀ run ∈ s.slots.compensation.runs, ∀ completion ∈ run.readied, ∀ key, Reaches run (run.joins.getD completion 0) key →
     Lands s (joinWork run completion) key
 
 /-- `WellFormed` with every readied join's readiness work placed beside it. -/
@@ -66,7 +66,7 @@ theorem reaches_unseeded {run : CompensationRun} {ordinal : Nat} {key : UnitKey}
 /-- `ReadiedQueued` carries over to a state whose runs it had, when each readied join's work lands there as before. -/
 theorem ReadiedQueued.carry {s t : State} (held : ReadiedQueued s)
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs)
-    (lands : ∀ run ∈ s.slots.compensation.runs, ∀ completion key, Reaches run (run.joins.idxOf completion) key →
+    (lands : ∀ run ∈ s.slots.compensation.runs, ∀ completion key, Reaches run (run.joins.getD completion 0) key →
       Lands s (joinWork run completion) key → Lands t (joinWork run completion) key) : ReadiedQueued t :=
   fun run inside completion readied key reaches =>
     have stands := runs run inside
@@ -264,7 +264,7 @@ theorem ReadiedQueued.queueBatch {s : State} (held : ReadiedQueued s) (unit : Un
       rw [Std.ExtTreeMap.get?_eq_getElem?, ← Laws.State.key_mk]
       exact Laws.State.mem_runList.mp stands
     have rooted : UnitKey.readyUnit? run.scope (run.toRecord.toRun { scope := run.scope, trigger := run.trigger }).anchor?
-        (run.joins.idxOf completion) = some key := by
+        (run.joins.getD completion 0) = some key := by
       rw [← Laws.State.key_mk, Laws.State.toRun_toRecord]
       exact reaches
     have grouping : ∀ index, s.batchSignals[index]? = some (joinWork run completion) → grouped index = some key :=
@@ -405,7 +405,7 @@ structure ReadiedHooks (hooks : Hooks) : Prop where
 which is no readiness root, so the work of each join a standing run holds readied found its root run in the closure. -/
 theorem ReadiedQueued.ran {s : State} (held : ReadiedQueued s) (quiet : allSignals s = [])
     (seeded : s.issuing = .ofRoot .seed) : ∀ run ∈ s.slots.compensation.runs, ∀ completion ∈ run.readied, ∀ key,
-      Reaches run (run.joins.idxOf completion) key → s.transitions.contains key = true :=
+      Reaches run (run.joins.getD completion 0) key → s.transitions.contains key = true :=
   fun run inside completion readied key reaches => by
     rcases held run inside completion readied key reaches with ⟨member, -⟩ | issuing | ran
     · rw [quiet] at member
@@ -420,14 +420,14 @@ root run. The registered hooks discharge it with the feature bodies: the readine
 ends with it. -/
 structure ReadyCleared (s : State) : Prop where
   cleared : ∀ run ∈ s.slots.compensation.runs, ∀ completion ∈ run.readied, ∀ key,
-    Reaches run (run.joins.idxOf completion) key → s.transitions.contains key = false
+    Reaches run (run.joins.getD completion 0) key → s.transitions.contains key = false
 
 /-- **No readied join keeps a readiness root at a closure's end** (#196's closure-end statement), from K5b's readiness
 obligation (`ReadyCleared`): a join a standing run still holds readied has no readiness root, which `Step.conclude`
 refuses for its work (`ready-unit-unkeyed`). -/
 theorem readied_unkeyed {s : State} (held : ReadiedQueued s) (quiet : allSignals s = [])
     (seeded : s.issuing = .ofRoot .seed) (ready : ReadyCleared s) :
-    ∀ run ∈ s.slots.compensation.runs, ∀ completion ∈ run.readied, ∀ key, ¬ Reaches run (run.joins.idxOf completion) key :=
+    ∀ run ∈ s.slots.compensation.runs, ∀ completion ∈ run.readied, ∀ key, ¬ Reaches run (run.joins.getD completion 0) key :=
   fun run inside completion readied key reaches => by
     have ran := held.ran quiet seeded run inside completion readied key reaches
     rw [ready.cleared run inside completion readied key reaches] at ran
@@ -438,15 +438,17 @@ theorem readied_unkeyed {s : State} (held : ReadiedQueued s) (quiet : allSignals
 `ReadiedQueued` rejects a small state (`Relation`'s `holdingState`, `Roots`' `leavingRun` and `freshRoot`): a run
 holding a join readied whose readiness work stands nowhere. -/
 
-/-- `leavingRun` holding the join of completion 5 readied. -/
-def readiedRun : CompensationRun := { leavingRun with joins := [5], readied := [5] }
+/-- `leavingRun` holding the join of completion 5, its first, readied. -/
+def readiedRun : CompensationRun :=
+  { leavingRun with joins := (∅ : Records Nat).insert (.committed 5) 0, readied := (∅ : Records Unit).insert (.committed 5) () }
 
 /-- A readied join whose work is neither queued nor running nor run breaks `ReadiedQueued`. -/
 theorem unplaced_readiness_rejected :
     ¬ ReadiedQueued (holdingState { runMap := (∅ : RunMap).put readiedRun } []) := fun held => by
-  have reaches : Reaches readiedRun (readiedRun.joins.idxOf 5) freshRoot := leaving_reaches _ rfl rfl
-  rcases held readiedRun (show readiedRun ∈ runList ((∅ : RunMap).put readiedRun) from Laws.State.mem_put_new _ _) 5
-    List.mem_cons_self freshRoot reaches with ⟨member, -⟩ | issuing | ran
+  have reaches : Reaches readiedRun (readiedRun.joins.getD (.committed 5) 0) freshRoot := by
+    simpa [readiedRun] using leaving_reaches readiedRun rfl rfl
+  rcases held readiedRun (show readiedRun ∈ runList ((∅ : RunMap).put readiedRun) from Laws.State.mem_put_new _ _)
+    (.committed 5) (by simp [readiedRun]) freshRoot reaches with ⟨member, -⟩ | issuing | ran
   · simp [Laws.State.allSignals, holdingState] at member
   · exact reaches_unseeded reaches issuing.symm
   · simp [holdingState] at ran

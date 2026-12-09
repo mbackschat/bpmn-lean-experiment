@@ -160,14 +160,17 @@ theorem owned_instance_rejected :
 theorem instances_unheld : InstancesUnheld entered running := fun _ _ _ member => by simp [entered] at member
 
 def heldFirst : CompensationRun :=
-  { trigger := ⟨.named "p", review, 1, .element⟩, scope := bodyScope, pending := [], leave := none, resume := none
-    running := [(firstScope, { subject := review, handler := none, scope := bodyScope
-                               occurrence := { processInstanceId := .named "I", element := review, activation := 1, role := .element } })] }
+  { trigger := ⟨.named "p", review, 1, .element⟩, scope := bodyScope, pending := ∅, leave := none, resume := none
+    running := (∅ : TreeMap ScopeOccurrenceId Compensable compare).insert firstScope
+      { subject := review, handler := none, scope := bodyScope
+        occurrence := { processInstanceId := .named "I", element := review, activation := 1, role := .element } } }
 
 /-- A compensation run whose handler runs in an instance's scope occurrence breaks `InstancesUnheld`. -/
 theorem held_instance_rejected :
     ¬ InstancesUnheld { entered with slots := { entered.slots with compensation := { runMap := (∅ : RunMap).put heldFirst } } } running :=
-  fun unheld => unheld firstScope (by simp [running]) heldFirst (by simp) (by simp [heldFirst])
+  fun unheld => by
+    have := unheld firstScope (by simp [running]) heldFirst (by simp)
+    simp [heldFirst, Std.ExtTreeMap.contains_insert] at this
 
 theorem runs_keyed : RunsKeyed entered := runsKeyed entered
 

@@ -275,7 +275,7 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
     cases ran
     obtain ⟨kept, scopes, instances⟩ := openJobs_keeps ops occurrence.scope _ state opened holds stands jobs
     refine ops.emit _ _ _ kept (scopes ▸ stands) ?_
-    refine (continues.flows fun flow member => ?_).shrink (fun entry member => instances ▸ member)
+    refine (continues.flows fun flow member => ?_).shrink (fun _ _ found => instances ▸ found)
       (fun entry member => scopes ▸ member) rfl rfl rfl
     exact (List.mem_filter.mp (mem_queued.mp member)).1
 
@@ -364,7 +364,7 @@ theorem arriveLink_keeps {inv : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.p
       cases same
       obtain ⟨element, found, headed⟩ := named
       obtain ⟨link, sibling, event⟩ := linkCatches_siblings (catches ▸ List.mem_singleton_self _)
-      exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ h => h, .inl ⟨occurrence, member, rfl, occurrence, member, rfl,
+      exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inl ⟨occurrence, member, rfl, occurrence, member, rfl,
         .inr (.inl ⟨element, found, link, headed ▸ sibling, _, _, event, inside⟩)⟩⟩
     · cases ran
     · cases ran
@@ -520,7 +520,7 @@ theorem join_keeps {inv : State → Prop} {settled : State → OccurrenceId → 
       cases ran
       exact ops.complete _ _ _ _ _ holds own fun _ same flow inside => by
         cases same
-        exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ h => h, .inl ⟨occurrence, member, rfl,
+        exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inl ⟨occurrence, member, rfl,
           gateway_offered gateway member (fun _ waiting => waiting) (listed _ _ taken flow inside)⟩⟩
   rw [ite_eq_right short] at ran
   split at ran
@@ -580,13 +580,13 @@ theorem join_keeps {inv : State → Prop} {settled : State → OccurrenceId → 
     subst firingIs
     exact ops.complete _ _ _ _ _ kept (carried _ (carry _ parkedOwn)) fun _ equal flow inside => by
       cases equal
-      exact ⟨parked, parkedInv, fun _ h _ => h, fun _ h => h, fun _ h => h, .inl ⟨occurrence, present, rfl, offered flow inside⟩⟩
+      exact ⟨parked, parkedInv, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inl ⟨occurrence, present, rfl, offered flow inside⟩⟩
   · rw [named] at firingIs
     subst firingIs
     obtain ⟨settledHere, parkedHere, inScope⟩ := taken waiting consumedHere
     refine ops.complete _ _ _ _ _ kept (carried _ (carry _ settledHere)) fun _ equal flow inside => ?_
     cases equal
-    exact ⟨parked, parkedInv, fun _ h _ => h, fun _ h => h, fun _ h => h, .inr ⟨waiting, parkedHere, rfl, inScope ▸ offered flow inside⟩⟩
+    exact ⟨parked, parkedInv, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inr ⟨waiting, parkedHere, rfl, inScope ▸ offered flow inside⟩⟩
 
 /-- The flows an inclusive split takes its outgoing flows, its candidates and its default list. -/
 theorem inclusiveFlows_mem {ctx : Ctx} {candidates : List FlowId} {default : Option FlowId} {outgoing : List FlowId}
@@ -630,7 +630,7 @@ theorem arriveGateway_keeps {inv : State → Prop} {settled : State → Occurren
         refine ops.complete _ _ _ _ _ holds (ops.begun _ _ holds member begun) fun _ same taken inside => ?_
         cases same
         rw [List.mem_singleton.mp inside]
-        exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ h => h, .inl ⟨occurrence, member, rfl,
+        exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inl ⟨occurrence, member, rfl,
           gateway_offered gateway member (fun _ waiting => waiting)
           (listing _ (.inr ⟨candidates, default, .inl kind, takes flow picked⟩))⟩⟩
       · cases ran

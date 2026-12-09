@@ -629,10 +629,6 @@ theorem recordEnd_scopeMap (state : State) (key : OccurrenceKey) (terminal : Ter
 theorem signal_eq (state : State) (signal : Signal) : state.signal signal = { state with batchSignals := state.batchSignals ++ [signal] } := by
   simp only [State.signal]
 
-theorem takeCompletion_eq (state : State) :
-    state.takeCompletion = ({ state with nextCompletion := state.nextCompletion + 1 }, state.nextCompletion) := by
-  simp only [State.takeCompletion]
-
 theorem issue_eq (state : State) (slot : ClaimSlot) : state.issue slot =
     ({ state with issueNext := state.issueNext + 1
                   issued := state.issued.insert (.fresh state.issuing state.issueNext) slot },
@@ -701,6 +697,11 @@ theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccur
           calledIn := countUnmark state.calledIn (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))), leftInstances := leftRecord state.leftInstances (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))) },
         parent.child element (.fresh state.issuing state.issueNext)) := by
   simp only [State.enterScope, State.issuePosition, State.issue, ownerIn, State.calledAt, State.reachReported] <;> rfl
+
+theorem enterScope_nextOrder (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
+    (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
+    (state.enterScope element parent locals occurrence).1.nextOrder = state.nextOrder := by
+  rw [enterScope_eq]
 
 theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     state.recordEnd key terminal = { state with draft := { state.draft with ended := state.draft.ended ++ [(key, terminal)] } } := by
@@ -986,7 +987,7 @@ theorem initial_eq (instanceId : String) (variables : List (String × Value)) (b
       { instanceId
         scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
         variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert State.root (Variables.ofBindings variables)
-        slots := { instances := [{ root := State.root, businessKey }] }
+        slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert State.root { businessKey } }
         draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }] } } := by
   simp only [State.initial]
 
@@ -1317,23 +1318,6 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
     simp only [State.recordStart, State.issueOccurrence, State.issue, State.activate]
     exact Activated.of_issue_issue (first := .occurrence { parent := request.scope, element := request.element }) (by rfl) (by rfl)
 
-/-- The operations that take no position leave the position counter where it was: only `State.takeCompletion` advances it
-(items issue their positions, DC13). The one law of the run-order counter the compensation proofs read beside it. -/
-theorem positions_kept (state : State) :
-    (∀ element scope role, (state.reserve element scope role).1.nextCompletion = state.nextCompletion) ∧
-    (∀ request role sourceType, (state.beginOccurrence request role sourceType).1.nextCompletion = state.nextCompletion) ∧
-    (∀ occurrence sourceType, (state.startReserved occurrence sourceType).1.nextCompletion = state.nextCompletion) ∧
-    (∀ target name value, (state.setVariable target name value).nextCompletion = state.nextCompletion) ∧
-    ∀ target name, (state.removeVariable target name).nextCompletion = state.nextCompletion := by
-  refine ⟨fun _ _ _ => by rfl, fun request role sourceType => ?_,
-    fun occurrence _ => ?_, fun target name value => ?_, fun _ _ => rfl⟩
-  · simp only [State.beginOccurrence, State.recordStart]
-    (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue]
-  · unfold State.startReserved
-    split <;> simp [State.recordStart]
-  · unfold State.setVariable
-    dsimp only
-
 /-- The same operations leave the issued positions' counter where it was: inside a closure only the commit raises it
 (`Step.advanceCounters`), which `CountersFrom.positions` reads. -/
 theorem orders_kept (state : State) :
@@ -1357,7 +1341,7 @@ theorem orders_kept (state : State) :
 level, any other scope occurrence the children of its element. -/
 theorem childrenOf_eq (s : State) (program : Program) (scope : ScopeOccurrenceId) : s.childrenOf program scope =
     match (s.scopeOf? scope).bind (·.calledInstance),
-        (s.slots.instances.find? (·.root == scope)).bind (·.definition) with
+        s.slots.instances[scope]?.bind (·.definition) with
     | some _, some definition => ((program.processes.find? (·.definition == definition)).map program.processChildren).getD []
     | _, _ => program.children ((s.scopeOf? scope).bind (·.element)) := by
   unfold State.childrenOf; rfl

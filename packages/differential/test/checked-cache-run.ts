@@ -95,11 +95,12 @@ function compensationWitness(): { afterPut: number; afterRemove: unknown } {
   const scope = kernel.scopeList(fresh.scopes)[0]!.id;
   const handler: Compensable = {
     subject: "Task", handler: "Undo", scope, occurrence: { processInstanceId: "i", element: "Task", activation: 1, role: kernel.ActivationRole.Element },
-    completion: 1, closure: 0, snapshot: null, children: [],
+    completion: 1, closure: 0, rank: [0, 0], snapshot: null, children: null,
   };
   const run: CompensationRun = {
-    trigger: { processInstanceId: "i", element: "Throw", activation: 1 }, scope, pending: [], running: [["1:a#0/" as ScopeOccurrenceId, handler]],
-    leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Boundary", scope, leave: kernel.leaveOutgoing }, joins: [], readied: [],
+    trigger: { processInstanceId: "i", element: "Throw", activation: 1 }, scope, pending: null,
+    running: kernel.runningOfSorted([["1:a#0/" as ScopeOccurrenceId, handler]])!,
+    leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Boundary", scope, leave: kernel.leaveOutgoing }, joins: null, readied: null,
   };
   const put = kernel.compensationsPutRun(fresh.slots.compensation, run);
   const removed = kernel.compensationsRemoveRun(put, { scope: run.scope, trigger: run.trigger });
@@ -123,11 +124,11 @@ async function resumeWitness(): Promise<{ marked: number }> {
   const parked: State = { ...arrived, slots: { ...arrived.slots, parkedBy: null } };
   const handler: Compensable = {
     subject: "Task", handler: "Undo", scope, occurrence: { processInstanceId: "i", element: "Task", activation: 1, role: kernel.ActivationRole.Element },
-    completion: 1, closure: 0, snapshot: null, children: [],
+    completion: 1, closure: 0, rank: [0, 0], snapshot: null, children: null,
   };
   const run: CompensationRun = {
-    trigger: { processInstanceId: "i", element: "Throw", activation: 1 }, scope, pending: [handler], running: [],
-    leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Join", scope, leave: kernel.leaveOutgoing }, joins: [], readied: [],
+    trigger: { processInstanceId: "i", element: "Throw", activation: 1 }, scope, pending: kernel.recordsOfSorted([[1, handler]])!, running: null,
+    leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Join", scope, leave: kernel.leaveOutgoing }, joins: null, readied: null,
   };
   const before: State = { ...parked, slots: { ...parked.slots, compensation: slots.compensationsPutRun(parked.slots.compensation, run) } };
   const after = summarized.eraseRun(before, run.scope, run.trigger);

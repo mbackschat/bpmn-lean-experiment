@@ -48,9 +48,17 @@ def renameFailure (failure : InstanceFailure) : InstanceFailure :=
   { failure with occurrence := renameName r failure.occurrence
                  related := failure.related.map fun (role, name) => (role, renameName r name) }
 
+/-- Records keyed by their completion positions, each key and record renamed: a fresh position takes the committed
+number the commit gave it, and renamed positions stay distinct, so no two records meet under one key. -/
+def renameRecords {α : Type} (record : α → α) (records : Records α) : Records α :=
+  records.foldl (fun renamed completion value => renamed.insert (r completion) (record value)) ∅
+
+def renameChild (child : CompensableChild) : CompensableChild :=
+  { child with occurrence := renameKey r child.occurrence, completion := r child.completion, group := child.group.map r }
+
 def renameCompensable (record : Compensable) : Compensable :=
   { record with scope := renameScope r record.scope, occurrence := renameKey r record.occurrence
-                children := record.children.map fun child => { child with occurrence := renameKey r child.occurrence } }
+                completion := r record.completion, children := renameRecords r (renameChild r) record.children }
 
 def renameResume : Resume → Resume
   | .complete occurrence leave => .complete (renameId r occurrence) leave
@@ -64,9 +72,12 @@ def renameIteration : Iteration → Iteration
 
 /-- A compensation run renamed by `r`. -/
 def renameRun (run : CompensationRun) : CompensationRun :=
-  { run with scope := renameScope r run.scope, trigger := renameName r run.trigger, pending := run.pending.map (renameCompensable r)
-             running := run.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
-             leave := run.leave.map (renameId r), resume := run.resume.map (renameResume r) }
+  { run with scope := renameScope r run.scope, trigger := renameName r run.trigger
+             pending := renameRecords r (renameCompensable r) run.pending
+             running := run.running.foldl (fun renamed context record =>
+               renamed.insert (renameScope r context) (renameCompensable r record)) ∅
+             leave := run.leave.map (renameId r), resume := run.resume.map (renameResume r)
+             joins := renameRecords r id run.joins, readied := renameRecords r id run.readied }
 
 /-- The compensation runs a commit may move, from the smaller of the runs and the closure's marks: those it wrote
 (`Compensations.touchedRuns`), since only they may hold an identity it issued (`Laws.State.TouchedCommitted`). -/
@@ -74,6 +85,18 @@ def touchedRunsOf (compensation : Compensations) : List CompensationRun :=
   let marks := compensation.touchedRuns
   (touchedFound marks.contains marks.size (fun _ => marks.keys) compensation.runMap).map fun (key, record) =>
     record.toRun key
+
+/-- The retained records a commit may move, from the smaller of the records and the closure's marks: those it wrote
+(`Compensations.touchedRetained`), since only they may hold an identity it issued (`Laws.State.TouchedCommitted`). -/
+def touchedRetainedOf (compensation : Compensations) : List (Issue × Compensable) :=
+  let marks := compensation.touchedRetained
+  touchedFound marks.contains marks.size (fun _ => marks.keys) compensation.retained
+
+/-- The retained records with the ones the closure wrote renamed under their renamed completions; every other record
+keeps its committed key. -/
+def renameRetained (compensation : Compensations) : Records Compensable :=
+  let found := touchedRetainedOf compensation
+  moveFound found (found.map fun e => (r e.1, renameCompensable r e.2)) compensation.retained
 
 def renameSlots (slots : FeatureSlots) : FeatureSlots :=
   let parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
@@ -92,10 +115,9 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
     compensation :=
       let found := touchedRunsOf slots.compensation
       { slots.compensation.moveRuns found (found.map (renameRun r)) with
-        retained := let kept := slots.compensation.retained.length - slots.compensation.touchedRetained
-          slots.compensation.retained.take kept ++ (slots.compensation.retained.drop kept).map (renameCompensable r)
-        touchedRuns := ∅, touchedRetained := 0 }
-    instances := slots.instances.map fun data => { data with root := renameScope r data.root }
+        retained := renameRetained r slots.compensation
+        touchedRuns := ∅, touchedRetained := ∅ }
+    instances := slots.instances.foldl (fun renamed root data => renamed.insert (renameScope r root) data) ∅
     -- the closure's marks, which only the renaming commit reads (`renameTouched`)
     touchedBodies := ∅ }
 

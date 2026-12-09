@@ -88,6 +88,7 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       instances := fun x member => ?_, activations := by rw [shape]; exact cleared.activations,
       issued := by rw [shape]; exact cleared.issued, issuing := by rw [shape]; exact cleared.issuing,
       issueNext := by rw [shape]; exact cleared.issueNext,
+      nextOrder := by rw [shape]; exact cleared.nextOrder,
       offerRounds := by rw [shape]; exact cleared.offerRounds, outboxes := by rw [shape]; exact cleared.outboxes,
       occurrenceGrows := leaveScope_occurrenceGrows formed.distinct.scopesKeyed scope,
       scopeGrows := leaveScope_grows formed.distinct.scopesKeyed scope,
@@ -535,13 +536,13 @@ theorem cancel_wellFormed {s : State} (formed : WellFormed program s) (id : Occu
 /-! ## What removal shrinks -/
 
 private theorem leaveScope_shrinks (s : State) (scope : ScopeOccurrenceId) :
-    (s.leaveScope le scope).scopes.Sublist s.scopes ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion := by
+    (s.leaveScope le scope).scopes.Sublist s.scopes ∧ (s.leaveScope le scope).nextOrder = s.nextOrder := by
   obtain ⟨fewer, same⟩ := clearInside_shrinks s scope []
   exact ⟨(leaveScope_scopes_sublist s scope).trans fewer, by rw [(leaveScope_eq s scope).1]; exact same⟩
 
 private theorem leaveAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : State), ScopesKeyed t.scopeMap →
     (scopes.foldl (fun t entry => t.leaveScope le entry.id) t).scopes.Sublist t.scopes ∧
-      (scopes.foldl (fun t entry => t.leaveScope le entry.id) t).nextCompletion = t.nextCompletion ∧
+      (scopes.foldl (fun t entry => t.leaveScope le entry.id) t).nextOrder = t.nextOrder ∧
       ScopeGrows t (scopes.foldl (fun t entry => t.leaveScope le entry.id) t)
   | [], _, _ => ⟨.refl _, rfl, .refl _⟩
   | entry :: rest, t, keyed => by
@@ -550,21 +551,21 @@ private theorem leaveAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : Stat
     exact ⟨fewer.trans fewer', same.trans same', (leaveScope_grows keyed entry.id).trans grows⟩
 
 private theorem removeOccurrence_shrinks {s : State} (keyed : ScopesKeyed s.scopeMap) (id : OccurrenceId) :
-    (s.removeOccurrence le id).scopes.Sublist s.scopes ∧ (s.removeOccurrence le id).nextCompletion = s.nextCompletion ∧
+    (s.removeOccurrence le id).scopes.Sublist s.scopes ∧ (s.removeOccurrence le id).nextOrder = s.nextOrder ∧
       ScopeGrows s (s.removeOccurrence le id) := by
   rw [removeOccurrence_def]
   obtain ⟨fewer, same, grows⟩ := leaveAll_shrinks (le := le)
     ((s.ownedBy id).mergeSort fun a b => le a.position b.position) (State.withoutRecord s id)
     (by rw [withoutRecord_scopeMap]; exact keyed)
   have scopes : (State.withoutRecord s id).scopes = s.scopes := by rw [withoutRecord_eq]
-  have completion : (State.withoutRecord s id).nextCompletion = s.nextCompletion := by rw [withoutRecord_eq]
+  have completion : (State.withoutRecord s id).nextOrder = s.nextOrder := by rw [withoutRecord_eq]
   rw [scopes] at fewer
   exact ⟨fewer, same.trans completion, (ScopeGrows.of_same (t := State.withoutRecord s id)
     (by rw [withoutRecord_eq]) (by rw [withoutRecord_eq]) (by rw [withoutRecord_eq]; exact .refl _)).trans grows⟩
 
 private theorem withdrawAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : State),
     (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).scopes = t.scopes ∧
-      (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).nextCompletion = t.nextCompletion ∧
+      (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).nextOrder = t.nextOrder ∧
       (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).scopeOrdinals = t.scopeOrdinals ∧
       (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).issued = t.issued
   | [], _ => ⟨rfl, rfl, rfl, rfl⟩
@@ -658,12 +659,12 @@ theorem withdrawOccurrence_kept (s : State) (id : OccurrenceId) :
 /-- The removal operations drop scope occurrences, take no position and keep every scope occurrence key issued. -/
 theorem removal_shrinks {s : State} (keyed : ScopesKeyed s.scopeMap) :
     (∀ scope keep, (s.clearInside le scope keep).scopes.Sublist s.scopes ∧
-      (s.clearInside le scope keep).nextCompletion = s.nextCompletion ∧ ScopeGrows s (s.clearInside le scope keep)) ∧
-    (∀ scope, (s.leaveScope le scope).scopes.Sublist s.scopes ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion ∧
+      (s.clearInside le scope keep).nextOrder = s.nextOrder ∧ ScopeGrows s (s.clearInside le scope keep)) ∧
+    (∀ scope, (s.leaveScope le scope).scopes.Sublist s.scopes ∧ (s.leaveScope le scope).nextOrder = s.nextOrder ∧
       ScopeGrows s (s.leaveScope le scope)) ∧
-    (∀ id, (s.removeOccurrence le id).scopes.Sublist s.scopes ∧ (s.removeOccurrence le id).nextCompletion = s.nextCompletion ∧
+    (∀ id, (s.removeOccurrence le id).scopes.Sublist s.scopes ∧ (s.removeOccurrence le id).nextOrder = s.nextOrder ∧
       ScopeGrows s (s.removeOccurrence le id)) ∧
-    ∀ id, (s.cancelOccurrence le id).scopes.Sublist s.scopes ∧ (s.cancelOccurrence le id).nextCompletion = s.nextCompletion ∧
+    ∀ id, (s.cancelOccurrence le id).scopes.Sublist s.scopes ∧ (s.cancelOccurrence le id).nextOrder = s.nextOrder ∧
       ScopeGrows s (s.cancelOccurrence le id) := by
   refine ⟨fun scope keep => ⟨(clearInside_shrinks s scope keep).1, (clearInside_shrinks s scope keep).2,
       clearInside_grows keyed scope keep⟩,

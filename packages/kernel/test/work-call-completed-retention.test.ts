@@ -53,7 +53,7 @@ test("a loop of completed calls keeps the process root's instance entry alone", 
   const two = afterCalls(2);
   const five = afterCalls(5);
   assert.deepEqual(five.slots, two.slots);
-  assert.deepEqual(five.slots.instances.map((entry) => entry.root), [rootScope]);
+  assert.deepEqual(entriesOf(five.slots.instances).map(([root]) => root), [rootScope]);
   assert.deepEqual(valuesOf(five.openItems).map((item) => item.element), ["U"]);
 });
 

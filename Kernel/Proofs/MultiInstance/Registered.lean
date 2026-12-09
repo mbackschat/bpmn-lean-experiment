@@ -211,7 +211,7 @@ theorem framed_phases : Laws.Step.Phases Framed :=
 
 /-- Clearing an input's journal, intents, draft and writes keeps `Framed`. -/
 theorem framed_reset {program : Program} {s : State} (holds : Framed program s) (committed : Laws.State.Committed s) :
-    Framed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    Framed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } :=
   ⟨Laws.State.reset_wellFormed holds.1 committed, holds.2.carry (.equal rfl rfl rfl rfl)⟩
 
 /-- A start's fresh instance runs no body. -/
@@ -370,7 +370,6 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
   signalBegin s request formed fits anchored kept := ⟨(runsFramed_frameAlongside program).signalBegin s
     request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
     fun apart => (kept.2 apart).signalBegin kept.1.owns fits.1 fits.2⟩
-  takeCompletion s kept := ⟨(runsFramed_frameAlongside program).takeCompletion s kept.1, fun apart => (kept.2 apart).takeCompletion⟩
   enterScope s element parent locals owner formed stands anchored kept :=
     ⟨(runsFramed_frameAlongside program).enterScope s element parent locals owner formed stands
       (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
@@ -623,7 +622,7 @@ theorem composed_contract {below : Issue → Issue → Prop} : Laws.Step.HookCon
 
 /-- Clearing an input's journal, intents, draft and writes keeps `Composed`. -/
 theorem composed_reset {below : Issue → Issue → Prop} {program : Program} {s : State} (holds : Composed below program s) (committed : Laws.State.Committed s) :
-    Composed below program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    Composed below program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } :=
   ⟨Laws.State.reset_wellFormed holds.1 committed, ⟨holds.2.1.1.carry (.equal rfl rfl rfl rfl), fun apart =>
     (holds.2.1.2 apart).unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending => .inl pending⟩,
     holds.2.2.same (fun _ issued => issued) rfl rfl rfl⟩

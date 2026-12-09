@@ -90,6 +90,8 @@ structure Enters (before after : State) (entry : ScopeOccurrence) (locals : List
   positionTabled : ∀ unit index, entry.position = .fresh unit index → after.issued[Issue.fresh unit index]? = some .position
   /-- Entering issues no activation. -/
   slotsFrom : ∀ (issue : Issue) (slot : ActivationSlot), after.issued[issue]? = some (.activation slot) → before.issued[issue]? = some (.activation slot)
+  /-- Entering takes no order position: the scope occurrence's position is a fresh issue. -/
+  nextOrder : after.nextOrder = before.nextOrder := by exact rfl
 
 /-- The item list stays: the item map does (`itemMap`). -/
 theorem Enters.items {before after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
@@ -341,7 +343,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       (fun k v found => let was := enters.slots.held k v found; ⟨was, idsGrow _ (formed.covered.held k v was).2.1⟩)
       (fun k v found => let was := enters.slots.records found; ⟨was, idsGrow _ (formed.covered.bodies k v was).1⟩)
       enters.marks (fun request queued => formed.covered.begins request ((queuedEq request).mp queued)) countedEq
-      enters.compensationMarks⟩
+      enters.compensationMarks (Nat.le_of_eq enters.nextOrder.symm)⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)

@@ -224,8 +224,9 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
           (s.subtree le scope)
         touchedBodies := s.slots.touchedBodies
         compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
-          retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope) }
-        instances := s.slots.instances.filter (!((s.subtree le scope).filter (· != scope)).contains ·.root) }
+          retained := s.slots.compensation.retained.filter fun _ record =>
+            !((s.subtree le scope).filter (· != scope)).contains record.scope }
+        instances := s.slots.instances.filter fun root _ => !((s.subtree le scope).filter (· != scope)).contains root }
       draft
       calledIn := countUnmark s.calledIn (s.calledBelow scope)
       leftInstances := leftRecord s.leftInstances (s.calledBelow scope)
@@ -288,8 +289,8 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
         heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held
         multiInstanceMap := clearRuns (fun body => (s.scopeOf? body).bind (·.occurrence)) s.slots.multiInstanceMap (s.subtree le scope)
         compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
-          retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope) }
-        instances := s.slots.instances.filter (!((s.subtree le scope).filter (· != scope)).contains ·.root) }
+          retained := s.slots.compensation.retained.filter fun _ record => !((s.subtree le scope).filter (· != scope)).contains record.scope }
+        instances := s.slots.instances.filter fun root _ => !((s.subtree le scope).filter (· != scope)).contains root }
       draft, calledIn := countUnmark s.calledIn (s.calledBelow scope)
       leftInstances := leftRecord s.leftInstances (s.calledBelow scope)
       busyCount := busyUnmark s.busyCount ((tokensTake s.tokensIn (s.subtree le scope)).2.2 ++
@@ -459,7 +460,7 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
       marks := fun k mark => by simpa [State.clearInside, State.recordCancelled, featureSlotsClear_eq] using mark,
       compensationMarks := by
         simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq]
-        exact ⟨List.filter_sublist, fun _ mark => mark, Nat.min_le_right _ _⟩,
+        exact ⟨fun _ _ found => getElem?_of_filter found, fun _ mark _ => mark, fun _ mark => mark⟩,
       parkedOutside := fun waiting member within => by
         simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, parked_eq, parkedList_filter_outside,
           List.mem_filter] at member
@@ -568,8 +569,8 @@ instance entry. -/
 theorem leaveScope_slots_eq (s : State) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).slots = { (s.clearInside le scope).slots with
       compensation := { (s.clearInside le scope).slots.compensation with
-        retained := (s.clearInside le scope).slots.compensation.retained.filter (·.scope != scope) }
-      instances := (s.clearInside le scope).slots.instances.filter (·.root != scope) } := by
+        retained := (s.clearInside le scope).slots.compensation.retained.filter fun _ record => record.scope != scope }
+      instances := (s.clearInside le scope).slots.instances.erase scope } := by
   simp only [State.leaveScope]
 
 /-- Clearing keeps only Multi-Instance records it had (`clearRuns_sub`). -/
@@ -610,8 +611,8 @@ theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
       variables := (s.clearInside le scope).variables.erase scope
       slots := { (s.clearInside le scope).slots with
         compensation := { (s.clearInside le scope).slots.compensation with
-          retained := (s.clearInside le scope).slots.compensation.retained.filter (·.scope != scope) }
-        instances := (s.clearInside le scope).slots.instances.filter (·.root != scope) }
+          retained := (s.clearInside le scope).slots.compensation.retained.filter fun _ record => record.scope != scope }
+        instances := (s.clearInside le scope).slots.instances.erase scope }
       busyCount := busyUnmark (s.clearInside le scope).busyCount
         (((s.clearInside le scope).scopeMap[scope]?).toList.filterMap (·.parent))
       reachIn := reachUnmark (s.clearInside le scope).reachIn

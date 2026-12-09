@@ -113,7 +113,7 @@ const compensableAfter = (): Json => chain(
 
 test("running the asyncAfter job of a compensable Activity retains no second compensation record", () => {
   const program = compensableAfter();
-  const subjects = (outcome: Outcome): string[] => committedState(outcome).slots.compensation.retained.map((record) => record.subject);
+  const subjects = (outcome: Outcome): string[] => valuesOf(committedState(outcome).slots.compensation.retained).map((record) => record.subject);
   assert.deepEqual(subjects(driveFrom(program, [], complete("A"))), ["A"]);
   assert.deepEqual(subjects(driveFrom(program, [], complete("A"), fire("A"))), ["A"]);
 });

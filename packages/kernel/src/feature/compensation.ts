@@ -61,7 +61,19 @@ import {
   idle,
   instanceOf,
   keyOf,
-  takeCompletion,
+  issuePosition,
+  compareIssue,
+  orderedErase,
+  orderedEntries,
+  orderedFilter,
+  orderedGetD,
+  orderedGet,
+  orderedHas,
+  orderedInsert,
+  orderedValues,
+  type Issue,
+  type Records,
+  compareScopeOccurrenceId,
   signal,
   type Compensable,
   type CompensationRun,
@@ -91,7 +103,7 @@ import {
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
-import { begunChildren, keptRecords } from "./compensation/kept.js";
+import { begunChildren, childRecords, keptRecords, recordsOf } from "./compensation/kept.js";
 
 /** The scope occurrence of the Scope element `occurrence` is; a Call's or Activity's owned scope holds no records that outlive it. */
 function ownedScope(ctx: Ctx, occurrence: Occurrence, state: State): ScopeOccurrence | null {
@@ -143,11 +155,16 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
  * (§13.5.5: "for each instance the dedicated snapshot is restored"; §10.3.8 assigns both to each inner instance); a
  * boundary handler restores none (§13.5.5: it "can only perform black-box compensation"), so it reads the item live.
  */
-/** Lean's `retainedBefore`: the order the readers of the retained records take them in, never their storage order. */
-function retainedBefore(ctx: Ctx): (record: Compensable, other: Compensable) => boolean {
+/**
+ * Lean's `retainedBefore`: the order the readers of the retained records take them in, never their storage order; under
+ * `DeclarationDepthFirst` by completion, through the closure's position order (DC13).
+ */
+function retainedBefore(ctx: Ctx, state: State): (record: Compensable, other: Compensable) => boolean {
   switch (ctx.program.options.branchSchedule) {
-    case BranchSchedule.DeclarationDepthFirst:
-      return (record, other) => record.completion <= other.completion;
+    case BranchSchedule.DeclarationDepthFirst: {
+      const notAfter = ctxPositionLe(ctx, state);
+      return (record, other) => notAfter(record.completion, other.completion);
+    }
     case BranchSchedule.OrderInvariant:
       return (record, other) => {
         const name = (key: OccurrenceKey): OccurrenceName =>
@@ -166,17 +183,17 @@ export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outco
   const owned = ownedScope(ctx, occurrence, state);
   const compensation = state.slots.compensation;
   const isInner = (record: Compensable): boolean => owned !== null && owned.id === record.scope;
-  const inner = mergeSort(compensation.retained.filter(isInner), retainedBefore(ctx));
-  // Moving no record leaves the retained list unwritten, so the commit renames none of it (`retain`'s mark).
+  const inner = mergeSort(orderedValues(compensation.retained).filter(isInner), retainedBefore(ctx, state));
+  // Moving no record leaves the retained records unwritten, so the commit renames none of them (`retain`'s mark).
   if (handler === null && inner.length === 0) return committed(state);
-  const outer = compensation.retained.filter((record) => !isInner(record));
   const element = programElement(ctx.program, occurrence.element);
   const body = ((element === null ? null : elementEnvelope(element))?.multiInstance ?? null) !== null;
   const grouped = (ctx.program.options.implicitCompensation === ImplicitCompensation.EverySubProcess || body) && inner.length > 0;
+  const taken = inner.map((record) => record.completion);
   if (handler === null && !grouped) {
-    return committed(retain(state, outer, inner.map((record) => ({ ...record, scope: target }))));
+    return committed(retain(state, taken, inner.map((record) => ({ ...record, scope: target }))));
   }
-  const [issued, completion] = takeCompletion(state);
+  const [issued, completion] = issuePosition(state);
   const handlerElement = handler === null ? null : programElement(ctx.program, handler);
   const inside = handler === null || (handlerElement !== null && elementHeader(handlerElement).parent === occurrence.element);
   const locals = (scope: ScopeOccurrenceId): Compensable["snapshot"] => ownVariableSet(issued, scope);
@@ -184,28 +201,29 @@ export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outco
   const iteration = isInstance(ctx, occurrence, issued) ? variableList(locals(occurrence.scope)) : [];
   const snapshot = !inside ? null : iteration.reduce((kept, [name, value]) => insertVariableIfNew(kept, name, value), own);
   const record: Compensable = {
-    subject: occurrence.element, handler, scope: target, occurrence: keyOf(issued, occurrence), completion, closure: issued.completionBase, snapshot,
-    children: inner.flatMap(keptRecords),
+    subject: occurrence.element, handler, scope: target, occurrence: keyOf(issued, occurrence), completion, closure: issued.completionBase, rank: ctx.issueRank(issued.issued, completion), snapshot,
+    children: childRecords(inner.flatMap(keptRecords)),
   };
-  return committed(retain(issued, outer, [record]));
+  return committed(retain(issued, taken, [record]));
+}
+
+/** Lean's `rankBefore`: whether a completion's place in its closure's run order (`Compensable.rank`) comes strictly first. */
+function rankBefore(rank: readonly [number, number], other: readonly [number, number]): boolean {
+  return rank[0] < other[0] || (rank[0] === other[0] && rank[1] < other[1]);
 }
 
 /**
- * Whether `record` completed before `other` in the order §13.5.5 reads: under `BranchSchedule.OrderInvariant` a record of
- * an earlier closure first, and of one closure the one whose subject the other's structurally follows
- * (`structurallyBefore`, DC15 (c), candidate (iii)), so no schedule changes it, and two records the structural order
- * leaves unordered, one subject's included, have no order (I1 (d)); under `DeclarationDepthFirst` in the order they
- * completed, as CIB numbers them.
+ * Whether `record` completed before `other` in the order §13.5.5 reads: a record of an earlier closure first; of one
+ * closure the one of the earlier place in the closure's run order (`rank`, DC13), which under `DeclarationDepthFirst`
+ * is the order they completed in, as CIB numbers them, and under `OrderInvariant` ties; and of one place the one whose
+ * subject the other's structurally follows (`structurallyBefore`, DC15 (c), candidate (iii)), so under
+ * `OrderInvariant` no schedule changes it, and two records the structural order leaves unordered, one subject's
+ * included, have no order (I1 (d)). The schedule's choice is `Ctx.issueRank`'s, made where the record is stamped.
  */
-function completedBefore(program: Program, record: Compensable, other: Compensable): boolean {
-  switch (program.options.branchSchedule) {
-    case BranchSchedule.OrderInvariant:
-      return record.closure < other.closure ||
-        (record.closure === other.closure && structurallyBefore(program, record.subject, other.subject));
-    case BranchSchedule.DeclarationDepthFirst:
-      return record.completion < other.completion;
-  }
-  return assertNever(program.options.branchSchedule);
+function completedBefore(ctx: Ctx, record: Compensable, other: Compensable): boolean {
+  return record.closure < other.closure || (record.closure === other.closure &&
+    (rankBefore(record.rank, other.rank) ||
+      (record.rank[0] === other.rank[0] && record.rank[1] === other.rank[1] && structurallyBefore(ctx.program, record.subject, other.subject))));
 }
 
 /**
@@ -219,7 +237,7 @@ function precedes(ctx: Ctx, record: Compensable, other: Compensable): boolean {
   const subject = programElement(ctx.program, record.subject);
   const boundaries = ((subject === null ? null : elementEnvelope(subject))?.boundaries ?? []).map((boundary) => boundary.id);
   return (record.subject !== other.subject && flowReaches(ctx.program, boundaries, other.subject)) ||
-    (completedBefore(ctx.program, record, other) &&
+    (completedBefore(ctx, record, other) &&
       (record.subject === other.subject || flowReaches(ctx.program, [record.subject], other.subject) ||
         meets(subjectData(ctx.program, other.subject).reads, subjectData(ctx.program, record.subject).writes)));
 }
@@ -248,12 +266,13 @@ function isRun(scope: ScopeOccurrenceId, trigger: OccurrenceName): (run: Compens
 }
 
 /**
- * Lean's `joinsOf`: the completion numbers of `records` whose handler waits for two or more of the others (`precedes`),
- * whose start is readiness work under `orderInvariant` (DC30, `CompensationRun.joins`).
+ * Lean's `joinsOf`: the completion positions of `records` whose handler waits for two or more of the others (`precedes`),
+ * each with its readiness ordinal, its place among them in `records`' order, the run's record order (`retainedBefore`):
+ * their start is readiness work under `orderInvariant` (DC30, `CompensationRun.joins`).
  */
-function joinsOf(ctx: Ctx, records: readonly Compensable[]): readonly number[] {
+function joinsOf(ctx: Ctx, state: State, records: readonly Compensable[]): Records<number> {
   return records.filter((record) => records.filter((other) => precedes(ctx, record, other)).length >= 2)
-    .map((record) => record.completion);
+    .reduce<Records<number>>((joins, record, ordinal) => orderedInsert(joins, record.completion, ordinal, compareIssue), null);
 }
 
 /** Lean's `unhold`: `state` with the handler context `context` no longer running in `owner`. */
@@ -268,37 +287,40 @@ function leaveContext(ctx: Ctx, context: ScopeOccurrenceId, owner: CompensationR
 
 /**
  * Lean's `newlyReady`: the joins of `run` that may start and whose readiness is not yet queued, under `orderInvariant`
- * (DC30): each starts in a readiness unit of its own, keyed by its index in the joins, never in whichever handler's
- * completion the closure ran last; none under `declarationDepthFirst`, where CIB starts it in the operation that ends its
- * last predecessor.
+ * (DC30): each starts in a readiness unit of its own, keyed by its readiness ordinal in the joins, in that order, never in
+ * whichever handler's completion the closure ran last; none under `declarationDepthFirst`, where CIB starts it in the
+ * operation that ends its last predecessor.
  */
-function newlyReady(ctx: Ctx, run: CompensationRun): readonly number[] {
+function newlyReady(ctx: Ctx, state: State, run: CompensationRun): readonly Issue[] {
   switch (ctx.program.options.branchSchedule) {
     case BranchSchedule.DeclarationDepthFirst:
       return [];
     case BranchSchedule.OrderInvariant: {
-      const remaining = [...run.pending, ...run.running.map(([, record]) => record)];
-      return run.pending.filter((record) => run.joins.includes(record.completion) && !run.readied.includes(record.completion) &&
-        !remaining.some((other) => precedes(ctx, record, other))).map((record) => record.completion);
+      const remaining = [...orderedValues(run.pending), ...orderedValues(run.running)];
+      const newly = orderedValues(run.pending).filter((record) => orderedHas(run.joins, record.completion, compareIssue) &&
+        !orderedHas(run.readied, record.completion, compareIssue) && !remaining.some((other) => precedes(ctx, record, other)))
+        .map((record) => record.completion);
+      const ordinal = (completion: Issue): number => orderedGetD(run.joins, completion, compareIssue, 0);
+      return mergeSort(newly, (completion, other) => ordinal(completion) <= ordinal(other));
     }
   }
   return assertNever(ctx.program.options.branchSchedule);
 }
 
 /** Lean's `marked`: `run` with the joins that may now start marked readied (`newlyReady`). */
-function marked(ctx: Ctx, run: CompensationRun): CompensationRun {
-  return { ...run, readied: [...run.readied, ...newlyReady(ctx, run)] };
+function marked(ctx: Ctx, state: State, run: CompensationRun): CompensationRun {
+  return { ...run, readied: newlyReady(ctx, state, run).reduce((readied, completion) => orderedInsert(readied, completion, true as const, compareIssue), run.readied) };
 }
 
-/** Lean's `joinReady`: the readiness signal of the join of completion number `completion` in `run` (`newlyReady`). */
-function joinReady(run: CompensationRun, completion: number): Signal {
-  return { tag: SignalTag.CompensationReady, scope: run.scope, trigger: run.trigger, ordinal: run.joins.indexOf(completion) };
+/** Lean's `joinReady`: the readiness signal of the join of completion position `completion` in `run`, at its readiness ordinal (`newlyReady`). */
+function joinReady(run: CompensationRun, completion: Issue): Signal {
+  return { tag: SignalTag.CompensationReady, scope: run.scope, trigger: run.trigger, ordinal: orderedGetD(run.joins, completion, compareIssue, 0) };
 }
 
 /**
  * Lean's `ending?`: under `orderInvariant`, the run holding the handler or group context `context` that leaving it ends:
  * nothing else of it is pending or running, so its end, which lands in whichever of its handlers the closure completed
- * last (probe P17 W2), runs as a readiness unit of its own, at the joins' length (`Signal.compensationReady`); the run
+ * last (probe P17 W2), runs as a readiness unit of its own, at the joins' size (`Signal.compensationReady`); the run
  * holds the left context as running until then, so between the two it is neither settled nor ended. `null` under
  * `declarationDepthFirst`, where CIB goes on in the operation that ends the last handler: it signals the waiting thrower
  * there (`PvmExecutionImpl.java:415-426`), which leaves once no compensating execution remains
@@ -310,8 +332,8 @@ function ending(ctx: Ctx, context: ScopeOccurrenceId, state: State): Compensatio
       return null;
     case BranchSchedule.OrderInvariant: {
       const owner = compensationsHolder(state.slots.compensation, context);
-      return owner !== null && owner.pending.length === 0 && owner.running.every(([running]) => running === context)
-        ? owner : null;
+      return owner !== null && orderedSize(owner.pending) === 0 &&
+        orderedSize(orderedErase(owner.running, context, compareScopeOccurrenceId)) === 0 ? owner : null;
     }
   }
   return assertNever(ctx.program.options.branchSchedule);
@@ -320,7 +342,7 @@ function ending(ctx: Ctx, context: ScopeOccurrenceId, state: State): Compensatio
 /** Lean's `holdEnd`: `context` left and its run's end queued as readiness work, the context held until then (`ending`). */
 function holdEnd(ctx: Ctx, context: ScopeOccurrenceId, owner: CompensationRun, state: State): State {
   return signal(leaveScope(state, ctxPositionLe(ctx, state), context),
-    { tag: SignalTag.CompensationReady, scope: owner.scope, trigger: owner.trigger, ordinal: owner.joins.length });
+    { tag: SignalTag.CompensationReady, scope: owner.scope, trigger: owner.trigger, ordinal: orderedSize(owner.joins) });
 }
 
 /**
@@ -335,10 +357,10 @@ function beginHandler(
   const handler = record.handler;
   if (handler === null) {
     const [entered, context] = enterScope(state, record.subject, scope, variableList(record.snapshot), null);
-    const pending = begunChildren(record, context);
+    const pending = mergeSort(begunChildren(record, context), retainedBefore(ctx, entered));
     const nested: CompensationRun = {
-      trigger, scope: context, pending, running: [], leave: null, resume: { tag: ResumeTag.Group, context },
-      joins: joinsOf(ctx, pending), readied: [],
+      trigger, scope: context, pending: recordsOf(pending), running: null, leave: null, resume: { tag: ResumeTag.Group, context },
+      joins: joinsOf(ctx, entered, pending), readied: null,
     };
     const advanced = advance(ctx, context, trigger, storeRun(entered, nested), fuel - 1);
     return advanced.ok ? committed([advanced.value, context]) : advanced;
@@ -350,7 +372,7 @@ function beginHandler(
   }
   const [entered, context] = enterScope(state, handler, scope, variableList(record.snapshot), null);
   const children = begunChildren(record, context);
-  const stored = retain(entered, entered.slots.compensation.retained, children);
+  const stored = retain(entered, [], children);
   return committed([signal(stored, {
     tag: SignalTag.Begin,
     request: beginRequest({ element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, run: scope } }),
@@ -395,34 +417,34 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, st
   const compensation = state.slots.compensation;
   const found = compensationsGet(compensation, { scope, trigger });
   if (found === null) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
-  const run = marked(ctx, found);
-  // Lean's `newlyReady ctx found`, which `marked` appended.
-  const newly = run.readied.slice(found.readied.length);
-  const remaining = [...run.pending, ...run.running.map(([, record]) => record)];
-  const isReady = (record: Compensable): boolean =>
-    !run.readied.includes(record.completion) && !remaining.some((other) => precedes(ctx, record, other));
-  const ready = run.pending.filter(isReady);
-  const waiting = run.pending.filter((record) => !isReady(record));
-  if (run.pending.length === 0 && run.running.length === 0) {
+  const newly = newlyReady(ctx, state, found);
+  const run = marked(ctx, state, found);
+  const remaining = [...orderedValues(run.pending), ...orderedValues(run.running)];
+  const startable = (record: Compensable): boolean =>
+    !orderedHas(run.readied, record.completion, compareIssue) && !remaining.some((other) => precedes(ctx, record, other));
+  const ready = orderedValues(run.pending).filter(startable);
+  if (orderedSize(run.pending) === 0 && orderedSize(run.running) === 0) {
     const ended = eraseRun(state, scope, trigger);
     const left = run.leave === null ? ended : signal(ended, { tag: SignalTag.Cancel, occurrence: run.leave });
     return resumeRun(ctx, left, run.resume, fuel - 1);
   }
   // dynamic-only(interpretation CIB-INT-0047): a dependency cycle needs the retained set, which depends on the run.
-  if (ready.length === 0 && run.running.length === 0 && run.readied.length === 0) return failed(FailureTag.Unsupported, "compensation-dependency-cycle");
+  if (ready.length === 0 && orderedSize(run.running) === 0 && orderedSize(run.readied) === 0) return failed(FailureTag.Unsupported, "compensation-dependency-cycle");
   const ordered = mergeSort(ready, (left, right) =>
     position(ctx, left.subject) < position(ctx, right.subject) ||
-    (position(ctx, left.subject) === position(ctx, right.subject) && right.completion <= left.completion));
+    (position(ctx, left.subject) === position(ctx, right.subject) && ctxPositionLe(ctx, state)(right.completion, left.completion)));
   let current = state;
-  const started: (readonly [ScopeOccurrenceId, Compensable])[] = [];
+  let started = run.running;
   for (const record of ordered) {
     const begun = beginHandler(ctx, run.trigger, scope, current, record, fuel - 1);
     if (!begun.ok) return begun;
     current = begun.value[0];
-    started.push([begun.value[1], record]);
+    started = orderedInsert(started, begun.value[1], record, compareScopeOccurrenceId);
   }
   // A group's nested run joined the runs while its handlers began.
-  const updated: CompensationRun = { ...run, pending: waiting, running: [...run.running, ...started] };
+  const updated: CompensationRun = {
+    ...run, pending: orderedFilter(run.pending, (record) => !startable(record)), running: started,
+  };
   const stored = storeRun(current, updated);
   return committed(newly.reduce((queued, completion) => signal(queued, joinReady(run, completion)), stored));
 }
@@ -477,10 +499,9 @@ export function compensate(
   const compensation = state.slots.compensation;
   const covered = visibleScopes(ctx, state, scope);
   const selects = (record: Compensable): boolean => covered.includes(record.scope) && (activity === null || activity === record.subject);
-  const selected = mergeSort(compensation.retained.filter(selects), retainedBefore(ctx));
-  const kept = compensation.retained.filter((record) => !selects(record));
+  const selected = mergeSort(orderedValues(compensation.retained).filter(selects), retainedBefore(ctx, state));
   return advance(ctx, scope, trigger,
-    startRun(state, kept, { trigger, scope, pending: selected, running: [], leave, resume, joins: joinsOf(ctx, selected), readied: [] }),
+    startRun(state, { trigger, scope, pending: recordsOf(selected), running: null, leave, resume, joins: joinsOf(ctx, state, selected), readied: null }),
     runBound(ctx, scope));
 }
 
@@ -508,17 +529,17 @@ export function handlerCompleted(ctx: Ctx, occurrence: Occurrence, state: State)
 export function ready(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, ordinal: number, state: State): Outcome {
   const owner = compensationsGet(state.slots.compensation, { scope, trigger });
   if (owner === null) return committed(state);
-  const completion = owner.joins[ordinal];
+  const completion = orderedEntries(owner.joins).find(([, at]) => at === ordinal)?.[0];
   if (completion === undefined) {
-    const [held, ...others] = owner.running;
+    const [held, ...others] = orderedEntries(owner.running);
     if (held === undefined || others.length > 0) return semanticFailure(SemanticCause.Invariant, "compensation-end-unheld");
     return advance(ctx, scope, trigger, unhold(held[0], owner, state), runBound(ctx, scope));
   }
-  const record = owner.pending.find((candidate) => candidate.completion === completion);
+  const record = orderedGet(owner.pending, completion, compareIssue);
   if (record === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-join-missing");
-  if (!owner.readied.includes(completion)) return semanticFailure(SemanticCause.Invariant, "compensation-join-unreadied");
+  if (!orderedHas(owner.readied, completion, compareIssue)) return semanticFailure(SemanticCause.Invariant, "compensation-join-unreadied");
   // No handler joins a run once it began, so a readied join stays unblocked; the order law rests on this check.
-  const remaining = [...owner.pending, ...owner.running.map(([, held]) => held)];
+  const remaining = [...orderedValues(owner.pending), ...orderedValues(owner.running)];
   if (remaining.some((other) => precedes(ctx, record, other))) {
     return semanticFailure(SemanticCause.Invariant, "compensation-join-blocked");
   }
@@ -527,9 +548,9 @@ export function ready(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceNam
   const [current, context] = begun.value;
   const updated: CompensationRun = {
     ...owner,
-    pending: owner.pending.filter((candidate) => candidate.completion !== completion),
-    running: [...owner.running, [context, record]],
-    readied: owner.readied.filter((other) => other !== completion),
+    pending: orderedErase(owner.pending, completion, compareIssue),
+    running: orderedInsert(owner.running, context, record, compareScopeOccurrenceId),
+    readied: orderedErase(owner.readied, completion, compareIssue),
   };
   return committed(storeRun(current, updated));
 }

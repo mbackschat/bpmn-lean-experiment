@@ -152,16 +152,13 @@ structure State where
   the commit numbered on it. Keyed by the slot, process instance first, so one instance's counters are one key range
   the commit prunes when the instance is left (`Step.orderJournal`). Only the commit writes it (`Step.advanceCounters`). -/
   activations : TreeMap ActivationSlot Nat compare := ∅
-  /-- The next compensation completion number (`takeCompletion`), taken in run order as a record completes, which only the
-  sites that order records read. -/
-  nextCompletion : Nat := 1
-  /-- `nextCompletion` when the closure in progress began (`Step.onRunning`), the closure stamp of every record it
-  completes (`Compensable.closure`): records of one closure share it, and a later closure's is greater whenever an
-  earlier one completed a record. -/
+  /-- `nextOrder` when the closure in progress began (`Step.onRunning`), the closure stamp of every record it completes
+  (`Compensable.closure`): records of one closure share it, and a later closure's is greater whenever an earlier one
+  completed a record, since a record's completion is an order position the commit numbers from `nextOrder` (DC13). -/
   completionBase : Nat := 1
-  /-- The counter of issued order positions (DC13): an open item's `position` is the running unit's issue in the
-  position slot (`issuePosition`), numbered from here at commit in the closure's position order (`ClaimSlot.position`),
-  which advances it. -/
+  /-- The counter of issued order positions (DC13): an open item's `position` and a compensation record's `completion`
+  are the running unit's issues in the position slot (`issuePosition`), numbered from here at commit in the closure's
+  position order (`ClaimSlot.position`), which advances it. -/
   nextOrder : Nat := 1
   logicalTimeMs : Nat := 0
   /-- The running micro-step's batch of signals, in the order it queued them; moved into `queuedSignals` like
@@ -295,7 +292,7 @@ def initial (instanceId : String) (variables : List (String × Value)) (business
   { instanceId
     scopeMap := (∅ : ScopeMap).insert root { id := root, element := none, position := 0 }
     variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root (Variables.ofBindings variables)
-    slots := { instances := [{ root, businessKey }] }
+    slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert root { businessKey } }
     draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }] } }
 
 def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : State :=
@@ -309,10 +306,6 @@ def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : Sta
 def deferBegins (state : State) (requests : List BeginRequest) : State :=
   let tokens := (requests.map Token.begin).reverse
   { state with batchTokens := state.batchTokens ++ tokens, busyCount := busyMark state.busyCount (tokens.map (·.busyScope)) }
-
-/-- The next compensation completion number (`nextCompletion`), counted up in run order. -/
-def takeCompletion (state : State) : State × Nat :=
-  ({ state with nextCompletion := state.nextCompletion + 1 }, state.nextCompletion)
 
 /-- The one issuer of every identity inside a closure (DC12): the running unit's next issue, recorded in the issue table
 with the slot it takes its committed ordinal in at commit. -/
@@ -648,7 +641,7 @@ Call bound (its `slots.instances` entry), not the Call Activity's, since a calle
 (BPMN 2.0.2 §13.3.4); otherwise the children of its element. -/
 def childrenOf (state : State) (program : Program) (scope : ScopeOccurrenceId) : List Element :=
   let occurrence := state.scopeOf? scope
-  let bound := (state.slots.instances.find? (·.root == scope)).bind (·.definition)
+  let bound := state.slots.instances[scope]?.bind (·.definition)
   match occurrence.bind (·.calledInstance), bound with
   | some _, some definition =>
     ((program.processes.find? (·.definition == definition)).map program.processChildren).getD []

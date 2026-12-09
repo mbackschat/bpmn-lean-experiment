@@ -549,7 +549,7 @@ theorem first_journalled (contract : HookContract hooks inv) (phases : ClosurePh
 
 /-- An input's start on a committed state queues no token, has run no unit and reports every idle scope occurrence. -/
 theorem reset_unqueued {before start : State} {at? : Option Nat} (committed : Laws.State.Committed before)
-    (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } = .ok start) :
+    (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } = .ok start) :
     start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start := by
   rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact ⟨committed.unqueued, rfl, committed.tracked.of_same rfl rfl rfl⟩
 

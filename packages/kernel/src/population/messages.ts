@@ -6,6 +6,8 @@
 import { MessageNames, assertNever, compareStrings, programPublicId, valueSourceLiteral, type ElementId, type Program } from "../il/types.js";
 import { ctxPositionLe, messageTriggerChannel, type Hooks } from "../hooks.js";
 import {
+  compareScopeOccurrenceId,
+  orderedGet,
   ActivationRole,
   DeliveryTriggerTag,
   InputTag,
@@ -152,7 +154,7 @@ export function messageReceivers(
     const channel = message.tag === MessageAddressTag.Channel ? message.channel : view.name === message.name ? view.channel : null;
     const businessKey = publication.businessKey;
     const keyed = businessKey === null ||
-      state.slots.instances.find((instance) => instance.root === instanceRoot(state, item.scope))?.businessKey === businessKey;
+      orderedGet(state.slots.instances, instanceRoot(state, item.scope), compareScopeOccurrenceId)?.businessKey === businessKey;
     // A wait the business key excludes is not reached, so its key is never evaluated.
     if (channel === null || !keyed) continue;
     const accepts = hooks.correlates(ctx, item, channel, publication.criteria, state);

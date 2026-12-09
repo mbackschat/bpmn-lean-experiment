@@ -416,7 +416,7 @@ structure PipelineFrame (before after : State) : Prop where
   scopes : after.scopes = before.scopes
   begun : ∀ occurrence ∈ before.occurrences, occurrence.begun = true → occurrence ∈ after.occurrences
   items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems
-  instances : ∀ entry ∈ after.slots.instances, entry ∈ before.slots.instances
+  instances : Laws.State.Keyed.Sub after.slots.instances before.slots.instances
 
 /-- What each hook must keep of `inv`, given what `Step` establishes before it calls the hook: the occurrence it hands
 over stands (a begun occurrence, an idle scope occurrence's owner, a parked join's latest occurrence, the completing
@@ -833,7 +833,7 @@ structure StateFacts : Prop where
     (state.reserve element scope).1.slots.instances = state.slots.instances
   /-- Removing an occurrence keeps no scope occurrence and no instance entry it did not have. -/
   removeOccurrence : ∀ (state : State) le id, (∀ entry ∈ (state.removeOccurrence le id).scopes, entry ∈ state.scopes) ∧
-    ∀ entry ∈ (state.removeOccurrence le id).slots.instances, entry ∈ state.slots.instances
+    Laws.State.Keyed.Sub (state.removeOccurrence le id).slots.instances state.slots.instances
   /-- A variable write or removal changes no scope occurrence, occurrence or open item. -/
   setVariable : ∀ (state : State) target name value, (state.setVariable target name value).scopes = state.scopes ∧
     (state.setVariable target name value).occurrences = state.occurrences ∧

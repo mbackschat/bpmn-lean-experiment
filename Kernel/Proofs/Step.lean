@@ -678,8 +678,8 @@ theorem compensationOps : Laws.Compensation.CompensationOps program (Laws.State.
     rcases Former.instanceLinked_present formed linked with same | ⟨-, there⟩
     · exact same ▸ Former.present_issued formed (formed.owned.occurrenceScopes occurrence member)
     · exact Former.present_issued formed there
-  takeCompletion _ formed := Laws.State.takeCompletion_wellFormed formed
-  issued state := by rw [Laws.State.takeCompletion_eq]; exact ⟨rfl, rfl, rfl, rfl⟩
+  issuePosition _ formed := Laws.State.issuePosition_wellFormed formed
+  issued state := by rw [Laws.State.issuePosition_eq]; exact ⟨rfl, rfl, rfl, rfl⟩
   fail _ _ formed := queue_wellFormed formed (by simp [Queueable])
 
 /-- The compensation runs' operations record (`Laws.Compensation.RunsOps`) of `WellFormed`. -/

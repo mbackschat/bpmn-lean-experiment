@@ -32,7 +32,7 @@ export {
   type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput,
 } from "./state/input.js";
 import {
-  type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
+  type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
@@ -51,7 +51,7 @@ export {
   type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
 };
 export {
-  type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
+  type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
@@ -290,17 +290,17 @@ export interface State {
    */
   readonly issued: IssueTable;
   readonly activations: OrderedMap<ActivationSlot, number>;
-  /** The next compensation completion number (`takeCompletion`), taken in run order as a record completes. */
-  readonly nextCompletion: number;
   /**
-   * `nextCompletion` when the closure in progress began (`step.ts`'s `onRunning`), the closure stamp of every record it
+   * `nextOrder` when the closure in progress began (`step.ts`'s `onRunning`), the closure stamp of every record it
    * completes (`Compensable.closure`): records of one closure share it, and a later closure's is greater whenever an
-   * earlier one completed a record.
+   * earlier one completed a record, since a record's completion is an order position the commit numbers from `nextOrder`
+   * (DC13).
    */
   readonly completionBase: number;
   /**
-   * The counter of issued order positions (DC13): an open item's `position` is the running unit's issue in the position
-   * slot (`issuePosition`), numbered from here at commit in the closure's position order, which advances it.
+   * The counter of issued order positions (DC13): an open item's `position` and a compensation record's `completion` are
+   * the running unit's issues in the position slot (`issuePosition`), numbered from here at commit in the closure's
+   * position order, which advances it.
    */
   readonly nextOrder: number;
   readonly logicalTimeMs: number;
@@ -416,7 +416,6 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     issuing: null,
     issueNext: 0,
     issued: null, activations: null,
-    nextCompletion: 1,
     completionBase: 1,
     nextOrder: 1,
     logicalTimeMs: 0,
@@ -429,8 +428,8 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       parked: null, parkedIndex: null, parkedBy: null, touchedBodies: null,
       held: null,
       multiInstances: null,
-      compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null, touchedRuns: null, touchedRetained: 0 },
-      instances: [{ root, businessKey, definition: null }],
+      compensation: { retained: null, runs: null, holders: null, resumes: null, triggers: null, touchedRuns: null, touchedRetained: null },
+      instances: orderedInsert(null, root, { businessKey, definition: null }, compareScopeOccurrenceId),
     },
     failure: null,
     journal: [],
@@ -475,11 +474,6 @@ export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurre
 export function deferBegins(state: State, requests: readonly BeginRequest[]): State {
   const deferred = requests.map((request): Token => ({ tag: TokenTag.Begin, request, scope: request.scope })).reverse();
   return { ...state, batchTokens: [...state.batchTokens, ...deferred], busyCount: busyMark(state.busyCount, deferred.map((token) => token.scope)) };
-}
-
-/** The next compensation completion number (`nextCompletion`), counted up in run order. */
-export function takeCompletion(state: State): readonly [State, number] {
-  return [{ ...state, nextCompletion: state.nextCompletion + 1 }, state.nextCompletion];
 }
 
 /**
@@ -867,7 +861,7 @@ export function enterScope(
  */
 export function childrenOf(state: State, program: Program, scope: ScopeOccurrenceId): readonly Element[] {
   const occurrence = scopeOf(state, scope);
-  const bound = state.slots.instances.find((entry) => entry.root === scope)?.definition ?? null;
+  const bound = orderedGet(state.slots.instances, scope, compareScopeOccurrenceId)?.definition ?? null;
   if (occurrence !== null && occurrence.calledInstance !== null && bound !== null) {
     const process = program.processes.find((candidate) => definitionRefEquals(candidate.definition, bound));
     return process === undefined ? [] : programProcessChildren(program, process);

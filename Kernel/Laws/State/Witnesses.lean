@@ -49,7 +49,7 @@ def startFact (occurrence : Occurrence) : StartedFact :=
 
 def armedState (kind : OpenKind) : State :=
   { sample kind with
-    occurrenceMap := armedOccurrences, nextCompletion := 8,
+    occurrenceMap := armedOccurrences, nextOrder := 8,
     occurrenceOrdinals := sampleCounters.insert { parent := processRoot, element := ⟨"Timer"⟩ } 1,
     draft := { started := [startFact innerTask, startFact outerTask] } }
 
@@ -284,14 +284,14 @@ def subTrigger : OccurrenceName :=
 
 /-- A compensation run in `scope` whose one handler runs in the context `subScope`. -/
 def handlerRun (scope : ScopeOccurrenceId) : CompensationRun :=
-  { trigger := subTrigger, scope, pending := [], leave := none, resume := none,
-    running := [(subScope, { subject := ⟨"Sub"⟩, handler := some ⟨"Undo"⟩, scope := processRoot
-                             occurrence := { processInstanceId := .named "I", element := ⟨"Sub"⟩, activation := 1
-                                             role := .element } })] }
+  { trigger := subTrigger, scope, pending := ∅, leave := none, resume := none,
+    running := (∅ : TreeMap ScopeOccurrenceId Compensable compare).insert subScope
+      { subject := ⟨"Sub"⟩, handler := some ⟨"Undo"⟩, scope := processRoot
+        occurrence := { processInstanceId := .named "I", element := ⟨"Sub"⟩, activation := 1, role := .element } } }
 
 /-- A handler context standing below another scope occurrence than its run's breaks `RunPlaced`. -/
 theorem misplaced_handler_rejected (kind : OpenKind) : ¬ RunPlaced (sample kind) (handlerRun subScope) := fun placed => by
-  have := (placed.2 subScope (by simp [handlerRun])).2 childScope (by simp [sample]) rfl
+  have := (placed.2 subScope (by simp [handlerRun, Std.ExtTreeMap.mem_keys])).2 childScope (by simp [sample]) rfl
   simp [childScope, subScope, handlerRun] at this
 
 /-- A compensation that ends by completing the unbegun reservation `timerKey` breaks `Resumable`. -/

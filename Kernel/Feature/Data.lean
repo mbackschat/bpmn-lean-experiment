@@ -193,7 +193,7 @@ def write (ctx : Ctx) (rule : WriteRule) (scope : ScopeOccurrenceId) (state : St
     | some owner => .ok (state.setVariable owner name value)
     | none =>
       let root := state.instanceRoot scope
-      let definition := (state.slots.instances.find? (·.root == root)).bind (·.definition)
+      let definition := state.slots.instances[root]?.bind (·.definition)
       if ctx.program.declares definition name then .ok (state.setVariable root name value)
       else
         match ctx.program.options.undeclaredWrite with

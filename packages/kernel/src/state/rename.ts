@@ -14,7 +14,7 @@ import {
   orderedInsert, occurrenceList, heldList, type ReportList, type RunMap, runList, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
   scopeList, itemList, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
   parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach, compareInstanceName, runTriggersOf,
-  type CompensationRun, type Compensations, compareRunKey, compensationsMoveRuns, compareOccurrenceKey, keyOf, refsOf,
+  type CompensableChild, type InstanceData, type Records, compareIssue, type CompensationRun, type Compensations, compareRunKey, compensationsMoveRuns, compareOccurrenceKey, keyOf, refsOf,
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
 import { calledNames, countMark, countUnmark, idleSeedOf, itemByElement, itemsDrop, itemsOf, itemsPut, ownersDrop, ownersOf, ownersPut } from "./busy.js";
@@ -60,9 +60,22 @@ function renameFailure(rename: Rename, failure: InstanceFailure): InstanceFailur
     related: failure.related.map(([role, name]) => [role, renameName(rename, name)] as const) };
 }
 
+/**
+ * Lean's `renameRecords`: records keyed by their completion positions, each key and record renamed: a fresh position
+ * takes the committed number the commit gave it, and renamed positions stay distinct, so no two records meet under one key.
+ */
+function renameRecords<V, W>(rename: Rename, records: Records<V>, change: (value: V) => W): Records<W> {
+  return orderedEntries(records).reduce<Records<W>>(
+    (renamed, [completion, value]) => orderedInsert(renamed, rename(completion), change(value), compareIssue), null);
+}
+
+function renameChild(rename: Rename, child: CompensableChild): CompensableChild {
+  return { ...child, occurrence: renameKey(rename, child.occurrence), completion: rename(child.completion), group: child.group.map(rename) };
+}
+
 function renameCompensable(rename: Rename, record: Compensable): Compensable {
   return { ...record, scope: renameScope(rename, record.scope), occurrence: renameKey(rename, record.occurrence),
-    children: record.children.map((child) => ({ ...child, occurrence: renameKey(rename, child.occurrence) })) };
+    completion: rename(record.completion), children: renameRecords(rename, record.children, (child) => renameChild(rename, child)) };
 }
 
 function renameResume(rename: Rename, resume: Resume): Resume {
@@ -135,16 +148,18 @@ function renameParkedIndex(rename: Rename, issued: IssueTable, parked: ParkedMap
 /** Lean's `renameRun`: a compensation run renamed by `rename`. */
 function renameRun(rename: Rename, run: CompensationRun): CompensationRun {
   return {
-    ...run, scope: renameScope(rename, run.scope), trigger: renameName(rename, run.trigger), pending: run.pending.map((record) => renameCompensable(rename, record)),
-    running: run.running.map(([context, record]) => [renameScope(rename, context), renameCompensable(rename, record)] as const),
+    ...run, scope: renameScope(rename, run.scope), trigger: renameName(rename, run.trigger), pending: renameRecords(rename, run.pending, (record) => renameCompensable(rename, record)),
+    running: orderedEntries(run.running).reduce<OrderedMap<ScopeOccurrenceId, Compensable>>((renamed, [context, record]) =>
+      orderedInsert(renamed, renameScope(rename, context), renameCompensable(rename, record), compareScopeOccurrenceId), null),
     leave: run.leave === null ? null : renameId(rename, run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
+    joins: renameRecords(rename, run.joins, (ordinal) => ordinal), readied: renameRecords(rename, run.readied, (mark) => mark),
   };
 }
 
 /**
  * Lean's `renameSlots`' compensation slot: only the runs and records the closure wrote (`touchedRunsOf`,
  * `Compensations.touchedRetained`) may hold an identity it issued, so only they move, the runs through the slot's
- * primitives, which shift the indexes at them alone; the marks emptied.
+ * primitives, which shift the indexes at them alone, the records under their renamed keys; the marks emptied.
  */
 function renameCompensations(rename: Rename, compensation: Compensations): Compensations {
   const marks = compensation.touchedRuns;
@@ -153,23 +168,29 @@ function renameCompensations(rename: Rename, compensation: Compensations): Compe
   return {
     ...compensationsMoveRuns(found, found.map((run) => renameRun(rename, run)), compensation),
     retained: renameRetained(rename, compensation),
-    touchedRuns: null, touchedRetained: 0,
+    touchedRuns: null, touchedRetained: null,
   };
 }
 
-/** The retained records with only the trailing ones the closure may have written renamed. */
-function renameRetained(rename: Rename, compensation: Compensations): readonly Compensable[] {
-  const { retained, touchedRetained } = compensation;
-  if (touchedRetained === 0) return retained;
-  const kept = retained.length - Math.min(touchedRetained, retained.length);
-  return [...retained.slice(0, kept), ...retained.slice(kept).map((record) => renameCompensable(rename, record))];
+/**
+ * Lean's `renameRetained`: the retained records with the ones the closure wrote (`Compensations.touchedRetained`),
+ * found from the smaller of the records and the marks (`touchedRetainedOf`), renamed under their renamed completions;
+ * every other record keeps its committed key.
+ */
+function renameRetained(rename: Rename, compensation: Compensations): Records<Compensable> {
+  const marks = compensation.touchedRetained;
+  const found = touchedFound((completion) => orderedHas(marks, completion, compareIssue), orderedSize(marks),
+    () => orderedEntries(marks).map(([completion]) => completion), compensation.retained, compareIssue);
+  return moveFound(found, found.map(([completion, record]) => [rename(completion), renameCompensable(rename, record)] as const),
+    compensation.retained, compareIssue);
 }
 
 /** Lean's `renameSlots`' walk of the families no index bounds: the compensation slot's marked part and the called instances. */
 function renameWalked(rename: Rename, slots: FeatureSlots): Pick<FeatureSlots, "compensation" | "instances"> {
   return {
     compensation: renameCompensations(rename, slots.compensation),
-    instances: slots.instances.map((data) => ({ ...data, root: renameScope(rename, data.root) })),
+    instances: orderedEntries(slots.instances).reduce<OrderedMap<ScopeOccurrenceId, InstanceData>>(
+      (renamed, [root, data]) => orderedInsert(renamed, renameScope(rename, root), data, compareScopeOccurrenceId), null),
   };
 }
 

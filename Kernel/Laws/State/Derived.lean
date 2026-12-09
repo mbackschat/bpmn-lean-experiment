@@ -61,7 +61,7 @@ theorem allQueuedTokens_clearInside (s : State) (scope : ScopeOccurrenceId) (kee
 
 /-- Clearing drops scope occurrences and takes no position, whatever it clears. -/
 theorem clearInside_shrinks (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
-    (s.clearInside le scope keep).scopes.Sublist s.scopes ∧ (s.clearInside le scope keep).nextCompletion = s.nextCompletion := by
+    (s.clearInside le scope keep).scopes.Sublist s.scopes ∧ (s.clearInside le scope keep).nextOrder = s.nextOrder := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made]
   refine ⟨?_, rfl⟩
@@ -72,7 +72,8 @@ theorem clearInside_shrinks (s : State) (scope : ScopeOccurrenceId) (keep : List
 own included, and keeps the others in order, the indexes moved with the runs it drops (`Compensations.dropScopes`). -/
 theorem clearInside_compensation (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le scope keep).slots.compensation =
-      { retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope)
+      { retained := s.slots.compensation.retained.filter fun _ record =>
+          !((s.subtree le scope).filter (· != scope)).contains record.scope
         runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope
         holders := (s.slots.compensation.dropScopes (s.subtree le scope)).holders
         resumes := (s.slots.compensation.dropScopes (s.subtree le scope)).resumes
@@ -90,7 +91,8 @@ theorem clearInside_runs (s : State) (scope : ScopeOccurrenceId) (keep : List Oc
 
 theorem clearInside_retained (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le scope keep).slots.compensation.retained =
-      s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope) := by
+      s.slots.compensation.retained.filter fun _ record =>
+        !((s.subtree le scope).filter (· != scope)).contains record.scope := by
   rw [clearInside_compensation]
 
 /-- Leaving a scope occurrence keeps the slots its clearing leaves but the retained compensation records. -/
@@ -104,12 +106,17 @@ theorem leaveScope_slots (s : State) (scope : ScopeOccurrenceId) :
 /-- Leaving a scope occurrence keeps only instance entries the state had, and none rooted at it, so a completed called
 instance leaves no entry behind (DC24, #169). -/
 theorem leaveScope_instances (s : State) (scope : ScopeOccurrenceId) :
-    (s.leaveScope le scope).slots.instances.Sublist s.slots.instances ∧
-      ∀ entry ∈ (s.leaveScope le scope).slots.instances, entry.root ≠ scope := by
+    (∀ (root : ScopeOccurrenceId) (data : InstanceData), (s.leaveScope le scope).slots.instances[root]? = some data →
+      s.slots.instances[root]? = some data) ∧
+      (s.leaveScope le scope).slots.instances.contains scope = false := by
   obtain ⟨_, made⟩ := clearInside_eq s scope []
   rw [leaveScope_slots_eq, made]
-  refine ⟨List.filter_sublist.trans List.filter_sublist, fun entry member => ?_⟩
-  simpa only [ne_eq, bne_iff_ne] using (List.mem_filter.mp member).2
+  refine ⟨fun root data found => getElem?_of_filter (p := fun root _ =>
+    !((s.subtree le scope).filter (· != scope)).contains root) ?_, by simp⟩
+  rw [Std.ExtTreeMap.getElem?_erase] at found
+  split at found
+  · cases found
+  · exact found
 
 /-- Leaving a scope occurrence keeps a sublist of the occurrences. -/
 theorem leaveScope_occurrences (s : State) (scope : ScopeOccurrenceId) :
@@ -133,17 +140,17 @@ in its subtree, and keeps the counters: what a compensation run's release change
 keyed invariant alone. -/
 theorem leaveScope_compensation {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).slots.compensation.retained =
-      (s.slots.compensation.retained.filter fun record =>
-        !((s.subtree le scope).filter (· != scope)).contains record.scope).filter (·.scope != scope) ∧
+      (s.slots.compensation.retained.filter fun _ record =>
+        !((s.subtree le scope).filter (· != scope)).contains record.scope).filter (fun _ record => record.scope != scope) ∧
     (s.leaveScope le scope).slots.compensation.runs = s.slots.compensation.runs.filter (!(s.subtree le scope).contains ·.scope) ∧
     (s.leaveScope le scope).scopes = (s.scopes.filter fun entry =>
       !((s.subtree le scope).filter (· != scope)).contains entry.id).filter (·.id != scope) ∧
-    (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion := by
+    (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextOrder = s.nextOrder := by
   have rest : (s.leaveScope le scope).slots.compensation.retained =
-      (s.slots.compensation.retained.filter fun record =>
-        !((s.subtree le scope).filter (· != scope)).contains record.scope).filter (·.scope != scope) ∧
+      (s.slots.compensation.retained.filter fun _ record =>
+        !((s.subtree le scope).filter (· != scope)).contains record.scope).filter (fun _ record => record.scope != scope) ∧
       (s.leaveScope le scope).slots.compensation.runs = s.slots.compensation.runs.filter (!(s.subtree le scope).contains ·.scope) ∧
-      (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion := by
+      (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextOrder = s.nextOrder := by
     obtain ⟨_, made⟩ := clearInside_eq s scope []
     rw [leaveScope_slots_eq, (leaveScope_eq s scope).1, made, dropScopes_eq]
     refine ⟨rfl, ?_, rfl, rfl⟩
@@ -173,11 +180,11 @@ definition, the top level of the first process of that definition, else the chil
 theorem childrenOf_cases {s : State} {program : Program} {scope : ScopeOccurrenceId} {child : Element}
     (member : child ∈ s.childrenOf program scope) :
     (∃ entry, s.scopeOf? scope = some entry ∧ entry.calledInstance.isSome ∧
-      ∃ bound, s.slots.instances.find? (·.root == scope) = some bound ∧ ∃ definition, bound.definition = some definition ∧
+      ∃ bound, s.slots.instances[scope]? = some bound ∧ ∃ definition, bound.definition = some definition ∧
         ∃ process, program.processes.find? (·.definition == definition) = some process ∧
           child ∈ program.processChildren process) ∨
       (∀ entry, s.scopeOf? scope = some entry → entry.calledInstance.isSome →
-        ∀ bound, s.slots.instances.find? (·.root == scope) = some bound → bound.definition = none) ∧
+        ∀ bound, s.slots.instances[scope]? = some bound → bound.definition = none) ∧
       child ∈ program.children ((s.scopeOf? scope).bind (·.element)) := by
   rw [childrenOf_eq] at member
   split at member

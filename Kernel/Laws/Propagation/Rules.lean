@@ -332,7 +332,7 @@ theorem boundaryFire_keeps {program : Program} {inv : State → Prop} (ops : Pro
         exact ⟨ops.cancel _ _ holds, ops.signalOccurrences _ _, anchored.weaken holds
           (Laws.State.signal_grows _ _)
           (fun _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).1] at inside)
-          (fun _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).2] at inside)⟩
+          (fun _ _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).2] at inside)⟩
     · exact ⟨holds, rfl, anchored⟩
   exact ⟨ops.occur _ _ _ _ _ _ interrupted.1 bounded
       (.inl ⟨interrupted.2.2, fun _ same flow inside => by cases same; exact listed flow inside⟩),

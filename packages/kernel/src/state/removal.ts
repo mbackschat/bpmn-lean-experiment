@@ -5,7 +5,7 @@
  * layer, above `state.ts`, whose callers import it directly.
  */
 import {
-  busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
+  orderedFilter, busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
   occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
   parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope, calledRoot,
@@ -198,9 +198,9 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
       ...cleared.slots,
       compensation: {
         ...cleared.slots.compensation,
-        retained: cleared.slots.compensation.retained.filter((record) => record.scope !== scope),
+        retained: orderedFilter(cleared.slots.compensation.retained, (record) => record.scope !== scope),
       },
-      instances: cleared.slots.instances.filter((instance) => instance.root !== scope),
+      instances: orderedErase(cleared.slots.instances, scope, compareScopeOccurrenceId),
     },
   };
 }

@@ -424,6 +424,57 @@ theorem compacts_issued {start : State} {log : RunLog} {s t : State} (ran : comp
 
 /-! ## The renaming is injective on standing keys -/
 
+/-- Two history keys under one standing parent whose last segments rename alike are one: a committed sibling is below
+its slot's counter, which a fresh one is renamed at or above, and two fresh siblings take different ordinals
+(`assign_apart`). The head step of `rename_inj`, which needs no standing key below the parent. -/
+theorem rename_sibling {start : State} {log : RunLog} {s : State} {H : ScopeOccurrenceId → Prop} (history : ScopeHistory s H)
+    (counted : CountersFrom start s) {c c' : ScopeSegment} {d : List ScopeSegment} (cheld : H (.ofSegments (c :: d)))
+    (zheld : H (.ofSegments (c' :: d))) (dstand : ScopeOccurrenceId.ofSegments d ∈ standingKeys s)
+    (elements : c'.element = c.element)
+    (ordinals : commitRenaming schedule start log s c'.ordinal = commitRenaming schedule start log s c.ordinal) : c = c' := by
+    -- A committed key against a fresh one of the same slot: the fresh one's ordinal is at or above the counter, which
+    -- the committed one is below.
+    have mixed : ∀ (x y : ScopeSegment) {k : Nat} {u : UnitKey} {i : Nat}, H (.ofSegments (x :: d)) →
+        H (.ofSegments (y :: d)) → x.element = y.element → x.ordinal = .committed k → y.ordinal = .fresh u i →
+        commitRenaming schedule start log s x.ordinal = commitRenaming schedule start log s y.ordinal → False := by
+      intro x y k u i xheld yheld el xk yf same
+      obtain ⟨m, _, parts⟩ := fresh_head (schedule := schedule) (start := start) (log := log) history yheld yf
+      obtain ⟨got, _, low, _⟩ := parts
+      have xl := history.layered _ xheld
+      rw [ScopeOccurrenceId.ofSegments_segments] at xl
+      have committedParent := xl.1 (by rw [xk]; simp)
+      have base : s.scopeOrdinals.getD { parent := .ofSegments d, element := y.element } 0 ≤
+          slotBase start (.scope { parent := .ofSegments d, element := y.element }) := by
+        simpa [slotBase_eq, fresh_of_committed committedParent]
+          using counted.scopes { parent := .ofSegments d, element := y.element }
+      have lt := history.below x d k xheld xk dstand
+      rw [xk, got] at same
+      have km : k = m := Issue.committed.inj (by simpa [commitRenaming, renameBy_committed, renameBy_fresh] using same)
+      have low := Nat.le_trans base low
+      rw [← el, ← km] at low
+      exact Nat.lt_irrefl _ (Nat.lt_of_le_of_lt low lt)
+    obtain ⟨element, ordinal⟩ := c
+    obtain ⟨element', ordinal'⟩ := c'
+    simp only at elements ordinals
+    subst elements
+    congr 1
+    cases ordinal with
+    | committed k =>
+      cases ordinal' with
+      | committed k' => simpa [commitRenaming, renameBy_committed, renameBy_fresh] using ordinals.symm
+      | fresh u i => exact (mixed _ _ cheld zheld rfl rfl rfl ordinals.symm).elim
+    | fresh u i =>
+      cases ordinal' with
+      | committed k' => exact (mixed _ _ zheld cheld rfl rfl rfl ordinals).elim
+      | fresh u' i' =>
+        have one := history.tabled _ d u i cheld rfl
+        have two := history.tabled _ d u' i' zheld rfl
+        obtain ⟨n, _, got, _⟩ := assign_took (schedule := schedule) (start := start) (log := log) one (fun _ held => nomatch held)
+        obtain ⟨n', _, got', _⟩ := assign_took (schedule := schedule) (start := start) (log := log) two (fun _ held => nomatch held)
+        have equal : n' = n := by
+          simpa [commitRenaming, renameBy_committed, renameBy_fresh, got, got'] using ordinals
+        exact assign_apart (schedule := schedule) (start := start) (log := log) one two (fun _ held => nomatch held) (by rw [got, got', equal])
+
 /-- **The renaming is injective between history keys and standing keys**: committed keys keep their ordinals, a fresh
 key takes one at or above its slot's counter, which every committed sibling under a standing parent is below, and two
 fresh keys of one slot take different ordinals (`assign_apart`). Two keys neither of which stands may rename alike: a
@@ -465,49 +516,7 @@ theorem rename_inj {start : State} {log : RunLog} {s : State} {H : ScopeOccurren
       have := congrArg ScopeSegment.element cc; simpa [renameSegment] using this
     have ordinals : commitRenaming schedule start log s c'.ordinal = commitRenaming schedule start log s c.ordinal := by
       have := congrArg ScopeSegment.ordinal cc; simpa [renameSegment] using this
-    -- A committed key against a fresh one of the same slot: the fresh one's ordinal is at or above the counter, which
-    -- the committed one is below.
-    have mixed : ∀ (x y : ScopeSegment) {k : Nat} {u : UnitKey} {i : Nat}, H (.ofSegments (x :: d)) →
-        H (.ofSegments (y :: d)) → x.element = y.element → x.ordinal = .committed k → y.ordinal = .fresh u i →
-        commitRenaming schedule start log s x.ordinal = commitRenaming schedule start log s y.ordinal → False := by
-      intro x y k u i xheld yheld el xk yf same
-      obtain ⟨m, _, parts⟩ := fresh_head (schedule := schedule) (start := start) (log := log) history yheld yf
-      obtain ⟨got, _, low, _⟩ := parts
-      have xl := history.layered _ xheld
-      rw [ScopeOccurrenceId.ofSegments_segments] at xl
-      have committedParent := xl.1 (by rw [xk]; simp)
-      have base : s.scopeOrdinals.getD { parent := .ofSegments d, element := y.element } 0 ≤
-          slotBase start (.scope { parent := .ofSegments d, element := y.element }) := by
-        simpa [slotBase_eq, fresh_of_committed committedParent]
-          using counted.scopes { parent := .ofSegments d, element := y.element }
-      have lt := history.below x d k xheld xk dstand
-      rw [xk, got] at same
-      have km : k = m := Issue.committed.inj (by simpa [commitRenaming, renameBy_committed, renameBy_fresh] using same)
-      have low := Nat.le_trans base low
-      rw [← el, ← km] at low
-      exact Nat.lt_irrefl _ (Nat.lt_of_le_of_lt low lt)
-    have segments : c = c' := by
-      obtain ⟨element, ordinal⟩ := c
-      obtain ⟨element', ordinal'⟩ := c'
-      simp only at elements ordinals
-      subst elements
-      congr 1
-      cases ordinal with
-      | committed k =>
-        cases ordinal' with
-        | committed k' => simpa [commitRenaming, renameBy_committed, renameBy_fresh] using ordinals.symm
-        | fresh u i => exact (mixed _ _ cheld zheld rfl rfl rfl ordinals.symm).elim
-      | fresh u i =>
-        cases ordinal' with
-        | committed k' => exact (mixed _ _ zheld cheld rfl rfl rfl ordinals).elim
-        | fresh u' i' =>
-          have one := history.tabled _ d u i cheld rfl
-          have two := history.tabled _ d u' i' zheld rfl
-          obtain ⟨n, _, got, _⟩ := assign_took (schedule := schedule) (start := start) (log := log) one (fun _ held => nomatch held)
-          obtain ⟨n', _, got', _⟩ := assign_took (schedule := schedule) (start := start) (log := log) two (fun _ held => nomatch held)
-          have equal : n' = n := by
-            simpa [commitRenaming, renameBy_committed, renameBy_fresh, got, got'] using ordinals
-          exact assign_apart (schedule := schedule) (start := start) (log := log) one two (fun _ held => nomatch held) (by rw [got, got', equal])
+    have segments : c = c' := rename_sibling history counted cheld zheld dstand elements ordinals
     rw [zeq, segments]
 
 /-! ## Occurrence keys across the commit -/

@@ -547,7 +547,7 @@ theorem arm_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx
         have next := subscribe_covers ops ⟨kept.1, kept.2.1⟩
           (.inl (Laws.IL.boundaryOf_envelope found inside))
           (Laws.Flow.Anchored.held queued kept.2.2 (fun _ held => kept.2.1.2.1 ▸ held)
-            (fun _ held => kept.2.1.2.2 ▸ held)
+            (fun _ _ held => kept.2.1.2.2 ▸ held)
             (.inr (.inr (.inr (.inl ⟨located, envelope, locatedIs, has, boundary, inside, rfl⟩))))
             (.inr (.inl ⟨host, Laws.State.mem_allSignals_of heads⟩))) subscribing
         ⟨next.1, next.2, kept.2.2.trans (subscribe_grows (issuer _ kept.1) subscribing)⟩) ran
@@ -577,7 +577,7 @@ theorem armGateway_keeps {inv : State → Prop} {ctx : Ctx} (ops : Subscriptions
       refine (fun next => ⟨next.1, next.2, kept.2.2.trans (subscribe_grows (issuer _ kept.1) subscribing)⟩)
         (subscribe_covers ops ⟨kept.1, kept.2.1⟩ (gatewayArm_reservable arm) ?_ subscribing)
       exact Laws.Flow.Anchored.held queued kept.2.2 (fun _ held => kept.2.1.2.1 ▸ held)
-          (fun _ held => kept.2.1.2.2 ▸ held)
+          (fun _ _ held => kept.2.1.2.2 ▸ held)
           (.inr (.inr (.inr (.inr (.inl ⟨flow, .inl ⟨located, locatedIs, .inr (.inr ⟨_, payload, typed, .inl inside⟩)⟩,
             gatewayArm_target arm⟩)))))
           (.inr (.inr (.inl ⟨occurrence, Laws.State.mem_allSignals_of heads⟩)))
@@ -634,7 +634,7 @@ theorem armScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
     · rename_i start _ found _
       have next := subscribe_covers ops ⟨held.1, held.2.1⟩ (startEvent_reservable found)
         (Laws.Flow.Anchored.held kept held.2.2 (fun _ inside => held.2.1.2.1 ▸ inside)
-          (fun _ inside => held.2.1.2.2 ▸ inside) (startEvent_child found)
+          (fun _ _ inside => held.2.1.2.2 ▸ inside) (startEvent_child found)
           (.inl (.inr (.inr (.inl ⟨scopes ▸ stands, child, inside, named⟩))))) subscribing
       exact ⟨next.1, next.2, held.2.2.trans (subscribe_grows (issuer _ held.1) subscribing)⟩
     · cases subscribing

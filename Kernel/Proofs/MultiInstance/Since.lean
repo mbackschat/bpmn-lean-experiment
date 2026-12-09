@@ -214,9 +214,6 @@ theorem unstarted_alongside (b : State) (program : Program) : Alongside program 
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  takeCompletion s kept := by
-    rw [Laws.State.takeCompletion_eq]
-    exact kept.move (.same rfl rfl rfl (.refl _) rfl)
   enterScope s element parent locals owner formed stands _ kept :=
     kept.move (.ofEnds (Laws.Step.enterScope_frame formed element stands locals owner) (by rw [Laws.State.enterScope_eq]))
   reserve s element _ formed stands _ _ kept := kept.reserve formed stands.mem
@@ -270,9 +267,6 @@ theorem snapshots_frameAlongside (b : State) (program : Program) : StoresAlongsi
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.same rfl
-  takeCompletion s kept := by
-    rw [Laws.State.takeCompletion_eq]
-    exact kept.same rfl
   enterScope s element parent locals owner _ _ _ kept := by
     rw [Laws.State.enterScope_eq]
     exact kept.same rfl
@@ -313,7 +307,6 @@ theorem since_frameAlongside (b : State) (program : Program) :
     signalBegin := fun s request formed fits anchored kept =>
       ⟨one.signalBegin s request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
         two.signalBegin s request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.2⟩) kept.2⟩
-    takeCompletion := fun s kept => ⟨one.takeCompletion s kept.1, two.takeCompletion s kept.2⟩
     enterScope := fun s element parent locals owner formed stands anchored kept =>
       ⟨one.enterScope s element parent locals owner formed stands (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
         two.enterScope s element parent locals owner formed stands (anchored.mono fun _ held => ⟨held.1, held.2.2⟩)
@@ -444,7 +437,7 @@ theorem since_pipelinePhases (b : State) (pipeline : Laws.Step.PipelinePhases We
 every body's occurrence has settled (`Laws.State.SlotsSettled.bodies`) and one record per body occurrence is held. -/
 theorem since_reset {program : Program} {b : State} (formed : WellFormed program b) (committed : Laws.State.Committed b)
     (keyed : RunsKeyed b) :
-    Since b program { b with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := b.nextCompletion } := by
+    Since b program { b with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := b.nextOrder } := by
   refine ⟨Laws.State.reset_wellFormed formed committed, ⟨fun earlier member => (formed.settled.bodies earlier member).1,
     fun earlier member o inside same => (formed.settled.bodies earlier member).2.1 o inside same,
     fun _ _ _ _ _ => by simp⟩, ⟨fun earlier member run inside same => ?_, fun run inside apart => absurd rfl

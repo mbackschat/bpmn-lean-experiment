@@ -25,16 +25,20 @@ structure Raised (before after : State) : Prop where
   itemOrdinals : ∀ occurrence, before.itemOrdinals.getD occurrence 0 ≤ after.itemOrdinals.getD occurrence 0
   /-- K12g: the activation counters only rise. -/
   activations : ∀ slot, before.activationCount slot ≤ after.activationCount slot
+  /-- The position counter only rises, so a committed position below it stays below (`PositionTabled`). -/
+  nextOrder : before.nextOrder ≤ after.nextOrder
 
 theorem Raised.refl (state : State) : Raised state state :=
-  ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
+  ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _,
+    Nat.le_refl _⟩
 
 theorem Raised.trans {a b c : State} (first : Raised a b) (second : Raised b c) : Raised a c :=
   ⟨second.scopes.trans first.scopes, second.occurrences.trans first.occurrences, second.items.trans first.items,
     fun slot => Nat.le_trans (first.scopeOrdinals slot) (second.scopeOrdinals slot),
     fun slot => Nat.le_trans (first.occurrenceOrdinals slot) (second.occurrenceOrdinals slot),
     fun slot => Nat.le_trans (first.itemOrdinals slot) (second.itemOrdinals slot),
-    fun slot => Nat.le_trans (first.activations slot) (second.activations slot)⟩
+    fun slot => Nat.le_trans (first.activations slot) (second.activations slot),
+    Nat.le_trans first.nextOrder second.nextOrder⟩
 
 theorem foldl_raised {β : Type} {g : State → β → State} (step : ∀ state x, Raised state (g state x)) :
     ∀ (entries : List β) (state : State), Raised state (entries.foldl g state)

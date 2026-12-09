@@ -194,10 +194,9 @@ def currentInputs (state : State) (item : OpenItem) (view : WaitView) : WaitView
     let own := state.ownVariables (state.ownScope item.id.occurrence item.scope)
     { view with userTask := some { task with inputs := task.inputs.flatMap fun (name, _) => own.filter (·.1 == name) } }
 
-/-- The called definition of each process instance by its root scope occurrence, the first instance with a root winning
-as a search of `FeatureSlots.instances` would: built once per view, so an open wait looks its definition up by key. -/
+/-- The called definition of each process instance by its root scope occurrence (`FeatureSlots.instances`). -/
 def definitionsByRoot (state : State) : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare :=
-  state.slots.instances.foldl (fun byRoot data => byRoot.insertIfNew data.root data.definition) ∅
+  state.slots.instances.map fun _ data => data.definition
 
 /-- A flow's identifier as its author wrote it, read against `element`, an element of its process. A copy of another
 deployment's process renames its flows as its elements, `<id>@<deploymentId>` (`Admission.Data.origin`; `carriedId` in

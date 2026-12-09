@@ -52,7 +52,7 @@ def CriterionHolds (s : State) (scope root : ScopeOccurrenceId) (publicId : Stri
   match criterion.target with
   | .processVariable name => Binds s root name criterion.expected
   | .localVariable name => Binds s scope name criterion.expected
-  | .businessKey => ∃ data ∈ s.slots.instances, ∃ key, data.root = root ∧ data.businessKey = some key ∧
+  | .businessKey => ∃ data key, s.slots.instances[root]? = some data ∧ data.businessKey = some key ∧
       criterion.expected = .string key
   | .processInstance => criterion.expected = .string publicId
 
@@ -149,7 +149,7 @@ def inner : ScopeOccurrenceId := .ofSegments [{ element := ⟨"Sub"⟩, ordinal 
 
 def rootScope : ScopeOccurrence := { id := root, element := none, position := 0 }
 def innerScope : ScopeOccurrence := { id := inner, element := some ⟨"Sub"⟩, position := 0 }
-def rootData : InstanceData := { root, businessKey := some "k" }
+def rootData : InstanceData := { businessKey := some "k" }
 
 /-- The witness's scope map, named so that a simp set unfolding its entries leaves it whole. -/
 def waitingScopes : ScopeMap := Laws.State.ofScopes [rootScope, innerScope]
@@ -166,7 +166,7 @@ def waiting : State :=
   { instanceId := "p", scopeMap := waitingScopes
     variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root ((∅ : Variables).insert "order" (.int 7 .unknown))
       |>.insert inner ((∅ : Variables).insert "step" (.string "a"))
-    slots := { instances := [rootData] } }
+    slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert root rootData } }
 
 def orderIs (value : Value) : CorrelationMatch := { target := .processVariable "order", expected := value }
 def stepIs (value : Value) : CorrelationMatch := { target := .localVariable "step", expected := value }
@@ -192,7 +192,7 @@ theorem root_of_inner : RootOf waiting inner root := by
 
 theorem conjunction_accepts : Accepts waiting inner root "p" [orderIs (.int 7 .unknown), stepIs (.string "a"), keyIs "k"] true := by
   simp only [Accepts, true_iff, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-  refine ⟨⟨_, waiting_root, by simp [orderIs]⟩, ⟨_, waiting_inner, by simp [stepIs]⟩, ⟨rootData, by simp [waiting], "k", rfl, rfl, rfl⟩⟩
+  refine ⟨⟨_, waiting_root, by simp [orderIs]⟩, ⟨_, waiting_inner, by simp [stepIs]⟩, ⟨rootData, "k", Std.ExtTreeMap.getElem?_insert_self, rfl, rfl⟩⟩
 
 theorem empty_accepts : Accepts waiting inner root "p" [] true := by
   simp [Accepts]

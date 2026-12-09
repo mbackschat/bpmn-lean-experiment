@@ -171,9 +171,10 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       fun _ _ found => by simp [sample] at found, fun _ _ found => by simp [sample] at found,
       fun _ _ found => by simp [sample] at found, fun request queued => ?_, fun run member => by simp [sample] at member,
       fun run member => by simp [sample] at member, fun run member => by simp [sample] at member,
-      ⟨fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member,
+      ⟨fun _ _ found => by simp [sample] at found, fun _ member => by simp [sample] at member,
+        fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member,
         fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member⟩,
-      ⟨fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member⟩⟩
+      ⟨fun _ member => by simp [sample] at member, fun _ _ found => by simp [sample] at found⟩⟩
     · simp only [sample, scopes_eq, mem_sampleScopes] at member
       rcases member with rfl | rfl <;> simp [rootScope, childScope]
     all_goals try simp only [sample, occurrences_eq, mem_sampleOccurrences] at member

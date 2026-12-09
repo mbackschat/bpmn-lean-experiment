@@ -222,13 +222,13 @@ theorem complete_parkedSound {hooks : Hooks} (parks : ParkedHooks hooks) (phases
     have inLeft := within item member
     exact ⟨closedFree item (leftFrame.items item inLeft), identity ▸ detached item inLeft⟩
   have inWritten := writtenFrame.begun _ (leftFrame.begun _ inClosed begunFlag) begunFlag
-  have toWritten : ∀ (later : State), (∀ entry ∈ later.slots.instances, entry ∈ written.slots.instances) →
+  have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
       (∀ entry ∈ later.scopes, entry ∈ written.scopes) →
       Laws.Flow.LeavesFrom (ParkedInv ctx.program) ctx.program later (state.startReserved occurrence sourceType).2 selected :=
     fun later instances scopes => ((source occurrence member named).chosen
       (by rw [← begunElement]; exact parks.contract.select _ _ _ _ _ choosing)).shrink
-      (fun entry inside => by
-        have := closedFrame.instances _ (leftFrame.instances _ (writtenFrame.instances _ (instances entry inside)))
+      (by
+        have := closedFrame.instances.trans (leftFrame.instances.trans (writtenFrame.instances.trans instances))
         rwa [reservedInstances] at this)
       (fun entry inside => by
         have := scopes entry inside
@@ -247,7 +247,7 @@ theorem complete_parkedSound {hooks : Hooks} (parks : ParkedHooks hooks) (phases
     exact continueAfter_keeps parks.contract
       ⟨pipeline.recordEnd _ _ _ _ removedFormed, recordEnd_parkedSound removedSound _ _⟩
       ⟨entry, endedScopes.symm ▸ inside, named⟩
-      (toWritten _ (fun entry member => removedInstances entry (endedInstances ▸ member))
+      (toWritten _ (fun k v found => removedInstances k v (endedInstances ▸ found))
         (fun entry member => removedScopes entry (endedScopes ▸ member))) continuing
   | @left _ _ retained _ _ retaining continuing =>
     obtain ⟨retainedHolds, retainedFrame⟩ := parks.contract.completed _ _ _ _ writtenHolds inWritten retaining
@@ -261,7 +261,7 @@ theorem complete_parkedSound {hooks : Hooks} (parks : ParkedHooks hooks) (phases
     have removedSound := removeOccurrence_parkedSound (le := ctx.positionLe) retainedHolds.1 retainedHolds.2
       retainedUnparked
     have continued := continueAfter_keeps parks.contract ⟨removedFormed, removedSound⟩ removedStands
-      (toWritten _ (fun entry member => retainedFrame.instances _ (removedInstances entry member))
+      (toWritten _ (retainedFrame.instances.trans removedInstances)
         (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing
     exact ⟨pipeline.recordEnd _ _ _ _ continued.1, recordEnd_parkedSound continued.2 _ _⟩
 

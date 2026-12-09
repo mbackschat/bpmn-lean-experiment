@@ -268,6 +268,7 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   offerRounds : after.offerRounds = before.offerRounds := by rfl
   outboxes : after.outboxes = before.outboxes := by rfl
   issuing : after.issuing = before.issuing
+  nextOrder : after.nextOrder = before.nextOrder := by rfl
   ended : after.draft.ended = before.draft.ended
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -612,7 +613,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       formed.covered.resumesIssued.grow grows (fun _ member => begins.slots ▸ member),
       fun run member => counters _ (formed.covered.runTriggers run (begins.slots ▸ member)),
       formed.covered.records.keep table grows issued (fun _ member => begins.slots ▸ member)
-        (fun _ member => begins.slots ▸ member), by rw [begins.slots]; exact formed.covered.committed⟩
+        (fun _ _ member => begins.slots ▸ member) (Nat.le_of_eq begins.nextOrder.symm),
+      by rw [begins.slots]; exact formed.covered.committed⟩
     · rcases members o member with rfl | ⟨old, _⟩
       · obtain ⟨reserved, inside, same, ⟨position, activation, named⟩⟩ := begins.committed committed
         obtain ⟨positioned, activated, -⟩ := formed.covered.occurrences reserved inside (same ▸ committed)

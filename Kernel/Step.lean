@@ -549,8 +549,8 @@ def settleFrom (hooks : Hooks) (ctx : Ctx) (fuel work : Nat) (unit : UnitKey) (s
     (OfferQueue.markReported unit state { pending := start.offerSeed }) { state with reporting := [] }
 
 /-- Run an input's transition on a running instance, then settle. The input starts from an empty per-input record
-(journal, intents, draft and write log), and the records it completes take the compensation counter as it stands as
-their closure stamp (`State.completionBase`). A committed state holds no draft, which the commit empties
+(journal, intents, draft and write log), and the records it completes take the position counter as it stands as their
+closure stamp (`State.completionBase`). A committed state holds no draft, which the commit empties
 (`orderJournal`), or write log, since every micro-step's `conclude` empties it and the registered `Hooks.cancelled` and
 `Hooks.written` it then runs refill none, so emptying them here changes no run; it makes the input's journal its own by the step's construction rather than by a property of every
 state a step is given. -/
@@ -561,7 +561,7 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
     if state.status != .running then .error (.rejected "instance-not-running")
     else do
       let (tag, at?, _) := inputHead input
-      let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion }
+      let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
       admitHead hooks ctx tag
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start

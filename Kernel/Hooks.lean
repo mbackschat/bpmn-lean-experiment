@@ -232,6 +232,10 @@ structure Ctx where
   breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only through
   `positionLe`. -/
   issuerOrder : UnitKey → UnitKey → Ordering := UnitKey.breadth.val
+  /-- `Step`: a fresh issue's place in the closure's run order (DC13): under `declarationDepthFirst` its `orderKey`,
+  `(0, 0)` under `orderInvariant` and by default (`unitCtx`). A compensation record keeps its completion's
+  (`Compensable.rank`), so its order outlives the commit's renaming. -/
+  issueRank : Issue → Nat × Nat := fun _ => (0, 0)
   /-- `Step`: under `declarationDepthFirst`, the fresh arrivals parked before the running unit, each at its place by
   its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/

@@ -61,7 +61,7 @@ import {
   type WaitView,
   breadthUnitKey, issueNotAfter, itemsInOrder, ownVariables, type OccurrenceName,
   issueNumber,
-  compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedInsertIfNew, type ScopeOccurrenceId,
+  compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedMapValues, type ScopeOccurrenceId,
   roleMember,
   activationRolePublished,
   type JobPhase, JobPhaseTag,
@@ -322,14 +322,9 @@ function currentInputs(state: State, item: OpenItem, view: WaitView): WaitView {
   return { ...view, userTask: { ...view.userTask, inputs } };
 }
 
-/**
- * The called definition of each process instance by its root scope occurrence, the first instance with a root winning as
- * a search of `slots.instances` would: built once per view, so an open wait looks its definition up by key
- * (`Host.definitionsByRoot`).
- */
+/** The called definition of each process instance by its root scope occurrence (`Host.definitionsByRoot`). */
 function definitionsByRoot(state: State): OrderedMap<ScopeOccurrenceId, DefinitionRef | null> {
-  return state.slots.instances.reduce<OrderedMap<ScopeOccurrenceId, DefinitionRef | null>>(
-    (byRoot, data) => orderedInsertIfNew(byRoot, data.root, data.definition, compareScopeOccurrenceId), null);
+  return orderedMapValues(state.slots.instances, (data) => data.definition);
 }
 
 /**

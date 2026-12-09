@@ -71,6 +71,8 @@ structure Cleared (before after : State) (scope : ScopeOccurrenceId) (keep : Lis
   /-- The Multi-Instance bodies that stay are those whose scope occurrence does not lie within `scope`. -/
   bodies : after.slots.multiInstances = before.slots.multiInstances.filter (!(before.inside scope).contains ·.scope)
   issued : after.issued = before.issued
+  /-- The position counter, which bounds the committed compensation positions (`PositionTabled`). -/
+  nextOrder : after.nextOrder = before.nextOrder := by exact rfl
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
 
@@ -136,7 +138,8 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     key_congr (cleared.instances _ (housed occurrence member))
   have counts : ∀ k, Counted before k → Counted after k := fun _ counted =>
     counted.congr cleared.activations (fun _ _ held => cleared.issued ▸ held)
-  have covered : RenameCovered after := formed.covered.shrink (fun _ member => cleared.scopesSubset member)
+  have covered : RenameCovered after := formed.covered.shrink (order := Nat.le_of_eq cleared.nextOrder.symm)
+    (fun _ member => cleared.scopesSubset member)
     (fun _ member => cleared.occurrencesSublist.subset member) (fun item member => ((cleared.items item).mp member).1)
     (.of_eq cleared.issued) cleared.scopeGrows cleared.occurrenceGrows
     (fun k v found => by
@@ -330,6 +333,8 @@ structure Prunes (before after : State) : Prop where
   owners : ∀ entry ∈ after.scopes, ∀ occurrence ∈ before.occurrences, entry.occurrence = some occurrence.id →
     occurrence ∈ after.occurrences
   issued : after.issued = before.issued
+  /-- The position counter, which bounds the committed compensation positions (`PositionTabled`). -/
+  nextOrder : after.nextOrder = before.nextOrder := by exact rfl
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
   queued : after.queuedTokens = before.queuedTokens := by rfl
@@ -361,7 +366,8 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
     exact formed.queues.kept (fun _ inside => prunes.queued ▸ inside) (fun _ inside => prunes.queuedSignals ▸ inside)
       (fun _ inside => prunes.outboxes ▸ inside) fun _ held => prunes.transitions ▸ held
   case covered =>
-    exact formed.covered.within (SlotsWithin.same prunes.slots) prunes.scopes (fun _ member => kept member) items
+    exact formed.covered.within (order := Nat.le_of_eq prunes.nextOrder.symm) (SlotsWithin.same prunes.slots)
+      prunes.scopes (fun _ member => kept member) items
       (.of_eq prunes.issued) grows prunes.occurrenceGrows
       (fun _ queued => queued.shrink (fun _ member => prunes.signals ▸ member) (fun _ member => prunes.tokens ▸ member))
       counts (fun _ mark => prunes.slots ▸ mark) (by rw [prunes.slots]; exact .same _)
@@ -517,6 +523,8 @@ structure Left (before after : State) (scope : ScopeOccurrenceId) : Prop where
   /-- No compensation run stays within `scope` (`Compensations.dropScopes`). -/
   runsOutside : ∀ run ∈ after.slots.compensation.runs, ¬ Within before run.scope scope
   issued : after.issued = before.issued
+  /-- The position counter, which bounds the committed compensation positions (`PositionTabled`). -/
+  nextOrder : after.nextOrder = before.nextOrder := by exact rfl
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
 
@@ -565,7 +573,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
   case queues => exact formed.queues.ofKept left.queues left.outboxes left.transitions
   case covered =>
-    exact formed.covered.shrink (fun _ member => left.scopesSubset member) (fun _ member => kept member)
+    exact formed.covered.shrink (order := Nat.le_of_eq left.nextOrder.symm) (fun _ member => left.scopesSubset member) (fun _ member => kept member)
       (fun item member => ((left.items item).mp member).1) (.of_eq left.issued) grows left.occurrenceGrows
       (fun k v found => by
         have was := left.slots.held k v found

@@ -145,7 +145,7 @@ theorem begun_placed {program : Program} {inv : State → Prop} {settled : State
       exact placed.unowned scope was entry (old scope (activeOld scope was) entry inside named) named
   · obtain ⟨index, slot⟩ := List.mem_iff_getElem?.mp active
     rcases slotOf index scope (by simpa using slot) with entered | earlier
-    · exact entered.2.2.1 other held
+    · exact Bool.eq_false_iff.mpr fun contained => entered.2.2.1 other held (mem_running_keys.mpr contained)
     · exact placed.unheld scope (List.mem_of_getElem? earlier) other (begun.slots ▸ held)
   · obtain ⟨index, slot⟩ := List.mem_iff_getElem?.mp active
     rcases begun.counted index scope (by simpa using slot) with earlier | ⟨fresh, -⟩

@@ -224,7 +224,7 @@ the state's issuer. -/
 theorem beginsKept_reset {program : Program} {s : State} (unbegun : IdsUnique program → UnbegunUnlooped program s)
     (occurs : IdsUnique program → ∀ element, OccurPending s element → ∀ loop, ¬ LoopOf program element loop) :
     BeginsKept program ∅ {} s.issuing
-      { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } := fun apart =>
+      { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } := fun apart =>
   ⟨⟨unbegun apart, occurs apart, rfl, fun _ _ _ _ inside => by simp [blockFacts] at inside,
     fun _ _ _ => by simp [MadeInOrder], fun _ _ _ _ _ _ inside => by simp at inside⟩, rfl,
     ⟨fun inside => by simp at inside, fun _ inside => by simp at inside⟩⟩
@@ -485,7 +485,7 @@ theorem logged_running {program : Program} {before after : State} {input : Input
     (rest : Laws.Step.AtRest hooks program before) (unbegun : IdsUnique program → UnbegunUnlooped program before)
     (occurs : IdsUnique program → ∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop)
     (held : carried {} program
-      { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
+      { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder })
     (ran : Step.step hooks program (some before) input = .ok after) :
     ∃ (start : State) (settled : State × RunLog),
       (Logged program settled.2 settled.1 ∧ carried settled.2 program settled.1) ∧ aux start program settled.1 ∧
@@ -499,9 +499,9 @@ theorem logged_running {program : Program} {before after : State} {input : Input
   obtain ⟨clocked, stepped, settling, made⟩ := rest
   cases Option.some.inj present
   have entered : WellFormed (Laws.Step.inputCtx hooks program input).program
-        { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } ∧
+        { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } ∧
       BeginsKept (Laws.Step.inputCtx hooks program input).program ∅ {} before.issuing
-        { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } := by
+        { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } := by
     rw [Laws.Step.inputCtx_program]
     exact ⟨Laws.State.reset_wellFormed formedBefore committed, beginsKept_reset unbegun occurs⟩
   have clockedHeld : carried {} (Laws.Step.inputCtx hooks program input).program start := by

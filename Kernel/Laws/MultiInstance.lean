@@ -303,7 +303,7 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   /-- Every scope occurrence sits under its own key, so one entered under a new key leaves the others standing. -/
   keyed : ∀ state, inv state → Laws.State.ScopesKeyed state.scopeMap
   /-- Every running compensation handler's context was issued, so no scope occurrence entered later is one. -/
-  contexts : ∀ state, inv state → ∀ run ∈ state.slots.compensation.runs, ∀ context ∈ run.running.map (·.1),
+  contexts : ∀ state, inv state → ∀ run ∈ state.slots.compensation.runs, ∀ context ∈ run.running.keys,
     Laws.State.ScopeIssued state context
   hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
   /-- A scope occurrence entered below one that stands, for an element anchored there, under a key never issued before,

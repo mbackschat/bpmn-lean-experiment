@@ -122,7 +122,7 @@ theorem running_relative {aux : State → Program → State → Prop} (contract 
       aux s program s)
     (queued : ∀ (state : State) unit grouped, Unbatched (state.queueBatch unit grouped)) {program : Program} {before : State}
     {input : Input} {after : State} (committed : Laws.State.Committed before) (rested : Rested hooks program before)
-    (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
+    (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder })
     (ran : step hooks program (some before) input = .ok after) :
     ∃ (start : State) (settled : State × RunLog), (inv program settled.1 ∧ aux start program settled.1 ∧
       Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧ settled.1.issuing = .ofRoot .seed ∧
@@ -135,7 +135,7 @@ theorem running_relative {aux : State → Program → State → Prop} (contract 
     obtain ⟨clocked, stepped, settling, made⟩ := rest
     obtain rfl := Option.some.inj present
     have entered : inv (inputCtx hooks program input).program
-        { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } := by
+        { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } := by
       rw [inputCtx_program]
       exact holds
     have started := advanceClock_keeps phases.toBodyPhases entered clocked
@@ -173,7 +173,7 @@ theorem running_keeps {aux : State → Program → State → Prop} (contract : H
       ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     (queued : ∀ (state : State) unit grouped, Unbatched (state.queueBatch unit grouped)) {program : Program} {before : State}
     {input : Input} {after : State} (committed : Laws.State.Committed before) (rested : Rested hooks program before)
-    (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
+    (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder })
     (ran : step hooks program (some before) input = .ok after) :
     inv program after ∧ Laws.State.Committed after ∧ Rested hooks program after := by
   obtain ⟨start, settled, ⟨kept, related, unbatched, tracked, issuer, _, same, quiet⟩, made⟩ := running_relative contract
@@ -280,7 +280,7 @@ theorem step_keeps {aux : State → Program → State → Prop} (contract : Hook
       ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     (queued : ∀ (state : State) unit grouped, Unbatched (state.queueBatch unit grouped))
     (reset : ∀ program state, inv program state → Laws.State.Committed state →
-      inv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion })
+      inv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder })
     {program : Program}
     (initial : ∀ instanceId variables businessKey,
       inv program ((State.initial instanceId variables businessKey).signal (.armScope State.root)))

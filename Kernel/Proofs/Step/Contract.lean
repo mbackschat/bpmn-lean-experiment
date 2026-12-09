@@ -60,7 +60,7 @@ theorem registered_writeOutputs (ops : Operations inv) (facts : StateFacts) :
   have slots := Laws.Data.writeOutputs_induction (fun s => s.slots = state.slots)
     (fun s _ _ _ same => (Laws.State.setVariable_same s _ _ _).slots.trans same) (Eq.refl _) ran
   exact ⟨kept, scopes, fun occurrence member _ => occurrences ▸ member, fun item member => Laws.State.items_same member items,
-    fun entry member => by rwa [slots] at member⟩
+    fun k v found => by rwa [slots] at found⟩
 
 /-- `HookContract.removeVariables` of the registered hooks. -/
 theorem registered_removeVariables (ops : Operations inv) (facts : StateFacts) :
@@ -77,7 +77,7 @@ theorem disarm_frame {state : State} (ready : Laws.State.RangeKeyed state) (inde
   rw [Laws.State.disarm_eq ready indexed]
   refine ⟨⟨rfl, fun found member begun => ?_,
       fun item member => (Laws.State.mem_itemList_filter_val.mp (member)).1,
-      fun _ kept => kept⟩,
+      fun _ _ kept => kept⟩,
     fun item member => by simpa using (Laws.State.mem_itemList_filter_val.mp (member)).2⟩
   exact Laws.State.mem_occurrenceList_filter_val.mpr ⟨member, by simp [begun]⟩
 
@@ -96,7 +96,7 @@ theorem retained_frame {state after : State} (scopes : after.scopes = state.scop
     (occurrences : after.occurrences = state.occurrences) (items : after.openItems = state.openItems)
     (instances : after.slots.instances = state.slots.instances) : Laws.Step.PipelineFrame state after :=
   ⟨scopes, fun _ member _ => occurrences ▸ member, fun _ member => Laws.State.items_same member items,
-    fun _ member => instances ▸ member⟩
+    fun _ _ found => instances ▸ found⟩
 
 /-- `HookContract.delivered` of the registered hooks: the item a delivery fires is open. -/
 theorem registered_delivered : ∀ ctx data state item fired,
@@ -190,6 +190,15 @@ structure CompensationKeeps (inv : Program → State → Prop) : Prop where
   handlerEnded : ∀ ctx occurrence state after, inv ctx.program state → ScopeStands state occurrence.scope →
     Feature.Compensation.handlerEnded ctx occurrence state = .ok after → inv ctx.program after
 
+/-- A record a completed occurrence's record keeps (`Feature.Compensation.keptRecords`) is tabled where the record is. -/
+theorem keptRecords_tabled {s : State} {source : Compensable} (was : Laws.State.RecordTabled s source) :
+    ∀ child ∈ Feature.Compensation.keptRecords source, Laws.State.ChildTabled s child := fun child member =>
+  have positions := Laws.Compensation.keptRecords_positions (Laws.State.PositionTabled s) source was.2.2.1
+    (fun k child found => ((was.2.2.2 k child found).2).2) child member
+  ⟨Laws.Compensation.keptRecords_keys (Laws.State.KeyTabled s) source was.2.1 (fun child inside => by
+    obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp inside
+    exact (was.2.2.2 k child found).2.1) child member, positions.1, positions.2⟩
+
 /-- `Hooks.completed` keeps `inv`, the scope occurrences, the occurrences and the open items: what it retains comes
 from the occurrence's owned scope occurrence and from its own record, linked to the target `placement` gives. -/
 theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensation.CompensationOps ctx.program inv)
@@ -197,10 +206,9 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
     (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
     inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems ∧
       after.slots.instances = state.slots.instances := by
-  rcases Laws.Compensation.completed_spec ran with ⟨-, rfl⟩ | ⟨handler, target, inner, retained⟩
+  rcases Laws.Compensation.completed_spec ran with ⟨-, rfl⟩ | ⟨handler, target, inner, rest⟩
   · exact ⟨holds, rfl, rfl, rfl, rfl⟩
-  obtain ⟨outer, placed, perm, retained⟩ := retained
-  obtain ⟨sub, inside, -, retained⟩ := retained
+  obtain ⟨placed, -, chosen, retained⟩ := rest
   have linked : Laws.Compensation.InstanceLinked ctx.program state occurrence.scope target := by
     rcases (Laws.Compensation.placement_from placed).1 with same | ⟨entry, found, link, rest⟩
     · exact same ▸ .refl _
@@ -208,69 +216,97 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
     exact named ▸ .parent entry target (Laws.State.scopeOf?_some found).1 link (.inr (.inl ⟨_, rest.1, rest.2⟩))
   have moved : ∀ record ∈ inner, Laws.Compensation.RecordHeld ctx.program state
       (Laws.Compensation.recordElements record) target := fun record held => by
-    obtain ⟨owned, found, named⟩ := inside record held
-    obtain ⟨present, owns, scope⟩ := Laws.Compensation.ownedScope_spec owned found
-    exact ⟨record, record.scope, .inl ⟨perm.subset (List.mem_append_left _ held), rfl⟩, named ▸
-      (Laws.Compensation.InstanceLinked.owner owned occurrence present member owns (.inr (.inr ⟨occurrence, member, owns,
+    obtain ⟨present, owned, found, named⟩ := (chosen record).mp held
+    obtain ⟨standing, owns, scope⟩ := Laws.Compensation.ownedScope_spec owned found
+    exact ⟨record, record.scope, .inl ⟨present, rfl⟩, named ▸
+      (Laws.Compensation.InstanceLinked.owner owned occurrence standing member owns (.inr (.inr ⟨occurrence, member, owns,
         scope⟩))).trans linked, fun _ => id⟩
-  have kept : ∀ record ∈ outer, Laws.Compensation.RecordFrom ctx.program state record record.scope := fun _ held =>
-    .inl (.retained (perm.subset (List.mem_append_right _ held)))
-  have runs : ∀ run ∈ state.slots.compensation.runs, (∀ record ∈ run.pending,
+  have kept : ∀ {taken : List Issue} {record : Compensable},
+      record ∈ (state.slots.compensation.retained.without taken).values → record ∈ state.slots.compensation.retained.values :=
+    fun held => by
+      obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp held
+      rw [Laws.State.without_getElem?] at found
+      split at found
+      · cases found
+      · exact Laws.State.Keyed.mem_values_iff.mpr ⟨k, found⟩
+  have keptAt : ∀ {taken : List Issue} {k : Issue} {record : Compensable},
+      (state.slots.compensation.retained.without taken)[k]? = some record → state.slots.compensation.retained[k]? = some record :=
+    fun found => by
+      rw [Laws.State.without_getElem?] at found
+      split at found
+      · cases found
+      · exact found
+  have runs : ∀ run ∈ state.slots.compensation.runs, (∀ record ∈ run.pending.values,
       Laws.Compensation.RecordFrom ctx.program state record run.scope) ∧ ∀ resume, run.resume = some resume →
         (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨
           (∃ context, resume = .group context) ∨ False := fun run held =>
     ⟨fun _ pending => .inl (.pending held pending), fun _ same => .inl ⟨run, held, same⟩⟩
   have tabled := ops.tabled state holds
   have issuedTarget := ops.linkedIssued state holds occurrence member target linked
-  rcases retained with ⟨-, rfl⟩ | ⟨record, kept', rest⟩
+  rcases retained with ⟨-, rfl⟩ | ⟨record, retains, subject, rest⟩
   · rw [Laws.State.retain_eq]
     refine ⟨ops.store _ _ _ holds (fun _ member => member) ⟨fun record held => ?_, runs⟩ id id id
-      (tabled.retain (fun record held => ?_) _) (·.retain sub _) (.same _ rfl), rfl, rfl, rfl, rfl⟩
-    · rcases List.mem_append.mp held with old | new
-      · exact kept record old
+      (tabled.retain (fun k record found => ?_) _) (·.retain _ _) (.same _ rfl), rfl, rfl, rfl, rfl⟩
+    · rcases Laws.Compensation.mem_adding held with old | new
+      · exact .inl (.retained (kept old))
       obtain ⟨original, inner', rfl⟩ := List.mem_map.mp new
       exact .inl (.narrow (moved original inner') (fun _ listed => by
         rw [Laws.Compensation.recordElements_scope] at listed; exact listed) (.refl _))
-    · rcases List.mem_append.mp held with old | new
-      · exact tabled.retained record (perm.subset (List.mem_append_right _ old))
-      obtain ⟨original, inner', rfl⟩ := List.mem_map.mp new
-      have was := tabled.retained original (perm.subset (List.mem_append_left _ inner'))
-      exact ⟨issuedTarget, was.2.1, was.2.2⟩
-  obtain ⟨subject, placedAt, -, rest⟩ := rest
-  obtain ⟨keyed, rest⟩ := rest
-  obtain ⟨children, rfl⟩ := rest
+    · rcases Laws.State.adding_getElem?_cases found with old | ⟨entry, inside, named, rfl⟩
+      · exact tabled.retained k record (keptAt old)
+      obtain ⟨original, inner', rfl⟩ := List.mem_map.mp inside
+      obtain ⟨j, was⟩ := Laws.State.Keyed.mem_values_iff.mp ((chosen original).mp inner').1
+      have tab := (tabled.retained j original was).2
+      subst named
+      exact ⟨tab.2.2.1, issuedTarget, tab.2.1, tab.2.2.1, tab.2.2.2⟩
+  obtain ⟨placedAt, numbered, rest⟩ := rest
+  obtain ⟨keyed, children, rfl⟩ := rest
   obtain ⟨scopes, occurrences, items, slots⟩ := ops.issued state
-  have stored : Laws.Compensation.StoredFrom ctx.program state (fun _ => False)
-      { state.slots.compensation with retained := outer ++ [record] } := by
-    refine ⟨fun other held => ?_, runs⟩
-    rcases List.mem_append.mp held with old | new
-    · exact kept other old
+  have fresh := ops.issuePosition state holds
+  have tabledAfter := ops.tabled _ fresh
+  have retainedAfter : ∀ r ∈ state.slots.compensation.retained.values, Laws.State.RecordTabled state.issuePosition.1 r :=
+    fun r inside => by
+      obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp inside
+      exact (tabledAfter.retained k r (by rw [slots]; exact found)).2
+  have position : Laws.State.PositionTabled state.issuePosition.1 record.completion := by
+    rw [numbered, Laws.State.issuePosition_eq]
+    simp [Laws.State.PositionTabled]
+  have recordTabled : Laws.State.RecordTabled state.issuePosition.1 record := by
+    refine ⟨placedAt ▸ ops.linkedIssued _ fresh occurrence (occurrences ▸ member) target (linked.congr scopes occurrences),
+      keyed ▸ ops.keyTabled _ fresh occurrence (occurrences ▸ member), position, fun k child found => ?_⟩
+    have inside := Laws.Compensation.mem_childRecords (children ▸ Laws.State.Keyed.mem_values_iff.mpr ⟨k, found⟩)
+    rw [children, Laws.Compensation.childRecords_eq] at found
+    have named := Laws.State.Keyed.keyedOn_ofList _ k child found
+    obtain ⟨source, held, kept⟩ := List.mem_flatMap.mp inside
+    have tab := keptRecords_tabled (retainedAfter source ((chosen source).mp held).1) child kept
+    subst named
+    exact ⟨tab.2.1, tab⟩
+  have stored : Laws.Compensation.StoredFrom ctx.program state.issuePosition.1 (fun _ => False)
+      { state.slots.compensation with
+        retained := (state.slots.compensation.retained.without (inner.map (·.completion))).adding (·.completion) id [record]
+        touchedRetained := (state.slots.compensation.touchedRetained.without (inner.map (·.completion))).adding
+          (·.completion) (fun _ => ()) [record] } := by
+    refine Laws.Compensation.StoredFrom.congr scopes occurrences (congrArg (·.compensation) slots)
+      ⟨fun other held => ?_, runs⟩
+    rcases Laws.Compensation.mem_adding held with old | new
+    · exact .inl (.retained (kept old))
     rw [List.mem_singleton.mp new, placedAt]
     refine .inr ⟨occurrence, member, subject, linked, fun chosen named => ?_, fun child inside => ?_⟩
-    · obtain ⟨element, envelope, found, rest⟩ := (Laws.Compensation.placement_from placed).2 chosen (kept'.2.2 ▸ named)
+    · obtain ⟨element, envelope, found, rest⟩ := (Laws.Compensation.placement_from placed).2 chosen (retains.2.2 ▸ named)
       exact ⟨element, Laws.IL.element?_mem found, subject ▸ Laws.IL.element?_header found, envelope, rest⟩
-    · obtain ⟨source, held, kept⟩ := List.mem_flatMap.mp (children ▸ inside)
+    · obtain ⟨source, held, kept⟩ := List.mem_flatMap.mp (Laws.Compensation.mem_childRecords (children ▸ inside))
       exact .narrow (moved source held) (fun _ named => by
         rw [← Laws.Compensation.keptRecords_elements]; exact List.mem_flatMap.mpr ⟨child, kept, named⟩) (.refl _)
-  have tabledAfter := ops.tabled _ (ops.takeCompletion state holds)
-  have retainedAfter : ∀ r ∈ state.slots.compensation.retained, Laws.State.RecordTabled state.takeCompletion.1 r :=
-    fun r inside => tabledAfter.retained r (by rw [slots]; exact inside)
-  have recordTabled : Laws.State.RecordTabled state.takeCompletion.1 record := by
-    refine ⟨?_, keyed ▸ ops.keyTabled _ (ops.takeCompletion state holds) occurrence (occurrences ▸ member),
-      fun child inside => ?_⟩
-    · rw [placedAt, Laws.State.takeCompletion_eq]; exact issuedTarget
-    · obtain ⟨source, held, kept⟩ := List.mem_flatMap.mp (children ▸ inside)
-      have was := retainedAfter source (perm.subset (List.mem_append_left _ held))
-      exact Laws.Compensation.keptRecords_keys _ source was.2.1 was.2.2 child kept
   rw [Laws.State.retain_eq]
-  exact ⟨ops.store _ _ _ (ops.takeCompletion state holds) (fun _ member => slots ▸ member)
-      (by rw [congrArg (·.compensation) slots]; exact stored.congr scopes occurrences (congrArg (·.compensation) slots)) id id id
-      (tabledAfter.retain (fun r held => by
-        rcases List.mem_append.mp held with old | new
-        · exact retainedAfter r (perm.subset (List.mem_append_right _ old))
-        · rw [List.mem_singleton.mp new]; exact recordTabled) _) (·.retain (by rw [slots]; exact sub) _) (.same _ rfl),
-    scopes, occurrences, items,
-    show state.takeCompletion.1.slots.instances = _ by rw [slots]⟩
+  refine ⟨ops.store _ _ _ fresh (fun _ member => slots ▸ member) (by rw [congrArg (·.compensation) slots]; exact stored)
+      id id id (tabledAfter.retain (fun k r found => ?_) _) (·.retain _ _) (.same _ rfl), scopes, occurrences, items,
+    show state.issuePosition.1.slots.instances = _ by rw [slots]⟩
+  rcases Laws.State.adding_getElem?_cases found with old | ⟨entry, inside, named, rfl⟩
+  · rw [slots] at old
+    exact (tabledAfter.retained k r (by rw [slots]; exact keptAt old))
+  rw [List.mem_singleton.mp inside] at named ⊢
+  subst named
+  exact ⟨position, recordTabled⟩
 
 /-- Dropping the runs inside a scope occurrence an interrupting catcher decided on (`Feature.Compensation.dropWithin`)
 keeps `inv` and changes only the compensation slot. -/
@@ -284,17 +320,17 @@ theorem dropWithin_keeps {inv : State → Prop} {program : Program} (ops : Laws.
          run ∈ state.slots.compensation.runs := fun _ member =>
        ((Laws.State.mem_filter_scope (p := fun x => !(state.inside scope).contains x)).mp
          (Laws.State.dropScopes_runMap _ _ ▸ member)).1
-     have retained : ∀ record ∈ (state.slots.compensation.dropScopes (state.inside scope)).retained,
-         record ∈ state.slots.compensation.retained := fun _ member => by
-       rw [Laws.State.dropScopes_retained] at member; exact member
+     have retained : ∀ (k : Issue) (record : Compensable), (state.slots.compensation.dropScopes (state.inside scope)).retained[k]? = some record →
+         state.slots.compensation.retained[k]? = some record := fun _ _ found => by
+       rw [Laws.State.dropScopes_retained] at found; exact found
      exact ⟨ops.store _ _ _ holds runs
-       (.held (fun _ member => retained _ member) fun run member => ⟨run, runs run member, rfl, rfl, fun _ => id⟩)
+       (.held (fun _ member => by rw [Laws.State.dropScopes_retained] at member; exact member)
+         fun run member => ⟨run, runs run member, rfl, rfl, fun _ => id⟩)
        (fun indexed => Laws.State.dropScopes_indexed indexed _) (fun counted => Laws.State.dropScopes_resumes counted _)
        (fun counted => Laws.State.dropScopes_triggers counted _) ((ops.tabled state holds).sub runs retained)
-       (fun committed => committed.keep runs ⟨by rw [Laws.State.dropScopes_retained]; exact .refl _, fun _ mark => by
-         rw [Laws.State.dropScopes_touchedRuns]; exact mark, by
-         rw [Laws.State.dropScopes_touchedRetained, Laws.State.dropScopes_retained]
-         exact Nat.min_le_right _ _⟩)
+       (fun committed => committed.keep runs ⟨retained, fun _ mark _ => by
+         rw [Laws.State.dropScopes_touchedRetained]; exact mark, fun _ mark => by
+         rw [Laws.State.dropScopes_touchedRuns]; exact mark⟩)
        (.reached fun x out => Laws.State.dropScopes_resumes_off _ _ x out), _, _, rfl⟩
 
 /-- `Hooks.handlerCompleted` keeps `inv` for a handler whose context stands. -/
@@ -357,22 +393,45 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (pending : ∀ element at_ resumed, resume = some (.occur element at_ resumed) → Laws.Step.PendingIn inv element)
     (queued : ∀ next, resume = some next → Laws.Compensation.ResumeQueued inv state next)
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) : inv after := by
-  obtain ⟨taken, others, takes, rest⟩ := Laws.Compensation.compensate_spec ran
-  refine ((Laws.Compensation.runs_keep ops ctx _).1 _ _ _ _ ?_ ?_ rest.2.2).1 <;> rw [Laws.State.startRun_eq]
+  obtain ⟨taken, perm, advanced⟩ := Laws.Compensation.compensate_spec ran
+  have chosen : ∀ record ∈ taken, record ∈ state.slots.compensation.retained.values ∧
+      record.scope ∈ Feature.Compensation.visibleScopes ctx state scope := fun record member => by
+    obtain ⟨present, test⟩ := List.mem_filter.mp (perm.subset member)
+    exact ⟨present, ((Laws.Compensation.compensate_selects ctx state scope activity record).mp test).1⟩
+  have listed : ∀ (k : Issue) (held : Compensable), (Feature.Compensation.recordsOf taken)[k]? = some held →
+      held ∈ taken ∧ held.completion = k := fun k held found => by
+    rw [Laws.Compensation.recordsOf_eq] at found
+    exact ⟨Laws.State.Keyed.mem_ofList_sub (Laws.State.Keyed.mem_values.mpr ⟨k, found⟩),
+      Laws.State.Keyed.keyedOn_ofList _ k held found⟩
+  have tabled := ops.tabled state holds
+  have tab : ∀ record ∈ taken, Laws.State.RecordTabled state record := fun record member => by
+    obtain ⟨j, was⟩ := Laws.State.Keyed.mem_values_iff.mp (chosen record member).1
+    exact (tabled.retained j record was).2
+  refine ((Laws.Compensation.runs_keep ops ctx _).1 _ _ _ _ ?_ ?_ advanced).1 <;> rw [Laws.State.startRun_eq]
   rotate_left
   · exact stands
   apply And.left
   refine ops.store state _ _ holds (fun run member => ?_) (fun run member context running => ?_)
     (Laws.Compensation.putRun_pending holds (fun _ old => old) pending)
     (.startRun (c := state.slots.compensation) (.held
-      (fun record kept => ((takes.2 record).mp kept).1) fun run member => ⟨run, member, rfl, rfl, fun _ => id⟩)
+      (fun record kept => ?_) fun run member => ⟨run, member, rfl, rfl, fun _ => id⟩)
       (fun record selected => ?_) fun next same => .inr (queued next same))
     (fun indexed => Laws.State.startRun_indexed indexed _ _) (fun counted => Laws.State.startRun_resumes counted _ _)
     (fun counted => Laws.State.startRun_triggers counted _ _)
-    (((ops.tabled state holds).put (fun record selected => (ops.tabled state holds).retained record
-        ((takes.1 record).mp selected).1) (fun _ none => by cases none) left).retain
-      (fun record kept => (ops.tabled state holds).retained record ((takes.2 record).mp kept).1) _)
-    (fun committed => committed.startRun rest.2.1)
+    ((tabled.put (fun k held found => by
+        obtain ⟨member, rfl⟩ := listed k held found
+        exact ⟨(tab held member).2.2.1, tab held member⟩)
+      (fun _ _ none => by simp at none)
+      (fun k joined => by
+        obtain ⟨held, member, -, rfl⟩ := Laws.Compensation.contains_joinsOf (Std.ExtTreeMap.mem_iff_contains.mp joined)
+        exact (tab held member).2.2.1)
+      (fun _ none => by simp at none) left).retain
+      (fun k record found => tabled.retained k record (by
+        rw [Laws.State.without_getElem?] at found
+        split at found
+        · cases found
+        · exact found)) _)
+    (fun committed => committed.startRun _)
     (.reached fun x out => Laws.State.putRun_resumes_off _ _ x out)
   · rcases Laws.State.mem_putRun_or member with old | new
     · exact .inl old
@@ -385,7 +444,14 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     · exact .inl ⟨run, old, running⟩
     · rw [new] at running
       simp at running
-  · obtain ⟨retained, covered, -⟩ := (takes.1 record).mp selected
+  · obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp kept
+    rw [Laws.State.without_getElem?] at found
+    split at found
+    · cases found
+    · exact Laws.State.Keyed.mem_values_iff.mpr ⟨k, found⟩
+  · obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp selected
+    obtain ⟨member, -⟩ := listed k record found
+    obtain ⟨retained, covered⟩ := chosen record member
     exact .inl ⟨record, record.scope, .inl ⟨retained, rfl⟩, Laws.Compensation.visibleScopes_linked covered,
       fun _ => id⟩
 
@@ -514,7 +580,7 @@ theorem raise_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagat
       (Laws.Flow.Anchored.held queued
         ((show Laws.State.ScopeGrows queue state by rw [shape]; exact .of_same rfl rfl (.of_eq rfl)).trans steady.grows)
         (fun _ member => by rw [steady.scopes, scopes] at member; exact member)
-        (fun _ member => by rw [instances, entries] at member; exact member) linked
+        (fun _ _ found => by rw [instances, entries] at found; exact found) linked
         (.inr (.inr (.inr ⟨raised, origin, Laws.State.mem_allSignals_of heads, rfl, rfl⟩)))) listed).1
   · exact Laws.Propagation.searchScopes_keeps ops search popped _ _ _ _ _ holds settled thrown (.refl _) (.inl rfl)
       searched

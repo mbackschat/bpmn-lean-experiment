@@ -162,7 +162,7 @@ in run order. -/
 theorem onRunning_ok {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Option State}
     {transition : State → Outcome} {after : State} (ran : onRunning hooks ctx input before transition = .ok after) :
     ∃ state start moved settled, before = some state ∧ state.status = .running ∧
-      advanceClock (inputHead input).2.1 { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion } = .ok start ∧
+      advanceClock (inputHead input).2.1 { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder } = .ok start ∧
       microStep hooks ctx (.ofRoot .input) (.input (inputHead input).1) none State.root transition start = .ok moved ∧
       settleFrom hooks ctx closureBound closureWorkBound (.ofRoot .input) start moved = .ok settled ∧
       orderJournal ctx.program.options.branchSchedule start (.ok settled) = .ok after := by
@@ -253,7 +253,7 @@ theorem onRunning_rejects {hooks : Hooks} {ctx : Ctx} {input : Input} {state : S
   simp only [onRunning_eq]
   split
   · exact ⟨_, rfl⟩
-  · cases clock : advanceClock (inputHead input).2.1 { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion } with
+  · cases clock : advanceClock (inputHead input).2.1 { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder } with
     | error failure =>
       obtain ⟨code, rfl⟩ := advanceClock_error clock
       exact ⟨code, by simp [bind, Except.bind]⟩

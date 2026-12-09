@@ -92,7 +92,7 @@ abbrev ordered (log : RunLog) (state : State) : State :=
                                            touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies
                                            compensation := { state.slots.compensation with
                                              touchedRuns := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRuns
-                                             touchedRetained := if state.issued.isEmpty then 0 else state.slots.compensation.touchedRetained } } }
+                                             touchedRetained := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRetained } } }
 
 /-! ## The prune of the counters the closure left -/
 
@@ -567,15 +567,16 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
         else state) := by
   cases slot <;> dsimp only <;> try split
   case scope.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def], Nat.le_refl _⟩
   case occurrence.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def], Nat.le_refl _⟩
   case item.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def], Nat.le_refl _⟩
   case activation.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun key => activation_raise_ge _ _ key _⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun key => activation_raise_ge _ _ key _, Nat.le_refl _⟩
   case position =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def],
+      Nat.le_max_right _ _⟩
   all_goals exact .refl state
 
 theorem advance_raised (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
@@ -640,6 +641,16 @@ theorem advance_occurrence {r : Issue → Issue} {next : TreeMap ClaimSlot Nat c
   dsimp only
   rw [ite_eq_left stands]
   exact raiseCounter_self _ _ _
+
+/-- The commit's position counter counts past the position slot's next ordinal. -/
+theorem advance_position {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare} {renamed : State} {ordinal : Nat}
+    (advanced : next[ClaimSlot.position]? = some ordinal) : ordinal ≤ (advanceCounters r next renamed).nextOrder := by
+  unfold advanceCounters
+  simp only [raiseCounter_activations]
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
+  refine foldl_reaches (x := (ClaimSlot.position, ordinal)) (fun state x => advance_step r renamed state x.1 x.2)
+    (fun a b raised held => Nat.le_trans held raised.nextOrder) (fun state => Nat.le_max_left _ _) _ _
+    (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr advanced)
 
 theorem advance_item {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare} {renamed : State}
     {occurrence : OccurrenceId} {ordinal : Nat} (advanced : next[ClaimSlot.item occurrence]? = some ordinal)

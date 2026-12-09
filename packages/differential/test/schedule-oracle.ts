@@ -113,6 +113,23 @@ function runOnce(program: Program, inputs: ReadonlyArray<readonly [Input, TimerF
 }
 
 /**
+ * The outcome of `stimuli` under the schedule that takes `pick` at every choice, up to the first input that does not
+ * commit: the settle-agreement witnesses compare what two picks commit as states, which the tiers compare as observations
+ * only.
+ */
+export function outcomeUnder(program: Program, stimuli: readonly Stimulus[], pick: (options: number, round: number) => number): Outcome {
+  let state: State | null = null;
+  let outcome: Outcome | null = null;
+  for (const [input, firing] of stimuli.map(inputOf)) {
+    outcome = runStepScheduled(program, state, input, firing, { tag: ScheduleTag.Choose, pick });
+    if (!outcome.ok) return outcome;
+    state = outcome.value;
+  }
+  if (outcome === null) throw new Error("no stimulus");
+  return outcome;
+}
+
+/**
  * Every order of `stimuli`'s closures, up to `cap` runs and until `deadline` (a `performance.now()` time), either bound
  * marking the verdict truncated (see the module comment).
  */

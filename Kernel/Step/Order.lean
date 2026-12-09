@@ -139,6 +139,16 @@ def issuerOrder (schedule : BranchSchedule) (log : RunLog) : UnitKey → UnitKey
   | .orderInvariant => UnitKey.breadth.val
   | .declarationDepthFirst => compareLex (compareOn fun unit => (orderKey log unit 0).1) compare
 
+/-- A fresh issue's place in the closure's run order under `schedule` (DC13): under `declarationDepthFirst` its
+`orderKey`, the order positions take there; under `orderInvariant` none, `(0, 0)`, so no body's content reads the log
+(DC16). A committed issue, which no unit of the closure issued, `(0, 0)`. -/
+def issueRanks (schedule : BranchSchedule) (log : RunLog) : Issue → Nat × Nat :=
+  match schedule with
+  | .orderInvariant => fun _ => (0, 0)
+  | .declarationDepthFirst => fun
+    | .committed _ => (0, 0)
+    | .fresh unit index => orderKey log unit index
+
 /-- The rank of an arrival's issue in a settle record under `log`: a fresh issue's unit's run position (`orderKey`), so
 the record orders fresh arrivals as `issuerOrder` does under `declarationDepthFirst`; a committed issue, which no record
 holds, 0. -/
@@ -184,10 +194,12 @@ def scheduledRuns (schedule : BranchSchedule) (runs : ParkedIndex) : ParkedIndex
   | .declarationDepthFirst => runs
 
 /-- `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it: its unit order
-(`issuerOrder`) and, under `declarationDepthFirst`, the record (`scheduledRuns`). -/
+(`issuerOrder`), its issues' places in it (`issueRanks`) and, under `declarationDepthFirst`, the record
+(`scheduledRuns`). -/
 abbrev unitCtx (ctx : Ctx) (log : RunLog) (runs : ParkedIndex) : Ctx :=
   { ctx with
     issuerOrder := issuerOrder ctx.program.options.branchSchedule log
+    issueRank := issueRanks ctx.program.options.branchSchedule log
     parkedRuns := scheduledRuns ctx.program.options.branchSchedule runs }
 
 /-- `unitCtx` with the record built from `state` (`runsOf`): what `Step.settle` gives each unit's body. -/

@@ -236,6 +236,30 @@ theorem moveAll_getElem? {move : κ → ν → κ × ν} {m : TreeMap κ ν comp
     rw [insertMoved_present move _ _ (inToList.mpr he) named fun w inside wNamed => by
       rw [moved_same apart he (inToList.mp inside) (wNamed.trans named.symm)], moved]
 
+/-- Every entry of the full move is an old entry moved, whether or not the move keeps keys apart. -/
+theorem moveAll_getElem?_of {move : κ → ν → κ × ν} {m : TreeMap κ ν compare} {y : κ} {v : ν}
+    (found : (moveAll move m)[y]? = some v) : ∃ e : κ × ν, m[e.1]? = some e.2 ∧ move e.1 e.2 = (y, v) :=
+  foldMove_getElem? found
+
+/-- A move that fixes every entry of `m` leaves `m`. -/
+theorem moveAll_self {move : κ → ν → κ × ν} {m : TreeMap κ ν compare}
+    (fixes : ∀ k v, m[k]? = some v → move k v = (k, v)) : moveAll move m = m := by
+  have apart : ∀ k v k' v', m[k]? = some v → m[k']? = some v' → (move k v).1 = (move k' v').1 → k = k' :=
+    fun k v k' v' found found' same => by rwa [fixes k v found, fixes k' v' found'] at same
+  apply Std.ExtTreeMap.ext_getElem?
+  intro y
+  cases held : m[y]? with
+  | some v => exact (moveAll_getElem? apart y v).mpr ⟨(y, v), held, fixes y v held⟩
+  | none =>
+    cases moved : (moveAll move m)[y]? with
+    | none => rfl
+    | some v =>
+      obtain ⟨e, found, same⟩ := (moveAll_getElem? apart y v).mp moved
+      rw [fixes e.1 e.2 found] at same
+      cases same
+      rw [found] at held
+      cases held
+
 /-- **The full move's entries are the old ones moved**, up to order, when the move keeps the keys apart. -/
 theorem toList_moveAll_perm {move : κ → ν → κ × ν} {m : TreeMap κ ν compare}
     (apart : ∀ k v k' v', m[k]? = some v → m[k']? = some v' → (move k v).1 = (move k' v').1 → k = k') :

@@ -214,7 +214,7 @@ theorem rested_seeded {hooks : Hooks} (stable : OfferStable hooks) {program : Pr
     {at? : Option Nat} (same : ctx.program = program) (tagged : Tagged before.slots.parkedIndex)
     (keys : ∀ occurrence ∈ before.occurrences, occurrence.id.scope = occurrence.scope) (running : before.status = .running)
     (rested : Rested hooks program before)
-    (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } = .ok start) :
+    (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } = .ok start) :
     Seeded hooks ctx start := by
   have frame : start.slots = before.slots ∧ start.occurrenceMap = before.occurrenceMap ∧ start.reachIn = before.reachIn := by
     rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact ⟨rfl, rfl, rfl⟩
@@ -242,7 +242,7 @@ theorem running_settles (contract : HookContract hooks inv) (phases : ClosurePha
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
     (based : ∀ program s, inv program s → base program s) {program : Program} {before : State} {input : Input}
     {after : State} (committed : Laws.State.Committed before) (rested : Rested hooks program before)
-    (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
+    (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder })
     (ran : step hooks program (some before) input = .ok after) :
     ∃ (start : State) (settled : State × RunLog), (inv program settled.1 ∧ Between settled.1) ∧
       orderJournal program.options.branchSchedule start (.ok settled) = .ok after := by
@@ -253,7 +253,7 @@ theorem running_settles (contract : HookContract hooks inv) (phases : ClosurePha
     obtain ⟨clocked, stepped, settling, made⟩ := rest
     obtain rfl := Option.some.inj present
     have entered : inv (inputCtx hooks program input).program
-        { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } := by
+        { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } := by
       rw [inputCtx_program]
       exact holds
     have started := advanceClock_keeps phases.toBodyPhases entered clocked

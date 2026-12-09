@@ -133,10 +133,6 @@ theorem BeginsKept.signalBegin {program : Program} {s : State} (held : BeginsKep
     BeginsKept program T log unit (s.signal (.begin request)) :=
   held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
 
-theorem BeginsKept.takeCompletion {program : Program} {s : State} (held : BeginsKept program T log unit s) : BeginsKept program T log unit s.takeCompletion.1 := by
-  rw [Laws.State.takeCompletion_eq]
-  exact held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
-
 theorem BeginsKept.enterScope {program : Program} {s : State} (held : BeginsKept program T log unit s) (element : ElementId)
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (owner : Option OccurrenceId) :
     BeginsKept program T log unit (s.enterScope element parent locals owner).1 := by
@@ -495,7 +491,6 @@ theorem beginsKept_alongside (program : Program) (T : TreeMap UnitKey Transition
   armGateway _ _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
   raise _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
   signalBegin _ request _ _ _ held := held.signalBegin request
-  takeCompletion _ held := held.takeCompletion
   enterScope _ element parent locals owner _ _ _ held := held.enterScope element parent locals owner
   reserve _ _ scope _ _ pending _ held :=
     held.reserve (fun apart => PendingIn.unlooped (fun _ kept => (kept apart).1.occurs) pending) scope

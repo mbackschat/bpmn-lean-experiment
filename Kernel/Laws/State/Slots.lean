@@ -44,7 +44,7 @@ theorem putRun_def (compensation : Compensations) (run : CompensationRun) : comp
     let replaced := (compensation.runMap[run.key]?).toList.flatMap (·.contexts)
     { compensation with
         runMap := compensation.runMap.put run
-        holders := holdersMark (holdersUnmark compensation.holders run.key replaced) run.key (run.running.map (·.1))
+        holders := holdersMark (holdersUnmark compensation.holders run.key replaced) run.key run.running.keys
         resumes := reachUnmark (reachMark compensation.resumes run.toRecord.reach)
           ((compensation.runMap[run.key]?).toList.flatMap RunRecord.reach)
         triggers := countUnmark (countMark compensation.triggers [run.trigger.processInstanceId])
@@ -68,7 +68,7 @@ theorem moveRuns_def (found moved : List CompensationRun) (compensation : Compen
 
 theorem unholdContext_def (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) :
     compensation.unholdContext key context = { compensation with
-      runMap := compensation.runMap.modify key fun record => { record with running := record.running.filter (·.1 != context) }
+      runMap := compensation.runMap.modify key fun record => { record with running := record.running.erase context }
       holders := holdersUnmark compensation.holders key [context]
       touchedRuns := compensation.touchedRuns.insert key () } := by
   unfold Compensations.unholdContext; rfl
@@ -361,13 +361,13 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (owner : ScopeOccurrenceId �
       multiInstanceMap := clearRuns owner slots.multiInstanceMap inside
       touchedBodies := slots.touchedBodies
       compensation := {
-        retained := slots.compensation.retained.filter (!nested.contains ·.scope)
+        retained := slots.compensation.retained.filter fun _ record => !nested.contains record.scope
         runMap := slots.compensation.runMap.filter fun key _ => !inside.contains key.scope
         holders := (slots.compensation.dropScopes inside).holders
         resumes := (slots.compensation.dropScopes inside).resumes
         triggers := (slots.compensation.dropScopes inside).triggers
         touchedRuns := slots.compensation.touchedRuns, touchedRetained := slots.compensation.touchedRetained }
-      instances := slots.instances.filter (!nested.contains ·.root) } := by
+      instances := slots.instances.filter fun root _ => !nested.contains root } := by
   simp only [FeatureSlots.clear, keyed_eraseScopes, index_eraseScopes, scopeSet_contains]
   rw [dropScopes_eq]
 
@@ -521,8 +521,9 @@ theorem key_eq_iff {run other : CompensationRun} : run.key = other.key ↔ run.s
   simp only [CompensationRun.key, RunKey.mk.injEq]
 
 /-- The list view of a literal's map. -/
-@[simp] theorem runs_mk (retained : List Compensable) (runMap : RunMap) (holders : Holders) (resumes : ReachIndex)
-    (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare) (touchedRetained : Nat) :
+@[simp] theorem runs_mk (retained : Records Compensable) (runMap : RunMap) (holders : Holders) (resumes : ReachIndex)
+    (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare)
+    (touchedRetained : Records Unit) :
     ({ retained, runMap, holders, resumes, triggers, touchedRuns, touchedRetained } : Compensations).runs = runList runMap := rfl
 
 theorem mem_runList {m : RunMap} {run : CompensationRun} : run ∈ runList m ↔ m[run.key]? = some run.toRecord := by
@@ -633,9 +634,9 @@ theorem mem_filter_scope {m : RunMap} {p : ScopeOccurrenceId → Bool} {run : Co
 /-- Taking a context off what the run under `k` runs maps the list view in place. -/
 theorem runList_unhold (m : RunMap) (k : RunKey) (context : ScopeOccurrenceId) :
     runList (m.map fun key record =>
-      if key == k then { record with running := record.running.filter (·.1 != context) } else record) =
+      if key == k then { record with running := record.running.erase context } else record) =
       (runList m).map fun run =>
-        if run.key == k then { run with running := run.running.filter (·.1 != context) } else run := by
+        if run.key == k then { run with running := run.running.erase context } else run := by
   rw [runList_map]
   refine List.map_congr_left fun run _ => ?_
   split
@@ -872,14 +873,14 @@ theorem run_eq (record : MultiInstanceRecord) (occurrence : OccurrenceId) : reco
 /-- The parked list view of a literal's map. -/
 @[simp] theorem parked_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (parkedBy : ParkedReports) (heldMap : HeldMap)
     (multiInstanceMap : MultiInstanceMap) (touchedBodies : TreeMap OccurrenceId Unit compare) (compensation : Compensations)
-    (instances : List InstanceData) :
+    (instances : TreeMap ScopeOccurrenceId InstanceData compare) :
     ({ parkedMap, parkedIndex, parkedBy, heldMap, multiInstanceMap, touchedBodies, compensation, instances } : FeatureSlots).parked =
       parkedList parkedMap := rfl
 
 /-- The list view of a literal's map. -/
 @[simp] theorem multiInstances_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (parkedBy : ParkedReports)
     (heldMap : HeldMap) (multiInstanceMap : MultiInstanceMap) (touchedBodies : TreeMap OccurrenceId Unit compare)
-    (compensation : Compensations) (instances : List InstanceData) :
+    (compensation : Compensations) (instances : TreeMap ScopeOccurrenceId InstanceData compare) :
     ({ parkedMap, parkedIndex, parkedBy, heldMap, multiInstanceMap, touchedBodies, compensation, instances } : FeatureSlots).multiInstances =
       multiInstanceList multiInstanceMap := rfl
 
@@ -949,9 +950,66 @@ theorem keptAlive_eq (slots : FeatureSlots) :
     slots.keptAlive = (parkedList slots.parkedMap).map (·.occurrence.scope) ++ (heldList slots.heldMap).map (·.scope) := by
   unfold FeatureSlots.keptAlive; rfl
 
+/-! ## Keyed compensation records (`Records`, DC13) -/
+
+/-- What a filter of a map finds under a key, the map holds there. -/
+theorem getElem?_of_filter {κ α : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {records : TreeMap κ α compare}
+    {p : κ → α → Bool} {k : κ} {value : α} (found : (records.filter p)[k]? = some value) : records[k]? = some value := by
+  rw [Std.ExtTreeMap.getElem?_filter] at found
+  cases inside : records[k]? with
+  | none => simp [inside] at found
+  | some held =>
+    simp [inside] at found
+    rw [found.1]
+
+theorem without_getElem? {α : Type} (records : Records α) (taken : List Issue) (k : Issue) :
+    (records.without taken)[k]? = if k ∈ taken then none else records[k]? := by
+  unfold Records.without
+  induction taken generalizing records with
+  | nil => simp
+  | cons head rest ih =>
+    rw [List.foldl_cons, ih, Std.ExtTreeMap.getElem?_erase]
+    by_cases same : head = k
+    · subst same; simp
+    · have apart : compare head k ≠ .eq := fun eq => same (Std.LawfulEqCmp.eq_of_compare eq)
+      simp [apart, Ne.symm same]
+
+theorem without_contains {α : Type} (records : Records α) (taken : List Issue) (k : Issue) :
+    (records.without taken).contains k = (decide (k ∉ taken) && records.contains k) := by
+  rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, without_getElem?, Std.ExtTreeMap.contains_eq_isSome_getElem?]
+  by_cases member : k ∈ taken <;> simp [member]
+
+theorem adding_getElem?_of_absent {α β : Type} (records : Records α) (key : β → Issue) (value : β → α) (added : List β)
+    {k : Issue} (absent : ∀ entry ∈ added, key entry ≠ k) : (records.adding key value added)[k]? = records[k]? := by
+  unfold Records.adding
+  induction added generalizing records with
+  | nil => rfl
+  | cons head rest ih =>
+    rw [List.foldl_cons, ih _ fun entry member => absent entry (List.mem_cons_of_mem _ member),
+      Std.ExtTreeMap.getElem?_insert]
+    have apart : compare (key head) k ≠ .eq := fun eq => absent head (by simp) (Std.LawfulEqCmp.eq_of_compare eq)
+    simp [apart]
+
+theorem adding_contains_of_mem {α β : Type} (records : Records α) (key : β → Issue) (value : β → α) {added : List β}
+    {entry : β} (member : entry ∈ added) : (records.adding key value added).contains (key entry) = true := by
+  unfold Records.adding
+  induction added generalizing records with
+  | nil => cases member
+  | cons head rest ih =>
+    rw [List.foldl_cons]
+    rcases List.mem_cons.mp member with rfl | later
+    · have kept : ∀ (m : Records α) (more : List β), m.contains (key entry) = true →
+          (more.foldl (fun records entry => records.insert (key entry) (value entry)) m).contains (key entry) = true := by
+        intro m more held
+        induction more generalizing m with
+        | nil => exact held
+        | cons next others step => exact step _ (by rw [Std.ExtTreeMap.contains_insert]; simp [held])
+      exact kept _ _ (by simp)
+    · exact ih _ later
+
 /-! ## The running-context index (`Holders`, DC21, DC29) -/
 
-theorem contexts_eq (record : RunRecord) : record.contexts = record.running.map (·.1) := by
+theorem contexts_eq (record : RunRecord) : record.contexts = record.running.keys := by
   unfold RunRecord.contexts; rfl
 
 /-- The trigger index counts the process instances the runs' triggers name (DC21, DC29): each name's count is how many
@@ -964,7 +1022,7 @@ coherence law of `Compensations.holders` (DC29), so a reader may take the index 
 `held_any`). Every compensation primitive keeps it (`putRun_indexed` and its siblings), so no feature proves it. -/
 def HoldersIndexed (compensation : Compensations) : Prop :=
   ∀ context key, key ∈ compensation.holders.getD context ∅ ↔
-    ∃ record, compensation.runMap[key]? = some record ∧ context ∈ record.running.map (·.1)
+    ∃ record, compensation.runMap[key]? = some record ∧ context ∈ record.running.keys
 
 theorem mem_holdersMark (holders : Holders) (key : RunKey) (contexts : List ScopeOccurrenceId)
     (context : ScopeOccurrenceId) (other : RunKey) :
@@ -1085,7 +1143,7 @@ theorem mem_putRun_old {c : Compensations} {next run : CompensationRun} (inside 
 /-- Taking a context off one run's record by its key is the map over every record that trims that one alone. -/
 @[simp] theorem unholdContext_runMap (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) :
     (compensation.unholdContext key context).runMap = compensation.runMap.map fun other record =>
-      if other == key then { record with running := record.running.filter (·.1 != context) } else record := by
+      if other == key then { record with running := record.running.erase context } else record := by
   unfold Compensations.unholdContext
   apply Std.ExtTreeMap.ext_getElem?
   intro k
@@ -1101,7 +1159,8 @@ theorem mem_putRun_old {c : Compensations} {next run : CompensationRun} (inside 
   unfold Compensations.unholdContext; rfl
 
 /-- Replacing the retained records keeps the index: it summarizes the runs alone. -/
-theorem retained_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation) (retained : List Compensable) :
+theorem retained_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation)
+    (retained : Records Compensable) :
     HoldersIndexed { compensation with retained } :=
   indexed
 
@@ -1123,7 +1182,7 @@ theorem putRun_indexed {compensation : Compensations} (indexed : HoldersIndexed 
     simp only [apart, ite_false, Ne.symm same, false_and, not_false_eq_true, and_true, or_false]
 
 theorem startRun_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation) (run : CompensationRun)
-    (kept : List Compensable) {marked : Nat} :
+    (kept : Records Compensable) {marked : Records Unit} :
     HoldersIndexed { compensation.putRun run with retained := kept, touchedRetained := marked } :=
   putRun_indexed indexed run
 
@@ -1147,28 +1206,19 @@ theorem unholdContext_indexed {compensation : Compensations} (indexed : HoldersI
   rw [unholdContext_runMap]
   unfold Compensations.unholdContext
   simp only [mem_holdersUnmark, indexed held other, Std.ExtTreeMap.getElem?_map, List.mem_singleton]
-  constructor
-  · rintro ⟨⟨record, found, member⟩, notOne⟩
-    refine ⟨_, by rw [found]; rfl, ?_⟩
-    split
-    · rename_i same
-      simp only [List.mem_map, List.mem_filter, bne_iff_ne, ne_eq] at member ⊢
-      obtain ⟨entry, inside, rfl⟩ := member
-      exact ⟨entry, ⟨inside, fun eq => notOne ⟨(beq_iff_eq.mp same), eq⟩⟩, rfl⟩
-    · exact member
-  · rintro ⟨record, found, member⟩
-    cases original : compensation.runMap[other]? with
-    | none => rw [original] at found; cases found
-    | some source =>
-      rw [original] at found
-      cases found
-      split at member
-      · rename_i same
-        simp only [List.mem_map, List.mem_filter, bne_iff_ne, ne_eq] at member
-        obtain ⟨entry, ⟨inside, apart⟩, rfl⟩ := member
-        exact ⟨⟨source, rfl, List.mem_map.mpr ⟨entry, inside, rfl⟩⟩, fun ⟨_, eq⟩ => apart eq⟩
-      · rename_i apart
-        exact ⟨⟨source, rfl, member⟩, fun ⟨eq, _⟩ => apart (beq_iff_eq.mpr eq)⟩
+  cases original : compensation.runMap[other]? with
+  | none => simp
+  | some source =>
+    by_cases same : other = key
+    · subst same
+      simp only [Option.map_some, Option.some.injEq, exists_eq_left', beq_self_eq_true, ite_true,
+        Std.ExtTreeMap.mem_keys, Std.ExtTreeMap.mem_erase, true_and]
+      constructor
+      · rintro ⟨member, notOne⟩
+        exact ⟨fun eq => notOne (Std.LawfulEqCmp.eq_of_compare eq).symm, member⟩
+      · rintro ⟨apart, member⟩
+        exact ⟨member, fun eq => apart (by rw [eq]; exact Std.ReflCmp.compare_self)⟩
+    · simp [same]
 
 theorem dropScopes_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation)
     (inside : List ScopeOccurrenceId) : HoldersIndexed (compensation.dropScopes inside) :=
@@ -1179,7 +1229,7 @@ theorem dropScopes_indexed {compensation : Compensations} (indexed : HoldersInde
 /-- The run `holder?` finds is a run of the list view, holding the context: whatever the index holds. -/
 theorem holder?_holds {compensation : Compensations} {context : ScopeOccurrenceId} {owner : CompensationRun}
     (found : compensation.holder? context = some owner) :
-    owner ∈ compensation.runs ∧ owner.running.any (·.1 == context) = true := by
+    owner ∈ compensation.runs ∧ owner.running.contains context = true := by
   unfold Compensations.holder? at found
   obtain ⟨key, -, found⟩ := Option.bind_eq_some_iff.mp found
   obtain ⟨record, stored, found⟩ := Option.bind_eq_some_iff.mp found
@@ -1192,7 +1242,7 @@ theorem holder?_holds {compensation : Compensations} {context : ScopeOccurrenceI
 
 /-- A held context is held by a run of the list view. -/
 theorem held_holds {compensation : Compensations} {context : ScopeOccurrenceId} (held : compensation.held context = true) :
-    ∃ owner ∈ compensation.runs, owner.running.any (·.1 == context) = true := by
+    ∃ owner ∈ compensation.runs, owner.running.contains context = true := by
   unfold Compensations.held at held
   obtain ⟨owner, found⟩ := Option.isSome_iff_exists.mp held
   exact ⟨owner, holder?_holds found⟩
@@ -1200,23 +1250,19 @@ theorem held_holds {compensation : Compensations} {context : ScopeOccurrenceId} 
 /-- Under the coherence law, the index's least key under a context is the first run of the list view holding it: the
 read `Compensations.holder?` makes is declared as `runs.find?` over the content (DC29). -/
 theorem holder?_find {compensation : Compensations} (indexed : HoldersIndexed compensation) (context : ScopeOccurrenceId) :
-    compensation.holder? context = compensation.runs.find? (·.running.any (·.1 == context)) := by
+    compensation.holder? context = compensation.runs.find? (·.running.contains context) := by
   have holds : ∀ key, key ∈ compensation.holders.getD context ∅ ↔
-      ∃ run ∈ compensation.runs, run.key = key ∧ run.running.any (·.1 == context) = true := by
+      ∃ run ∈ compensation.runs, run.key = key ∧ run.running.contains context = true := by
     intro key
     rw [indexed context key]
     constructor
     · rintro ⟨record, found, member⟩
       refine ⟨record.toRun key, mem_runList.mpr (by simpa using found), by simp, ?_⟩
-      simp only [List.any_eq_true, beq_iff_eq]
-      obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
-      exact ⟨entry, by simpa [toRun_eq] using inside, rfl⟩
+      simpa only [toRun_eq] using Std.ExtTreeMap.mem_iff_contains.mp (Std.ExtTreeMap.mem_keys.mp member)
     · rintro ⟨run, member, rfl, any⟩
       refine ⟨run.toRecord, mem_runList.mp member, ?_⟩
-      simp only [List.any_eq_true, beq_iff_eq] at any
-      obtain ⟨entry, inside, same⟩ := any
-      exact List.mem_map.mpr ⟨entry, by simpa [toRecord_mk] using inside, same⟩
-  cases found : compensation.runs.find? (·.running.any (·.1 == context)) with
+      simpa only [toRecord_mk] using Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_contains.mpr any)
+  cases found : compensation.runs.find? (·.running.contains context) with
   | none =>
     have empty : (compensation.holders.getD context ∅).minKey? = none := by
       rw [Std.ExtTreeMap.minKey?_eq_none_iff, Std.ExtTreeMap.eq_empty_iff_forall_not_mem]
@@ -1247,8 +1293,8 @@ theorem holder?_find {compensation : Compensations} (indexed : HoldersIndexed co
     rw [least]
     simp only [Option.bind_some]
     rw [mem_runList.mp firstIn]
-    have holdsFirst : first.toRecord.running.any (·.1 == context) = true := by simpa [toRecord_mk] using firstAny
-    simp [holdsFirst]
+    have holdsFirst : first.toRecord.running.contains context = true := by simpa [toRecord_mk] using firstAny
+    simp [Std.ExtTreeMap.mem_iff_contains.mpr holdsFirst]
   where
     runList_ordered (m : RunMap) : ((runList m).map (·.key)).Pairwise (fun a b => compare a b = .lt) := by
       have keys : (runList m).map (·.key) = m.toList.map (·.1) := by
@@ -1259,18 +1305,39 @@ theorem holder?_find {compensation : Compensations} (indexed : HoldersIndexed co
 
 /-- Under the coherence law, a context is held exactly when some run of the list view holds it (DC29). -/
 theorem held_any {compensation : Compensations} (indexed : HoldersIndexed compensation) (context : ScopeOccurrenceId) :
-    compensation.held context = compensation.runs.any (·.running.any (·.1 == context)) := by
+    compensation.held context = compensation.runs.any (·.running.contains context) := by
   unfold Compensations.held
   rw [holder?_find indexed]
-  cases found : compensation.runs.find? (·.running.any (·.1 == context)) with
+  cases found : compensation.runs.find? (·.running.contains context) with
   | none => exact (List.any_eq_false.mpr fun run member => List.find?_eq_none.mp found run member).symm
   | some run => exact (List.any_eq_true.mpr ⟨run, List.mem_of_find?_eq_some found, List.find?_some found⟩).symm
 
 /-- Under the coherence law, the record a context restores is the one the first run holding it runs there. -/
 theorem restoredIn?_eq {compensation : Compensations} (indexed : HoldersIndexed compensation) (context : ScopeOccurrenceId) :
     compensation.restoredIn? context =
-      (compensation.runs.find? (·.running.any (·.1 == context))).bind fun run => (run.running.find? (·.1 == context)).map (·.2) := by
+      (compensation.runs.find? (·.running.contains context)).bind fun run => run.running[context]? := by
   unfold Compensations.restoredIn?
   rw [holder?_find indexed]
+
+theorem without_nil {α : Type} (records : Records α) : records.without [] = records := by
+  unfold Records.without; rfl
+
+/-- What records added under their keys hold under a key, the records held there before or one of the added ones
+does. -/
+theorem adding_getElem?_cases {α β : Type} {records : Records α} {key : β → Issue} {value : β → α} {added : List β}
+    {k : Issue} {found : α} (held : (records.adding key value added)[k]? = some found) :
+    records[k]? = some found ∨ ∃ entry ∈ added, key entry = k ∧ value entry = found := by
+  unfold Records.adding at held
+  induction added generalizing records with
+  | nil => exact .inl held
+  | cons head rest ih =>
+    rcases ih held with inserted | later
+    · rw [Std.ExtTreeMap.getElem?_insert] at inserted
+      split at inserted
+      · cases inserted
+        exact .inr ⟨head, List.mem_cons_self, Std.LawfulEqOrd.eq_of_compare ‹_›, rfl⟩
+      · exact .inl inserted
+    · obtain ⟨entry, inside, named⟩ := later
+      exact .inr ⟨entry, List.mem_cons_of_mem _ inside, named⟩
 
 end Kernel.Laws.State

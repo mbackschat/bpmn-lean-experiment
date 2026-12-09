@@ -57,10 +57,10 @@ export type {
 export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureTag, HaltTag, HostAnswerTag, HostRequestTag, InputTag, IterationTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
   itemKeyText, leaveFlows, insertOccurrence, occurrenceList, occurrenceMapOf, orderedFilter, orderedFind, orderedValues, parkedList, parkedMapOf, recorded,
-  heldList, heldMapOf, multiInstanceList, multiInstanceMapOf, iterationList, runIndexes, runList, runMapOf, itemOrdinalsOf, slotOrdinalsOf, orderedEntries,
+  heldList, heldMapOf, multiInstanceList, multiInstanceMapOf, iterationList, runIndexes, runList, runMapOf, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, itemOrdinalsOf, slotOrdinalsOf, orderedEntries,
   insertScope, scopeList, scopeMapOf, insertItem, itemList, openItemsOf, variablesList, variablesMapOf, orderedInsert, variableList, variableSetOf,
 } from "./state.js";
-export type { Compensable, CompensableChild, CompensationRun, Compensations, FeatureSlots, Held, Iteration, MultiInstanceRun, Occurrence, OpenItem, Parked, ScopeOccurrence, Variables } from "./state.js";
+export type { Compensable, CompensableChild, CompensationRun, Compensations, FeatureSlots, Held, InstanceData, Issue, Iteration, MultiInstanceRun, Occurrence, OpenItem, Parked, ScopeOccurrence, Variables } from "./state.js";
 export { ActivationRole, compareScopeOccurrenceId, instanceText, occurrenceIdScope, rootScope, scopeParent } from "./state/key.js";
 export type { OccurrenceId, ScopeSlot } from "./state/key.js";
 export { activationsOf, type ActivationSlot } from "./state/issue.js";

@@ -108,6 +108,11 @@ theorem issue_wellFormed {s : State} (formed : WellFormed program s) (slot : Cla
   issuer_wellFormed formed s.issuing (s.issueNext + 1) _ (.insert formed.issuer.next rfl)
     (formed.issuer.issue rfl rfl rfl rfl) fun _ _ held => (activation_of_insert held).imp id (named _)
 
+/-- Taking a fresh order position keeps a state well-formed (`issue_wellFormed`). -/
+theorem issuePosition_wellFormed {s : State} (formed : WellFormed program s) : WellFormed program s.issuePosition.1 := by
+  rw [issuePosition_eq]
+  exact issue_wellFormed formed .position fun _ held => nomatch held
+
 /-- **Multiplicity of the issue table** (K0.14): taking the running unit's next issue adds one entry, which a fresh
 issuer does not hold (`IssuerFresh.next`). -/
 theorem issue_size {s : State} (fresh : IssuerFresh s) (slot : ClaimSlot) :

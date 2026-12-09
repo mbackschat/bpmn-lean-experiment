@@ -67,7 +67,7 @@ def criterionHolds (state : State) (scope : ScopeOccurrenceId) (criterion : Corr
   match criterion.target with
   | .processVariable name => holds root name
   | .localVariable name => holds scope name
-  | .businessKey => names ((state.slots.instances.find? (·.root == root)).bind (·.businessKey))
+  | .businessKey => names (state.slots.instances[root]?.bind (·.businessKey))
   | .processInstance => names (some (state.instanceOf scope).text)
 
 /-- Whether every one of a delivery's API `criteria` holds for an item waiting in `scope` (`criterionHolds`), the empty

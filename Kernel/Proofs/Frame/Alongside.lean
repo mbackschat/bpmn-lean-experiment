@@ -92,7 +92,6 @@ structure Unmoved (s t : State) : Prop where
   occurrenceOrdinals : t.occurrenceOrdinals = s.occurrenceOrdinals
   itemOrdinals : t.itemOrdinals = s.itemOrdinals
   table : Laws.State.TableGrows s t
-  nextCompletion : t.nextCompletion = s.nextCompletion
   nextOrder : t.nextOrder = s.nextOrder
   activations : t.activations = s.activations
   journal : t.journal = s.journal
@@ -127,7 +126,6 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
     (occurrenceOrdinals : t.occurrenceOrdinals = s.occurrenceOrdinals := by exact rfl)
     (itemOrdinals : t.itemOrdinals = s.itemOrdinals := by exact rfl)
     (table : Laws.State.TableGrows s t := by exact fun _ _ held => held)
-    (nextCompletion : t.nextCompletion = s.nextCompletion := by exact rfl)
     (nextOrder : t.nextOrder = s.nextOrder := by exact rfl)
     (activations : t.activations = s.activations := by exact rfl) (journal : t.journal = s.journal := by exact rfl)
     (transitions : t.transitions = s.transitions := by exact rfl) (issuing : t.issuing = s.issuing := by exact rfl)
@@ -150,7 +148,7 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
       by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl)
     (parkedStep : Laws.State.ParkedStep s t := by exact .same rfl rfl)
     (reachStep : Laws.State.ReachStep s t := by exact .same rfl rfl rfl) : Unmoved s t :=
-  ⟨scopeMap, scopeOrdinals, occurrences, occurrenceOrdinals, itemOrdinals, table, nextCompletion, nextOrder, activations, journal, transitions, issuing, started, ended, instanceId, multiInstances, compensation, begins,
+  ⟨scopeMap, scopeOrdinals, occurrences, occurrenceOrdinals, itemOrdinals, table, nextOrder, activations, journal, transitions, issuing, started, ended, instanceId, multiInstances, compensation, begins,
     triggers, resumes, deferred, queuedSignals, queuedTokens, outboxes, pending, instances, flows, parked, placings, idle, parkedStep,
     reachStep⟩
 
@@ -169,7 +167,7 @@ theorem Unmoved.allDeferred {s t : State} (moved : Unmoved s t) :
 
 /-- `scope` is the context of a handler or group a compensation run of `s` holds running. -/
 def RunningContext (s : State) (scope : ScopeOccurrenceId) : Prop :=
-  ∃ run ∈ s.slots.compensation.runs, scope ∈ run.running.map (·.1)
+  ∃ run ∈ s.slots.compensation.runs, scope ∈ run.running.keys
 
 /-- `scope` is the scope occurrence of an active instance of a Multi-Instance run of `s`. -/
 def ActiveInstance (s : State) (scope : ScopeOccurrenceId) : Prop :=
@@ -184,7 +182,7 @@ def LeavesOwned (s : State) (scope : ScopeOccurrenceId) : Prop :=
 /-- Each context the runs of `compensation`, stored in place of `s`'s, hold running was a running context of `s` or
 is no active Multi-Instance instance scope occurrence of `s`. -/
 def StoresHeldOrFresh (s : State) (compensation : Compensations) : Prop :=
-  ∀ run ∈ compensation.runs, ∀ context ∈ run.running.map (·.1),
+  ∀ run ∈ compensation.runs, ∀ context ∈ run.running.keys,
     RunningContext s context ∨ ¬ ActiveInstance s context
 
 /-- A scope occurrence `State.removeOccurrence` leaves (one owned by the removed occurrence, of the state it removes
@@ -286,7 +284,6 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
   signalBegin : ∀ s request, WellFormed program s → BeginFits s request →
     Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request → rel s →
     rel (s.signal (.begin request))
-  takeCompletion : ∀ s, rel s → rel s.takeCompletion.1
   /-- Entering, below a scope occurrence that stands, a scope occurrence of an element anchored where it is entered
   (`Laws.Flow.Anchored`). -/
   enterScope : ∀ s element parent locals owner, WellFormed program s → parent ∈ Laws.State.scopeIds s →
@@ -495,6 +492,13 @@ theorem FrameAlongside.hold {program : Program} (side : FrameAlongside program r
     rel (s.hold held) := by
   rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
   exact side.frame s _ (.same (idle := .unmark rfl rfl fun _ inside => inside) (reachStep := .shift _ _ rfl rfl rfl)) kept
+
+/-- Taking a fresh order position grows the issue table alone (`Laws.State.issuePosition_eq`). -/
+theorem FrameAlongside.issuePosition {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
+    (fresh : Laws.State.IssuerFresh s) : rel s.issuePosition.1 := by
+  refine side.frame s _ ?_ kept
+  rw [Laws.State.issuePosition_eq]
+  exact .same (table := Laws.State.TableGrows.insert fresh.next rfl)
 
 /-- An open item is an issue and an added item. -/
 theorem FrameAlongside.openItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)

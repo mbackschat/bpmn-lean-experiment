@@ -174,8 +174,8 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
       variables := cleared.variables.erase scope
       slots := { cleared.slots with
         compensation := { cleared.slots.compensation with
-          retained := cleared.slots.compensation.retained.filter (·.scope != scope) }
-        instances := cleared.slots.instances.filter (·.root != scope) } }
+          retained := cleared.slots.compensation.retained.filter fun _ record => record.scope != scope }
+        instances := cleared.slots.instances.erase scope } }
 
 /-- Remove the occurrence record `id` and its item counter, each by key, what `removeOccurrence` removes first. Its
 report is made whether or not an arrival is parked (`State.reachReported`), one cons, so it commutes up to order with the

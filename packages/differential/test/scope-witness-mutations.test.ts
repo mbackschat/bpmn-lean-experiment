@@ -319,7 +319,7 @@ test("a restored compensation context that no run holds fails the observation ra
   assert.equal(agrees(subject, {}), true);
   const unheld: Surgery = (_, __, after) => {
     const compensation = after.slots.compensation;
-    return { ...after, slots: { ...after.slots, compensation: { ...compensation, runs: orderedFilter(compensation.runs, (one) => one.running.length === 0) } } };
+    return { ...after, slots: { ...after.slots, compensation: { ...compensation, runs: orderedFilter(compensation.runs, (one) => orderedEntries(one.running).length === 0) } } };
   };
   const result = run(subject, { surgery: unheld });
   assert.deepEqual(result.outcome, { kind: "semantic", outcome: "semanticFailure" });

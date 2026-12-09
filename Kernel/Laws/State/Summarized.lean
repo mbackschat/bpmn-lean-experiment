@@ -154,9 +154,10 @@ theorem putHeld_eq (state : State) (occurrence : Occurrence) :
           ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }), reporting := state.reachReported ((Held.reach { occurrence := occurrence.id, scope := occurrence.scope } ++ (state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }).map (·.1)) } := by
   unfold State.putHeld; rfl
 
-theorem retain_eq (state : State) (kept added : List Compensable) :
-    state.retain kept added = { state with slots := { state.slots with compensation := { state.slots.compensation with
-      retained := kept ++ added, touchedRetained := min kept.length state.slots.compensation.touchedRetained + added.length } } } := by
+theorem retain_eq (state : State) (taken : List Issue) (added : List Compensable) :
+    state.retain taken added = { state with slots := { state.slots with compensation := { state.slots.compensation with
+      retained := (state.slots.compensation.retained.without taken).adding (·.completion) id added
+      touchedRetained := (state.slots.compensation.touchedRetained.without taken).adding (·.completion) (fun _ => ()) added } } } := by
   unfold State.retain; rfl
 
 theorem storeRun_eq (state : State) (run : CompensationRun) :
@@ -164,11 +165,12 @@ theorem storeRun_eq (state : State) (run : CompensationRun) :
                                       reporting := state.reachReported (state.slots.compensation.putReach run) } := by
   unfold State.storeRun; rfl
 
-theorem startRun_eq (state : State) (kept : List Compensable) (run : CompensationRun) :
-    state.startRun kept run =
+theorem startRun_eq (state : State) (run : CompensationRun) :
+    state.startRun run =
       { state with slots := { state.slots with
           compensation := { state.slots.compensation.putRun run with
-            retained := kept, touchedRetained := min kept.length state.slots.compensation.touchedRetained } }
+            retained := state.slots.compensation.retained.without run.pending.keys
+            touchedRetained := state.slots.compensation.touchedRetained.without run.pending.keys } }
                    reporting := state.reachReported (state.slots.compensation.putReach run) } := by
   unfold State.startRun; rfl
 
@@ -208,9 +210,9 @@ theorem putRun_size (compensation : Compensations) (run : CompensationRun)
 /-- **Multiplicity of the compensation runs** (K5a): a new run under a key no run has adds one run. Its caller,
 `Hooks.compensate`, starts it under the `(scope, trigger)` of a compensation taken off the queue, which no run has
 (`Proofs.Compensation.compensationsFresh`). -/
-theorem startRun_size (state : State) (kept : List Compensable) (run : CompensationRun)
+theorem startRun_size (state : State) (run : CompensationRun)
     (unkeyed : state.slots.compensation.runMap.contains run.key = false) :
-    (state.startRun kept run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
+    (state.startRun run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
   rw [startRun_eq]
   exact putRun_size _ run unkeyed
 

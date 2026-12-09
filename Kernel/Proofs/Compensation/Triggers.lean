@@ -61,12 +61,11 @@ theorem instanceOf_moved {program : Program} {base t : State} (before : WellForm
 structure Twin (base s : State) : Prop where
   scopeMap : s.scopeMap = base.scopeMap
   named : s.instanceId = base.instanceId
-  next : s.nextCompletion = base.nextCompletion
   ordinals : s.scopeOrdinals = base.scopeOrdinals
   occurrences : s.occurrences = base.occurrences
   table : s.issued = base.issued
 
-theorem Twin.refl (s : State) : Twin s s := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem Twin.refl (s : State) : Twin s s := ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 theorem Twin.scopes {base s : State} (twin : Twin base s) : s.scopes = base.scopes := Laws.State.scopes_congr twin.scopeMap
 
@@ -158,31 +157,33 @@ theorem triggers_moved {program : Program} {base s t : State} (before : WellForm
     · exact ungrouped scope activity trigger leave resume old
     · exact absurd rfl ((quiet _ new).1 scope activity trigger leave resume)
 
-/-- No completion number held more often than in a state whose numbers are apart and issued, but the one it issues
-next, issuing once more. -/
-theorem apart_of_fresh {s t : State}
+/-- A fresh position (`State.issuePosition`) is held by no record of a well-formed state: every held position is
+tabled (`Laws.State.RecordsTabled`), and the issuer's next issue is not (`Laws.State.IssuerFresh`). -/
+theorem issuePosition_unheld {program : Program} {s : State} (wf : WellFormed program s) :
+    s.issuePosition.2 ∉ completions s.slots.compensation := fun held => by
+  have fresh : s.issuePosition.2 = .fresh s.issuing s.issueNext := by rw [Laws.State.issuePosition_eq]
+  have tabled : Laws.State.PositionTabled s (.fresh s.issuing s.issueNext) :=
+    fresh ▸ completions_tabled wf.covered.records _ held
+  have untabled : s.issued[Issue.fresh s.issuing s.issueNext]? = none := wf.issuer.next
+  exact absurd (show s.issued[Issue.fresh s.issuing s.issueNext]? = some .position from tabled) (by rw [untabled]; simp)
+
+/-- No completion position held more often than in a state whose positions are apart, but a fresh one it held
+nowhere, keeps them apart. -/
+theorem apart_of_fresh {s t : State} {fresh : Issue}
     (counted : ∀ n, (completions t.slots.compensation).count n ≤
-      (completions s.slots.compensation).count n + [s.nextCompletion].count n)
-    (apart : CompletionsApart s.slots.compensation) (issued : CompletionsIssued s) (next : t.nextCompletion = s.nextCompletion + 1) :
-    CompletionsApart t.slots.compensation ∧ CompletionsIssued t := by
-  have none : (completions s.slots.compensation).count s.nextCompletion = 0 :=
-    List.count_eq_zero.mpr fun inside => Nat.lt_irrefl _ (issued _ inside)
-  refine ⟨List.nodup_iff_count.mpr fun n => ?_, fun n inside => ?_⟩
-  · have bound := counted n
-    have once := List.nodup_iff_count.mp apart n
-    by_cases fresh : n = s.nextCompletion
-    · subst fresh
-      rw [none, List.count_singleton_self] at bound
-      exact bound
-    · have other : [s.nextCompletion].count n = 0 := List.count_eq_zero.mpr (by simpa using fresh)
-      omega
-  · rw [next]
-    by_cases fresh : n = s.nextCompletion
-    · rw [fresh]; exact Nat.lt_succ_self _
-    · have other : [s.nextCompletion].count n = 0 := List.count_eq_zero.mpr (by simpa using fresh)
-      have bound := counted n
-      have positive := List.count_pos_iff.mpr inside
-      exact Nat.lt_succ_of_lt (issued n (List.count_pos_iff.mp (by omega)))
+      (completions s.slots.compensation).count n + [fresh].count n)
+    (apart : CompletionsApart s.slots.compensation) (unheld : fresh ∉ completions s.slots.compensation) :
+    CompletionsApart t.slots.compensation := by
+  have none : (completions s.slots.compensation).count fresh = 0 := List.count_eq_zero.mpr unheld
+  refine List.nodup_iff_count.mpr fun n => ?_
+  have bound := counted n
+  have once := List.nodup_iff_count.mp apart n
+  by_cases same : n = fresh
+  · subst same
+    rw [none, List.count_singleton_self] at bound
+    exact bound
+  · have other : [fresh].count n = 0 := List.count_eq_zero.mpr (by simpa using same)
+    omega
 
 /-! ## A trigger's new run -/
 
@@ -202,40 +203,54 @@ theorem queuedTriggers_pop {s : State} {scope : ScopeOccurrenceId} {activity : O
     Laws.Step.triggersOf_append, Laws.Step.triggersOf_compensate]
   rfl
 
-/-- `s` with `others` retained and `run` put under its key: what a trigger's new run advances from. -/
-def opened (s : State) (others : List Compensable) (run : CompensationRun) : State :=
+/-- `s` with `run` put under its key and its pending records' keys taken out of retention (`State.startRun`): what a
+trigger's new run advances from. -/
+def opened (s : State) (run : CompensationRun) : State :=
   stored s { s.slots.compensation.putRun run with
-    retained := others, touchedRetained := min others.length s.slots.compensation.touchedRetained }
+    retained := s.slots.compensation.retained.without run.pending.keys
+    touchedRetained := s.slots.compensation.touchedRetained.without run.pending.keys }
     (s.reachReported (s.slots.compensation.putReach run))
 
-theorem opened_runs_eq (s : State) (others : List Compensable) (run : CompensationRun) :
-    (opened s others run).slots.compensation.runs = runList (s.slots.compensation.runMap.put run) :=
+theorem startRun_opened (s : State) (run : CompensationRun) : s.startRun run = opened s run :=
+  Laws.State.startRun_eq s run
+
+/-- Records without some keys hold only entries the records held. -/
+theorem without_sub {α : Type} (records : Records α) (taken : List Issue) :
+    Laws.State.Keyed.Sub (records.without taken) records := fun _ _ found => by
+  rw [Laws.State.without_getElem?] at found
+  split at found
+  · cases found
+  · exact found
+
+theorem opened_runs_eq (s : State) (run : CompensationRun) :
+    (opened s run).slots.compensation.runs = runList (s.slots.compensation.runMap.put run) :=
   Laws.State.putRun_runs s.slots.compensation run
 
-theorem mem_opened {s : State} {others : List Compensable} {run : CompensationRun} :
-    run ∈ (opened s others run).slots.compensation.runs := by
+theorem mem_opened {s : State} {run : CompensationRun} :
+    run ∈ (opened s run).slots.compensation.runs := by
   rw [opened_runs_eq]; exact Laws.State.mem_put_new _ _
 
 /-- A new run keyed apart from every run adds it to the runs, up to order. -/
-theorem opened_runs {s : State} {others : List Compensable} {run : CompensationRun}
+theorem opened_runs {s : State} {run : CompensationRun}
     (fresh : ∀ other ∈ s.slots.compensation.runs, other.scope = run.scope → other.trigger ≠ run.trigger) :
-    (opened s others run).slots.compensation.runs.Perm (s.slots.compensation.runs ++ [run]) := by
-  rw [Laws.State.runs_eq, show (opened s others run).slots.compensation.runMap = s.slots.compensation.runMap.put run from
+    (opened s run).slots.compensation.runs.Perm (s.slots.compensation.runs ++ [run]) := by
+  rw [Laws.State.runs_eq, show (opened s run).slots.compensation.runMap = s.slots.compensation.runMap.put run from
     Laws.State.putRun_runMap _ _]
   exact Laws.State.runList_put_fresh fun other inside same =>
     fresh other inside (Laws.State.key_eq_iff.mp same).1 (Laws.State.key_eq_iff.mp same).2
 
 /-- A new run that is no group's, in an issued scope occurrence, with no handler running and keyed apart from every run,
 keeps a tame state tame. -/
-theorem tame_opened {s : State} (tame : Tame s) {others : List Compensable} {run : CompensationRun}
-    (kept : ∀ record ∈ others, record ∈ s.slots.compensation.retained)
-    (fresh : ∀ other ∈ s.slots.compensation.runs, other.scope = run.scope → other.trigger ≠ run.trigger)
-    (issued : Laws.State.ScopeIssued s run.scope) (idle : run.running = []) (free : resumesGroup run.resume = false) :
-    Tame (opened s others run) := by
-  refine ⟨fun record inside => tame.retained record (kept record inside), ?_, fun other inside => ?_,
+theorem tame_opened {s : State} (tame : Tame s) {run : CompensationRun}
+    (issued : Laws.State.ScopeIssued s run.scope) (idle : run.running = ∅) (free : resumesGroup run.resume = false)
+    (pendingKeyed : Laws.State.Keyed.KeyedOn (·.completion) run.pending) :
+    Tame (opened s run) := by
+  refine ⟨fun record inside => tame.retained record
+      (subValues (without_sub s.slots.compensation.retained run.pending.keys) inside), ?_, fun other inside => ?_,
     fun other inside context running => ?_, tame.scopes, fun other inside context resumed => ?_, tame.parents,
     fun other inside context running => ?_, tame.issuer.same rfl rfl rfl rfl, fun other inside grouped => ?_,
-    tame.scopesKeyed⟩
+    tame.scopesKeyed, tame.recordsKeyed.of (without_sub s.slots.compensation.retained run.pending.keys)
+      fun other inside => ?_, fun other inside context running => ?_⟩
   · exact runsKeyed _
   · simp only [opened, stored] at inside
     rcases Laws.State.mem_putRun_or inside with old | rfl
@@ -244,7 +259,7 @@ theorem tame_opened {s : State} (tame : Tame s) {others : List Compensable} {run
   · simp only [opened, stored] at inside
     rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.running other old context running
-    · rw [idle] at running; cases running
+    · rw [idle] at running; simp at running
   · simp only [opened, stored] at inside
     rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.grouped other old context resumed
@@ -252,60 +267,112 @@ theorem tame_opened {s : State} (tame : Tame s) {others : List Compensable} {run
   · simp only [opened, stored] at inside
     rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.runningIn other old context running
-    · rw [idle] at running; cases running
+    · rw [idle] at running; simp at running
   · simp only [opened, stored] at inside
     rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.groupsStanding other old grouped
     · rw [free] at grouped; cases grouped
+  · simp only [opened, stored] at inside
+    rcases Laws.State.mem_putRun_or inside with old | rfl
+    · exact .inl old
+    · exact .inr pendingKeyed
+  · simp only [opened, stored] at inside
+    rcases Laws.State.mem_putRun_or inside with old | rfl
+    · exact tame.children other old context running
+    · rw [idle] at running; simp at running
 
 /-- A new run with no join readied keeps every run's readied joins unblocked. -/
-theorem readied_opened {precedes : Compensable → Compensable → Prop} {s : State} {others : List Compensable}
-    {run : CompensationRun} (readied : RunsReadied precedes s) (none : run.readied = []) :
-    RunsReadied precedes (opened s others run) := fun other inside => by
+theorem readied_opened {precedes : Compensable → Compensable → Prop} {s : State}
+    {run : CompensationRun} (readied : RunsReadied precedes s) (none : run.readied = ∅) :
+    RunsReadied precedes (opened s run) := fun other inside => by
   simp only [opened, stored] at inside
   rcases Laws.State.mem_putRun_or inside with old | rfl
   · exact readied other old
-  · exact fun _ member => by rw [none] at member; cases member
+  · exact fun _ member => by rw [none] at member; simp at member
 
-/-- Taking `taken` out of retention into a new run holding them pending and nothing running holds the same completion
-numbers. -/
-theorem count_opened {s : State} {taken others : List Compensable} (perm : (taken ++ others).Perm s.slots.compensation.retained)
-    {run : CompensationRun} (pending : run.pending = taken) (idle : run.running = [])
-    (fresh : ∀ other ∈ s.slots.compensation.runs, other.scope = run.scope → other.trigger ≠ run.trigger) (n : Nat) :
-    (completions (opened s others run).slots.compensation).count n = (completions s.slots.compensation).count n := by
-  have same := count_completionsIn_perm n perm
-  rw [count_completions, (((opened_runs (others := others) fresh).flatMap_right runCompletions).count_eq n)]
-  simp only [opened, stored, count_completions, List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
-    List.append_nil, List.count_append, runCompletions, completionsIn_append, pending, idle, List.map_nil] at same ⊢
+/-- Taking `taken`, the retained records a test selects, out of retention into a new run holding them pending and
+nothing running holds the same completion positions, when every retained record sits under its own position. -/
+theorem count_opened {s : State} (keyed : Laws.Compensation.RetainedKeyed s.slots.compensation)
+    {test : Compensable → Bool} {taken : List Compensable}
+    (perm : taken.Perm (s.slots.compensation.retained.values.filter test))
+    {run : CompensationRun} (pending : run.pending = Laws.State.Keyed.ofList (·.completion) taken) (idle : run.running = ∅)
+    (fresh : ∀ other ∈ s.slots.compensation.runs, other.scope = run.scope → other.trigger ≠ run.trigger) (n : Issue) :
+    (completions (opened s run).slots.compensation).count n = (completions s.slots.compensation).count n := by
+  have takenIn : ∀ record ∈ taken, record ∈ s.slots.compensation.retained.values := fun record member =>
+    (List.mem_filter.mp (perm.subset member)).1
+  have apart : (taken.map (·.completion)).Nodup := by
+    refine (perm.map _).nodup_iff.mpr ?_
+    rw [Laws.State.Keyed.values_eq]
+    exact (Laws.State.Keyed.values_nodup keyed).sublist (List.filter_sublist.map _)
+  have nodupTaken : taken.Nodup := Laws.State.Keyed.nodup_of_map apart
+  have nodupRetained : s.slots.compensation.retained.values.Nodup := by
+    rw [Laws.State.Keyed.values_eq]
+    exact Laws.State.Keyed.nodup_of_map (Laws.State.Keyed.values_nodup keyed)
+  have without := Laws.Compensation.mem_without_keyed (keys := run.pending.keys) keyed takenIn (fun k => by
+    rw [pending]; exact Laws.State.Keyed.mem_ofList_keys)
+  have nodupWithout : (s.slots.compensation.retained.without run.pending.keys).values.Nodup := by
+    rw [Laws.State.Keyed.values_eq]
+    exact Laws.State.Keyed.nodup_of_map
+      (Laws.State.Keyed.values_nodup ((without_sub _ run.pending.keys).keyed keyed))
+  have split : ((s.slots.compensation.retained.without run.pending.keys).values ++ taken).Perm
+      s.slots.compensation.retained.values := by
+    refine (List.perm_ext_iff_of_nodup (List.nodup_append.mpr ⟨nodupWithout, nodupTaken, fun a inA b inB same => ?_⟩)
+      nodupRetained).mpr fun record => ?_
+    · subst same
+      exact ((without a).mp inA).2 inB
+    · rw [List.mem_append, without]
+      constructor
+      · rintro (⟨member, -⟩ | member)
+        · exact member
+        · exact takenIn record member
+      · intro member
+        by_cases chosen : record ∈ taken
+        · exact .inr chosen
+        · exact .inl ⟨member, chosen⟩
+  have pendingPerm : run.pending.values.Perm taken := by
+    rw [pending]
+    have nodupPending : (Laws.State.Keyed.ofList (·.completion) taken).values.Nodup := by
+      rw [Laws.State.Keyed.values_eq]
+      exact Laws.State.Keyed.nodup_of_map (Laws.State.Keyed.values_nodup (Laws.State.Keyed.keyedOn_ofList taken))
+    exact (List.perm_ext_iff_of_nodup nodupPending nodupTaken).mpr fun record =>
+      by rw [Laws.State.Keyed.values_eq]; exact Laws.State.Keyed.mem_ofList apart
+  have whole := count_completionsIn_perm n split
+  have moved := count_completionsIn_perm n pendingPerm
+  rw [count_completions, ((opened_runs fresh).flatMap_right runCompletions).count_eq n, count_completions]
+  simp only [completionsIn_append, List.count_append] at whole
+  simp only [opened, stored, List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.count_append,
+    runCompletions, idle] at moved ⊢
+  have empty : (∅ : TreeMap ScopeOccurrenceId Compensable compare).values = [] := by
+    rw [Laws.State.Keyed.values_eq, Laws.State.Keyed.values_empty]
+  simp only [empty, List.map_nil, List.count_nil, Nat.add_zero]
   omega
 
 /-- A new run of the trigger of the compensation taken off a queue's head, no group's, keeps the queue's held triggers
 apart: the trigger moves from the queued ones to the runs'. -/
 theorem triggers_opened {queue s : State} {scope : ScopeOccurrenceId} {activity : Option ElementId}
-    {trigger : OccurrenceName} {leave : Option OccurrenceId} {resume : Option Resume} {others : List Compensable}
+    {trigger : OccurrenceName} {leave : Option OccurrenceId} {resume : Option Resume}
     {run : CompensationRun} (apart : TriggersApart queue) (ungrouped : QueuedUngrouped queue)
     {unit : UnitKey} (found : queue.queuedSignals[unit]? = some (.compensate scope activity trigger leave resume))
     (shape : s = { queue with queuedSignals := queue.queuedSignals.erase unit }) (named : run.trigger = trigger)
     (free : resumesGroup run.resume = false)
     (fresh : ∀ other ∈ s.slots.compensation.runs, other.scope = run.scope → other.trigger ≠ run.trigger) :
-    TriggersApart (opened s others run) ∧ QueuedUngrouped (opened s others run) := by
+    TriggersApart (opened s run) ∧ QueuedUngrouped (opened s run) := by
   have slots : s.slots = queue.slots := by rw [shape]
   have scopeMap : s.scopeMap = queue.scopeMap := by rw [shape]
   have scopes : s.scopes = queue.scopes := Laws.State.scopes_congr scopeMap
   have instance_ : s.instanceId = queue.instanceId := by rw [shape]
-  have next : s.nextCompletion = queue.nextCompletion := by rw [shape]
   have activations : s.activations = queue.activations := by rw [shape]
-  have queuedEq : (queuedTriggers queue).Perm (trigger :: queuedTriggers (opened s others run)) := by
+  have queuedEq : (queuedTriggers queue).Perm (trigger :: queuedTriggers (opened s run)) := by
     refine (queuedTriggers_pop found).trans ?_
-    rw [queuedTriggers, queuedTrigger_congr (t := opened s others run) (s := queue) scopeMap instance_, shape]
+    rw [queuedTriggers, queuedTrigger_congr (t := opened s run) (s := queue) scopeMap instance_, shape]
     rfl
-  have ungroupedEq : (ungroupedTriggers (opened s others run)).Perm (ungroupedTriggers queue ++ [trigger]) := by
+  have ungroupedEq : (ungroupedTriggers (opened s run)).Perm (ungroupedTriggers queue ++ [trigger]) := by
     refine (((opened_runs fresh).filter _).map _).trans (.of_eq ?_)
     simp only [ungroupedTriggers, List.filter_append, List.map_append, slots]
     simp [free, named]
   have later : ∀ signal ∈ Laws.State.allSignals s, signal ∈ Laws.State.allSignals queue := fun signal inside => by
     rw [shape] at inside; exact Laws.State.allSignals_unqueue _ inside
-  have counted : ∀ key, Counted queue key → Counted (opened s others run) key := fun key old =>
+  have counted : ∀ key, Counted queue key → Counted (opened s run) key := fun key old =>
     Laws.State.Counted.congr (by simp only [opened, stored, activations]) (fun _ _ held => by
       simp only [opened, stored]; rw [shape]; exact held) old
   have runs : ∀ other ∈ s.slots.compensation.runs, other ∈ queue.slots.compensation.runs := fun other inside => by
@@ -313,7 +380,7 @@ theorem triggers_opened {queue s : State} {scope : ScopeOccurrenceId} {activity 
   refine ⟨⟨?_, fun other inside grouped queuedIn => ?_, fun key inside => ?_, fun origin inside => ?_,
     fun o inside unbegun held member => ?_⟩,
     fun scope activity trigger leave resume inside => ungrouped scope activity trigger leave resume (later _ inside)⟩
-  · have held : (heldTriggers (opened s others run)).Perm (heldTriggers queue) := by
+  · have held : (heldTriggers (opened s run)).Perm (heldTriggers queue) := by
       rw [heldTriggers_eq, heldTriggers_eq]
       refine (ungroupedEq.append_right _).trans ?_
       rw [List.append_assoc, List.singleton_append]
@@ -331,8 +398,8 @@ theorem triggers_opened {queue s : State} {scope : ScopeOccurrenceId} {activity 
       (apart.issued origin old)
   · have occurrences : s.occurrences = queue.occurrences := by rw [shape]
     have was : o ∈ queue.occurrences := by rw [← occurrences]; exact inside
-    have keyed : Laws.State.key (opened s others run) o = Laws.State.key queue o := by
-      simp [Laws.State.key, Laws.State.instanceOf_congr (s := queue) (t := opened s others run) scopeMap instance_]
+    have keyed : Laws.State.key (opened s run) o = Laws.State.key queue o := by
+      simp [Laws.State.key, Laws.State.instanceOf_congr (s := queue) (t := opened s run) scopeMap instance_]
     rw [keyed]
     refine apart.unreserved o was unbegun held ?_
     replace member := ((opened_runs fresh).map (·.trigger)).append_right _ |>.mem_iff.mp member

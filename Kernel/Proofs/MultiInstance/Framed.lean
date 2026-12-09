@@ -118,7 +118,7 @@ theorem RunsFramed.carry {program : Program} {s t : State} (framed : RunsFramed 
   have entryOf : ∀ entry ∈ t.scopes, entry.id ∈ scopeIds s → entry ∈ s.scopes := fun entry inside known =>
     (carries.fresh entry inside).resolve_right fun fresh => fresh known
   refine ⟨⟨?_, ?_, fun index scope slot => ?_, each.owned.ownScopes⟩, each.shaped, fun entry inside named => ?_,
-    fun scope active entry inside named => ?_, fun scope active other held running => ?_,
+    fun scope active entry inside named => ?_, fun scope active other held => ?_,
     fun scope active entry inside named => each.uncalled scope active entry
       (entryOf entry inside (named ▸ activeIn scope active)) named⟩
   · obtain ⟨o, present, named, rest⟩ := each.owned.body
@@ -130,8 +130,10 @@ theorem RunsFramed.carry {program : Program} {s t : State} (framed : RunsFramed 
     exact ⟨entry, carries.scopes run member entry inside (.inr (named ▸ List.mem_of_getElem? slot)), named, link⟩
   · exact each.bodyOwns entry (entryOf entry inside (named ▸ bodyIn)) named
   · exact each.unowned scope active entry (entryOf entry inside (named ▸ activeIn scope active)) named
-  · rcases carries.runs other held scope running with ⟨older, olderIn, olderRunning⟩ | fresh
-    · exact each.unheld scope active older olderIn olderRunning
+  · refine Bool.eq_false_iff.mpr fun contained => ?_
+    rcases carries.runs other held scope (mem_running_keys.mpr contained) with ⟨older, olderIn, olderRunning⟩ | fresh
+    · rw [mem_running_keys, each.unheld scope active older olderIn] at olderRunning
+      cases olderRunning
     · exact fresh ⟨run, carries.bodies.subset member, active⟩
 
 /-- Every context the compensation runs of `s` hold running is one of `s`'s. -/
@@ -267,7 +269,8 @@ theorem leaveScope_runsFramed {program other : Program} {s : State} {scope : Sco
   · obtain ⟨owner, owns⟩ := rest
     rw [each.unowned scope active owned ownedIn ownedNamed] at owns
     cases owns
-  · exact each.unheld scope active holder holderIn running
+  · rw [mem_running_keys, each.unheld scope active holder holderIn] at running
+    cases running
 
 /-- Clearing a scope occurrence that stands carries the invariant. -/
 theorem clearInside_carries {program other : Program} {s : State} {scope : ScopeOccurrenceId}
@@ -319,9 +322,6 @@ theorem runsFramed_frameAlongside (program : Program) : StoresAlongside program 
     exact kept.carry (.equal rfl rfl rfl rfl)
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
-    exact kept.carry (.equal rfl rfl rfl rfl)
-  takeCompletion s kept := by
-    rw [Laws.State.takeCompletion_eq]
     exact kept.carry (.equal rfl rfl rfl rfl)
   enterScope s element parent locals owner formed stands _ kept := by
     rw [Laws.State.enterScope_eq]

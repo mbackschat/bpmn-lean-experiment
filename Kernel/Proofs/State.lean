@@ -67,17 +67,17 @@ def PopulationKeepsWellFormed (hooks : Hooks) : Prop :=
 /-- Leaving scope occurrences keeps no scope occurrence or instance entry the state did not have. -/
 private theorem leaveAll_kept : ∀ (scopes : List ScopeOccurrence) (t : State),
     (∀ entry ∈ (scopes.foldl (fun t entry => t.leaveScope le entry.id) t).scopes, entry ∈ t.scopes) ∧
-      ∀ entry ∈ (scopes.foldl (fun t entry => t.leaveScope le entry.id) t).slots.instances, entry ∈ t.slots.instances
-  | [], _ => ⟨fun _ kept => kept, fun _ kept => kept⟩
+      Laws.State.Keyed.Sub (scopes.foldl (fun t entry => t.leaveScope le entry.id) t).slots.instances t.slots.instances
+  | [], _ => ⟨fun _ kept => kept, fun _ _ kept => kept⟩
   | entry :: rest, t => by
     obtain ⟨scopes, instances⟩ := leaveAll_kept rest (t.leaveScope le entry.id)
     obtain ⟨draft, cleared⟩ := Laws.State.clearInside_eq (le := le) t entry.id []
-    refine ⟨fun found member => ?_, fun found member => ?_⟩
+    refine ⟨fun found member => ?_, fun k v found => ?_⟩
     · have inLeft := scopes found member
       exact (Laws.State.clearInside_shrinks t entry.id []).1.subset ((Laws.State.leaveScope_scopes_sublist t entry.id).subset inLeft)
-    · have inLeft := instances found member
+    · have inLeft := instances k v found
       rw [Laws.State.leaveScope_slots_eq, cleared] at inLeft
-      exact (List.mem_filter.mp (List.mem_filter.mp inLeft).1).1
+      exact Laws.State.Keyed.Sub.filter _ _ k v (Laws.State.Keyed.getElem?_erase_of inLeft)
 
 /-- What the state operations `Step` applies do to the fields it reads (`Laws.State`). -/
 theorem stateFacts : Laws.Step.StateFacts where
@@ -89,7 +89,7 @@ theorem stateFacts : Laws.Step.StateFacts where
     exact ⟨inside, begun, id, scope, Laws.State.scopes_congr scopes, element, by rw [slots]⟩
   closeOwnItems state id keyed := by
     obtain ⟨scopes, occurrences, fewer, free⟩ := Laws.State.closeOwnItems_facts state id keyed
-    exact ⟨⟨Laws.State.scopes_congr scopes, fun occurrence member _ => occurrences ▸ member, fewer, fun _ kept => by
+    exact ⟨⟨Laws.State.scopes_congr scopes, fun occurrence member _ => occurrences ▸ member, fewer, fun _ _ kept => by
       rwa [Laws.State.closeOwnItems_def] at kept⟩, free⟩
   recordEnd state key terminal := ⟨Laws.State.recordEnd_scopes state key terminal, by rw [Laws.State.recordEnd_eq]⟩
   reserve state element scope := by
@@ -156,7 +156,7 @@ theorem step_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract 
     (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
     (based : ∀ program s, inv program s → WellFormed program s)
     (reset : ∀ program state, inv program state → Laws.State.Committed state →
-      inv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion })
+      inv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder })
     {program : Program}
     (initial : ∀ instanceId variables businessKey,
       inv program ((State.initial instanceId variables businessKey).signal (.armScope State.root)))
@@ -178,7 +178,7 @@ theorem running_keeps {hooks : Hooks} {inv : Program → State → Prop} (contra
     (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
     (based : ∀ program s, inv program s → WellFormed program s) {program : Program} {before : State} {input : Input}
     {after : State} (committed : Laws.State.Committed before) (rested : Laws.Step.Rested hooks program before)
-    (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
+    (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder })
     (ran : Step.step hooks program (some before) input = .ok after) :
     inv program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested hooks program after :=
   Laws.Step.running_keeps contract phases stateFacts pipeline counters framing based (fun _ _ _ held => held.1)

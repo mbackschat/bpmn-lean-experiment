@@ -258,7 +258,7 @@ theorem recordEnd_parkedSound {s : State} (sound : ParkedSound s) (key : Occurre
 /-- An input's reset of the journal, the drafts and the outboxes (`Step.step`) touches neither the records, the slots nor
 the queues. -/
 theorem reset_parkedSound {s : State} (sound : ParkedSound s) :
-    ParkedSound { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    ParkedSound { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } :=
   sound.same rfl rfl fun _ inside => inside
 
 /-- A start's fresh instance parks nothing. -/

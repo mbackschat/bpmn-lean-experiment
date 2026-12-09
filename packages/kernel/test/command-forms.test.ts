@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 import { activity, base, literalValue, mapping, task, userWork, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -78,7 +78,7 @@ test("an active instance stores no suspension member", () => {
   assert.ok(input.ok);
   const started = step(decoded.value, null, input.value[1]);
   assert.ok(started.ok);
-  const [record] = started.value.slots.instances;
+  const [record] = valuesOf(started.value.slots.instances);
   assert.ok(record !== undefined && !("suspension" in record));
 });
 

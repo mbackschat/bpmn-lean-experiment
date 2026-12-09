@@ -46,14 +46,14 @@ def attachedBoundaries (program : Program) (subject : ElementId) : List ElementI
 
 /-- §13.5.5's dependency between two records of one trigger, `Laws.Compensation.Precedes` over the program's Sequence
 Flow paths (`flowReaches`), the subjects' attached boundary Events, the order of completion the program's schedule
-reads (`Laws.Compensation.CompletedBefore`) and the variable names each subject's run reads and writes, `reads` and
+reads (`Laws.Compensation.CompletedBefore`), and the variable names each subject's run reads and writes, `reads` and
 `writes`. -/
 def Depends (program : Program) (reads writes : ElementId → List String) : Compensable → Compensable → Prop :=
   Laws.Compensation.Precedes (flowReaches program) (attachedBoundaries program)
     (Laws.Compensation.CompletedBefore program) reads writes
 
-/-- `Depends` under the read and write name lists of `Step`'s context for `hooks` and `program`
-(`Step.context`), what the lane relation of an instance of `program` is settled by. -/
+/-- `Depends` under the read and write name lists of `Step`'s context for `hooks` and `program` (`Step.context`), what
+the lane relation of an instance of `program` is settled by. -/
 def DependsIn (hooks : Hooks) (reads writes : Ctx → ElementId → List String) (program : Program) :
     Compensable → Compensable → Prop :=
   Depends program (reads (Step.context hooks program)) (writes (Step.context hooks program))
@@ -120,10 +120,10 @@ def CompensationsFresh : Prop :=
 `(scope, trigger)`, takes a key no run has, so the runs grow by exactly that one (`Laws.State.startRun_size`); a run
 put under an existing key would replace it and leave the count unchanged. -/
 theorem FreshCall.startRun_size {state : State} {scope : ScopeOccurrenceId} {trigger : OccurrenceName}
-    {resume : Option Resume} (fresh : FreshCall state scope trigger resume) (kept : List Compensable)
+    {resume : Option Resume} (fresh : FreshCall state scope trigger resume)
     {run : CompensationRun} (inScope : run.scope = scope) (triggered : run.trigger = trigger) :
-    (state.startRun kept run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
-  refine Laws.State.startRun_size state kept run ?_
+    (state.startRun run).slots.compensation.runMap.size = state.slots.compensation.runMap.size + 1 := by
+  refine Laws.State.startRun_size state run ?_
   rw [Std.ExtTreeMap.contains_eq_isSome_getElem?]
   cases found : state.slots.compensation.runMap[run.key]? with
   | none => rfl
@@ -154,13 +154,13 @@ def TakesOutOnce (hooks : Hooks) (reads writes : Ctx → ElementId → List Stri
     (leave : Option OccurrenceId) (resume : Option Resume) (state after : State), WellFormed ctx.program state →
     Formed (Depends ctx.program (reads ctx) (writes ctx)) state → FreshCall state scope trigger resume →
     hooks.compensate ctx scope activity trigger leave resume state = .ok after →
-    ∃ covered taken kept, taken.trigger = trigger ∧ taken.scope = scope ∧ taken.running = [] ∧
+    ∃ covered taken kept, taken.trigger = trigger ∧ taken.scope = scope ∧ taken.running = ∅ ∧
       taken.leave = leave ∧ taken.resume = resume ∧
       TakesOut covered activity state.slots.compensation
         { state.slots.compensation.putRun taken with retained := kept } taken ∧
       (∀ record, Laws.State.ScopeIssued state record.scope →
-        (record ∈ after.slots.compensation.retained ↔ record ∈ kept)) ∧
-      ((taken.pending = [] ∧ ∀ next ∈ after.slots.compensation.runs, next.scope = scope → next.trigger ≠ trigger) ∨
+        (record ∈ after.slots.compensation.retained.values ↔ record ∈ kept.values)) ∧
+      ((taken.pending = ∅ ∧ ∀ next ∈ after.slots.compensation.runs, next.scope = scope → next.trigger ≠ trigger) ∨
         ∃ next ∈ after.slots.compensation.runs, next.scope = scope ∧ next.trigger = trigger ∧
           ∃ started, Advances (Depends ctx.program (reads ctx) (writes ctx)) taken next started)
 
@@ -257,7 +257,7 @@ def HandlerFailure (hooks : Hooks) : Prop :=
       (state after : State),
       hooks.failCompensation ctx handler code message origin state = .ok after →
       ∃ failure run, Queues state after [.endInstance .failed (some failure)] ∧ failure.code = code ∧
-        failure.message = message ∧ run ∈ state.slots.compensation.runs ∧ handler ∈ run.running.map (·.1) ∧
+        failure.message = message ∧ run ∈ state.slots.compensation.runs ∧ handler ∈ run.running.keys ∧
         ("trigger", run.trigger) ∈ failure.related ∧ ∃ reference, ("handler", reference) ∈ failure.related) ∧
     (∀ (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State),
       ctx.program.options.compensationHandlerFailure = .propagatesFromHandler →

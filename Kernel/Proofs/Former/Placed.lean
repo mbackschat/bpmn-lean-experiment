@@ -27,9 +27,9 @@ called root, has a `FeatureSlots.instances` entry, and every occurrence's elemen
 whose entry `State.initial` makes without a definition, and the definition its Call bound for a called instance
 (`State.enterCalled`). -/
 structure Placed (program : Program) (s : State) : Prop where
-  rooted : ∃ entry ∈ s.slots.instances, entry.root = State.root
-  entered : ∀ root ∈ s.scopes, root.calledInstance.isSome → ∃ entry ∈ s.slots.instances, entry.root = root.id
-  occurrences : ∀ occurrence ∈ s.occurrences, ∀ entry ∈ s.slots.instances, entry.root = s.instanceRoot occurrence.scope →
-    definitionAt program occurrence.element = entry.definition
+  rooted : ∃ data, s.slots.instances[State.root]? = some data
+  entered : ∀ root ∈ s.scopes, root.calledInstance.isSome → ∃ data, s.slots.instances[root.id]? = some data
+  occurrences : ∀ occurrence ∈ s.occurrences, ∀ data, s.slots.instances[s.instanceRoot occurrence.scope]? = some data →
+    definitionAt program occurrence.element = data.definition
 
 end Kernel.Proofs.Former

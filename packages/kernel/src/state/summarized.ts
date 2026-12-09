@@ -60,6 +60,7 @@ import {
   type Issue,
   orderedErase,
   orderedInsert,
+  compareIssue,
   reachReported,
 } from "../state.js";
 import { compareParkedPlace, placeOfArrival } from "./parked-order.js";
@@ -167,11 +168,17 @@ export function putHeld(state: State, occurrence: Occurrence): State {
   };
 }
 
-/** The retained compensation records replaced by `kept`, a sublist of them, then `added`; Lean's `State.retain`. */
-export function retain(state: State, kept: readonly Compensable[], added: readonly Compensable[]): State {
+/**
+ * The retained compensation records without the ones keyed `taken`, with `added` under their completions, the runs kept;
+ * the mark names the records the closure wrote, for the commit's renaming. Lean's `State.retain`.
+ */
+export function retain(state: State, taken: readonly Issue[], added: readonly Compensable[]): State {
   const compensation = state.slots.compensation;
-  const touchedRetained = Math.min(kept.length, compensation.touchedRetained) + added.length;
-  return { ...state, slots: { ...state.slots, compensation: { ...compensation, retained: [...kept, ...added], touchedRetained } } };
+  const retained = added.reduce((records, record) => orderedInsert(records, record.completion, record, compareIssue),
+    taken.reduce((records, key) => orderedErase(records, key, compareIssue), compensation.retained));
+  const touchedRetained = added.reduce((touched, record) => orderedInsert(touched, record.completion, true as const, compareIssue),
+    taken.reduce((touched, key) => orderedErase(touched, key, compareIssue), compensation.touchedRetained));
+  return { ...state, slots: { ...state.slots, compensation: { ...compensation, retained, touchedRetained } } };
 }
 
 /** `run` in place of the compensation run under its key (`compensationsPutRun`), reporting the resumes it moves. */
@@ -182,11 +189,14 @@ export function storeRun(state: State, run: CompensationRun): State {
   };
 }
 
-/** A new compensation run `run`, which took its records out of the retained ones, leaving `kept`, marked for the commit. */
-export function startRun(state: State, kept: readonly Compensable[], run: CompensationRun): State {
+/** A new compensation run `run`, which took its records out of the retained ones, each by its key; Lean's `State.startRun`. */
+export function startRun(state: State, run: CompensationRun): State {
+  const compensation = state.slots.compensation;
+  const without = <V>(map: OrderedMap<Issue, V>): OrderedMap<Issue, V> =>
+    orderedEntries(run.pending).reduce((records, [key]) => orderedErase(records, key, compareIssue), map);
   return {
-    ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(state.slots.compensation, run), retained: kept,
-      touchedRetained: Math.min(kept.length, state.slots.compensation.touchedRetained) } },
+    ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(compensation, run), retained: without(compensation.retained),
+      touchedRetained: without(compensation.touchedRetained) } },
     reporting: reachReported(state, () => compensationsPutReach(state.slots.compensation, run)),
   };
 }

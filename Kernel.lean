@@ -173,6 +173,7 @@ public import Kernel.Laws.State.Root
 public import Kernel.Laws.State.Rounds
 public import Kernel.Laws.State.Sample
 public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.Submap
 public import Kernel.Laws.State.Subtree
 public import Kernel.Laws.State.Summarized
 public import Kernel.Laws.State.Token
@@ -223,6 +224,7 @@ public import Kernel.Laws.Step.Prune
 public import Kernel.Laws.Step.Raised
 public import Kernel.Laws.Step.Ran
 public import Kernel.Laws.Step.Release
+public import Kernel.Laws.Step.RenamedIndexes
 public import Kernel.Laws.Step.Rested
 public import Kernel.Laws.Step.ScopeEntry
 public import Kernel.Laws.Step.Settled
