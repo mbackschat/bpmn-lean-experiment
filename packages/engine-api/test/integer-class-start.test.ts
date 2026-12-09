@@ -51,6 +51,7 @@ test("the same start naming the class `long` is decided: the literal finds the I
   assert.equal(work.status, EngineOpenWorkStatus.Open);
   if (work.status !== EngineOpenWorkStatus.Open) return;
   assert.deepEqual(work.openUserTasks.map((task) => [task.id.elementId, task.detail.inputs]), [
-    ["UserTask_ListIndexOfInteger", [{ name: "value", value: { kind: "integer", value: 0 } }]],
+    // `indexOf` answers a Java `Integer`, which the published input keeps as its class.
+    ["UserTask_ListIndexOfInteger", [{ name: "value", value: { kind: "integer", value: 0, carrier: "integer" } }]],
   ]);
 });

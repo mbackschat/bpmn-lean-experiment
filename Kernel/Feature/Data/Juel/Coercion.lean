@@ -174,22 +174,27 @@ def fromValue : Value → Eval JVal
   | .map entries => .ok (.map entries)
 
 /-- A result as the Multi-Instance count and collection sites read it, before the domain predicate: any Integer within
-±(2^53−1), the bound the TypeScript kernel's numbers share, and a Decimal at any scale, a negative one rescaled to 0. -/
+±(2^53−1), the bound the TypeScript kernel's numbers share, of the class it evaluated to as `portable` keeps it, and a
+Decimal at any scale, a negative one rescaled to 0. -/
 def siteValue : JVal → Option Value
   | .null => some (.null .untyped)
   | .bool value => some (.bool value)
-  | .int value _ => if value.natAbs ≤ 9007199254740991 then some (.int value .unknown) else none
+  | .int value carrier => if value.natAbs ≤ 9007199254740991 then some (.int value carrier) else none
   | .decimal coefficient scale =>
     some (if scale < 0 then .decimal (coefficient * 10 ^ scale.natAbs) 0 else .decimal coefficient scale.toNat)
   | .string value => some (.string value)
   | .list items => some (.list items)
   | .map entries => some (.map entries)
 
-/-- The portable value of a result, or `none` outside the domain (DATA-SEMANTICS-SPEC "Values"). -/
+/-- The portable value of a result, or `none` outside the domain (DATA-SEMANTICS-SPEC "Values"). An Integer keeps the
+Java class the evaluation computed, as CIB keeps it at every store site (EXPRESSION-SEMANTICS-SPEC "Values during
+evaluation"): it evaluates to `Object` and stores that object, an input parameter through `setVariableLocal`
+(`InputParameter.java:46,51`) and an output parameter through `setVariable` (`OutputParameter.java:47,52`), whose
+serializer is chosen by its class (`PrimitiveValueSerializer.java:52-56`). -/
 def portable (bounds : Bounds) : JVal → Option Value
   | .null => some (.null .untyped)
   | .bool value => some (.bool value)
-  | .int value _ => if 0 ≤ value && value ≤ integerBound then some (.int value .unknown) else none
+  | .int value carrier => if 0 ≤ value && value ≤ integerBound then some (.int value carrier) else none
   | .decimal coefficient scale =>
     if canonicalDecimal coefficient scale then some (.decimal coefficient scale.toNat) else none
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some (.string value) else none

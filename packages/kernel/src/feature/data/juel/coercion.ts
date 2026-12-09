@@ -49,7 +49,13 @@ export const text = (value: string): JVal => ({ tag: JValTag.String, value });
 const scaleBound = 4096n;
 const maxSafe = BigInt(integerBound);
 
-/** The portable value of a result, or `null` outside the domain (DATA-SEMANTICS-SPEC "Values"). */
+/**
+ * The portable value of a result, or `null` outside the domain (DATA-SEMANTICS-SPEC "Values"). An Integer keeps the
+ * Java class the evaluation computed, as CIB keeps it at every store site (EXPRESSION-SEMANTICS-SPEC "Values during
+ * evaluation"): it evaluates to `Object` and stores that object, an input parameter through `setVariableLocal`
+ * (`InputParameter.java:46,51`) and an output parameter through `setVariable` (`OutputParameter.java:47,52`), whose
+ * serializer is chosen by its class (`PrimitiveValueSerializer.java:52-56`).
+ */
 export function portable(bounds: Bounds, value: JVal): Value | null {
   switch (value.tag) {
     case JValTag.Null:
@@ -57,7 +63,7 @@ export function portable(bounds: Bounds, value: JVal): Value | null {
     case JValTag.Bool:
       return { tag: ValueTag.Bool, value: value.value };
     case JValTag.Int:
-      return value.value >= 0n && value.value <= maxSafe ? intValue(Number(value.value), IntClass.Unknown) : null;
+      return value.value >= 0n && value.value <= maxSafe ? intValue(Number(value.value), value.carrier) : null;
     case JValTag.Decimal:
       return canonicalDecimal(value.coefficient, value.scale)
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient, scale: Number(value.scale) }
@@ -105,7 +111,8 @@ export function fromValue(value: Value): Eval<JVal> {
 
 /**
  * A result as the Multi-Instance count and collection sites read it, before the domain predicate: any Integer within
- * ±(2^53−1), and a Decimal at any scale, a negative one rescaled to 0.
+ * ±(2^53−1), of the class it evaluated to as `portable` keeps it, and a Decimal at any scale, a negative one rescaled
+ * to 0.
  */
 export function siteValue(value: JVal): Value | null {
   switch (value.tag) {
@@ -114,7 +121,7 @@ export function siteValue(value: JVal): Value | null {
     case JValTag.Bool:
       return { tag: ValueTag.Bool, value: value.value };
     case JValTag.Int:
-      return value.value >= -maxSafe && value.value <= maxSafe ? intValue(Number(value.value), IntClass.Unknown) : null;
+      return value.value >= -maxSafe && value.value <= maxSafe ? intValue(Number(value.value), value.carrier) : null;
     case JValTag.Decimal:
       return value.scale < 0n
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient * 10n ** -value.scale, scale: 0 }
