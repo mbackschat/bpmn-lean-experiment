@@ -5,6 +5,7 @@ public import Kernel.IL.Paths
 public import Kernel.Laws.IL.Types
 import Kernel.Laws.IL.Types.Work
 import all Kernel.IL.Footprint
+import all Kernel.IL.Reads
 import all Kernel.IL.Paths
 
 /-! # Laws of the IL's derived readings: paths, the structural order and footprints
@@ -94,6 +95,24 @@ theorem NameSet.union_holds {left right : NameSet} {name : String}
   · exact .inr (.inl named)
   · exact .inl (.inr all)
   · exact .inr (.inr named)
+
+/-- What a release reads holds every name an element's input mappings read (`releaseReads`). -/
+theorem releaseReads_holds_inputs (program : Program) {element : Element} {envelope : Envelope}
+    (enveloped : element.envelope? = some envelope) {name : String}
+    (reads : (mappingReads envelope.inputs).all = true ∨ name ∈ (mappingReads envelope.inputs).names) :
+    (releaseReads program element).all = true ∨ name ∈ (releaseReads program element).names := by
+  refine NameSet.union_holds (.inl (NameSet.union_holds (.inl ?_)))
+  simp only [enveloped, Option.map_some, Option.getD_some]
+  exact NameSet.union_holds (.inl reads)
+
+/-- What a release reads holds every name a Call's copied inputs read (`releaseReads`). -/
+theorem releaseReads_holds_callInputs (program : Program) {element : Element} {work : CallWork}
+    (call : (element.activity?.bind fun (_, payload) => payload.work.call?) = some work) {name : String}
+    (reads : (mappingReads (copiedMappings work.inputs)).all = true ∨ name ∈ (mappingReads (copiedMappings work.inputs)).names) :
+    (releaseReads program element).all = true ∨ name ∈ (releaseReads program element).names := by
+  refine NameSet.union_holds (.inr ?_)
+  simp only [call, Option.map_some, Option.getD_some]
+  exact reads
 
 /-- One footprint writing a name the other reads or writes races it (`Footprint.races`, read by names). -/
 theorem races_of_writes (own other : Footprint) (name : String) (writes : own.writes.all = true ∨ name ∈ own.writes.names)
