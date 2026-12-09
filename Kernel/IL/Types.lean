@@ -81,13 +81,16 @@ structure ConditionTrigger where
   variableName : Option String := none
   variableEvents : List String := []
 
-/-- `code = none` catches every Error. -/
+/-- `code = none` catches every Error: a catch naming no Error, and one naming an Error without an `errorCode`, which
+BPMN 2.0.2 reads alike ("If there is no errorCode, then any error SHALL trigger the Event", Table 8.41) as CIB does
+(`BpmnParse.java:3628-3633`), so the Error's identity decides nothing. -/
 structure ErrorTrigger where
   code : Option String
   codeVariable : Option String := none
   messageVariable : Option String := none
 
-/-- `code = none` catches every Escalation. -/
+/-- `code = none` catches every Escalation: a catch naming no Escalation, and one naming an Escalation without an
+`escalationCode`, which BPMN 2.0.2 reads alike (Table 8.42) as CIB does (`BpmnParse.java:3684-3692`). -/
 structure EscalationTrigger where
   code : Option String
   codeVariable : Option String := none
@@ -176,9 +179,16 @@ bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also ca
 expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
 (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
 `.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
-external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing. -/
+external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing.
+`messageRef` and `operationRef` are the Message the throw sends and the Operation it invokes (BPMN 2.0.2 Table 10.99):
+the standards profile refuses every Message throw (`throw.message.bound`, `.unbound`), and CIB's forms read neither
+(CIB-EXT-0039, CIB-INT-0027). -/
 structure MessageThrow where
   binding : Option EffectBinding := none
+  -- guard-exception(19): CIB's forms never read it, and the standards profile refuses every Message throw.
+  messageRef : Option String := none
+  -- guard-exception(19): CIB's forms never read it, and the standards profile refuses every Message throw.
+  operationRef : Option String := none
   /-- As `ServiceWork.keyed`, for `binding`. -/
   keyed : Bool := false
   delegateRoot : Option String := none

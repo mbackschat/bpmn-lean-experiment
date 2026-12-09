@@ -202,8 +202,6 @@ export type EffectBinding = Readonly<{
   operation: string;
 }>;
 
-export type SourceFactNotCarried = Readonly<{ element: string | null; fact: string }>;
-
 /** The compensation structure of the model, derived from Associations and compensation Event Sub-Processes. */
 export type CompensationSubject = Readonly<{
   subject: string;
@@ -240,7 +238,6 @@ export type ReadContext = Readonly<{
   /** `attribute` without consuming it: a check of a value admission still classifies by the inert table (AD1). */
   peekAttribute: (element: ElementRecord, localName: string) => string | null;
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
-  noteNotCarried: (fact: SourceFactNotCarried) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
   noteDeploymentFact: (kind: DeploymentForm, element: string | null) => void;
 }>;

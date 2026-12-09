@@ -59,7 +59,6 @@ test("a form's business key and its fields' details are inert: read nowhere, ref
 </camunda:formField></camunda:formData>`));
   assert.equal(result.kind, "read", JSON.stringify(result));
   const read = result as Extract<typeof result, { kind: "read" }>;
-  assert.deepEqual(read.notCarried, []);
   const program = read.program as Json;
   assert.deepEqual(program.retainedExtensions, []);
   const element = program.elements.find((entry: Json) => (Object.values(entry)[0] as Json).header.id === "U");

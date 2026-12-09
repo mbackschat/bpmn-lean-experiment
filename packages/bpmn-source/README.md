@@ -23,10 +23,10 @@ const read = await readKernelProgram(
 if (read.kind === "refused") {
   throw new Error(`${read.code} at ${read.element ?? "source"}: ${read.evidence}`);
 }
-// read.program is the kernel IL as JSON; read.notCarried lists source facts the IL deliberately does not carry.
+// read.program is the kernel IL as JSON.
 ```
 
-- `readKernelProgram(source, options)` returns `{ kind: "read", program, notCarried }` or `{ kind: "refused", code, element, evidence }`. The program carries the source SHA-256, the profile and the root process's `camunda:versionTag` as identity data only; assembly stamps that tag on a copy of the root another deployment's program carries.
+- `readKernelProgram(source, options)` returns `{ kind: "read", program }` or `{ kind: "refused", code, element, evidence }`. The program carries the source SHA-256, the profile and the root process's `camunda:versionTag` as identity data only; assembly stamps that tag on a copy of the root another deployment's program carries.
 - `assembleProgram(deployments, deploymentId)` gives one deployment of a population the program it runs: its own read program plus a renamed, stamped copy of every other deployment's process its Calls name, transitively ([`assembly.ts`](src/kernel-reader/assembly.ts), PC-SCOPE-03). It is mechanical; the kernel's population numbers versions and decides which copies a Call may bind.
 - `kernelProfileOptions(relations)` derives the kernel's profile options from the selected [CIB relation identifiers](../../docs/CIB-BPMN-RELATION-REGISTER.md), never from a profile name; `defaultKernelProfileOptions` is the standards reading with no relation selected.
 - `ReadRefusalCode` enumerates the reader's refusals: source limits and identity (`source.*`), parser failures and warnings (`parser.*`), and unknown or unrepresentable source shapes (`reader.*`).

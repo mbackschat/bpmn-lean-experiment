@@ -376,7 +376,7 @@ test("throws carry their message, binding and Signal propagation", async () => {
   const record = (id: string): Json => element(p, id).event.payload.role.throw.record;
   assert.deepEqual(record("Err"), { error: { payload: { code: "c1", message: { literal: { value: "failed" } } } } });
   assert.deepEqual(record("ErrX").error.payload.message, { expression: { body: { variable: { name: "why" } } } });
-  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } });
+  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, messageRef: "M", operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } });
   assert.deepEqual(record("MsgD").message.payload.binding, { protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${sender}" });
   assert.equal(record("MsgD").message.payload.delegateRoot, "sender");
   assert.deepEqual(record("Sig"), { signal: { payload: {
@@ -403,11 +403,14 @@ test("a Message throw's delegate selects its binding alone, since an event defin
   assert.deepEqual(binding("Mapped"), { protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:mapped-success-v1" });
 });
 
-test("a Message throw's Message has no IL field and is reported", async () => {
-  const result = await read(model(`<bpmn:intermediateThrowEvent id="Msg"><bpmn:messageEventDefinition messageRef="M"/></bpmn:intermediateThrowEvent>`,
-    `<bpmn:message id="M"/>`));
-  assert.equal(result.kind, "read", JSON.stringify(result));
-  assert.deepEqual((result as Extract<KernelRead, { kind: "read" }>).notCarried, [{ element: "Msg", fact: "messageRef" }]);
+test("a Message throw carries the Message and Operation it names, and none it does not", async () => {
+  const p = await program(model(`<bpmn:intermediateThrowEvent id="Msg"><bpmn:messageEventDefinition messageRef="M">
+    <bpmn:operationRef>O</bpmn:operationRef></bpmn:messageEventDefinition></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="Bare"><bpmn:messageEventDefinition/></bpmn:endEvent>`,
+  `<bpmn:message id="M"/><bpmn:interface id="If" name="If"><bpmn:operation id="O" name="O"><bpmn:inMessageRef>M</bpmn:inMessageRef></bpmn:operation></bpmn:interface>`));
+  const record = (id: string): Json => element(p, id).event.payload.role.throw.record.message.payload;
+  assert.deepEqual([record("Msg").messageRef, record("Msg").operationRef], ["M", "O"]);
+  assert.deepEqual([record("Bare").messageRef, record("Bare").operationRef], [null, null]);
 });
 
 test("a Business Rule Task carries its decision binding and result mapping", async () => {
@@ -1033,14 +1036,6 @@ test("a CIB attribute the IL has no field for is retained for admission, never d
     name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "resultVariableName" }, elementType: "bpmn:BusinessRuleTask",
     element: "R", form: "attribute",
   }]);
-});
-
-test("a conditional Activity outflow, an Activity default and a Transaction method are carried, not reported", async () => {
-  const result = await read(model(`<bpmn:task id="T" default="d"/><bpmn:transaction id="Tx" method="##Image"/><bpmn:endEvent id="E"/>
-    <bpmn:sequenceFlow id="c" sourceRef="T" targetRef="E"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">true</bpmn:conditionExpression></bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="d" sourceRef="T" targetRef="E"/>`));
-  assert.equal(result.kind, "read", JSON.stringify(result));
-  assert.deepEqual((result as Extract<KernelRead, { kind: "read" }>).notCarried, []);
 });
 
 test("a conditional Event without a condition has no schema", async () => {

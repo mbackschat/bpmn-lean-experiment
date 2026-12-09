@@ -180,14 +180,21 @@ export interface ConditionTrigger {
   readonly variableEvents: readonly string[];
 }
 
-/** `code = null` catches every Error. */
+/**
+ * `code = null` catches every Error: a catch naming no Error, and one naming an Error without an `errorCode`, which BPMN
+ * 2.0.2 reads alike ("If there is no errorCode, then any error SHALL trigger the Event", Table 8.41) as CIB does
+ * (`BpmnParse.java:3628-3633`), so the Error's identity decides nothing.
+ */
 export interface ErrorTrigger {
   readonly code: string | null;
   readonly codeVariable: string | null;
   readonly messageVariable: string | null;
 }
 
-/** `code = null` catches every Escalation. */
+/**
+ * `code = null` catches every Escalation: a catch naming no Escalation, and one naming an Escalation without an
+ * `escalationCode`, which BPMN 2.0.2 reads alike (Table 8.42) as CIB does (`BpmnParse.java:3684-3692`).
+ */
 export interface EscalationTrigger { readonly code: string | null; readonly codeVariable: string | null; }
 
 /**
@@ -294,9 +301,14 @@ export interface ExecutionListener {
  * (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
  * `.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
  * external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing.
+ * `messageRef` and `operationRef` are the Message the throw sends and the Operation it invokes (BPMN 2.0.2 Table 10.99):
+ * the standards profile refuses every Message throw (`throw.message.bound`, `.unbound`), and CIB's forms read neither
+ * (CIB-EXT-0039, CIB-INT-0027).
  */
 export interface MessageThrow {
   readonly binding: EffectBinding | null;
+  readonly messageRef: string | null;
+  readonly operationRef: string | null;
   /** As `ServiceWork.keyed`, for `binding`. */
   readonly keyed: boolean;
   readonly delegateRoot: string | null;

@@ -282,21 +282,19 @@ function executionListener(listener: ElementRecord): KernelJson {
  * CIB executes a Message throw with a declared implementation as a Service Task (`BpmnParse.java:1643-1653`,
  * `3174-3184`); without one it is an unbound pass-through. Beside a `camunda:delegateExpression` binding the throw
  * carries what else CIB would run, another implementation, a result variable and listeners, for admission to refuse;
- * its Event's parameters and asynchronous continuations are the Event's envelope's. It has no field for the Message or Operation it names, which CIB never reads,
- * so those are reported.
+ * its Event's parameters and asynchronous continuations are the Event's envelope's. It carries the Message and Operation
+ * it names, which CIB never reads.
  */
 function messageThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRecord): KernelJson {
   const declared = declaredImplementation(ctx, definition);
   const binding = declared === null ? null : effectBinding(ctx, definition);
   const key = declared === null ? null : delegateRoot(ctx, definition);
-  if (reference(definition, "messageRef", "bpmn:Message") !== null) {
-    ctx.noteNotCarried({ element: optionalId(event), fact: "messageRef" });
-  }
-  if (reference(definition, "operationRef", "bpmn:Operation") !== null) {
-    ctx.noteNotCarried({ element: optionalId(event), fact: "operationRef" });
-  }
+  const message = reference(definition, "messageRef", "bpmn:Message");
+  const operation = reference(definition, "operationRef", "bpmn:Operation");
   return {
     binding,
+    messageRef: message === null ? null : requireId(message),
+    operationRef: operation === null ? null : requireId(operation),
     keyed: declared !== null && keyed(ctx, definition),
     delegateRoot: key,
     fields: fieldInjections(ctx, definition),

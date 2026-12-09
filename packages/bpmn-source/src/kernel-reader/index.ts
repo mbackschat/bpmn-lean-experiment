@@ -28,7 +28,7 @@ import {
   targetNamespaceOf,
   text,
 } from "./model.js";
-import type { Built, ModelNode, ReadContext, SourceFactNotCarried } from "./model.js";
+import type { Built, ModelNode, ReadContext } from "./model.js";
 import { requireClassified } from "./containment.js";
 import { childIds, readScope } from "./scopes.js";
 import { parseKernelSource } from "./source.js";
@@ -42,12 +42,11 @@ import { readDecisionResource } from "./decision.js";
 export { defaultKernelProfileOptions, kernelProfileOptions } from "./wire.js";
 export type { KernelJson, KernelProfileOptions } from "./wire.js";
 export { ReadRefusalCode } from "./model.js";
-export type { SourceFactNotCarried } from "./model.js";
 export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
 
 export type KernelRead =
-  | Readonly<{ kind: "read"; program: KernelJson; notCarried: ReadonlyArray<SourceFactNotCarried> }>
+  | Readonly<{ kind: "read"; program: KernelJson }>
   | Readonly<{ kind: "refused"; code: ReadRefusalCode; element: string | null; evidence: string }>;
 
 type Scan = Readonly<{
@@ -88,7 +87,7 @@ function selectRootProcess(definitions: ElementRecord, processes: ReadonlyArray<
 }
 
 function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<typeof parseKernelSource>>, scan: Scan,
-  processes: ReadonlyArray<ElementRecord>, notCarried: SourceFactNotCarried[], namespaces: ReadonlySet<string | undefined>,
+  processes: ReadonlyArray<ElementRecord>, namespaces: ReadonlySet<string | undefined>,
   deploymentFacts: DeploymentFactJson[],
 ): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
   const compensation = indexCompensation(scan.nodes, scan.containers);
@@ -111,7 +110,6 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
     bindings: parsed.bindings,
     inertAttributes: parsed.inertAttributes,
     expressionLanguage: Object.hasOwn(definitions, "expressionLanguage") ? text(definitions, "expressionLanguage") : null,
-    noteNotCarried: (fact) => notCarried.push(fact),
     noteDeploymentFact: (kind, element) => {
       if (!deploymentFacts.some((fact) => fact.kind === kind && fact.element === element)) deploymentFacts.push({ kind, element });
     },
@@ -326,10 +324,9 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     }
     const scan: Scan = { nodes: new Map(), flows: [], containers: [] };
     for (const process of processes) scanContainer(scan, process, null);
-    const notCarried: SourceFactNotCarried[] = [];
     const deploymentFacts: DeploymentFactJson[] = [];
     const extensionNamespaces = extensionNamespacesOf(options.relations);
-    const ctx = createContext(parsed.definitions, parsed, scan, processes, notCarried, extensionNamespaces, deploymentFacts);
+    const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
     processDeploymentFacts(ctx, processes);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
@@ -363,7 +360,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       declarations: processDeclarations(ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
     };
-    return { kind: "read", program, notCarried };
+    return { kind: "read", program };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };
     throw error;

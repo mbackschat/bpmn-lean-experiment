@@ -49,7 +49,7 @@ const signalThrow = (over: Json): Json => ({
 
 /** A Message throw bound to `binding`, or unbound, with `payload` as its Data Input Associations. */
 const messageThrow = (binding: Json | null, payload: Json[] = [], over: Json = {}): Json =>
-  ({ message: { payload: { binding, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, listeners: [], properties: [], ...over } } });
+  ({ message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, listeners: [], properties: [], ...over } } });
 const binding: Json = { protocol: "urn:p", operation: "urn:send" };
 /** The profile selection that runs CIB's Message throw forms (CIB-EXT-0039, CIB-INT-0027). */
 const cibForms: Json = { messageThrowForms: "cibForms" };

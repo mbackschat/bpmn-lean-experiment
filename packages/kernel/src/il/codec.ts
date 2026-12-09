@@ -369,6 +369,8 @@ const throwRecord = inductive<Throw>("Throw", {
   [ThrowTag.Message]: {
     payload: struct<MessageThrow>("MessageThrow", {
       binding: option(effectBinding),
+      messageRef: option(string),
+      operationRef: option(string),
       keyed: bool,
       delegateRoot: option(string),
       fields: list(fieldInjection),

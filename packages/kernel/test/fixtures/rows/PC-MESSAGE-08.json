@@ -1216,6 +1216,10 @@
                       "correlation": [
                         {
                           "key": "CorrelationKey_SettlementReference",
+                          "keyProperties": [
+                            "CorrelationProperty_SettlementReference"
+                          ],
+                          "property": "CorrelationProperty_SettlementReference",
                           "value": {
                             "variable": {
                               "name": "Property_SettlementReference"
