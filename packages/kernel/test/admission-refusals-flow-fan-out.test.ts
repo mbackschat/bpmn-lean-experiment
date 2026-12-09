@@ -313,6 +313,23 @@ const releaseBesideWriter = (shared: boolean) => {
 };
 
 /**
+ * The Sub-Process `H1`, whose Data Input Association reads `y` and which writes `x`, and `H2`, whose Data Input
+ * Association reads `x`: one after the other in one solitary level when not `parallel`, where the level's one token
+ * held at either leaves the other unheld, or forked beside each other.
+ */
+const heldTogether = (parallel: boolean) => {
+  const [first, firstInner] = writer("H1", "x", "set", null, { inputs: [mapping("input", variable("y"), "dataAssociation")] });
+  const [second, secondInner] = writer("H2", "outcome", "released", null,
+    { inputs: [mapping("input", variable("x"), "dataAssociation")] });
+  return parallel
+    ? model([start("S"), gateway("F", "parallel"), ...first, end("E1"), ...second, end("E2")],
+      [flow("f1", "S", "F"), flow("f2", "F", "H1"), flow("h1", "H1", "E1"), flow("f3", "F", "H2"), flow("h2", "H2", "E2"),
+        ...firstInner, ...secondInner])
+    : model([start("S"), ...first, ...second, end("E")],
+      [flow("f1", "S", "H1"), flow("h1", "H1", "H2"), flow("h2", "H2", "E"), ...firstInner, ...secondInner]);
+};
+
+/**
  * A fork into the User Task `A`, then `G`, a writer of `x`, then `W`, a writer of `outcome` when `writes`, else the End;
  * and the parallel Multi-Instance Sub-Process `B` over `items`, which holds while `items` is unset
  * (`MultiInstanceInputFailure.hold`) and goes on to `BW`, a writer of `outcome`. Every write may release `B`, whose
@@ -560,6 +577,12 @@ const rows: Row[] = [
     description: "a write's continuation beside a released Multi-Instance body's continuation, writing the same name",
     mutate: releasedBody(true),
     control: releasedBody(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "two held occurrences forked beside each other, one releasing the other, which one level runs in sequence apart",
+    mutate: heldTogether(true),
+    control: heldTogether(false),
   },
   {
     code: "flow.concurrentWrite",

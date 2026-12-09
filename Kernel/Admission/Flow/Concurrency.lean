@@ -659,8 +659,9 @@ input's ranking states, two anchored in distinct regions of a block stopping at 
 Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path conflict: a
 conservative bound. The releases one write queues after its firings run the same way (A5): each wake a write may cause
 (`writeWakes`) is held against the writer's continuation, unless it is the release of an element that cannot hold while
-the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element` against every other wake and against a
-second occurrence of itself. A released occurrence begins as its arrival would, so its path follows what follows that
+the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element` against a second
+occurrence of itself and every other wake, except one a held `element` keeps from waiting: it holds its solitary level's
+one token (`closedAt`). A released occurrence begins as its arrival would, so its path follows what follows that
 arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's resumption (`beyond`). -/
 def writeFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   let resumed (written : NameSet) : List (Visit × Closure) :=
@@ -687,10 +688,11 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
   let together (left right : Visit) : Bool := visitKey left != visitKey right && !contested reading program left right
   let owned := catching conditional element ++ if mayHold program element then [Visit.released element] else []
   let wakes := conditionalCatches program ++ releasable program
+  let apart (visit other : Visit) : Bool := (visit matches .released _) && closedAt reading program element other
   let rivals := owned.findSome? fun visit =>
     let wake := pathOf reading program [visit]
     againstItself reading program visit <|>
-      (wakes.filter (together visit)).findSome? fun other =>
+      (wakes.filter fun other => together visit other && !apart visit other).findSome? fun other =>
         match joinBetween program visit other with
         | some join => conflict program (checkedWalk reading program (stoppingAt join) [visit])
             (checkedWalk reading program (stoppingAt join) [other])

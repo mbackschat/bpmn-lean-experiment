@@ -632,6 +632,11 @@ def ClosedRelease (program : Program) (writer : Element) (visit : Visit) : Prop 
     (Solitary program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated program element) ∧
       Ancestor program writer element))
 
+/-- A held occurrence's release beside a wake that cannot wait while it holds: the held element keeps its solitary
+level's one token (`ClosedAt`). -/
+def ReleasedApart (program : Program) (visit other : Visit) : Prop :=
+  ∃ held, visit = .released held ∧ ClosedAt program held other
+
 /-- The units one write wakes together (`Kernel.Feature.Subscriptions.offerWrites` and the releases queued after its
 firings): the writer's continuation against each wake its write may cause (`WriteWakes`) whose first visit does not
 remove it and that is no release closed at the writer, an Event Sub-Process's entered children against the same, a
@@ -658,10 +663,11 @@ inductive WritePair (program : Program) (writer : Element) : Account → Account
   | itself {visit : Visit} {holder : ElementId} : Owns program writer visit → Holder program visit holder →
       WritePair program writer (itselfAt program visit) (itselfAt program visit)
   | rivals {visit other : Visit} : Owns program writer visit → Wakeable program other →
-      Together program visit other → (∀ join, ¬ CrossRegion program visit other join) →
+      Together program visit other → ¬ ReleasedApart program visit other → (∀ join, ¬ CrossRegion program visit other join) →
       WritePair program writer ((pathFrom (· = visit)).account program) ((pathFrom (· = other)).account program)
   | rivalsClosed {visit other : Visit} {join : ElementId} : Owns program writer visit →
-      Wakeable program other → Together program visit other → CrossRegion program visit other join →
+      Wakeable program other → Together program visit other → ¬ ReleasedApart program visit other →
+      CrossRegion program visit other join →
       WritePair program writer ((pathTo join (· = visit)).account program) ((pathTo join (· = other)).account program)
 
 /-- The Conditional resumptions the arming on entering `element` evaluates together

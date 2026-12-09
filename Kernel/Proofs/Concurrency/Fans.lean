@@ -292,11 +292,13 @@ noncomputable def writeArms (program : Program) (writer : Element) (cross : Visi
   | _, _ => Account.none
 
 /-- A resumption whose first visit removes the writer, two the input ranks in one contest or that one write does not
-make true together, and the writer's continuation beside its own entry, which one token runs. -/
+make true together, a release beside a wake its held element keeps from waiting (`ReleasedApart`), and the writer's
+continuation beside its own entry, which one token runs. -/
 def writeOrdered (program : Program) (writer : Element) : Tag → Tag → Prop
   | .resumed visit _, .continuation => Preempts program visit writer
   | .resumed visit _, .child _ => Preempts program visit writer
-  | .resumed visit _, .resumed other _ => visit ≠ other ∧ ¬ Together program visit other
+  | .resumed visit _, .resumed other _ =>
+    visit ≠ other ∧ (¬ Together program visit other ∨ ReleasedApart program visit other)
   | .continuation, .child _ => True
   | _, _ => False
 
@@ -307,7 +309,7 @@ theorem conditional_writes {program : Program} {cross : Visit → Visit → Opti
     {written written' : NameSet} (catching : WriteWakes program written visit)
     (catching' : WriteWakes program written' other)
     (first : n = 0 ∨ ∃ holder, Holder program visit holder) (second : m = 0 ∨ ∃ holder, Holder program other holder)
-    (together : ¬ (visit ≠ other ∧ ¬ Together program visit other)) :
+    (together : ¬ (visit ≠ other ∧ (¬ Together program visit other ∨ ReleasedApart program visit other))) :
     Concurrent program .writes (conditionalArm program cross visit other) (conditionalArm program cross other visit) := by
   obtain ⟨holder, held, catches⟩ := catching.owned
   have catching' : Wakeable program other := ⟨written', catching'⟩
@@ -320,10 +322,11 @@ theorem conditional_writes {program : Program} {cross : Visit → Visit → Opti
     exact .writes held (.itself catches holds)
   · simp only [same, Ne.symm same, ↓reduceIte]
     rw [crossing.comm other visit]
-    have both : Together program visit other := Classical.byContradiction fun no => together ⟨same, no⟩
+    have both : Together program visit other := Classical.byContradiction fun no => together ⟨same, .inl no⟩
+    have kept : ¬ ReleasedApart program visit other := fun held => together ⟨same, .inr held⟩
     cases joined : cross visit other with
-    | some join => exact .writes held (.rivalsClosed catches catching' both (crossing.closed visit other join joined))
-    | none => exact .writes held (.rivals catches catching' both (crossing.open_ visit other joined))
+    | some join => exact .writes held (.rivalsClosed catches catching' both kept (crossing.closed visit other join joined))
+    | none => exact .writes held (.rivals catches catching' both kept (crossing.open_ visit other joined))
 
 /-- **The write's pairing lemma**: the writer's continuation, or an Event Sub-Process writer's entered children, against
 each resumption its write may make true and whose first visit does not remove it, and two such resumptions, are
@@ -379,7 +382,8 @@ noncomputable def firedArms (program : Program) (boundary : Boundary) (cross : V
   | _, _ => Account.none
 
 def firedOrdered (program : Program) : Tag → Tag → Prop
-  | .resumed visit _, .resumed other _ => visit ≠ other ∧ ¬ Together program visit other
+  | .resumed visit _, .resumed other _ =>
+    visit ≠ other ∧ (¬ Together program visit other ∨ ReleasedApart program visit other)
   | _, _ => False
 
 /-- **A writing boundary's pairing lemma**: the path its firing starts against each resumption its catch's writes may

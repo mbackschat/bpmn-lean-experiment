@@ -970,8 +970,9 @@ function writeWakes(program: Program, written: NameSet): Visit[] {
  * every Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path
  * conflict: a conservative bound. The releases one write queues after its firings run the same way (A5): each wake a
  * write may cause (`writeWakes`) is held against the writer's continuation, unless it is the release of an element that
- * cannot hold while the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element` against every other
- * wake and against a second occurrence of itself. A released occurrence begins as its arrival would, so its path
+ * cannot hold while the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element`
+ * against a second occurrence of itself and every other wake, except one a held `element` keeps from waiting: it holds
+ * its solitary level's one token (`closedAt`). A released occurrence begins as its arrival would, so its path
  * follows what follows that arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's
  * resumption (`beyond`).
  */
@@ -999,11 +1000,12 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
   const together = (left: Visit) => (right: Visit): boolean =>
     visitKey(left) !== visitKey(right) && !contested(reading, program, left, right);
   const owned = [...catching(conditional, element), ...(mayHold(program, element) ? [toRelease(element)] : [])];
+  const apart = (visit: Visit, other: Visit): boolean => visit.tag === VisitTag.Released && closedAt(reading, program, element, other);
   const wakes = [...conditionalCatches(program), ...releasable(program)];
   const rivals = (): string | null => firstOf(owned, (visit) => {
     const wake = pathOf(reading, program, [visit]);
     return againstItself(reading, program, visit) ??
-      firstOf(wakes.filter(together(visit)), (other) => {
+      firstOf(wakes.filter((other) => together(visit)(other) && !apart(visit, other)), (other) => {
         const join = joinBetween(program, visit, other);
         return join === null ? conflict(program, wake, pathOf(reading, program, [other]))
           : conflict(program, checkedWalk(reading, program, stoppingAt(join), [visit]), checkedWalk(reading, program, stoppingAt(join), [other]));
