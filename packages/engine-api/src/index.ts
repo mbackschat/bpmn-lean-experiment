@@ -9,6 +9,7 @@ export {
   type EngineDefinitionIdentity,
   type EngineDefinitionRef,
   type EngineFailure,
+  type EngineIntegerCarrier,
   type EngineIntent,
   type EngineLimits,
   type EngineOccurrenceId,

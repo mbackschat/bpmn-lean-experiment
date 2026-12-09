@@ -27,15 +27,15 @@ def simpleBoolean (variables : List (String × Value)) : SimpleBoolean → Bool
     match lookup variables name with
     | some value =>
       match value with
-      | .null => true
-      | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+      | .null _ => true
+      | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
     | none => false
   | .stringEquals name expected =>
     match lookup variables name with
     | some value =>
       match value with
       | .string actual => actual == expected
-      | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
     | none => false
 
 /-- The bindings a script sees: each name of the site's context once, its nearest owner's, in name order, so a request's
@@ -82,9 +82,9 @@ def evaluate (context : EvalContext) : Expression → Evaluation
 has no String List below the root (DATA-SEMANTICS-SPEC "Values"). -/
 def memberValue : Value → Value
   | .stringList items => .list (items.map .string)
-  | .null => .null
+  | .null type => .null type
   | .bool value => .bool value
-  | .int value => .int value
+  | .int value carrier => .int value carrier
   | .decimal coefficient scale => .decimal coefficient scale
   | .double value => .double value
   | .date value => .date value
@@ -122,7 +122,7 @@ def fromEvaluation : Evaluation → Juel.Eval Value
 (`mapping.structuredParameter.keyExpression`). -/
 def mapKey : Value → Option String
   | .string key => some key
-  | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => none
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => none
 
 def malformedTable {α : Type} : Juel.Eval α := .error (.unsupported "mapping.structuredParameter.malformed")
 

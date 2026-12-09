@@ -53,9 +53,9 @@ members are Strings. -/
 def collectionItems : Value → Option (List Value)
   | .stringList items => some (items.map .string)
   | .list items => some items
-  | .null => none
+  | .null _ => none
   | .bool _ => none
-  | .int _ => none
+  | .int _ _ => none
   | .decimal _ _ | .double _ | .date _ => none
   | .string _ => none
   | .map _ => none
@@ -83,9 +83,15 @@ mutual
 `scale`), Map entries `name` before `value`; the field order changes no count. A String List is outside the portable
 value arms and has no measure. -/
 def valueBytes : Value → Option Nat
-  | .null => some "{\"kind\":\"null\"}".utf8ByteSize
+  -- A typed null is outside the portable arms (`NullType`), as a Double and a Date are until A3.
+  | .null type =>
+    match type with
+    | .untyped => some "{\"kind\":\"null\"}".utf8ByteSize
+    | .boolean | .int _ | .double | .string | .date => none
   | .bool value => some ("{\"kind\":\"boolean\",\"value\":}".utf8ByteSize + (toString value).utf8ByteSize)
-  | .int value => some ("{\"kind\":\"integer\",\"value\":}".utf8ByteSize + (toString value).utf8ByteSize)
+  | .int value carrier =>
+    some ("{\"kind\":\"integer\",\"value\":}".utf8ByteSize + (toString value).utf8ByteSize +
+      (carrier.wireName.map (",\"carrier\":\"\"".utf8ByteSize + ·.utf8ByteSize)).getD 0)
   | .decimal coefficient scale =>
     some ("{\"kind\":\"decimal\",\"coefficient\":,\"scale\":}".utf8ByteSize + stringBytes (toString coefficient) +
       (toString scale).utf8ByteSize)
@@ -123,12 +129,16 @@ def keysInDomain (bounds : Bounds) (entries : List (String × Value)) : Bool :=
 mutual
 /-- The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
 container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `none` otherwise.
-Integers stay within 2^53 − 1. A String List is outside the portable arms at every depth, and so are a Double and a Date
-until A3 admits them, so every input carrying one is rejected (`value-outside-domain`). -/
+Integers stay within 2^53 − 1, of any class. A String List is outside the portable arms at every depth, and so are a
+Double and a Date until A3 admits them and a typed null until Product 2's forms deliver one, so every input carrying
+one is rejected (`value-outside-domain`). -/
 def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
-  | .null => some 1
+  | .null type =>
+    match type with
+    | .untyped => some 1
+    | .boolean | .int _ | .double | .string | .date => none
   | .bool _ => some 1
-  | .int value => if 0 ≤ value && value ≤ integerBound then some 1 else none
+  | .int value _ => if 0 ≤ value && value ≤ integerBound then some 1 else none
   | .decimal coefficient scale => if canonicalDecimal coefficient scale then some 1 else none
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some 1 else none
   | .double _ | .date _ | .stringList _ => none
@@ -156,7 +166,7 @@ has (DATA-SEMANTICS-SPEC "Values"). -/
 def inValueDomain (bounds : Bounds) (value : Value) : Bool :=
   match value with
   | .stringList items => items.length ≤ bounds.containerMembers && items.all (·.utf8ByteSize ≤ bounds.textBytes)
-  | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ =>
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ =>
     match domainNodes bounds 0 value, valueBytes value with
     | some nodes, some bytes => nodes ≤ bounds.valueNodes && bytes ≤ bounds.canonicalBytes
     | _, _ => false
@@ -348,7 +358,7 @@ def Ctx.evaluateMappingsWith (ctx : Ctx) (reads : List (String × Value) → Eva
       match mapping.dialect with
       | .dataAssociation => .ok (made, false)
       | .ioParameter => .error (.rolledBack code)
-      | .callVariable => .ok (made ++ [(mapping.target, Value.null)], available)
+      | .callVariable => .ok (made ++ [(mapping.target, .null .untyped)], available)
   return if available then some (lastWrites made) else none
 
 /-- A CIB business key, a Signal throw's (CIB-EXT-0040) or a called instance's (`camunda:in businessKey`): a String,
@@ -362,10 +372,10 @@ def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : S
     | .value value =>
       match value with
       | .string key => .ok (some key)
-      | .null => .ok none
+      | .null _ => .ok none
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
         .error (.rolledBack castFailure)
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)

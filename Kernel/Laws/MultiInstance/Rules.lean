@@ -242,7 +242,7 @@ occurrence was issued since `before` has a variable set there binding it. -/
 def SlotsCounted (before after : State) : Prop :=
   ∀ run ∈ after.slots.multiInstances, ∀ (index : Nat) (scope : ScopeOccurrenceId),
     run.instances[index]? = some (.active scope) → ¬ Laws.State.ScopeIssued before scope →
-    ∃ entries, after.variables[scope]? = some entries ∧ entries["loopCounter"]? = some (Value.int index)
+    ∃ entries, after.variables[scope]? = some entries ∧ entries["loopCounter"]? = some (Value.int index .unknown)
 
 /-- The number of a body's filled slots. -/
 def filledCount (run : MultiInstanceRun) : Nat :=
@@ -265,10 +265,10 @@ scope occurrence, `bodyLocals`, the count, the active instances and the filled s
 (`MultiInstanceActivityBehavior:196-204`). -/
 def CountersHeld (instanceLocals bodyLocals : List (String × Value)) (run : MultiInstanceRun) (loop : MultiInstance)
     (index : Nat) : Prop :=
-  instanceLocals.lookup "loopCounter" = some (.int index) ∧
-    bodyLocals.lookup "nrOfInstances" = some (.int run.instances.length) ∧
-    bodyLocals.lookup "nrOfActiveInstances" = some (.int (activeCount loop.mode run)) ∧
-    bodyLocals.lookup "nrOfCompletedInstances" = some (.int (filledCount run))
+  instanceLocals.lookup "loopCounter" = some (.int index .unknown) ∧
+    bodyLocals.lookup "nrOfInstances" = some (.int run.instances.length .unknown) ∧
+    bodyLocals.lookup "nrOfActiveInstances" = some (.int (activeCount loop.mode run) .unknown) ∧
+    bodyLocals.lookup "nrOfCompletedInstances" = some (.int (filledCount run) .unknown)
 
 /-- Instances begin in generation order: within one input's journal the start facts of `element` in the process
 instance `processInstance` carry increasing activations, so with `NumberedInOrder` the instance of item `k` begins before
@@ -313,12 +313,12 @@ def FormKept : Value → Value → Prop
   | .stringList _, right =>
     match right with
     | .stringList _ => True
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => False
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => False
   | .list _, right =>
     match right with
     | .list _ => True
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .map _ => False
-  | .null, _ | .bool _, _ | .int _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .map _, _ => False
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .map _ => False
+  | .null _, _ | .bool _, _ | .int _ _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .map _, _ => False
 
 /-- Under `CollectionRead.sequentialReread` a later sequential instance holds the item at its index in the collection
 `current` read as it is generated, while the slot count stays the entry count and `run.members` the entry members

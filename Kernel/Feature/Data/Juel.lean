@@ -64,6 +64,8 @@ def negate (value : JVal) : Eval JVal :=
   | .string _ => if dotEe value then double value value else long <$> (Neg.neg <$> toLong value)
   | .int value .integer => .ok (.int (wrap32 (-value)) .integer)
   | .int value .long => .ok (long (-value))
+  -- `(short) -value` (`NumberOperations.java:171-173`).
+  | .int value .short => .ok (.int (wrap16 (-value)) .short)
   | .int value .unknown => .ok (.int (wrap64 (-value)) .unknown)
   | .bool _ | .list _ | .map _ => fail elError
 
@@ -122,45 +124,45 @@ def javaEquals (left : JVal) (right : Value) : Option Bool :=
   match left with
   | .int a _ =>
     match right with
-    | .int b => if a != b then some false else none
+    | .int b _ => if a != b then some false else none
     | .double _ | .date _ => none
-    | .null | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .decimal a scaleA =>
     match right with
     | .decimal b scaleB => some (a == b && scaleA == (scaleB : Int))
     | .double _ | .date _ => none
-    | .null | .bool _ | .int _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .null _ | .bool _ | .int _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .list items => valueEquals (.list items) right
   | .map entries => valueEquals (.map entries) right
   | .null =>
     match right with
-    | .null => some true
+    | .null _ => some true
     | .double _ | .date _ => none
-    | .bool _ | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .bool a =>
     match right with
     | .bool b => some (a == b)
     | .double _ | .date _ => none
-    | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .string a =>
     match right with
     | .string b => some (a == b)
     | .double _ | .date _ => none
-    | .null | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false
 where
   /-- Two context values, both of unknown class at every depth. -/
   valueEquals : Value → Value → Option Bool
     | .double _, _ | .date _, _ => none
-    | .int a, right =>
+    | .int a _, right =>
       match right with
-      | .int b => if a != b then some false else none
+      | .int b _ => if a != b then some false else none
       | .double _ | .date _ => none
-      | .null | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
+      | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .decimal a scaleA, right =>
       match right with
       | .decimal b scaleB => some (a == b && scaleA == scaleB)
       | .double _ | .date _ => none
-      | .null | .bool _ | .int _ | .string _ | .stringList _ | .list _ | .map _ => some false
+      | .null _ | .bool _ | .int _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .list left, right =>
       match right with
       | .list right =>
@@ -168,13 +170,13 @@ where
         else allEqual ((left.attach.zip right).map fun (⟨a, _⟩, b) => valueEquals a b)
       | .stringList right => textsEqual right left
       | .double _ | .date _ => none
-      | .null | .bool _ | .int _ | .decimal _ _ | .string _ | .map _ => some false
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .map _ => some false
     | .stringList left, right =>
       match right with
       | .stringList right => some (left == right)
       | .list right => textsEqual left right
       | .double _ | .date _ => none
-      | .null | .bool _ | .int _ | .decimal _ _ | .string _ | .map _ => some false
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .map _ => some false
     | .map left, right =>
       match right with
       | .map right =>
@@ -184,22 +186,22 @@ where
           | some (_, other) => valueEquals entry.2 other
           | none => some false)
       | .double _ | .date _ => none
-      | .null | .bool _ | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ => some false
-    | .null, right =>
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ => some false
+    | .null _, right =>
       match right with
-      | .null => some true
+      | .null _ => some true
       | .double _ | .date _ => none
-      | .bool _ | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
+      | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .bool a, right =>
       match right with
       | .bool b => some (a == b)
       | .double _ | .date _ => none
-      | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
+      | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .string a, right =>
       match right with
       | .string b => some (a == b)
       | .double _ | .date _ => none
-      | .null | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false
   termination_by left => sizeOf left
   decreasing_by
     all_goals simp_wf
@@ -213,7 +215,7 @@ where
       match item with
       | .string other => some (other == text)
       | .double _ | .date _ => none
-      | .null | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false)
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false)
 
 def decided (answer : Option Bool) : Eval Bool :=
   match answer with
@@ -363,7 +365,7 @@ def stringMethod (method : JuelMethod) (receiver : String) (args : List JVal) : 
 def listMethod (method : JuelMethod) (items : List Value) (argument : JVal) : Eval JVal := do
   let found (indexes : List Nat) : Eval JVal := do
     for index in indexes do
-      if ← decided (javaEquals argument (items[index]?.getD .null)) then return integer index
+      if ← decided (javaEquals argument (items[index]?.getD (.null .untyped))) then return integer index
     return integer (-1)
   match method with
   | .isEmpty => return .bool items.isEmpty

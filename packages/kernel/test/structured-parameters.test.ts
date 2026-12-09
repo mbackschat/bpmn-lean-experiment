@@ -108,8 +108,8 @@ test("a built output runs at its document position, so a later output reads it",
   ] }, true);
   const outcome = complete(keyed, started(keyed, [{ name: "n", value: { kind: "integer", value: 3 } }]));
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  const built = { tag: "list", items: [kernelString("p"), { tag: "int", value: 3 }] };
-  assert.deepEqual(rootOf(outcome.value), [["a", built], ["b", built], ["n", { tag: "int", value: 3 }]]);
+  const built = { tag: "list", items: [kernelString("p"), { tag: "int", value: 3, carrier: "unknown" }] };
+  assert.deepEqual(rootOf(outcome.value), [["a", built], ["b", built], ["n", { tag: "int", value: 3, carrier: "unknown" }]]);
 });
 
 test("a String List nested in a built list is a list of Strings", () => {

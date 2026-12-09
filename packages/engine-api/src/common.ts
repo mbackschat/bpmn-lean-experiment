@@ -56,11 +56,19 @@ export type EngineLimits = Readonly<{ maxBytes: number; parserDeadlineMs: number
 /** A public occurrence identity (`Kernel.Run.referenceJson`). */
 export type EngineOccurrenceId = Readonly<{ processInstanceId: string; elementId: string; activation: number }>;
 
-/** A value in the scenario contract's `variableValue` form, the kernel value codec's wire form. */
+/** The Java class of an Integer, absent when unknown (`Kernel.IntClass`). */
+export type EngineIntegerCarrier = "integer" | "long" | "short";
+
+/**
+ * A value in the scenario contract's `variableValue` form, the kernel value codec's wire form. A typed null names the
+ * kind it is a null of (`Kernel.NullType`); the kernel admits none as input yet.
+ */
 export type EngineValue =
   | Readonly<{ kind: "null" }>
+  | Readonly<{ kind: "null"; type: "boolean" | "double" | "string" | "date" }>
+  | Readonly<{ kind: "null"; type: "integer"; carrier?: EngineIntegerCarrier }>
   | Readonly<{ kind: "boolean"; value: boolean }>
-  | Readonly<{ kind: "integer"; value: number }>
+  | Readonly<{ kind: "integer"; value: number; carrier?: EngineIntegerCarrier }>
   | Readonly<{ kind: "decimal"; coefficient: string; scale: number }>
   | Readonly<{ kind: "string"; value: string }>
   | Readonly<{ kind: "stringList"; value: readonly string[] }>

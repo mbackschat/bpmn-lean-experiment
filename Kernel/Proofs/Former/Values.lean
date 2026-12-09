@@ -62,7 +62,7 @@ theorem failedSourcesRead : FailedSourcesRead := by
   · simp only [association]; rfl
   · simp only [parameter]; rfl
   · simp only [copied, Laws.Hooks.lastWrites_eq, Laws.State.keyed_single, List.mergeSort_singleton]
-    show Except.ok ((some [(mapping.target, Value.null)]).bind (·.lookup mapping.target)) = _
+    show Except.ok ((some [(mapping.target, Value.null .untyped)]).bind (·.lookup mapping.target)) = _
     simp
 
 end Kernel.Proofs.Former

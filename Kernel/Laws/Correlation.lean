@@ -72,7 +72,7 @@ def NamesVariable (criterion : CorrelationMatch) : Prop :=
 /-- A Decimal, a String list, a list or a map, which CIB's variable query refuses as an Object value. -/
 def ObjectValued : Value → Prop
   | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => True
-  | .null | .bool _ | .int _ | .string _ => False
+  | .null _ | .bool _ | .int _ _ | .string _ => False
 
 /-- Two criteria name one target: CIB's criteria are a map. -/
 def Repeated (criteria : List CorrelationMatch) : Prop :=
@@ -131,7 +131,7 @@ def KeyVerdict (evaluation : Evaluation) (verdict : Except Failure String) : Pro
     match value with
     | .string key =>
       (key ≠ "" ∧ verdict = .ok key) ∨ (key = "" ∧ verdict = .error (.unsupported "correlation-key-empty"))
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
       verdict = .error (.unsupported "correlation-key-type")
   | .failure code =>
     (code = "unknown-variable" ∧ verdict = .error (.unsupported "correlation-key-unbound")) ∨
@@ -164,7 +164,7 @@ attribute [local simp] Laws.State.scopes_eq
 
 def waiting : State :=
   { instanceId := "p", scopeMap := waitingScopes
-    variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root ((∅ : Variables).insert "order" (.int 7))
+    variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root ((∅ : Variables).insert "order" (.int 7 .unknown))
       |>.insert inner ((∅ : Variables).insert "step" (.string "a"))
     slots := { instances := [rootData] } }
 
@@ -175,7 +175,7 @@ def keyIs (key : String) : CorrelationMatch := { target := .businessKey, expecte
 theorem waiting_inner : waiting.variables[inner]? = some ((∅ : Variables).insert "step" (.string "a")) :=
   Std.ExtTreeMap.getElem?_insert_self
 
-theorem waiting_root : waiting.variables[root]? = some ((∅ : Variables).insert "order" (.int 7)) := by
+theorem waiting_root : waiting.variables[root]? = some ((∅ : Variables).insert "order" (.int 7 .unknown)) := by
   have apart : compare inner root ≠ .eq := by
     rw [Ne, Std.LawfulEqCmp.compare_eq_iff_eq]; simp [inner, root, Laws.State.ScopeOccurrenceId.ofSegments_inj]
   simp only [waiting]
@@ -190,7 +190,7 @@ theorem root_of_inner : RootOf waiting inner root := by
   · exact same.symm
   · simp [innerScope, inner] at kind
 
-theorem conjunction_accepts : Accepts waiting inner root "p" [orderIs (.int 7), stepIs (.string "a"), keyIs "k"] true := by
+theorem conjunction_accepts : Accepts waiting inner root "p" [orderIs (.int 7 .unknown), stepIs (.string "a"), keyIs "k"] true := by
   simp only [Accepts, true_iff, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   refine ⟨⟨_, waiting_root, by simp [orderIs]⟩, ⟨_, waiting_inner, by simp [stepIs]⟩, ⟨rootData, by simp [waiting], "k", rfl, rfl, rfl⟩⟩
 
@@ -204,12 +204,12 @@ theorem other_kind_rejected : ¬ CriterionHolds waiting inner root "p" (orderIs 
   simp [orderIs] at entry
 
 /-- A local criterion reads the waiting item's own scope, never an enclosing one. -/
-theorem enclosing_local_rejected : ¬ CriterionHolds waiting inner root "p" { target := .localVariable "order", expected := .int 7 } := by
+theorem enclosing_local_rejected : ¬ CriterionHolds waiting inner root "p" { target := .localVariable "order", expected := .int 7 .unknown } := by
   rintro ⟨entries, found, entry⟩
   obtain rfl := Option.some.inj (waiting_inner.symm.trans found)
   simp at entry
 
-theorem one_failing_rejects : ¬ Accepts waiting inner root "p" [orderIs (.int 7), stepIs (.string "b")] true := by
+theorem one_failing_rejects : ¬ Accepts waiting inner root "p" [orderIs (.int 7 .unknown), stepIs (.string "b")] true := by
   intro accepts
   have := (accepts.mp rfl) (stepIs (.string "b")) (by simp)
   obtain ⟨entries, found, entry⟩ := this
@@ -217,12 +217,12 @@ theorem one_failing_rejects : ¬ Accepts waiting inner root "p" [orderIs (.int 7
   simp [stepIs] at entry
 
 theorem duplicate_first :
-    CommandVerdict [.apiCriteria] true [orderIs (.int 1), orderIs (.int 2)] (some (.rejected "criteria-duplicate")) :=
+    CommandVerdict [.apiCriteria] true [orderIs (.int 1 .unknown), orderIs (.int 2 .unknown)] (some (.rejected "criteria-duplicate")) :=
   .inl ⟨by simp [Repeated, orderIs], rfl⟩
 
 theorem start_only_rejected :
-    CommandVerdict [.apiCriteria] true [orderIs (.int 1)] (some (.rejected "criteria-start-only")) :=
-  .inr ⟨by simp [Repeated], [], .apiCriteria, [], rfl, by simp, .inl ⟨rfl, ⟨orderIs (.int 1), by simp, trivial⟩, rfl⟩⟩
+    CommandVerdict [.apiCriteria] true [orderIs (.int 1 .unknown)] (some (.rejected "criteria-start-only")) :=
+  .inr ⟨by simp [Repeated], [], .apiCriteria, [], rfl, by simp, .inl ⟨rfl, ⟨orderIs (.int 1 .unknown), by simp, trivial⟩, rfl⟩⟩
 
 theorem object_value_unsupported :
     CommandVerdict [.apiCriteria] false [orderIs (.list [])] (some (.unsupported "correlation-criterion-not-primitive")) :=
@@ -233,7 +233,7 @@ theorem modeled_key_reading :
     CommandVerdict [.modeledKey] false [keyIs "k"] (some (.unsupported "profile-message-correlation-api-criteria")) :=
   .inr ⟨by simp [Repeated], [], .modeledKey, [], rfl, by simp, ⟨⟨keyIs "k", by simp, fun _ => by simp [keyIs]⟩, rfl⟩⟩
 
-theorem primitive_variables_pass : CommandVerdict [.apiCriteria] false [orderIs (.int 1), stepIs .null] none := by
+theorem primitive_variables_pass : CommandVerdict [.apiCriteria] false [orderIs (.int 1 .unknown), stepIs (.null .untyped)] none := by
   refine ⟨by simp [Repeated, orderIs, stepIs], ?_⟩
   intro reading member failure refuses
   simp only [List.mem_singleton] at member
@@ -244,11 +244,11 @@ theorem primitive_variables_pass : CommandVerdict [.apiCriteria] false [orderIs 
     rcases inList with rfl | rfl <;> simp [ObjectValued, orderIs, stepIs] at objectValued
 
 /-- A start-only publication's variable criterion is never passed through to the start. -/
-theorem start_only_passing_rejected : ¬ CommandVerdict [.apiCriteria] true [orderIs (.int 1)] none := by
+theorem start_only_passing_rejected : ¬ CommandVerdict [.apiCriteria] true [orderIs (.int 1 .unknown)] none := by
   rintro ⟨_, admitted⟩
-  exact admitted .apiCriteria (by simp) _ (.inl ⟨rfl, ⟨orderIs (.int 1), by simp, trivial⟩, rfl⟩)
+  exact admitted .apiCriteria (by simp) _ (.inl ⟨rfl, ⟨orderIs (.int 1 .unknown), by simp, trivial⟩, rfl⟩)
 
-theorem start_takes_variables : StartVerdict .apiCriteria [orderIs (.int 1)] none := by
+theorem start_takes_variables : StartVerdict .apiCriteria [orderIs (.int 1 .unknown)] none := by
   simp [StartVerdict, NamesVariable, orderIs]
 
 theorem start_key_unsupported : StartVerdict .apiCriteria [keyIs "k"] (some (.unsupported "start-criterion-not-variable")) :=
@@ -260,9 +260,9 @@ theorem start_key_passing_rejected : ¬ StartVerdict .apiCriteria [keyIs "k"] no
 /-- The criterion `order = 1` reached the start; the instance holds only its delivered variable `amount`. -/
 def started : State :=
   { waiting with
-    variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root ((∅ : Variables).insert "amount" (.int 3)) }
+    variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root ((∅ : Variables).insert "amount" (.int 3 .unknown)) }
 
-theorem start_installs_delivered : StartInstallsOnly [("amount", .int 3)] started root := by
+theorem start_installs_delivered : StartInstallsOnly [("amount", .int 3 .unknown)] started root := by
   intro entries found name value held
   obtain rfl := Option.some.inj ((Std.ExtTreeMap.getElem?_insert_self (t := ∅)).symm.trans found)
   simp only [Std.ExtTreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq, Std.ExtTreeMap.getElem?_empty] at held
@@ -271,11 +271,11 @@ theorem start_installs_delivered : StartInstallsOnly [("amount", .int 3)] starte
   · cases held
 
 theorem criterion_installed_rejected :
-    ¬ StartInstallsOnly [("amount", .int 3)]
+    ¬ StartInstallsOnly [("amount", .int 3 .unknown)]
       { started with
-        variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root ((∅ : Variables).insert "order" (.int 1)) } root :=
+        variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root ((∅ : Variables).insert "order" (.int 1 .unknown)) } root :=
   fun only => by
-    simpa using only _ Std.ExtTreeMap.getElem?_insert_self "order" (.int 1) Std.ExtTreeMap.getElem?_insert_self
+    simpa using only _ Std.ExtTreeMap.getElem?_insert_self "order" (.int 1 .unknown) Std.ExtTreeMap.getElem?_insert_self
 
 theorem unbound_key_unsupported :
     KeyVerdict (.failure "unknown-variable") (.error (.unsupported "correlation-key-unbound")) :=

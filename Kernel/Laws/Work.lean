@@ -82,8 +82,8 @@ def ErrorPathPatch (mapped : Bool) (patch : List (String × Value)) (outcome : E
 
 /-- The witness of `script-effect.test.ts`: the Sub-Process's `b` shadows the root's, and `a` comes first by name. -/
 theorem snapshot_nearest_first :
-    Snapshot [("b", .string "inner"), ("a", .int 1), ("b", .string "outer")]
-      [("a", .int 1), ("b", .string "inner")] := by
+    Snapshot [("b", .string "inner"), ("a", .int 1 .unknown), ("b", .string "outer")]
+      [("a", .int 1 .unknown), ("b", .string "inner")] := by
   refine ⟨by decide +kernel, fun name => ?_, fun entry member => ?_⟩
   · simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false]
     constructor
@@ -94,21 +94,21 @@ theorem snapshot_nearest_first :
 
 /-- The shadowed value is rejected. -/
 theorem snapshot_shadowed_rejected :
-    ¬ Snapshot [("b", .string "inner"), ("a", .int 1), ("b", .string "outer")]
-      [("a", .int 1), ("b", .string "outer")] :=
+    ¬ Snapshot [("b", .string "inner"), ("a", .int 1 .unknown), ("b", .string "outer")]
+      [("a", .int 1 .unknown), ("b", .string "outer")] :=
   fun ⟨_, _, values⟩ => by simpa [List.find?] using values ("b", .string "outer") (by simp)
 
 /-- A name given twice is rejected. -/
-theorem snapshot_repeated_rejected : ¬ Snapshot [("a", .int 1)] [("a", .int 1), ("a", .int 1)] :=
+theorem snapshot_repeated_rejected : ¬ Snapshot [("a", .int 1 .unknown)] [("a", .int 1 .unknown), ("a", .int 1 .unknown)] :=
   fun ⟨sorted, _⟩ => absurd sorted (by decide +kernel)
 
 /-- Nearest-owner order, the arguments' order before K0.12, is rejected. -/
 theorem snapshot_visible_order_rejected :
-    ¬ Snapshot [("b", .string "inner"), ("a", .int 1), ("b", .string "outer")]
-      [("b", .string "inner"), ("a", .int 1)] :=
+    ¬ Snapshot [("b", .string "inner"), ("a", .int 1 .unknown), ("b", .string "outer")]
+      [("b", .string "inner"), ("a", .int 1 .unknown)] :=
   fun ⟨sorted, _⟩ => absurd sorted (by decide +kernel)
 
-theorem patch_result : ScriptPatch (some "total") [("total", .int 2)] (.ok [("total", .int 2)]) :=
+theorem patch_result : ScriptPatch (some "total") [("total", .int 2 .unknown)] (.ok [("total", .int 2 .unknown)]) :=
   ⟨nofun, fun _ _ _ same => by simp at same; simp [same], fun distinct => by simp at distinct,
     fun _ ⟨_, member, differs⟩ => by simp at member; simp [member] at differs⟩
 
@@ -116,12 +116,12 @@ theorem patch_empty : ScriptPatch none [] (.ok []) :=
   ⟨fun _ => rfl, fun _ _ _ => nofun, fun distinct => by simp at distinct, fun _ ⟨_, member, _⟩ => by simp at member⟩
 
 /-- Writing a name without a result variable is rejected. -/
-theorem patch_without_result_rejected : ¬ ScriptPatch none [("total", .int 2)] (.ok [("total", .int 2)]) :=
-  fun law => by simpa using law.2.2.2 (by simp) ⟨("total", .int 2), by simp, by simp⟩
+theorem patch_without_result_rejected : ¬ ScriptPatch none [("total", .int 2 .unknown)] (.ok [("total", .int 2 .unknown)]) :=
+  fun law => by simpa using law.2.2.2 (by simp) ⟨("total", .int 2 .unknown), by simp, by simp⟩
 
 /-- Keeping the first of a twice-given result variable is rejected. -/
 theorem patch_twice_rejected :
-    ¬ ScriptPatch (some "total") [("total", .int 1), ("total", .int 2)] (.ok [("total", .int 1)]) :=
+    ¬ ScriptPatch (some "total") [("total", .int 1 .unknown), ("total", .int 2 .unknown)] (.ok [("total", .int 1 .unknown)]) :=
   fun law => by simpa using law.2.2.1 (by simp)
 
 theorem unsupported_result :
@@ -151,11 +151,11 @@ theorem retry_stale : Retry 2 1 (.error (.rejected "incident-generation-stale"))
 theorem retry_stale_rejected : ¬ Retry 2 1 (.ok ()) := fun law => by simpa using law.2 (by decide +kernel)
 
 theorem error_path_refused :
-    ErrorPathPatch false [("x", .int 1)] (.error (.rejected "error-path-outputs-not-accepted")) :=
+    ErrorPathPatch false [("x", .int 1 .unknown)] (.error (.rejected "error-path-outputs-not-accepted")) :=
   fun _ _ => rfl
 
 /-- Accepting an unmapped error path's outputs is rejected. -/
-theorem error_path_accepted_rejected : ¬ ErrorPathPatch false [("x", .int 1)] (.ok ()) := fun law => by
+theorem error_path_accepted_rejected : ¬ ErrorPathPatch false [("x", .int 1 .unknown)] (.ok ()) := fun law => by
   simpa using law rfl (by simp)
 
 /-! ## Preservation

@@ -351,8 +351,8 @@ mutual
 counted by hand. -/
 private theorem valueBytes_some : ∀ {value : Value} {bytes : Nat}, valueBytes value = some bytes →
     Laws.Data.jsonBytes value = bytes
-  | .null, _, made => by
-    simp only [valueBytes, Option.some.injEq] at made
+  | .null type, _, made => by
+    cases type <;> simp only [valueBytes, Option.some.injEq, reduceCtorEq] at made
     subst made
     unfold Laws.Data.jsonBytes
     decide +kernel
@@ -362,12 +362,14 @@ private theorem valueBytes_some : ∀ {value : Value} {bytes : Nat}, valueBytes 
     rw [bool_bytes]
     unfold Laws.Data.jsonBytes
     congr 1
-  | .int value, _, made => by
+  | .int value carrier, _, made => by
     simp only [valueBytes, Option.some.injEq] at made
     subst made
     rw [Laws.Data.toString_int_bytes]
     unfold Laws.Data.jsonBytes
-    congr 1
+    generalize carrier.wireName = name
+    cases name <;> simp only [Option.map_none, Option.map_some, Option.getD_none, Option.getD_some] <;> congr 1 <;>
+      try congr 1
   | .decimal coefficient scale, _, made => by
     simp only [valueBytes, Option.some.injEq] at made
     subst made
@@ -446,19 +448,19 @@ mutual
 private theorem domainNodes_some {bounds : Bounds} : ∀ {depth : Nat} {value : Value} {count : Nat},
     domainNodes bounds depth value = some count →
     Laws.Data.Portable bounds depth value ∧ Laws.Data.nodes value = count
-  | depth, .null, _, made => by
-    simp only [domainNodes, Option.some.injEq] at made
+  | depth, .null type, _, made => by
+    cases type <;> simp only [domainNodes, Option.some.injEq, reduceCtorEq] at made
     exact ⟨.null depth, by rw [← made]; rfl⟩
   | depth, .bool value, _, made => by
     simp only [domainNodes, Option.some.injEq] at made
     exact ⟨.bool depth value, by rw [← made]; rfl⟩
-  | depth, .int value, _, made => by
+  | depth, .int value carrier, _, made => by
     simp only [domainNodes] at made
     split at made
     · rename_i bounded
       simp [integerBound] at bounded
       simp only [Option.some.injEq] at made
-      exact ⟨.int depth value bounded.1 (of_decide_eq_true bounded.2), by rw [← made]; rfl⟩
+      exact ⟨.int depth value carrier bounded.1 (of_decide_eq_true bounded.2), by rw [← made]; rfl⟩
     · cases made
   | depth, .decimal coefficient scale, _, made => by
     simp only [domainNodes] at made
@@ -588,7 +590,7 @@ theorem evaluateMappings_failed {ctx : Ctx} {context : EvalContext} {mapping : M
     ctx.evaluateMappings context [mapping] = match mapping.dialect with
       | .dataAssociation => .ok none
       | .ioParameter => .error (.rolledBack code)
-      | .callVariable => .ok (some (lastWrites [(mapping.target, .null)])) := by
+      | .callVariable => .ok (some (lastWrites [(mapping.target, .null .untyped)])) := by
   unfold Ctx.evaluateMappings Ctx.evaluateMappingsWith
   simp only [List.foldlM_cons, List.foldlM_nil, unresolved]
   cases mapping.dialect <;> rfl

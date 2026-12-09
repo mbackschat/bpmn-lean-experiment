@@ -6,14 +6,14 @@
  * Integers are 64-bit `bigint`s carrying their Java class; a rule that would build a Double, or reach a Java surface the
  * kernel does not represent, ends as `unsupported`. Strings are indexed and ordered in UTF-16 code units, as Java does.
  */
-import { assertNever, integerLexeme, isAscii, parseJavaInt, ValueTag, type Value } from "../../il/types.js";
+import { IntClass, assertNever, integerLexeme, isAscii, parseJavaInt, untypedNull, ValueTag, type Value } from "../../il/types.js";
 import {
   JuelBinary, JuelCallTag, JuelMethod, JuelNodeTag, JuelUnary, juelMethodCounts, type JuelCallNode, type JuelNode,
 } from "../../il/types/juel.js";
 import { EvaluationTag, type Evaluation } from "../../hooks.js";
 import type { EvalContext } from "../../state.js";
 import {
-  Carrier, EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, deciding, dotEe, double, elError, equalClass,
+  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, deciding, dotEe, double, elError, equalClass,
   equalRank, fail, fromValue, integer, isList, isMap, isNull, javaTrim, long, nullValue, numberClass, numberRank, ok,
   orderClass, orderRank, portable, siteValue, stopped, text, toBool, toDecimal, toLong, toText, unsupported,
   type Decimal, type Eval, type JVal,
@@ -198,10 +198,7 @@ function negate(value: JVal): Eval<JVal> {
       return parsed.ok ? ok(long(-parsed.value)) : stopped(parsed);
     }
     case JValTag.Int:
-      return ok(value.carrier === Carrier.Integer
-        ? { tag: JValTag.Int, value: BigInt.asIntN(32, -value.value), carrier: Carrier.Integer }
-        : value.carrier === Carrier.Long ? long(-value.value)
-        : { tag: JValTag.Int, value: BigInt.asIntN(64, -value.value), carrier: Carrier.Unknown });
+      return ok(negateInt(value.value, value.carrier));
     case JValTag.Bool:
     case JValTag.List:
     case JValTag.Map:
@@ -379,6 +376,17 @@ function every(answers: readonly (boolean | null)[]): boolean | null {
 function some(answers: readonly (boolean | null)[]): boolean | null {
   if (answers.includes(true)) return true;
   return answers.includes(null) ? null : false;
+}
+
+/** Unary `-` of an Integer, in its class's width: `(short) -value` for a Short (`NumberOperations.java:171-173`). */
+function negateInt(value: bigint, carrier: IntClass): JVal {
+  switch (carrier) {
+    case IntClass.Integer: return { tag: JValTag.Int, value: BigInt.asIntN(32, -value), carrier };
+    case IntClass.Long: return long(-value);
+    case IntClass.Short: return { tag: JValTag.Int, value: BigInt.asIntN(16, -value), carrier };
+    case IntClass.Unknown: return { tag: JValTag.Int, value: BigInt.asIntN(64, -value), carrier };
+  }
+  return assertNever(carrier);
 }
 
 function decided(answer: boolean | null): Eval<boolean> {

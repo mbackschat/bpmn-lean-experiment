@@ -23,8 +23,10 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `variables[].value.value` | `engine-observed` | Exact host String, Boolean, integer or String-list members when the value is not null (`ScenarioVariableValueProjection.requireHostStringList` for a list) |
 | `variables[].value.coefficient` | `not-claimed` | Portable Decimal part; `ScenarioVariableValueProjection.project` selects no Decimal arm |
 | `variables[].value.bits` | `not-claimed` | a Double or a Date, which the value domain rejects until A3 admits them |
+| `variables[].value.carrier` | `not-claimed` | an Integer's Java class, which the kernel writes only for an input that names one; `ScenarioVariableValueProjection.project` names none, and no CIB-run scenario names one, since the runner's strict reader refuses it (CIB-CFG-0009) |
 | `variables[].value.epochMs` | `not-claimed` | a Double or a Date, which the value domain rejects until A3 admits them |
 | `variables[].value.scale` | `not-claimed` | Portable Decimal part; `ScenarioVariableValueProjection.project` selects no Decimal arm |
+| `variables[].value.type` | `not-claimed` | a typed null, which the value domain rejects until Product 2's forms deliver one |
 | `variables[].value.value[].name` | `not-claimed` | Portable Map entry; `ScenarioVariableValueProjection.project` selects no Map arm |
 | `variables[].value.value[].value` | `not-claimed` | Recursive portable List or Map member; `ScenarioVariableValueProjection.project` selects neither arm, and the members of a String list are classified at `value.value` |
 | `scopes` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
@@ -40,8 +42,10 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `scopes[].variables[].value.value` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
 | `scopes[].variables[].value.coefficient` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
 | `scopes[].variables[].value.bits` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
+| `scopes[].variables[].value.carrier` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
 | `scopes[].variables[].value.epochMs` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
 | `scopes[].variables[].value.scale` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
+| `scopes[].variables[].value.type` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
 | `scopes[].variables[].value.value[].name` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
 | `scopes[].variables[].value.value[].value` | `not-claimed` | kernel-only: the CIB runner projects the instance root only; the comparator compares scopes between the kernels |
 | `openWaits` | `adapter-derived` | `CibSevenOpenWaitProjector.project` merges the tasks, event subscriptions, addressless Receive Tasks and jobs of the running root and of every running called instance (`CibSevenOccurrences.running`) and sorts them by `WAIT_ORDER`; an ended instance has none |
@@ -81,8 +85,10 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.inputs[].value.value` | `engine-observed` | Exact host value of the execution's local variable, absent for null |
 | `openWaits[].detail.inputs[].value.coefficient` | `not-claimed` | Portable Decimal part; `ScenarioVariableValueProjection.project` selects no Decimal arm |
 | `openWaits[].detail.inputs[].value.bits` | `not-claimed` | a Double or a Date, which the value domain rejects until A3 admits them |
+| `openWaits[].detail.inputs[].value.carrier` | `not-claimed` | an Integer's Java class, which the kernel writes only for an input that names one; `ScenarioVariableValueProjection.project` names none, and no CIB-run scenario names one, since the runner's strict reader refuses it (CIB-CFG-0009) |
 | `openWaits[].detail.inputs[].value.epochMs` | `not-claimed` | a Double or a Date, which the value domain rejects until A3 admits them |
 | `openWaits[].detail.inputs[].value.scale` | `not-claimed` | Portable Decimal part; `ScenarioVariableValueProjection.project` selects no Decimal arm |
+| `openWaits[].detail.inputs[].value.type` | `not-claimed` | a typed null, which the value domain rejects until Product 2's forms deliver one |
 | `openWaits[].detail.inputs[].value.value[].name` | `not-claimed` | Portable Map entry; `ScenarioVariableValueProjection.project` selects no Map arm |
 | `openWaits[].detail.inputs[].value.value[].value` | `not-claimed` | Recursive portable List or Map member; `ScenarioVariableValueProjection.project` selects neither arm, and the members of a String list are classified at `value.value` |
 | `openWaits[].detail.channel` | `adapter-decided` | `CibSevenOpenWaitProjector.channel` selects the arm from the Operation or Message reference of the deployed Receive Task or Message Catch Event, and `projectAddressless` stamps the unspecified arm (`CIB-OP-0011`): read from the deployed model; CIB's subscription API exposes only the event name (`CIB-OP-0005`) |
@@ -110,8 +116,10 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.arguments[].value.value` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.arguments[].value.coefficient` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.arguments[].value.bits` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
+| `openWaits[].detail.arguments[].value.carrier` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.arguments[].value.epochMs` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.arguments[].value.scale` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
+| `openWaits[].detail.arguments[].value.type` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.arguments[].value.value[].name` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.arguments[].value.value[].value` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.failures` | `adapter-derived` | `CibSevenOpenWaitProjector.projectEffect` counts the distinct public failed-job incidents seen for the job in this scenario (`incidentsByJob`); only an incident present at an observation counts |
@@ -124,8 +132,10 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.send.correlation[].value.value` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.send.correlation[].value.coefficient` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.send.correlation[].value.bits` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
+| `openWaits[].detail.send.correlation[].value.carrier` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.send.correlation[].value.epochMs` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.send.correlation[].value.scale` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
+| `openWaits[].detail.send.correlation[].value.type` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.send.correlation[].value.value[].name` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.send.correlation[].value.value[].value` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect` | `adapter-decided` | An incident wait nests the same neutral effect intent as the effect wait it replaces (`CibSevenOpenWaitProjector.projectEffect`) |
@@ -138,8 +148,10 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.effect.arguments[].value.value` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.arguments[].value.coefficient` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.arguments[].value.bits` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
+| `openWaits[].detail.effect.arguments[].value.carrier` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.arguments[].value.epochMs` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.arguments[].value.scale` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
+| `openWaits[].detail.effect.arguments[].value.type` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.arguments[].value.value[].name` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.arguments[].value.value[].value` | `not-claimed` | `arguments` is always empty: the asynchronous continuation runs its input mappings only when the job executes, so CIB exposes no argument while the effect waits (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.failures` | `adapter-derived` | `CibSevenOpenWaitProjector.projectEffect` counts the distinct public failed-job incidents seen for the job in this scenario (`incidentsByJob`); only an incident present at an observation counts |
@@ -152,8 +164,10 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.effect.send.correlation[].value.value` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.send.correlation[].value.coefficient` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.send.correlation[].value.bits` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
+| `openWaits[].detail.effect.send.correlation[].value.carrier` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.send.correlation[].value.epochMs` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.send.correlation[].value.scale` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
+| `openWaits[].detail.effect.send.correlation[].value.type` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.send.correlation[].value.value[].name` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.send.correlation[].value.value[].value` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.job` | `not-claimed` | An incident's failed job the kernel runs itself (`IncidentSubject.job`, AD8); no job model opens one yet, and the runner projects no such incident |
@@ -191,8 +205,10 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `broadcasts[].variables[].value.value` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |
 | `broadcasts[].variables[].value.coefficient` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |
 | `broadcasts[].variables[].value.bits` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |
+| `broadcasts[].variables[].value.carrier` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |
 | `broadcasts[].variables[].value.epochMs` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |
 | `broadcasts[].variables[].value.scale` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |
+| `broadcasts[].variables[].value.type` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |
 | `broadcasts[].variables[].value.value[].name` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |
 | `broadcasts[].variables[].value.value[].value` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |
 | `broadcasts[].businessKey` | `not-claimed` | kernel-only: CIB exposes no throw intent, only its receivers; the comparator compares broadcasts between the kernels |

@@ -51,7 +51,7 @@ def condition (ctx : Ctx) (context : EvalContext) (candidate : FlowId) : Except 
         | .bool value => .ok value
         -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
         | .double _ | .date _ => .error (.unsupported "value-kind")
-        | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
+        | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
           .error (.rolledBack "condition-not-boolean")
       | .failure code => .error (.rolledBack code)
       | .unsupported code => .error (.unsupported code)

@@ -28,7 +28,7 @@ test("two units issuing in the opposite order compact to the same committed keys
   const issue = await kernelModule("state/issue.js");
   const order = await kernelModule("step/order.js");
   const { BranchSchedule } = await kernelModule("il/types/options.js");
-  const { ValueTag } = await kernelModule("il/types/expression.js");
+  const { IntClass, ValueTag } = await kernelModule("il/types/expression.js");
   const { compact } = await kernelModule("step/commit.js");
   assert.equal(typeof compact, "function", "Step.compact is missing");
 
@@ -44,7 +44,7 @@ test("two units issuing in the opposite order compact to the same committed keys
    */
   const run = (current: State, unit: unknown, ran: number): State => {
     const issuing = issue.issuerOfRun(unit, ran);
-    const marked = [["ran", { tag: ValueTag.Int, value: ran }]];
+    const marked = [["ran", { tag: ValueTag.Int, value: ran, carrier: IntClass.Unknown }]];
     const [entered, scope] = state.enterScope({ ...current, issuing, issueNext: 0 }, "Sub", root, marked, null);
     return state.reserve(entered, "Task", scope)[0];
   };
@@ -80,7 +80,7 @@ test("two units issuing in the opposite order compact to the same committed keys
   // each unit's scope occurrence is found by the local it entered with.
   const enteredBy = (schedule: unknown, written: State, ran: number): unknown =>
     variablesList((compact(schedule, base, log, written).value as State).variables)
-      .find(([, bindings]) => bindings.some(([name, value]) => name === "ran" && JSON.stringify(value) === JSON.stringify({ tag: ValueTag.Int, value: ran })))?.[0];
+      .find(([, bindings]) => bindings.some(([name, value]) => name === "ran" && JSON.stringify(value) === JSON.stringify({ tag: ValueTag.Int, value: ran, carrier: IntClass.Unknown })))?.[0];
   for (const written of [runOrder, reversed]) {
     assert.equal(enteredBy(BranchSchedule.DeclarationDepthFirst, written, 1), "3:Sub#2/",
       "the unit that ran first takes the slot's next ordinal");

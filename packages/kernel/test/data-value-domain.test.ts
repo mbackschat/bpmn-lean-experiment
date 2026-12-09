@@ -114,6 +114,26 @@ test("a Start value carrying a Double or a Date is rejected at any depth until A
   assert.ok(committed(run(userTask(), startWith(list(decimal("1", 0))))), "the control value is accepted");
 });
 
+test("an Integer keeps the Java class its input names, and one that names none is of unknown class", () => {
+  const classed = (value: number, carrier: string): Json => ({ kind: "integer", value, carrier });
+  const outcome = run(userTask(), startWith(list(classed(3, "long"), classed(4, "integer"), classed(5, "short"), int(6))));
+  assert.ok(outcome.ok);
+  const kept = (value: number, carrier: string): unknown => ({ tag: "int", value, carrier });
+  assert.deepEqual(new Map(variablesOf(outcome.value.variables)).get(rootScope),
+    [["payload", { tag: "list", items: [kept(3, "long"), kept(4, "integer"), kept(5, "short"), kept(6, "unknown")] }]]);
+});
+
+test("a Start value carrying a typed null is rejected at any depth until Product 2's forms deliver one", () => {
+  for (const value of [
+    { kind: "null", type: "boolean" }, { kind: "null", type: "integer" }, { kind: "null", type: "integer", carrier: "long" },
+    { kind: "null", type: "double" }, { kind: "null", type: "string" }, { kind: "null", type: "date" },
+  ]) {
+    assert.deepEqual(run(userTask(), startWith(value)), outside);
+    assert.deepEqual(run(userTask(), startWith(list(value))), outside);
+  }
+  assert.ok(committed(run(userTask(), startWith(list({ kind: "null" })))), "the untyped null is accepted");
+});
+
 test("the legacy String List is admitted as a whole variable value only", () => {
   const strings: Json = { kind: "stringList", value: ["a", "b"] };
   assert.ok(committed(run(userTask(), startWith(strings))));

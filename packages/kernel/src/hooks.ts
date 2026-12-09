@@ -8,6 +8,8 @@
  * alone. Features never call each other: a feature that needs another feature's mechanism enqueues a `Signal`.
  */
 import {
+  NullTypeTag,
+  untypedNull,
   MappingDialect,
   MappingSourceTag,
   OutputContext,
@@ -218,11 +220,13 @@ const shellBytes = (shell: string): number => utf8ByteSize(shell);
 export function valueBytes(value: Value): number | null {
   switch (value.tag) {
     case ValueTag.Null:
-      return shellBytes("{\"kind\":\"null\"}");
+      // A typed null is outside the portable arms (`NullType`), as a Double and a Date are until A3.
+      return value.type.tag === NullTypeTag.Untyped ? shellBytes("{\"kind\":\"null\"}") : null;
     case ValueTag.Bool:
       return shellBytes("{\"kind\":\"boolean\",\"value\":}") + utf8ByteSize(String(value.value));
     case ValueTag.Int:
-      return shellBytes("{\"kind\":\"integer\",\"value\":}") + utf8ByteSize(String(value.value));
+      return shellBytes("{\"kind\":\"integer\",\"value\":}") + utf8ByteSize(String(value.value)) +
+        (value.carrier === undefined ? 0 : shellBytes(",\"carrier\":\"\"") + utf8ByteSize(value.carrier));
     case ValueTag.Decimal:
       return shellBytes("{\"kind\":\"decimal\",\"coefficient\":,\"scale\":}") + stringBytes(value.coefficient.toString()) +
         utf8ByteSize(String(value.scale));
@@ -283,12 +287,14 @@ export const integerBound = 9007199254740991;
 /**
  * The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
  * container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `null` otherwise.
- * A String List is outside the portable arms at every depth, and so are a Double and a Date until A3 admits them, so
- * every input carrying one is rejected (`value-outside-domain`).
+ * Integers of any class. A String List is outside the portable arms at every depth, and so are a Double and a Date
+ * until A3 admits them and a typed null until Product 2's forms deliver one, so every input carrying one is rejected
+ * (`value-outside-domain`).
  */
 function domainNodes(bounds: Bounds, value: Value, depth: number): number | null {
   switch (value.tag) {
     case ValueTag.Null:
+      return value.type.tag === NullTypeTag.Untyped ? 1 : null;
     case ValueTag.Bool:
       return 1;
     case ValueTag.Int:
@@ -685,7 +691,7 @@ function unavailableSource(mapping: Mapping, code: string): Result<Value | null>
     case MappingDialect.IoParameter:
       return failed(FailureTag.RolledBack, code);
     case MappingDialect.CallVariable:
-      return committed({ tag: ValueTag.Null });
+      return committed(untypedNull);
   }
   return assertNever(mapping.dialect);
 }

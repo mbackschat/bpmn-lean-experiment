@@ -226,7 +226,7 @@ def literal : Value → Option String
   | .date _ => some "value.date"
   | .list items => literalItems items
   | .map entries => literalEntries entries
-  | .null | .bool _ | .int _ | .decimal _ _ | .string _ | .stringList _ => none
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ => none
 
 def literalItems : List Value → Option String
   | [] => none
@@ -278,7 +278,7 @@ def parameterKey (evaluator : Evaluator) (site : Site) : Expression → Option S
   | .literal value =>
     match value with
     | .string _ => none
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
       some "mapping.structuredParameter.keyExpression"
   | .foreign language source => valueSource evaluator site true (.foreign language source)
   | .unread form => valueSource evaluator site true (.unread form)
@@ -400,7 +400,7 @@ def mappings (options : ProfileOptions) (lists : List (Site × List Mapping)) : 
 def emptyText : Expression → Bool
   | .literal value => match value with
     | .string text => text.isEmpty
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
   | .simpleBoolean _ | .variable _ | .juel _ | .foreign _ _ | .unread _ | .script _ _ => false
 
 /-- Whether a carried source reads the variable of the empty name, as an empty `source` does. -/

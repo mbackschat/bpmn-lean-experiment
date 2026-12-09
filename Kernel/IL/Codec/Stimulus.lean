@@ -205,8 +205,8 @@ for `undefined` and `null` alike, a Boolean, an Integer in Java's non-negative `
 portable String bound. -/
 def scriptDomain (value : Value) : Bool :=
   match value with
-  | .null | .bool _ => true
-  | .int number => decide (0 ≤ number) && withinJavaInt number
+  | .null _ | .bool _ => true
+  | .int number _ => decide (0 ≤ number) && withinJavaInt number
   | .string text => text.utf8ByteSize ≤ ({} : Bounds).textBytes
   | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
 

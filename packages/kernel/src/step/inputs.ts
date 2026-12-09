@@ -5,6 +5,7 @@
  * input's payload carries its time, ranking and issuer.
  */
 import {
+  untypedNull,
   assertNever, type Bounds, elementActivity, elementStart, Initiator, type Program, programChildren, programElement, programPublicId, utf8ByteSize,
   type Value, ValueTag,
 } from "../il/types.js";
@@ -90,7 +91,7 @@ export function startVariables(program: Program, input: StartInput): readonly Bi
   if (program.options.initiator !== Initiator.InstallsActor) return input.variables;
   const name = rootInitiator(program);
   if (name === null) return input.variables;
-  const actor: Value = input.issuer === null ? { tag: ValueTag.Null } : { tag: ValueTag.String, value: input.issuer.userId };
+  const actor: Value = input.issuer === null ? untypedNull : { tag: ValueTag.String, value: input.issuer.userId };
   return [[name, actor], ...input.variables];
 }
 

@@ -2,10 +2,25 @@
  * What a step asks its host to evaluate inside the reaching command's transaction, and the answers an input carries back,
  * transcribed from `Kernel/State/Request.lean`. Part of `state.ts`, which re-exports it.
  */
-import { assertNever, type Value, ValueTag } from "../il/types.js";
+import { NullTypeTag, assertNever, type NullType, type Value, ValueTag } from "../il/types.js";
 
 /** A name and its value, as `wait.ts`'s `Binding`, restated so this module adds no importer to that one. */
 type Binding = readonly [string, Value];
+
+/** Equality of two null types, the Integer class included. */
+function nullTypesIdentical(left: NullType, right: NullType): boolean {
+  switch (left.tag) {
+    case NullTypeTag.Int:
+      return right.tag === NullTypeTag.Int && right.carrier === left.carrier;
+    case NullTypeTag.Untyped:
+    case NullTypeTag.Boolean:
+    case NullTypeTag.Double:
+    case NullTypeTag.String:
+    case NullTypeTag.Date:
+      return right.tag === left.tag;
+  }
+  return assertNever(left);
+}
 
 /**
  * Structural equality of values, the key equality of a script request's bindings (Lean's `Value.identical`): kind, then
@@ -14,11 +29,11 @@ type Binding = readonly [string, Value];
 export function valueIdentical(left: Value, right: Value): boolean {
   switch (left.tag) {
     case ValueTag.Null:
-      return right.tag === left.tag;
+      return right.tag === left.tag && nullTypesIdentical(left.type, right.type);
     case ValueTag.Bool:
       return right.tag === left.tag && right.value === left.value;
     case ValueTag.Int:
-      return right.tag === left.tag && right.value === left.value;
+      return right.tag === left.tag && right.value === left.value && right.carrier === left.carrier;
     case ValueTag.Decimal:
       return right.tag === left.tag && right.coefficient === left.coefficient && right.scale === left.scale;
     case ValueTag.Double:

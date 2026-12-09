@@ -29,22 +29,22 @@ another kind matches nothing. Every kind is named on both sides, so a new kind d
 `docs/REWRITE-2-PROPOSAL.md`). -/
 def sameKindAndValue (left right : Value) : Bool :=
   match left with
-  | .null =>
+  | .null _ =>
     match right with
-    | .null => true
-    | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null _ => true
+    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
   | .bool held =>
     match right with
     | .bool expected => held == expected
-    | .null | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
-  | .int held =>
+    | .null _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+  | .int held _ =>
     match right with
-    | .int expected => held == expected
-    | .null | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .int expected _ => held == expected
+    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
   | .string held =>
     match right with
     | .string expected => held == expected
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
   | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
 
 /-- Whether `criterion` holds for an item waiting in `scope`: `processVariable` names a variable the instance root holds
@@ -63,7 +63,7 @@ def criterionHolds (state : State) (scope : ScopeOccurrenceId) (criterion : Corr
       match actual with
       | some actual => expected == actual
       | none => false
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
   match criterion.target with
   | .processVariable name => holds root name
   | .localVariable name => holds scope name
@@ -89,7 +89,7 @@ def keyValue (ctx : Ctx) (context : EvalContext) (criterion : CorrelationCriteri
     match value with
     -- dynamic-only(capacity): a key's value is the run's data.
     | .string key => if key.isEmpty then .error (.unsupported "correlation-key-empty") else .ok key
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
       -- dynamic-only(capacity): a key's value type is the run's data.
       .error (.unsupported "correlation-key-type")
   -- dynamic-only(capacity): whether a key's variable is bound is the run's data.
@@ -116,7 +116,7 @@ def correlationMatches (ctx : Ctx) (context : EvalContext) (bound : List Correla
     | .processVariable key =>
       criterion.key == key && match delivered.expected with
         | .string value => value == expected
-        | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+        | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
     -- `criteriaRefusal` refused every other target above; the arm keeps the match total.
     | .localVariable _ | .businessKey | .processInstance => false
 

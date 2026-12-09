@@ -1237,7 +1237,7 @@ theorem sampleOccurrences_perm : (occurrenceList sampleOccurrences).Perm [subPro
 
 def sample (kind : OpenKind) : State :=
   { instanceId := "p", scopeMap := sampleScopes, occurrenceMap := sampleOccurrences
-    variables := ((∅ : TreeMap ScopeOccurrenceId Variables compare).insert processRoot ((∅ : Variables).insert "a" (.int 1))).insert
+    variables := ((∅ : TreeMap ScopeOccurrenceId Variables compare).insert processRoot ((∅ : Variables).insert "a" (.int 1 .unknown))).insert
       subScope ∅
     openItems := ofItems [innerItem kind, outerItem kind], nextCompletion := 7
     itemOrdinals := ((∅ : Std.ExtTreeMap OccurrenceId Nat compare).insert innerKey 1).insert outerKey 1

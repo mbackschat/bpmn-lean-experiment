@@ -19,9 +19,9 @@ open Kernel
 
 mutual
 theorem identical_iff_eq : ∀ (left right : Value), Value.identical left right = true ↔ left = right
-  | .null, right => by cases right <;> simp [Value.identical]
+  | .null _, right => by cases right <;> simp [Value.identical]
   | .bool _, right => by cases right <;> simp [Value.identical]
-  | .int _, right => by cases right <;> simp [Value.identical]
+  | .int _ _, right => by cases right <;> simp [Value.identical]
   | .decimal _ _, right => by cases right <;> simp [Value.identical]
   | .double _, right => by cases right <;> simp [Value.identical]
   | .date _, right => by cases right <;> simp [Value.identical]

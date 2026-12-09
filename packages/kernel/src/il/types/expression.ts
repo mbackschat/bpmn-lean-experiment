@@ -10,6 +10,60 @@ export function assertNever(value: never): never {
   throw new TypeError(`unhandled kernel variant ${JSON.stringify(value)}`);
 }
 
+/**
+ * Which Java class carries an Integer value: CIB keeps `Integer`, `Long` and `Short` apart, and Java `equals` and a
+ * value's stored type observe it. `Unknown` where no source records the class. JUEL's evaluation carries the same class.
+ */
+export enum IntClass {
+  Unknown = "unknown",
+  Integer = "integer",
+  Long = "long",
+  Short = "short",
+}
+
+/** An Integer's class on the wire, absent (`null`) when `Unknown`, so a value without one keeps its bytes. */
+export function intClassWireName(carrier: IntClass): string | null {
+  switch (carrier) {
+    case IntClass.Unknown: return null;
+    case IntClass.Integer: return "integer";
+    case IntClass.Long: return "long";
+    case IntClass.Short: return "short";
+  }
+  return assertNever(carrier);
+}
+
+/** Whether `value` lies in the range of the Java class: a Java `int` for `Integer`, a `short` for `Short`. */
+export function intClassInRange(carrier: IntClass, value: number): boolean {
+  switch (carrier) {
+    case IntClass.Integer: return value >= -2147483648 && value <= 2147483647;
+    case IntClass.Short: return value >= -32768 && value <= 32767;
+    case IntClass.Long: case IntClass.Unknown: return true;
+  }
+  return assertNever(carrier);
+}
+
+/**
+ * The type of a null value (`NullType` in Lean): CIB stores a submitted empty form field of type `long` as a typed null
+ * whose type it keeps, beside the untyped `null` of every other source. No expression observes the type; every typed
+ * null is outside the admitted value domain until Product 2's forms deliver one.
+ */
+export enum NullTypeTag {
+  Untyped = "untyped",
+  Boolean = "boolean",
+  Int = "int",
+  Double = "double",
+  String = "string",
+  Date = "date",
+}
+
+export type NullType =
+  | { readonly tag: NullTypeTag.Untyped }
+  | { readonly tag: NullTypeTag.Boolean }
+  | { readonly tag: NullTypeTag.Int; readonly carrier: IntClass }
+  | { readonly tag: NullTypeTag.Double }
+  | { readonly tag: NullTypeTag.String }
+  | { readonly tag: NullTypeTag.Date };
+
 /** A typed data value, as the scenario contract's `variableValue` carries it; the one nested type. */
 // guard-exception(3): the portable value vocabulary JUEL's `JVal` is built on (its List and Map carry these values), not a copy of it.
 export enum ValueTag {
@@ -26,9 +80,9 @@ export enum ValueTag {
 }
 
 export type Value =
-  | { readonly tag: ValueTag.Null }
+  | { readonly tag: ValueTag.Null; readonly type: NullType }
   | { readonly tag: ValueTag.Bool; readonly value: boolean }
-  | { readonly tag: ValueTag.Int; readonly value: number }
+  | { readonly tag: ValueTag.Int; readonly value: number; readonly carrier: IntClass }
   | { readonly tag: ValueTag.Decimal; readonly coefficient: bigint; readonly scale: number }
   /** A Java `double` by its IEEE 754 binary64 bits, an unsigned 64-bit integer, so equality and the wire stay exact. */
   | { readonly tag: ValueTag.Double; readonly bits: bigint }
@@ -38,6 +92,9 @@ export type Value =
   | { readonly tag: ValueTag.StringList; readonly items: readonly string[] }
   | { readonly tag: ValueTag.List; readonly items: readonly Value[] }
   | { readonly tag: ValueTag.Map; readonly entries: readonly (readonly [string, Value])[] };
+
+/** The untyped null (`.null .untyped` in Lean), the null every source but a typed one writes. */
+export const untypedNull: Value = { tag: ValueTag.Null, type: { tag: NullTypeTag.Untyped } };
 
 /** The Simple Boolean subset, evaluated inside the kernel ([decision](../../../../docs/SIMPLE-BOOLEAN-EXPRESSION-DECISION.md)). */
 export enum SimpleBooleanTag {

@@ -55,11 +55,11 @@ def resolveName (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
     | .value value =>
       match value with
       -- dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
-      | .string "" | .null => .error (.unsupported "message-name-empty")
+      | .string "" | .null _ => .error (.unsupported "message-name-empty")
       | .string text => .ok (some text)
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -77,11 +77,11 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
     | .value value =>
       match value with
       -- dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
-      | .string "" | .null => .error (.unsupported "signal-name-empty")
+      | .string "" | .null _ => .error (.unsupported "signal-name-empty")
       | .string text => .ok (.named text)
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -101,7 +101,7 @@ def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failu
       | .string text => .ok (text, true)
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .null | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
         .error (.rolledBack "timer-value-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
@@ -462,7 +462,7 @@ def catches (raised : Raised) (trigger : Trigger) : Option Catch :=
     let (code, message) ← errorFacts? raised
     let rank ← codePrecedence catcher.code code
     pure { rank, writes := caughtVariable catcher.codeVariable (.string code) ++
-      caughtVariable catcher.messageVariable (match message with | some text => .string text | none => .null) }
+      caughtVariable catcher.messageVariable (match message with | some text => .string text | none => .null .untyped) }
   | .escalation catcher => do
     let code ← escalationCode? raised
     let rank ← codePrecedence catcher.code code

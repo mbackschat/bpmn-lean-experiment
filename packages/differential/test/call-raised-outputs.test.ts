@@ -50,7 +50,7 @@ test("a raised event that reaches a called root writes its Call's outputs outwar
   const outcome = raisedOutputs!(context!(hooks, decoded.value), route, after) as Json;
   assert.deepEqual(JSON.parse(JSON.stringify(outcome)), {
     ok: true,
-    value: [scopeParent(route.id), [["carrier", { tag: "string", value: "DHL" }], ["routeSlot", { tag: "null" }]]],
+    value: [scopeParent(route.id), [["carrier", { tag: "string", value: "DHL" }], ["routeSlot", { tag: "null", type: { tag: "untyped" } }]]],
   });
 });
 

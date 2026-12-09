@@ -53,7 +53,7 @@ const seen = [wireBinding("a", integer(1)), wireBinding("b", integer(2))];
 type OpenView = { openWaits: { userTask: { inputs: unknown } }[] };
 const inputsOf = (keyed: Program, state: State): unknown => (hostViewJson(keyed, state) as OpenView).openWaits[0]!.userTask.inputs;
 
-const kernelInt = (value: number): Json => ({ tag: "int", value });
+const kernelInt = (value: number): Json => ({ tag: "int", value, carrier: "unknown" });
 
 test("a script parameter without an answer ends the input in its request: its format, source and bindings", () => {
   const keyed = program({ inputs: [structuredMapping("x", [script()])] });

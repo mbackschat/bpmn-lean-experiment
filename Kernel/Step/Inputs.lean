@@ -57,7 +57,7 @@ A Conditional start's predicate reads the submitted variables alone (`Step.admit
 def startVariables (program : Program) (input : StartInput) : List (String × Value) :=
   if program.options.initiator == .installsActor then
     match rootInitiator? program with
-    | some name => (name, (input.issuer.map (.string ·.userId)).getD .null) :: input.variables
+    | some name => (name, (input.issuer.map (.string ·.userId)).getD (.null .untyped)) :: input.variables
     | none => input.variables
   else input.variables
 

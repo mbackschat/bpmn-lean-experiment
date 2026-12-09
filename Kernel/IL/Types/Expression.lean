@@ -13,12 +13,61 @@ public section
 
 namespace Kernel
 
+/-- Which Java class carries an Integer value: CIB keeps `Integer`, `Long` and `Short` apart (`IntegerValue`,
+`LongValue`, `ShortValue`), and Java `equals` and a value's stored type observe it. `unknown` where no source records
+the class: the kernel never claims one it was not given (CIB-LIM-0010). JUEL's evaluation carries the same class. -/
+inductive IntClass where
+  | unknown
+  | integer
+  | long
+  | short
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An Integer's class on the wire, absent when `unknown`, so a value without one keeps its bytes. -/
+def IntClass.wireName : IntClass → Option String
+  | .unknown => none
+  | .integer => some "integer"
+  | .long => some "long"
+  | .short => some "short"
+
+/-- Whether `value` lies in the range of the Java class: a Java `int` for `Integer`, a `short` for `Short`. A Long and an
+unknown class take the wire's own bound. -/
+def IntClass.inRange (carrier : IntClass) (value : Int) : Bool :=
+  match carrier with
+  | .integer => -2147483648 ≤ value && value ≤ 2147483647
+  | .short => -32768 ≤ value && value ≤ 32767
+  | .long | .unknown => true
+
+/-- The type of a null value: CIB stores a submitted empty form field of type `long` as a `LongValue` holding `null`
+(`LongFormType.java:45-46`, `FormFieldHandler.java:133-153`), a typed null whose type it keeps, beside the untyped
+`null` of every other source. No expression, comparison or condition observes the type, which Java's `null` does not
+carry; only a stored value's type does. Every typed null is outside the admitted value domain until Product 2's forms
+deliver one. -/
+inductive NullType where
+  | untyped
+  | boolean
+  | int (carrier : IntClass)
+  | double
+  | string
+  | date
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A typed null's type on the wire: the value kind it is a null of, with an Integer's class as `IntClass.wireName`
+names it; `none` for the untyped null, which keeps its bytes. -/
+def NullType.wireName : NullType → Option (String × Option String)
+  | .untyped => none
+  | .boolean => some ("boolean", none)
+  | .int carrier => some ("integer", carrier.wireName)
+  | .double => some ("double", none)
+  | .string => some ("string", none)
+  | .date => some ("date", none)
+
 /-- A typed data value, as the scenario contract's `variableValue` carries it. -/
 -- guard-exception(9): OD2 (4), owner-approved 2026-11-17: the bounded value tree, nesting through `list` and `map` only.
 inductive Value where -- guard-exception(3): the portable value vocabulary JUEL's `JVal` is built on (its List and Map carry these values), not a copy of it.
-  | null
+  | null (type : NullType)
   | bool (value : Bool)
-  | int (value : Int)
+  | int (value : Int) (carrier : IntClass)
   | decimal (coefficient : Int) (scale : Nat)
   /-- A Java `double` by its IEEE 754 binary64 bits, so equality and the wire stay exact (NaN and `-0.0` included). -/
   | double (bits : UInt64)

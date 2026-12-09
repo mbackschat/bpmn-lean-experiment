@@ -17,6 +17,7 @@
  * in it and writes nothing (`PMI-TIMER-01`).
  */
 import {
+  IntClass,
   BranchSchedule,
   CollectionRead,
   ExpressionTag,
@@ -161,7 +162,7 @@ function counterLocals(ctx: Ctx, counts: Counts): readonly Binding[] {
     case MultiInstanceCounters.None:
       return [];
     case MultiInstanceCounters.CibLocals:
-      return counts.map(([name, count]): Binding => [name, { tag: ValueTag.Int, value: count }]);
+      return counts.map(([name, count]): Binding => [name, { tag: ValueTag.Int, value: count, carrier: IntClass.Unknown }]);
   }
   return assertNever(ctx.program.options.multiInstanceCounters);
 }
@@ -175,7 +176,7 @@ function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): b
       case ValueTag.Int:
         switch (expected.tag) {
           case ValueTag.Int:
-            return actual.value === expected.value;
+            return actual.value === expected.value && actual.carrier === expected.carrier;
           case ValueTag.Null:
           case ValueTag.Bool:
           case ValueTag.Decimal:

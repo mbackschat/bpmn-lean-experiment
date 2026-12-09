@@ -18,6 +18,7 @@
  * closed (BPMN 2.0.2 §10.5.6: a gateway takes only its first event).
  */
 import {
+  untypedNull,
   MalformedTimer,
   MessageNames,
   SignalNames,
@@ -804,7 +805,7 @@ export function catches(raised: Raised, trigger: Trigger): Catch | null {
       const facts = errorFacts(raised);
       const rank = facts === null ? null : codePrecedence(trigger.payload.code, facts[0]);
       if (facts === null || rank === null) return null;
-      const message: Value = facts[1] === null ? { tag: ValueTag.Null } : { tag: ValueTag.String, value: facts[1] };
+      const message: Value = facts[1] === null ? untypedNull : { tag: ValueTag.String, value: facts[1] };
       return {
         rank,
         writes: [

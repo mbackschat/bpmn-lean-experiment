@@ -152,7 +152,7 @@ def Escalates (element : Element) : Prop := ∃ record, Thrown element (.escalat
 /-- A loop that may run no instance, which completes its element in the closure that begins it: anything but a literal
 positive cardinality (`Admission.MultiInstance.mayRunNone`). -/
 def MayRunNone (element : Element) : Prop :=
-  ∃ loop, Loop element loop ∧ ∀ count, loop.count = .cardinality (.literal (.int count)) → count ≤ 0
+  ∃ loop, Loop element loop ∧ ∀ count carrier, loop.count = .cardinality (.literal (.int count carrier)) → count ≤ 0
 
 /-- A loop whose instance's completion may begin the next in the same closure: a sequential one, or any under
 `declarationDepthFirst` (`Admission.MultiInstance.beginsNext`). -/

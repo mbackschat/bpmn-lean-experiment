@@ -12,6 +12,7 @@
  * `unsupported` code of the same name.
  */
 import {
+  IntClass, untypedNull,
   DecisionResultMapping,
   ValueSourceTag,
   ValueTag,
@@ -108,14 +109,14 @@ function toInteger(value: Value): Result<Value> {
       const unit = 10n ** BigInt(value.scale);
       if (value.coefficient % unit !== 0n) return decisionFailed();
       const whole = value.coefficient / unit;
-      return withinJavaInt(whole) ? committed({ tag: ValueTag.Int, value: Number(whole) }) : decisionFailed();
+      return withinJavaInt(whole) ? committed({ tag: ValueTag.Int, value: Number(whole), carrier: IntClass.Unknown }) : decisionFailed();
     }
     case ValueTag.String: {
       // dynamic-only(extension CIB-EXT-0032): `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
       if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "decision-conversion-text");
       // `Integer.parseInt` (`IntegerDataTypeTransformer.java:42`)
       const parsed = parseJavaInt(value.value);
-      return parsed === null ? decisionFailed() : committed({ tag: ValueTag.Int, value: Number(parsed) });
+      return parsed === null ? decisionFailed() : committed({ tag: ValueTag.Int, value: Number(parsed), carrier: IntClass.Unknown });
     }
     case ValueTag.Bool:
       return decisionFailed();
@@ -193,7 +194,7 @@ function readInput(variables: Entries, input: DecisionInput): Result<Value> {
     case InputExpressionTag.Variable: {
       if (input.typeRef === null) return failed(FailureTag.Unsupported, "decision-input-type");
       const name = input.expression.name;
-      return convert(input.typeRef, variables.find(([key]) => key === name)?.[1] ?? { tag: ValueTag.Null });
+      return convert(input.typeRef, variables.find(([key]) => key === name)?.[1] ?? untypedNull);
     }
     case InputExpressionTag.Foreign:
       return failed(FailureTag.Unsupported, "decision-input-expression");
@@ -205,14 +206,14 @@ function readInput(variables: Entries, input: DecisionInput): Result<Value> {
 function literalValue(literal: FeelLiteral): Result<Value> {
   switch (literal.tag) {
     case FeelLiteralTag.Null:
-      return committed({ tag: ValueTag.Null });
+      return committed(untypedNull);
     case FeelLiteralTag.Bool:
       return committed({ tag: ValueTag.Bool, value: literal.value });
     case FeelLiteralTag.String:
       return committed({ tag: ValueTag.String, value: literal.value });
     case FeelLiteralTag.Number:
       return literal.scale === 0 && withinJavaInt(literal.coefficient)
-        ? committed({ tag: ValueTag.Int, value: Number(literal.coefficient) })
+        ? committed({ tag: ValueTag.Int, value: Number(literal.coefficient), carrier: IntClass.Unknown })
         : failed(FailureTag.Unsupported, "decision-number");
   }
   return assertNever(literal);
@@ -428,7 +429,7 @@ function sameValue(left: Value, right: Value): boolean {
     case ValueTag.Int:
       switch (right.tag) {
         case ValueTag.Int:
-          return right.value === left.value;
+          return right.value === left.value && right.carrier === left.carrier;
         case ValueTag.Null:
         case ValueTag.Bool:
         case ValueTag.Decimal:
@@ -531,12 +532,12 @@ function mapResult(mapping: DecisionResultMapping, results: readonly Entries[]):
   const [only, ...others] = results;
   switch (mapping) {
     case DecisionResultMapping.SingleEntry: {
-      if (only === undefined) return committed({ tag: ValueTag.Null });
+      if (only === undefined) return committed(untypedNull);
       const [entry, ...more] = only;
       return others.length === 0 && entry !== undefined && more.length === 0 ? committed(entry[1]) : decisionFailed();
     }
     case DecisionResultMapping.SingleResult:
-      if (only === undefined) return committed({ tag: ValueTag.Null });
+      if (only === undefined) return committed(untypedNull);
       return others.length === 0 ? committed(entryMap(only)) : decisionFailed();
     case DecisionResultMapping.CollectEntries:
       if (new Set(results.flatMap((entries) => entries.map(([name]) => name))).size > 1) return decisionFailed();

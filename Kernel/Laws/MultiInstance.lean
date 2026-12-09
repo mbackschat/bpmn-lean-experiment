@@ -427,7 +427,7 @@ theorem queueInstances_keeps (ops : MultiInstanceOps program inv settled)
 `loopCounter = index` (CIB-INT-0018). -/
 def CounterIn (ctx : Ctx) (loop : MultiInstance) (s : State) (index : Nat) (scope : ScopeOccurrenceId) : Prop :=
   ctx.program.options.multiInstanceCounters = .cibLocals → Feature.MultiInstance.itemName ctx loop ≠ some "loopCounter" →
-    ∃ entries, s.variables[scope]? = some entries ∧ entries["loopCounter"]? = some (Value.int index)
+    ∃ entries, s.variables[scope]? = some entries ∧ entries["loopCounter"]? = some (Value.int index .unknown)
 
 /-- What entering the instances `done`, the first of those `MultiInstance.opening` names, keeps and records from the
 state `start` the entering began in: `Entering`, the occurrence counters, the feature slots, the occurrences,
@@ -518,7 +518,7 @@ theorem enterInstance_opening (ops : MultiInstanceOps program inv settled) {ctx 
     (locals : List (String × Value))
     (counted : ctx.program.options.multiInstanceCounters = .cibLocals →
       Feature.MultiInstance.itemName ctx loop ≠ some "loopCounter" → ∃ earlier later,
-        locals = earlier ++ ("loopCounter", Value.int index) :: later ∧ ∀ other ∈ later, other.1 ≠ "loopCounter") :
+        locals = earlier ++ ("loopCounter", Value.int index .unknown) :: later ∧ ∀ other ∈ later, other.1 ≠ "loopCounter") :
     Opening inv settled ctx loop start run ((s.enterScope run.element run.scope locals none).1,
       instances.set index (.active (s.enterScope run.element run.scope locals none).2),
       requests ++ [instanceRequest run (s.enterScope run.element run.scope locals none).2]) (done ++ [index]) := by
@@ -623,7 +623,7 @@ theorem instanceLocals_counted (ctx : Ctx) (loop : MultiInstance) (index : Nat) 
     ctx.program.options.multiInstanceCounters = .cibLocals →
       Feature.MultiInstance.itemName ctx loop ≠ some "loopCounter" → ∃ earlier later,
         Feature.MultiInstance.counterLocals ctx (Feature.MultiInstance.instanceCounts index) ++ item =
-          earlier ++ ("loopCounter", Value.int index) :: later ∧ ∀ other ∈ later, other.1 ≠ "loopCounter" := by
+          earlier ++ ("loopCounter", Value.int index .unknown) :: later ∧ ∀ other ∈ later, other.1 ≠ "loopCounter" := by
   intro cib apart
   refine ⟨[], item, ?_, fun other inside same => ?_⟩
   · unfold Feature.MultiInstance.counterLocals Feature.MultiInstance.instanceCounts
@@ -1094,10 +1094,10 @@ theorem runOf?_keyed {state : State} {body : OccurrenceId} {found run : MultiIns
 theorem holdsCounts_lookup {ctx : Ctx} {variables : List (String × Value)} {name : String} {count : Nat}
     {counts : List (String × Nat)} (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
     (held : Feature.MultiInstance.holdsCounts ctx variables counts = true) (named : counts.lookup name = some count)
-    (listed : (name, count) ∈ counts) : variables.lookup name = some (.int count) := by
+    (listed : (name, count) ∈ counts) : variables.lookup name = some (.int count .unknown) := by
   unfold Feature.MultiInstance.holdsCounts Feature.MultiInstance.counterLocals at held
   rw [cib] at held
-  have each := List.all_eq_true.mp held (name, .int count) (List.mem_map.mpr ⟨(name, count), listed, rfl⟩)
+  have each := List.all_eq_true.mp held (name, .int count .unknown) (List.mem_map.mpr ⟨(name, count), listed, rfl⟩)
   dsimp only at each
   rw [named] at each
   split at each
@@ -1106,7 +1106,9 @@ theorem holdsCounts_lookup {ctx : Ctx} {variables : List (String × Value)} {nam
     rw [found]
     cases actual <;> first
       | exact absurd each Bool.false_ne_true
-      | exact congrArg (some ∘ Value.int) (eq_of_beq each)
+      | (simp only [Bool.and_eq_true, beq_iff_eq] at each
+         obtain ⟨rfl, rfl⟩ := each
+         rfl)
   · cases each
 
 /-- The filled slots `MultiInstance.bodyCounts` counts. -/

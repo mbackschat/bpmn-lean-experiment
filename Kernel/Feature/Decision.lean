@@ -28,21 +28,21 @@ def failed : Failure := .rolledBack "decision-failed"
 never converted; a value whose Java form the kernel does not decide is `unsupported`. -/
 def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   match typeRef, value with
-  | _, .null => .ok .null
-  | .integer, .int n => if withinJavaInt n then .ok (.int n) else .error failed
+  | _, .null type => .ok (.null type)
+  | .integer, .int n _ => if withinJavaInt n then .ok (.int n .unknown) else .error failed
   | .integer, .decimal coefficient scale =>
     -- dynamic-only(extension CIB-EXT-0032): CIB reads a Number through `doubleValue`, exact only up to 15 significant digits
     if significantDigits coefficient > 15 then .error (.unsupported "decision-conversion-range")
     else if coefficient % (10 : Int) ^ scale != 0 then .error failed
     else
       let n := coefficient / (10 : Int) ^ scale
-      if withinJavaInt n then .ok (.int n) else .error failed
+      if withinJavaInt n then .ok (.int n .unknown) else .error failed
   | .integer, .string text =>
     -- dynamic-only(extension CIB-EXT-0032): `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
     if !isAscii text then .error (.unsupported "decision-conversion-text")
     -- `Integer.parseInt` (`IntegerDataTypeTransformer.java:42`)
     else match parseJavaInt? text with
-      | some n => .ok (.int n)
+      | some n => .ok (.int n .unknown)
       | none => .error failed
   | .integer, .bool _ => .error failed
   | .boolean, .bool value => .ok (.bool value)
@@ -52,11 +52,11 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
     else
       let folded := text.map Char.toLower
       if folded == "true" then .ok (.bool true) else if folded == "false" then .ok (.bool false) else .error failed
-  | .boolean, .int _ => .error failed
+  | .boolean, .int _ _ => .error failed
   | .boolean, .decimal _ _ => .error failed
   | .string, .string text => .ok (.string text)
   | .string, .bool value => .ok (.string (if value then "true" else "false"))
-  | .string, .int n => .ok (.string (toString n))
+  | .string, .int n _ => .ok (.string (toString n))
   -- dynamic-only(extension CIB-EXT-0032): `String.valueOf` of a BigDecimal is a Java text form the kernel does not decide
   | .string, .decimal _ _ => .error (.unsupported "decision-conversion-kind")
   | _, .list _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
@@ -65,8 +65,8 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   -- dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
   | _, .double _ | _, .date _ => .error (.unsupported "decision-input-kind")
   -- admission refuses a `double` typeRef until A3 converts to it (`decision.typeRef`)
-  | .foreign _, .bool _ | .foreign _, .int _ | .foreign _, .decimal _ _ | .foreign _, .string _
-  | .double, .bool _ | .double, .int _ | .double, .decimal _ _ | .double, .string _ =>
+  | .foreign _, .bool _ | .foreign _, .int _ _ | .foreign _, .decimal _ _ | .foreign _, .string _
+  | .double, .bool _ | .double, .int _ _ | .double, .decimal _ _ | .double, .string _ =>
     .error (.unsupported "decision-type-ref")
 
 /-- An input's value: the visible binding nearest its scope occurrence, converted by its `typeRef`. An absent variable
@@ -74,17 +74,17 @@ reads as null, as `feel-scala` resolves an unknown name to null (`NO_VARIABLE_FO
 1.17, pinned `1.19.3`). -/
 def readInput (variables : List (String × Value)) (input : DecisionInput) : Except Failure Value :=
   match input.expression, input.typeRef with
-  | .variable name, some typeRef => convert typeRef (((variables.find? (·.1 == name)).map (·.2)).getD .null)
+  | .variable name, some typeRef => convert typeRef (((variables.find? (·.1 == name)).map (·.2)).getD (.null .untyped))
   | .variable _, none => .error (.unsupported "decision-input-type")
   | .foreign _, _ => .error (.unsupported "decision-input-expression")
 
 /-- A literal as the value FEEL yields: a whole number within `int` is a Java integral number. -/
 def literalValue : FeelLiteral → Except Failure Value
-  | .null => .ok .null
+  | .null => .ok (.null .untyped)
   | .bool value => .ok (.bool value)
   | .string value => .ok (.string value)
   | .number coefficient scale =>
-    if scale == 0 && withinJavaInt coefficient then .ok (.int coefficient) else .error (.unsupported "decision-number")
+    if scale == 0 && withinJavaInt coefficient then .ok (.int coefficient .unknown) else .error (.unsupported "decision-number")
 
 /-- `coefficient × 10^-scale` against an integer: the sign of the difference. -/
 def compareNumber (value : Int) (coefficient : Int) (scale : Nat) : Ordering :=
@@ -93,9 +93,9 @@ def compareNumber (value : Int) (coefficient : Int) (scale : Nat) : Ordering :=
 /-- Three-valued FEEL comparison of a converted input with a literal: `none` is null. -/
 def ordering (value : Value) (bound : FeelLiteral) : Option Ordering :=
   match value, bound with
-  | .int n, .number coefficient scale => some (compareNumber n coefficient scale)
-  | .int _, _ => none
-  | .null, _ | .bool _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .stringList _, _ | .list _, _
+  | .int n _, .number coefficient scale => some (compareNumber n coefficient scale)
+  | .int _ _, _ => none
+  | .null _, _ | .bool _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .stringList _, _ | .list _, _
   | .map _, _ => none
 
 def satisfies (operator : Comparison) (order : Ordering) : Bool :=
@@ -111,15 +111,15 @@ null, and a literal compares by value with an input of its kind, which admission
 def test (value : Value) : UnaryTest → Option Bool
   | .literal .null =>
     match value with
-    | .null => some true
-    | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => some false
+    | .null _ => some true
+    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .literal literal =>
     match value, literal with
-    | .null, _ => some false
-    | .int _, .number _ _ => (ordering value literal).map (· == .eq)
+    | .null _, _ => some false
+    | .int _ _, .number _ _ => (ordering value literal).map (· == .eq)
     | .string text, .string expected => some (text == expected)
     | .bool flag, .bool expected => some (flag == expected)
-    | .int _, _ | .string _, _ | .bool _, _ => some false
+    | .int _ _, _ | .string _, _ | .bool _, _ => some false
     | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ => some false
   | .compare operator bound => (ordering value bound).map (satisfies operator)
   | .interval range =>
@@ -158,22 +158,22 @@ def ruleEntries (outputs : List DecisionOutput) (rule : DecisionRule) : Except F
 /-- Value equality as CIB's typed values compare (`DmnEvaluatedOutputImpl.java:69-80`), over the kinds an output
 holds. -/
 def sameValue : Value → Value → Bool
-  | .null, right =>
+  | .null _, right =>
     match right with
-    | .null => true
-    | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null _ => true
+    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
   | .bool left, right =>
     match right with
     | .bool right => left == right
-    | .null | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
-  | .int left, right =>
+    | .null _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+  | .int left leftClass, right =>
     match right with
-    | .int right => left == right
-    | .null | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .int right rightClass => left == right && leftClass == rightClass
+    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
   | .string left, right =>
     match right with
     | .string right => left == right
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
   | .decimal _ _, _ | .double _, _ | .date _, _ | .stringList _, _ | .list _, _ | .map _, _ => false
 
 def sameEntries (left right : List (String × Value)) : Bool :=
@@ -210,10 +210,10 @@ def entryMap (entries : List (String × Value)) : Value :=
 `CollectEntriesDecisionResultMapper`, `ResultListDecisionTableResultMapper`, `DmnDecisionResultImpl.java:51-105`). -/
 def mapResult (mapping : DecisionResultMapping) (results : List (List (String × Value))) : Except Failure Value :=
   match mapping, results with
-  | .singleEntry, [] => .ok .null
+  | .singleEntry, [] => .ok (.null .untyped)
   | .singleEntry, [[(_, value)]] => .ok value
   | .singleEntry, _ => .error failed
-  | .singleResult, [] => .ok .null
+  | .singleResult, [] => .ok (.null .untyped)
   | .singleResult, [entries] => .ok (entryMap entries)
   | .singleResult, _ => .error failed
   | .collectEntries, _ =>

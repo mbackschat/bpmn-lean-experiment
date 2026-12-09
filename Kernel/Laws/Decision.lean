@@ -80,7 +80,7 @@ def EveryMatch {α : Type} (matching : List α) (selected : Except Failure (List
 /-- `singleEntry`: null without a result, the only entry of the only result, and a failure for two results or two
 entries. -/
 def SingleEntry (results : List (List (String × Value))) (mapped : Except Failure Value) : Prop :=
-  (results = [] → mapped = .ok .null) ∧
+  (results = [] → mapped = .ok (.null .untyped)) ∧
   (∀ name value, results = [[(name, value)]] → mapped = .ok value) ∧
   ((2 ≤ results.length ∨ ∃ result ∈ results, 2 ≤ result.length) → mapped = .error decisionFailed)
 
@@ -175,20 +175,20 @@ theorem every_match : EveryMatch [1, 2] (.ok [1, 2]) := rfl
 theorem every_match_dropped_rejected : ¬ EveryMatch [1, 2] (.ok [1]) := by simp only [EveryMatch, Except.ok.injEq,
     List.cons.injEq, List.ne_cons_self, and_false, not_false_eq_true]
 
-theorem single_entry : SingleEntry [[("out", .int 1)]] (.ok (.int 1)) :=
+theorem single_entry : SingleEntry [[("out", .int 1 .unknown)]] (.ok (.int 1 .unknown)) :=
   ⟨nofun, fun _ _ same => by simp only [List.cons.injEq, Prod.mk.injEq, and_true] at same; rw [same.2], fun two => by simp only [List.length_cons,
       List.length_nil, Nat.zero_add, Nat.reduceLeDiff, List.mem_cons, List.not_mem_nil, or_false, exists_eq_left,
       or_self] at two⟩
 
-theorem single_entry_empty : SingleEntry [] (.ok .null) := ⟨fun _ => rfl, fun _ _ => nofun, fun two => by simp only [List.length_nil,
+theorem single_entry_empty : SingleEntry [] (.ok (.null .untyped)) := ⟨fun _ => rfl, fun _ _ => nofun, fun two => by simp only [List.length_nil,
     Nat.le_zero_eq, reduceCtorEq, List.not_mem_nil, false_and, exists_const, or_self] at two⟩
 
 /-- Mapping the first of two results to a single entry is rejected. -/
-theorem single_entry_two_rejected : ¬ SingleEntry [[("out", .int 1)], [("out", .int 2)]] (.ok (.int 1)) :=
+theorem single_entry_two_rejected : ¬ SingleEntry [[("out", .int 1 .unknown)], [("out", .int 2 .unknown)]] (.ok (.int 1 .unknown)) :=
   fun law => by simpa only [reduceCtorEq] using law.2.2 (.inl (by simp only [List.length_cons, List.length_nil,
       Nat.zero_add, Nat.reduceAdd, Std.le_refl]))
 
-theorem collect_entries : CollectEntries [[("out", .int 1)], [("out", .int 2)]] (.ok (.list [.int 1, .int 2])) :=
+theorem collect_entries : CollectEntries [[("out", .int 1 .unknown)], [("out", .int 2 .unknown)]] (.ok (.list [.int 1 .unknown, .int 2 .unknown])) :=
   ⟨fun _ => rfl, fun ⟨_, mem, rest⟩ => by
     obtain ⟨entry, entryMem, rest⟩ := rest
     obtain ⟨other, otherMem, rest⟩ := rest
@@ -200,11 +200,11 @@ theorem collect_entries : CollectEntries [[("out", .int 1)], [("out", .int 2)]] 
 
 /-- Collecting across two output names is rejected. -/
 theorem collect_two_names_rejected :
-    ¬ CollectEntries [[("a", .int 1)], [("b", .int 2)]] (.ok (.list [.int 1, .int 2])) := fun law => by
-  simpa only [reduceCtorEq] using law.2 ⟨[("a", .int 1)], by simp only [List.mem_cons, List.cons.injEq, Prod.mk.injEq,
-      String.reduceEq, Value.int.injEq, Int.reduceEq, and_self, and_true, List.not_mem_nil, or_self, or_false], ("a", .int 1), by simp only [List.mem_cons,
-          List.not_mem_nil, or_false], [("b", .int 2)], by simp only [List.mem_cons, List.cons.injEq, Prod.mk.injEq,
-              String.reduceEq, Value.int.injEq, Int.reduceEq, and_self, and_true, List.not_mem_nil, or_false, or_true], ("b", .int 2), by simp only [List.mem_cons,
+    ¬ CollectEntries [[("a", .int 1 .unknown)], [("b", .int 2 .unknown)]] (.ok (.list [.int 1 .unknown, .int 2 .unknown])) := fun law => by
+  simpa only [reduceCtorEq] using law.2 ⟨[("a", .int 1 .unknown)], by simp only [List.mem_cons, List.cons.injEq, Prod.mk.injEq,
+      String.reduceEq, Value.int.injEq, Int.reduceEq, and_self, and_true, List.not_mem_nil, or_self, or_false], ("a", .int 1 .unknown), by simp only [List.mem_cons,
+          List.not_mem_nil, or_false], [("b", .int 2 .unknown)], by simp only [List.mem_cons, List.cons.injEq, Prod.mk.injEq,
+              String.reduceEq, Value.int.injEq, Int.reduceEq, and_self, and_true, List.not_mem_nil, or_false, or_true], ("b", .int 2 .unknown), by simp only [List.mem_cons,
                   List.not_mem_nil, or_false],
     by simp only [ne_eq, String.reduceEq, not_false_eq_true]⟩
 
