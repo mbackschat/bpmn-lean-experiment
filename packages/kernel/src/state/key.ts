@@ -704,6 +704,15 @@ export function activationRoleIsJob(role: ActivationRole): boolean {
   return assertNever(role);
 }
 
+/**
+ * Lean's `ActivationRole.published`: whether publication carries the facts of an occurrence numbered on the role: every
+ * role's but a job's, whose anchor is the kernel's record of its job and never a flow-node occurrence (`publicFact` in
+ * `host.ts`). The publication schema's role enum lists exactly these roles, which its contract test reads from here.
+ */
+export function activationRolePublished(role: ActivationRole): boolean {
+  return !activationRoleIsJob(role);
+}
+
 /** Lean's `ActivationRole.sharesCounter`: whether two roles are one counter. */
 export function activationRoleSharesCounter(left: ActivationRole, right: ActivationRole): boolean {
   return roleRank(left) === roleRank(right);

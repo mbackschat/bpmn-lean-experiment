@@ -813,6 +813,10 @@ def ActivationRole.isJob : ActivationRole → Bool
   | .multiInstanceBody => false
   | .job => true
 
+/-- Whether publication carries the facts of an occurrence numbered on the role: every role's but a job's, whose anchor
+is the kernel's record of its job and never a flow-node occurrence (`Host.publicFact`). -/
+def ActivationRole.published (role : ActivationRole) : Bool := !role.isJob
+
 /-- Whether two roles are one counter. -/
 def ActivationRole.sharesCounter (a b : ActivationRole) : Bool := a.roleRank == b.roleRank
 

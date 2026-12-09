@@ -116,7 +116,7 @@ test("covers safe integers, terminal kinds, the kernel's occurrence roles, and f
   const text = JSON.stringify(schema);
   for (const expected of [
     ...inlineEnumValues(kernelJournal, "Terminal"),
-    ...inlineEnumValues(kernelKey, "ActivationRole"),
+    ...publishedRoles(kernelKey),
     "available",
     "notFound",
     "unavailable",
@@ -131,6 +131,56 @@ test("covers safe integers, terminal kinds, the kernel's occurrence roles, and f
     assert.ok(Number(integer.maximum) <= Number.MAX_SAFE_INTEGER);
   }
 });
+
+test("the role check fails for a publishable role the schema omits, and asks nothing of a role publication drops", async () => {
+  const [schema, kernelKey] = await Promise.all([
+    readSchema("flow-node-occurrence-publication.schema.json"),
+    readFile(`${projectRoot}/packages/kernel/src/state/key.ts`, "utf8"),
+  ]);
+  const text = JSON.stringify(schema);
+  const omitted = (source: string): ReadonlyArray<string> =>
+    publishedRoles(source).filter((role) => !text.includes(`"${role}"`));
+  assert.deepEqual(omitted(kernelKey), []);
+  assert.ok(!publishedRoles(kernelKey).includes("job"));
+  // A seeded role that the job owner answers false for is published, so the schema must list it.
+  const seeded = kernelKey
+    .replace('Job = "job" }', 'Job = "job", Loop = "loop" }')
+    .replace(/(export function activationRoleIsJob[\s\S]*?switch \(role\) \{\n)/u, "$1    case ActivationRole.Loop:\n");
+  assert.deepEqual(omitted(seeded), ["loop"]);
+});
+
+/**
+ * The roles publication carries, read from their kernel owner `activationRolePublished` in `state/key.ts`: its body
+ * returns, or negates, one boolean owner of that module, an exhaustive `switch` whose `case` groups say which enum
+ * members answer `true`. A body of any other form, or a member the switch does not answer, fails the read.
+ */
+function publishedRoles(keySource: string): ReadonlyArray<string> {
+  const body = /export function activationRolePublished\(role: ActivationRole\): boolean \{\s*return (!?)(\w+)\(role\);\s*\}/u
+    .exec(keySource);
+  assert.ok(body?.[2] !== undefined, "activationRolePublished is not one owner's answer, or its negation");
+  const owner = new RegExp(`export function ${body[2]}\\(role: ActivationRole\\): boolean \\{\\s*switch \\(role\\) \\{([\\s\\S]*?)\\n  \\}`, "u")
+    .exec(keySource);
+  assert.ok(owner?.[1] !== undefined, `${body[2]} is not a switch over ActivationRole`);
+  const answers = new Map<string, boolean>();
+  let pending: string[] = [];
+  for (const line of owner[1].split("\n")) {
+    const member = /case ActivationRole\.(\w+):/u.exec(line)?.[1];
+    if (member !== undefined) pending.push(member);
+    const answer = /return (true|false);/u.exec(line)?.[1];
+    if (answer !== undefined) {
+      for (const name of pending) answers.set(name, answer === "true");
+      pending = [];
+    }
+  }
+  const members = new Map([...(/export enum ActivationRole \{([^}]*)\}/u.exec(keySource)?.[1] ?? "")
+    .matchAll(/(\w+) = "(\w+)"/gu)].map((member) => [member[1] ?? "", member[2] ?? ""] as const));
+  assert.ok(members.size > 0, "ActivationRole is not declared as a one-line enum");
+  return [...members].flatMap(([name, value]) => {
+    const answer = answers.get(name);
+    assert.ok(answer !== undefined, `${body[2]} answers nothing for ActivationRole.${name}`);
+    return answer !== (body[1] === "!") ? [value] : [];
+  });
+}
 
 /** The members of a one-line TypeScript string enum, as the kernel declares its small vocabularies. */
 function inlineEnumValues(source: string, enumName: string): ReadonlyArray<string> {
