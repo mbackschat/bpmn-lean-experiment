@@ -41,6 +41,21 @@ def isGenerated (env : Environment) (declaration : Name) : Bool :=
      | .str _ last => ["sizeOf", "ctorIdx", "toCtorIdx", "injEq", "inj", "sizeOf_spec", "noConfusionType", "ctorElimType"].contains last
      | _ => false)
 
+/-- The user names of every `match` helper, private or not. -/
+def matcherNames (env : Environment) : NameSet :=
+  env.constants.fold (init := {}) fun names declaration _ =>
+    if (Match.Extension.getMatcherInfo? env declaration).isSome then names.insert (privateToUserName declaration) else names
+
+/-- A `match` helper's equation or splitter. Lean generates them on demand, private to the module that first unfolds the
+match, and records them in no `.olean` (`Lean.Meta.Match.matchEqnsExt`), while the helper may be private to its own
+module: so one is known only by its user name, a helper's followed by `eq_<n>` or `splitter`. Each binds one
+alternative per constructor, so the pairwise scan would read every equation of a wait-kind match as one claim naming
+every kind (Verify run 48339039922: `Kernel.Laws.State` unfolding `OpenKind.view` of `Kernel.State.Wait`). -/
+def isMatchEquation (matchers : NameSet) (declaration : Name) : Bool :=
+  match privateToUserName declaration with
+  | .str helper last => (last.startsWith "eq_" || last == "splitter") && matchers.contains helper
+  | _ => false
+
 /-- The families KD8 keeps out of pairwise statements: the mechanisms that queue more than one unit in a closure, and
 the wait kinds. Commutation is proved once over footprints (`docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape`),
 so a theorem relating two members of one of them is the per-pair estate the first rewrite grew. -/
@@ -69,7 +84,9 @@ def pairwiseFindings (env : Environment) (moduleOf : Name → Option Name) : Arr
     match info, moduleOf declaration with
     | .thmInfo statement, some module => if (`Kernel).isPrefixOf module then found.push (declaration, module, statement.type) else found
     | _, _ => found
+  let matchers := matcherNames env
   for (declaration, module, statement) in theorems do
+    if isGenerated env declaration || isMatchEquation matchers declaration then continue
     for claim in claims statement do
       for (_, constructors) in families do
         let named := constructors.filter claim.contains
@@ -329,6 +346,12 @@ inductive OpenKind where
   | timer (detail : Nat)
   | message (detail : Nat)
 def Awaits (_ : OpenKind) : Prop := True
+private def OpenKind.view : OpenKind → Nat
+  | .timer detail => detail
+  | .message detail => detail + 1
+-- Stands in for an equation Lean generates on demand for this helper (`isMatchEquation`), which an in-process
+-- elaboration does not list among the environment's constants; its alternatives name every kind.
+theorem OpenKind.view.match_1.eq_9 (detail : Nat) (_ : Awaits (.timer detail)) : Awaits (.message detail) := trivial
 namespace Laws.State
 theorem bundledKinds : (∀ detail, Awaits (.timer detail)) ∧ ∀ detail, Awaits (.message detail) :=
   ⟨fun _ => trivial, fun _ => trivial⟩
@@ -430,6 +453,14 @@ def selfTest : IO UInt32 := do
       failed := true
   if (pairs.splitOn "bundledKinds").length > 1 then
     IO.eprintln "self-test: a conjunction of one-kind claims was reported as pairwise"
+    failed := true
+  if (pairs.splitOn "match_").length > 1 then
+    IO.eprintln "self-test: a compiler-generated match equation was reported as pairwise"
+    failed := true
+  -- An equation another module generated for this module's private helper, as `isMatchEquation` describes.
+  let privateEquation := (Name.mkNum (`_private ++ `Kernel.Laws.State) 0) ++ `Kernel.OpenKind.view.match_1.eq_1
+  unless isMatchEquation (matcherNames env) privateEquation do
+    IO.eprintln s!"self-test: {privateEquation} is not read as generated"
     failed := true
   unless (pairwiseFindings base fixtureModuleOf).any (fun line => (line.splitOn "read nothing").length > 1) do
     IO.eprintln "self-test: a pairwise scan of an environment with no kernel did not fail"
