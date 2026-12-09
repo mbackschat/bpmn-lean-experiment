@@ -45,11 +45,6 @@ def propagationHooks : Feature.Propagation.PropagationHooks :=
     dropRuns := Feature.Compensation.dropWithin
     handlerRecord := Feature.Compensation.runningRecord }
 
-/-- `Hooks.failJob` until the job model's stage (AD8) fills it with Work's failure. -/
-def jobFailureRefused (_ : Ctx) (_ : OpenItem) (_ : JobDetail) (_ : State) : Outcome :=
-  -- dynamic-only(mechanism PLAN:J): no feature opens a job item before that stage, so no admission sees one
-  .error (.unsupported "job-failure")
-
 def hooks : Hooks :=
   { arriveStart := Feature.Starts.arriveStart startsHooks
     arriveActivity := Feature.Work.arriveActivity workHooks
@@ -66,7 +61,7 @@ def hooks : Hooks :=
     effectResult := Feature.Work.effectResult
     retryIncident := Feature.Work.retryIncident
     cancelIncidentProcess := Feature.Work.cancelIncidentProcess
-    failJob := jobFailureRefused
+    setJobRetries := Feature.Subscriptions.setJobRetries
     triggerActivity := Feature.Work.triggerActivity workHooks
     trigger := Feature.Subscriptions.trigger subscriptionsHooks
     arm := Feature.Subscriptions.arm

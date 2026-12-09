@@ -45,8 +45,7 @@ import {
   type IncidentSubject,
   IncidentSubjectTag,
   type JobDetail,
-  type JobSubject,
-  JobSubjectTag,
+  openIncident,
   type Input,
   type InstanceFailure,
   type OccurrenceKey,
@@ -155,35 +154,32 @@ function timerFields(deadlineMs: number, recurrence: TimerRecurrence | null): Re
   };
 }
 
-/** A failed job, published under its own member: `job` for a continuation's, `timer` for a Timer's. */
-function jobSubjectFields(job: JobSubject): Record<string, JsonValue> {
-  switch (job.tag) {
-    case JobSubjectTag.Continuation:
-      return { job: jobFields(job.detail) };
-    case JobSubjectTag.Timer:
-      return { timer: timerFields(job.detail.deadlineMs, job.detail.recurrence) };
-  }
-  return assertNever(job);
-}
-
-/** What an incident's failure belongs to, published under its own member: `effect`, `job` or `timer`. */
+/** What an incident item's failure belongs to, published under its own member: `effect` or `timer`. */
 function subjectFields(subject: IncidentSubject): Record<string, JsonValue> {
   switch (subject.tag) {
     case IncidentSubjectTag.Effect:
       return { effect: effectFields(subject.detail) };
-    case IncidentSubjectTag.Job:
-      return jobSubjectFields(subject.job);
+    case IncidentSubjectTag.Timer:
+      return { timer: timerFields(subject.detail.deadlineMs, subject.detail.recurrence) };
   }
   return assertNever(subject);
+}
+
+/**
+ * Lean's `incidentFields`: an open incident's record (`openIncident`), built alike for an incident item and for a job
+ * whose incident is open, which publishes its job under `job`: what failed, the generation and whether it publishes
+ * `cancelIncidentProcess`.
+ */
+function incidentFields(view: WaitView, generation: number, cancellable: boolean): Record<string, JsonValue> {
+  const subject = view.incident !== null ? subjectFields(view.incident.subject) : view.job !== null ? { job: jobFields(view.job) } : {};
+  return { ...subject, generation, cancellable };
 }
 
 /** A wait's detail kind and fields, read from the one view field its kind sets (`openKindView`). */
 function detail(view: WaitView): readonly [string, Record<string, JsonValue>] | null {
   if (view.userTask !== null) return ["userTask", userTaskFields(view.userTask)];
-  if (view.incident !== null) {
-    const incident = view.incident;
-    return ["incident", { ...subjectFields(incident.subject), generation: incident.generation, cancellable: incident.cancellable }];
-  }
+  const incident = openIncident(view);
+  if (incident !== null) return ["incident", incidentFields(view, incident[0], incident[1])];
   if (view.job !== null) return ["job", jobFields(view.job)];
   if (view.effect !== null) return ["effect", effectFields(view.effect)];
   if (view.signal !== null) return ["signal", { ...signalAddressToJson(view.signal.address), payload: view.signal.payload }];
@@ -469,6 +465,7 @@ function transitionJson(transition: Transition): JsonValue {
 function waitJson(wait: OpenWait): JsonValue {
   const view = wait.view;
   const period = view.recurrence === null ? null : periodMs(view.recurrence);
+  const incident = openIncident(view);
   return {
     id: referenceJson(wait.id),
     ...(wait.definition === null ? {} : { definition: { ...wait.definition } }),
@@ -485,7 +482,7 @@ function waitJson(wait: OpenWait): JsonValue {
         failures: view.effect.failures,
       },
     }),
-    ...(view.incident === null ? {} : { incident: { generation: view.incident.generation, cancellable: view.incident.cancellable } }),
+    ...(incident === null ? {} : { incident: { generation: incident[0], cancellable: incident[1] } }),
     ...(view.userTask === null ? {} : {
       userTask: {
         name: view.userTask.name,

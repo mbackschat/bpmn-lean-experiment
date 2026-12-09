@@ -211,7 +211,7 @@ function openJob(ctx: Ctx, scope: ScopeOccurrenceId, state: State, element: Elem
     !programJobAnchorable(ctx.program, element)) {
     return semanticFailure(SemanticCause.Invariant, "job-unplaced");
   }
-  const detail = { phase, dueMs: state.logicalTimeMs, retries: null, failures: 0 };
+  const detail = { phase, dueMs: state.logicalTimeMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
   return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, null, false, ActivationRole.Job)[0]);
 }
 

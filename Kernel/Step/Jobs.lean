@@ -32,7 +32,9 @@ def deferred (program : Program) (state : State) (outcome : Outcome) : Outcome :
 never the rollback of a command (EXPRESSION-SEMANTICS-SPEC, failure outcomes per stimulus). Under
 `ContinuationFailure.rolledBack` the firing is `rolledBack` with the state before it, the Timer still open at its
 deadline: CIB's later retries are outside the claim, as for an effect result (PC-TIMER-03). Under `.incident` no row
-models a timer job's retries and incident, so the firing is `unsupported`. -/
+models a timer job's retries and incident, so the firing is `unsupported`: a cycle Timer's failed job would need a
+failed-job item beside its continuing wait (`RepeatingFailedJobListener.java:57-72`), which J's current step does not
+open (R7). -/
 def timerJob (failure : ContinuationFailure) (outcome : Outcome) : Outcome :=
   match outcome, failure with
   | .error (.rolledBack _), .incident =>
@@ -42,12 +44,27 @@ def timerJob (failure : ContinuationFailure) (outcome : Outcome) : Outcome :=
   | .error (.rejected _ _), _ | .error (.semanticFailure _ _), _ | .error (.unsupported _), _ | .error (.request _), _
     | .ok _, _ => outcome
 
-/-- The transition that fails the job item a Timer firing addresses (`Hooks.failJob`). `Kernel.Step` runs it on no
-input until the job model's stage (AD8) makes a job's failure an outcome of its firing. -/
+/-- `outcome` of a firing of an asynchronous continuation's job (PLAN:J design D), which `fail` fails instead under
+`ContinuationFailure.incident` when the run rolls back or fails with a `model` cause: CIB's job executor rolls the
+job's command back and lowers its retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`).
+Under `.rolledBack` the firing is `rolledBack`, the job still open, as a Timer's firing is (`timerJob`). -/
+def jobRun (failure : ContinuationFailure) (outcome : Outcome) (fail : Unit → Outcome) : Outcome :=
+  match outcome, failure with
+  | .error (.rolledBack _), .incident | .error (.semanticFailure .model _), .incident => fail ()
+  | .error (.rolledBack _), .rolledBack | .error (.semanticFailure .model _), .rolledBack
+    | .error (.semanticFailure .invariant _), _ | .error (.rejected _ _), _ | .error (.unsupported _), _
+    | .error (.request _), _ | .ok _, _ => outcome
+
+/-- The retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), under the default failed-job
+handling the profile environment pins (CIB-CFG-0008), which no retry cycle changes (`job.retryCycle`). -/
+def defaultJobRetries : Nat := 3
+
+/-- The transition that fails the job item a firing addresses (`Hooks.setJobRetries`): one retry fewer, counted from
+`defaultJobRetries` before its first failure, so its third failure opens its incident (`JobDetail.incidentOpen`). -/
 def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (state : State) : Outcome :=
   match itemDetail? ctx state data.occurrence (·.job) with
   | none => .error (.rejected "unknown-job")
-  | some (item, job) => hooks.failJob ctx item job state
+  | some (item, job) => hooks.setJobRetries ctx item job (job.retries.getD defaultJobRetries - 1) state
 
 /-- A continuation an effect result reaches that cannot go on rolls back; under a profile selecting the job-failure
 reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of CIB-INT-0003) it instead turns the

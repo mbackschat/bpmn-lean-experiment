@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { serviceWork } from "./admission-refusal-support.ts";
 import { decodeProgram, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
 
 type Json = Record<string, unknown>;
@@ -144,4 +145,122 @@ test("a branch's failure beside a completion that leaves its asyncAfter jobs rol
   const rolledBack = { tag: "rolledBack", code: "exclusive-gateway-no-outgoing-flow" };
   assert.deepEqual(startFailure(forked({ before: false, after: true })), rolledBack);
   assert.deepEqual(startFailure(forked({ before: false, after: false })), rolledBack);
+});
+
+/**
+ * `json` under the job-failure reading (`ContinuationFailure.incident`, CIB-EXT-0026), where a job's failed run fails
+ * the job (K2), and with the incident's process cancellation selected as `cancellable` says.
+ */
+const failingJobs = (json: Json, cancellable = true): Json =>
+  ({ ...json, options: { ...(json["options"] as Json), continuationFailure: "incident", incidentProcessCancellation: cancellable } });
+
+const instance = "SimpleBooleanInstance_1";
+const job = { processInstanceId: instance, elementId: "Task", activation: 1, role: "job" };
+const fire = (commandId: string): Json => ({ kind: "timerFire", commandId, logicalTimeMs: 0, occurrence: job });
+const incidentCommand = (commandId: string, action: Json): Json => ({ kind: "command", commandId, occurrence: job, action });
+
+/** Each command's outcome and, after it, `Task`'s open wait as the host view publishes it. */
+function jobJourney(json: Json, stimuli: readonly Json[]): Array<[string, unknown, Json | undefined]> {
+  const trace = (runScenario(json, { ...scenario, stimuli: [scenario.stimuli[0], ...stimuli] }) as { trace: Json[] }).trace;
+  const rows: Array<[string, unknown, Json | undefined]> = [];
+  for (const [index, entry] of trace.entries()) {
+    if (entry["kind"] !== "command" || entry["commandId"] === "start-simple-boolean-choice") continue;
+    const state = trace[index + 1];
+    const waits = state?.["kind"] === "state" ? (state["openWaits"] as Json[]) : [];
+    rows.push([entry["commandId"] as string, entry["outcome"], waits.find((wait) => (wait["id"] as Json)["elementId"] === "Task")]);
+  }
+  return rows;
+}
+
+const detailOf = (wait: Json | undefined): Json | undefined => wait?.["detail"] as Json | undefined;
+
+const marked = (): Json => failingJobs(program(["Task", "Choice"], { before: true, after: false }));
+
+test("a job's failed run fails the job, whose third failure opens its incident in place of its firing", () => {
+  const rows = jobJourney(marked(), [fire("run-1"), fire("run-2"), fire("run-3")]);
+  assert.deepEqual(rows.map(([id, outcome, wait]) => [id, outcome, detailOf(wait)?.["kind"], wait?.["input"]]), [
+    ["run-1", "committed", "job", "timerFire"],
+    ["run-2", "committed", "job", "timerFire"],
+    ["run-3", "committed", "incident", "command"],
+  ]);
+  assert.deepEqual(rows[2]![2], {
+    id: job, definition: null, input: "command", detail: { kind: "incident", job: { dueMs: 0 }, generation: 1, cancellable: true },
+  });
+});
+
+const exhausted = [fire("run-1"), fire("run-2"), fire("run-3")];
+const rejected = (code: string) => ({ tag: "rejected", code });
+
+/** The outcome of `last` after the start and the three failed runs that exhaust the job's retries. */
+function afterExhausted(json: Json, last: Json): unknown {
+  const decoded = decodeProgram(json);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  let state = null;
+  for (const raw of [scenario.stimuli[0], ...exhausted]) {
+    const stimulus = stimulusFromJson(raw);
+    assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+    const next = step(decoded.value, state, stimulus.value[1]);
+    assert.ok(next.ok, JSON.stringify(next));
+    state = next.value;
+  }
+  const stimulus = stimulusFromJson(last);
+  assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+  const outcome = step(decoded.value, state, stimulus.value[1]);
+  return outcome.ok ? "committed" : outcome.failure;
+}
+
+test("a job without retries is never fired, and a retry of its incident resolves it for one more run", () => {
+  assert.deepEqual(afterExhausted(marked(), fire("run-4")), rejected("job-retries-exhausted"));
+  const retried = jobJourney(marked(), [...exhausted, incidentCommand("retry", { kind: "retryIncident", generation: 1 }), fire("run-4")]);
+  assert.deepEqual(retried.slice(-2).map(([id, outcome, wait]) => [id, outcome, detailOf(wait)?.["kind"], detailOf(wait)?.["generation"]]), [
+    ["retry", "committed", "job", undefined],
+    ["run-4", "committed", "incident", 2],
+  ]);
+});
+
+test("a failed job's incident takes the commands an effect's does, with the same refusals", () => {
+  const outcome = (json: Json, action: Json): unknown => afterExhausted(json, incidentCommand("probe", action));
+  assert.deepEqual(outcome(marked(), { kind: "retryIncident", generation: 2 }), rejected("incident-generation-stale"));
+  assert.deepEqual(outcome(marked(), { kind: "retryIncident", generation: 1, retries: 2 }), rejected("incident-retry-count"));
+  assert.deepEqual(outcome(marked(), { kind: "retryIncident", generation: 1, retries: 0 }), rejected("incident-retry-count"));
+  assert.deepEqual(outcome(marked(), { kind: "retryIncident", generation: 1, dueMs: 5 }), rejected("incident-retry-due"));
+  assert.deepEqual(outcome(marked(), { kind: "cancelIncidentProcess", generation: 1 }), "committed");
+  assert.deepEqual(outcome(failingJobs(program(["Task", "Choice"], { before: true, after: false }), false),
+    { kind: "cancelIncidentProcess", generation: 1 }), rejected("incident-process-cancellation-unavailable"));
+});
+
+test("under the rollback reading a job's failed run rolls back and leaves the job as it was", () => {
+  const rows = jobJourney(program(["Task", "Choice"], { before: true, after: false }), [fire("run-1")]);
+  assert.deepEqual(rows.map(([id, outcome, wait]) => [id, outcome, detailOf(wait)?.["kind"]]), [["run-1", "rolledBack", "job"]]);
+});
+
+test("a failed job's incident publishes the record an effect's incident does, at its place", () => {
+  const service = program(["Task", "Choice"], { before: false, after: false }) as Json & { elements: Json[] };
+  const effectProgram = failingJobs({
+    ...service,
+    options: { ...(service["options"] as Json), technicalFailure: "incident" },
+    elements: service.elements.map((element) => {
+      const activity = element["activity"] as Json | undefined;
+      return activity === undefined ? element
+        : { activity: { ...activity, payload: { ...(activity["payload"] as Json), work: serviceWork() } } };
+    }),
+  });
+  const effect = { processInstanceId: instance, elementId: "Task", activation: 1 };
+  const effectWait = jobJourney(effectProgram,
+    [{ kind: "effectResult", commandId: "fail", occurrence: effect, outcome: { kind: "technicalFailure" } }])[0]?.[2];
+  const jobWait = jobJourney(marked(), [fire("run-1"), fire("run-2"), fire("run-3")])[2]?.[2];
+  const shape = (wait: Json | undefined, subject: string): Json => {
+    const { [subject]: failed, ...rest } = detailOf(wait) ?? {};
+    assert.ok(failed !== undefined, `the incident publishes no ${subject}`);
+    return { input: wait?.["input"], ...rest };
+  };
+  assert.deepEqual(shape(effectWait, "effect"), shape(jobWait, "job"));
+});
+
+test("an asyncAfter job's incident stands on the ended, marked Activity's job, as CIB's job definition names it", () => {
+  const after = failingJobs(program(["Task", "Choice"], { before: false, after: true }));
+  const rows = jobJourney(after, exhausted);
+  assert.deepEqual(rows.map(([id, outcome, wait]) => [id, outcome, wait?.["id"], detailOf(wait)?.["kind"]]), [
+    ["run-1", "committed", job, "job"], ["run-2", "committed", job, "job"], ["run-3", "committed", job, "incident"],
+  ]);
 });

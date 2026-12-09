@@ -407,6 +407,8 @@ afresh where the job stood, arriving by the flow the arrival came by. A flow the
 does not end at it, is an invariant failure. -/
 def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Outcome :=
   let element := ctx.program.element? item.element
+  -- CIB acquires no job without retries (`Job.xml:193,367`), though `executeJob` would run one (CIB-LIM, R3).
+  if job.retries == some 0 then .error (.rejected "job-retries-exhausted") else
   match job.phase with
   | .after flow =>
     if element.any (·.outgoing.contains flow) then
@@ -417,6 +419,17 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
       .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
         (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
     else .error (.semanticFailure .invariant "job-arrival-elsewhere")
+
+/-- `Hooks.setJobRetries`: the job item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
+(`JobEntity.java:312-330`): a fall to none opens its incident, as its next generation (`JobDetail.failures`), whose
+cancellation the profile fixes now, as an effect incident's (`Feature.Work.effectResult`); a rise above none resolves
+it, and nothing holds it open (`JobDetail.incidentHeld`). -/
+def setJobRetries (ctx : Ctx) (item : OpenItem) (job : JobDetail) (retries : Nat) (state : State) : Outcome :=
+  let opens := retries == 0 && job.retries != some 0
+  .ok (state.rekindItem item.id (.job { job with
+    retries := some retries, incidentHeld := false
+    failures := if opens then job.failures + 1 else job.failures
+    cancellable := if opens then ctx.program.options.incidentProcessCancellation else job.cancellable }))
 
 /-- `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event, or the item is
 an asynchronous continuation's job (`fireJob`). -/

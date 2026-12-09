@@ -563,14 +563,15 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   effectResult _ _ _ _ _ holds member effect ran := by
     rw [Laws.Registry.hooks_effectResult] at ran
     exact Laws.Work.effectResult_keeps (ops.work _) holds member effect ran
-  retryIncident _ _ _ _ _ _ holds member incident ran := by
+  retryIncident _ _ _ _ _ holds member incident ran := by
     rw [Laws.Registry.hooks_retryIncident] at ran
     exact Laws.Work.retryIncident_keeps (ops.work _) holds member incident ran
-  cancelIncidentProcess _ _ _ _ _ holds ran := by
+  cancelIncidentProcess _ _ _ holds ran := by
     rw [Laws.Registry.hooks_cancelIncidentProcess] at ran
     exact Laws.Work.cancelIncidentProcess_keeps (ops.work _) holds ran
-  failJob _ _ _ _ _ _ _ _ ran := by
-    simp [Laws.Registry.hooks_failJob] at ran
+  setJobRetries _ _ _ _ _ _ holds member job ran := by
+    rw [Laws.Registry.hooks_setJobRetries] at ran
+    exact Laws.Subscriptions.setJobRetries_keeps (ops.subscriptions _) holds member job ran
   triggerActivity _ _ _ _ _ _ _ holds member activity ran := by
     rw [Laws.Registry.hooks_triggerActivity] at ran
     exact Laws.Work.triggerActivity_keeps (ops.work _) holds member activity ran

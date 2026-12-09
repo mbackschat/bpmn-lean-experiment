@@ -13,7 +13,7 @@ import {
   ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, localScope, ownScope,
   semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
-  type OpenItem, type IncidentDetail, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
+  type OpenItem, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
   spelledRole,
 } from "../state.js";
 import { admitThen, itemDetailOf, itemOf, ownItems, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
@@ -43,10 +43,13 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
   const subject = input.subject;
   const atOccurrence = (act: (ref: OccurrenceRef) => Outcome): Outcome =>
     subject.tag === CommandSubjectTag.Occurrence ? act(subject.ref) : failed(FailureTag.Rejected, "command-subject-instance");
-  const incident = (resolve: (item: OpenItem, detail: IncidentDetail) => Outcome): Outcome => atOccurrence((ref) => {
-    const found = itemDetailOf(ctx, state, ref, (view) => view.incident);
-    return found === null ? failed(FailureTag.Rejected, "unknown-incident") : resolve(found[0], found[1]);
+  // One address for every open incident, an incident item's or a failed job's (`openIncident`): its occurrence, and its
+  // generation, which a command its issuer took from an earlier incident fails to name.
+  const incident = (resolve: (item: OpenItem, current: number, cancellable: boolean) => Outcome): Outcome => atOccurrence((ref) => {
+    const found = itemDetailOf(ctx, state, ref, openIncident);
+    return found === null ? failed(FailureTag.Rejected, "unknown-incident") : resolve(found[0], found[1][0], found[1][1]);
   });
+  const stale = (): Outcome => failed(FailureTag.Rejected, "incident-generation-stale");
   const userTask = (act: (item: OpenItem) => Outcome): Outcome => atOccurrence((ref) => {
     const item = itemOf(ctx, state, ref, (view) => view.userTask);
     return item === null ? failed(FailureTag.Rejected, "unknown-user-task") : act(item);
@@ -81,14 +84,24 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
         return hooks.completeUserTask(ctx, activity[0], activity[1], item, action.values, state);
       });
     case CommandActionTag.RetryIncident:
-      return incident((item, detail) => {
-        // The kernel holds no job's retry count or due date (AD8): a retry runs the failed work once more, at once.
+      return incident((item, current) => {
+        // A retry runs the failed work once more, at once: no due date, and one retry, which an effect's incident can
+        // count only so (AD8), so a failed job's too (R4).
         if (action.retries !== 1) return failed(FailureTag.Rejected, "incident-retry-count");
         if (action.dueMs !== null) return failed(FailureTag.Rejected, "incident-retry-due");
-        return hooks.retryIncident(ctx, item, detail, action.generation, state);
+        if (action.generation !== current) return stale();
+        const view = openKindView(item.kind);
+        if (view.incident !== null) return hooks.retryIncident(ctx, item, view.incident, state);
+        if (view.job !== null) return hooks.setJobRetries(ctx, item, view.job, action.retries, state);
+        return semanticFailure(SemanticCause.Invariant, "incident-without-failure");
       });
     case CommandActionTag.CancelIncidentProcess:
-      return incident((_item, detail) => hooks.cancelIncidentProcess(ctx, detail, action.generation, state));
+      return incident((_item, current, cancellable) => {
+        if (action.generation !== current) return stale();
+        return cancellable
+          ? hooks.cancelIncidentProcess(ctx, state)
+          : failed(FailureTag.Rejected, "incident-process-cancellation-unavailable");
+      });
     case CommandActionTag.SetVariables:
       return admitThen(ctx.program.options.bounds, action.values.map(([, value]) => value),
         () => variables(action.isLocal, (scope) => ({ tag: SignalTag.Write, scope, writes: action.values, rule: WriteRule.Outward })));

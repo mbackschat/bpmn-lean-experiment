@@ -120,10 +120,13 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
     match input.subject with
     | .occurrence ref => act ref
     | .processInstance _ => .error (.rejected "command-subject-instance")
-  let incident (resolve : OpenItem → IncidentDetail → Outcome) : Outcome := atOccurrence fun ref =>
-    match itemDetail? ctx state ref (·.incident) with
+  -- One address for every open incident, an incident item's or a failed job's (`WaitView.openIncident?`): its
+  -- occurrence, and its generation, which a command its issuer took from an earlier incident fails to name.
+  let incident (resolve : OpenItem → Nat → Bool → Outcome) : Outcome := atOccurrence fun ref =>
+    match itemDetail? ctx state ref (·.openIncident?) with
     | none => .error (.rejected "unknown-incident")
-    | some (item, detail) => resolve item detail
+    | some (item, (current, cancellable)) => resolve item current cancellable
+  let stale : Outcome := .error (.rejected "incident-generation-stale")
   let userTask (act : OpenItem → Outcome) : Outcome := atOccurrence fun ref =>
     match item? ctx state ref (·.userTask) with
     | none => .error (.rejected "unknown-user-task")
@@ -156,12 +159,20 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   match input.action with
   | .completeUserTask values => userTask fun item => atActivity ctx item fun header payload =>
     hooks.completeUserTask ctx header payload item values state
-  | .retryIncident generation retries dueMs => incident fun item detail =>
-    -- The kernel holds no job's retry count or due date (AD8): a retry runs the failed work once more, at once.
+  -- A retry runs the failed work once more, at once: no due date, and one retry, which an effect's incident can count
+  -- only so (AD8), so a failed job's too (R4).
+  | .retryIncident generation retries dueMs => incident fun item current _ =>
     if retries != 1 then .error (.rejected "incident-retry-count")
     else if dueMs.isSome then .error (.rejected "incident-retry-due")
-    else hooks.retryIncident ctx item detail generation state
-  | .cancelIncidentProcess generation => incident fun _ detail => hooks.cancelIncidentProcess ctx detail generation state
+    else if generation != current then stale
+    else match item.kind.view.incident, item.kind.view.job with
+      | some detail, _ => hooks.retryIncident ctx item detail state
+      | none, some job => hooks.setJobRetries ctx item job retries state
+      | none, none => .error (.semanticFailure .invariant "incident-without-failure")
+  | .cancelIncidentProcess generation => incident fun _ current cancellable =>
+    if generation != current then stale
+    else if cancellable then hooks.cancelIncidentProcess ctx state
+    else .error (.rejected "incident-process-cancellation-unavailable")
   | .setVariables values isLocal =>
     admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values .outward
   | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names

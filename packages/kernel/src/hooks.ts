@@ -117,7 +117,7 @@ import { idleWithout } from "./state/removal.js";
 import { putHeld } from "./state/summarized.js";
 // The closure's token take, re-exported to `step.ts`, as Lean's `Kernel.Hooks` re-exports `Kernel.State.Summarized`
 // (guard 15).
-export { offerCounted, takeToken } from "./state/summarized.js";
+export { offerCounted, rekindItem, takeToken } from "./state/summarized.js";
 export { heldWithin, inSubtree, inside, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 
@@ -880,11 +880,11 @@ export interface Hooks {
   /** Work: the outcome of an open effect. */
   readonly effectResult: (ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State) => Outcome;
   /** Work: retry the open incident `item`, whose detail is given, for the generation the command names. */
-  readonly retryIncident: (ctx: Ctx, item: OpenItem, incident: IncidentDetail, generation: number, state: State) => Outcome;
+  readonly retryIncident: (ctx: Ctx, item: OpenItem, incident: IncidentDetail, state: State) => Outcome;
   /** Work: cancel the process of the open incident whose detail is given, for the generation the command names. */
-  readonly cancelIncidentProcess: (ctx: Ctx, incident: IncidentDetail, generation: number, state: State) => Outcome;
+  readonly cancelIncidentProcess: (ctx: Ctx, state: State) => Outcome;
   /** Work: the open job item, whose detail is given, failed (`step/jobs.ts#jobFailure`). */
-  readonly failJob: (ctx: Ctx, item: OpenItem, job: JobDetail, state: State) => Outcome;
+  readonly setJobRetries: (ctx: Ctx, item: OpenItem, job: JobDetail, retries: number, state: State) => Outcome;
   /** Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. */
   readonly triggerActivity: (
     ctx: Ctx, header: Header, payload: ActivityPayload, item: OpenItem, fired: Fired, state: State) => Outcome;
@@ -988,7 +988,7 @@ export const defaultHooks: Hooks = {
   effectResult: () => refuse("effectResult"),
   retryIncident: () => refuse("retryIncident"),
   cancelIncidentProcess: () => refuse("cancelIncidentProcess"),
-  failJob: () => refuse("failJob"),
+  setJobRetries: () => refuse("setJobRetries"),
   triggerActivity: () => refuse("triggerActivity"),
   trigger: () => refuse("trigger"),
   arm: () => refuse("arm"),

@@ -518,10 +518,14 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
       | .deliver data => onRunning hooks ctx input before fun state => do
         let (item, fired) ← hooks.delivered ctx data state
         fireItem hooks ctx item fired state
-      | .timerFire data => timerJob ctx.program.options.continuationFailure <| onRunning hooks ctx input before fun state =>
-        match item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job) with
-        | none => .error (.rejected "unknown-timer")
-        | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
+      | .timerFire data =>
+        let fired := onRunning hooks ctx input before fun state =>
+          match item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job) with
+          | none => .error (.rejected "unknown-timer")
+          | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
+        if (before.bind fun state => item? ctx state data.occurrence (·.job)).isSome then
+          jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
+        else timerJob ctx.program.options.continuationFailure fired
       | .effectResult data =>
         effectContinuation ctx data fun data =>
           onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)

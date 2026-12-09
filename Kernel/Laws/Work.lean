@@ -292,33 +292,28 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
 
 /-- `Hooks.retryIncident` keeps `inv`. -/
 theorem retryIncident_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
-    {incident : IncidentDetail} {generation : Nat} {state after : State} (holds : inv state)
+    {incident : IncidentDetail} {state after : State} (holds : inv state)
     (member : item ∈ itemList state.openItems) (waits : item.kind.view.incident = some incident)
-    (ran : Feature.Work.retryIncident ctx item incident generation state = .ok after) : inv after := by
-  unfold Feature.Work.retryIncident Feature.Work.staleIncident at ran
+    (ran : Feature.Work.retryIncident ctx item incident state = .ok after) : inv after := by
+  unfold Feature.Work.retryIncident at ran
   split at ran
   · cases ran
-  · split at ran
-    · cases ran
-      exact rekindItem_keeps ops holds member (.inr (by rw [waits]; rfl)) _
-    · cases ran
-    · cases ran
+    exact rekindItem_keeps ops holds member (.inr (by rw [waits]; rfl)) _
+  · cases ran
 
-/-- A Timer's incident, which no feature opens before the job model's stage (AD8), is refused when retried: the shape is
-carried, its retry is not chosen. -/
+/-- A Timer's incident, which no feature opens (`timer-job-failure`), is refused when retried: the shape is carried,
+its retry is not chosen. -/
 theorem retryIncident_timer (ctx : Ctx) (item : OpenItem) (timer : TimerDetail) (generation : Nat) (cancellable : Bool)
     (state : State) :
-    Feature.Work.retryIncident ctx item { subject := .job (.timer timer), generation, cancellable } generation state =
+    Feature.Work.retryIncident ctx item { subject := .timer timer, generation, cancellable } state =
       .error (.unsupported "timer-incident-retry") := by
   simp [Feature.Work.retryIncident]
 
 /-- `Hooks.cancelIncidentProcess` keeps `inv`. -/
-theorem cancelIncidentProcess_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {incident : IncidentDetail}
-    {generation : Nat} {state after : State} (holds : inv state)
-    (ran : Feature.Work.cancelIncidentProcess ctx incident generation state = .ok after) : inv after := by
-  unfold Feature.Work.cancelIncidentProcess Feature.Work.staleIncident at ran
-  repeat' split at ran
-  all_goals cases ran
+theorem cancelIncidentProcess_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {state after : State}
+    (holds : inv state) (ran : Feature.Work.cancelIncidentProcess ctx state = .ok after) : inv after := by
+  unfold Feature.Work.cancelIncidentProcess at ran
+  cases ran
   exact ops.cancel _ holds
 
 /-- A raising Activity's Error-path leave (`Feature.Work.mappedErrorOutputs`) writes through `write`, outward only, and

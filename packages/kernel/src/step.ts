@@ -50,7 +50,7 @@ import {
   activityLocal, batchOf, chosenUnit, defaultSchedule, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
-import { deferred, effectContinuation, timerJob } from "./step/jobs.js";
+import { deferred, effectContinuation, jobFailure, jobRun, timerJob } from "./step/jobs.js";
 import { advanceClock, admitHeadThen, command, deliverEffectResult, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
@@ -606,13 +606,18 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       }, choice);
     case InputTag.TimerFire: {
       const data = input.payload;
-      return timerJob(ctx.program.options.continuationFailure, onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
+      const fired = onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
         const item = itemOf(ctx, state, data.occurrence, (view) => view.deadlineMs) ??
           itemOf(ctx, state, data.occurrence, (view) => view.job);
         return item === null
           ? failed(FailureTag.Rejected, "unknown-timer")
           : fireItem(hooks, ctx, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
-      }, choice));
+      }, choice);
+      if (before !== null && itemOf(ctx, before, data.occurrence, (view) => view.job) !== null) {
+        return jobRun(ctx.program.options.continuationFailure, fired, () =>
+          onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, ctx, data, state), choice));
+      }
+      return timerJob(ctx.program.options.continuationFailure, fired);
     }
     case InputTag.EffectResult:
       return effectContinuation(ctx, input.payload, (data) =>

@@ -63,10 +63,33 @@ export function effectContinuation(ctx: Ctx, data: EffectInput, run: (data: Effe
 }
 
 /**
- * The transition that fails the job item a Timer firing addresses (`Hooks.failJob`). `step.ts` runs it on no input
- * until the job model's stage (AD8) makes a job's failure an outcome of its firing.
+ * Lean's `jobRun`: `outcome` of a firing of an asynchronous continuation's job (PLAN:J design D), which `fail` fails
+ * instead under `ContinuationFailure.Incident` when the run rolls back or fails with a `model` cause: CIB's job executor
+ * rolls the job's command back and lowers its retries in a command of its own (`FailedJobListener`,
+ * `DefaultJobRetryCmd.java:82-91`). Under `RolledBack` the firing is `rolledBack`, the job still open, as a Timer's
+ * firing is (`timerJob`).
+ */
+export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: () => Outcome): Outcome {
+  if (outcome.ok || failure !== ContinuationFailure.Incident) return outcome;
+  const reason = outcome.failure;
+  const fails = reason.tag === FailureTag.RolledBack ||
+    (reason.tag === FailureTag.SemanticFailure && reason.cause === SemanticCause.Model);
+  return fails ? fail() : outcome;
+}
+
+/**
+ * Lean's `defaultJobRetries`: the retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), under the
+ * default failed-job handling the profile environment pins (CIB-CFG-0008), which no retry cycle changes (`job.retryCycle`).
+ */
+export const defaultJobRetries = 3;
+
+/**
+ * The transition that fails the job item a firing addresses (`Hooks.setJobRetries`): one retry fewer, counted from
+ * `defaultJobRetries` before its first failure, so its third failure opens its incident (`jobIncidentOpen`).
  */
 export function jobFailure(hooks: Hooks, ctx: Ctx, data: TimerInput, state: State): Outcome {
   const found = itemDetailOf(ctx, state, data.occurrence, (view) => view.job);
-  return found === null ? failed(FailureTag.Rejected, "unknown-job") : hooks.failJob(ctx, found[0], found[1], state);
+  if (found === null) return failed(FailureTag.Rejected, "unknown-job");
+  const [item, job] = found;
+  return hooks.setJobRetries(ctx, item, job, Math.max((job.retries ?? defaultJobRetries) - 1, 0), state);
 }

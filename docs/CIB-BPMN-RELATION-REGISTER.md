@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 97 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 105 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2303,6 +2303,86 @@ BPMN 2.0.2 scopes data by the Activities and Sub-Processes that declare it (§10
 
 **Boundary:** A task's own variables (`TaskEntity`'s variable store, `VariableInstanceEntity.taskId`) and every API that reads, writes or selects by them; a task listener that reads them is an optional integration ([coverage target](PRACTICAL-CIB7-COVERAGE-TARGET.md)). A local variable of the task's execution is CIB-LIM-0099's and H3's.
 
+### CIB-LIM-0131 — a failed job's incident publishes no message, creation time, failed activity or cause
+
+**Status:** Known limitation within reviewed scope, read under `ContinuationFailure.incident` ([CIB-EXT-0026](#cib-ext-0026--a-continuation-failure-after-an-effect-result-fails-the-job)), which no profile selects yet; not a deviation, since BPMN 2.0.2 defines no incident
+
+CIB Seven `2.2.0` freezes facts on a failed job's `failedJob` incident when it opens: the exception message the job's failure carried (`persistence/entity/JobEntity.java:383`, `IncidentHandling.createIncident(…, exceptionMessage)`), the incident's creation time, and the failed activity, the activity whose behavior threw, which can lie behind the job's own activity in the same run (`jobexecutor/FailedJobListener.java:125-127`, `jobFailureCollector.getFailedActivityId()`). The kernel stores none of them on the job (`JobDetail`, `Kernel/State/Wait.lean`) and publishes the incident with the job's occurrence, its generation and its cancellability alone; the activity a host reads for it is the job's element (CIB-OP-0008). An effect incident's `cause`, the message its host reported, stays stored and unpublished, as before (owner decision 2026-12-09, K2 R2).
+
+**Evidence:** The cited pinned source (**H**: read from the source, not probed, 2026-12-09); `packages/kernel/test/async-boundary.test.ts`, "a failed job's incident publishes the record an effect's incident does, at its place".
+
+**Boundary:** The incident message, creation time, failed activity and history configuration of a `failedJob` incident on a continuation job, and an effect incident's `cause`. Publishing one later adds a field to `JobDetail` at the incident's opening without reinterpreting a published incident.
+
+### CIB-LIM-0132 — CIB raises a failed job's incident again on each calling instance's Call Activity
+
+**Status:** Known limitation within reviewed scope, under every profile; the runner's per-instance incident filter stays as the registered narrowing; not a deviation, since BPMN 2.0.2 defines no incident
+
+When a job's incident opens in a called instance, CIB Seven `2.2.0`'s default handler also creates one incident on the super execution of each calling instance up the chain, whose activity is that Call Activity and whose cause is the first (`incident/DefaultIncidentHandler.java:61-68`, `persistence/entity/IncidentEntity.java:88-102`). The kernel publishes the incident once, on the failing occurrence in its own instance; a calling instance publishes nothing for it. The CIB runner reads the incidents of the job's own instance whose configuration is the job (`CibSevenOpenWaitProjector.java:422-425`), so the recursive incidents never reach a comparison: that filter is this entry's narrowing, kept rather than silent.
+
+**Evidence:** The cited pinned source and runner (**H**, 2026-12-09); `called-incident-cancel` retains an effect incident inside a called instance, whose CIB answer the filter reads.
+
+**Boundary:** The recursive incidents on calling instances of an effect's or a job's incident. A host that shows a caller's incident state derives it from the called instance's published incident.
+
+### CIB-LIM-0133 — executing a job without retries is refused (`job-retries-exhausted`)
+
+**Status:** Known limitation within reviewed scope, read under `ContinuationFailure.incident` (CIB-EXT-0026); refused `job-retries-exhausted`; not a deviation
+
+CIB Seven `2.2.0`'s job executor never acquires a job at zero retries (`mapping/entity/Job.xml:193`, `RES.RETRIES_ > 0`; the query's `retriesLeft`, `:367`), but `ManagementService#executeJob` runs one regardless: `ExecuteJobsCmd` does not check the retries. The kernel publishes no `timerFire` input on a job whose incident is open (it publishes the incident's `command` input instead) and rejects a firing of it with `job-retries-exhausted` (`Feature.Subscriptions.fireJob`; `Laws.Subscriptions.fireJob_withoutRetries`), so a failed job runs again only after a retry.
+
+**Evidence:** The cited pinned source (**H**, 2026-12-09); `packages/kernel/test/async-boundary.test.ts`, "a job without retries is never fired, and a retry of its incident resolves it for one more run".
+
+**Boundary:** `executeJob` on a continuation job at zero retries. Executing a job whose retries remain is its firing.
+
+### CIB-LIM-0134 — setting retries by job definition is refused
+
+**Status:** Known limitation within reviewed scope, under every profile; refused `unknown command action kind` (no command carries it); not a deviation
+
+`ManagementService#setJobRetriesByJobDefinitionId` updates the retries of every failed job of a definition by one bulk statement (`cmd/SetJobRetriesCmd.java:122-135`, `JobManager#updateFailedJobRetriesByJobDefinitionId`), which bypasses `JobEntity#setRetries` and so leaves each job's incident open with retries above zero. The command vocabulary has no such action. `JobDetail.incidentHeld` carries the state it would leave, so admitting it later widens the input without reinterpreting a job; nothing sets it.
+
+**Evidence:** The cited pinned source (**H**, 2026-12-09).
+
+**Boundary:** Retries set by job definition, for every job kind.
+
+### CIB-LIM-0135 — deleting a job is refused
+
+**Status:** Known limitation within reviewed scope, under every profile; refused `unknown command action kind` (no command carries it); not a deviation
+
+`ManagementService#deleteJob` removes a job, with its incident, and leaves its execution waiting with nothing to continue it. The command vocabulary has no such action: a job item leaves only by its run or by the removal of the scope it stands in (cancellation, an interrupting event, `cancelIncidentProcess`), which deletes its incident with it.
+
+**Evidence:** The cited pinned source (`ManagementService.java:211`; **H**, 2026-12-09).
+
+**Boundary:** Deleting a continuation job or a timer job by an operator.
+
+### CIB-LIM-0136 — annotating an incident is refused
+
+**Status:** Known limitation within reviewed scope, under every profile; refused `unknown command action kind` (no command carries it); not a deviation
+
+`RuntimeService#setAnnotationForIncidentById` stores an operator's text on an incident. An incident carries no annotation in the kernel, and the command vocabulary has no such action.
+
+**Evidence:** The cited pinned source (`RuntimeService.java:2395`; **H**, 2026-12-09).
+
+**Boundary:** Incident annotations, set or cleared, on every incident.
+
+### CIB-LIM-0137 — creating a `failedJob` incident by hand is refused
+
+**Status:** Known limitation within reviewed scope, under every profile; refused `unknown command action kind` (no command carries it); not a deviation
+
+`RuntimeService#createIncident("failedJob", executionId, configuration)` opens an incident of the failed-job type that no job failure caused (`cmd/CreateIncidentCmd.java:74`), which `resolveIncident` cannot then resolve (`cmd/ResolveIncidentCmd.java:53`). In the kernel an incident opens only from a failure, and the command vocabulary has no such action.
+
+**Evidence:** The cited pinned source (**H**, 2026-12-09).
+
+**Boundary:** A hand-made incident of any type on any execution.
+
+### CIB-LIM-0138 — an operator's retries other than one, or a due time, on a failed job are refused
+
+**Status:** Known limitation within reviewed scope, read under `ContinuationFailure.incident` (CIB-EXT-0026) for a job and under `TechnicalFailure.incident` (CIB-EXT-0013) for an effect; refused `incident-retry-count`, `incident-retry-due` and `unknown-incident`; not a deviation
+
+`ManagementService#setJobRetries(jobId, retries)` sets any count, zero included, on any job (`JobEntity.java:312-330`): zero on a running job opens its incident, as a failure does. The kernel's one retry command addresses an open incident by occurrence and generation (`retryIncident`) and admits the count one with no due time: another count, zero included, is `rejected` (`incident-retry-count`), a due time `rejected` (`incident-retry-due`), and a job with no open incident `rejected` (`unknown-incident`), all before the generation check, under both incident forms (`Step.command`).
+
+**Evidence:** The cited pinned source (**H**, 2026-12-09); `packages/kernel/test/async-boundary.test.ts`, "a failed job's incident takes the commands an effect's does, with the same refusals"; `packages/kernel/test/work-effect-incident.test.ts`.
+
+**Boundary:** `setJobRetries` and `setJobRetriesAsync` with a count other than one or a due date, and on a job without an incident.
+
 ## Extension register
 
 ### CIB-LIM-0098 — CIB refuses a form field whose label or default JUEL does not parse, or whose date pattern `SimpleDateFormat` rejects
@@ -2488,6 +2568,8 @@ This is a CIB job-management extension, not general BPMN service-fault meaning. 
 **Evidence:** The [packaged-engine phase-zero probe](../runners/cibseven/src/test/java/org/bpmnlean/cibseven/CibSevenServiceTaskIncidentPhaseZeroProbeTest.java) uses the exact selected Service Task source, public job execution, public incident query, and public retry reset. Under `createIncidentOnFailedJobEnabled = true`, it proves `3 -> 2 -> 1 -> 0`, one self-rooted public `failedJob` incident configured by the same job, incident removal after reset to one retry, replacement by a new raw incident after another failure, and later success through the same job and Process. The disabled-setting control reaches retries zero with no incident. The [`cibseven-2.2.0` profile](../profiles/cibseven-2.2.0/profile.json), [retained evidence](../scenarios/service-task-incident/cibseven-evidence.json), incident runner test (`CibSevenIncidentRunnerTest`, removed at W0.3b), and schedule-alignment test (`CibSevenIncidentScheduleAlignmentTest`, removed at W0.3b) bind the selected first literal-generation incident and one retry; the later raw incident remains research evidence outside its canonical mapping. The [work semantics](kernel/semantics/WORK-SEMANTICS-SPEC.md) own that boundary.
 
 **Boundary:** One failed async-before job, one `failedJob` incident, one public retry reset, same job and Process retention, literal generation 1, and later success are selected. A retried incident whose job fails again opens the next incident generation (`failures + 1`) on the same occurrence ([automation-incident-composition](../scenarios/open-rows/automation-incident-composition/README.md)). General incidents, further retry cycles, backoff, due dates, incident messages, job deletion, batch retry, arbitrary Management Service operations, external tasks, Process cancellation, BPMN Error, compensation, and production operator UI remain excluded.
+
+**Continuation jobs (K2, owner decision 2026-12-09).** The same lifecycle holds for the job of an asynchronous continuation no effect stands for (CIB-EXT-0027), read under `ContinuationFailure.incident` ([CIB-EXT-0026](#cib-ext-0026--a-continuation-failure-after-an-effect-result-fails-the-job)), which no profile selects yet. A job's run that rolls back, or fails with a semantic failure of cause `SemanticCause.model`, fails the job instead (`Step.jobRun`): its retries count down from CIB's default of three (`JobEntity.java:69`), and at zero its incident opens. The incident is a function of the job before and after the input (`JobDetail.incidentOpen`, `Kernel/State/Wait.lean`), as in CIB (`JobEntity#setRetries`, `JobEntity.java:312-330`): it opens where the retries fall to zero, it resolves where a retry raises them above zero, and it is deleted with the job when its scope is removed (cancellation, an interrupting event, `cancelIncidentProcess`). A successful run of a job with an open incident, CIB's other resolution (`postExecute` deletes the job, `JobEntity.java:143-145`), never happens, because such a job is never fired (CIB-LIM-0133). Every input that changes a job's retries does so through `Hooks.setJobRetries` (`Laws.Subscriptions.setJobRetries_incident`). The job's incident publishes the record an effect's does, with the job in place of the effect, and takes the same `retryIncident` and `cancelIncidentProcess` commands with the same refusals (CIB-OP-0008). A Timer job's failure stays `unsupported` (`timer-job-failure`): a cycle timer's failed job needs a failed-job item separate from its continuing timer wait, since CIB arms the next cycle's timer job while the failed one keeps its retries (`jobexecutor/RepeatingFailedJobListener.java:57-72`).
 
 ### CIB-EXT-0014: public external deletion of one incident-bearing root Process
 
@@ -3128,6 +3210,8 @@ Retrying removes the incident while retaining the same occurrence. A later techn
 
 **Evidence:** The [packaged-engine phase-zero probe](../runners/cibseven/src/test/java/org/bpmnlean/cibseven/CibSevenServiceTaskIncidentPhaseZeroProbeTest.java) proves that CIB retains the same raw job and Process through the selected incident reset; its later replacement incident remains unselected research evidence. The [retained evidence](../scenarios/service-task-incident/cibseven-evidence.json), [CIB incident projector](../runners/cibseven/src/main/java/org/bpmnlean/cibseven/CibSevenOpenWaitProjector.java), [incident command executor](../runners/cibseven/src/main/java/org/bpmnlean/cibseven/CibSevenCommandExecutor.java), and incident runner test (`CibSevenIncidentRunnerTest`, removed at W0.3b) bind and guard the raw-to-canonical mapping. The [work semantics](kernel/semantics/WORK-SEMANTICS-SPEC.md) own the projection refusal matrix, literal Lean/core identity account, and transport/semantic result separation.
 
+**Continuation jobs (K2, 2026-12-09).** A continuation job's incident maps the same way, on the job's occurrence (`ActivationRole.job`) in place of the effect's: its generation counts the job's incidents (`JobDetail.failures`), one addressing scheme for both forms (`WaitView.openIncident?`), and the record publishes at the job's own position in the open-wait order. The job's anchor is its element's job counter for both marks. An `asyncBefore` job's activity is the Activity it begins; an `asyncAfter` job's is the ended, marked Activity, which CIB's job reads from its job definition (`JobEntity#ensureActivityIdInitialized`, `JobEntity.java:615-620`), so the incident's activity is the job's element in both. A job or incident whose CIB activity identifier is `<id>#multiInstanceBody` (`BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX`, `BpmnParse.java:185,1895`) belongs to the Multi-Instance body of `<id>`, the occurrence of `<id>` with the body role; no such job stands as a kernel job yet (the body's marks are crossed, CIB-EXT-0027).
+
 **Boundary:** The mapping does not claim CIB independently derives semantic effect identity or generation. It does not expose job, incident, execution, Workflow, Run, Activity, attempt, retry-budget, cause, or stack identity and does not authorize Process cancellation or Product 2 action state.
 
 ### CIB-OP-0009: incident-scoped external termination mapped to semantic root cancellation
@@ -3357,6 +3441,8 @@ The retired product-neutral mapped-boundary-Error profile pinned the same CIB Se
 The `cibseven-2.2.0` profile's oracle environment explicitly sets `createIncidentOnFailedJobEnabled` to `true`. Pinned CIB Seven creates the public `failedJob` incident only under that setting. Relying on the engine default would make the profile's public incident fact depend on an undeclared host choice.
 
 **Evidence:** The [Service Task incident phase-zero probe](../runners/cibseven/src/test/java/org/bpmnlean/cibseven/CibSevenServiceTaskIncidentPhaseZeroProbeTest.java) runs the same exact BPMN and failure schedule under both values. The enabled engine exposes and resolves the failed-job incident while retaining the job and Process; the disabled engine reaches retries zero with no incident. The [`cibseven-2.2.0` profile](../profiles/cibseven-2.2.0/profile.json), [engine-bundle factory](../runners/cibseven/src/main/java/org/bpmnlean/cibseven/CibSevenEngineBundleFactory.java), and schedule-alignment test (`CibSevenIncidentScheduleAlignmentTest`, removed at W0.3b) bind the enabled configuration to the successor schedule and exclude it from predecessor schedules.
+
+The profile's environment also pins the `failedJob` handler to CIB's default: `compositeIncidentHandlersEnabled = false` and no `customIncidentHandlers`, so `initIncidentHandlers` installs the plain `DefaultIncidentHandler` for the type (`ProcessEngineConfigurationImpl.java:1477-1500`) and no other handler is added beside it (`addIncidentHandler`, `:3994-4002`). Both are the engine's defaults (`:539`, `:802`), which the [engine-bundle factory](../runners/cibseven/src/main/java/org/bpmnlean/cibseven/CibSevenEngineBundleFactory.java) leaves unset (K2 R5, 2026-12-09).
 
 **Boundary:** This setting selects only creation of the one failed-job incident used by `CIB-EXT-0013`. It does not authorize other incident handlers, automatic execution, retry scheduling, arbitrary configuration, or semantic use of CIB retry counts and identities.
 

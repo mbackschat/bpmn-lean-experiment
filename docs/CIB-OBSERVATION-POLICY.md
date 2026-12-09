@@ -171,9 +171,9 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.effect.send.correlation[].value.type` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.send.correlation[].value.value[].name` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
 | `openWaits[].detail.effect.send.correlation[].value.value[].value` | `not-claimed` | `send` is always null: a Service Task effect carries no Send descriptor (`CibSevenOpenWaitProjector.projectEffect`) |
-| `openWaits[].detail.job` | `not-claimed` | An incident's failed job the kernel runs itself (`IncidentSubject.job`, AD8); no job model opens one yet, and the runner projects no such incident |
+| `openWaits[].detail.job` | `not-claimed` | An incident's failed continuation job, read from the job item (`JobDetail.incidentOpen`, K2); the kernel opens one only under `ContinuationFailure.incident`, which no profile selects, and the runner projects no such incident |
 | `openWaits[].detail.job.dueMs` | `not-claimed` | The failed job's due time; no job model opens one yet, and the runner projects no such incident |
-| `openWaits[].detail.timer` | `not-claimed` | An incident's Timer whose job failed (`JobSubject.timer`, AD8); no job model opens one yet, and the runner projects no such incident |
+| `openWaits[].detail.timer` | `not-claimed` | An incident's Timer whose job failed (`IncidentSubject.timer`, AD8); no job model opens one yet, and the runner projects no such incident |
 | `openWaits[].detail.timer.deadlineMs` | `not-claimed` | The failed Timer's due time; no job model opens one yet, and the runner projects no such incident |
 | `openWaits[].detail.timer.recurrence` | `not-claimed` | The failed Timer's recurrence; no job model opens one yet, and the runner projects no such incident |
 | `openWaits[].detail.timer.recurrence.periodMs` | `not-claimed` | The failed Timer's period; no job model opens one yet, and the runner projects no such incident |

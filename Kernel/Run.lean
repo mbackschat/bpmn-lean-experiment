@@ -87,11 +87,17 @@ def timerFields (deadlineMs : Nat) (recurrence : Option TimerRecurrence) : List 
       ("periodMs", nullable (Timer.periodMs? recurrence) toJson), ("cron", nullable (Timer.cron? recurrence) Json.str),
       ("remaining", nullable recurrence.remaining toJson)])]
 
-/-- What an incident's failure belongs to, published under its own member: `effect`, `job` or `timer`. -/
+/-- What an incident item's failure belongs to, published under its own member: `effect` or `timer`. -/
 def subjectFields : IncidentSubject → List (String × Json)
   | .effect effect => [("effect", Json.mkObj (effectFields effect))]
-  | .job (.continuation job) => [("job", Json.mkObj (jobFields job))]
-  | .job (.timer timer) => [("timer", Json.mkObj (timerFields timer.deadlineMs timer.recurrence))]
+  | .timer timer => [("timer", Json.mkObj (timerFields timer.deadlineMs timer.recurrence))]
+
+/-- An open incident's record (`WaitView.openIncident?`), built alike for an incident item and for a job whose incident
+is open, which publishes its job under `job`: what failed, the generation and whether it publishes
+`cancelIncidentProcess`. -/
+def incidentFields (view : WaitView) (generation : Nat) (cancellable : Bool) : List (String × Json) :=
+  ((view.incident.map (subjectFields ·.subject)) <|> (view.job.map fun job => [("job", Json.mkObj (jobFields job))])).getD [] ++
+    [("generation", toJson generation), ("cancellable", toJson cancellable)]
 
 def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
   [("name", nullable task.name Json.str)] ++ (task.description.map fun text => ("description", Json.str text)).toList ++
@@ -108,8 +114,7 @@ def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
 /-- A wait's detail kind and fields, read from the one view field its kind sets (`OpenKind.view`). -/
 def detail (view : WaitView) : Option (String × List (String × Json)) :=
   (view.userTask.map fun task => ("userTask", userTaskFields task)) <|>
-  (view.incident.map fun incident => ("incident", subjectFields incident.subject ++
-    [("generation", toJson incident.generation), ("cancellable", toJson incident.cancellable)])) <|>
+  (view.openIncident?.map fun (generation, cancellable) => ("incident", incidentFields view generation cancellable)) <|>
   (view.job.map fun job => ("job", jobFields job)) <|>
   (view.effect.map fun effect => ("effect", effectFields effect)) <|>
   (view.signal.map fun signal => ("signal", Codec.signalAddressToJson signal.address ++ [("payload", toJson signal.payload)])) <|>
@@ -314,8 +319,8 @@ def waitJson (wait : Host.OpenWait) : Json :=
     optional "effect" view.effect (fun effect => Json.mkObj [("protocol", Json.str effect.protocol),
       ("operation", Json.str effect.operation), ("arguments", Codec.bindingsToJson effect.arguments),
       ("failures", toJson effect.failures)]) ++
-    optional "incident" view.incident (fun incident => Json.mkObj [("generation", toJson incident.generation),
-      ("cancellable", toJson incident.cancellable)]) ++
+    optional "incident" view.openIncident? (fun (generation, cancellable) => Json.mkObj [("generation", toJson generation),
+      ("cancellable", toJson cancellable)]) ++
     optional "userTask" view.userTask (fun task => Json.mkObj (
       [("name", match task.name with | some name => Json.str name | none => Json.null)] ++
       optional "description" task.description Json.str ++

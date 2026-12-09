@@ -69,11 +69,22 @@ theorem rejected_effectContinuation {ctx : Ctx} {data : EffectInput} {run : Effe
   unfold effectContinuation
   split <;> simp_all
 
-/-- A committed job failure failed the job item the firing addresses (`Hooks.failJob`). -/
+/-- A committed job firing committed its run's outcome or its failure (`Step.jobRun`). -/
+theorem jobRun_ok {failure : ContinuationFailure} {outcome : Outcome} {fail : Unit → Outcome} {after : State}
+    (ran : jobRun failure outcome fail = .ok after) : outcome = .ok after ∨ fail () = .ok after := by
+  unfold jobRun at ran
+  split at ran <;> simp_all
+
+theorem rejected_jobRun {failure : ContinuationFailure} {outcome : Outcome} {fail : Unit → Outcome}
+    (rejected : ∃ code, outcome = .error (.rejected code)) : ∃ code, jobRun failure outcome fail = .error (.rejected code) := by
+  obtain ⟨code, same⟩ := rejected
+  exact ⟨code, by subst same; cases failure <;> rfl⟩
+
+/-- A committed job failure set the retries of the job item the firing addresses (`Hooks.setJobRetries`). -/
 theorem jobFailure_ok {hooks : Hooks} {ctx : Ctx} {data : TimerInput} {state after : State}
     (ran : jobFailure hooks ctx data state = .ok after) :
     ∃ item job, itemDetail? ctx state data.occurrence (·.job) = some (item, job) ∧
-      hooks.failJob ctx item job state = .ok after := by
+      hooks.setJobRetries ctx item job (job.retries.getD defaultJobRetries - 1) state = .ok after := by
   unfold jobFailure at ran
   split at ran
   · simp at ran

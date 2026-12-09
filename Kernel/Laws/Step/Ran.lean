@@ -242,12 +242,16 @@ inductive Commands (hooks : Hooks) (ctx : Ctx) (state after : State) : Prop wher
       item ∈ itemList state.openItems → (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) →
       hooks.completeUserTask ctx header payload item values state = .ok after →
       Commands hooks ctx state after
-  | retryIncident {item : OpenItem} {detail : IncidentDetail} {generation : Nat} :
+  | retryIncident {item : OpenItem} {detail : IncidentDetail} :
       item ∈ itemList state.openItems → item.kind.view.incident = some detail →
-      hooks.retryIncident ctx item detail generation state = .ok after →
+      hooks.retryIncident ctx item detail state = .ok after →
       Commands hooks ctx state after
-  | cancelIncidentProcess {detail : IncidentDetail} {generation : Nat} :
-      hooks.cancelIncidentProcess ctx detail generation state = .ok after → Commands hooks ctx state after
+  | retryJob {item : OpenItem} {job : JobDetail} {retries : Nat} :
+      item ∈ itemList state.openItems → item.kind.view.job = some job →
+      hooks.setJobRetries ctx item job retries state = .ok after →
+      Commands hooks ctx state after
+  | cancelIncidentProcess :
+      hooks.cancelIncidentProcess ctx state = .ok after → Commands hooks ctx state after
   | write {scope : ScopeOccurrenceId} {writes : List (String × Value)} :
       after = state.signal (.write scope writes .outward) → Commands hooks ctx state after
   | remove {scope : ScopeOccurrenceId} {names : List String} :

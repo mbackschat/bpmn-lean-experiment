@@ -29,10 +29,11 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         match data.subject with
         | .occurrence ref => act ref
         | .processInstance _ => .error (.rejected "command-subject-instance")
-      let incident (resolve : OpenItem → IncidentDetail → Outcome) : Outcome := atOccurrence fun ref =>
-        match itemDetail? ctx state ref (·.incident) with
+      let incident (resolve : OpenItem → Nat → Bool → Outcome) : Outcome := atOccurrence fun ref =>
+        match itemDetail? ctx state ref (·.openIncident?) with
         | none => .error (.rejected "unknown-incident")
-        | some (item, detail) => resolve item detail
+        | some (item, (current, cancellable)) => resolve item current cancellable
+      let stale : Outcome := .error (.rejected "incident-generation-stale")
       let userTask (act : OpenItem → Outcome) : Outcome := atOccurrence fun ref =>
         match item? ctx state ref (·.userTask) with
         | none => .error (.rejected "unknown-user-task")
@@ -60,11 +61,18 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         match (ctx.program.element? item.element).bind (·.activity?) with
         | some (header, payload) => hooks.completeUserTask ctx header payload item values state
         | none => .error (.semanticFailure .invariant "activity-item-without-activity")
-      | .retryIncident generation retries dueMs => incident fun item detail =>
+      | .retryIncident generation retries dueMs => incident fun item current _ =>
         if retries != 1 then .error (.rejected "incident-retry-count")
         else if dueMs.isSome then .error (.rejected "incident-retry-due")
-        else hooks.retryIncident ctx item detail generation state
-      | .cancelIncidentProcess generation => incident fun _ detail => hooks.cancelIncidentProcess ctx detail generation state
+        else if generation != current then stale
+        else match item.kind.view.incident, item.kind.view.job with
+          | some detail, _ => hooks.retryIncident ctx item detail state
+          | none, some job => hooks.setJobRetries ctx item job retries state
+          | none, none => .error (.semanticFailure .invariant "incident-without-failure")
+      | .cancelIncidentProcess generation => incident fun _ current cancellable =>
+        if generation != current then stale
+        else if cancellable then hooks.cancelIncidentProcess ctx state
+        else .error (.rejected "incident-process-cancellation-unavailable")
       | .setVariables values isLocal =>
         admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values .outward
       | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names
@@ -182,10 +190,23 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
   · refine .inr ⟨_, _, .inr (.inr (.inr fun state after transition => ?_)), ran⟩
     obtain ⟨⟨item, fired⟩, picked, fire⟩ := bind_ok transition
     exact ⟨item, fired, .inr ⟨_, picked⟩, fire⟩
-  · refine .inr ⟨_, _, .inr (.inr (.inr fun state after transition => ?_)), timerJob_ok ran⟩
-    split at transition
-    · simp at transition
-    · exact ⟨_, _, .inl (Laws.Hooks.item?_orElse_mem ‹_›), transition⟩
+  · rename_i data
+    dsimp only at ran
+    have fires : RunsTransition hooks (inputCtx hooks program (.timerFire data)) fun state =>
+        match item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.deadlineMs) <|>
+            item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.job) with
+        | none => .error (.rejected "unknown-timer")
+        | some item => fireItem hooks (inputCtx hooks program (.timerFire data)) item (.timer data.logicalTimeMs) state :=
+      .inr (.inr (.inr fun state after transition => by
+        dsimp only at transition
+        split at transition
+        · simp at transition
+        · exact ⟨_, _, .inl (Laws.Hooks.item?_orElse_mem ‹_›), transition⟩))
+    split at ran
+    · rcases jobRun_ok ran with ran | ran
+      · exact .inr ⟨_, _, fires, ran⟩
+      · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, rfl⟩)), ran⟩
+    · exact .inr ⟨_, _, fires, timerJob_ok ran⟩
   · obtain ⟨reported, ran⟩ := effectContinuation_ok ran
     exact .inr ⟨_, _, .inr (.inl ⟨reported, rfl⟩), ran⟩
   · simp at ran
@@ -276,13 +297,21 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | suspend => simp [subject, items]
     | activate => simp [subject, items]
   · rw [step_eq]
-    apply rejected_timerJob
-    apply onRunning_rejects
-    intro s agrees
-    have items : ∀ {α : Type} (detail : WaitView → Option α),
-        item? (inputCtx hooks program (.timerFire data)) s data.occurrence detail = none := itemNone s agrees
-    simp only [inputCtx] at items
-    simp [items]
+    have fired : ∃ code, onRunning hooks (inputCtx hooks program (.timerFire data)) (.timerFire data) (some state)
+        (fun state => match item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.deadlineMs) <|>
+            item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.job) with
+          | none => .error (.rejected "unknown-timer")
+          | some item => fireItem hooks (inputCtx hooks program (.timerFire data)) item (.timer data.logicalTimeMs) state) =
+        .error (.rejected code) := by
+      apply onRunning_rejects
+      intro s agrees
+      have items : ∀ {α : Type} (detail : WaitView → Option α),
+          item? (inputCtx hooks program (.timerFire data)) s data.occurrence detail = none := itemNone s agrees
+      simp [items]
+    dsimp only
+    split
+    · exact rejected_jobRun fired
+    · exact rejected_timerJob fired
   · rw [step_eq]
     apply rejected_effectContinuation
     intro reported addressed
@@ -344,16 +373,21 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       simp only [subject, action] at ran
       split at ran
       · simp at ran
-      · split at ran
-        · simp at ran
-        · split at ran
-          · simp at ran
-          · exact .retryIncident (Laws.Hooks.itemDetail?_mem ‹_›) (Laws.Hooks.itemDetail?_view ‹_›) ran
+      · rename_i found
+        have member := Laws.Hooks.itemDetail?_mem found
+        repeat' split at ran
+        all_goals first
+          | (simp at ran; done)
+          | exact .retryIncident member ‹_› ran
+          | exact .retryJob member ‹_› ran
     | cancelIncidentProcess generation =>
       simp only [subject, action] at ran
       split at ran
       · simp at ran
-      · exact .cancelIncidentProcess ran
+      · repeat' split at ran
+        all_goals first
+          | (simp at ran; done)
+          | exact .cancelIncidentProcess ran
     | setVariables values isLocal =>
       simp only [subject, action] at ran
       obtain ⟨_, _, ran⟩ := bind_ok ran

@@ -65,8 +65,6 @@ import {
   failed,
   failedWith,
   IncidentSubjectTag,
-  JobSubjectTag,
-  type JobSubject,
   leaveOutgoing,
   leaveRaised,
   localScope,
@@ -821,47 +819,28 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
   return assertNever(ctx.program.options.technicalFailure);
 }
 
-/** An incident command naming another generation than the open incident's. */
-function staleIncident(): Outcome {
-  return failed(FailureTag.Rejected, "incident-generation-stale");
-}
-
 /**
  * A retry reopens the failed effect with the same occurrence (CIB-EXT-0013); cancelling the incident's process ends the
  * whole instance as cancelled, keeping its root's Process variables, under a profile that selects it (CIB-EXT-0014,
  * CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root Process
- * instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`). A
- * command naming another generation than the open incident's is stale and rejected, so it never resolves an incident its
- * issuer did not observe.
+ * instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`).
+ * `command` in `step/inputs.ts` has refused a stale generation and an uncancellable incident first, for an incident item
+ * and a failed job alike.
  */
-export function retryIncident(_ctx: Ctx, item: OpenItem, incident: IncidentDetail, generation: number, state: State): Outcome {
-  if (generation !== incident.generation) return staleIncident();
+export function retryIncident(_ctx: Ctx, item: OpenItem, incident: IncidentDetail, state: State): Outcome {
   const subject = incident.subject;
   switch (subject.tag) {
     case IncidentSubjectTag.Effect:
       return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: subject.detail }));
-    case IncidentSubjectTag.Job:
-      return retryJob(subject.job);
+    case IncidentSubjectTag.Timer:
+      // dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident (`timer-job-failure`), so none is retried
+      return failed(FailureTag.Unsupported, "timer-incident-retry");
   }
   return assertNever(subject);
 }
 
-function retryJob(job: JobSubject): Outcome {
-  switch (job.tag) {
-    case JobSubjectTag.Continuation:
-      // dynamic-only(mechanism PLAN:J): no feature opens a job's incident until the job model's stage (AD8) retries it
-      return failed(FailureTag.Unsupported, "job-incident-retry");
-    case JobSubjectTag.Timer:
-      // dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident until the job model's stage (AD8) retries it
-      return failed(FailureTag.Unsupported, "timer-incident-retry");
-  }
-  return assertNever(job);
-}
-
 /** See `retryIncident`. */
-export function cancelIncidentProcess(_ctx: Ctx, incident: IncidentDetail, generation: number, state: State): Outcome {
-  if (generation !== incident.generation) return staleIncident();
-  if (!incident.cancellable) return failed(FailureTag.Rejected, "incident-process-cancellation-unavailable");
+export function cancelIncidentProcess(_ctx: Ctx, state: State): Outcome {
   return committed(signal(state, { tag: SignalTag.EndInstance, status: InstanceStatus.Cancelled, failure: null }));
 }
 

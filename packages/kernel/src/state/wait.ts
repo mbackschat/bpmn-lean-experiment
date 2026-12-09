@@ -169,7 +169,15 @@ export type JobPhase =
 /**
  * The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8): an
  * open item on its element's job counter (`ActivationRole.Job`) standing at `phase`, due at `dueMs`, with `retries` the
- * executions left once one failed, `failures` its incidents and `suspension` whether it is suspended (`suspensionOf`).
+ * executions left once one failed (`null` before the first failure, CIB's default of three then counting down,
+ * `setJobRetries` in `feature/subscriptions.ts`), `failures` its incidents and `suspension` whether it is suspended
+ * (`suspensionOf`).
+ *
+ * A failed job stays this item: its incident is read from it (`jobIncidentOpen`), never an incident item, so the item
+ * keeps waiting for its trigger on its unbegun anchor. `cancellable` is fixed when its incident opens, as an effect
+ * incident's is (`IncidentDetail.cancellable`). `incidentHeld` is CIB's failed job whose retries an operator raised by job
+ * definition, which leaves its incident open (`setJobRetriesByJobDefinitionId`, `SetJobRetriesCmd` updates only the jobs'
+ * retries); `step/inputs.ts` admits no such command, so it is never set.
  */
 export interface JobDetail {
   readonly phase: JobPhase;
@@ -177,32 +185,32 @@ export interface JobDetail {
   readonly retries: number | null;
   readonly failures: number;
   readonly suspension?: StoredSuspension;
+  readonly cancellable: boolean;
+  readonly incidentHeld: boolean;
 }
 
 /**
- * A failed job no effect stands for, which the kernel runs as an input of its own (AD8): an asynchronous continuation's
- * (`JobDetail`), or a Timer's firing, which CIB runs as a job too (`TimerEntity` is a `JobEntity`; `timer-job-failure`).
- * No feature opens an incident of either until the job model's stage does; the shapes are here so that stage changes no
- * state shape.
+ * Lean's `JobDetail.incidentOpen`: whether a job's incident is open (owner decision 2026-12-09, K2 option d): CIB opens a
+ * failed job's incident when its retries reach zero and resolves it when they rise above zero (`JobEntity.java:319-329`),
+ * and an operator's raise by job definition holds it open (`incidentHeld`). The one reading of a job's incident.
  */
-export enum JobSubjectTag {
-  Continuation = "continuation",
-  Timer = "timer",
+export function jobIncidentOpen(job: JobDetail): boolean {
+  return job.retries === 0 || job.incidentHeld;
 }
 
-export type JobSubject =
-  | { readonly tag: JobSubjectTag.Continuation; readonly detail: JobDetail }
-  | { readonly tag: JobSubjectTag.Timer; readonly detail: TimerDetail };
-
-/** What an incident's failure belongs to: an effect, or a job the kernel runs itself. */
+/**
+ * What an incident's failure belongs to: an effect, or a Timer's firing, which CIB runs as a job too (`TimerEntity` is a
+ * `JobEntity`). No feature opens a Timer's incident (`timer-job-failure`); the shape is reserved for it. An asynchronous
+ * continuation's failed job is no incident item but its job item (`jobIncidentOpen`).
+ */
 export enum IncidentSubjectTag {
   Effect = "effect",
-  Job = "job",
+  Timer = "timer",
 }
 
 export type IncidentSubject =
   | { readonly tag: IncidentSubjectTag.Effect; readonly detail: EffectDetail }
-  | { readonly tag: IncidentSubjectTag.Job; readonly job: JobSubject };
+  | { readonly tag: IncidentSubjectTag.Timer; readonly detail: TimerDetail };
 
 /**
  * `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's message
@@ -317,9 +325,22 @@ export function openKindView(kind: OpenKind): WaitView {
       return { ...emptyView, input: InputTag.EffectResult, published: ["effect", 3], effect: kind.detail };
     case OpenKindTag.Incident:
       return { ...emptyView, input: InputTag.Command, published: ["incident", 4], incident: kind.detail };
-    // No `deadlineMs`: a Timer firing finds no job item until the job model's stage fills `Hooks.failJob` (AD8).
+    // No `deadlineMs`: a job is due on arrival. A job whose incident is open publishes as an incident, closed by an
+    // incident command, at an incident's place (R4), and no firing, as CIB acquires no job without retries (R3).
     case OpenKindTag.Job:
-      return { ...emptyView, input: InputTag.TimerFire, published: ["job", 5], job: kind.detail };
+      return jobIncidentOpen(kind.detail)
+        ? { ...emptyView, input: InputTag.Command, published: ["incident", 4], job: kind.detail }
+        : { ...emptyView, input: InputTag.TimerFire, published: ["job", 5], job: kind.detail };
   }
   return assertNever(kind);
+}
+
+/**
+ * Lean's `WaitView.openIncident?`: the open incident a wait publishes and the incident commands address, as its
+ * generation and whether it publishes `cancelIncidentProcess`: an incident item's, or a job's whose incident is open
+ * (`jobIncidentOpen`). A generation counts the incidents of the failing work, an effect's or a job's (`failures`).
+ */
+export function openIncident(view: WaitView): readonly [number, boolean] | null {
+  if (view.incident !== null) return [view.incident.generation, view.incident.cancellable];
+  return view.job !== null && jobIncidentOpen(view.job) ? [view.job.failures, view.job.cancellable] : null;
 }

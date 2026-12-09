@@ -178,6 +178,40 @@ theorem evaluateItem_keeps {inv : State → Prop} (ops : SubscriptionsOps progra
     | exact holds
     | exact ops.rekind _ _ _ holds fun _ _ _ => ops.awaits.2.2.2 _
 
+/-- `Hooks.setJobRetries` keeps `inv`: the job item stays a job item, which waits for its trigger. -/
+theorem setJobRetries_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {item : OpenItem}
+    {job : JobDetail} {retries : Nat} {state after : State} (holds : inv state)
+    (_ : item ∈ itemList state.openItems) (_ : item.kind.view.job = some job)
+    (ran : Feature.Subscriptions.setJobRetries ctx item job retries state = .ok after) : inv after := by
+  unfold Feature.Subscriptions.setJobRetries at ran
+  cases ran
+  exact ops.rekind _ _ _ holds fun _ _ _ => Laws.State.job_awaits _
+
+/-! ## A failed job's incident (R1)
+
+A failed job's incident is read from its job item (`JobDetail.incidentOpen`), so its lifecycle is a function of that
+item before and after an input: it opens where the item's retries fall to none, resolves where they rise above none,
+and is deleted with the item. Every input that changes a job's retries does so through `Hooks.setJobRetries`, a failed
+run (`Step.jobFailure`) and an incident's retry (`Step.command`) alike; a firing without retries runs nothing. -/
+
+/-- What `Hooks.setJobRetries` leaves: the same job with `retries` left, whose incident is open exactly at none, the
+generation counting up exactly where it opens, and nothing holding it open. -/
+theorem setJobRetries_incident {ctx : Ctx} {item : OpenItem} {job : JobDetail} {retries : Nat} {state after : State}
+    (ran : Feature.Subscriptions.setJobRetries ctx item job retries state = .ok after) :
+    ∃ next : JobDetail, after = state.rekindItem item.id (.job next) ∧ next.phase = job.phase ∧ next.dueMs = job.dueMs ∧
+      next.retries = some retries ∧ next.incidentOpen = (retries == 0) ∧
+      next.failures = (if retries == 0 && job.retries != some 0 then job.failures + 1 else job.failures) := by
+  unfold Feature.Subscriptions.setJobRetries at ran
+  cases ran
+  exact ⟨_, rfl, rfl, rfl, rfl, by simp [Laws.State.incidentOpen_eq], rfl⟩
+
+/-- A firing of a job without retries is rejected and runs nothing (R3). -/
+theorem fireJob_withoutRetries {ctx : Ctx} {item : OpenItem} {job : JobDetail} {state : State}
+    (none_left : job.retries = some 0) :
+    Feature.Subscriptions.fireJob ctx item job state = .error (.rejected "job-retries-exhausted") := by
+  unfold Feature.Subscriptions.fireJob
+  simp [none_left]
+
 /-- An item's evaluation at arming keeps `inv`. -/
 theorem armed_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {subscription : Subscription}
     {item : OpenItem} {state after : State} {fires : Bool} (holds : inv state)
@@ -591,6 +625,8 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
   · rename_i job _
     unfold Feature.Subscriptions.fireJob at ran
     dsimp only at ran
+    split at ran
+    · cases ran
     split at ran
     · rename_i flow _
       split at ran

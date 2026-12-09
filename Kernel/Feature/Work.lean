@@ -439,29 +439,21 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
   -- What a host could not represent is known only once the effect ran.
   | .unsupported code => .error (.unsupported code)
 
-/-- An incident command naming another generation than the open incident's. -/
-def staleIncident : Outcome := .error (.rejected "incident-generation-stale")
-
 /-- A retry reopens the failed effect with the same occurrence (CIB-EXT-0013); cancelling the incident's process
 ends the whole instance as cancelled, keeping its root's Process variables, under a profile that selects it
 (CIB-EXT-0014, CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root
 Process instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`).
-A command naming another generation than the open incident's is stale and rejected, so it never resolves an incident its
-issuer did not observe. -/
-def retryIncident (_ : Ctx) (item : OpenItem) (incident : IncidentDetail) (generation : Nat) (state : State) : Outcome :=
-  if generation != incident.generation then staleIncident
-  else match incident.subject with
-    | .effect effect => .ok (state.rekindItem item.id (.effect effect))
-    -- dynamic-only(mechanism PLAN:J): no feature opens a job's incident until the job model's stage (AD8) retries it
-    | .job (.continuation _) => .error (.unsupported "job-incident-retry")
-    -- dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident until the job model's stage (AD8) retries it
-    | .job (.timer _) => .error (.unsupported "timer-incident-retry")
+`Step.command` has refused a stale generation and an uncancellable incident first, for an incident item and a failed
+job alike. -/
+def retryIncident (_ : Ctx) (item : OpenItem) (incident : IncidentDetail) (state : State) : Outcome :=
+  match incident.subject with
+  | .effect effect => .ok (state.rekindItem item.id (.effect effect))
+  -- dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident (`timer-job-failure`), so none is retried
+  | .timer _ => .error (.unsupported "timer-incident-retry")
 
 /-- See `retryIncident`. -/
-def cancelIncidentProcess (_ : Ctx) (incident : IncidentDetail) (generation : Nat) (state : State) : Outcome :=
-  if generation != incident.generation then staleIncident
-  else if !incident.cancellable then .error (.rejected "incident-process-cancellation-unavailable")
-  else .ok (state.signal (.endInstance .cancelled none))
+def cancelIncidentProcess (_ : Ctx) (state : State) : Outcome :=
+  .ok (state.signal (.endInstance .cancelled none))
 
 /-- A delivery completes a Receive Task in the order a Message catch checks one
 (`Kernel.Feature.Subscriptions.admitFiring`): its payload's domain, its channel, its correlation, then its payload

@@ -112,7 +112,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
-  messageTriggerChannel, ctxPositionLe, disarm, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  messageTriggerChannel, ctxPositionLe, disarm, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
 } from "../hooks.js";
 import { ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, successor } from "../il/timer.js";
 import { armed, conditionOf, evaluateItem, fireAll, predicateHolds, resolveContests } from "./subscriptions/conditions.js";
@@ -733,6 +733,8 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
  * end at it, is an invariant failure.
  */
 function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcome {
+  // CIB acquires no job without retries (`Job.xml:193,367`), though `executeJob` would run one (CIB-LIM, R3).
+  if (job.retries === 0) return failed(FailureTag.Rejected, "job-retries-exhausted");
   const element = programElement(ctx.program, item.element);
   const phase = job.phase;
   switch (phase.tag) {
@@ -747,6 +749,26 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
         : semanticFailure(SemanticCause.Invariant, "job-arrival-elsewhere");
   }
   return assertNever(phase);
+}
+
+/**
+ * Lean's `setJobRetries` (`Hooks.setJobRetries`): the job item keeps waiting with `retries` left, CIB's
+ * `JobEntity#setRetries` (`JobEntity.java:312-330`): a fall to none opens its incident, as its next generation
+ * (`failures`), whose cancellation the profile fixes now, as an effect incident's (`effectResult` in `feature/work.ts`);
+ * a rise above none resolves it, and nothing holds it open (`incidentHeld`).
+ */
+export function setJobRetries(ctx: Ctx, item: OpenItem, job: JobDetail, retries: number, state: State): Outcome {
+  const opens = retries === 0 && job.retries !== 0;
+  return committed(rekindItem(state, item.id, {
+    tag: OpenKindTag.Job,
+    detail: {
+      ...job,
+      retries,
+      incidentHeld: false,
+      failures: opens ? job.failures + 1 : job.failures,
+      cancellable: opens ? ctx.program.options.incidentProcessCancellation : job.cancellable,
+    },
+  }));
 }
 
 /**

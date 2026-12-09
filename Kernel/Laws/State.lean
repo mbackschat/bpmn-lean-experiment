@@ -776,8 +776,13 @@ theorem triggers_await : (∀ detail, AwaitsTrigger (.timer detail)) ∧ (∀ de
     (∀ detail, AwaitsTrigger (.signal detail)) ∧ ∀ detail, AwaitsTrigger (.conditional detail) :=
   ⟨fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩⟩
 
+/-- `JobDetail.incidentOpen` restated: a job's incident is open at no retries, or held. -/
+theorem incidentOpen_eq (job : JobDetail) : job.incidentOpen = (job.retries == some 0 || job.incidentHeld) := by
+  simp only [JobDetail.incidentOpen]
+
 /-- An asynchronous continuation's job awaits its job input. -/
-theorem job_awaits (detail : JobDetail) : AwaitsTrigger (.job detail) := ⟨rfl, rfl⟩
+theorem job_awaits (detail : JobDetail) : AwaitsTrigger (.job detail) := by
+  cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_]
 
 theorem removeVariable_variables (state : State) (target : ScopeOccurrenceId) (name : String) :
     (state.removeVariable target name).variables = state.variables.modify target (·.erase name) := by

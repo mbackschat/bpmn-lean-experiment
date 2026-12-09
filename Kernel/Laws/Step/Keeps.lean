@@ -358,8 +358,9 @@ theorem transition_keeps (contract : HookContract hooks inv) (phases : BodyPhase
   · subst same
     cases command_ok ran with
     | completeUserTask open_ activity ran => exact contract.completeUserTask _ _ _ _ _ _ _ holds open_ activity ran
-    | retryIncident open_ incident ran => exact contract.retryIncident _ _ _ _ _ _ holds open_ incident ran
-    | cancelIncidentProcess ran => exact contract.cancelIncidentProcess _ _ _ _ _ holds ran
+    | retryIncident open_ incident ran => exact contract.retryIncident _ _ _ _ _ holds open_ incident ran
+    | retryJob open_ job ran => exact contract.setJobRetries _ _ _ _ _ _ holds open_ job ran
+    | cancelIncidentProcess ran => exact contract.cancelIncidentProcess _ _ _ holds ran
     | write queued => exact queued ▸ phases.queueWrite _ _ _ _ _ holds
     | remove queued => exact queued ▸ phases.queueRemove _ _ _ _ holds
   · subst same
@@ -367,7 +368,7 @@ theorem transition_keeps (contract : HookContract hooks inv) (phases : BodyPhase
     exact contract.effectResult _ _ _ _ _ holds open_ effect ran
   · subst same
     obtain ⟨_, _, found, ran⟩ := jobFailure_ok ran
-    exact contract.failJob _ _ _ _ _ holds (Laws.Hooks.itemDetail?_mem found) (Laws.Hooks.itemDetail?_view found) ran
+    exact contract.setJobRetries _ _ _ _ _ _ holds (Laws.Hooks.itemDetail?_mem found) (Laws.Hooks.itemDetail?_view found) ran
   · obtain ⟨_, _, picked, fired⟩ := fires _ _ ran
     rcases picked with open_ | ⟨_, delivered⟩
     · exact fireItem_keeps contract holds open_ fired
