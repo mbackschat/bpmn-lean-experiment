@@ -33,7 +33,15 @@ import {
   workCall,
   workResults,
   elementActivity,
+  elementBeginsImplicitly,
   elementEnvelope,
+  elementIsCompensationActivity,
+  elementOutgoing,
+  elementScope,
+  scopeKindStart,
+  elementJobStanding,
+  BranchSchedule,
+  type Element,
   multiInstanceCounterNames,
   candidateSplit,
   taskPriority,
@@ -189,6 +197,47 @@ export function jobs(fields: Envelope): string | null {
   if (cycles.some((list) => list.length > 1)) return "job.retryCycleRepeated";
   if (fields.exclusive !== null || (loop !== null && loop.exclusive !== null)) return "job.exclusive";
   if (cycles.some((list) => list.length > 0)) return "job.retryCycle";
+  return null;
+}
+
+/**
+ * Lean's `deferredContinuation`: an asynchronous continuation no job stands for, which the kernel runs inside the input
+ * that reaches it (`deferred` in `step/jobs.ts`, CIB-EXT-0027), is refused under `BranchSchedule.OrderInvariant` (DC8,
+ * owner decision 2026-12-09), where whether a closure fails after crossing it would depend on the order its units ran
+ * in. An effect host's `asyncBefore` stays admitted, as its effect's wait stands for CIB's job (CIB-EXT-0001).
+ */
+export function deferredContinuation(schedule: BranchSchedule, element: Element): string | null {
+  switch (schedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return null;
+    case BranchSchedule.OrderInvariant:
+      return deferredPosition(element);
+  }
+  return assertNever(schedule);
+}
+
+/**
+ * Lean's `deferredPosition`: the first position of the element whose mark no job stands for (`marks` in
+ * `state/journal.ts`): a Multi-Instance body's or instance's `asyncBefore`, then `asyncAfter`; a compensation
+ * handler's mark; an Event Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an
+ * `asyncAfter` with no outgoing flow.
+ */
+function deferredPosition(element: Element): string | null {
+  const envelope = elementEnvelope(element);
+  if (envelope === null) return null;
+  const loop = envelope.multiInstance;
+  const before = envelope.asyncBefore || (loop?.asyncBefore ?? false);
+  const after = envelope.asyncAfter || (loop?.asyncAfter ?? false);
+  // An effect host's `asyncBefore` stands no job of its own (`elementJobStanding`); its effect's wait stands for CIB's.
+  const standing = envelope.asyncBefore && elementJobStanding(element);
+  const scope = elementScope(element);
+  const eventSubProcess = scope !== null && scopeKindStart(scope[1].kind) !== null;
+  if (loop !== null && before) return "job.asynchronous.multiInstanceBefore";
+  if (loop !== null && after) return "job.asynchronous.multiInstanceAfter";
+  if (elementIsCompensationActivity(element) && (standing || after)) return "job.asynchronous.compensationHandler";
+  if (eventSubProcess && (before || after)) return "job.asynchronous.eventSubProcess";
+  if (standing && elementBeginsImplicitly(element)) return "job.asynchronous.implicitStart";
+  if (after && elementOutgoing(element).length === 0) return "job.asynchronous.noOutflow";
   return null;
 }
 

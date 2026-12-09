@@ -1014,7 +1014,8 @@ export function programTarget(program: Program, flow: FlowId): ElementId | null 
 /**
  * Lean's `Program.jobAnchorable`: whether a job's anchor may number on the job counter of `id`: no Event and no start
  * Event, which number on their own counter only, so no begin of a start Event's reservation names a job's anchor, and no
- * looping element, whose marks DC8 keeps refused.
+ * looping element, whose marks stand no job (`elementJobStanding`): the kernel crosses them inside the input, and
+ * admission refuses them under `orderInvariant` only (DC8, `deferredContinuation` in `admission/work.ts`).
  */
 export function programJobAnchorable(program: Program, id: ElementId): boolean {
   const element = programElement(program, id);

@@ -267,7 +267,9 @@ failures). Runs carry no bound, so `Step.settle`'s own refusal by its bounds is 
 a `settle` that fails where another schedule commits fails by its fuel or its work bound, and the work bound charges
 each micro-step the size of the whole state, so one schedule can exceed it where another commits (KD8 finding 1, an
 owner decision since K3 measured a closure's issued identities linear in its micro-steps, flat or growing). Not yet true of the kernel either: `Step.deferred` reads `State.crossed`, so whether a
-unit fails can depend on which boundary the schedule crossed first (probes P01 and P13; DC8, until J retires it). -/
+unit fails can depend on which boundary the schedule crossed first (probes P01 and P13). Under `orderInvariant`
+admission refuses every crossed mark but an effect host's `asyncBefore` (DC8, `Admission.Work.deferredContinuation`),
+which still crosses (T53). -/
 def FailureSideAgrees (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start : State) (committed : State × Step.RunLog)
     (outcome : Except Failure (State × Step.RunLog)),

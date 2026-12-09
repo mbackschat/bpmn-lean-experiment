@@ -755,8 +755,9 @@ def flow? (program : Program) (id : FlowId) : Option Flow :=
   program.flows.find? (·.id == id)
 
 /-- Whether a job's anchor may number on the job counter of `id`: no Event and no start Event, which number on their own
-counter only, so no begin of a start Event's reservation names a job's anchor, and no looping element, whose marks DC8
-keeps refused. -/
+counter only, so no begin of a start Event's reservation names a job's anchor, and no looping element, whose marks stand
+no job (`Element.jobStanding`): the kernel crosses them inside the input, and admission refuses them under
+`orderInvariant` only (DC8, `Admission.Work.deferredContinuation`). -/
 def jobAnchorable (program : Program) (id : ElementId) : Bool :=
   (program.element? id).all fun element =>
     element.event?.isNone && element.start?.isNone && element.envelope?.all (·.multiInstance.isNone)

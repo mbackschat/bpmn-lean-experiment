@@ -102,6 +102,34 @@ def jobs (envelope : Envelope) : Option String :=
   else if cycles.any (!·.isEmpty) then some "job.retryCycle"
   else none
 
+/-- The first position of the element whose mark no job stands for (`marks` in `Kernel.State.Journal`): a Multi-Instance
+body's or instance's `asyncBefore`, then `asyncAfter`; a compensation handler's mark; an Event Sub-Process's; the
+`asyncBefore` of an element its scope begins without a flow; an `asyncAfter` with no outgoing flow. -/
+def deferredPosition (element : Element) : Option String := do
+  let envelope ← element.envelope?
+  let loop := envelope.multiInstance
+  let before := envelope.asyncBefore || loop.any (·.asyncBefore)
+  let after := envelope.asyncAfter || loop.any (·.asyncAfter)
+  -- An effect host's `asyncBefore` stands no job of its own (`Element.jobStanding`); its effect's wait stands for CIB's.
+  let standing := envelope.asyncBefore && element.jobStanding
+  let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
+  if loop.isSome && before then some "job.asynchronous.multiInstanceBefore"
+  else if loop.isSome && after then some "job.asynchronous.multiInstanceAfter"
+  else if element.isCompensationActivity && (standing || after) then some "job.asynchronous.compensationHandler"
+  else if eventSubProcess && (before || after) then some "job.asynchronous.eventSubProcess"
+  else if standing && element.beginsImplicitly then some "job.asynchronous.implicitStart"
+  else if after && element.outgoing.isEmpty then some "job.asynchronous.noOutflow"
+  else none
+
+/-- An asynchronous continuation no job stands for, which the kernel runs inside the input that reaches it
+(`Step.deferred`, CIB-EXT-0027), is refused under `BranchSchedule.orderInvariant` (DC8, owner decision 2026-12-09),
+where whether a closure fails after crossing it would depend on the order its units ran in. An effect host's
+`asyncBefore` stays admitted, as its effect's wait stands for CIB's job (CIB-EXT-0001). -/
+def deferredContinuation (schedule : BranchSchedule) (element : Element) : Option String :=
+  match schedule with
+  | .declarationDepthFirst => none
+  | .orderInvariant => deferredPosition element
+
 /-- What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads, so each is refused
 while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
 (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable scope

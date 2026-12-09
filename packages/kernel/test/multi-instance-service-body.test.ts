@@ -224,11 +224,16 @@ test("the body's begin crosses the envelope's asyncBefore mark, not the loop's",
     { tag: "semanticFailure", code: "multi-instance-collection", cause: "model" });
 });
 
+/** `json` under `BranchSchedule.declarationDepthFirst`, the only schedule that admits a looping Activity's marks (DC8). */
+const depthFirst = (json: Json): Json => ({ ...json, options: { ...(json["options"] as Json), branchSchedule: "declarationDepthFirst" } });
+
 test("an instance's completion crosses the loop's asyncAfter mark", () => {
   const stimuli = [start(items("a")), result(1)];
   assert.deepEqual(journey(run(program({ failingAfter: true }), stimuli)).at(-1), ["result-1", "rolledBack", [1]]);
-  assert.deepEqual(journey(run(program({ failingAfter: true, loop: { asyncAfter: true } }), stimuli)).at(-1), ["result-1", "unsupported", [1]]);
-  assert.deepEqual(journey(run(program({ failingAfter: true, envelope: { asyncAfter: true } }), stimuli)).at(-1), ["result-1", "unsupported", [1]]);
+  assert.deepEqual(journey(run(depthFirst(program({ failingAfter: true, loop: { asyncAfter: true } })), stimuli)).at(-1),
+    ["result-1", "unsupported", [1]]);
+  assert.deepEqual(journey(run(depthFirst(program({ failingAfter: true, envelope: { asyncAfter: true } })), stimuli)).at(-1),
+    ["result-1", "unsupported", [1]]);
 });
 
 /** The sequential program under `CollectionRead.sequentialReread`, which the profile admits only without aggregation. */
@@ -264,6 +269,6 @@ test("a re-read shorter than the next index fails the completion, after the loop
   // runs in the after-job, where the kernel reproduces no failed continuation (CIB-INT-0043).
   const stimuli = [start(items("a", "b")), replace("shorten", items("a")), result(1)];
   assert.deepEqual(journey(run(reread(), stimuli)).at(-1), ["result-1", "rolledBack", [1]]);
-  assert.deepEqual(journey(run(reread({ loop: { asyncAfter: true } }), stimuli)).at(-1), ["result-1", "unsupported", [1]]);
+  assert.deepEqual(journey(run(depthFirst(reread({ loop: { asyncAfter: true } })), stimuli)).at(-1), ["result-1", "unsupported", [1]]);
   assert.deepEqual(journey(run(program({ mode: "sequential" }), stimuli)).at(-1), ["result-1", "committed", [2]]);
 });
