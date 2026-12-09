@@ -6,7 +6,7 @@
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "9df6ab8d2d13646f931592834bfef82d4dfc6c41171b724237dd265a1d33a959"
+    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -734,13 +734,13 @@
             "processInstanceId": "6",
             "elementId": "Validate",
             "incident": {
-              "publicIncidentId": "24",
+              "publicIncidentId": "31",
               "type": "failedJob",
               "configurationJobId": "13",
               "processInstanceId": "6",
               "elementId": "Validate",
-              "causeIncidentId": "24",
-              "rootCauseIncidentId": "24"
+              "causeIncidentId": "31",
+              "rootCauseIncidentId": "31"
             }
           }
         ]
@@ -757,13 +757,13 @@
             "processInstanceId": "6",
             "elementId": "Validate",
             "incident": {
-              "publicIncidentId": "24",
+              "publicIncidentId": "31",
               "type": "failedJob",
               "configurationJobId": "13",
               "processInstanceId": "6",
               "elementId": "Validate",
-              "causeIncidentId": "24",
-              "rootCauseIncidentId": "24"
+              "causeIncidentId": "31",
+              "rootCauseIncidentId": "31"
             }
           }
         ]
@@ -798,7 +798,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "36",
+            "publicJobId": "44",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -813,7 +813,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "41",
+            "publicJobId": "50",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -838,7 +838,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "52",
+            "publicJobId": "64",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -853,7 +853,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "57",
+            "publicJobId": "70",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,

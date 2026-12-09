@@ -6,7 +6,7 @@
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "9df6ab8d2d13646f931592834bfef82d4dfc6c41171b724237dd265a1d33a959"
+    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -586,7 +586,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "22",
+            "publicJobId": "23",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -601,7 +601,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "28",
+            "publicJobId": "31",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -626,7 +626,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "42",
+            "publicJobId": "48",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -641,20 +641,20 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "42",
+            "publicJobId": "48",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "7",
             "elementId": "Charge",
             "incident": {
-              "publicIncidentId": "53",
+              "publicIncidentId": "66",
               "type": "failedJob",
-              "configurationJobId": "42",
+              "configurationJobId": "48",
               "processInstanceId": "7",
               "elementId": "Charge",
-              "causeIncidentId": "53",
-              "rootCauseIncidentId": "53"
+              "causeIncidentId": "66",
+              "rootCauseIncidentId": "66"
             }
           }
         ]
@@ -664,7 +664,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "42",
+            "publicJobId": "48",
             "retries": 1,
             "executable": true,
             "dueDatePresent": false,
@@ -679,7 +679,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "61",
+            "publicJobId": "74",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,

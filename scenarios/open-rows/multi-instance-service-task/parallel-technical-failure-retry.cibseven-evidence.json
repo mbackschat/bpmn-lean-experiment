@@ -6,7 +6,7 @@
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "9df6ab8d2d13646f931592834bfef82d4dfc6c41171b724237dd265a1d33a959"
+    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -278,7 +278,7 @@
             "incident": null
           },
           {
-            "publicJobId": "22",
+            "publicJobId": "23",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -302,20 +302,20 @@
             "incident": null
           },
           {
-            "publicJobId": "22",
+            "publicJobId": "23",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "5",
             "elementId": "ServiceTask_Notify",
             "incident": {
-              "publicIncidentId": "27",
+              "publicIncidentId": "35",
               "type": "failedJob",
-              "configurationJobId": "22",
+              "configurationJobId": "23",
               "processInstanceId": "5",
               "elementId": "ServiceTask_Notify",
-              "causeIncidentId": "27",
-              "rootCauseIncidentId": "27"
+              "causeIncidentId": "35",
+              "rootCauseIncidentId": "35"
             }
           }
         ]
@@ -325,20 +325,20 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "22",
+            "publicJobId": "23",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "5",
             "elementId": "ServiceTask_Notify",
             "incident": {
-              "publicIncidentId": "27",
+              "publicIncidentId": "35",
               "type": "failedJob",
-              "configurationJobId": "22",
+              "configurationJobId": "23",
               "processInstanceId": "5",
               "elementId": "ServiceTask_Notify",
-              "causeIncidentId": "27",
-              "rootCauseIncidentId": "27"
+              "causeIncidentId": "35",
+              "rootCauseIncidentId": "35"
             }
           }
         ]
@@ -348,7 +348,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "22",
+            "publicJobId": "23",
             "retries": 1,
             "executable": true,
             "dueDatePresent": false,

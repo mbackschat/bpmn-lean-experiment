@@ -6,7 +6,7 @@
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "9df6ab8d2d13646f931592834bfef82d4dfc6c41171b724237dd265a1d33a959"
+    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -272,13 +272,13 @@
             "processInstanceId": "5",
             "elementId": "Fetch",
             "incident": {
-              "publicIncidentId": "27",
+              "publicIncidentId": "34",
               "type": "failedJob",
               "configurationJobId": "16",
               "processInstanceId": "5",
               "elementId": "Fetch",
-              "causeIncidentId": "27",
-              "rootCauseIncidentId": "27"
+              "causeIncidentId": "34",
+              "rootCauseIncidentId": "34"
             }
           }
         ]
@@ -303,7 +303,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "37",
+            "publicJobId": "44",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -318,20 +318,20 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "37",
+            "publicJobId": "44",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "5",
             "elementId": "Fetch",
             "incident": {
-              "publicIncidentId": "48",
+              "publicIncidentId": "63",
               "type": "failedJob",
-              "configurationJobId": "37",
+              "configurationJobId": "44",
               "processInstanceId": "5",
               "elementId": "Fetch",
-              "causeIncidentId": "48",
-              "rootCauseIncidentId": "48"
+              "causeIncidentId": "63",
+              "rootCauseIncidentId": "63"
             }
           }
         ]
@@ -341,7 +341,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "37",
+            "publicJobId": "44",
             "retries": 1,
             "executable": true,
             "dueDatePresent": false,

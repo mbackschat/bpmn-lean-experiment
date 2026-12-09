@@ -6,7 +6,7 @@
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "9df6ab8d2d13646f931592834bfef82d4dfc6c41171b724237dd265a1d33a959"
+    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -646,7 +646,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "36",
+            "publicJobId": "38",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -655,7 +655,7 @@
             "incident": null
           },
           {
-            "publicJobId": "35",
+            "publicJobId": "36",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -670,7 +670,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "36",
+            "publicJobId": "38",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -679,7 +679,7 @@
             "incident": null
           },
           {
-            "publicJobId": "35",
+            "publicJobId": "36",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -694,24 +694,24 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "36",
+            "publicJobId": "38",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "7",
             "elementId": "ServiceTask_Archive",
             "incident": {
-              "publicIncidentId": "65",
+              "publicIncidentId": "74",
               "type": "failedJob",
-              "configurationJobId": "36",
+              "configurationJobId": "38",
               "processInstanceId": "7",
               "elementId": "ServiceTask_Archive",
-              "causeIncidentId": "65",
-              "rootCauseIncidentId": "65"
+              "causeIncidentId": "74",
+              "rootCauseIncidentId": "74"
             }
           },
           {
-            "publicJobId": "35",
+            "publicJobId": "36",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,

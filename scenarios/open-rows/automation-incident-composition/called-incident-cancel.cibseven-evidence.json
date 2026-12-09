@@ -6,7 +6,7 @@
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "9df6ab8d2d13646f931592834bfef82d4dfc6c41171b724237dd265a1d33a959"
+    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -152,13 +152,13 @@
             "processInstanceId": "11",
             "elementId": "Dispatch",
             "incident": {
-              "publicIncidentId": "28",
+              "publicIncidentId": "35",
               "type": "failedJob",
               "configurationJobId": "14",
               "processInstanceId": "11",
               "elementId": "Dispatch",
-              "causeIncidentId": "28",
-              "rootCauseIncidentId": "28"
+              "causeIncidentId": "35",
+              "rootCauseIncidentId": "35"
             }
           }
         ]
