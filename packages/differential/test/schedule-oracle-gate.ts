@@ -41,7 +41,10 @@ export const checkedCodes: readonly string[] = ["flow.concurrentWrite", "flow.co
 
 type Element = Readonly<{ tag: string; id: string; payload: Json }>;
 
-/** A Conditional subscription: a catch Event's (`at` is the catch), or a boundary's (`at` is the boundary, `anchor` its host). */
+/**
+ * A Conditional subscription: a catch Event's (`at` is the catch), an Event Sub-Process start's (`at` is the start,
+ * `anchor` its Event Sub-Process), or a boundary's (`at` is the boundary, `anchor` its host).
+ */
 type Conditional = Readonly<{ at: string; anchor: string; boundary: boolean; interrupting: boolean; names: readonly string[]; presenceOnly: boolean }>;
 
 /** The facts the allowlist predicates read. */
@@ -52,7 +55,7 @@ export type Facts = Readonly<{
   /** Each boundary's id and its host's id. */
   hosts: ReadonlyMap<string, string>;
   conditionals: readonly Conditional[];
-  /** Each element with output mappings and the names they write. */
+  /** Each element with output mappings, its envelope's or a Call's, and the names they write. */
   writers: ReadonlyMap<string, readonly string[]>;
   /** The Activities with a Data Input Association, which hold while a source is unset. */
   heldReaders: ReadonlySet<string>;
@@ -60,9 +63,15 @@ export type Facts = Readonly<{
   heldBodies: readonly string[];
   /** The converging Parallel Gateways: two or more incoming flows. */
   joins: readonly string[];
-  /** The Signal catch Events and Signal boundaries: a catch's own id, a boundary's id. */
+  /** The Signal catch Events, Event Sub-Process starts and boundaries: a catch's or a start's own id, a boundary's id. */
   signalCatches: readonly string[];
 }>;
+
+/** The id of the Scope `id` lies in, or `null` at a process level. */
+const parentOf = (json: Json, id: string): string | null => {
+  const found = (json.elements as Json[]).map((element) => Object.values(element)[0] as Json).find((body) => (body.header as Json).id === id);
+  return ((found?.header as Json | undefined)?.parent as string | null | undefined) ?? null;
+};
 
 const elementOf = (json: Json): Element => {
   const [tag, body] = Object.entries(json)[0] as [string, Json];
@@ -89,11 +98,26 @@ export function factsOf(json: Json): Facts {
   const signalCatches: string[] = [];
   for (const element of elements) {
     const envelope = element.payload.envelope as Json | undefined;
-    const caught = conditionOf(((element.payload.role as Json | undefined)?.catch as Json | undefined)?.subscription as Json | undefined);
-    if (catchesSignal(((element.payload.role as Json | undefined)?.catch as Json | undefined)?.subscription as Json | undefined)) signalCatches.push(element.id);
+    // A catch Event's subscription, or an Event Sub-Process start's, whose anchor is its Event Sub-Process.
+    const own = (((element.payload.role as Json | undefined)?.catch as Json | undefined)?.subscription ?? element.payload.subscription) as Json | null | undefined;
+    const handler = element.tag === "start" ? ((elements.find((entry) => entry.id === parentOf(json, element.id))?.payload.kind as Json | undefined)
+      ?.eventSubProcess as Json | undefined) : undefined;
+    const anchor = handler === undefined ? element.id : parentOf(json, element.id)!;
+    const caught = conditionOf(own);
+    if (catchesSignal(own)) signalCatches.push(element.id);
     if (caught !== undefined) {
-      conditionals.push({ at: element.id, anchor: element.id, boundary: false, interrupting: true, names: namesRead(caught), presenceOnly: presenceOnly(caught) });
+      conditionals.push({
+        at: element.id, anchor, boundary: false, interrupting: handler === undefined ? true : handler.interrupting as boolean,
+        names: namesRead(caught), presenceOnly: presenceOnly(caught),
+      });
     }
+    // A Call's outputs are copies, each wrapping its mapping.
+    const called = (((element.payload.work as Json | undefined)?.call as Json | undefined)?.payload as Json | undefined)?.outputs as Json[] | undefined;
+    const copied = (called ?? []).flatMap((entry) => {
+      const target = ((entry.copy as Json | undefined)?.mapping as Json | undefined)?.target;
+      return typeof target === "string" ? [target] : [];
+    });
+    if (copied.length > 0) writers.set(element.id, copied);
     if (envelope === undefined) continue;
     for (const attached of (envelope.boundaries as Json[] | undefined) ?? []) {
       hosts.set(attached.id as string, element.id);
@@ -106,7 +130,7 @@ export function factsOf(json: Json): Facts {
       });
     }
     const outputs = ((envelope.outputs as Json[] | undefined) ?? []).map((entry) => entry.target as string);
-    if (outputs.length > 0) writers.set(element.id, outputs);
+    if (outputs.length > 0) writers.set(element.id, [...(writers.get(element.id) ?? []), ...outputs]);
     if (JSON.stringify(envelope.inputs ?? []).includes("\"dataAssociation\"")) heldReaders.add(element.id);
     const loop = envelope.multiInstance as Json | null | undefined;
     if (holds && loop != null && namesRead(loop.count).length > 0) heldBodies.push(element.id);

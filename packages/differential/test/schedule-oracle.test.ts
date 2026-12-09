@@ -235,6 +235,7 @@ const generatedBounds: Bounds = { depth: 2, cap: 720, total: 5_000 };
 test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generatedSeed)} hold no admitted race`, (t) => {
   const tally = new Map<string, number>();
   const failures: string[] = [];
+  const codes = new Map<string | null, number>();
   let checked = 0;
   let races = 0;
   for (const shape of shapes(generatedSeed, generatedCount)) {
@@ -243,6 +244,7 @@ test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generat
     const verdict = checkModel(shape.json, generatedBounds);
     const { action, allowlisted } = classify(shape.json, code, verdict);
     checked += 1;
+    codes.set(code, (codes.get(code) ?? 0) + 1);
     if (verdict.tier === RaceTier.Data || verdict.tier === RaceTier.Journal) races += 1;
     tally.set(action, (tally.get(action) ?? 0) + 1);
     if (action === Action.Fail) failures.push(`${shape.tag}: ${verdict.tier} race on ${verdict.racing ?? ""}`);
@@ -253,5 +255,6 @@ test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generat
   // A lane whose shapes never race, or whose commands never reach a choice, would pass vacuously.
   assert.ok(checked >= generatedCount / 2, `only ${String(checked)} shapes reached the oracle`);
   assert.ok(races > 0, "no generated shape raced in any order");
+  for (const code of checkedCodes) assert.ok((codes.get(code) ?? 0) > 0, `no generated shape was refused with ${code}`);
   assert.deepEqual(failures, []);
 });

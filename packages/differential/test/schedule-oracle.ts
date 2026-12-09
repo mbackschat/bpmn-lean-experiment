@@ -181,7 +181,7 @@ export function namesRead(value: unknown): string[] {
   return [...found].sort();
 }
 
-/** Read off the wire form: `namesRead`, output targets as writes, collections, and each equality's first literal. */
+/** Read off the wire form: `namesRead`, output targets (a Call's copies' too) as writes, collections, and each equality's first literal. */
 export function vocabularyOf(json: unknown): Vocabulary {
   const writes = new Set<string>();
   const collections = new Set<string>();
@@ -197,7 +197,11 @@ export function vocabularyOf(json: unknown): Vocabulary {
       const collected = ((object?.items as Json | undefined)?.variable as Json | undefined)?.name;
       if (field === "collection" && typeof collected === "string") collections.add(collected);
       if (field === "outputs" && Array.isArray(inner)) {
-        for (const entry of inner) if (typeof (entry as Json).target === "string") writes.add((entry as Json).target as string);
+        for (const entry of inner) {
+          // A Call's outputs are copies, each wrapping its mapping.
+          const target = (entry as Json).target ?? (((entry as Json).copy as Json | undefined)?.mapping as Json | undefined)?.target;
+          if (typeof target === "string") writes.add(target);
+        }
       }
       walk(inner);
     }
