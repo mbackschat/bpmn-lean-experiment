@@ -108,7 +108,7 @@ export type RowContext = Readonly<{
   stages: ReadonlySet<string>; registerIds: ReadonlySet<string>; pendingTags: ReadonlySet<string>; rules: ReadonlySet<string>;
 }>;
 
-/** Check (a): verdicts, stages, exclusion classes, register and rule citations, the d2 fixture cell, the d5 subset. */
+/** Check (a): verdicts, stages, exclusion classes, register and rule citations, the d2 fixture cell, the d5 subset, no open scope question. */
 export function rowFindings(rows: readonly Row[], ctx: RowContext): string[] {
   const findings: string[] = [];
   const cited = new Set<string>();
@@ -123,6 +123,8 @@ export function rowFindings(rows: readonly Row[], ctx: RowContext): string[] {
       findings.push(`${at}: runtime state ${row.verdict} without a fixture cell`);
     }
     if (row.denominator === "d5" && !subsetPrefix.test(row.reason)) findings.push(`${at}: a d5 reason starts with its subset (subset=exec, desc or nocib)`);
+    // An owner-parked question reads `SCOPE O-S-n (owner-parked, …)`; a CIB name such as `TRANSITION_CREATE_SCOPE:` is no mark.
+    if (/(?<![\w-])SCOPE:/u.test(currentReason(row.reason))) findings.push(`${at}: an open scope question (SCOPE:), which the root decides before it lands`);
     const klass = exclusionClassOf(row.reason);
     if (row.verdict === "excluded" && klass === null) findings.push(`${at}: excluded without a class of the closed list`);
     if (row.verdict === "excluded" && klass === "register-classified") {

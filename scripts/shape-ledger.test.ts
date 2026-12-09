@@ -39,7 +39,7 @@ test("every fixture a row names exists", () => {
   assert.deepEqual(fixtureFindings(ledger.rows, (file) => existsSync(path.join(repositoryRoot, file))), []);
 });
 
-test("a malformed file, an unknown verdict, stage, class, register entry or rule turns the row check red", () => {
+test("a malformed file, an unknown verdict, stage, class, register entry or rule, or an open scope question turns the row check red", () => {
   const header = "denominator\tkey\tverdict\tstage\ttarget\tfixture\treason\tevidence";
   const parsed = parseLedgerFile("x.tsv", "d4", `${header}\nd4\tB\tgap\tS\t-\t-\tr\te\nd4\tA\tgap\tS\t-\t-\tr\te\nd3\tC\tgap\tS\t-\t-\tr\n`);
   assert.deepEqual(parsed.findings, [
@@ -57,6 +57,7 @@ test("a malformed file, an unknown verdict, stage, class, register entry or rule
     { ...excluded, reason: "register-classified: CIB-LIM-0999 classifies it" },
     { ...excluded, reason: "register-classified: register-entry-pending Q9" },
     { ...excluded, reason: "product-exclusion [D99]: multi-tenancy" },
+    { ...gap, reason: "SCOPE: recommend P2. Prior classification: SCOPE: an older question" },
     { ...rowOf("AcquirableJobEntity.lockOwner"), verdict: "mapped", target: "Kernel/State/Wait.lean JobDetail", fixture: "-" },
   ];
   const at = (row: Row): string => `${row.file}:${row.line} ${row.key}`;
@@ -70,6 +71,7 @@ test("a malformed file, an unknown verdict, stage, class, register entry or rule
     `${at(excluded)}: cites CIB-LIM-0999, which the register does not hold`,
     `${at(excluded)}: pending register entry Q9 is not listed in pending-register-entries.tsv`,
     `${at(excluded)}: cites rule D99, which the README's rule table does not list`,
+    `${at(gap)}: an open scope question (SCOPE:), which the root decides before it lands`,
     `${at(rowOf("AcquirableJobEntity.lockOwner"))}: runtime state mapped without a fixture cell`,
     ...[...context.pendingTags].map((tag) => `pending register entry ${tag}: no row cites it`),
   ]);
