@@ -102,8 +102,8 @@ def beginReads (program : Program) (element : Element) : NameSet :=
   ((element.envelope?.map fun envelope =>
     (mappingReads envelope.inputs).union { all := envelope.multiInstance.isSome }).getD {}).union (workReads program element)
 
-/-- The value copies a Call maps into its called instance, none for other work: the one extraction admission, the runtime
-and the laws share. -/
+/-- The value copies a Call maps into its called instance, none for other work: the extraction admission, `releaseReads`
+and the laws share; `Feature.Work.Call.invoke` maps the same set, `copiedMappings work.inputs`. -/
 def callInputs (element : Element) : List Mapping :=
   ((element.activity?.bind fun (_, payload) => payload.work.call?).map fun work => copiedMappings work.inputs).getD []
 

@@ -155,8 +155,8 @@ export function beginReads(program: Program, element: Element): NameSet {
 }
 
 /**
- * The value copies a Call maps into its called instance, none for other work: the one extraction admission, the runtime
- * and the laws share.
+ * The value copies a Call maps into its called instance, none for other work: the extraction admission, `releaseReads`
+ * and the laws share; `invoke` maps the same set, `copiedMappings(work.inputs)`.
  */
 export function callInputs(element: Element): readonly Mapping[] {
   const activity = elementActivity(element);
