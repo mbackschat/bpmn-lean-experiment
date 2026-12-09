@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "error-called-child-finance-unlisted-code",
-    "sha256": "7e31d0b8ad0ec9edfab4cc214fba949737bf9c4831eeba0a712499809dab0509"
+    "sha256": "f8906399e44c1c03e6119bd735b87e0b14666485be86c407056fe638bdbd3e14"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
+    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -157,9 +157,54 @@
             "activation": 1,
             "protocol": "urn:bpmn-lean:effect:probe-v1",
             "handler": "bpmnLeanEffectHandler",
-            "retries": 2,
-            "executable": true,
+            "retries": 0,
+            "executable": false,
             "dueDatePresent": false
+          }
+        ]
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start-process",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
+      },
+      {
+        "afterCommandId": "prepare-finance",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "29",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "15",
+            "elementId": "Assess",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-assess-finance",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "29",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false,
+            "processInstanceId": "15",
+            "elementId": "Assess",
+            "incident": {
+              "publicIncidentId": "50",
+              "type": "failedJob",
+              "configurationJobId": "29",
+              "processInstanceId": "15",
+              "elementId": "Assess",
+              "causeIncidentId": "50",
+              "rootCauseIncidentId": "50"
+            }
           }
         ]
       }
@@ -178,7 +223,16 @@
         "state": "ACTIVE"
       }
     ],
-    "effectExecutions": []
+    "effectExecutions": [
+      {
+        "afterCommandId": "fail-assess-finance",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": 2
+      }
+    ]
   },
   "projection": {
     "id": "canonical-scenario-result"
@@ -186,7 +240,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "rolledBack"
+      "outcome": "committed"
     },
     "trace": [
       {
@@ -365,7 +419,7 @@
       {
         "kind": "command",
         "commandId": "fail-assess-finance",
-        "outcome": "rolledBack"
+        "outcome": "committed"
       },
       {
         "kind": "state",
@@ -404,14 +458,18 @@
               "sourceSha256": null
             },
             "detail": {
-              "kind": "effect",
-              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
-              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
-              "arguments": [],
-              "failures": 0,
-              "send": null
+              "kind": "incident",
+              "effect": {
+                "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+                "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+                "arguments": [],
+                "failures": 1,
+                "send": null
+              },
+              "generation": 1,
+              "cancellable": true
             },
-            "input": "effectResult"
+            "input": "command"
           },
           {
             "id": {

@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "error-unhandled-outcomes-root-last-path-with-outputs",
-    "sha256": "7bd2549c8258fdb2424e7b8356feaf44f41263d42dc00e5e0a8ca4482cf7bd42"
+    "sha256": "98542a1041e76df9bcea0b3d777344c07496555cc5edce057f3ec0c6d6dfdac3"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
+    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -75,9 +75,49 @@
             "activation": 1,
             "protocol": "urn:bpmn-lean:effect:probe-v1",
             "handler": "bpmnLeanEffectHandler",
-            "retries": 2,
-            "executable": true,
+            "retries": 0,
+            "executable": false,
             "dueDatePresent": false
+          }
+        ]
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "7",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Reserve",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-fail-reserve",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "7",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Reserve",
+            "incident": {
+              "publicIncidentId": "28",
+              "type": "failedJob",
+              "configurationJobId": "7",
+              "processInstanceId": "5",
+              "elementId": "Reserve",
+              "causeIncidentId": "28",
+              "rootCauseIncidentId": "28"
+            }
           }
         ]
       }
@@ -92,7 +132,16 @@
         "state": "ACTIVE"
       }
     ],
-    "effectExecutions": []
+    "effectExecutions": [
+      {
+        "afterCommandId": "s02-fail-reserve",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": 2
+      }
+    ]
   },
   "projection": {
     "id": "canonical-scenario-result"
@@ -100,7 +149,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "rolledBack"
+      "outcome": "committed"
     },
     "trace": [
       {
@@ -141,7 +190,7 @@
       {
         "kind": "command",
         "commandId": "s02-fail-reserve",
-        "outcome": "rolledBack"
+        "outcome": "committed"
       },
       {
         "kind": "state",
@@ -158,14 +207,18 @@
             },
             "definition": null,
             "detail": {
-              "kind": "effect",
-              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
-              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
-              "arguments": [],
-              "failures": 0,
-              "send": null
+              "kind": "incident",
+              "effect": {
+                "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+                "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+                "arguments": [],
+                "failures": 1,
+                "send": null
+              },
+              "generation": 1,
+              "cancellable": true
             },
-            "input": "effectResult"
+            "input": "command"
           }
         ]
       }

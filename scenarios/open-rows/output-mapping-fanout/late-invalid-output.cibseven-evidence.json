@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "output-mapping-fanout-late-invalid-output",
-    "sha256": "15640b3a7cbb7cf2c2bd03e76f3a6daf82eabcd7ef7951892b24cf7366918bf6"
+    "sha256": "71ccba16e5dd171dc89c42e9fa271d430cc8f01921198b3ca2ce15e0c617e193"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
+    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -91,9 +91,49 @@
             "activation": 1,
             "protocol": "urn:bpmn-lean:effect:probe-v1",
             "handler": "bpmnLeanEffectHandler",
-            "retries": 2,
-            "executable": true,
+            "retries": 0,
+            "executable": false,
             "dueDatePresent": false
+          }
+        ]
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Compute",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "result-compute",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Compute",
+            "incident": {
+              "publicIncidentId": "51",
+              "type": "failedJob",
+              "configurationJobId": "12",
+              "processInstanceId": "5",
+              "elementId": "ServiceTask_Compute",
+              "causeIncidentId": "51",
+              "rootCauseIncidentId": "51"
+            }
           }
         ]
       }
@@ -108,7 +148,16 @@
         "state": "ACTIVE"
       }
     ],
-    "effectExecutions": []
+    "effectExecutions": [
+      {
+        "afterCommandId": "result-compute",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": 2
+      }
+    ]
   },
   "projection": {
     "id": "canonical-scenario-result"
@@ -116,7 +165,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "rolledBack"
+      "outcome": "committed"
     },
     "trace": [
       {
@@ -165,7 +214,7 @@
       {
         "kind": "command",
         "commandId": "result-compute",
-        "outcome": "rolledBack"
+        "outcome": "committed"
       },
       {
         "kind": "state",
@@ -190,14 +239,18 @@
             },
             "definition": null,
             "detail": {
-              "kind": "effect",
-              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
-              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
-              "arguments": [],
-              "failures": 0,
-              "send": null
+              "kind": "incident",
+              "effect": {
+                "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+                "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+                "arguments": [],
+                "failures": 1,
+                "send": null
+              },
+              "generation": 1,
+              "cancellable": true
             },
-            "input": "effectResult"
+            "input": "command"
           }
         ]
       }

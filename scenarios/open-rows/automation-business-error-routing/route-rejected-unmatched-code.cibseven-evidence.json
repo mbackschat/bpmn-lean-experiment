@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "automation-business-error-routing-route-rejected-unmatched-code",
-    "sha256": "1b1e98575a73ee465e507ced47e2bde3438692b0b46adee13f063ecc7e08f1dd"
+    "sha256": "34196ef7fd5615de9e251b0cff2cdc4954eed4d5399127243c1e29ed27f41f29"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
+    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -91,9 +91,49 @@
             "activation": 1,
             "protocol": "urn:bpmn-lean:effect:probe-v1",
             "handler": "bpmnLeanEffectHandler",
-            "retries": 2,
-            "executable": true,
+            "retries": 0,
+            "executable": false,
             "dueDatePresent": false
+          }
+        ]
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "8",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Validate",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "reject-validate",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "8",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Validate",
+            "incident": {
+              "publicIncidentId": "32",
+              "type": "failedJob",
+              "configurationJobId": "8",
+              "processInstanceId": "5",
+              "elementId": "Validate",
+              "causeIncidentId": "32",
+              "rootCauseIncidentId": "32"
+            }
           }
         ]
       }
@@ -108,7 +148,16 @@
         "state": "ACTIVE"
       }
     ],
-    "effectExecutions": []
+    "effectExecutions": [
+      {
+        "afterCommandId": "reject-validate",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": 2
+      }
+    ]
   },
   "projection": {
     "id": "canonical-scenario-result"
@@ -116,7 +165,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "rolledBack"
+      "outcome": "committed"
     },
     "trace": [
       {
@@ -165,7 +214,7 @@
       {
         "kind": "command",
         "commandId": "reject-validate",
-        "outcome": "rolledBack"
+        "outcome": "committed"
       },
       {
         "kind": "state",
@@ -190,14 +239,18 @@
             },
             "definition": null,
             "detail": {
-              "kind": "effect",
-              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
-              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
-              "arguments": [],
-              "failures": 0,
-              "send": null
+              "kind": "incident",
+              "effect": {
+                "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+                "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+                "arguments": [],
+                "failures": 1,
+                "send": null
+              },
+              "generation": 1,
+              "cancellable": true
             },
-            "input": "effectResult"
+            "input": "command"
           }
         ]
       }

@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "business-rule-hit-policies-after-timer-failure",
-    "sha256": "5d97783125672c02a8eba7786049cb9968ee9eb85a6eaa724c79a812a34bd774"
+    "sha256": "50ec4dab5885ce35bc90953ab0aa0717997dc31ed058b7a1718242afc67e24eb"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
+    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -94,6 +94,28 @@
         ]
       }
     ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fire-cooling-off",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "36",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": true,
+            "processInstanceId": "29",
+            "elementId": "CoolingOff",
+            "incident": null
+          }
+        ]
+      }
+    ],
     "historicProcessStates": [
       {
         "afterCommandId": "start",
@@ -111,7 +133,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "rolledBack"
+      "outcome": "committed"
     },
     "trace": [
       {
@@ -164,7 +186,7 @@
       {
         "kind": "command",
         "commandId": "fire-cooling-off",
-        "outcome": "rolledBack"
+        "outcome": "committed"
       },
       {
         "kind": "state",

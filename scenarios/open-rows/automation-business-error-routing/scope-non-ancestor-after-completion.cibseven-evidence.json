@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "automation-business-error-routing-scope-non-ancestor-after-completion",
-    "sha256": "a1fa2881cbbaf2c1c0feadea958c629ec4ad05aa9a6e1569560a19ad18c72db6"
+    "sha256": "d1cd11c5c8887f4ca8b74fe50d8c0ba0f629012129ffb029a585e7efc9ab8024"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "b99768c023a015eb2f8e700d8eadd62e449a9f13dfaa14ddb3992fe6794e150d"
+    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -141,9 +141,64 @@
             "activation": 1,
             "protocol": "urn:bpmn-lean:effect:probe-v1",
             "handler": "bpmnLeanEffectHandler",
-            "retries": 2,
-            "executable": true,
+            "retries": 0,
+            "executable": false,
             "dueDatePresent": false
+          }
+        ]
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "6",
+            "elementId": "Check",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-check",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "20",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "6",
+            "elementId": "Decide",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "refuse-decide",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "20",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false,
+            "processInstanceId": "6",
+            "elementId": "Decide",
+            "incident": {
+              "publicIncidentId": "45",
+              "type": "failedJob",
+              "configurationJobId": "20",
+              "processInstanceId": "6",
+              "elementId": "Decide",
+              "causeIncidentId": "45",
+              "rootCauseIncidentId": "45"
+            }
           }
         ]
       }
@@ -165,11 +220,19 @@
     "effectExecutions": [
       {
         "afterCommandId": "complete-check",
-        "schedule": "plainSuccess",
+        "schedule": "incidentReportRetrySuccess",
         "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": null
+      },
+      {
+        "afterCommandId": "refuse-decide",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 4,
+        "mutations": 1,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": 2
       }
     ]
   },
@@ -179,7 +242,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "rolledBack"
+      "outcome": "committed"
     },
     "trace": [
       {
@@ -274,7 +337,7 @@
       {
         "kind": "command",
         "commandId": "refuse-decide",
-        "outcome": "rolledBack"
+        "outcome": "committed"
       },
       {
         "kind": "state",
@@ -306,14 +369,18 @@
             },
             "definition": null,
             "detail": {
-              "kind": "effect",
-              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
-              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
-              "arguments": [],
-              "failures": 0,
-              "send": null
+              "kind": "incident",
+              "effect": {
+                "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+                "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+                "arguments": [],
+                "failures": 1,
+                "send": null
+              },
+              "generation": 1,
+              "cancellable": true
             },
-            "input": "effectResult"
+            "input": "command"
           }
         ]
       }

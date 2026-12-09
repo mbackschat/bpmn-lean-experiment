@@ -1,0 +1,675 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "continuation-job-failure-after-event-subprocess-timer",
+    "sha256": "6d42c22e435fde5d99b7e58cf685dcd7014698388a469692f08b4200fb7e2fe4"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "fire-tick-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 10000,
+        "variables": []
+      },
+      {
+        "afterCommandId": "fire-tick-1-again",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 10000,
+        "variables": []
+      },
+      {
+        "afterCommandId": "fire-tick-1-third",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 10000,
+        "variables": []
+      },
+      {
+        "afterCommandId": "fire-tick-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 20000,
+        "variables": []
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "Review",
+            "name": "Review"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-1",
+        "tasks": [
+          {
+            "elementId": "Review",
+            "name": "Review"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-1-again",
+        "tasks": [
+          {
+            "elementId": "Review",
+            "name": "Review"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-1-third",
+        "tasks": [
+          {
+            "elementId": "Review",
+            "name": "Review"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-2",
+        "tasks": [
+          {
+            "elementId": "Review",
+            "name": "Review"
+          }
+        ]
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": [
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 10000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-1",
+        "jobs": [
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 10000,
+            "executable": true
+          },
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 20000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-1-again",
+        "jobs": [
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 10000,
+            "executable": true
+          },
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 20000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-1-third",
+        "jobs": [
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 10000,
+            "executable": false
+          },
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 20000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-2",
+        "jobs": [
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 10000,
+            "executable": false
+          },
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 20000,
+            "executable": true
+          },
+          {
+            "elementId": "Tick",
+            "dueDateDeltaMs": 30000,
+            "executable": false
+          }
+        ]
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fire-tick-1",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "6",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": true,
+            "processInstanceId": "5",
+            "elementId": "Tick",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-1-again",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "6",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": true,
+            "processInstanceId": "5",
+            "elementId": "Tick",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-1-third",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "6",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": true,
+            "processInstanceId": "5",
+            "elementId": "Tick",
+            "incident": {
+              "publicIncidentId": "40",
+              "type": "failedJob",
+              "configurationJobId": "6",
+              "processInstanceId": "5",
+              "elementId": "Tick",
+              "causeIncidentId": "40",
+              "rootCauseIncidentId": "40"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-tick-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "19",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": true,
+            "processInstanceId": "5",
+            "elementId": "Tick",
+            "incident": null
+          },
+          {
+            "publicJobId": "6",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": true,
+            "processInstanceId": "5",
+            "elementId": "Tick",
+            "incident": {
+              "publicIncidentId": "40",
+              "type": "failedJob",
+              "configurationJobId": "6",
+              "processInstanceId": "5",
+              "elementId": "Tick",
+              "causeIncidentId": "40",
+              "rootCauseIncidentId": "40"
+            }
+          }
+        ]
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fire-tick-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fire-tick-1-again",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fire-tick-1-third",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fire-tick-2",
+        "state": "ACTIVE"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 10000,
+              "recurrence": {
+                "periodMs": 10000,
+                "cron": null,
+                "remaining": 3
+              }
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fire-tick-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 10000,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 10000,
+              "recurrence": {
+                "periodMs": 10000,
+                "cron": null,
+                "remaining": 3
+              }
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 20000,
+              "recurrence": {
+                "periodMs": 10000,
+                "cron": null,
+                "remaining": 2
+              }
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fire-tick-1-again",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 10000,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 10000,
+              "recurrence": {
+                "periodMs": 10000,
+                "cron": null,
+                "remaining": 3
+              }
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 20000,
+              "recurrence": {
+                "periodMs": 10000,
+                "cron": null,
+                "remaining": 2
+              }
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fire-tick-1-third",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 10000,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "incident",
+              "timer": {
+                "deadlineMs": 10000,
+                "recurrence": {
+                  "periodMs": 10000,
+                  "cron": null,
+                  "remaining": 3
+                }
+              },
+              "generation": 1,
+              "cancellable": true
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 20000,
+              "recurrence": {
+                "periodMs": 10000,
+                "cron": null,
+                "remaining": 2
+              }
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fire-tick-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 20000,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "incident",
+              "timer": {
+                "deadlineMs": 10000,
+                "recurrence": {
+                  "periodMs": 10000,
+                  "cron": null,
+                  "remaining": 3
+                }
+              },
+              "generation": 1,
+              "cancellable": true
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 20000,
+              "recurrence": {
+                "periodMs": 10000,
+                "cron": null,
+                "remaining": 2
+              }
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Tick",
+              "activation": 3
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 30000,
+              "recurrence": {
+                "periodMs": 10000,
+                "cron": null,
+                "remaining": 1
+              }
+            },
+            "input": "timerFire"
+          }
+        ]
+      }
+    ]
+  }
+}
