@@ -27,6 +27,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [REWRITE-2-PROPOSAL.md](REWRITE-2-PROPOSAL.md) | Owner and the root; the rewrite-2 preparation: every costly topic to the goal with verified evidence, unmeasured estimates, reuse and document verdicts and pending decisions |
 | [PRACTICAL-CIB7-COVERAGE-TARGET.md](PRACTICAL-CIB7-COVERAGE-TARGET.md) | Owner and contributors; the accepted milestone toward Product 2: per row its outcome with decisive acceptance, prerequisites and state |
 | [THIRD-PARTY-MODEL-CENSUS-LEDGER.md](THIRD-PARTY-MODEL-CENSUS-LEDGER.md) | Owner and the root; the goal's 109-model census: its pinned input, method and each model's classification at the last stage closure |
+| [shape-ledger/README.md](shape-ledger/README.md) | The root and stage S reviewers; the shape completeness ledger: every item of CIB's parser reads, persisted state, jobs and operations, public API and the BPMN schema, classified against the kernel's shape, with its guard |
 | [PROJECT-DESIGN.md](PROJECT-DESIGN.md) | Contributors and stakeholders; mission, layering, authority and assurance roles, scope and milestones |
 | [BPMN-CONFORMANCE-TARGET.md](BPMN-CONFORMANCE-TARGET.md) | Semantic contributors and stakeholders; the OMG conformance goal and the normative clauses it requires |
 | [BPMN-REQUIREMENT-LEDGER.md](BPMN-REQUIREMENT-LEDGER.md) | Semantic contributors and stakeholders; reviewed BPMN Process Execution requirements and their dispositions |
