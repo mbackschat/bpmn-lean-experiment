@@ -14,7 +14,7 @@ import { withScriptResults } from "@bpmn-lean/temporal-host/testing";
 
 import { scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";
-import { Action, checkedCodes, classify } from "./schedule-oracle-gate.ts";
+import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
 import { checkModel, everyOrder, programOf, RaceTier, type Bounds, type Stimulus } from "./schedule-oracle.ts";
 import { shapes } from "./schedule-oracle-shapes.ts";
 
@@ -39,11 +39,12 @@ test("schedule oracle (hosted): generated shapes from rotating seeds hold no adm
   while (performance.now() < deadline) {
     for (const shape of shapes(seed, perSeed)) {
       if (performance.now() >= deadline) break;
-      const code = admit(programOf(shape.json));
+      const admission = admissionOf(programOf(shape.json));
+      const { code } = admission;
       if (code !== null && !checkedCodes.includes(code)) continue;
       // The deadline stops a shape mid-enumeration, so the hunt overruns its budget by at most one order's run.
       const verdict = checkModel(shape.json, { ...generatedBounds, deadline });
-      const { action, allowlisted } = classify(shape.json, code, verdict);
+      const { action, allowlisted } = classify(shape.json, admission, verdict);
       checked += 1;
       if (verdict.truncated && performance.now() >= deadline) t.diagnostic(`deadline, seed ${String(seed)}: stopped ${shape.tag} mid-enumeration`);
       const key = action === Action.Allowlisted ? `${action}: ${allowlisted.join(", ")}` : action;
