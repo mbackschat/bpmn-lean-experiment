@@ -172,7 +172,7 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
           <HostRestrictionTable kind={HostRestrictionKind.Restriction} caption="Hosted engine — restrictions and limits" />
         </section>
         <section className={styles.families} aria-label="Hosted engine caller errors">
-          <p>The hosted engine also refuses a request that contradicts what it already holds. These are errors in the request, not limits on what a process may do, so no issue tracks them: correcting the request resolves them.</p>
+          <p>The hosted engine also refuses a request that contradicts what it already holds or what its operator configured it to serve. These are errors in the request or the configuration, not limits on what a process may do, so no issue tracks them: correcting the request or the configuration resolves them.</p>
           <HostRestrictionTable kind={HostRestrictionKind.CallerError} caption="Hosted engine — errors in a request" />
         </section>
         <section className={styles.families} aria-label="Hosted engine transient refusals">

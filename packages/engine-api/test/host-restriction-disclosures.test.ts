@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { engineCrossDeploymentCallCode } from "@bpmn-lean/engine-api";
+import { engineCrossDeploymentCallCode, engineHostRefusalCodes } from "@bpmn-lean/engine-api";
 import {
   CapacityBound, capacityCode, chainCapacity, configurationConflictCode, deploymentRequestConflictCode, handOffsWaitingCode,
   keyShardCapacity, populationCapacity, queueFullCode, registryCapacity,
@@ -36,33 +36,77 @@ async function statusMapRows(): Promise<ReadonlyArray<StatusMapRow>> {
 
 const capacityCodes = Object.values(CapacityBound).map(capacityCode);
 
-/** The host code families an adopter meets from the population and the chains, which the host's sources own. */
-const hostFamily = /^host\.(?:population|capacity)\./u;
-
-type HostCodes = Readonly<{ emitted: ReadonlySet<string>; unreferenced: ReadonlySet<string> }>;
-
 /**
- * Every `host.population.` and `host.capacity.` code the host's sources can emit: a population code is a constant the
- * sources write as a string literal, emitted only where code outside its definition names it, and a capacity code is a
- * refused bound's (`capacityCode`), formed from its name. An import or a re-export names a constant without emitting it.
+ * The packages whose sources may emit a `host.` code: every package's `src`, read recursively, the engine API's among
+ * them, so a code added anywhere meets this guard.
  */
-async function hostCodes(): Promise<HostCodes> {
-  const sources = new URL("../../temporal-host/src/", import.meta.url);
-  const names = (await readdir(sources)).filter((name) => name.endsWith(".ts"));
-  const texts = await Promise.all(names.map(async (name) => readFile(new URL(name, sources), "utf8")));
-  const uses = texts.join("\n").replaceAll(/^(?:import|export)\s[^;]*?\sfrom\s"[^"]+";/gmsu, "");
-  const emitted = new Set(capacityCodes);
-  const unreferenced = new Set<string>();
-  for (const [, constant, code] of texts.flatMap((text) =>
-    [...text.matchAll(/(?:\bconst\s+(\w+)\s*(?::[^=]+)?=\s*)?"(host\.(?:population|capacity)\.\w+)"/gu)])) {
-    if (code === undefined) continue;
-    const named = constant === undefined || (uses.match(new RegExp(`\\b${constant}\\b`, "gu")) ?? []).length > 1;
-    (named ? emitted : unreferenced).add(code);
+const packagesRoot = new URL("../../", import.meta.url);
+
+/** One source file, its comments removed and its string literals kept, any quoting. */
+type Source = Readonly<{ path: string; text: string }>;
+
+/** String literals of any quoting, then the comments a code would hide in: removing only the comments keeps the strings. */
+const tokens = /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//gu;
+
+async function packageSources(): Promise<readonly Source[]> {
+  const packages = await readdir(packagesRoot, { withFileTypes: true });
+  const sources: Source[] = [];
+  for (const entry of packages.filter((each) => each.isDirectory())) {
+    const root = new URL(`${entry.name}/src/`, packagesRoot);
+    const files = await readdir(root, { recursive: true }).catch(() => []);
+    for (const file of files.filter((name) => name.endsWith(".ts"))) {
+      const text = (await readFile(new URL(file, root), "utf8")).replaceAll(tokens, (_, literal: string | undefined) => literal ?? "");
+      sources.push({ path: `${entry.name}/src/${file}`, text });
+    }
   }
-  return { emitted, unreferenced };
+  return sources;
 }
 
-test("discloses exactly the host's population and capacity codes and the status map's host restrictions", async () => {
+/**
+ * The one place a code is formed rather than written whole: `capacityCode` joins this prefix to a `CapacityBound`,
+ * whose every value this guard enumerates (`capacityCodes`).
+ */
+const formingSites: ReadonlySet<string> = new Set(['temporal-host/src/capacity.ts:"host.capacity."']);
+
+type HostCodes = Readonly<{ emitted: ReadonlySet<string>; unreferenced: ReadonlySet<string>; formed: readonly string[] }>;
+
+/**
+ * Every `host.` code the packages' sources can emit: a code is a string literal of any quoting, emitted where it is
+ * written in place or, when a constant holds it, only where code beyond its definition names that constant; an import
+ * or a re-export names a constant without emitting it. A capacity code is a refused bound's (`capacityCode`). A code
+ * a template or a concatenation would form outside `formingSites` is reported, since no scan can read it.
+ */
+async function hostCodes(): Promise<HostCodes> {
+  const sources = await packageSources();
+  // A constant is used where code names it: not in an import or a re-export, and not inside a string, whose text may
+  // spell the constant's name (a template's expressions stay, since they are code).
+  const uses = sources.map(({ text }) => text).join("\n")
+    .replaceAll(/^(?:import|export)\s[^;]*?\sfrom\s["'][^"']+["'];/gmsu, "")
+    .replaceAll(tokens, (literal: string) => literal.startsWith("`")
+      ? [...literal.matchAll(/\$\{([^}]*)\}/gu)].map((expression) => expression[1] ?? "").join(" ") : '""');
+  const emitted = new Set(capacityCodes);
+  const unreferenced = new Set<string>();
+  const formed: string[] = [];
+  for (const { path, text } of sources) {
+    for (const match of text.matchAll(/(?:\bconst\s+(\w+)\s*(?::[^=]+)?=\s*)?(["'`])(host\.(?:[^"'`\\]|\\.)*)\2/gu)) {
+      const [literal, constant, , content] = match;
+      if (content === undefined) continue;
+      if (!/^host(?:\.[A-Za-z]+)+$/u.test(content)) {
+        const site = `${path}:${literal.slice(literal.indexOf(match[2] ?? ""))}`;
+        if (!formingSites.has(site)) formed.push(site);
+        continue;
+      }
+      const after = text.slice((match.index ?? 0) + literal.length).trimStart();
+      const before = text.slice(0, match.index ?? 0).trimEnd();
+      if (after.startsWith("+") || before.endsWith("+")) formed.push(`${path}:${literal}`);
+      const named = constant === undefined || (uses.match(new RegExp(`\\b${constant}\\b`, "gu")) ?? []).length > 1;
+      (named ? emitted : unreferenced).add(content);
+    }
+  }
+  return { emitted, unreferenced, formed };
+}
+
+test("discloses exactly the host codes the packages emit and the status map's host restrictions", async () => {
   const mapCodes = (await statusMapRows()).flatMap(({ codes }) => codes);
   assert.ok(mapCodes.includes(engineCrossDeploymentCallCode), "the status map lists the engine API's cross-deployment code");
   const codes = hostRestrictions.map(({ code }) => code);
@@ -70,16 +114,18 @@ test("discloses exactly the host's population and capacity codes and the status 
   assert.deepEqual(codes.toSorted(), [...new Set([...(await hostCodes()).emitted, ...mapCodes])].sort());
 });
 
-// The guard against drift both ways: a code the host gains without a row, and a row whose code the host dropped.
-test("every population and capacity code the host can emit is disclosed, and every disclosed one is still emitted", async () => {
-  const { emitted, unreferenced } = await hostCodes();
+// The guard against drift both ways: a code a package gains without a row, and a row whose code no package emits.
+test("every host code the packages can emit is disclosed, every disclosed one is still emitted, and none is formed", async () => {
+  const { emitted, unreferenced, formed } = await hostCodes();
   assert.ok(emitted.has("host.population.registrationCapacity"), "the scan reads the population's code constants");
-  const disclosed = new Set(hostRestrictions.map(({ code }) => code).filter((code) => hostFamily.test(code)));
+  assert.ok(emitted.has(engineCrossDeploymentCallCode), "the scan reads the engine API");
+  const disclosed = new Set(hostRestrictions.map(({ code }) => code));
   assert.deepEqual({
     undisclosed: [...emitted].filter((code) => !disclosed.has(code)).sort(),
     noLongerEmitted: [...disclosed].filter((code) => !emitted.has(code)).sort(),
     declaredOnly: [...unreferenced].sort(),
-  }, { undisclosed: [], noLongerEmitted: [], declaredOnly: [] });
+    formed,
+  }, { undisclosed: [], noLongerEmitted: [], declaredOnly: [], formed: [] });
 });
 
 /** The host's capacity tables by the names the catalog gives them. */
@@ -124,6 +170,7 @@ test("every row has a kind, every restriction names its issue, and no caller err
   }
   const codesOf = (kind: HostRestrictionKind) => hostRestrictions.filter((row) => row.kind === kind).map(({ code }) => code).sort();
   assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode,
-    "host.population.instanceIdentityInUse"].sort());
-  assert.deepEqual(codesOf(HostRestrictionKind.Transient), [handOffsWaitingCode, queueFullCode].sort());
+    "host.population.instanceIdentityInUse", ...Object.values(engineHostRefusalCodes)].sort());
+  assert.deepEqual(codesOf(HostRestrictionKind.Transient), [handOffsWaitingCode, queueFullCode,
+    capacityCode(CapacityBound.Updates), capacityCode(CapacityBound.UpdatesInFlight)].sort());
 });
