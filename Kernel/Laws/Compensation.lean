@@ -594,6 +594,8 @@ theorem placement_from {ctx : Ctx} {occurrence : Occurrence} {state : State} {ha
     simp only [elementOf, envelopeOf, Option.bind_some] at found
     exact ⟨element, envelope, rfl, envelopeOf, List.mem_of_head? found⟩
   split at placed
+  · cases placed
+  split at placed
   · rename_i asInstance
     split at placed
     · rename_i isScope

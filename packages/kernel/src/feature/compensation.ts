@@ -120,6 +120,8 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
   const handler = envelope?.compensationHandlers[0] ?? null;
   const looping = (envelope?.multiInstance ?? null) !== null;
   const isScope = element !== null && elementScope(element) !== null;
+  // A job's anchor stands for no activity instance; its element's own completion retained the record already.
+  if (occurrence.role === ActivationRole.Job) return null;
   if (isInstance(ctx, occurrence, state)) {
     if (!isScope) return null;
     return [handler, scopeOccurrenceParent(scopeOf(state, occurrence.scope)) ?? occurrence.scope];

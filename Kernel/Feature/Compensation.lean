@@ -56,14 +56,16 @@ completes in its own iteration scope occurrence, which `MultiInstance.instanceCo
 instance's record goes to that occurrence's parent, the body's instance-holding `MultiInstanceRun.scope`, and a Task or
 Call instance retains none (`none`), since §13.5.5 compensates a Multi-Instance Activity "only once", by its body's
 record; a completed Multi-Instance Sub-Process body retains the group of its instance records without the handler,
-which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). -/
+which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A job's anchor retains
+none: it stands for no activity instance, and its element's own completion retained the record already. -/
 def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Option ElementId × ScopeOccurrenceId) :=
   let element := ctx.program.element? occurrence.element
   -- Admission admits at most one handler (`compensation.handlerCount`).
   let handler := (element.bind (·.envelope?)).bind (·.compensationHandlers.head?)
   let looping := ((element.bind (·.envelope?)).bind (·.multiInstance)).isSome
   let isScope := (element.bind (·.scope?)).isSome
-  if isInstance ctx occurrence state then
+  if occurrence.role == .job then none
+  else if isInstance ctx occurrence state then
     if isScope then some (handler, ((state.scopeOf? occurrence.scope).bind (·.parent)).getD occurrence.scope)
     else none
   else if looping && isScope then some (none, occurrence.scope)

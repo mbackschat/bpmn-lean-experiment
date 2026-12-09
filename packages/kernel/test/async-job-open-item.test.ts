@@ -16,7 +16,7 @@ import {
   text, userWork, wired, withFlows,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
-import { committedState, driveFrom, instance } from "./compensation-support.ts";
+import { chain, committedState, complete, driveFrom, handlerTask, instance, parts } from "./compensation-support.ts";
 
 const job = (elementId: string, activation = 1, processInstanceId = instance): Json =>
   ({ processInstanceId, elementId, activation, role: "job" });
@@ -104,4 +104,16 @@ test("cancelling the scope of an asyncAfter job records no cancellation of its c
     .filter((fact) => JSON.stringify(fact).includes("\"PT\"") && JSON.stringify(fact).includes("cancelled"));
   assert.deepEqual(cancelledPT, []);
   assert.ok(!waits.includes("PT:job"));
+});
+
+/** `S -> A -> W -> E`: `A` a User Task compensable by `H` and marked asyncAfter, `W` a User Task. */
+const compensableAfter = (): Json => chain(
+  [activity("A", userWork(), { compensationHandlers: ["H"], asyncAfter: true }), activity("W", userWork())], "none",
+  parts({ elements: [handlerTask("H")], flows: [] }));
+
+test("running the asyncAfter job of a compensable Activity retains no second compensation record", () => {
+  const program = compensableAfter();
+  const subjects = (outcome: Outcome): string[] => committedState(outcome).slots.compensation.retained.map((record) => record.subject);
+  assert.deepEqual(subjects(driveFrom(program, [], complete("A"))), ["A"]);
+  assert.deepEqual(subjects(driveFrom(program, [], complete("A"), fire("A"))), ["A"]);
 });
