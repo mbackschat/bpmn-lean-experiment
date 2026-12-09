@@ -278,12 +278,8 @@ export function heldInside(state: State, scope: ScopeOccurrenceId): Held[] {
   return heldWithin(state, scope).filter((held) => insideHas(state, scope, held.scope));
 }
 
-/**
- * Lean's `State.withdrawHeld`: drop the held entries inside `scope`, each cut by key; the occurrences stay until the scope
- * is cleared. An interruption withdraws them beside the items, so no release queued before its removal finds them held.
- */
-export function withdrawHeld(state: State, scope: ScopeOccurrenceId): State {
-  const gone = heldInside(state, scope);
+/** Lean's `State.dropHeld`: drop the held entries `gone`, each cut by key; the occurrences stay. */
+function dropHeld(state: State, gone: readonly Held[]): State {
   const scopes = gone.map((held) => held.scope);
   return {
     ...state,
@@ -293,6 +289,20 @@ export function withdrawHeld(state: State, scope: ScopeOccurrenceId): State {
     reporting: reachReported(state, () => gone.flatMap(heldReach).map(([at]) => at)),
     idled: idleReport(state.idled, issuerUnit(state), scopes),
   };
+}
+
+/**
+ * Lean's `State.withdrawHeld`: drop the held entries inside `scope`; the occurrences stay until the scope is cleared. An
+ * interruption withdraws them beside the items, so no release queued before its removal finds them held.
+ */
+export function withdrawHeld(state: State, scope: ScopeOccurrenceId): State {
+  return dropHeld(state, heldInside(state, scope));
+}
+
+/** Lean's `State.takeHeld`: drop the held entry of the occurrence `id`, if any, which its release activates or holds again. */
+export function takeHeld(state: State, id: OccurrenceId): State {
+  const held = orderedGet(state.slots.held, id, compareOccurrenceId);
+  return dropHeld(state, held === undefined ? [] : [held]);
 }
 
 /** Lean's `State.withdrawHeldOf`: the held entries inside the scope occurrences the occurrence `id` owns, withdrawn. */
