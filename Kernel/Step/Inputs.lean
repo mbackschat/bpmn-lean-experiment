@@ -160,15 +160,15 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   | .completeUserTask values => userTask fun item => atActivity ctx item fun header payload =>
     hooks.completeUserTask ctx header payload item values state
   -- A retry runs the failed work once more, at once: no due date, and one retry, which an effect's incident can count
-  -- only so (AD8), so a failed job's too (R4).
+  -- only so (AD8), so a failed job's and a failed Timer's too (R4).
   | .retryIncident generation retries dueMs => incident fun item current _ =>
     if retries != 1 then .error (.rejected "incident-retry-count")
     else if dueMs.isSome then .error (.rejected "incident-retry-due")
     else if generation != current then stale
-    else match item.kind.view.incident, item.kind.view.job with
-      | some detail, _ => hooks.retryIncident ctx item detail state
-      | none, some job => hooks.setJobRetries ctx item job retries state
-      | none, none => .error (.semanticFailure .invariant "incident-without-failure")
+    else match item.kind.view.incident, item.kind.view.job, item.kind.view.timer with
+      | some detail, _, _ => hooks.retryIncident ctx item detail state
+      | none, some _, _ | none, none, some _ => hooks.setJobRetries ctx item retries state
+      | none, none, none => .error (.semanticFailure .invariant "incident-without-failure")
   | .cancelIncidentProcess generation => incident fun _ current cancellable =>
     if generation != current then stale
     else if cancellable then hooks.cancelIncidentProcess ctx state

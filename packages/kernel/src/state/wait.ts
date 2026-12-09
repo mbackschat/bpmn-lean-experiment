@@ -97,9 +97,25 @@ export interface ConditionalWaitDetail {
 }
 
 /**
- * `retries` is the executions left once the Timer's job failed, as CIB counts a timer job's retries; nothing fills it.
+ * A Timer, which CIB fires in a job of its own (`TimerEntity` is a `JobEntity`), so a firing that fails fails that job
+ * (`step/jobs.ts#jobRun`): `retries` the executions left once one failed (`null` before the first failure, CIB's default
+ * of three then counting down, `setJobRetries` in `feature/subscriptions.ts`), `failures` its incidents, and
+ * `cancellable` fixed when its incident opens, as a job's (`JobDetail`). A failed Timer stays this item, at its deadline,
+ * and its incident is read from it (`timerIncidentOpen`). A cycle's next occurrence is armed once per Timer
+ * (`followUp` in `feature/subscriptions.ts`): by its first failure, or else by its firing.
  */
-export interface TimerDetail { readonly deadlineMs: number; readonly recurrence: TimerRecurrence | null; readonly retries: number | null; }
+export interface TimerDetail {
+  readonly deadlineMs: number;
+  readonly recurrence: TimerRecurrence | null;
+  readonly retries: number | null;
+  readonly failures: number;
+  readonly cancellable: boolean;
+}
+
+/** Lean's `TimerDetail.incidentOpen`: a failed Timer's incident is open while it has no retries left, as a job's is. */
+export function timerIncidentOpen(timer: TimerDetail): boolean {
+  return timer.retries === 0;
+}
 
 /** What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). */
 export interface SendDescriptor { readonly recipient: string | null; readonly correlation: readonly Binding[]; }
@@ -199,18 +215,14 @@ export function jobIncidentOpen(job: JobDetail): boolean {
 }
 
 /**
- * What an incident's failure belongs to: an effect, or a Timer's firing, which CIB runs as a job too (`TimerEntity` is a
- * `JobEntity`). No feature opens a Timer's incident (`timer-job-failure`); the shape is reserved for it. An asynchronous
- * continuation's failed job is no incident item but its job item (`jobIncidentOpen`).
+ * What an incident item's failure belongs to: an effect. A failed job is no incident item but the job's own item, an
+ * asynchronous continuation's (`jobIncidentOpen`) or a Timer's (`timerIncidentOpen`).
  */
 export enum IncidentSubjectTag {
   Effect = "effect",
-  Timer = "timer",
 }
 
-export type IncidentSubject =
-  | { readonly tag: IncidentSubjectTag.Effect; readonly detail: EffectDetail }
-  | { readonly tag: IncidentSubjectTag.Timer; readonly detail: TimerDetail };
+export type IncidentSubject = { readonly tag: IncidentSubjectTag.Effect; readonly detail: EffectDetail };
 
 /**
  * `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's message
@@ -277,6 +289,7 @@ export interface WaitView {
   readonly effect: EffectDetail | null;
   readonly incident: IncidentDetail | null;
   readonly job: JobDetail | null;
+  readonly timer: TimerDetail | null;
 }
 
 const emptyView: WaitView = {
@@ -294,6 +307,7 @@ const emptyView: WaitView = {
   effect: null,
   incident: null,
   job: null,
+  timer: null,
 };
 
 export function openKindView(kind: OpenKind): WaitView {
@@ -313,14 +327,18 @@ export function openKindView(kind: OpenKind): WaitView {
     case OpenKindTag.Signal:
       return { ...emptyView, input: InputTag.Deliver, signal: kind.detail, payload: kind.detail.payload };
     case OpenKindTag.Conditional: return { ...emptyView, input: null, conditional: kind.detail };
+    // A Timer whose incident is open publishes as a job's does, and no due time, so nothing fires it (R3).
     case OpenKindTag.Timer:
-      return {
-        ...emptyView,
-        input: InputTag.TimerFire,
-        published: ["timer", 2],
-        deadlineMs: kind.detail.deadlineMs,
-        recurrence: kind.detail.recurrence,
-      };
+      return timerIncidentOpen(kind.detail)
+        ? { ...emptyView, input: InputTag.Command, published: ["incident", 4], timer: kind.detail }
+        : {
+          ...emptyView,
+          input: InputTag.TimerFire,
+          published: ["timer", 2],
+          deadlineMs: kind.detail.deadlineMs,
+          recurrence: kind.detail.recurrence,
+          timer: kind.detail,
+        };
     case OpenKindTag.Effect:
       return { ...emptyView, input: InputTag.EffectResult, published: ["effect", 3], effect: kind.detail };
     case OpenKindTag.Incident:
@@ -337,10 +355,12 @@ export function openKindView(kind: OpenKind): WaitView {
 
 /**
  * Lean's `WaitView.openIncident?`: the open incident a wait publishes and the incident commands address, as its
- * generation and whether it publishes `cancelIncidentProcess`: an incident item's, or a job's whose incident is open
- * (`jobIncidentOpen`). A generation counts the incidents of the failing work, an effect's or a job's (`failures`).
+ * generation and whether it publishes `cancelIncidentProcess`: an incident item's, or a job's or a Timer's whose incident
+ * is open (`jobIncidentOpen`, `timerIncidentOpen`). A generation counts the incidents of the failing work, an effect's, a
+ * job's or a Timer's (`failures`).
  */
 export function openIncident(view: WaitView): readonly [number, boolean] | null {
   if (view.incident !== null) return [view.incident.generation, view.incident.cancellable];
-  return view.job !== null && jobIncidentOpen(view.job) ? [view.job.failures, view.job.cancellable] : null;
+  if (view.job !== null && jobIncidentOpen(view.job)) return [view.job.failures, view.job.cancellable];
+  return view.timer !== null && timerIncidentOpen(view.timer) ? [view.timer.failures, view.timer.cancellable] : null;
 }

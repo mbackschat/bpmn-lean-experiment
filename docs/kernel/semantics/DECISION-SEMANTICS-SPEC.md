@@ -185,7 +185,7 @@ A decision failure takes the outcome the [expression semantics' stimulus table](
 | a command (Start, task completion, a delivered Message or Signal, a variable update) | the command rolls back | `rolledBack` (`decision-failed`), state as before the command |
 | an effect result | the job that completed the effect fails | `ContinuationFailure.incident` turns it into the effect's technical failure ([CIB-EXT-0026](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0026--a-continuation-failure-after-an-effect-result-fails-the-job)) |
 | a job continuation after an asynchronous boundary | the job fails, and the boundary's commit stands | `unsupported` (`async-boundary-failure`) |
-| a Timer firing | the timer job fails, retries, then raises an incident | `unsupported`, with the Timer code the expression semantics give |
+| a Timer firing | the timer job fails, retries, then raises an incident | `ContinuationFailure.incident` fails the Timer's job: the input commits with the Timer's retries one lower, and at zero its incident opens ([CIB-EXT-0013](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0013-failed-job-service-task-incident-and-retry), Timer jobs) |
 
 An Error catcher coded with a Java class name would catch the failure in CIB. That relation is [CIB-EXT-0029](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0029--a-technical-failure-is-caught-by-an-error-code-that-names-its-java-exception-class), which no profile selects, so such a model is outside the claim.
 

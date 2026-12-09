@@ -1,8 +1,8 @@
 /**
  * How the failure of an input's closure becomes the input's outcome where CIB runs the work in a job rather than in
- * the command, transcribed from `Kernel/Step/Jobs.lean`: past a transaction boundary (`deferred`), in a timer firing
- * (`timerJob`) and in the continuation an effect result reaches (`effectContinuation`); and the transition a failed job
- * item commits (`jobFailure`). `step.ts` applies them.
+ * the command, transcribed from `Kernel/Step/Jobs.lean`: past a transaction boundary (`deferred`), in a job's or a
+ * Timer's firing (`jobRun`) and in the continuation an effect result reaches (`effectContinuation`); and the transition
+ * a failed job or Timer item commits (`jobFailure`). `step.ts` applies them.
  */
 import { ContinuationFailure, assertNever, type Program } from "../il/types.js";
 import {
@@ -42,13 +42,6 @@ export function deferred(program: Program, state: State, outcome: Outcome): Outc
   return assertNever(failure);
 }
 
-/** A rolled-back timer firing stays rolled back under `ContinuationFailure.RolledBack`, `unsupported` under `Incident`. */
-export function timerJob(failure: ContinuationFailure, outcome: Outcome): Outcome {
-  const rolledBack = !outcome.ok && outcome.failure.tag === FailureTag.RolledBack;
-  // dynamic-only(mechanism PLAN:J): whether a firing's closure rolls back depends on the run's data
-  return rolledBack && failure === ContinuationFailure.Incident ? failed(FailureTag.Unsupported, "timer-job-failure") : outcome;
-}
-
 /**
  * A continuation an effect result reaches that cannot go on rolls back; under a profile selecting the job-failure
  * reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of CIB-INT-0003) it instead turns the effect into
@@ -63,11 +56,11 @@ export function effectContinuation(ctx: Ctx, data: EffectInput, run: (data: Effe
 }
 
 /**
- * Lean's `jobRun`: `outcome` of a firing of an asynchronous continuation's job (PLAN:J design D), which `fail` fails
- * instead under `ContinuationFailure.Incident` when the run rolls back or fails with a `model` cause: CIB's job executor
- * rolls the job's command back and lowers its retries in a command of its own (`FailedJobListener`,
- * `DefaultJobRetryCmd.java:82-91`). Under `RolledBack` the firing is `rolledBack`, the job still open, as a Timer's
- * firing is (`timerJob`).
+ * Lean's `jobRun`: `outcome` of a firing of an asynchronous continuation's job (PLAN:J design D) or of a Timer, which CIB
+ * fires in a job too (`TimerEntity` is a `JobEntity`), which `fail` fails instead under `ContinuationFailure.Incident`
+ * when the run rolls back or fails with a `model` cause: CIB's job executor rolls the job's command back and lowers its
+ * retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`). Under `RolledBack` the firing
+ * is `rolledBack`, the job or Timer still open at its due time, CIB's later retries outside the claim (PC-TIMER-03).
  */
 export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: () => Outcome): Outcome {
   if (outcome.ok || failure !== ContinuationFailure.Incident) return outcome;
@@ -84,12 +77,19 @@ export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: () 
 export const defaultJobRetries = 3;
 
 /**
- * The transition that fails the job item a firing addresses (`Hooks.setJobRetries`): one retry fewer, counted from
- * `defaultJobRetries` before its first failure, so its third failure opens its incident (`jobIncidentOpen`).
+ * The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): one retry fewer, counted
+ * from `defaultJobRetries` before its first failure, so its third failure opens its incident (`jobIncidentOpen`,
+ * `timerIncidentOpen`).
  */
 export function jobFailure(hooks: Hooks, ctx: Ctx, data: TimerInput, state: State): Outcome {
-  const found = itemDetailOf(ctx, state, data.occurrence, (view) => view.job);
-  if (found === null) return failed(FailureTag.Rejected, "unknown-job");
-  const [item, job] = found;
-  return hooks.setJobRetries(ctx, item, job, Math.max((job.retries ?? defaultJobRetries) - 1, 0), state);
+  const job = itemDetailOf(ctx, state, data.occurrence, (view) => view.job);
+  if (job !== null) return hooks.setJobRetries(ctx, job[0], lowered(job[1].retries), state);
+  const timer = itemDetailOf(ctx, state, data.occurrence, (view) => view.timer);
+  if (timer !== null) return hooks.setJobRetries(ctx, timer[0], lowered(timer[1].retries), state);
+  return failed(FailureTag.Rejected, "unknown-job");
+}
+
+/** One retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure. */
+function lowered(retries: number | null): number {
+  return Math.max((retries ?? defaultJobRetries) - 1, 0);
 }

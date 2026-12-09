@@ -67,6 +67,9 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   openSubscription s kind element scope host passive same _ _ _ _ _ := by
     rw [openSubscription_journal]
     exact same
+  follow s _ _ same _ _ := by
+    rw [openSubscription_journal]
+    exact same
   subscribed s kind element scope host passive _ := by
     have reserves := Laws.State.reserve_reserves s element scope
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]

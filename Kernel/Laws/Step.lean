@@ -523,9 +523,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           match item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job) with
           | none => .error (.rejected "unknown-timer")
           | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
-        if (before.bind fun state => item? ctx state data.occurrence (·.job)).isSome then
-          jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
-        else timerJob ctx.program.options.continuationFailure fired
+        jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
       | .effectResult data =>
         effectContinuation ctx data fun data =>
           onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)

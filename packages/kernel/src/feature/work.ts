@@ -825,18 +825,15 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
  * CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root Process
  * instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`).
  * `command` in `step/inputs.ts` has refused a stale generation and an uncancellable incident first, for an incident item
- * and a failed job alike.
+ * and a failed job or Timer alike.
  */
 export function retryIncident(_ctx: Ctx, item: OpenItem, incident: IncidentDetail, state: State): Outcome {
   const subject = incident.subject;
   switch (subject.tag) {
     case IncidentSubjectTag.Effect:
       return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: subject.detail }));
-    case IncidentSubjectTag.Timer:
-      // dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident (`timer-job-failure`), so none is retried
-      return failed(FailureTag.Unsupported, "timer-incident-retry");
   }
-  return assertNever(subject);
+  return assertNever(subject.tag);
 }
 
 /** See `retryIncident`. */

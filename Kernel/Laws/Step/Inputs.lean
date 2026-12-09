@@ -65,10 +65,10 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         if retries != 1 then .error (.rejected "incident-retry-count")
         else if dueMs.isSome then .error (.rejected "incident-retry-due")
         else if generation != current then stale
-        else match item.kind.view.incident, item.kind.view.job with
-          | some detail, _ => hooks.retryIncident ctx item detail state
-          | none, some job => hooks.setJobRetries ctx item job retries state
-          | none, none => .error (.semanticFailure .invariant "incident-without-failure")
+        else match item.kind.view.incident, item.kind.view.job, item.kind.view.timer with
+          | some detail, _, _ => hooks.retryIncident ctx item detail state
+          | none, some _, _ | none, none, some _ => hooks.setJobRetries ctx item retries state
+          | none, none, none => .error (.semanticFailure .invariant "incident-without-failure")
       | .cancelIncidentProcess generation => incident fun _ current cancellable =>
         if generation != current then stale
         else if cancellable then hooks.cancelIncidentProcess ctx state
@@ -202,11 +202,9 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
         split at transition
         · simp at transition
         · exact ⟨_, _, .inl (Laws.Hooks.item?_orElse_mem ‹_›), transition⟩))
-    split at ran
-    · rcases jobRun_ok ran with ran | ran
-      · exact .inr ⟨_, _, fires, ran⟩
-      · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, rfl⟩)), ran⟩
-    · exact .inr ⟨_, _, fires, timerJob_ok ran⟩
+    rcases jobRun_ok ran with ran | ran
+    · exact .inr ⟨_, _, fires, ran⟩
+    · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, rfl⟩)), ran⟩
   · obtain ⟨reported, ran⟩ := effectContinuation_ok ran
     exact .inr ⟨_, _, .inr (.inl ⟨reported, rfl⟩), ran⟩
   · simp at ran
@@ -308,10 +306,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
       have items : ∀ {α : Type} (detail : WaitView → Option α),
           item? (inputCtx hooks program (.timerFire data)) s data.occurrence detail = none := itemNone s agrees
       simp [items]
-    dsimp only
-    split
-    · exact rejected_jobRun fired
-    · exact rejected_timerJob fired
+    exact rejected_jobRun fired
   · rw [step_eq]
     apply rejected_effectContinuation
     intro reported addressed
@@ -379,7 +374,7 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
         all_goals first
           | (simp at ran; done)
           | exact .retryIncident member ‹_› ran
-          | exact .retryJob member ‹_› ran
+          | exact .retryJob member ran
     | cancelIncidentProcess generation =>
       simp only [subject, action] at ran
       split at ran

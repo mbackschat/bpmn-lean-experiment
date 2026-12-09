@@ -297,17 +297,8 @@ theorem retryIncident_keeps {inv : State → Prop} (ops : WorkOps program inv) {
     (ran : Feature.Work.retryIncident ctx item incident state = .ok after) : inv after := by
   unfold Feature.Work.retryIncident at ran
   split at ran
-  · cases ran
-    exact rekindItem_keeps ops holds member (.inr (by rw [waits]; rfl)) _
-  · cases ran
-
-/-- A Timer's incident, which no feature opens (`timer-job-failure`), is refused when retried: the shape is carried,
-its retry is not chosen. -/
-theorem retryIncident_timer (ctx : Ctx) (item : OpenItem) (timer : TimerDetail) (generation : Nat) (cancellable : Bool)
-    (state : State) :
-    Feature.Work.retryIncident ctx item { subject := .timer timer, generation, cancellable } state =
-      .error (.unsupported "timer-incident-retry") := by
-  simp [Feature.Work.retryIncident]
+  cases ran
+  exact rekindItem_keeps ops holds member (.inr (by rw [waits]; rfl)) _
 
 /-- `Hooks.cancelIncidentProcess` keeps `inv`. -/
 theorem cancelIncidentProcess_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {state after : State}

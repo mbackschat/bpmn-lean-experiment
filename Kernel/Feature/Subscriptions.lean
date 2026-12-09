@@ -334,25 +334,30 @@ def admitFiring (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscri
   -- Only `Conditions.fireAll` fires a Conditional item, once its predicate held and its contest is resolved.
   | .condition _ => if view.conditional.isSome then .ok (state, []) else .error (.rejected "not-a-conditional-subscription")
 
+/-- A cycle Timer's next occurrence (`Timer.successor`: one period, or the next Cron match, after the deadline it fired
+at, never after the firing's own time), `none` once its count is spent or for a Timer that failed before, whose first
+failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
+(`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none (`TimerEntity.java:85-86`). -/
+def followUp (timer : TimerDetail) : Option TimerDetail :=
+  match timer.retries, timer.recurrence with
+  | none, some recurrence =>
+    (Timer.successor timer.deadlineMs recurrence).map fun (next, followed) =>
+      { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining } }
+  | some _, _ | none, none => none
+
 /-- What remains of a fired subscription that does not interrupt: a Message subscription stays open with the same
-identity, a cycle Timer opens its next occurrence (`Timer.successor`: one period, or the next Cron match, after the
-deadline it fired at, never after the firing's own time) keeping its attachment, until its count is spent, and any
-other Timer closes. The result is the reservation the firing may begin, `none` when the item stays open, whose
-identity then remains the subscription's. -/
+identity, a cycle Timer opens its next occurrence (`followUp`) keeping its attachment, and any other Timer closes. The
+result is the reservation the firing may begin, `none` when the item stays open, whose identity then remains the
+subscription's. -/
 def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId :=
-  let view := item.kind.view
-  match view.deadlineMs, view.recurrence with
-  | some deadlineMs, some recurrence =>
+  match item.kind.view.timer with
+  | none => (state, none)
+  | some timer =>
     let closed := state.closeItem item.id
-    match Timer.successor deadlineMs recurrence with
+    match followUp timer with
     | none => (closed, some item.id.occurrence)
-    | some (next, followed) =>
-      let (state, _) := closed.openSubscription
-        (.timer { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining } })
-        item.element item.scope item.attachedTo item.passive
-      (state, some item.id.occurrence)
-  | some _, none => (state.closeItem item.id, some item.id.occurrence)
-  | none, _ => (state, none)
+    | some next =>
+      ((closed.openSubscription (.timer next) item.element item.scope item.attachedTo item.passive).1, some item.id.occurrence)
 
 /-- A boundary fired: an interrupting one cancels its host, a non-interrupting one leaves it running; either way the
 boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2 §13.5.3, §10.5.6). -/
@@ -420,16 +425,34 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
         (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
     else .error (.semanticFailure .invariant "job-arrival-elsewhere")
 
-/-- `Hooks.setJobRetries`: the job item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
-(`JobEntity.java:312-330`): a fall to none opens its incident, as its next generation (`JobDetail.failures`), whose
-cancellation the profile fixes now, as an effect incident's (`Feature.Work.effectResult`); a rise above none resolves
-it, and nothing holds it open (`JobDetail.incidentHeld`). -/
-def setJobRetries (ctx : Ctx) (item : OpenItem) (job : JobDetail) (retries : Nat) (state : State) : Outcome :=
-  let opens := retries == 0 && job.retries != some 0
-  .ok (state.rekindItem item.id (.job { job with
-    retries := some retries, incidentHeld := false
-    failures := if opens then job.failures + 1 else job.failures
-    cancellable := if opens then ctx.program.options.incidentProcessCancellation else job.cancellable }))
+/-- `Hooks.setJobRetries`: the job or Timer item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
+(`JobEntity.java:312-330`): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
+`TimerDetail.failures`), whose cancellation the profile fixes now, as an effect incident's (`Feature.Work.effectResult`);
+a rise above none resolves it, and nothing holds a job's open (`JobDetail.incidentHeld`). A cycle Timer's first failure
+also arms its next occurrence (`followUp`), on the subscription the Timer's element is, a boundary or a start Event. -/
+def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (state : State) : Outcome :=
+  match item.kind.view.job, item.kind.view.timer with
+  | some job, _ =>
+    let opens := retries == 0 && job.retries != some 0
+    .ok (state.rekindItem item.id (.job { job with
+      retries := some retries, incidentHeld := false
+      failures := if opens then job.failures + 1 else job.failures
+      cancellable := if opens then ctx.program.options.incidentProcessCancellation else job.cancellable }))
+  | none, some timer =>
+    let opens := retries == 0 && timer.retries != some 0
+    let failed : OpenKind := .timer { timer with
+      retries := some retries
+      failures := if opens then timer.failures + 1 else timer.failures
+      cancellable := if opens then ctx.program.options.incidentProcessCancellation else timer.cancellable }
+    match followUp timer with
+    | none => .ok (state.rekindItem item.id failed)
+    | some next =>
+      match ctx.program.boundary? item.element, (ctx.program.element? item.element).bind (·.start?) with
+      | none, none => .error (.semanticFailure .invariant "timer-follow-up-without-subscription")
+      | some _, _ | none, some _ =>
+        .ok ((state.openSubscription (.timer next) item.element item.scope item.attachedTo item.passive).1.rekindItem
+          item.id failed)
+  | none, none => .error (.semanticFailure .invariant "job-retries-without-job")
 
 /-- `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event, or the item is
 an asynchronous continuation's job (`fireJob`). -/

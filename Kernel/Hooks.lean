@@ -517,9 +517,9 @@ structure Hooks where
   retryIncident : Ctx → OpenItem → IncidentDetail → State → Outcome := fun _ _ _ => refuse "retryIncident"
   /-- Work: cancel the process of an open incident; `Step.command` checked its generation and that it is cancellable. -/
   cancelIncidentProcess : Ctx → State → Outcome := fun _ => refuse "cancelIncidentProcess"
-  /-- Subscriptions: set the retries of the open job item, whose detail is given, which a failed run lowers
-  (`Step.jobFailure`) and a retry of its incident raises (`Step.command`). -/
-  setJobRetries : Ctx → OpenItem → JobDetail → Nat → State → Outcome := fun _ _ _ _ => refuse "setJobRetries"
+  /-- Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`Step.jobFailure`) and a
+  retry of its incident raises (`Step.command`). -/
+  setJobRetries : Ctx → OpenItem → Nat → State → Outcome := fun _ _ _ => refuse "setJobRetries"
   /-- Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. -/
   triggerActivity : Ctx → Header → ActivityPayload → OpenItem → Fired → State → Outcome :=
     fun _ _ _ _ _ => refuse "triggerActivity"

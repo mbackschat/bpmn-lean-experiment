@@ -314,7 +314,10 @@ function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<Ti
       const armedTimer = armTimer(arming.values.nowMs, classified.parsed);
       // dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
       if (armedTimer === null) return failed(FailureTag.Unsupported, "timer-deadline");
-      return committed({ deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null, retries: null });
+      return committed({
+        deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null, retries: null, failures: 0,
+        cancellable: false,
+      });
     }
     case ClassifiedTag.Outside:
       // dynamic-only(via dynamicCode): an evaluated lexeme's code is the run-time twin of its admission refusal
@@ -647,25 +650,36 @@ function admitFiring(hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscrip
 }
 
 /**
+ * Lean's `followUp`: a cycle Timer's next occurrence (`il/timer.ts#successor`: one period, or the next Cron match, after
+ * the deadline it fired at, never after the firing's own time), `null` once its count is spent or for a Timer that
+ * failed before, whose first failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
+ * (`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none
+ * (`TimerEntity.java:85-86`).
+ */
+function followUp(timer: TimerDetail): TimerDetail | null {
+  const recurrence = timer.recurrence;
+  if (timer.retries !== null || recurrence === null) return null;
+  const followed = successor(timer.deadlineMs, recurrence);
+  return followed === null ? null : {
+    deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null, failures: 0,
+    cancellable: false,
+  };
+}
+
+/**
  * What remains of a fired subscription that does not interrupt: a Message subscription stays open with the same
- * identity, a cycle Timer opens its next occurrence (`il/timer.ts#successor`: one period, or the next Cron match, after
- * the deadline it fired at, never after the firing's own time) keeping its attachment, until its count is spent, and
- * any other Timer closes. The result is the reservation the firing may begin, `null` when the item stays open, whose
- * identity then remains the subscription's.
+ * identity, a cycle Timer opens its next occurrence (`followUp`) keeping its attachment, and any other Timer closes. The
+ * result is the reservation the firing may begin, `null` when the item stays open, whose identity then remains the
+ * subscription's.
  */
 function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceId | null] {
-  const view = openKindView(item.kind);
-  if (view.deadlineMs === null) return [state, null];
+  const timer = openKindView(item.kind).timer;
+  if (timer === null) return [state, null];
   const closed = closeItem(state, item.id);
-  const recurrence = view.recurrence;
-  if (recurrence === null) return [closed, item.id.occurrence];
-  const followed = successor(view.deadlineMs, recurrence);
-  if (followed === null) return [closed, item.id.occurrence];
-  const next: OpenKind = {
-    tag: OpenKindTag.Timer,
-    detail: { deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null },
-  };
-  return [openSubscription(closed, next, item.element, item.scope, item.attachedTo, item.passive)[0], item.id.occurrence];
+  const next = followUp(timer);
+  if (next === null) return [closed, item.id.occurrence];
+  const kind: OpenKind = { tag: OpenKindTag.Timer, detail: next };
+  return [openSubscription(closed, kind, item.element, item.scope, item.attachedTo, item.passive)[0], item.id.occurrence];
 }
 
 /**
@@ -752,23 +766,48 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
 }
 
 /**
- * Lean's `setJobRetries` (`Hooks.setJobRetries`): the job item keeps waiting with `retries` left, CIB's
+ * Lean's `setJobRetries` (`Hooks.setJobRetries`): the job or Timer item keeps waiting with `retries` left, CIB's
  * `JobEntity#setRetries` (`JobEntity.java:312-330`): a fall to none opens its incident, as its next generation
  * (`failures`), whose cancellation the profile fixes now, as an effect incident's (`effectResult` in `feature/work.ts`);
- * a rise above none resolves it, and nothing holds it open (`incidentHeld`).
+ * a rise above none resolves it, and nothing holds a job's open (`incidentHeld`). A cycle Timer's first failure also
+ * arms its next occurrence (`followUp`), on the subscription the Timer's element is, a boundary or a start Event.
  */
-export function setJobRetries(ctx: Ctx, item: OpenItem, job: JobDetail, retries: number, state: State): Outcome {
-  const opens = retries === 0 && job.retries !== 0;
-  return committed(rekindItem(state, item.id, {
-    tag: OpenKindTag.Job,
+export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, state: State): Outcome {
+  const view = openKindView(item.kind);
+  const job = view.job;
+  if (job !== null) {
+    const opens = retries === 0 && job.retries !== 0;
+    return committed(rekindItem(state, item.id, {
+      tag: OpenKindTag.Job,
+      detail: {
+        ...job,
+        retries,
+        incidentHeld: false,
+        failures: opens ? job.failures + 1 : job.failures,
+        cancellable: opens ? ctx.program.options.incidentProcessCancellation : job.cancellable,
+      },
+    }));
+  }
+  const timer = view.timer;
+  if (timer === null) return semanticFailure(SemanticCause.Invariant, "job-retries-without-job");
+  const opens = retries === 0 && timer.retries !== 0;
+  const failed: OpenKind = {
+    tag: OpenKindTag.Timer,
     detail: {
-      ...job,
+      ...timer,
       retries,
-      incidentHeld: false,
-      failures: opens ? job.failures + 1 : job.failures,
-      cancellable: opens ? ctx.program.options.incidentProcessCancellation : job.cancellable,
+      failures: opens ? timer.failures + 1 : timer.failures,
+      cancellable: opens ? ctx.program.options.incidentProcessCancellation : timer.cancellable,
     },
-  }));
+  };
+  const next = followUp(timer);
+  if (next === null) return committed(rekindItem(state, item.id, failed));
+  const element = programElement(ctx.program, item.element);
+  if (programBoundary(ctx.program, item.element) === null && (element === null || elementStart(element) === null)) {
+    return semanticFailure(SemanticCause.Invariant, "timer-follow-up-without-subscription");
+  }
+  const armed = openSubscription(state, { tag: OpenKindTag.Timer, detail: next }, item.element, item.scope, item.attachedTo, item.passive)[0];
+  return committed(rekindItem(armed, item.id, failed));
 }
 
 /**

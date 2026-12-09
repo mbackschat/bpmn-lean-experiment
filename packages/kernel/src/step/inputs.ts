@@ -86,13 +86,13 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
     case CommandActionTag.RetryIncident:
       return incident((item, current) => {
         // A retry runs the failed work once more, at once: no due date, and one retry, which an effect's incident can
-        // count only so (AD8), so a failed job's too (R4).
+        // count only so (AD8), so a failed job's and a failed Timer's too (R4).
         if (action.retries !== 1) return failed(FailureTag.Rejected, "incident-retry-count");
         if (action.dueMs !== null) return failed(FailureTag.Rejected, "incident-retry-due");
         if (action.generation !== current) return stale();
         const view = openKindView(item.kind);
         if (view.incident !== null) return hooks.retryIncident(ctx, item, view.incident, state);
-        if (view.job !== null) return hooks.setJobRetries(ctx, item, view.job, action.retries, state);
+        if (view.job !== null || view.timer !== null) return hooks.setJobRetries(ctx, item, action.retries, state);
         return semanticFailure(SemanticCause.Invariant, "incident-without-failure");
       });
     case CommandActionTag.CancelIncidentProcess:

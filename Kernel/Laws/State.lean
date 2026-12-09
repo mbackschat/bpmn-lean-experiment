@@ -774,11 +774,22 @@ theorem startReserved_openItems (state : State) (occurrence : Occurrence) (sourc
 /-- A subscription's item waits for a trigger: no effect result or incident command closes it. -/
 theorem triggers_await : (∀ detail, AwaitsTrigger (.timer detail)) ∧ (∀ detail, AwaitsTrigger (.message detail)) ∧
     (∀ detail, AwaitsTrigger (.signal detail)) ∧ ∀ detail, AwaitsTrigger (.conditional detail) :=
-  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩⟩
+  ⟨fun detail => by cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_], fun _ => ⟨rfl, rfl⟩,
+    fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩⟩
 
 /-- `JobDetail.incidentOpen` restated: a job's incident is open at no retries, or held. -/
 theorem incidentOpen_eq (job : JobDetail) : job.incidentOpen = (job.retries == some 0 || job.incidentHeld) := by
   simp only [JobDetail.incidentOpen]
+
+/-- `TimerDetail.incidentOpen` restated: a Timer's incident is open at no retries. -/
+theorem timerIncidentOpen_eq (timer : TimerDetail) : timer.incidentOpen = (timer.retries == some 0) := by
+  simp only [TimerDetail.incidentOpen]
+
+/-- A Timer whose incident is open names no due time, so no firing admits it (`Feature.Subscriptions.admitFiring`), and
+an incident command closes it, as CIB acquires no job without retries (R3). -/
+theorem timer_incident_unfired {detail : TimerDetail} (open_ : detail.incidentOpen = true) :
+    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.input = some .command := by
+  simp [OpenKind.view, open_]
 
 /-- An asynchronous continuation's job awaits its job input. -/
 theorem job_awaits (detail : JobDetail) : AwaitsTrigger (.job detail) := by

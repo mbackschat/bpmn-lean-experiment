@@ -569,9 +569,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   cancelIncidentProcess _ _ _ holds ran := by
     rw [Laws.Registry.hooks_cancelIncidentProcess] at ran
     exact Laws.Work.cancelIncidentProcess_keeps (ops.work _) holds ran
-  setJobRetries _ _ _ _ _ _ holds member job ran := by
+  setJobRetries _ _ _ _ _ holds member ran := by
     rw [Laws.Registry.hooks_setJobRetries] at ran
-    exact Laws.Subscriptions.setJobRetries_keeps (ops.subscriptions _) holds member job ran
+    exact Laws.Subscriptions.setJobRetries_keeps (ops.subscriptions _) holds member ran
   triggerActivity _ _ _ _ _ _ _ holds member activity ran := by
     rw [Laws.Registry.hooks_triggerActivity] at ran
     exact Laws.Work.triggerActivity_keeps (ops.work _) holds member activity ran

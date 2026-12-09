@@ -73,7 +73,6 @@ import {
   type Binding,
   type IncidentDetail,
   type Issuer,
-  type JobDetail,
   type ConditionChoice,
   type CorrelationMatch,
   type DeliveryInput,
@@ -883,8 +882,11 @@ export interface Hooks {
   readonly retryIncident: (ctx: Ctx, item: OpenItem, incident: IncidentDetail, state: State) => Outcome;
   /** Work: cancel the process of the open incident whose detail is given, for the generation the command names. */
   readonly cancelIncidentProcess: (ctx: Ctx, state: State) => Outcome;
-  /** Work: the open job item, whose detail is given, failed (`step/jobs.ts#jobFailure`). */
-  readonly setJobRetries: (ctx: Ctx, item: OpenItem, job: JobDetail, retries: number, state: State) => Outcome;
+  /**
+   * Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`step/jobs.ts#jobFailure`)
+   * and a retry of its incident raises (`step/inputs.ts`).
+   */
+  readonly setJobRetries: (ctx: Ctx, item: OpenItem, retries: number, state: State) => Outcome;
   /** Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. */
   readonly triggerActivity: (
     ctx: Ctx, header: Header, payload: ActivityPayload, item: OpenItem, fired: Fired, state: State) => Outcome;

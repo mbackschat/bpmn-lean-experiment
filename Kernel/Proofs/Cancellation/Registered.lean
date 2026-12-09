@@ -474,6 +474,10 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.openSubscription s kind element scope host passive holds.1 stands hangs waits reservable
       (anchored.mono fun _ => And.left),
       side.openSubscription occurs holds.1 holds.2 kind element scope host passive stands reservable anchored⟩
+  follow s item detail holds member reservable :=
+    ⟨ops.follow s item detail holds.1 member reservable,
+      side.openSubscription occurs holds.1 holds.2 _ _ _ _ _ (List.mem_map.mp (holds.1.owned.itemScopes item member))
+        reservable (item_anchored holds.1 member (fun _ => id) (.inl rfl))⟩
   subscribed s kind element scope host passive holds := ops.subscribed s kind element scope host passive holds.1
   closeComplete s item leave writes holds member named :=
     ⟨ops.closeComplete s item leave writes holds.1 member named, side.complete _ _ _ _ _

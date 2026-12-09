@@ -81,6 +81,11 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     (∀ id, host = some id → ∃ occurrence ∈ state.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope) → AwaitsTrigger kind → Laws.IL.Reservable program element →
     Laws.Flow.Anchored inv program state element scope → inv (state.openSubscription kind element scope host passive).1
+  /-- A cycle Timer's next occurrence armed beside the open Timer whose first failure arms it
+  (`Feature.Subscriptions.setJobRetries`): on the Timer's element, a boundary or a start Event, in its scope occurrence
+  and on its host. -/
+  follow : ∀ state item detail, inv state → item ∈ itemList state.openItems → Laws.IL.Reservable program item.element →
+    inv (state.openSubscription (.timer detail) item.element item.scope item.attachedTo item.passive).1
   /-- Opening a subscription keeps the scope occurrences, every occurrence and the instance entries. -/
   subscribed : ∀ state kind element scope host passive, inv state →
     (state.openSubscription kind element scope host passive).1.scopes = state.scopes ∧
@@ -178,14 +183,38 @@ theorem evaluateItem_keeps {inv : State → Prop} (ops : SubscriptionsOps progra
     | exact holds
     | exact ops.rekind _ _ _ holds fun _ _ _ => ops.awaits.2.2.2 _
 
-/-- `Hooks.setJobRetries` keeps `inv`: the job item stays a job item, which waits for its trigger. -/
-theorem setJobRetries_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {item : OpenItem}
-    {job : JobDetail} {retries : Nat} {state after : State} (holds : inv state)
-    (_ : item ∈ itemList state.openItems) (_ : item.kind.view.job = some job)
-    (ran : Feature.Subscriptions.setJobRetries ctx item job retries state = .ok after) : inv after := by
+/-- `Hooks.setJobRetries` keeps `inv`: the job or Timer item stays what it is, which waits for its trigger, and a cycle
+Timer's next occurrence is armed on its boundary or start Event. -/
+theorem setJobRetries_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {item : OpenItem}
+    {retries : Nat} {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
+    (ran : Feature.Subscriptions.setJobRetries ctx item retries state = .ok after) : inv after := by
   unfold Feature.Subscriptions.setJobRetries at ran
-  cases ran
-  exact ops.rekind _ _ _ holds fun _ _ _ => Laws.State.job_awaits _
+  split at ran
+  · cases ran
+    exact ops.rekind _ _ _ holds fun _ _ _ => Laws.State.job_awaits _
+  · dsimp only at ran
+    split at ran
+    · cases ran
+      exact ops.rekind _ _ _ holds fun _ _ _ => Laws.State.triggers_await.1 _
+    · have follows : ∀ next failed, Laws.IL.Reservable ctx.program item.element →
+          inv ((state.openSubscription (.timer next) item.element item.scope item.attachedTo item.passive).1.rekindItem
+            item.id (.timer failed)) := fun _ _ reservable =>
+        ops.rekind _ _ _ (ops.follow _ _ _ holds member reservable) fun _ _ _ => Laws.State.triggers_await.1 _
+      cases bounded : ctx.program.boundary? item.element with
+      | some _ =>
+        simp only [bounded] at ran
+        cases ran
+        exact follows _ _ (.inl (Laws.IL.boundary?_boundaryOf bounded).1)
+      | none =>
+        cases started : (ctx.program.element? item.element).bind (·.start?) with
+        | none => simp [bounded, started] at ran
+        | some _ =>
+          simp only [bounded, started] at ran
+          cases ran
+          obtain ⟨found, located, start⟩ := Option.bind_eq_some_iff.mp started
+          exact follows _ _ (.inr ⟨found, Laws.IL.element?_mem located, Laws.IL.element?_header located,
+            (Laws.Step.start?_bare start).2, .inr (by rw [start]; rfl)⟩)
+  · cases ran
 
 /-! ## A failed job's incident (R1)
 
@@ -194,16 +223,50 @@ item before and after an input: it opens where the item's retries fall to none, 
 and is deleted with the item. Every input that changes a job's retries does so through `Hooks.setJobRetries`, a failed
 run (`Step.jobFailure`) and an incident's retry (`Step.command`) alike; a firing without retries runs nothing. -/
 
-/-- What `Hooks.setJobRetries` leaves: the same job with `retries` left, whose incident is open exactly at none, the
-generation counting up exactly where it opens, and nothing holding it open. -/
+/-- What `Hooks.setJobRetries` leaves of a job: the same job with `retries` left, whose incident is open exactly at none,
+the generation counting up exactly where it opens, and nothing holding it open. -/
 theorem setJobRetries_incident {ctx : Ctx} {item : OpenItem} {job : JobDetail} {retries : Nat} {state after : State}
-    (ran : Feature.Subscriptions.setJobRetries ctx item job retries state = .ok after) :
+    (waits : item.kind.view.job = some job)
+    (ran : Feature.Subscriptions.setJobRetries ctx item retries state = .ok after) :
     ∃ next : JobDetail, after = state.rekindItem item.id (.job next) ∧ next.phase = job.phase ∧ next.dueMs = job.dueMs ∧
       next.retries = some retries ∧ next.incidentOpen = (retries == 0) ∧
       next.failures = (if retries == 0 && job.retries != some 0 then job.failures + 1 else job.failures) := by
   unfold Feature.Subscriptions.setJobRetries at ran
+  rw [waits] at ran
   cases ran
   exact ⟨_, rfl, rfl, rfl, rfl, by simp [Laws.State.incidentOpen_eq], rfl⟩
+
+/-- What `Hooks.setJobRetries` leaves of a Timer: the same Timer at its deadline with `retries` left, whose incident is
+open exactly at none, the generation counting up exactly where it opens; beside it, only a cycle Timer's first failure
+arms an item, its next occurrence (`Feature.Subscriptions.followUp`), as CIB's `RepeatingFailedJobListener` does. -/
+theorem setJobRetries_timer {ctx : Ctx} {item : OpenItem} {timer : TimerDetail} {retries : Nat} {state after : State}
+    (unjobbed : item.kind.view.job = none) (waits : item.kind.view.timer = some timer)
+    (ran : Feature.Subscriptions.setJobRetries ctx item retries state = .ok after) :
+    ∃ (next : TimerDetail) (armed : State), after = armed.rekindItem item.id (.timer next) ∧
+      next.deadlineMs = timer.deadlineMs ∧ next.recurrence = timer.recurrence ∧ next.retries = some retries ∧
+      next.incidentOpen = (retries == 0) ∧
+      next.failures = (if retries == 0 && timer.retries != some 0 then timer.failures + 1 else timer.failures) ∧
+      (armed = state ∨ ∃ following, Feature.Subscriptions.followUp timer = some following ∧
+        armed = (state.openSubscription (.timer following) item.element item.scope item.attachedTo item.passive).1) := by
+  unfold Feature.Subscriptions.setJobRetries at ran
+  rw [unjobbed, waits] at ran
+  dsimp only at ran
+  split at ran
+  · cases ran
+    exact ⟨_, _, rfl, rfl, rfl, rfl, by simp [Laws.State.timerIncidentOpen_eq], rfl, .inl rfl⟩
+  · rename_i _ following
+    cases bounded : ctx.program.boundary? item.element with
+    | some _ =>
+      simp only [bounded] at ran
+      cases ran
+      exact ⟨_, _, rfl, rfl, rfl, rfl, by simp [Laws.State.timerIncidentOpen_eq], rfl, .inr ⟨_, following, rfl⟩⟩
+    | none =>
+      cases started : (ctx.program.element? item.element).bind (·.start?) with
+      | none => simp [bounded, started] at ran
+      | some _ =>
+        simp only [bounded, started] at ran
+        cases ran
+        exact ⟨_, _, rfl, rfl, rfl, rfl, by simp [Laws.State.timerIncidentOpen_eq], rfl, .inr ⟨_, following, rfl⟩⟩
 
 /-- A firing of a job without retries is rejected and runs nothing (R3). -/
 theorem fireJob_withoutRetries {ctx : Ctx} {item : OpenItem} {job : JobDetail} {state : State}

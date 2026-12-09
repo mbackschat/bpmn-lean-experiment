@@ -444,12 +444,10 @@ ends the whole instance as cancelled, keeping its root's Process variables, unde
 (CIB-EXT-0014, CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root
 Process instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`).
 `Step.command` has refused a stale generation and an uncancellable incident first, for an incident item and a failed
-job alike. -/
+job or Timer alike. -/
 def retryIncident (_ : Ctx) (item : OpenItem) (incident : IncidentDetail) (state : State) : Outcome :=
   match incident.subject with
   | .effect effect => .ok (state.rekindItem item.id (.effect effect))
-  -- dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident (`timer-job-failure`), so none is retried
-  | .timer _ => .error (.unsupported "timer-incident-retry")
 
 /-- See `retryIncident`. -/
 def cancelIncidentProcess (_ : Ctx) (state : State) : Outcome :=

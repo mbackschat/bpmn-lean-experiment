@@ -87,16 +87,16 @@ def timerFields (deadlineMs : Nat) (recurrence : Option TimerRecurrence) : List 
       ("periodMs", nullable (Timer.periodMs? recurrence) toJson), ("cron", nullable (Timer.cron? recurrence) Json.str),
       ("remaining", nullable recurrence.remaining toJson)])]
 
-/-- What an incident item's failure belongs to, published under its own member: `effect` or `timer`. -/
+/-- What an incident item's failure belongs to, published under its own member: `effect`. -/
 def subjectFields : IncidentSubject → List (String × Json)
   | .effect effect => [("effect", Json.mkObj (effectFields effect))]
-  | .timer timer => [("timer", Json.mkObj (timerFields timer.deadlineMs timer.recurrence))]
 
-/-- An open incident's record (`WaitView.openIncident?`), built alike for an incident item and for a job whose incident
-is open, which publishes its job under `job`: what failed, the generation and whether it publishes
-`cancelIncidentProcess`. -/
+/-- An open incident's record (`WaitView.openIncident?`), built alike for an incident item and for a job or a Timer
+whose incident is open, which publishes its job under `job` and its Timer under `timer`: what failed, the generation
+and whether it publishes `cancelIncidentProcess`. -/
 def incidentFields (view : WaitView) (generation : Nat) (cancellable : Bool) : List (String × Json) :=
-  ((view.incident.map (subjectFields ·.subject)) <|> (view.job.map fun job => [("job", Json.mkObj (jobFields job))])).getD [] ++
+  ((view.incident.map (subjectFields ·.subject)) <|> (view.job.map fun job => [("job", Json.mkObj (jobFields job))]) <|>
+    (view.timer.map fun timer => [("timer", Json.mkObj (timerFields timer.deadlineMs timer.recurrence))])).getD [] ++
     [("generation", toJson generation), ("cancellable", toJson cancellable)]
 
 def userTaskFields (task : UserTaskDetail) : List (String × Json) :=

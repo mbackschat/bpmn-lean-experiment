@@ -154,24 +154,24 @@ function timerFields(deadlineMs: number, recurrence: TimerRecurrence | null): Re
   };
 }
 
-/** What an incident item's failure belongs to, published under its own member: `effect` or `timer`. */
+/** What an incident item's failure belongs to, published under its own member: `effect`. */
 function subjectFields(subject: IncidentSubject): Record<string, JsonValue> {
   switch (subject.tag) {
     case IncidentSubjectTag.Effect:
       return { effect: effectFields(subject.detail) };
-    case IncidentSubjectTag.Timer:
-      return { timer: timerFields(subject.detail.deadlineMs, subject.detail.recurrence) };
   }
-  return assertNever(subject);
+  return assertNever(subject.tag);
 }
 
 /**
- * Lean's `incidentFields`: an open incident's record (`openIncident`), built alike for an incident item and for a job
- * whose incident is open, which publishes its job under `job`: what failed, the generation and whether it publishes
- * `cancelIncidentProcess`.
+ * Lean's `incidentFields`: an open incident's record (`openIncident`), built alike for an incident item and for a job or
+ * a Timer whose incident is open, which publishes its job under `job` and its Timer under `timer`: what failed, the
+ * generation and whether it publishes `cancelIncidentProcess`.
  */
 function incidentFields(view: WaitView, generation: number, cancellable: boolean): Record<string, JsonValue> {
-  const subject = view.incident !== null ? subjectFields(view.incident.subject) : view.job !== null ? { job: jobFields(view.job) } : {};
+  const subject = view.incident !== null ? subjectFields(view.incident.subject)
+    : view.job !== null ? { job: jobFields(view.job) }
+    : view.timer !== null ? { timer: timerFields(view.timer.deadlineMs, view.timer.recurrence) } : {};
   return { ...subject, generation, cancellable };
 }
 

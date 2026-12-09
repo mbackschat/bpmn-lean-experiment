@@ -598,6 +598,9 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openSubscription_wellFormed formed kind element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs passive
       waits
+  follow _ item detail formed member _ :=
+    Laws.State.openSubscription_wellFormed formed (.timer detail) item.element (formed.owned.itemScopes item member)
+      (formed.owned.attachments item member) item.passive (Laws.State.triggers_await.1 detail)
   subscribed state kind element scope host passive _ := by
     have reserves := Laws.State.reserve_reserves state element scope
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
