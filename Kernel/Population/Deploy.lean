@@ -169,6 +169,16 @@ def withSummary (registry : CompactRegistry) (summary : DeploymentSummary) : Com
 def of (summaries : List DeploymentSummary) : CompactRegistry :=
   summaries.foldl withSummary {}
 
+/-- The part of `registry` a host reads to register a deployment of `keys` subscribing the Message start `names`, or to
+check a Timer start of a key in `keys`: the counts of `keys`, the current entries of `keys` and of every key whose
+current entry subscribes one of `names`, and every reading. A host that keeps its keys apart reads only this part;
+every registry reading the ingress makes answers alike over it (`Kernel.Laws.Population.Deploy.registerSummary_agrees`,
+`Kernel.Laws.Population.timerStartCheck_agrees`). -/
+def project (registry : CompactRegistry) (keys names : List String) : CompactRegistry :=
+  { counts := registry.counts.filter fun (key, _) => keys.contains key
+    current := registry.current.filter fun entry => keys.contains entry.key || entry.messageStartNames.any names.contains
+    readings := registry.readings }
+
 end CompactRegistry
 
 /-- The version each key of `candidate` takes: 1 + the number of registered deployments containing that key. -/

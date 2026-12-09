@@ -246,3 +246,39 @@ test("timerOccurrences offers only the occurrences a firing accepts, from the de
   assert.deepEqual(offered(hour + 10_001, 3), [[], null]);
   assert.deepEqual(offered(0, 0), [[], null]);
 });
+
+/** A deterministic generator of `[0, bound)` (a 32-bit linear congruential sequence), so each case is replayable. */
+function seeded(seed: number): (bound: number) => number {
+  let state = seed >>> 0;
+  return (bound) => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state % bound;
+  };
+}
+
+// `Kernel.Laws.Population.Deploy.registerSummary_agrees` and `Kernel.Laws.Population.timerStartCheck_agrees`
+// prove both; this checks the TypeScript pair on generated registries, each part in reversed order, as a host keeping
+// its keys apart assembles it.
+test("registering and checking a Timer start over the projected registry answer as over the whole registry", () => {
+  const addressing = { messageNames: "addresses", branchSchedule: "declarationDepthFirst", evaluator: "juel" };
+  const next = seeded(20_261_209);
+  const keys = ["Orders", "Invoices", "Shipments", "Returns"];
+  const names = ["order", "invoice", "shipment"];
+  for (let round = 0; round < 40; round += 1) {
+    const programs = Array.from({ length: 8 }, () => {
+      const name = names[next(names.length)]!;
+      const trigger = message({ messageRef: `M_${name}`, name: text(name) });
+      return starter(keys[next(keys.length)]!, trigger, next(2) === 0 ? addressing : {});
+    });
+    const deploymentIds = programs.map((_, index) => index + 1);
+    assert.deepEqual(fixture("registerSummary", programs, { deploymentIds, projected: true }),
+      fixture("registerSummary", programs, { deploymentIds }), `round ${String(round)}`);
+  }
+  for (let round = 0; round < 20; round += 1) {
+    const deployed = Array.from({ length: 4 }, () => starter(keys[next(2)]!, duration("PT1H")));
+    const registry = deployed.map((_, index) => ({ deploymentId: index + 1, versions: [], deployedAtMs: index * 1_000 }));
+    const checks = deployed.map((_, index) => check(index + 1, "S", hour + index * 1_000, hour + 4_000, next(2) === 0));
+    assert.deepEqual(fixture("timerStartCheck", deployed, { registry, checks, projected: true }),
+      fixture("timerStartCheck", deployed, { registry, checks }), `round ${String(round)}`);
+  }
+});

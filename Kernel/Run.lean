@@ -463,14 +463,17 @@ def committedState (program : Program) (stimuli : List Json) : Except String Sta
   | none => throw "fixture-without-instance"
 
 /-- Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, in the compact registry
-of the summaries registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the refusal. -/
-def registrations (programs : List Program) (deploymentIds : List Nat) : Except String Json := do
+of the summaries registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the
+refusal. When `projected`, each registers over only the part of that registry a host keeping its keys apart reads
+(`projectedPart`). -/
+def registrations (programs : List Program) (deploymentIds : List Nat) (projected : Bool) : Except String Json := do
   unless programs.length == deploymentIds.length do throw "fixture-deployment-count"
   let (_, answers) := (programs.zip deploymentIds).foldl (init := (({} : Population.CompactRegistry), ([] : List Json)))
     fun (registry, answers) (program, deploymentId) =>
       let candidate := Population.deploymentSummary program
       let ordinal := ("ordinal", toJson candidate.deploymentId)
-      match Population.registerSummary registry deploymentId candidate with
+      let read := if projected then projectedPart registry (candidate.key :: candidate.keys) candidate.messageStartNames else registry
+      match Population.registerSummary read deploymentId candidate with
       | .ok (registered, versions) =>
         (registry.withSummary { candidate with deploymentId := registered, versions },
           answers ++ [Json.mkObj [ordinal, ("deploymentId", toJson registered), ("versions", toJson versions)]])
@@ -523,7 +526,9 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
     let starts := Host.rootStarts (← onlyProgram (← fixturePrograms fixture))
     pure (Json.arr (starts.map fun (publicId, own) => Json.arr #[Json.str publicId, Json.str own.value]).toArray)
   | "refusesSignalVariables" => pure (Json.bool (Host.refusesSignalVariables (← onlyProgram (← fixturePrograms fixture))))
-  | "registerSummary" => registrations (← fixturePrograms fixture) (← input.getObjValAs? (List Nat) "deploymentIds")
+  | "registerSummary" =>
+    let projected := (input.getObjValAs? Bool "projected").toOption.getD false
+    registrations (← fixturePrograms fixture) (← input.getObjValAs? (List Nat) "deploymentIds") projected
   | "definitionCapabilities" =>
     pure (capabilitiesJson (Host.definitionCapabilities (← onlyProgram (← fixturePrograms fixture))))
   | "timerOccurrences" => occurrenceAnswers (← fixturePrograms fixture) input

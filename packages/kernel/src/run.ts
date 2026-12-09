@@ -91,8 +91,8 @@ import {
   type Declared, type DeploymentSource,
 } from "./run/population.js";
 import {
-  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, messageReceiversAnswer, reachAnswers, signalAddressJson,
-  signalReceiversAnswer, startCandidatesAnswer, timerChecks,
+  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, messageReceiversAnswer, boolFlag, nullableAt,
+  projectedPart, reachAnswers, signalAddressJson, signalReceiversAnswer, startCandidatesAnswer, timerChecks,
 } from "./run/fixture.js";
 
 const jsonString = (value: string): JsonValue => value;
@@ -669,9 +669,11 @@ function committedState(program: Program, stimuli: readonly unknown[]): State {
 
 /**
  * Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, in the compact registry
- * of the summaries registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the refusal.
+ * of the summaries registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the
+ * refusal. When `projected`, each registers over only the part of that registry a host keeping its keys apart reads
+ * (`projectedPart`).
  */
-function registrations(programs: readonly Program[], deploymentIds: readonly unknown[]): JsonValue {
+function registrations(programs: readonly Program[], deploymentIds: readonly unknown[], projected: boolean): JsonValue {
   if (programs.length !== deploymentIds.length) throw new Error("fixture-deployment-count");
   let registry: CompactRegistry = emptyCompactRegistry;
   return programs.map((program, index): JsonValue => {
@@ -680,7 +682,8 @@ function registrations(programs: readonly Program[], deploymentIds: readonly unk
       throw new Error("fixture: deploymentIds: Nat expected");
     }
     const candidate = deploymentSummary(program);
-    const registered = registerSummary(registry, deploymentId, candidate);
+    const read = projected ? projectedPart(registry, [candidate.key, ...candidate.keys], candidate.messageStartNames) : registry;
+    const registered = registerSummary(read, deploymentId, candidate);
     if (!registered.ok) return { ordinal: candidate.deploymentId, refused: registered.error };
     const { versions } = registered.value;
     registry = compactRegistryWith(registry, { ...candidate, deploymentId: registered.value.deploymentId, versions });
@@ -744,7 +747,8 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
   admitAll: (fixture) => admitAllAnswer(fixture),
   rootStarts: (fixture) => rootStarts(onlyProgram(fixturePrograms(fixture))).map(([publicId, own]) => [publicId, own]),
   refusesSignalVariables: (fixture) => refusesSignalVariables(onlyProgram(fixturePrograms(fixture))),
-  registerSummary: (fixture, input) => registrations(fixturePrograms(fixture), arrayField(input, "deploymentIds", "fixture")),
+  registerSummary: (fixture, input) => registrations(fixturePrograms(fixture), arrayField(input, "deploymentIds", "fixture"),
+    nullableAt(input, "projected", boolFlag) ?? false),
   definitionCapabilities: (fixture) => capabilitiesJson(definitionCapabilities(onlyProgram(fixturePrograms(fixture)))),
   timerOccurrences: (fixture, input) => occurrenceAnswers(fixturePrograms(fixture), input),
   timerStartCheck: (fixture, input) => timerChecks(fixturePrograms(fixture), input),

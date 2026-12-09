@@ -175,9 +175,17 @@ def conditionalVerdictAnswer (hooks : Hooks) (program : Program) (input : Json) 
     | .ok holds => pure (Json.mkObj [("holds", Json.bool holds)])
     | .error failure => do pure (Json.mkObj (failureFields (← failure.recorded)))
 
+/-- The part of `registry` a host that keeps its keys apart reads for `keys` and the Message start `names`
+(`CompactRegistry.project`), its lists reversed, since such a host assembles it in no particular order. -/
+def projectedPart (registry : Population.CompactRegistry) (keys names : List String) : Population.CompactRegistry :=
+  let part := registry.project keys names
+  { part with counts := part.counts.reverse, current := part.current.reverse }
+
 /-- `timerStartCheck` over the compact registry of each program's summary registered as `registry` states it (`{deploymentId, versions,
-deployedAtMs}`, in program order), for each of `checks` (`{deploymentId, startEvent, dueMs, atMs, consumed}`). -/
+deployedAtMs}`, in program order), for each of `checks` (`{deploymentId, startEvent, dueMs, atMs, consumed}`); when
+`projected`, over only the part a host keeping its keys apart reads for the named deployment's key (`projectedPart`). -/
 def timerChecks (programs : List Program) (input : Json) : Except String Json := do
+  let projected := (input.getObjValAs? Bool "projected").toOption.getD false
   let entries ← input.getObjValAs? (Array Json) "registry"
   unless entries.size == programs.length do throw "fixture-deployment-count"
   let registry ← (programs.zip entries.toList).mapM fun (program, entry) => do
@@ -186,8 +194,10 @@ def timerChecks (programs : List Program) (input : Json) : Except String Json :=
       deployedAtMs := ← entry.getObjValAs? Nat "deployedAtMs" }
   let answers ← (← input.getObjValAs? (Array Json) "checks").toList.mapM fun check => do
     let deploymentId ← check.getObjValAs? Nat "deploymentId"
-    pure (nullable (Population.timerStartCheck (Population.CompactRegistry.of registry)
-      (registry.find? (·.deploymentId == deploymentId)) (← check.getObjValAs? String "startEvent") (← check.getObjValAs? Nat "dueMs") (← check.getObjValAs? Nat "atMs")
+    let named := registry.find? (·.deploymentId == deploymentId)
+    let full := Population.CompactRegistry.of registry
+    let read := if projected then projectedPart full (named.map (·.key)).toList [] else full
+    pure (nullable (Population.timerStartCheck read named (← check.getObjValAs? String "startEvent") (← check.getObjValAs? Nat "dueMs") (← check.getObjValAs? Nat "atMs")
       (← check.getObjValAs? Bool "consumed")) Json.str)
   pure (Json.arr answers.toArray)
 

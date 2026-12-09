@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Population.Timers
+public import Kernel.Laws.Population.Deploy
 import all Kernel.Population
 import all Kernel.Population.Signals
 import all Kernel.Population.Messages
@@ -24,9 +25,11 @@ the derived instance identities `startedInstanceId`, `cascadeInstanceId` and `ti
 Each law is followed by its non-vacuity witness: values that satisfy it and, where the law could otherwise hold of
 everything, values that violate it. The witnesses read only the laws, never a population mechanism's body.
 
-The one lemma about the mechanisms' bodies, `runStimuli_held`, is that a run reaches its instances only through
+The lemmas about the mechanisms' bodies are two. `runStimuli_held` is that a run reaches its instances only through
 `Step.step` of their deployments' programs, so whatever `Step.step` keeps of an instance every instance it holds keeps
-(`StepsKeep`); `Kernel.Proofs.State` instantiates it with `Laws.State.WellFormed`.
+(`StepsKeep`); `Kernel.Proofs.State` instantiates it with `Laws.State.WellFormed`. `timerStartCheck_agrees` is that a
+Timer start check reads of the compact registry only its deployment's key's current entry, so a host that keeps the
+registry by key answers it from that key's record (`Kernel.Laws.Population.Deploy.Agrees`).
 -/
 
 @[expose] public section
@@ -806,5 +809,16 @@ theorem runStimuli_held (keeps : StepsKeep hooks good) {admission : Program → 
     intro member inside
     exact held member (List.mem_mergeSort.mp inside)
   · cases ran
+
+/-- Over a part that agrees on the fired deployment's key, a Timer start check answers alike. -/
+theorem timerStartCheck_agrees (registry part : CompactRegistry) (keys names : List String)
+    (agrees : Agrees registry part keys names) (deployment : Option DeploymentSummary)
+    (keyed : ∀ named, deployment = some named → named.key ∈ keys) (startEvent : String) (dueMs atMs : Nat) (consumed : Bool) :
+    timerStartCheck part deployment startEvent dueMs atMs consumed =
+      timerStartCheck registry deployment startEvent dueMs atMs consumed := by
+  cases deployment with
+  | none => rfl
+  | some named =>
+    simp only [timerStartCheck, agrees.current named.key (keyed named rfl)]
 
 end Kernel.Laws.Population

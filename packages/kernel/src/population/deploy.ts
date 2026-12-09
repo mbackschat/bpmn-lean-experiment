@@ -297,6 +297,21 @@ export function compactRegistryOf(summaries: readonly DeploymentSummary[]): Comp
   return summaries.reduce(compactRegistryWith, emptyCompactRegistry);
 }
 
+/**
+ * The part of `registry` a host reads to register a deployment of `keys` subscribing the Message start `names`, or to
+ * check a Timer start of a key in `keys`: the counts of `keys`, the current entries of `keys` and of every key whose
+ * current entry subscribes one of `names`, and every reading. A host that keeps its keys apart reads only this part;
+ * every registry reading the ingress makes answers alike over it (`Kernel.Laws.Population.Deploy.registerSummary_agrees`,
+ * `Kernel.Laws.Population.timerStartCheck_agrees`).
+ */
+export function compactRegistryProject(registry: CompactRegistry, keys: readonly string[], names: readonly string[]): CompactRegistry {
+  return {
+    counts: registry.counts.filter(([key]) => keys.includes(key)),
+    current: registry.current.filter((entry) => keys.includes(entry.key) || entry.messageStartNames.some((name) => names.includes(name))),
+    readings: registry.readings,
+  };
+}
+
 /** The version each key of `candidate` takes: 1 + the number of registered deployments containing that key. */
 function summaryVersions(registry: CompactRegistry, candidate: DeploymentSummary): readonly (readonly [string, number])[] {
   return candidate.keys.map((key) => [key, 1 + compactRegistryCount(registry, key)] as const);
