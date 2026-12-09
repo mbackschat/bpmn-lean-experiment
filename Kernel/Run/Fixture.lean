@@ -185,7 +185,7 @@ def projectedPart (registry : Population.CompactRegistry) (keys names : List Str
 deployedAtMs}`, in program order), for each of `checks` (`{deploymentId, startEvent, dueMs, atMs, consumed}`); when
 `projected`, over only the part a host keeping its keys apart reads for the named deployment's key (`projectedPart`). -/
 def timerChecks (programs : List Program) (input : Json) : Except String Json := do
-  let projected := (input.getObjValAs? Bool "projected").toOption.getD false
+  let projected := (← nullableAt input "projected" Json.getBool?).getD false
   let entries ← input.getObjValAs? (Array Json) "registry"
   unless entries.size == programs.length do throw "fixture-deployment-count"
   let registry ← (programs.zip entries.toList).mapM fun (program, entry) => do

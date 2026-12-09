@@ -527,7 +527,7 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
     pure (Json.arr (starts.map fun (publicId, own) => Json.arr #[Json.str publicId, Json.str own.value]).toArray)
   | "refusesSignalVariables" => pure (Json.bool (Host.refusesSignalVariables (← onlyProgram (← fixturePrograms fixture))))
   | "registerSummary" =>
-    let projected := (input.getObjValAs? Bool "projected").toOption.getD false
+    let projected := (← nullableAt input "projected" Json.getBool?).getD false
     registrations (← fixturePrograms fixture) (← input.getObjValAs? (List Nat) "deploymentIds") projected
   | "definitionCapabilities" =>
     pure (capabilitiesJson (Host.definitionCapabilities (← onlyProgram (← fixturePrograms fixture))))
