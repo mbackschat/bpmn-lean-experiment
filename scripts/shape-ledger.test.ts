@@ -114,6 +114,7 @@ test("the pinned CIB source and BPMN schema extract exactly the ledger's keys", 
 }, () => {
   const root = externalRoot ?? "";
   const cib = path.join(root, "cibseven/cibseven");
+  assert.ok(existsSync(cib), `${cib}: BPMN_EXTERNAL_ROOT holds no pinned CIB checkout; ./scripts/setup-external-sources.sh research cibseven/cibseven provisions it`);
   const pin = read("scripts/external-sources.lock").split("\n").map((l) => l.split("\t")).find((c) => c[1] === "cibseven/cibseven")?.[4];
   assert.equal(execFileSync("git", ["-C", cib, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), pin);
   const xsd = path.join(root, "omg-bpmn-2.0.2/machine-readable/Semantic.xsd");

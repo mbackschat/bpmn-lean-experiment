@@ -490,7 +490,10 @@ jobs:
           key: bpmn-corpus-${{ runner.os }}-${{ hashFiles('docs/reference/bpmn-2.0.2/LOCAL-CORPUS.sha256') }}
 
       - name: Provision pinned external inputs
-        run: ./scripts/setup-external-sources.sh verify
+        # The runtime lane runs scripts/*.test.ts, whose shape-ledger guard re-extracts its denominators from the pinned CIB source.
+        run: |
+          ./scripts/setup-external-sources.sh verify
+          ./scripts/setup-external-sources.sh research cibseven/cibseven
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
