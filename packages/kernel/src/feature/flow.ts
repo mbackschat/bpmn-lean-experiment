@@ -70,7 +70,7 @@ import {
   occurrenceIdParts, ownedBy, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
   requested,
 } from "../state.js";
-import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
+import { EvaluationTag, ctxPositionLe, ctxRerunsOutputs, evalContext, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
 import { committedParked, freshParked, leastParked } from "../state/tree.js";
 import { linkCatches, positions, reaches } from "./flow/reach.js";
@@ -96,7 +96,7 @@ function condition(ctx: Ctx, context: EvalContext, candidate: FlowId): Result<bo
           return committed(result.value);
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Null:
         case ValueTag.Int:
@@ -180,16 +180,35 @@ function queued(ctx: Ctx, flows: readonly FlowId[]): readonly FlowId[] {
 }
 
 /**
+ * Whether `occurrence`, leaving by no flow, ends its instance by a rerun CIB rolls back (`ctxRerunsOutputs`): its
+ * element has no outgoing flow, as CIB's `end(true)` requires (`BpmnActivityBehavior.java:118-126`).
+ */
+function endsByRerun(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
+  const element = programElement(ctx.program, occurrence.element);
+  return element !== null && elementOutgoing(element).length === 0 &&
+    ctxRerunsOutputs(ctx, state, occurrence.element, occurrence.scope, occurrence.id);
+}
+
+/**
  * `Hooks.outflow`: the only place flow tokens are added. An element's own selection is `ownFlows`, read after the
- * completion's writes.
+ * completion's writes. An element with no outgoing flow ends its path, which rolls the command back where it ends its
+ * instance with output parameters CIB runs again (`ctxRerunsOutputs`, CIB-LIM-0006): CIB leaves such an Activity with
+ * `end(true)` (`BpmnActivityBehavior.java:118-126`), a Sub-Process when its interior completes, by a Terminate End
+ * inside under `AbnormalScopeEnd.CompletesNormally` too (CIB-INT-0007). The leave arrives as `Flows` with nothing selected
+ * where `ConditionOrder.BeforeOutputs` selected before the writes, so both arms check it.
  */
 export function outflow(ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State): Outcome {
   switch (leave.tag) {
     case LeaveTag.Flows:
-      return committed(emit(state, queued(ctx, leave.selected), occurrence.scope));
+      return leave.selected.length === 0 && endsByRerun(ctx, occurrence, state)
+        ? failed(FailureTag.RolledBack, "instance-end-reruns-outputs")
+        : committed(emit(state, queued(ctx, leave.selected), occurrence.scope));
     case LeaveTag.Outgoing: {
       const element = programElement(ctx.program, occurrence.element);
       if (element === null) return semanticFailure(SemanticCause.Invariant, "outflow-without-element");
+      if (elementOutgoing(element).length === 0 && endsByRerun(ctx, occurrence, state)) {
+        return failed(FailureTag.RolledBack, "instance-end-reruns-outputs");
+      }
       const selected = ownFlows(ctx, element, evalContext(state, ctx.program, occurrence.scope));
       return selected.ok
         ? committed(emit(state, queued(ctx, selected.value), occurrence.scope))

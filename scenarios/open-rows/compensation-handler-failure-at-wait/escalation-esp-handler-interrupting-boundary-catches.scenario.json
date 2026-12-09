@@ -1,0 +1,97 @@
+{
+  "kind": "scenario",
+  "id": "compensation-handler-failure-at-wait-escalation-esp-handler-interrupting-boundary-catches",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "compensation-handler-failure-at-wait-escalation-esp-handler-interrupting-boundary",
+    "relativePath": "scenarios/open-rows/compensation-handler-failure-at-wait/escalation-esp-handler-interrupting-boundary.bpmn",
+    "sha256": "6702c10ffa85b9402d2db4c72cad978028518606899a2b78f5a58213b62c9182",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-UserTask_Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-UserTask_UndoReview",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_UndoReview",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-UserTask_CaughtAtSubject",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_CaughtAtSubject",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-UserTask_CaughtAtProcess",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_CaughtAtProcess",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s06-complete-UserTask_After",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.5.4",
+      "BPMN 2.0.2 §13.5.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/EscalationHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/AbstractBpmnActivityBehavior.java"
+    ]
+  }
+}

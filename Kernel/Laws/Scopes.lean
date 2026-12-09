@@ -6,6 +6,7 @@ public import Kernel.Laws.Flow.Sources
 import Kernel.Laws.Step.Elements
 public import Kernel.Feature.Scopes
 import all Kernel.Feature.Scopes
+import Kernel.Laws.State.Attached
 
 /-! # Laws of Scopes
 
@@ -15,8 +16,9 @@ occurrence, owned by the arriving occurrence, holding exactly the inputs evaluat
 reads no local of an earlier occurrence; each traversal's occurrence has an activation one greater than the previous;
 a scope occurrence completes exactly when nothing remains in it, and its completion removes it and continues the parent
 once, one token per outgoing flow; a command addressed to an occurrence that is no longer live is rejected; a Terminate
-End clears its scope occurrence keeping only itself; and an interrupting Event Sub-Process start clears its parent
-keeping only the handler, while a non-interrupting one leaves the parent's work running.
+End clears its scope occurrence keeping only itself; and an interrupting Event Sub-Process start withdraws the boundaries
+of the Sub-Process it interrupts and clears its parent keeping only the handler, while a non-interrupting one leaves the
+parent's work running.
 
 The laws take the evaluated inputs, the outgoing flows and the occurrences a clearing keeps as parameters, since
 computing them is the IL's and `Kernel.Feature.Data`'s; clearing is `Kernel.Laws.State.ClearsInside`. Nothing
@@ -90,11 +92,30 @@ only its own occurrence (`TEND-REGION-01`, §13.5.6). -/
 def TerminateClears (terminates : Bool) (scope : ScopeOccurrenceId) (own : OccurrenceId) (before after : State) : Prop :=
   terminates = true → ClearsInside before after scope [own]
 
-/-- An interrupting Event Sub-Process start (`interrupting`) clears its parent scope occurrence, keeping only the
-handler's occurrence and its start's reservation (`kept`) (§13.5.4, IMESP). -/
+/-- The occurrence `host` an interrupting start in `parent` interrupts as an Activity: the one owning `parent`, unless
+`parent` is a called instance's root, which its Call in the caller owns and whose boundaries stay armed (CIB-INT-0044's
+boundary, CIB's reading; §13.3.4 would read the Call as interrupted). -/
+def InterruptedHost (s : State) (parent : ScopeOccurrenceId) (host : OccurrenceId) : Prop :=
+  ∃ entry ∈ s.scopes, entry.id = parent ∧ entry.calledInstance = none ∧ entry.occurrence = some host
+
+/-- An interrupting start in `parent` withdraws the boundaries of the Activity it interrupts, interrupting or not: no
+new Event Handler of it may start (§13.5.4), and a boundary Event is one (§10.5.6; CIB-INT-0044). No item attached to
+the interrupted host stays open; every other open item, every begun occurrence and the scope tree stay, and nothing is
+added. -/
+structure WithdrawsHost (before withdrawn : State) (parent : ScopeOccurrenceId) : Prop where
+  disarmed : ∀ host, InterruptedHost before parent host → ∀ item ∈ itemList withdrawn.openItems, item.attachedTo ≠ some host
+  itemsKept : ∀ item ∈ itemList before.openItems, (∀ host, InterruptedHost before parent host → item.attachedTo ≠ some host) →
+    item ∈ itemList withdrawn.openItems
+  noNewItems : ∀ item ∈ itemList withdrawn.openItems, item ∈ itemList before.openItems
+  begunKept : ∀ occurrence ∈ before.occurrences, occurrence.begun = true → occurrence ∈ withdrawn.occurrences
+  scopesKept : withdrawn.scopes = before.scopes
+
+/-- An interrupting Event Sub-Process start (`interrupting`) withdraws the boundaries of the Sub-Process it interrupts
+(`WithdrawsHost`), then clears its parent scope occurrence, keeping only the handler's occurrence and its start's
+reservation (`kept`) (§13.5.4, IMESP). -/
 def InterruptingStart (interrupting : Bool) (parent : ScopeOccurrenceId) (kept : List OccurrenceId) (before after : State) :
     Prop :=
-  interrupting = true → ClearsInside before after parent kept
+  interrupting = true → ∃ withdrawn, WithdrawsHost before withdrawn parent ∧ ClearsInside withdrawn after parent kept
 
 /-- A non-interrupting one leaves every occurrence and open item of its parent running. -/
 def NonInterruptingStart (interrupting : Bool) (before after : State) : Prop :=
@@ -116,6 +137,8 @@ structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
   complete : ∀ state occurrence leave writes rule, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → (∀ selected, leave = .flows selected → selected = []) →
     inv (state.signal (.complete occurrence.id leave writes rule))
+  /-- Disarming the Sub-Process occurrence whose boundaries an interrupting Event Sub-Process withdraws. -/
+  disarm : ∀ state host, inv state → inv (state.disarm host)
   /-- An interrupting Event Sub-Process's clearing of the scope occurrence its begun occurrence runs in, keeping that
   occurrence and its start Event's reservation, which lies there; the occurrence stands and the reservation stays
   claimable there. -/
@@ -339,8 +362,44 @@ theorem enter_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.prog
         exact implicitBegins_keeps ops _ _ starts_ ⟨opened, scopedMember, same, element_, uncalled⟩
           (implicitStart_children started)
 
-/-- `Hooks.arriveScope` keeps `inv`: an interrupting Event Sub-Process first clears its parent occurrence, keeping its
-own occurrence and its start Event's reservation, which lies there; then the Scope is entered. -/
+/-- Disarming keeps an Event Sub-Process start's reservation claimable where it lies. -/
+theorem disarm_ready {state : State} {scope : ScopeOccurrenceId} {inner : Option OccurrenceId} (host : OccurrenceId)
+    (ready : ∀ id ∈ inner.toList, Laws.State.Beginnable state scope id ∧ Laws.State.Unclaimed state id ∧
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = scope) :
+    ∀ id ∈ inner.toList, Laws.State.Beginnable (state.disarm host) scope id ∧ Laws.State.Unclaimed (state.disarm host) id ∧
+      ∀ found ∈ (state.disarm host).occurrences, found.id = id → found.scope = scope := by
+  intro id inner_
+  obtain ⟨⟨issued, facts⟩, unclaimed, lies⟩ := ready id inner_
+  have sub := Laws.State.disarm_occurrences state host
+  refine ⟨⟨?_, fun o member same => ?_⟩, ?_, fun found member same => lies found (sub.subset member) same⟩
+  · rw [Laws.State.disarm_def]; exact issued
+  · obtain ⟨unbegun, free, inst⟩ := facts o (sub.subset member) same
+    refine ⟨unbegun, fun item inside => free item (Laws.State.disarm_items state host inside), fun present => ?_⟩
+    have same : (state.disarm host).scopeMap = state.scopeMap := by rw [Laws.State.disarm_def]
+    have named : (state.disarm host).instanceId = state.instanceId := by rw [Laws.State.disarm_def]
+    rw [Laws.State.instanceOf_congr same named, Laws.State.instanceOf_congr same named]
+    exact inst (by simpa only [Laws.State.scopeIds, Laws.State.scopes_congr same] using present)
+  · rw [Laws.State.disarm_def]; exact unclaimed
+
+/-- `State.withdrawHost` keeps `inv`, a begun occurrence and a start reservation's claimability. -/
+theorem withdrawHost_keeps {inv : State → Prop} {program : Program} (ops : ScopesOps program inv) {state : State}
+    {scope : ScopeOccurrenceId} {occurrence : Occurrence} {inner : Option OccurrenceId} (holds : inv state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (ready : ∀ id ∈ inner.toList, Laws.State.Beginnable state occurrence.scope id ∧ Laws.State.Unclaimed state id ∧
+      ∀ found ∈ state.occurrences, found.id = id → found.scope = occurrence.scope) :
+    inv (state.withdrawHost scope) ∧ occurrence ∈ (state.withdrawHost scope).occurrences ∧
+      (∀ id ∈ inner.toList, Laws.State.Beginnable (state.withdrawHost scope) occurrence.scope id ∧
+        Laws.State.Unclaimed (state.withdrawHost scope) id ∧
+        ∀ found ∈ (state.withdrawHost scope).occurrences, found.id = id → found.scope = occurrence.scope) ∧
+      (state.withdrawHost scope).occurrences.Sublist state.occurrences := by
+  rcases Laws.State.withdrawHost_cases state scope with same | ⟨host, same⟩ <;> rw [same]
+  · exact ⟨holds, member, ready, .refl _⟩
+  · exact ⟨ops.disarm _ _ holds, Laws.State.disarm_keeps_begun state host member begun, disarm_ready host ready,
+      Laws.State.disarm_occurrences state host⟩
+
+/-- `Hooks.arriveScope` keeps `inv`: an interrupting Event Sub-Process first withdraws the boundaries of the Sub-Process it
+interrupts and clears its parent occurrence, keeping its own occurrence and its start Event's reservation, which lies
+there; then the Scope is entered. -/
 theorem arriveScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.program inv) {header : Header}
     {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry} {state after : State} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
@@ -363,11 +422,14 @@ theorem arriveScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ct
         dsimp only at ran
         cases interrupting
         · exact enter_keeps ops holds member begun named claimable lies ran
-        · obtain ⟨cleared, stays, clearedReady⟩ := ops.clear ctx.positionLe state occurrence entry.inner holds member begun ready
+        · obtain ⟨wHolds, wMember, wReady, wSub⟩ := withdrawHost_keeps (scope := occurrence.scope) ops holds member begun ready
+          obtain ⟨cleared, stays, clearedReady⟩ :=
+            ops.clear ctx.positionLe _ occurrence entry.inner wHolds wMember begun wReady
           refine enter_keeps ops cleared stays begun named clearedReady (fun found inside reserved => ?_) ran
-          obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) state occurrence.scope (occurrence.id :: entry.inner.toList)
+          obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) (state.withdrawHost occurrence.scope)
+            occurrence.scope (occurrence.id :: entry.inner.toList)
           rw [shape] at inside
-          exact lies found ((Laws.State.occurrenceList_filter_sublist _ _).subset inside) reserved
+          exact lies found (wSub.subset ((Laws.State.occurrenceList_filter_sublist _ _).subset inside)) reserved
 
 /-! ## Cancellation
 
@@ -420,13 +482,69 @@ theorem clearsInside_signal {before after : State} {scope : ScopeOccurrenceId} {
   cases clears
   constructor <;> (try rw [same]) <;> assumption
 
+/-- A state withdraws nothing of an interruption in `parent` that interrupts no host. -/
+theorem withdraws_unchanged {s : State} {parent : ScopeOccurrenceId} (none_ : ∀ host, ¬ InterruptedHost s parent host) :
+    WithdrawsHost s s parent where
+  disarmed host held := absurd held (none_ host)
+  itemsKept _ member _ := member
+  noNewItems _ member := member
+  begunKept _ member _ := member
+  scopesKept := rfl
+
+/-- `State.withdrawHost` of a well-formed state is a `WithdrawsHost` transition: the host it disarms is the one the
+law names, and a called instance's root or an unowned scope occurrence has none. -/
+theorem withdrawHost_withdraws {program : Program} {s : State} (formed : Laws.State.WellFormed program s)
+    (scope : ScopeOccurrenceId) : WithdrawsHost s (s.withdrawHost scope) scope := by
+  have owner : ∀ host, InterruptedHost s scope host ↔
+      s.calledRoot scope = false ∧ (s.scopeOf? scope).bind (·.occurrence) = some host := by
+    intro host
+    constructor
+    · rintro ⟨entry, member, rfl, facts⟩
+      have found := Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed member
+      rw [Laws.State.calledRoot_eq, found]
+      simp [facts.1, facts.2]
+    · rintro ⟨uncalled, owned⟩
+      obtain ⟨entry, found, named⟩ := Option.bind_eq_some_iff.mp owned
+      obtain ⟨member, same⟩ := Laws.State.scopeOf?_some found
+      rw [Laws.State.calledRoot_eq, found] at uncalled
+      exact ⟨entry, member, same, by simpa using uncalled, named⟩
+  rw [Laws.State.withdrawHost_def]
+  split
+  · rename_i called
+    exact withdraws_unchanged fun host held => by simp [((owner host).mp held).1] at called
+  · rename_i uncalled
+    split
+    · rename_i host owned
+      have only : ∀ other, InterruptedHost s scope other → other = host := fun other held => by
+        have := ((owner other).mp held).2
+        rw [owned] at this
+        exact (Option.some.inj this).symm
+      have attachedHost : ∀ item, item ∈ itemList (s.disarm host).openItems ↔
+          item ∈ itemList s.openItems ∧ item.attachedTo ≠ some host := by
+        intro item
+        rw [Laws.State.disarm_eq formed.rangeKeyed formed.attached, Laws.State.mem_itemList_filter_val]
+        simp
+      exact {
+        disarmed := fun other held item member => only other held ▸ ((attachedHost item).mp member).2
+        itemsKept := fun item member free =>
+          (attachedHost item).mpr ⟨member, free host ((owner host).mpr ⟨by simpa using uncalled, owned⟩)⟩
+        noNewItems := fun _ member => Laws.State.disarm_items s host member
+        begunKept := fun _ member begun => Laws.State.disarm_keeps_begun s host member begun
+        scopesKept := Laws.State.scopes_congr (by rw [Laws.State.disarm_def]) }
+    · rename_i unowned
+      exact withdraws_unchanged fun host held => by
+        have := ((owner host).mp held).2
+        simp_all
+
 /-- An Event Sub-Process's arrival at its occurrence, which stands in a well-formed state, enters its Scope on a state
 that its start's interruption, as `Ctx.eventStart` reads it (`interrupting`), made from the arrival's: interrupting, the
-clearing of the parent scope occurrence keeping the handler's occurrence and its start Event's reservation
-(`InterruptingStart`); otherwise the arrival's state. -/
+withdrawal of the interrupted Sub-Process's boundaries and the clearing of the parent scope occurrence keeping the
+handler's occurrence and its start Event's reservation (`InterruptingStart`); otherwise the arrival's state. Disarming
+keeps the state well-formed (`disarmed`), which `Kernel.Laws.State.RemovalKeeps` proves. -/
 theorem arriveScope_interrupts {ctx : Ctx} {header : Header} {payload : ScopePayload} {occurrence : Occurrence}
     {entry : ScopeEntry} {state after : State} {start read : Subscription} {declared interrupting : Bool}
-    (formed : Laws.State.WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
+    (formed : Laws.State.WellFormed ctx.program state)
+    (disarmed : ∀ host, Laws.State.WellFormed ctx.program (state.disarm host)) (member : occurrence ∈ state.occurrences)
     (kind : payload.kind = .eventSubProcess start declared)
     (started : ctx.eventStart payload = some (read, interrupting))
     (ran : Feature.Scopes.arriveScope ctx header payload occurrence entry state = .ok after) :
@@ -442,8 +560,12 @@ theorem arriveScope_interrupts {ctx : Ctx} {header : Header} {payload : ScopePay
     dsimp only at ran
     cases interrupting
     · exact ⟨state, (nomatch ·), fun _ => rfl, ran⟩
-    · exact ⟨_, fun _ => clearInside_clears formed (formed.owned.occurrenceScopes occurrence member) _,
-        (nomatch ·), ran⟩
+    · refine ⟨_, fun _ => ⟨_, withdrawHost_withdraws formed occurrence.scope, ?_⟩, (nomatch ·), ran⟩
+      rcases Laws.State.withdrawHost_cases state occurrence.scope with same | ⟨host, same⟩ <;> rw [same]
+      · exact clearInside_clears formed (formed.owned.occurrenceScopes occurrence member) _
+      · exact clearInside_clears (disarmed host)
+          (by rw [Laws.State.scopeIds, Laws.State.scopes_congr (by rw [Laws.State.disarm_def])]
+              exact formed.owned.occurrenceScopes occurrence member) _
 
 /-- An Event Sub-Process whose start interrupts nothing as `Ctx.eventStart` reads it, a Compensation start whatever
 its declared `isInterrupting` (`Feature.Subscriptions.startInterrupts`), enters its Scope on the arrival's state: its
@@ -557,13 +679,64 @@ theorem stale_applied_rejected (kind : OpenKind) : ¬ StaleRejected false (.ok (
 theorem terminate_witness (kind : OpenKind) : TerminateClears true subScope Laws.State.endKey (terminating kind) (terminated kind) :=
   fun _ => terminate_clears kind
 
-theorem interrupting_witness (kind : OpenKind) : InterruptingStart true subScope [] (sample kind) (cleared kind) :=
-  fun _ => sample_clears kind
+/-- The reservation of a Timer boundary Event on `Sub`, in the root. -/
+@[simp] def boundaryKey : OccurrenceId := { scope := processRoot, element := ⟨"Timer"⟩, ordinal := 0 }
+
+/-- The Timer boundary's subscription, attached to the Sub-Process occurrence `subKey`. -/
+def boundaryItem (kind : OpenKind) : OpenItem :=
+  { id := ⟨boundaryKey, .subscription, 0⟩, position := 5, kind, element := ⟨"Timer"⟩, scope := processRoot,
+    attachedTo := some Laws.State.subKey }
+
+/-- `sample` with the Sub-Process's boundary armed; the laws read only its scopes, occurrences and open items. -/
+def withBoundary (kind : OpenKind) : State :=
+  { sample kind with openItems := Laws.State.ofItems [innerItem kind, outerItem kind, boundaryItem kind] }
+
+theorem mem_withBoundary_items {kind : OpenKind} {item : OpenItem} :
+    item ∈ itemList (withBoundary kind).openItems ↔
+      item = innerItem kind ∨ item = outerItem kind ∨ item = boundaryItem kind := by
+  rw [withBoundary, Laws.State.mem_ofItems (by simp [innerItem, outerItem, boundaryItem])]; simp
+
+theorem withBoundary_host {kind : OpenKind} : InterruptedHost (withBoundary kind) subScope Laws.State.subKey :=
+  ⟨childScope, by simp [withBoundary, sample], rfl, rfl, rfl⟩
+
+/-- Withdrawing the boundary yields `sample`. -/
+theorem withBoundary_withdraws (kind : OpenKind) : WithdrawsHost (withBoundary kind) (sample kind) subScope where
+  disarmed _ _ item member := by
+    rcases Laws.State.mem_sample_items.mp member with rfl | rfl <;> simp [innerItem, outerItem]
+  itemsKept item member free := by
+    rcases mem_withBoundary_items.mp member with rfl | rfl | rfl
+    · exact Laws.State.mem_sample_items.mpr (.inl rfl)
+    · exact Laws.State.mem_sample_items.mpr (.inr rfl)
+    · exact absurd rfl (free _ withBoundary_host)
+  noNewItems item member := by
+    rcases Laws.State.mem_sample_items.mp member with rfl | rfl <;> simp [mem_withBoundary_items]
+  begunKept _ member _ := member
+  scopesKept := rfl
+
+/-- Keeping the boundary armed breaks `WithdrawsHost`, so the law demands its withdrawal. -/
+theorem boundary_kept_rejected (kind : OpenKind) :
+    ¬ WithdrawsHost (withBoundary kind) (withBoundary kind) subScope := fun withdraws =>
+  withdraws.disarmed _ withBoundary_host (boundaryItem kind) (mem_withBoundary_items.mpr (.inr (.inr rfl))) rfl
+
+theorem interrupting_witness (kind : OpenKind) : InterruptingStart true subScope [] (withBoundary kind) (cleared kind) :=
+  fun _ => ⟨_, withBoundary_withdraws kind, sample_clears kind⟩
 
 /-- An interrupting start that leaves the parent's waiting task is rejected. -/
 theorem interrupting_survivor_rejected (kind : OpenKind) :
-    ¬ InterruptingStart true subScope [] (sample kind) (sample kind) :=
-  fun law => survivor_rejected kind (law rfl)
+    ¬ InterruptingStart true subScope [] (withBoundary kind) (sample kind) := fun law => by
+  obtain ⟨_, _, clears⟩ := law rfl
+  have := clears.occurrencesInside innerTask (by simp [sample]) (.refl _)
+  simp at this
+
+/-- An interrupting start that leaves the interrupted Sub-Process's boundary armed is rejected (CIB-INT-0044). -/
+theorem interrupting_boundary_rejected (kind : OpenKind) :
+    ¬ InterruptingStart true subScope [] (withBoundary kind)
+      { cleared kind with openItems := Laws.State.ofItems [outerItem kind, boundaryItem kind] } :=
+  fun law => by
+    obtain ⟨_, withdraws, clears⟩ := law rfl
+    have kept := clears.noNewItems (boundaryItem kind) (by
+      rw [Laws.State.mem_ofItems (by simp [outerItem, boundaryItem])]; simp)
+    exact withdraws.disarmed _ withBoundary_host _ kept rfl
 
 theorem non_interrupting_keeps (kind : OpenKind) : NonInterruptingStart false (sample kind) (sample kind) := fun _ =>
   ⟨fun _ mem => mem, fun _ mem => mem⟩

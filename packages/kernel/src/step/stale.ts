@@ -95,7 +95,7 @@ function gone(state: State, work: SignalRun): string | null {
  * a target of which is absent is an invariant failure (`gone`).
  */
 export function perform(work: SignalRun, state: State): Outcome {
-  // dynamic-only: whether an interruption overtakes queued work depends on the run's data and order
+  // dynamic-only(mechanism CIB-LIM-0055): whether an interruption overtakes queued work depends on the run's data and order
   if (stale(state, work)) return failed(FailureTag.Unsupported, "interrupted-before-wait");
   const absent = gone(state, work);
   return absent !== null ? semanticFailure(SemanticCause.Invariant, absent) : work.run(state);

@@ -1,0 +1,63 @@
+{
+  "kind": "scenario",
+  "id": "root-outputs-rerun-esp-ends-subprocess",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "root-outputs-rerun-esp-in-subprocess-no-outflow",
+    "relativePath": "scenarios/open-rows/root-outputs-rerun/esp-in-subprocess-no-outflow.bpmn",
+    "sha256": "8da3e634c866fe9e7e5f69fc188e8e013fd76712628a390409f3ad7c219d92ae",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-abort-batch",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "StartEvent_Abort",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Abort"
+        }
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-record-abort",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_RecordAbort",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.3.6",
+      "BPMN 2.0.2 \u00a713.2",
+      "BPMN 2.0.2 \u00a713.3.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/BpmnActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/EventSubProcessStartEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationProcessEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/IoMapping.java"
+    ]
+  }
+}

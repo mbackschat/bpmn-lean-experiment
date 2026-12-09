@@ -224,11 +224,15 @@ theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
     (ran : Feature.Flow.outflow ctx occurrence leave state = .ok after) : inv after := by
   unfold Feature.Flow.outflow at ran
   split at ran
-  · cases ran
+  · split at ran
+    · cases ran
+    cases ran
     exact ops.emit _ _ _ holds stands (continues.flows fun _ member => mem_queued.mp member)
   · rename_i _
     split at ran
     · rename_i element found
+      split at ran
+      · simp at ran
       cases selected : Feature.Flow.ownFlows ctx element (state.evalContext ctx.program occurrence.scope) with
       | error failure => simp [selected, bind, Except.bind] at ran
       | ok flows =>

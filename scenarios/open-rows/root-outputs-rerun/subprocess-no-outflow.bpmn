@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_SubProcessNoOutflow"
+  targetNamespace="urn:bpmn-lean:scenarios:root-outputs-rerun:subprocess-no-outflow">
+  <bpmn:process id="Process_Batch" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Opened" />
+    <bpmn:subProcess id="SubProcess_Batch" name="Check the batch">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="summary">done</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="StartEvent_Batch" />
+      <bpmn:userTask id="UserTask_Check" name="Check the batch" />
+      <bpmn:endEvent id="EndEvent_Batch" />
+      <bpmn:sequenceFlow id="Flow_Batch_Start_Check" sourceRef="StartEvent_Batch" targetRef="UserTask_Check" />
+      <bpmn:sequenceFlow id="Flow_Batch_Check_End" sourceRef="UserTask_Check" targetRef="EndEvent_Batch" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Opened_Batch" sourceRef="StartEvent_Opened" targetRef="SubProcess_Batch" />
+  </bpmn:process>
+</bpmn:definitions>

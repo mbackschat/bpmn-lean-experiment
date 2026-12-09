@@ -112,63 +112,51 @@ theorem eventSubProcesses_mem {ctx : Ctx} {state : State} {occurrence : ScopeOcc
   exact ⟨child, inside, header, payload, isScope, started, rfl⟩
 
 /-- The candidates `Propagation.handlerCandidates` offers are Event Sub-Processes the scope occurrence declares. -/
-theorem handlerCandidates_mem {ctx : Ctx} {raised : Raised} {origin : Origin} {state : State}
-    {occurrence : ScopeOccurrence} {handlers : List (ElementId × Subscription × Bool)}
-    (offered : Feature.Propagation.handlerCandidates ctx raised origin state occurrence = .ok handlers) :
-    ∀ handler ∈ handlers, handler ∈ Feature.Propagation.eventSubProcesses ctx state occurrence := by
-  unfold Feature.Propagation.handlerCandidates at offered
-  dsimp only at offered
-  split at offered
-  · cases offered
-    intro _ member
-    cases member
-  · split at offered
-    · cases offered
-      exact fun _ => id
-    · split at offered
-      · simp at offered
-      · split at offered
-        · simp at offered
-        · cases offered
-          exact fun _ member => (List.mem_filter.mp member).1
+theorem handlerCandidates_mem {ctx : Ctx} {origin : Origin} {state : State} {occurrence : ScopeOccurrence}
+    {handler : ElementId × Subscription × Bool}
+    (member : handler ∈ Feature.Propagation.handlerCandidates ctx origin state occurrence) :
+    handler ∈ Feature.Propagation.eventSubProcesses ctx state occurrence := by
+  unfold Feature.Propagation.handlerCandidates at member
+  dsimp only at member
+  split at member
+  · cases member
+  · split at member
+    · exact member
+    · split at member
+      · cases member
+      · exact (List.mem_filter.mp member).1
 
-/-- Right after a compensation handler's context the search offers every Event Sub-Process the scope occurrence
-declares (`Propagation.jumpCandidates`). -/
-theorem jumpCandidates_eq {ctx : Ctx} {raised : Raised} {state : State} {occurrence : ScopeOccurrence}
-    {handlers : List (ElementId × Subscription × Bool)}
-    (offered : Feature.Propagation.jumpCandidates ctx raised state occurrence = .ok handlers) :
-    handlers = Feature.Propagation.eventSubProcesses ctx state occurrence := by
-  unfold Feature.Propagation.jumpCandidates at offered
-  dsimp only at offered
-  split at offered
-  · simp at offered
-  · cases offered
-    rfl
+/-- Right after a compensation handler's context the search offers Event Sub-Processes the scope occurrence declares,
+every one unless an interrupting one runs there (`Propagation.jumpCandidates`). -/
+theorem jumpCandidates_mem {ctx : Ctx} {state : State} {occurrence : ScopeOccurrence}
+    {handler : ElementId × Subscription × Bool}
+    (member : handler ∈ Feature.Propagation.jumpCandidates ctx state occurrence) :
+    handler ∈ Feature.Propagation.eventSubProcesses ctx state occurrence := by
+  unfold Feature.Propagation.jumpCandidates at member
+  dsimp only at member
+  split at member
+  · cases member
+  · exact member
 
 /-- The candidates an ordinary scope occurrence offers (`Propagation.levelCandidates`) are Event Sub-Processes it
 declares. -/
-theorem levelCandidates_mem {ctx : Ctx} {raised : Raised} {origin : Origin} {state : State}
-    {occurrence : ScopeOccurrence} {jumped : Option (Option ElementId)}
-    {handlers : List (ElementId × Subscription × Bool)}
-    (offered : Feature.Propagation.levelCandidates ctx raised origin state occurrence jumped = .ok handlers) :
-    ∀ handler ∈ handlers, handler ∈ Feature.Propagation.eventSubProcesses ctx state occurrence := by
+theorem levelCandidates_mem {ctx : Ctx} {origin : Origin} {state : State} {occurrence : ScopeOccurrence}
+    {jumped : Option (Option ElementId)} {handler : ElementId × Subscription × Bool}
+    (member : handler ∈ Feature.Propagation.levelCandidates ctx origin state occurrence jumped) :
+    handler ∈ Feature.Propagation.eventSubProcesses ctx state occurrence := by
   cases jumped with
-  | none => exact handlerCandidates_mem offered
-  | some _ =>
-    rw [jumpCandidates_eq offered]
-    exact fun _ => id
+  | none => exact handlerCandidates_mem member
+  | some _ => exact jumpCandidates_mem member
 
 /-- The Event Sub-Processes a search's candidates at an ordinary scope occurrence name are ones it declares
 (`Feature.Propagation.eventSubProcesses`). -/
-theorem levelCandidates_children {ctx : Ctx} {raised : Raised} {origin : Origin} {state : State}
-    {occurrence : ScopeOccurrence} {jumped : Option (Option ElementId)}
-    {handlers : List (ElementId × Subscription × Bool)}
-    (ran : Feature.Propagation.levelCandidates ctx raised origin state occurrence jumped = .ok handlers) :
-    ∀ handler ∈ handlers, ∃ child ∈ state.childrenOf ctx.program occurrence.id, child.header.id = handler.1 :=
-  fun handler member => by
-    obtain ⟨child, inside, header, rest⟩ := eventSubProcesses_mem (levelCandidates_mem ran handler member)
-    obtain ⟨_, scoped_, -, named⟩ := rest
-    exact ⟨child, inside, by rw [Laws.Step.scope?_header scoped_]; exact named⟩
+theorem levelCandidates_children {ctx : Ctx} {origin : Origin} {state : State} {occurrence : ScopeOccurrence}
+    {jumped : Option (Option ElementId)} {handler : ElementId × Subscription × Bool}
+    (member : handler ∈ Feature.Propagation.levelCandidates ctx origin state occurrence jumped) :
+    ∃ child ∈ state.childrenOf ctx.program occurrence.id, child.header.id = handler.1 := by
+  obtain ⟨child, inside, header, rest⟩ := eventSubProcesses_mem (levelCandidates_mem member)
+  obtain ⟨_, scoped_, -, named⟩ := rest
+  exact ⟨child, inside, by rw [Laws.Step.scope?_header scoped_]; exact named⟩
 
 /-- The boundaries a compensation handler's context offers are the compensated subject's. -/
 theorem contextCandidates_boundaries {ctx : Ctx} {state : State} {record : Compensable} {raising : Option ElementId}
@@ -181,13 +169,16 @@ theorem contextCandidates_boundaries {ctx : Ctx} {state : State} {record : Compe
   · simp at member
 
 /-- What a compensation handler's context fires (`Propagation.contextCatcher`): one of the compensated subject's
-boundaries, neither interrupting nor catching a Cancel, from a scope occurrence that stands and declares the subject. -/
+boundaries, neither interrupting nor catching a Cancel, from a scope occurrence that stands, is no compensation context
+and declares the subject. -/
 theorem contextCatcher_some {ctx : Ctx} {raised : Raised} {state : State} {record : Compensable}
     {raising : Option ElementId} {boundary : Boundary}
-    (found : Feature.Propagation.contextCatcher ctx raised state record raising = .ok (some boundary)) :
+    {writes : List (String × Value)}
+    (found : Feature.Propagation.contextCatcher ctx raised state record raising = .ok (some (boundary, writes))) :
     boundary ∈ Feature.Propagation.boundariesOf ctx record.subject ∧ boundary.interrupting = false ∧
       raised.isCancel = false ∧ (∃ entry ∈ state.scopes, entry.id = record.scope) ∧
-      ∃ child ∈ state.childrenOf ctx.program record.scope, child.header.id = record.subject := by
+      (∃ child ∈ state.childrenOf ctx.program record.scope, child.header.id = record.subject) ∧
+      ctx.scopeRole state record.scope ≠ .compensationHandler := by
   unfold Feature.Propagation.contextCatcher at found
   dsimp only at found
   split at found
@@ -201,15 +192,14 @@ theorem contextCatcher_some {ctx : Ctx} {raised : Raised} {state : State} {recor
       · rename_i interrupts
         split at found
         · simp at found
-        · split at found
-          · simp at found
-          · rename_i placed
-            cases found
-            simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at interrupts
-            simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true, List.any_eq_true, beq_iff_eq]
-              at placed
-            obtain ⟨standing, child, childIn, childNamed⟩ := placed
-            exact ⟨inside, interrupts.1, interrupts.2, Laws.State.mem_of_stands standing, child, childIn, childNamed⟩
+        · rename_i placed
+          cases found
+          simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at interrupts
+          simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true, List.any_eq_true, beq_iff_eq]
+            at placed
+          obtain ⟨⟨standing, ordinary⟩, child, childIn, childNamed⟩ := placed
+          exact ⟨inside, interrupts.1, interrupts.2, Laws.State.mem_of_stands standing, ⟨child, childIn, childNamed⟩,
+            by simpa using ordinary⟩
 
 /-- A compensation handler's context offers nothing of a subject that does not enclose the handler the raise runs in,
 `raising` (R1 of the #159 review): the search goes on from the scope occurrence holding the record. -/

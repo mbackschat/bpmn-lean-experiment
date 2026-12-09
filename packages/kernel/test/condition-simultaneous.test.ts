@@ -207,10 +207,16 @@ const crossArming = (innerInterrupts: boolean): Program => admitted(withFlows(
 test("a host's boundary and an Event Sub-Process start of the scope it opens, true when it is entered, are one contest", () => {
   for (const inner of [false, true]) {
     assert.deepEqual(run(crossArming(inner), [begin(amount(2000))]), refused("conditions-simultaneous"), "unranked");
-    assert.deepEqual(run(crossArming(inner), [begin(amount(2000), ranked("SN", "BO"))]), refused("interrupted-before-wait"),
-      "the boundary removes the scope the inner handler begins in");
+    if (inner) {
+      assert.deepEqual(begun(run(crossArming(inner), [begin(amount(2000), ranked("SN", "BO"))]), ["HN", "BO"]), ["HN"],
+        "the interrupting start withdraws its scope host's boundary (#100)");
+      assert.deepEqual(begun(run(crossArming(inner), [begin(amount(2000), ranked("SN"))]), ["HN", "BO"]), ["HN"]);
+    } else {
+      assert.deepEqual(run(crossArming(inner), [begin(amount(2000), ranked("SN", "BO"))]), refused("interrupted-before-wait"),
+        "the boundary removes the scope the inner handler begins in");
+      assert.deepEqual(run(crossArming(inner), [begin(amount(2000), ranked("SN"))]), refused("conditions-simultaneous"));
+    }
     assert.deepEqual(begun(run(crossArming(inner), [begin(amount(2000), ranked("BO"))]), ["HN", "BO"]), ["BO"]);
-    assert.deepEqual(run(crossArming(inner), [begin(amount(2000), ranked("SN"))]), refused("conditions-simultaneous"));
   }
   assert.deepEqual(open(run(crossArming(false), [begin(amount(700))])), ["HO"], "only the boundary is true");
 });

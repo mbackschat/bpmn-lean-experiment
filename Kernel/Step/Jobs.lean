@@ -22,7 +22,7 @@ unchanged. The kernel's one reader of a `SemanticCause`. -/
 def deferred (program : Program) (state : State) (outcome : Outcome) : Outcome :=
   match outcome with
   | .error (.rolledBack _) | .error (.semanticFailure .model _) =>
-    -- dynamic-only: whether a closure fails after it crossed a boundary depends on the run's data and order
+    -- dynamic-only(mechanism PLAN:J): whether a closure fails after it crossed a boundary depends on the run's data and order
     if crossed program state then .error (.unsupported "async-boundary-failure") else outcome
   -- A request is no outcome yet: the host answers it and runs the input again, whose outcome this then reads.
   | .error (.semanticFailure .invariant _) | .error (.rejected _ _) | .error (.unsupported _) | .error (.request _)
@@ -36,7 +36,7 @@ models a timer job's retries and incident, so the firing is `unsupported`. -/
 def timerJob (failure : ContinuationFailure) (outcome : Outcome) : Outcome :=
   match outcome, failure with
   | .error (.rolledBack _), .incident =>
-    -- dynamic-only: whether a firing's closure rolls back depends on the run's data
+    -- dynamic-only(mechanism PLAN:J): whether a firing's closure rolls back depends on the run's data
     .error (.unsupported "timer-job-failure")
   | .error (.rolledBack _), .rolledBack => outcome
   | .error (.rejected _ _), _ | .error (.semanticFailure _ _), _ | .error (.unsupported _), _ | .error (.request _), _

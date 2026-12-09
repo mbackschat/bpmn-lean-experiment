@@ -1,14 +1,16 @@
 /**
  * The classification of every standard property of every BPMN 2.0.2 element type (AD6, A1): each property an element
  * carries is consumed by the reader, inert (no effect at the observation boundary, one entry per group in
- * `docs/CIB-BPMN-RELATION-REGISTER.md`, named beside each `InertGroup`), checked against what the IL derives, or
- * refused, which is the default. Rows sit on the type declaring the property, a concrete type's row overriding its
- * ancestors' where the reader reads the property only there; `containment.ts` walks every element and applies them.
- * Extension content is classified by the extension tracker, not here.
+ * `docs/CIB-BPMN-RELATION-REGISTER.md`, named beside each `InertGroup`), checked against what the IL derives, retained
+ * for the profile's inert table to decide, or refused, which is the default. Rows sit on the type declaring the
+ * property, a concrete type's row overriding its ancestors' where the reader reads the property only there;
+ * `containment.ts` walks every element and applies them. Extension content is classified by the extension tracker, not
+ * here.
  */
 export enum InertGroup {
   Rendering = "rendering", // CIB-AGR-0025
   Correlation = "correlation", // CIB-LIM-0071
+  DataStore = "dataStore", // CIB-AGR-0041
   Artifacts = "artifacts", // CIB-AGR-0031
   Collaboration = "collaboration", // CIB-AGR-0030; a Message Flow's delivery contract is CIB-INT-0045
   Definitions = "definitions", // CIB-AGR-0028
@@ -26,18 +28,32 @@ export enum Check {
   Incidence = "incidence",
 }
 
-export enum PropertyClassTag { Consumed = "consumed", Inert = "inert", Checked = "checked", Refused = "refused", Typing = "typing" }
+export enum PropertyClassTag {
+  Consumed = "consumed",
+  Inert = "inert",
+  Checked = "checked",
+  Refused = "refused",
+  Typing = "typing",
+  /**
+   * Carried to admission as a retained item for the profile's inert table (AD1, AD6): a standard property pinned CIB
+   * never reads whose BPMN meaning the IL has no field for, inert where a profile's relation lists it and refused
+   * elsewhere.
+   */
+  Retained = "retained",
+}
 
 export type PropertyClass =
   | { readonly tag: PropertyClassTag.Consumed }
   | { readonly tag: PropertyClassTag.Inert; readonly group: InertGroup }
   | { readonly tag: PropertyClassTag.Checked; readonly check: Check }
   | { readonly tag: PropertyClassTag.Refused }
-  | { readonly tag: PropertyClassTag.Typing };
+  | { readonly tag: PropertyClassTag.Typing }
+  | { readonly tag: PropertyClassTag.Retained };
 
 const consumed: PropertyClass = { tag: PropertyClassTag.Consumed };
 const refused: PropertyClass = { tag: PropertyClassTag.Refused };
 const typing: PropertyClass = { tag: PropertyClassTag.Typing };
+const retained: PropertyClass = { tag: PropertyClassTag.Retained };
 const inert = (group: InertGroup): PropertyClass => ({ tag: PropertyClassTag.Inert, group });
 const checked = (check: Check): PropertyClass => ({ tag: PropertyClassTag.Checked, check });
 
@@ -198,7 +214,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["DataState.name", inert(InertGroup.Name)],
   ["DataStore.capacity", refused],
   ["DataStore.dataState", typing],
-  ["DataStore.isUnlimited", refused],
+  ["DataStore.isUnlimited", inert(InertGroup.DataStore)],
   ["DataStore.itemSubjectRef", typing],
   ["DataStore.name", inert(InertGroup.Name)],
   ["DataStoreReference.dataState", typing],
@@ -518,7 +534,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["UserTask.documentation", consumed],
   ["UserTask.extensionElements", consumed],
   ["UserTask.id", consumed],
-  ["UserTask.implementation", refused],
+  ["UserTask.implementation", retained],
   ["UserTask.name", consumed],
   ["UserTask.renderings", inert(InertGroup.Rendering)],
 ]);

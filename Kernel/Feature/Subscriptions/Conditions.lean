@@ -28,7 +28,7 @@ def predicateHolds (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (cond
   | .value result =>
     match result with
     | .bool value => .ok value
-    -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+    -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
     | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
       .error (.rolledBack "condition-not-boolean")
@@ -70,14 +70,15 @@ inductive Withdrawal where
   | host (occurrence : OccurrenceId)
   /-- An Event-Based Gateway arm: its gateway's arms. -/
   | arms (gateway : OccurrenceId)
-  /-- An interrupting Event Sub-Process start: everything inside its scope occurrence. -/
+  /-- An interrupting Event Sub-Process start: the boundaries of the Sub-Process owning its scope occurrence
+  (`State.withdrawHost`) and everything inside that scope occurrence. -/
   | inside (scope : ScopeOccurrenceId)
 
 /-- Apply a withdrawal to `state`. -/
 def Withdrawal.withdrawFrom : Withdrawal → State → State
   | .host occurrence, state => state.withdrawOccurrence occurrence
   | .arms gateway, state => state.disarm gateway
-  | .inside scope, state => state.withdrawInside scope
+  | .inside scope, state => (state.withdrawHost scope).withdrawInside scope
 
 /-- Whether the withdrawal is an Event-Based Gateway arm's. -/
 def Withdrawal.disarms : Withdrawal → Bool
@@ -114,7 +115,9 @@ def withdrawnBy (ctx : Ctx) (state : State) (item : OpenItem) : List ItemKey :=
 
 /-- The refusal of a contest the ranking leaves undecided: the Event-Based Gateway code when it holds an arm. -/
 def contestCode (ctx : Ctx) (contest : List OpenItem) : String :=
+  -- dynamic-only(capacity CIB-LIM-0053): the ranking an input carries can leave a contest undecided
   if contest.any fun item => (withdrawal ctx item).any (·.disarms) then "gateway-arms-simultaneous"
+  -- dynamic-only(capacity CIB-LIM-0053): the ranking an input carries can leave a contest undecided
   else "conditions-simultaneous"
 
 /-- The contest of an item: the items of `fired` connected to `members` by `linked`, in evaluation order. -/
@@ -137,10 +140,10 @@ def walk (ctx : Ctx) (withdraws : OpenItem → OpenItem → Bool) (pending conte
     if progress.1.any (·.id == member.id) then fire progress member else progress) (contest, [])
   let (live, firings) ← ctx.conditionChoices.foldlM (fun progress choice => do
     let listed := progress.1.filter fun member => ctx.program.publicId member.element == choice.element
-    -- dynamic-only: which Conditions hold at one evaluation is the run's data
+    -- dynamic-only(via contestCode): which Conditions hold at one evaluation is the run's data
     if listed.any fun member => listed.any (withdraws member ·) then throw (.unsupported (contestCode ctx contest))
     pure (listed.foldl fire progress)) first
-  -- dynamic-only: which Conditions hold at one evaluation is the run's data
+  -- dynamic-only(via contestCode): which Conditions hold at one evaluation is the run's data
   if live.isEmpty then pure firings else throw (.unsupported (contestCode ctx contest))
 
 /-- Whether a firing of `sequence` interrupts the scope occurrence in which another, earlier in it, continues: its
@@ -172,7 +175,7 @@ def resolveContests (ctx : Ctx) (state : State) (earlier fired : List OpenItem) 
       | [only] => pure (firings ++ [only], handled ++ [only.id])
       | contest => pure (firings ++ (← walk ctx withdraws pending contest), handled ++ contest.map (·.id)))
     (([] : List OpenItem), ([] : List ItemKey))
-  -- dynamic-only: which Conditions hold at one evaluation is the run's data
+  -- dynamic-only(mechanism CIB-LIM-0055): which Conditions hold at one evaluation is the run's data
   if overtakes ctx state (earlier ++ firings) then throw (.unsupported "interrupted-before-wait")
   pure firings
 

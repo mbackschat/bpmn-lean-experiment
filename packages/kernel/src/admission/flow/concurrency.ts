@@ -706,8 +706,9 @@ function continuation(reading: Reading, program: Program, element: Element): Clo
  * of them may complete in this closure, its completion running beside the other, while one enclosing both completes
  * only after both, so an ascent stops below the least Scope or Call the pair shares, and their shared completion is not
  * held against itself. Two resumptions anchored in distinct regions of a block stop at the join closing it
- * (`joinBetween`, #163). Where the elements around the thrower or a resumption are not settled (`enclosingAcross`), the
- * throw refuses with `flow.concurrentInterference`.
+ * (`joinBetween`, #163). Two resumptions of which one withdraws the other's boundary (`withdrawsHostBoundary`) run in
+ * arming order, which decides whether that boundary fires, so the throw refuses with `flow.concurrentInterference`; so it
+ * does where the elements around the thrower or a resumption are not settled (`enclosingAcross`).
  */
 function signalFanOut(reading: Reading, program: Program, element: Element): string | null {
   const event = elementEvent(element);
@@ -728,6 +729,9 @@ function signalFanOut(reading: Reading, program: Program, element: Element): str
   const pairs = (visits: readonly Visit[]): string | null => {
     for (const [index, visit] of visits.entries()) {
       for (const other of visits.slice(index + 1)) {
+        if (withdrawsHostBoundary(reading, program, visit, other) || withdrawsHostBoundary(reading, program, other, visit)) {
+          return "flow.concurrentInterference";
+        }
         const join = joinBetween(program, visit, other);
         const found = conflict(program, ascending(visit, around(other), join), ascending(other, around(visit), join));
         if (found !== null) return found;
@@ -777,9 +781,23 @@ function mayMakeTrue(program: Program, written: NameSet, visit: Visit): boolean 
 }
 
 /**
+ * Whether `first`, an interrupting Event Sub-Process's entry, withdraws the boundary `second` fires, so the boundary
+ * never fires after it (`state/removal.ts` `withdrawHost`, CIB-INT-0044): the boundary's host is the Sub-Process the
+ * Event Sub-Process lies directly in, and no Multi-Instance body, whose boundaries hang on the body rather than on the
+ * instance interrupted. A called process's Event Sub-Process lies at a process level, so its Call's boundaries never
+ * match.
+ */
+function withdrawsHostBoundary(reading: Reading, program: Program, first: Visit, second: Visit): boolean {
+  if (first.tag !== VisitTag.Enters || second.tag !== VisitTag.Fires || !reading.interrupts(first.element)) return false;
+  const host = programBoundary(program, second.boundary.id)?.[0] ?? null;
+  return host !== null && elementHeader(first.element).parent === elementHeader(host).id &&
+    (elementEnvelope(host)?.multiInstance ?? null) === null;
+}
+
+/**
  * Whether two Conditional resumptions are one contest, whose order the input's ranking decides
- * (`feature/subscriptions/conditions.ts` `resolveContests`, CIB-LIM-0053): one's first visit removes the other's anchor,
- * or both are arms of one Event-Based Gateway.
+ * (`feature/subscriptions/conditions.ts` `resolveContests`, CIB-LIM-0053): one's first visit removes the other's anchor
+ * or withdraws its boundary (`withdrawsHostBoundary`), or both are arms of one Event-Based Gateway.
  */
 function contested(reading: Reading, program: Program, left: Visit, right: Visit): boolean {
   const removes = (first: Visit, second: Visit): boolean => {
@@ -788,7 +806,8 @@ function contested(reading: Reading, program: Program, left: Visit, right: Visit
       surelyRemoves(program, withdrawal, elementHeader(anchor).id));
   };
   const rightAnchors = anchors(program, right);
-  return removes(left, right) || removes(right, left) || anchors(program, left).some((id) => {
+  return removes(left, right) || removes(right, left) || withdrawsHostBoundary(reading, program, left, right) ||
+    withdrawsHostBoundary(reading, program, right, left) || anchors(program, left).some((id) => {
     const gateway = rightAnchors.includes(id) ? programElement(program, id) : null;
     const payload = gateway === null ? null : elementGateway(gateway);
     return payload !== null && routing(payload[1]).waits;

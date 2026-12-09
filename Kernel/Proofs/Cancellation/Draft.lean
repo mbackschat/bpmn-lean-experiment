@@ -72,7 +72,11 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
     exact same
   reopenComplete s _ _ _ _ same _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   occur s _ _ _ _ same _ _ _ _ := by rw [signal_journal]; exact same
-  insideBegin s _ _ _ same _ _ _ := by rw [signal_journal, withdrawInside_journal, closeItem_journal]; exact same
+  insideBegin s item _ _ same _ _ _ := by
+    rw [signal_journal, withdrawInside_journal]
+    rcases Laws.State.withdrawHost_cases (s.closeItem item.id) item.scope with eq | ⟨host, eq⟩ <;> rw [eq]
+    · rw [closeItem_journal]; exact same
+    · rw [disarm_journal, closeItem_journal]; exact same
   closeBegin s _ _ _ same _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
   reopenBegin s _ _ _ _ same _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   bareBegin s _ _ _ same _ _ := by rw [signal_journal]; exact same

@@ -42,6 +42,7 @@ abbrev Failure := Halt
 @[match_pattern] abbrev Halt.rolledBack (code : String) : Halt := .failure (.rolledBack code)
 @[match_pattern] abbrev Halt.semanticFailure (cause : SemanticCause) (code : String) : Halt :=
   .failure (.semanticFailure cause code)
+-- dynamic-only(via Halt.unsupported): the constructor's alias, so each use is a construction the scan reads
 @[match_pattern] abbrev Halt.unsupported (code : String) : Halt := .failure (.unsupported code)
 
 /-- A failure as a contract records it (`Failure.recorded`): without a cause, so no decoder invents one and no equality

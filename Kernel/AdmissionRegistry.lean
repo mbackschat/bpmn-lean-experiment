@@ -36,7 +36,11 @@ def activityOrigin (program : Program) (header : Header) (payload : ActivityPayl
 /-- Where a compensation handler sits. BPMN 2.0.2 §10.7.1 puts a Compensation Activity "outside the normal flow" and
 marks it `isForCompensation` (Table 10.3), the one reading of a handler (`Element.isCompensationActivity`), so an
 associated element without the mark and a marked one with a Sequence Flow, whether an Association names it or not, are
-refused; CIB refuses both at deployment (`BpmnParse.java:905-910`, `:4327-4337`). A Compensation Event Sub-Process
+refused; CIB refuses both at deployment (`BpmnParse.java:905-910`, `:4327-4337`). A marked one with a boundary Event is
+refused under every profile (`compensation.handlerBoundary`, CIB-LIM-0096): a handler runs in a compensation context,
+which its run leaves once the handler completes, so a boundary's path there would have no place to run
+(`Compensation.handlerCompleted`); BPMN 2.0.2 does not forbid the boundary, and CIB refuses it at deployment, as it parses
+boundaries before handlers (`BpmnParse.java:729-743`, `:3283-3286`). A Compensation Event Sub-Process
 carries no mark and is placed by `processEventSubProcess`. Where a handler sits relative to its subject is
 `Admission.Flow.handlerReference` (`compensation.handlerPlacement`). -/
 def handlerPlacement (program : Program) (header : Header) (envelope : Envelope) (eventSubProcess : Bool) :
@@ -45,6 +49,7 @@ def handlerPlacement (program : Program) (header : Header) (envelope : Envelope)
   else if associated program header.id && !envelope.forCompensation then some "compensation.handlerNotForCompensation"
   else if envelope.forCompensation && (!envelope.incoming.isEmpty || !envelope.outgoing.isEmpty) then
     some "compensation.handlerFlow"
+  else if envelope.forCompensation && !envelope.boundaries.isEmpty then some "compensation.handlerBoundary"
   else none
 
 /-- BPMN 2.0.2 §13.5.5 contains a Compensation Event Sub-Process "within a Process or a Sub-Process"; CIB refuses one at
@@ -468,6 +473,9 @@ def deploymentFact (errors : DeploymentErrors) (kind : DeploymentFactKind) : Opt
     | .formDataRepeated => "deployment.formData.repeated"
     | .validatorWithoutConfig => "deployment.formField.validatorWithoutConfig"
     | .constraintUnregistered => "deployment.formField.constraintUnregistered"
+    | .labelUnparsed => "deployment.formField.labelSyntax"
+    | .defaultValueUnparsed => "deployment.formField.defaultValueSyntax"
+    | .datePatternRejected => "deployment.formField.datePattern"
     | .historyTimeToLiveInvalid => "deployment.historyTimeToLive")
 
 /-- A refusal code, and the element or flow it names when that element's or flow's own check refused. -/

@@ -30,7 +30,7 @@ export function evaluateJuel(context: EvalContext, nodes: readonly JuelNode[]): 
   }
   const value = context.domainChecked === false ? siteValue(result.value) : portable(context.bounds, result.value);
   return value === null
-    // dynamic-only: whether a result is portable depends on the run's data.
+    // dynamic-only(capacity CIB-LIM-0010): whether a result is portable depends on the run's data.
     ? { tag: EvaluationTag.Unsupported, code: "juel.resultOutsideDomain" }
     : { tag: EvaluationTag.Value, result: value };
 }
@@ -279,7 +279,7 @@ function order(left: JVal, right: JVal): Eval<number> {
 
 /** `<`, `>`, `<=` or `>=`: `inclusive` answers two nulls, `holds` reads the order of two non-null operands. */
 function relational(inclusive: boolean, holds: (sign: number) => boolean, left: JVal, right: JVal): Eval<JVal> {
-  // dynamic-only: Java answers two collections by reference identity first, which values do not have.
+  // dynamic-only(capacity CIB-LIM-0010): Java answers two collections by reference identity first, which values do not have.
   if ((isList(left) && isList(right)) || (isMap(left) && isMap(right))) return unsupported("juel.identity");
   if (isNull(left) && isNull(right)) return ok(bool(inclusive));
   if (isNull(left) || isNull(right)) return ok(bool(false));
@@ -382,7 +382,7 @@ function some(answers: readonly (boolean | null)[]): boolean | null {
 }
 
 function decided(answer: boolean | null): Eval<boolean> {
-  // dynamic-only: an Integer's Java class is not recorded in a value.
+  // dynamic-only(capacity CIB-LIM-0010): an Integer's Java class is not recorded in a value.
   return answer === null ? unsupported("juel.integerCarrier") : ok(answer);
 }
 
@@ -451,7 +451,7 @@ function binary(op: JuelBinary, sub: (index: number) => Eval<JVal>, leftIndex: n
 function scalarProperty(beanProperties: readonly string[], name: JVal): Eval<JVal> {
   const rendered = toText(name);
   if (!rendered.ok) return stopped(rendered);
-  // dynamic-only: a Java bean property of a host class.
+  // dynamic-only(capacity CIB-LIM-0010): a Java bean property of a host class.
   return beanProperties.includes(rendered.value) ? unsupported("juel.beanProperty") : fail("juel.propertyNotFound");
 }
 
@@ -460,7 +460,7 @@ function property(base: JVal, name: JVal): Eval<JVal> {
   switch (base.tag) {
     case JValTag.Map: {
       const key = textArgument(name);
-      // dynamic-only: a non-String key's lookup depends on the host Map class.
+      // dynamic-only(interpretation CIB-LIM-0010): a non-String key's lookup depends on the host Map class.
       if (key === null) return unsupported("juel.indexType");
       const entry = base.entries.find(([candidate]) => candidate === key);
       return entry === undefined ? ok(nullValue) : fromValue(entry[1]);
@@ -488,7 +488,7 @@ function listIndex(name: JVal): Eval<number> {
     case JValTag.Int:
       return ok(Number(BigInt.asIntN(32, name.value)));
     case JValTag.String: {
-      // dynamic-only: `Integer.parseInt` reads Unicode digits the kernel does not model.
+      // dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
       if (!isAscii(name.value)) return unsupported("juel.nonAsciiText");
       const parsed = parseJavaInt(name.value);
       return parsed === null ? fail(elError) : ok(Number(parsed));
@@ -498,7 +498,7 @@ function listIndex(name: JVal): Eval<number> {
     case JValTag.Decimal:
     case JValTag.List:
     case JValTag.Map:
-      // dynamic-only: another index kind's coercion depends on the shaded resolver.
+      // dynamic-only(interpretation CIB-LIM-0010): another index kind's coercion depends on the shaded resolver.
       return unsupported("juel.indexType");
   }
   return assertNever(name);
@@ -528,9 +528,10 @@ function methodCall(payload: JuelCallNode, sub: (index: number) => Eval<JVal>): 
   return assertNever(target);
 }
 
-// dynamic-only: the receiver's class has a method of that name the kernel does not model (a scalar carrier's `equals`,
+// dynamic-only(capacity CIB-LIM-0010): the receiver's class has a method of that name the kernel does not model (a scalar carrier's `equals`,
 // the writing `Map.replace`), or an argument kind is outside the listed parameter's; either is the run's data.
 const wrongReceiver = <T>(): Eval<T> => unsupported("juel.methodReceiver");
+// dynamic-only(capacity CIB-LIM-0010): an argument kind outside the listed parameter's is the run's data.
 const wrongArgument = <T>(): Eval<T> => unsupported("juel.methodArgument");
 
 /**
@@ -591,7 +592,7 @@ function intArgument(value: JVal | undefined): number | null {
 
 /** A String a cut or insertion produced, unless it split a surrogate pair. */
 function whole(value: string): Eval<JVal> {
-  // dynamic-only: a cut inside a surrogate pair depends on the run's data.
+  // dynamic-only(extension CIB-LIM-0010): a cut inside a surrogate pair depends on the run's data.
   return value.isWellFormed() ? ok(text(value)) : unsupported("juel.surrogateSplit");
 }
 
@@ -603,7 +604,7 @@ function withText(argument: JVal | undefined, rule: (argument: string) => JVal):
 
 /** `toUpperCase` or `toLowerCase`, whose `mapped` result holds only for ASCII text. */
 function asciiCase(receiver: string, mapped: string): Eval<JVal> {
-  // dynamic-only: Java maps a non-ASCII character by the JVM's default locale.
+  // dynamic-only(extension CIB-LIM-0010): Java maps a non-ASCII character by the JVM's default locale.
   return isAscii(receiver) ? ok(text(mapped)) : unsupported("juel.nonAsciiText");
 }
 

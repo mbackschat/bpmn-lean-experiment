@@ -1,0 +1,42 @@
+{
+  "kind": "scenario",
+  "id": "ignored-standard-properties-limited-data-store",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "ignored-standard-properties-limited-data-store",
+    "relativePath": "scenarios/open-rows/ignored-standard-properties/limited-data-store.bpmn",
+    "sha256": "7e06e04f24772f48b7b959823610f4e90d060899b6cba000d6103361e89571c3",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Request_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-review",
+      "occurrence": {
+        "processInstanceId": "Request_1",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.4.2",
+      "BPMN 2.0.2 Table 10.55"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

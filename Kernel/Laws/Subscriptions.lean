@@ -114,11 +114,11 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     (∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program item.element flow) →
     inv (state.signal (.occur element item.scope leave writes .outward))
   /-- A start Event's item closed, then its Event Sub-Process, the start's parent (`Laws.Flow.Linked`), begun with the
-  item's reservation; an interrupting start withdraws the items of its scope occurrence first, a cycle Timer reopens
-  first. -/
+  item's reservation; an interrupting start withdraws the boundaries of the Sub-Process it interrupts and the items of
+  its scope occurrence first (CIB-INT-0044), a cycle Timer reopens first. -/
   insideBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
     ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
-    inv (((state.closeItem item.id).withdrawInside item.scope).signal
+    inv ((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).signal
       (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
   closeBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
     ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →

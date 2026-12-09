@@ -424,7 +424,7 @@ function compactAt(schedule: BranchSchedule, start: State, position: (unit: Unit
   // The table's entries in key order, listed once for every reader below.
   const entries = orderedEntries(state.issued);
   if (entries.some(([, { unit }]) => sameUnitKey(unit, seedUnit))) return semanticFailure(SemanticCause.Invariant, "issue-outside-unit");
-  // dynamic-only: a 64-bit fingerprint collision between two units of one closure, which no model property predicts
+  // dynamic-only(capacity): a 64-bit fingerprint collision between two units of one closure, which no model property predicts
   if (issuerCollision(entries)) return failed(FailureTag.Unsupported, "unit-fingerprint-collision");
   const [assigned, next] = assign(schedule, start, position, state, entries);
   // The activations as well as the ordinals (KD5, owner decision 2026-11-25): numbered in issue order on their resolved
@@ -472,7 +472,7 @@ function pruneLeft(state: State): State["activations"] {
 export function boundIdentities(bound: number, state: State): Outcome {
   if (state.calledIn !== null && state.journal.some((transition) => transition.started.some(({ occurrence: { processInstanceId: name } }) =>
     orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound))) {
-    return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only: a Call's activation number grows with its closure
+    return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): a Call's activation number grows with its closure
   }
   return committed(state);
 }

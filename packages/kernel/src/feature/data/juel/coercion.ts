@@ -38,6 +38,7 @@ export type Eval<T> = { readonly ok: true; readonly value: T } | { readonly ok: 
 
 export const ok = <T>(value: T): Eval<T> => ({ ok: true, value });
 export const fail = <T>(code: string): Eval<T> => ({ ok: false, stop: { unsupported: false, code } });
+// dynamic-only(via unsupported): each caller names its code, marked where it calls
 export const unsupported = <T>(code: string): Eval<T> => ({ ok: false, stop: { unsupported: true, code } });
 export const stopped = <T>(result: { readonly ok: false; readonly stop: Stop }): Eval<T> => result;
 
@@ -89,7 +90,7 @@ export function fromValue(value: Value): Eval<JVal> {
       return ok({ tag: JValTag.Decimal, coefficient: value.coefficient, scale: BigInt(value.scale) });
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       return unsupported("value-kind");
     case ValueTag.String:
       return ok(text(value.value));
@@ -169,7 +170,7 @@ export function toLong(value: JVal): Eval<bigint> {
     case JValTag.Decimal:
       return ok(BigInt.asIntN(64, truncated(value.coefficient, value.scale)));
     case JValTag.String: {
-      // dynamic-only: `Long.valueOf` reads Unicode digits the kernel does not model.
+      // dynamic-only(extension CIB-LIM-0010): `Long.valueOf` reads Unicode digits the kernel does not model.
       if (!isAscii(value.value)) return unsupported("juel.nonAsciiText");
       const parsed = parseJavaLong(value.value);
       return parsed === null ? fail(elError) : ok(parsed);
@@ -196,10 +197,10 @@ export function toDecimal(value: JVal): Eval<Decimal> {
     case JValTag.Decimal:
       return ok([value.coefficient, value.scale]);
     case JValTag.Int:
-      // dynamic-only: `new BigDecimal(double)` first rounds an Integer beyond 2^53 to a double.
+      // dynamic-only(mechanism PLAN:A3): `new BigDecimal(double)` first rounds an Integer beyond 2^53 to a double.
       return value.value <= 2n ** 53n && value.value >= -(2n ** 53n) ? ok([value.value, 0n]) : unsupported("juel.double");
     case JValTag.String: {
-      // dynamic-only: `new BigDecimal(String)` reads Unicode digits the kernel does not model.
+      // dynamic-only(extension CIB-LIM-0010): `new BigDecimal(String)` reads Unicode digits the kernel does not model.
       if (!isAscii(value.value)) return unsupported("juel.nonAsciiText");
       return decimalText(value.value);
     }
@@ -220,7 +221,7 @@ function decimalText(source: string): Eval<Decimal> {
   if (whole.length + fraction.length === 0) return fail(elError);
   const scale = BigInt(fraction.length) - BigInt(exponent);
   if (scale < -2147483648n || scale > 2147483647n) return fail(elError);
-  // dynamic-only: a scale this large is exact in Java but unbounded work here.
+  // dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
   if (scale > scaleBound || scale < -scaleBound) return unsupported("juel.decimalRange");
   const coefficient = BigInt(whole + fraction);
   return ok([sign === "-" ? -coefficient : coefficient, scale]);
@@ -252,7 +253,7 @@ function convertsToDouble(value: JVal): boolean {
 
 /** A rule whose result is a Double: either conversion fails as Java's does, or the Double is a kernel limit. */
 export function double(left: JVal, right: JVal): Eval<JVal> {
-  // dynamic-only: whether an operand converts to a Double depends on the run's data.
+  // dynamic-only(mechanism PLAN:A3): whether an operand converts to a Double depends on the run's data.
   return convertsToDouble(left) && convertsToDouble(right) ? unsupported("juel.double") : fail(elError);
 }
 
@@ -270,7 +271,7 @@ export function toText(value: JVal): Eval<string> {
       return ok(value.value);
     case JValTag.List:
     case JValTag.Map:
-      // dynamic-only: Java renders a collection by its host class.
+      // dynamic-only(extension CIB-LIM-0010): Java renders a collection by its host class.
       return unsupported("juel.collectionText");
   }
   return assertNever(value);

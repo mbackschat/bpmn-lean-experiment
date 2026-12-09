@@ -9,10 +9,10 @@ import { test } from "node:test";
 
 import type { Outcome } from "@bpmn-lean/kernel";
 
-import { activity, end, flow, mapping, scope, start, userWork, variable } from "./admission-refusal-support.ts";
+import { activity, boundary, end, escalationTrigger, flow, mapping, scope, start, userWork, variable } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { valuesOf, variablesOf } from "./lean-paired.ts";
-import { chain, committedState, compensateAll, complete, driveFrom, handlerScope, parts, userTask } from "./compensation-support.ts";
+import { chain, committedState, compensateAll, complete, drive, driveFrom, handlerScope, parts, userTask } from "./compensation-support.ts";
 
 const text = (value: string): Json => ({ kind: "string", value });
 const held = (value: string): Json => ({ tag: "string", value });
@@ -56,4 +56,21 @@ test("a boundary handler of a Sub-Process restores no context", () => {
   const context = valuesOf(state.scopes).find((scoped) => scoped.element === "HB" && scoped.occurrence === null);
   assert.ok(context !== undefined, "the handler runs in a context scope occurrence");
   assert.deepEqual(new Map(variablesOf(state.variables)).get(context.id), []);
+});
+
+test("a context that still holds work once its handler completed is an invariant failure, never a silent drop", () => {
+  // Admission refuses this program (`compensation.handlerBoundary`, CIB-LIM-0096): it steps the handler `HB`'s own
+  // non-interrupting boundary `HBX` to put a path into `HB`'s context, the one entrance the search cannot refuse, and so
+  // exercises the guard that leaving a busy context trips.
+  const undo = escalationTrigger({ code: "UNDO" });
+  const handler = handlerScope("HB", [userTask("HR", null, "HB")], { escalation: { payload: { code: "UNDO" } } });
+  const withBoundary: Json = scope("HB", "embedded", {}, {
+    incoming: [], outgoing: [], forCompensation: true, boundaries: [boundary("HBX", undo, { interrupting: false })],
+  });
+  const busy = chain([userTask("A", "HB")], compensateAll, parts(
+    { elements: [withBoundary, ...handler.elements.slice(1)], flows: handler.flows },
+    { elements: [userTask("AtHandler"), end("AtHandlerE")], flows: [flow("x0", "HBX", "AtHandler"), flow("x1", "AtHandler", "AtHandlerE")] },
+  ));
+  assert.deepEqual(drive(busy, complete("A"), complete("HR")),
+    { ok: false, failure: { tag: "semanticFailure", code: "compensation-context-left-busy", cause: "invariant" } });
 });

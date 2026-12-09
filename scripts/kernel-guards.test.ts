@@ -609,8 +609,8 @@ test("the growth probe holds the copies' build to its bound per copy and its mod
 
 test("guard 15's clean-build bound is the open stage's baseline plus its approved budget, from a well-formed table", () => {
   assert.deepEqual(stageBudgetFindings(stageBudgets), []);
-  // The open row is A2's: 200 s plus 15 s, the owner's decision of 2026-12-07 (K0's row restates the 200 s set on 2026-12-02).
-  assert.equal(cleanBuildBound(), 215);
+  // The open row is K5a's: A2's 215 s plus 15 s, the owner's decision of 2026-12-09 (O-K5a-1).
+  assert.equal(cleanBuildBound(), 230);
   const [open] = stageBudgets;
   assert.ok(open !== undefined);
   const next = { ...open, stage: "K1", approved: "2026-12-20", baselineRun: 1, baselineSeconds: 190.4, budgetSeconds: 21.3 };
@@ -908,7 +908,7 @@ def f (x : Nat) : Except Failure Nat := .error (.unsupported "work-user-assignee
 def g (x : Nat) : Except Failure Nat := .error (.unsupported "not-admitted")
 `,
   "packages/kernel/src/hooks.ts": `export const a = failed(FailureTag.Unsupported, "also-not-admitted");
-// dynamic-only: a host evaluator answers after admission.
+// dynamic-only(capacity): a host evaluator answers after admission.
 export const b = failed(FailureTag.Unsupported, "marked-dynamic");
 `,
 }, /Kernel\/Feature\/Flow\.lean:3: runtime unsupported "not-admitted"[\s\S]*"also-not-admitted"/u);
@@ -917,7 +917,7 @@ test("guard 20 matches admission codes across spellings and honours the dynamic-
   const findings = refusalParityFindings(fixture({
     "Kernel/Feature/Flow.lean": `module
 def f : Except Failure Nat := .error (.unsupported "work-user-assignee")
--- dynamic-only: the host answers this after admission.
+-- dynamic-only(capacity): the host answers this after admission.
 def g : Except Failure Nat := .error (.unsupported "marked-dynamic")
 `,
   }));
@@ -1147,13 +1147,13 @@ test("the run-order table guard (DC28) needs every non-default option value clas
   seeded(orderClassFindings, edit(options, "  | eachWrite\n", "  | eachWrite\n  | eachRead\n"),
     /ProfileOptions\.conditionalRetrigger value eachRead is not classified by run-order dependence/u);
   seeded(orderClassFindings, edit(lean, "  ⟨(·.signalPayload == .variables), none⟩,\n", ""),
-    /signalPayload value variables is not classified[\s\S]*entry 42 is signalPayload\.variables order-free, Lean's is signalDelivery/u);
+    /signalPayload value variables is not classified[\s\S]*entry 43 is signalPayload\.variables order-free, Lean's is signalDelivery/u);
   seeded(orderClassFindings, edit(lean, "(·.scopeStart == .required)", "(·.scopeStart == .implicit)"),
     /classifies scopeStart\.implicit, the standards reading/u);
   seeded(orderClassFindings, edit(lean, "\"profile.signalNames.addresses.orderInvariant\"", "\"profile.signalNames.addresses\""),
     /refuses signalNames\.addresses as profile\.signalNames\.addresses, not profile\.signalNames\.addresses\.orderInvariant/u);
   seeded(orderClassFindings, edit(typeScript, "needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: \"profile.messageNames.addresses.orderInvariant\" }", "needs: null"),
-    /entry 39 is messageNames\.addresses order-free, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
+    /entry 40 is messageNames\.addresses order-free, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
   assert.notDeepEqual(orderClassFindings(emptyFixture()), [], "an empty tree must fail");
 });
 

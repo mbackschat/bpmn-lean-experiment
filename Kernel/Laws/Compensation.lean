@@ -220,11 +220,10 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
       all_goals first
         | exact ran
         | (cases ran; rfl)
-        | (split at ran
-           · rename_i owner ends
-             exact .inl ⟨owner, ends, (Except.ok.inj ran).symm⟩
-           · rename_i ends
-             exact .inr ⟨ends, ran⟩)
+        | (split at ran <;> try (cases ran; done)
+           split at ran
+           · next owner ends => exact .inl ⟨owner, ends, (Except.ok.inj ran).symm⟩
+           · next ends => exact .inr ⟨ends, ran⟩)
     · rename_i nonempty
       split at ran
       · cases ran
@@ -417,9 +416,9 @@ theorem handlerCompleted_spec {ctx : Ctx} {occurrence : Occurrence} {state after
         after = Feature.Compensation.holdEnd ctx occurrence.scope owner state) ∨
       Feature.Compensation.release ctx occurrence.scope state (Feature.Compensation.runBound ctx occurrence.scope) = .ok after := by
   unfold Feature.Compensation.handlerCompleted at ran
+  split at ran <;> try (cases ran; done)
   split at ran
-  · rename_i owner found
-    exact .inl ⟨owner, found, (Except.ok.inj ran).symm⟩
+  · next owner found => exact .inl ⟨owner, found, (Except.ok.inj ran).symm⟩
   · exact .inr ran
 
 /-- The join `record` of `owner`, the run `trigger` started in `scope`, that `Signal.compensationReady` begins: pending
@@ -994,16 +993,14 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                   fun _ inside => by rw [(ops.signalled _ _).2.2] at inside; exact inside, run, member,
                   resumed⟩)
           · obtain rfl := (fits.2.1 _ resumed).trans own
+            split at ran <;> try (cases ran; done)
             split at ran
-            · rename_i owner ends
-              cases ran
-              exact endedStore.holdEnd ops stands ends
+            · next owner ends => cases ran; exact endedStore.holdEnd ops stands ends
             · exact endedStore.group releases stands ran
           · obtain rfl := (fits.2.1 _ resumed).trans own
+            split at ran <;> try (cases ran; done)
             split at ran
-            · rename_i owner ends
-              cases ran
-              exact (endedCancel _).holdEnd ops stands ends
+            · next owner ends => cases ran; exact (endedCancel _).holdEnd ops stands ends
             · exact (endedCancel _).group releases stands ran
         · split at ran
           · cases ran

@@ -303,6 +303,12 @@
             "endsThrowingPath"
           ]
         },
+        "rootOutputsRerun": {
+          "enum": [
+            "none",
+            "rollsBack"
+          ]
+        },
         "errorCatchVariables": {
           "enum": [
             "refused",
@@ -550,6 +556,7 @@
         "codec.unknownField",
         "compensation.associationScope",
         "compensation.dependency.boundary",
+        "compensation.handlerBoundary",
         "compensation.handlerCount",
         "compensation.handlerFlow",
         "compensation.handlerMultiInstance",
@@ -593,6 +600,9 @@
         "deployment.escalation.withoutId",
         "deployment.formData.repeated",
         "deployment.formField.constraintUnregistered",
+        "deployment.formField.datePattern",
+        "deployment.formField.defaultValueSyntax",
+        "deployment.formField.labelSyntax",
         "deployment.formField.validatorWithoutConfig",
         "deployment.historyTimeToLive",
         "deployment.inputOutput.eventSubProcess",
@@ -736,6 +746,7 @@
         "profile.multiInstanceCounters.none",
         "profile.multiInstanceInputFailure.hold",
         "profile.raisedCallOutputs.atCalledRoot.orderInvariant",
+        "profile.rootOutputsRerun.rollsBack.orderInvariant",
         "profile.signalNames.addresses.orderInvariant",
         "profile.timerZone",
         "profile.unhandledError.endsThrowingPath.orderInvariant",

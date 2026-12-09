@@ -435,6 +435,7 @@ theorem startsOps : Laws.Starts.StartsOps (Laws.State.WellFormed program) where
 theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program) where
   owner _ _ _ formed member owned link := owner_begun formed member owned link
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
+  disarm _ host formed := Laws.State.disarm_wellFormed formed host
   clear le _ _ _ formed member begun ready := Laws.State.clearInside_inner formed member begun ready
   enter _ element locals _ _ formed member begun _ claimable :=
     Laws.State.enterScope_inner formed element locals member begun claimable
@@ -606,9 +607,14 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       (fired_hangs formed member) item.passive (Laws.State.triggers_await.1 detail)
     exact fired_complete reopened kept leave writes .outward
   occur _ _ _ _ _ formed _ _ _ _ := queue_wellFormed formed trivial
-  insideBegin _ item element writes formed member start _ := by
+  insideBegin state item element writes formed member start _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
-    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired closed fired item.scope
+    have hosted : Laws.State.WellFormed program ((state.closeItem item.id).withdrawHost item.scope) ∧
+        Laws.State.Fired program ((state.closeItem item.id).withdrawHost item.scope) item := by
+      rcases Laws.State.withdrawHost_cases (state.closeItem item.id) item.scope with same | ⟨host, same⟩ <;> rw [same]
+      · exact ⟨closed, fired⟩
+      · exact ⟨Laws.State.disarm_wellFormed closed host, Laws.State.disarm_fired fired host⟩
+    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired hosted.1 hosted.2 item.scope
     exact fired_begin withdrawn kept start element writes
   closeBegin _ _ element writes formed member start _ :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member

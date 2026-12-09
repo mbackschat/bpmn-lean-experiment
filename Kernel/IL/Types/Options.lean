@@ -160,6 +160,16 @@ inductive UnhandledError where
   | endsThrowingPath
   deriving DecidableEq
 
+/-- What an instance's end does with the output parameters of the flow node whose leave ended its last path, a node
+running directly in the instance's root that leaves by no flow. -/
+inductive RootOutputsRerun where
+  /-- BPMN knows no output parameters: they ran as the node left, and the instance ends. -/
+  | none
+  /-- CIB-LIM-0006: CIB runs them a second time as it destroys the process-instance execution, which has no parent
+  scope to write to, and the command rolls back. -/
+  | rollsBack
+  deriving DecidableEq
+
 /-- Whether an Error catcher may name variables for the caught code and message. -/
 inductive ErrorCatchVariables where
   /-- BPMN 2.0.2 defines no such variables. -/
@@ -517,13 +527,13 @@ inductive StructuredParameters where
   | built
   deriving DecidableEq
 
-/-- Where the search for an Escalation raised deeper inside an Event Sub-Process that matches that same handler goes.
-Both readings are refused at run time today (`escalation-rethrow-reenters-handler`). -/
+/-- Where the search for an Escalation raised deeper inside an Event Sub-Process that matches that same handler goes
+(CIB-INT-0022). Every profile runs `passesHandler`, at any depth of the handler. -/
 inductive HandlerEscalation where
   /-- BPMN 2.0.2 §13.5.4: the running handler is passed and the search goes on outward. -/
   | passesHandler
   /-- CIB catches it with that handler again and re-enters it without bound (`EscalationEventDefinitionFinder.java:58-61`).
-  Admission refuses the selection (`profile.handlerEscalation.reentersHandler`). -/
+  Admission refuses the selection (`profile.handlerEscalation.reentersHandler`, CIB-DEV-0015). -/
   | reentersHandler
   deriving DecidableEq
 
@@ -601,6 +611,7 @@ structure ProfileOptions where
   compensationReferenceScope : CompensationReferenceScope := .visible
   abnormalScopeEnd : AbnormalScopeEnd := .withoutOutflow
   unhandledError : UnhandledError := .failsInstance
+  rootOutputsRerun : RootOutputsRerun := .none
   errorCatchVariables : ErrorCatchVariables := .refused
   callBindingTime : CallBindingTime := .programAssembly
   timerZone : Option String := none

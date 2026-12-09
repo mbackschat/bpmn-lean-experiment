@@ -152,7 +152,7 @@ counts (BPMN 2.0.2 Table 10.29); under `javaInt` CIB's `resolveLoopCardinality` 
 Decimal, at Java's `int` width (CIB-EXT-0033, `MultiInstanceActivityBehavior:145-155`). -/
 def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
   let counted (count : Int) : Except Failure Nat :=
-    -- Dynamic-only: CIB's `intValue` would keep the low 32 bits.
+    -- dynamic-only(extension CIB-LIM-0010): CIB's `intValue` would keep the low 32 bits.
     if rule == .javaInt && !withinJavaInt count then .error (.unsupported "multiInstance.countRange")
     else if count < 0 then .error (.semanticFailure .model "multiInstance.negativeCount")
     else .ok count.toNat
@@ -162,24 +162,24 @@ def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
   | .integer =>
     match value with
     | .int count => counted count
-    -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+    -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
     | .null | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => notANumber
   | .javaInt =>
     match value with
     | .int count => counted count
     | .decimal coefficient scale =>
-      -- Dynamic-only: CIB's `BigDecimal.intValue` truncates a fraction.
+      -- dynamic-only(extension CIB-LIM-0010): CIB's `BigDecimal.intValue` truncates a fraction.
       if coefficient % 10 ^ scale != 0 then .error (.unsupported "multiInstance.fractionalCount")
       else counted (coefficient / 10 ^ scale)
     | .string text =>
-      -- Dynamic-only: `Integer.parseInt` reads Unicode digits the kernel does not model.
+      -- dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
       if !isAscii text then .error (.unsupported "juel.nonAsciiText")
       else match parseJavaInt? text with
         | some parsed => counted parsed
         | none => notANumber
     | .null | .bool _ | .stringList _ | .list _ | .map _ => notANumber
-    -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+    -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
 
 /-- One entry input, read before the domain predicate, under the profile's `MultiInstanceInputFailure`
@@ -308,14 +308,14 @@ def stops (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : N
   match loop.completionCondition with
   | none => .ok false
   | some condition =>
-    -- Dynamic-only: which names an earlier instance's result left depends on the run's effect results.
+    -- dynamic-only(extension CIB-LIM-0010): which names an earlier instance's result left depends on the run's effect results.
     if run.results.any (!results.contains ·) then .error (.unsupported "multiInstance.sequentialResultLeftover")
     else
       match ctx.evaluate (conditionContext ctx loop run index scope state) condition with
       | .value result =>
         match result with
         | .bool holds => .ok holds
-        -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+        -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
         | .double _ | .date _ => .error (.unsupported "value-kind")
         | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
           .error (.rolledBack "multiInstance.completionNotBoolean")
@@ -345,10 +345,10 @@ def nextItems (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (next 
   match rereadCollection ctx loop with
   | none => .ok run.members
   | some read =>
-    -- Dynamic-only: which names an earlier instance's result left on CIB's body depends on the run's effect results.
+    -- dynamic-only(extension CIB-LIM-0010): which names an earlier instance's result left on CIB's body depends on the run's effect results.
     if run.results.any (!results.contains ·) then .error (.unsupported "multiInstance.sequentialResultLeftover")
     else
-      -- Dynamic-only: a removed or null collection leaves CIB's previous item in place
+      -- dynamic-only(extension CIB-LIM-0054): a removed or null collection leaves CIB's previous item in place
       -- (`MultiInstanceActivityBehavior.java:85-88`), a value the kernel does not reproduce.
       let removed : Except Failure (Array Value) := .error (.unsupported "multiInstance.collectionRemoved")
       match ctx.evaluate { state.evalContext ctx.program scope with domainChecked := false } read, read with
@@ -379,7 +379,7 @@ def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence
   let shadows := results.any fun name => multiInstanceCounterNames.contains name || some name == itemName ctx loop
   let intact := holdsCounts ctx (state.ownVariables run.scope) (bodyCounts loop run.iterations.size run.completed) &&
     holdsCounts ctx (state.ownVariables occurrence.scope) (instanceCounts index)
-  -- Dynamic-only: an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
+  -- dynamic-only(extension CIB-LIM-0020): an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
   -- read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if shadows || !intact then .error (.unsupported "multiInstance.resultShadowsInstance")
   let run := run.fill index output

@@ -35,7 +35,7 @@ export {
   ImplicitCompensation, ErrorExitCompensation, MultiInstanceCompensation, TransactionMethods, CompensationReferenceScope,
   ConditionOrder, ContinuationFailure, DeliveryVariables, ErrorPathOutputs, Evaluator, MessageCorrelation, RaisedCallOutputs,
   MultiInstanceFinalBody, MultiInstanceOutputs, type ProfileOptions, SubmissionRule, TechnicalFailure, UndeclaredWrite,
-  UnhandledError, ErrorCatchVariables,
+  UnhandledError, RootOutputsRerun, ErrorCatchVariables,
   MultiInstanceBinding, ResultValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount,
   CollectionRead, multiInstanceCounterNames, BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames,
   ScopeStart, SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms,
@@ -645,6 +645,15 @@ export enum DeploymentFactKind {
    * (`FormValidators.java:79-82`, `ProcessEngineConfigurationImpl.java:2645-2654`).
    */
   ConstraintUnregistered = "constraintUnregistered",
+  /** A form field whose `label` no JUEL parse reads (`DefaultFormHandler.java:127-131`, `JuelExpressionManager.java:71-87`). */
+  LabelUnparsed = "labelUnparsed",
+  /** A form field whose `defaultValue` no JUEL parse reads (`DefaultFormHandler.java:145-149`). */
+  DefaultValueUnparsed = "defaultValueUnparsed",
+  /**
+   * A `date` form field whose `datePattern` Java's `SimpleDateFormat` rejects (`FormTypes.java:49-50`,
+   * `DateFormType.java:42`).
+   */
+  DatePatternRejected = "datePatternRejected",
   /**
    * A Process's `camunda:historyTimeToLive` that CIB's parse refuses under `enforceHistoryTimeToLive`: empty, negative,
    * or neither a Java `int` nor `P<int>D` (`HistoryTimeToLiveParser.java:104-134`, `ParseUtil.java:37-74`).
@@ -821,6 +830,18 @@ export function elementOutgoing(element: Element): readonly FlowId[] {
   return assertNever(element);
 }
 
+/**
+ * The `camunda:inputOutput` parameters of an element, its inputs and its outputs (`MappingDialect.IoParameter`): an
+ * Activity's or Scope's among its other mappings, an Event's, Gateway's or start's on its `EventEnvelope`, where the
+ * reader fills them only as CIB parses them. CIB makes an element carrying any of them a variable scope
+ * (`BpmnParse.java:4799-4814`), whose output parameters run as it is destroyed (CIB-EXT-0016).
+ */
+export function elementParameters(element: Element): readonly [readonly Mapping[], readonly Mapping[]] {
+  const ioParameter = (mapping: Mapping): boolean => mapping.dialect === MappingDialect.IoParameter;
+  const { inputs, outputs } = element.payload.envelope;
+  return [inputs.filter(ioParameter), outputs.filter(ioParameter)];
+}
+
 /** The incoming flows of an element; a start Event has none. */
 export function elementIncoming(element: Element): readonly FlowId[] {
   switch (element.tag) {
@@ -871,10 +892,10 @@ export function elementWaitsForInput(element: Element): boolean {
  */
 export interface TriggerView { readonly timer: TimerTrigger | null; readonly message: MessageTrigger | null;
   readonly signal: SignalTrigger | null; readonly condition: ConditionTrigger | null; readonly variables: readonly string[];
-  readonly unlisted: UnlistedTrigger | null; }
+  readonly unlisted: UnlistedTrigger | null; readonly compensation: boolean; }
 
 export function triggerView(trigger: Trigger): TriggerView {
-  const none: TriggerView = { timer: null, message: null, signal: null, condition: null, variables: [], unlisted: null };
+  const none: TriggerView = { timer: null, message: null, signal: null, condition: null, variables: [], unlisted: null, compensation: false };
   switch (trigger.tag) {
     case TriggerTag.Timer: return { ...none, timer: trigger.payload };
     case TriggerTag.Message: return { ...none, message: trigger.payload };
@@ -883,7 +904,8 @@ export function triggerView(trigger: Trigger): TriggerView {
     case TriggerTag.Error:
       return { ...none, variables: [trigger.payload.codeVariable, trigger.payload.messageVariable].filter((name) => name !== null) };
     case TriggerTag.Escalation: return { ...none, variables: [trigger.payload.codeVariable].filter((name) => name !== null) };
-    case TriggerTag.Compensation: case TriggerTag.Cancel: return none;
+    case TriggerTag.Compensation: return { ...none, compensation: true };
+    case TriggerTag.Cancel: return none;
     case TriggerTag.Unlisted: return { ...none, unlisted: trigger.form };
   }
   return assertNever(trigger);
@@ -894,6 +916,8 @@ export function triggerTimer(trigger: Trigger): TimerTrigger | null { return tri
 export function triggerMessage(trigger: Trigger): MessageTrigger | null { return triggerView(trigger).message; }
 export function triggerCondition(trigger: Trigger): ConditionTrigger | null { return triggerView(trigger).condition; }
 export function triggerUnlisted(trigger: Trigger): UnlistedTrigger | null { return triggerView(trigger).unlisted; }
+/** Whether a trigger is a Compensation Event's. */
+export function triggerIsCompensation(trigger: Trigger): boolean { return triggerView(trigger).compensation; }
 
 /** The start subscription of an Event Sub-Process scope, if it is one. */
 export function scopeKindStart(kind: ScopeKind): Subscription | null {

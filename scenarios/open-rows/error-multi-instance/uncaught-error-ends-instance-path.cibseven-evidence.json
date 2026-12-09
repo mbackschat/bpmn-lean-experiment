@@ -1,0 +1,984 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "error-multi-instance-uncaught-error-ends-instance-path",
+    "sha256": "1b2b07eac9d67d61c9de20a299b972cb97e93ccf47ce286d9a7552698a6d1a21"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "c18c7b8e99dfdfec51bec3638d08557809192bd7d9d033333713ebd46374f503"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-seal-first-parcel",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-label-first-parcel",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-seal-first-batch",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s05-seal-second-batch",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s06-release-parcels",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s07-release-batches",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "tasks": [
+          {
+            "elementId": "BatchTrigger",
+            "name": "Seal the batch"
+          },
+          {
+            "elementId": "ParcelOther",
+            "name": "Label the parcel"
+          },
+          {
+            "elementId": "ParcelOther",
+            "name": "Label the parcel"
+          },
+          {
+            "elementId": "ParcelTrigger",
+            "name": "Seal the parcel"
+          },
+          {
+            "elementId": "ParcelTrigger",
+            "name": "Seal the parcel"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-seal-first-parcel",
+        "tasks": [
+          {
+            "elementId": "BatchTrigger",
+            "name": "Seal the batch"
+          },
+          {
+            "elementId": "ParcelOther",
+            "name": "Label the parcel"
+          },
+          {
+            "elementId": "ParcelOther",
+            "name": "Label the parcel"
+          },
+          {
+            "elementId": "ParcelTrigger",
+            "name": "Seal the parcel"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-label-first-parcel",
+        "tasks": [
+          {
+            "elementId": "AfterParcels",
+            "name": "Release the parcels"
+          },
+          {
+            "elementId": "BatchTrigger",
+            "name": "Seal the batch"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-seal-first-batch",
+        "tasks": [
+          {
+            "elementId": "AfterParcels",
+            "name": "Release the parcels"
+          },
+          {
+            "elementId": "BatchTrigger",
+            "name": "Seal the batch"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s05-seal-second-batch",
+        "tasks": [
+          {
+            "elementId": "AfterBatches",
+            "name": "Release the batches"
+          },
+          {
+            "elementId": "AfterParcels",
+            "name": "Release the parcels"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s06-release-parcels",
+        "tasks": [
+          {
+            "elementId": "AfterBatches",
+            "name": "Release the batches"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s07-release-batches",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-seal-first-parcel",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s03-label-first-parcel",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s04-seal-first-batch",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s05-seal-second-batch",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s06-release-parcels",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s07-release-batches",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "s01-start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-seal-first-parcel",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s03-label-first-parcel",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s04-seal-first-batch",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s05-seal-second-batch",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s06-release-parcels",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s07-release-batches",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "s01-start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "BatchTrigger",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Seal the batch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ParcelOther",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Label the parcel",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ParcelOther",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Label the parcel",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ParcelTrigger",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Seal the parcel",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ParcelTrigger",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Seal the parcel",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-seal-first-parcel",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "BatchTrigger",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Seal the batch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ParcelOther",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Label the parcel",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ParcelOther",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Label the parcel",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ParcelTrigger",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Seal the parcel",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s03-label-first-parcel",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AfterParcels",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Release the parcels",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "BatchTrigger",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Seal the batch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s04-seal-first-batch",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AfterParcels",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Release the parcels",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "BatchTrigger",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Seal the batch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s05-seal-second-batch",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AfterBatches",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Release the batches",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AfterParcels",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Release the parcels",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s06-release-parcels",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AfterBatches",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Release the batches",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s07-release-batches",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "batches",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "b1",
+                "b2"
+              ]
+            }
+          },
+          {
+            "name": "parcels",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "p1",
+                "p2"
+              ]
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}

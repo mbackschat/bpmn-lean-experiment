@@ -49,7 +49,7 @@ def condition (ctx : Ctx) (context : EvalContext) (candidate : FlowId) : Except 
       | .value result =>
         match result with
         | .bool value => .ok value
-        -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+        -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
         | .double _ | .date _ => .error (.unsupported "value-kind")
         | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
           .error (.rolledBack "condition-not-boolean")
@@ -206,14 +206,29 @@ def queued (ctx : Ctx) (flows : List FlowId) : List FlowId :=
   | .orderInvariant => flows
   | .declarationDepthFirst => flows.reverse
 
+/-- Whether `occurrence`, leaving by no flow, ends its instance by a rerun CIB rolls back (`Ctx.rerunsOutputs`): its
+element has no outgoing flow, as CIB's `end(true)` requires (`BpmnActivityBehavior.java:118-126`). -/
+def endsByRerun (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
+  (ctx.program.element? occurrence.element).any (·.outgoing.isEmpty) &&
+    ctx.rerunsOutputs state occurrence.element occurrence.scope occurrence.id
+
 /-- `Hooks.outflow`: the only place flow tokens are added. An element's own selection is `ownFlows`, read after the
-completion's writes. -/
+completion's writes. An element with no outgoing flow ends its path, which rolls the command back where it ends its
+instance with output parameters CIB runs again (`Ctx.rerunsOutputs`, CIB-LIM-0006): CIB leaves such an Activity with
+`end(true)` (`BpmnActivityBehavior.java:118-126`), a Sub-Process when its interior completes, by a Terminate End
+inside under `AbnormalScopeEnd.completesNormally` too (CIB-INT-0007). The leave arrives as `.flows []` where
+`ConditionOrder.beforeOutputs` selected before the writes, so both arms check it. -/
 def outflow (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (state : State) : Outcome :=
   match leave with
-  | .flows selected => .ok (state.emit (queued ctx selected) occurrence.scope)
+  | .flows selected =>
+    if selected.isEmpty && endsByRerun ctx occurrence state then .error (.rolledBack "instance-end-reruns-outputs")
+    else .ok (state.emit (queued ctx selected) occurrence.scope)
   | .outgoing =>
     match ctx.program.element? occurrence.element with
     | some element => do
+      if element.outgoing.isEmpty && endsByRerun ctx occurrence state then
+        .error (.rolledBack "instance-end-reruns-outputs")
+      else
       let selected ← ownFlows ctx element (state.evalContext ctx.program occurrence.scope)
       .ok (state.emit (queued ctx selected) occurrence.scope)
     | none => .error (.semanticFailure .invariant "outflow-without-element")

@@ -1,0 +1,125 @@
+{
+  "kind": "scenario",
+  "id": "message-esp-interrupting-instance-abort-then-reminder",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "message-esp-interrupting-interrupted-instance",
+    "relativePath": "scenarios/open-rows/message-esp-interrupting/interrupted-instance.bpmn",
+    "sha256": "674b964f5177d5362353f8a2764525f8df6816a94305992bc3c89d1f3e5996cc",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-abort-region",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Start_RegionAbort",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Abort"
+        }
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-reminder",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Boundary_Region_Reminder",
+        "activation": 1
+      },
+      "logicalTimeMs": 3600000
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Reminded",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Reminded",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Abort_Handler",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Abort_Handler",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s06-complete-Abort_Confirm",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Abort_Confirm",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s07-complete-Inner-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Inner",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s08-complete-Finish",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Finish",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.5.4",
+      "BPMN 2.0.2 §10.5.6",
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.3.7"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityStartInterruptEventScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationInterruptScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExecutionEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

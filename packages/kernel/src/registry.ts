@@ -40,7 +40,7 @@ const propagationHooks: Propagation.PropagationHooks = {
 
 /** `Hooks.failJob` until the job model's stage (AD8) fills it with Work's failure. */
 function jobFailureRefused(): Outcome {
-  // dynamic-only: no feature opens a job item before that stage, so no admission sees one
+  // dynamic-only(mechanism PLAN:J): no feature opens a job item before that stage, so no admission sees one
   return failed(FailureTag.Unsupported, "job-failure");
 }
 

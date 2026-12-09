@@ -59,13 +59,12 @@ structure OrderClass where
 /-- The profile option values by run-order dependence (DC28, probes P03, P09, P11 and P12 of K0.10b, KD3). The
 order-dependent ones:
 
-- `unhandledError = endsThrowingPath`: ending only the throwing path, `Kernel.Feature.Propagation.endsInstanceWithOutputs`
-  reads whether the origin's scope is idle, which the other branches' progress decides (P03). Admitting it under
-  `orderInvariant` needs more than this table: the IL's `Unhandled` region (`Kernel.Laws.Flow.Unhandled`,
-  `Kernel.Admission.Flow.unhandled`) has no issuer for an Error a failing compensation handler raises (P12 F1), so the
-  removal such an Error makes is outside every unit's account.
-- `raisedCallOutputs = atCalledRoot`: `Kernel.Feature.Propagation.busyCalledRoot` reads every occurrence and token of the
-  called instance (P03).
+- `unhandledError = endsThrowingPath`: ending only the throwing path, whether that ends the instance rests on the other
+  branches' progress (P03). Admitting it under `orderInvariant` needs more than this table: the IL's `Unhandled` region
+  (`Kernel.Laws.Flow.Unhandled`, `Kernel.Admission.Flow.unhandled`) has no issuer for an Error a failing compensation
+  handler raises (P12 F1), so the removal such an Error makes is outside every unit's account.
+- `raisedCallOutputs = atCalledRoot` and `rootOutputsRerun = rollsBack`: `Ctx.lastPath` reads whether anything else
+  stands in the scope occurrence, which the other branches' progress decides (P03).
 - `messageNames` and `signalNames = addresses`: an address may be an expression over the variables the other branches
   write, evaluated when the subscription opens or the throw runs (DC27; P09: the premise is not free).
 - `multiInstanceCounters = cibLocals`: each completion writes counters that carry the completed count, so the order of
@@ -98,6 +97,7 @@ def orderClasses : List OrderClass := [
   ⟨(·.compensationReferenceScope == .eventSubProcessParent), none⟩,
   ⟨(·.abnormalScopeEnd == .completesNormally), none⟩,
   ⟨(·.unhandledError == .endsThrowingPath), some (.declarationDepthFirst, "profile.unhandledError.endsThrowingPath.orderInvariant")⟩,
+  ⟨(·.rootOutputsRerun == .rollsBack), some (.declarationDepthFirst, "profile.rootOutputsRerun.rollsBack.orderInvariant")⟩,
   ⟨(·.errorCatchVariables == .eventScope), none⟩,
   ⟨(·.callBindingTime == .invocation), none⟩,
   ⟨(·.multiInstanceBinding == .loopReferences), none⟩,

@@ -21,6 +21,8 @@ import {
   elementStart,
   eventPayloadCatch,
   programBoundary,
+  RootOutputsRerun,
+  elementParameters,
   programElement,
   programPublicId, programPublicNamed,
   utf8ByteSize,
@@ -55,7 +57,7 @@ import {
   failed,
   failedWith,
   crossed,
-  instanceOf, instanceText,
+  instanceOf, instanceRoot, instanceText,
   keyOf,
   keyed,
   leaveFlows,
@@ -102,12 +104,13 @@ import {
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
 export {
-  attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, idleWithout, leaveScope, removeOccurrence, withdrawInside, withdrawOccurrence,
+  attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, idleWithout, leaveScope, removeOccurrence, withdrawHost, withdrawInside, withdrawOccurrence,
 } from "./state/removal.js";
+import { idleWithout } from "./state/removal.js";
 import { putHeld } from "./state/summarized.js";
-// The closure's token take, re-exported to `step.ts`, and the token index's busy read, to the features, as Lean's
-// `Kernel.Hooks` re-exports `Kernel.State.Summarized` (guard 15).
-export { offerCounted, takeToken, tokensBusy } from "./state/summarized.js";
+// The closure's token take, re-exported to `step.ts`, as Lean's `Kernel.Hooks` re-exports `Kernel.State.Summarized`
+// (guard 15).
+export { offerCounted, takeToken } from "./state/summarized.js";
 export { inside, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 
@@ -446,7 +449,7 @@ export interface Ctx {
  */
 export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Result<Issuer | null> {
   if (ctx.issuer === null || behind) return committed(null);
-  // dynamic-only: whether a closure crossed a boundary before the unit depends on the run's data and order
+  // dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the unit depends on the run's data and order
   if (crossed(ctx.program, state)) return failed(FailureTag.Unsupported, "issuer-after-async-boundary");
   return committed(ctx.issuer);
 }
@@ -524,6 +527,49 @@ export function ctxRunsAsInstance(ctx: Ctx, state: State, element: ElementId, sc
 }
 
 /**
+ * Whether the occurrence `id`, running directly in `scope`, is the last path there: nothing would remain once it, its
+ * items, what is attached to it and the scope occurrence it owns were gone (`idleWithout`), an `id` already gone
+ * included. It is the kernel's reading of whether CIB runs that path on a concurrent execution
+ * (`PvmAtomicOperationActivityEnd.java:75-88`): a queued token, a begun occurrence, a child scope occurrence, a
+ * non-passive open item and an arrival parked or held at a join are each another path, as CIB keeps a concurrent
+ * execution for each, an inactive one for an arrival waiting at a join. Every reader of that fact asks here: an instance
+ * end that reruns output parameters (`ctxRerunsOutputs`) and a raise caught at a busy called root
+ * (`propagation.ts`'s `passCallOutputs`).
+ */
+export function ctxLastPath(ctx: Ctx, state: State, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
+  return idleWithout(state, ctxPositionLe(ctx, state), scope, id);
+}
+
+/**
+ * Whether the flow node `element`, which leaves by no flow as the occurrence `id` in `scope`, ends its instance by a
+ * command CIB rolls back (`RootOutputsRerun.RollsBack`, CIB-LIM-0006): it carries output parameters
+ * (`elementParameters`), it runs directly in its instance's root, a called one included, and its path is the last there
+ * (`ctxLastPath`). CIB ends such a path with `end(true)`, which destroys the node's scope execution, running its output
+ * parameters once, and leaves the node set on the process-instance execution, whose destruction runs them again
+ * (`PvmAtomicOperationActivityEnd.java:60-88`, `PvmAtomicOperationProcessEnd.java:83`, `ExecutionEntity.java:521-525`);
+ * they write to its parent scope, which a process instance lacks (`IoParameter.java:50-51`, `OutputParameter.java:44-53`).
+ * The leaves that reach it are an uncaught Error under `UnhandledError.EndsThrowingPath` and a completion with no
+ * outgoing flow (`flow.ts`'s `outflow`), a Sub-Process's included. No Multi-Instance node reaches it: admission refuses
+ * its output parameters (`multiInstance.mappings`), as CIB does at deployment (`BpmnParse.java:4854-4856`). An End
+ * Event's outputs are refused at admission, as CIB refuses them (`:4851-4853`), and so is every Event's parameters
+ * (`event.inputOutput`), which lifting widens this to an intermediate Event; a compensation handler completes into its
+ * run, never through a leave with no flow.
+ */
+export function ctxRerunsOutputs(ctx: Ctx, state: State, element: ElementId, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
+  const selected = ctx.program.options.rootOutputsRerun;
+  switch (selected) {
+    case RootOutputsRerun.None:
+      return false;
+    case RootOutputsRerun.RollsBack: {
+      const node = programElement(ctx.program, element);
+      return node !== null && elementParameters(node)[1].length > 0 && instanceRoot(state, scope) === scope &&
+        ctxLastPath(ctx, state, scope, id);
+    }
+  }
+  return assertNever(selected);
+}
+
+/**
  * `bindings` with only the last binding of each target, by target name: a target bound twice keeps the value written
  * last, as CIB's sequential writes do, and the bindings, one per target, then commute, so they are kept in the name
  * order a publication shows them in.
@@ -590,7 +636,7 @@ export function ctxEvaluateBusinessKey(
           return committed(null);
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Bool:
         case ValueTag.Int:
@@ -598,7 +644,6 @@ export function ctxEvaluateBusinessKey(
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
-          // dynamic-only: a key's value type is the run's data.
           return failed(FailureTag.RolledBack, castFailure);
       }
       return assertNever(result);
@@ -947,7 +992,7 @@ export const defaultHooks: Hooks = {
   cancelled: (_ctx, _occurrence, state) => committed(state),
   written: (_ctx, _writes, state) => committed(state),
   evaluate: () => ({ tag: EvaluationTag.Failure, code: "no-evaluator" }),
-  // dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
+  // a registry that builds no structured value answers this for a source admission admitted.
   construct: () => ({ tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter" }),
   catches: () => null,
   eventStart: () => null,

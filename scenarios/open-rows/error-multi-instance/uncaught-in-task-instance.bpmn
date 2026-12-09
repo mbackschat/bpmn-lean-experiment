@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_UncaughtInTaskInstance"
+  targetNamespace="urn:bpmn-lean:scenarios:error-multi-instance:uncaught-in-task-instance">
+  <bpmn:process id="Process_UncaughtInTaskInstance" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_BatchesReady" />
+    <bpmn:serviceTask
+      id="NotifyEach"
+      name="Notify recipient"
+      implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="${bpmnLeanEffectHandler}">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="true">
+        <bpmn:loopCardinality>2</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="AfterNotify" name="Review the notifications" />
+    <bpmn:endEvent id="EndEvent_Notified" />
+    <bpmn:sequenceFlow id="Flow_Ready_Notify" sourceRef="StartEvent_BatchesReady" targetRef="NotifyEach" />
+    <bpmn:sequenceFlow id="Flow_Notify_After" sourceRef="NotifyEach" targetRef="AfterNotify" />
+    <bpmn:sequenceFlow id="Flow_After_End" sourceRef="AfterNotify" targetRef="EndEvent_Notified" />
+  </bpmn:process>
+</bpmn:definitions>

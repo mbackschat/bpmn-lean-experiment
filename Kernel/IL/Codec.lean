@@ -47,7 +47,7 @@ deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelCompu
   Flow, ProgramIdentity, SubmissionRule, UndeclaredWrite, ErrorPathOutputs, RaisedCallOutputs, TechnicalFailure, ContinuationFailure,
   MessageCorrelation, DeliveryVariables, MultiInstanceFinalBody, MultiInstanceOutputs, CompensationOrder,
   CompensationHandlerFailure, ImplicitCompensation, ErrorExitCompensation, MultiInstanceCompensation, TransactionMethods,
-  CompensationReferenceScope, AbnormalScopeEnd, UnhandledError, ErrorCatchVariables, CallBindingTime, Evaluator, ConditionOrder,
+  CompensationReferenceScope, AbnormalScopeEnd, UnhandledError, RootOutputsRerun, ErrorCatchVariables, CallBindingTime, Evaluator, ConditionOrder,
   MultiInstanceBinding, ResultValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount, CollectionRead,
   BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames, ScopeStart,
   SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms, DeploymentErrors,

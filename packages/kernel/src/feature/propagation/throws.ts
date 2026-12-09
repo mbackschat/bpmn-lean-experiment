@@ -178,11 +178,11 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
                 case ValueTag.String:
                   return committed({ tag: SignalAddressTag.Named, name: result.value });
                 case ValueTag.Null:
-                  // dynamic-only: the evaluated name is the run's data.
+                  // dynamic-only(interpretation CIB-EXT-0040): the evaluated name is the run's data.
                   return failed(FailureTag.Unsupported, "signal-name-null");
                 case ValueTag.Double:
                 case ValueTag.Date:
-                  // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+                  // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
                   return failed(FailureTag.Unsupported, "value-kind");
                 case ValueTag.Bool:
                 case ValueTag.Int:

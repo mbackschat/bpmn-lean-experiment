@@ -242,7 +242,11 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
 /-- Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
 succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start
 (`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then complete its
-`resume`, a group's through its own context (`ending?`). Another run in the same scope neither delays nor ends it. -/
+`resume`, a group's through its own context (`ending?`). Another run in the same scope neither delays nor ends it.
+Leaving a group's context that still holds anything but what the run left there is the invariant failure
+`compensation-context-left-busy`, never a silent drop of that work: a context stands for a completed subject's place,
+where no path may run, and admission and the search refuse every entrance into one (`compensation.handlerBoundary`,
+`Propagation.contextCatcher`). -/
 def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (state : State) : Nat → Outcome
   | 0 => .error (.semanticFailure .invariant "compensation-run-depth")
   | fuel + 1 => do
@@ -263,11 +267,12 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
         | some (.complete occurrence leave) => .ok (state.signal (.complete occurrence leave [] .outward))
         | some (.occur element at_ leave) => .ok (state.signal (.occur element at_ leave [] .outward))
         | some (.group context) =>
+          if !state.idle context then .error (.semanticFailure .invariant "compensation-context-left-busy") else
           match ending? ctx context state with
           | some owner => .ok (holdEnd ctx context owner state)
           | none => release ctx context state fuel
         | none => .ok state
-    -- Dynamic-only: a dependency cycle needs the retained set, which depends on the run.
+    -- dynamic-only(interpretation CIB-INT-0047): a dependency cycle needs the retained set, which depends on the run.
     else if ready.isEmpty && run.running.isEmpty && run.readied.isEmpty then .error (.unsupported "compensation-dependency-cycle")
     else
       let ordered := ready.mergeSort fun left right =>
@@ -325,8 +330,10 @@ def compensate (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option Elemen
 
 /-- `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
 context starts what that releases; the context, not a run's scope, names the run, since two runs of one scope share it.
-A run that leaving it ends queues its end as readiness work instead (`ending?`). -/
+A run that leaving it ends queues its end as readiness work instead (`ending?`). A context that still holds anything
+once its handler completed is the invariant failure `compensation-context-left-busy`, as in `advance`. -/
 def handlerCompleted (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
+  if !state.idle occurrence.scope then .error (.semanticFailure .invariant "compensation-context-left-busy") else
   match ending? ctx occurrence.scope state with
   | some owner => .ok (holdEnd ctx occurrence.scope owner state)
   | none => release ctx occurrence.scope state (runBound ctx occurrence.scope)

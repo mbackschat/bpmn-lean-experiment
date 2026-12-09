@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { admitAll, admitLocated, Check, decodeProgram } from "./lean-paired.ts";
 import {
-  activity, append, base, cancelTrigger, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
+  activity, append, base, boundary, cancelTrigger, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, escalationTrigger, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
   refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
   wired, withEventSubProcessStart,
 } from "./admission-refusal-support.ts";
@@ -87,6 +87,15 @@ export const rows: readonly Row[] = [
     description: "an Activity marked for compensation that no Association names, with an outgoing Sequence Flow",
     mutate: (program) => withFlows(append(program, handler("manual")), flow("he", "H", "E")),
     control: (program) => append(program, handler("manual")),
+  },
+  {
+    // CIB-LIM-0096: a handler runs in a compensation context, where a boundary's path has no place; CIB parses boundaries
+    // before handlers and refuses the boundary at deployment (`BpmnParse.java:729-743`, `:3283-3286`).
+    code: "compensation.handlerBoundary",
+    description: "a compensation handler with a boundary Event",
+    mutate: (program) => withFlows(handledBy(handler("manual", { boundaries: [boundary("HX", escalationTrigger({ code: "X" }), { interrupting: false })] }))(program),
+      flow("hx", "HX", "E")),
+    control: handledBy(handler("manual")),
   },
   {
     // CIB-LIM-0044: CIB refuses a Process-level Compensation Event Sub-Process (`BpmnParse.java:1187-1190`).
@@ -177,6 +186,9 @@ export const rows: readonly Row[] = [
   deploymentRow("deployment.formData.repeated", "formDataRepeated", "a second camunda:formData of one element"),
   deploymentRow("deployment.formField.validatorWithoutConfig", "validatorWithoutConfig", "a form field's validator constraint without a config"),
   deploymentRow("deployment.formField.constraintUnregistered", "constraintUnregistered", "a form field constraint no default validator has"),
+  deploymentRow("deployment.formField.labelSyntax", "labelUnparsed", "a form field whose label JUEL does not parse"),
+  deploymentRow("deployment.formField.defaultValueSyntax", "defaultValueUnparsed", "a form field whose defaultValue JUEL does not parse"),
+  deploymentRow("deployment.formField.datePattern", "datePatternRejected", "a date form field whose datePattern SimpleDateFormat rejects"),
   deploymentRow("deployment.historyTimeToLive", "historyTimeToLiveInvalid", "a Process historyTimeToLive CIB's parse refuses"),
 ];
 

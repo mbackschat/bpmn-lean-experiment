@@ -40,6 +40,7 @@ inductive Stop where
 abbrev Eval (α : Type) := Except Stop α
 
 def fail {α : Type} (code : String) : Eval α := .error (.failure code)
+-- dynamic-only(via limit): each caller names its code, marked where it calls
 def limit {α : Type} (code : String) : Eval α := .error (.unsupported code)
 
 /-- `ELException` and every other Java exception but `PropertyNotFoundException` and `ArithmeticException`
@@ -155,7 +156,7 @@ def decimalText (text : String) : Eval (Int × Int) :=
     let scale : Int := fraction.length - exponent
     if whole.isEmpty && fraction.isEmpty then fail elError
     else if scale < -2147483648 || scale > 2147483647 then fail elError
-    -- dynamic-only: a scale this large is exact in Java but unbounded work here.
+    -- dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
     else if scale > scaleBound || scale < -scaleBound then limit "juel.decimalRange"
     else
       let magnitude : Int := (whole ++ fraction).foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0
@@ -169,7 +170,7 @@ def fromValue : Value → Eval JVal
   | .bool value => .ok (.bool value)
   | .int value => .ok (.int value .unknown)
   | .decimal coefficient scale => .ok (.decimal coefficient scale)
-  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+  -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => limit "value-kind"
   | .string value => .ok (.string value)
   | .stringList items => .ok (.list (items.map Value.string))
@@ -223,7 +224,7 @@ def toLong (value : JVal) : Eval Int :=
     | .int value _ => .ok value
     | .decimal coefficient scale => .ok (wrap64 (truncated coefficient scale))
     | .string text =>
-      -- dynamic-only: `Long.valueOf` reads Unicode digits the kernel does not model.
+      -- dynamic-only(extension CIB-LIM-0010): `Long.valueOf` reads Unicode digits the kernel does not model.
       if !isAscii text then limit "juel.nonAsciiText"
       else match parseJavaLong? text with
         | some parsed => .ok parsed
@@ -234,10 +235,10 @@ def toDecimal (value : JVal) : Eval (Int × Int) :=
   if isBlank value then .ok (0, 0)
   else match value with
     | .decimal coefficient scale => .ok (coefficient, scale)
-    -- dynamic-only: `new BigDecimal(double)` first rounds an Integer beyond 2^53 to a double.
+    -- dynamic-only(mechanism PLAN:A3): `new BigDecimal(double)` first rounds an Integer beyond 2^53 to a double.
     | .int value _ => if value.natAbs ≤ 9007199254740992 then .ok (value, 0) else limit "juel.double"
     | .string text =>
-      -- dynamic-only: `new BigDecimal(String)` reads Unicode digits the kernel does not model.
+      -- dynamic-only(extension CIB-LIM-0010): `new BigDecimal(String)` reads Unicode digits the kernel does not model.
       if !isAscii text then limit "juel.nonAsciiText" else decimalText text
     | .null | .bool _ | .list _ | .map _ => fail elError
 
@@ -250,7 +251,7 @@ def convertsToDouble (value : JVal) : Bool :=
 
 /-- A rule whose result is a Double: either conversion fails as Java's does, or the Double is a kernel limit. -/
 def double (left right : JVal) : Eval JVal :=
-  -- dynamic-only: whether an operand converts to a Double depends on the run's data.
+  -- dynamic-only(mechanism PLAN:A3): whether an operand converts to a Double depends on the run's data.
   if convertsToDouble left && convertsToDouble right then limit "juel.double" else fail elError
 
 /-- `BigDecimal.toString`: plain notation unless the scale is negative or the adjusted exponent is below −6. -/
@@ -277,7 +278,7 @@ def toText : JVal → Eval String
   | .int value _ => .ok (toString value)
   | .decimal coefficient scale => .ok (decimalString coefficient scale)
   | .string value => .ok value
-  -- dynamic-only: Java renders a collection by its host class.
+  -- dynamic-only(extension CIB-LIM-0010): Java renders a collection by its host class.
   | .list _ | .map _ => limit "juel.collectionText"
 
 /-- A String with `.`, `e` or `E` (`NumberOperations.isDotEe`). -/

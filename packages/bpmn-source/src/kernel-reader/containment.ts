@@ -3,7 +3,8 @@
  * own property it carries, is classified by `classification.ts`; a present property classified refused refuses the
  * source, so the reader drops nothing silently (T43). `bpmn-moddle` keeps reference properties non-enumerable, so the
  * walk enumerates with `Object.getOwnPropertyNames`; a property moddle derives (`isVirtual`) is no source fact, and an
- * own value equal to the schema's declared default carries no information (`present`). Extension content of
+ * own value equal to the schema's declared default carries no information (`present`). A property classified retained
+ * joins the extensions retained for admission's inert table, as a BPMN-namespace attribute (AD6). Extension content of
  * every walked element goes through the extension tracker (`retainedExtensionsOf`), which retains what no reading consumed
  * for admission's inert table (AD1). Diagram interchange, extension elements
  * and opaque renderings are not walked: the first is inert whole, the others have their own readers.
@@ -15,7 +16,7 @@ import type { PropertyClass } from "./classification.js";
 import { ReadRefusal, ReadRefusalCode, list, optionalId, retainedExtensionsOf } from "./model.js";
 import type { RetainedExtensionJson } from "./model.js";
 import { declaredDefault } from "./schema.js";
-import { assertNever } from "./wire.js";
+import { assertNever, bpmnNamespace } from "./wire.js";
 
 interface PropertyDescriptor {
   readonly isReference?: boolean;
@@ -86,7 +87,7 @@ function walk(classified: Classified, element: ElementRecord, retained: Retained
     if (parserKeys.has(property)) continue;
     const declared = descriptor.propertiesByName[property];
     if (declared?.isVirtual === true || !present(element, property)) continue;
-    applyClass(element, property, propertyClass(element, property));
+    applyClass(element, property, propertyClass(element, property), retained);
     if (declared?.isReference === true) continue;
     const value = element[property];
     for (const child of asElementArray(value) ?? (asElement(value) === undefined ? [] : [asElement(value) as ElementRecord])) {
@@ -96,7 +97,9 @@ function walk(classified: Classified, element: ElementRecord, retained: Retained
   }
 }
 
-function applyClass(element: ElementRecord, property: string, row: PropertyClass | undefined): void {
+function applyClass(
+  element: ElementRecord, property: string, row: PropertyClass | undefined, retained: RetainedExtensionJson[],
+): void {
   const where = `${String(element.$type)}.${property}`;
   if (row === undefined) throw new ReadRefusal(ReadRefusalCode.UnknownProperty, optionalId(element), where);
   switch (row.tag) {
@@ -109,6 +112,18 @@ function applyClass(element: ElementRecord, property: string, row: PropertyClass
     case PropertyClassTag.Checked:
       check(element, property, row.check);
       return;
+    case PropertyClassTag.Retained: {
+      // As for extension content, an element without an identifier cannot be named by admission's refusal.
+      const id = optionalId(element);
+      if (id === null) throw new ReadRefusal(ReadRefusalCode.UnknownProperty, id, where);
+      retained.push({
+        name: { namespace: bpmnNamespace, localName: property },
+        elementType: String(element.$type),
+        element: id,
+        form: "attribute",
+      });
+      return;
+    }
   }
   assertNever(row);
 }

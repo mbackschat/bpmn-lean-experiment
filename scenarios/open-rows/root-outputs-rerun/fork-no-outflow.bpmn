@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ForkNoOutflow"
+  targetNamespace="urn:bpmn-lean:scenarios:root-outputs-rerun:fork-no-outflow">
+  <bpmn:process id="Process_Review" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Opened" />
+    <bpmn:parallelGateway id="Gateway_Fork" gatewayDirection="Diverging" />
+    <bpmn:userTask id="UserTask_Review" name="Review the request">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="decision">approved</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:userTask id="UserTask_Audit" name="Audit the request" />
+    <bpmn:endEvent id="EndEvent_Audited" />
+    <bpmn:sequenceFlow id="Flow_Opened_Fork" sourceRef="StartEvent_Opened" targetRef="Gateway_Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Review" sourceRef="Gateway_Fork" targetRef="UserTask_Review" />
+    <bpmn:sequenceFlow id="Flow_Fork_Audit" sourceRef="Gateway_Fork" targetRef="UserTask_Audit" />
+    <bpmn:sequenceFlow id="Flow_Audit_End" sourceRef="UserTask_Audit" targetRef="EndEvent_Audited" />
+  </bpmn:process>
+</bpmn:definitions>

@@ -168,7 +168,7 @@ def FanOutMachine.add (machine : FanOutMachine) (entry : FanOutEntry) : FanOutMa
 
 /-- Stop at `receiver`: the cascade bound is reached, receivers already committed stay committed. -/
 def FanOutMachine.stop (machine : FanOutMachine) (receiver : Receiver) : FanOutMachine :=
-  -- dynamic-only: how far a cascade runs depends on the population and its run
+  -- dynamic-only(capacity): how far a cascade runs depends on the population and its run
   { machine.add (.failed receiver (.unsupported "population-cascade-bound")) with stopped := true, pending := [] }
 
 /-- The machine stopped at its next receiver when no receiver is left to spend, else as it is. -/

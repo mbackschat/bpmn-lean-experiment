@@ -12,6 +12,7 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `incidentProcessCancellation` | `true` | `CIB-OP-0009` |
 | `abnormalScopeEnd` | `completesNormally` | `CIB-INT-0007` |
 | `unhandledError` | `endsThrowingPath` | `CIB-INT-0013` |
+| `rootOutputsRerun` | `rollsBack` | `CIB-LIM-0006` |
 | `compensationHandlerFailure` | `propagatesFromHandler` | `CIB-INT-0038` |
 | `implicitCompensation` | `everySubProcess` | `CIB-INT-0036` |
 | `errorCatchVariables` | `eventScope` | `CIB-EXT-0028` |
@@ -57,7 +58,7 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `levelEnd` | `implicit` | `CIB-EXT-0055` |
 | `linkCatchInflow` | `passesOn` | `CIB-EXT-0056` |
 | `gatewayFlows` | `passThrough` | `CIB-EXT-0057` |
-| `inertExtensions` | `historyTimeToLive`, `isStartableInTasklist` and the Modeler's `executionPlatform` and its version on every element type, and `camunda:properties` and every other Camunda attribute of CIB's read map on the element types CIB never reads it on | `CIB-AGR-0034` to `CIB-AGR-0038` |
+| `inertExtensions` | `historyTimeToLive`, `isStartableInTasklist` and the Modeler's `executionPlatform` and its version on every element type, and `camunda:properties` and every other Camunda attribute of CIB's read map on the element types CIB never reads it on; a User Task's BPMN `implementation` | `CIB-AGR-0034` to `CIB-AGR-0038`, `CIB-LIM-0097` |
 
 Every other option keeps the standards reading, including `scopeChainSubmissionBytes`, and the relationships the profile lists without an option row are provenance. A relationship whose option is mutually exclusive with one above is a decision point for a second cumulative profile, not a switch inside this one: the [scope-chain profile](../cibseven-2.2.0-scope-chain/README.md) is the first, because `CIB-EXT-0020` restricts User Task submissions that `CIB-EXT-0005` installs at the root.
 

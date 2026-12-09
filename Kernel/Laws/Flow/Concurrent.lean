@@ -98,13 +98,26 @@ def conditionReads (visit : Visit) : NameSet :=
   ((visitSubscription visit).bind fun subscription =>
     subscription.trigger.condition?.map (expressionReads ·.condition)).getD {}
 
+/-- An interrupting Event Sub-Process's entry withdraws the boundary the other resumption fires, so that boundary never
+fires after it (BPMN 2.0.2 §13.5.4, §10.5.6; CIB-INT-0044): the boundary's host is the Sub-Process the Event
+Sub-Process lies directly in, and no Multi-Instance body, whose boundaries hang on the body rather than on the instance
+interrupted. A called process's Event Sub-Process lies at a process level, so its Call's boundaries never match. The
+withdrawal is no `FirstWithdrawal`, whose region keeps its root, the host. -/
+def WithdrawsBoundary (program : Program) : Visit → Visit → Prop
+  | .enters started, .fires boundary => Interrupts started ∧ ∃ host record,
+      program.boundary? boundary.id = some (host, record) ∧ started.header.parent = some host.header.id ∧
+      (host.envelope?).bind (·.multiInstance) = none
+  | _, _ => False
+
 /-- Two Conditional resumptions are one contest, whose order the input's ranking states (CIB-LIM-0053): one's first
-visit removes the other's anchor, or both are arms of one Event-Based Gateway. -/
+visit removes the other's anchor or withdraws its boundary (`WithdrawsBoundary`), or both are arms of one Event-Based
+Gateway. -/
 def Contested (program : Program) (left right : Visit) : Prop :=
   (∃ region anchor, FirstWithdrawal program left region ∧ AnchorOf program right anchor ∧
     Removes program region anchor.header.id) ∨
   (∃ region anchor, FirstWithdrawal program right region ∧ AnchorOf program left anchor ∧
     Removes program region anchor.header.id) ∨
+  WithdrawsBoundary program left right ∨ WithdrawsBoundary program right left ∨
   ∃ id gateway, Anchors program left id ∧ Anchors program right id ∧ program.element? id = some gateway ∧
     WaitsGateway gateway
 
@@ -724,10 +737,14 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
 
 /-- P6's order-invariance premise: no two units one closure may hold together race on a name or act on each other's
 work, so the order `Step.settle` runs them in is immaterial. An Error no catcher takes ends every unit (Table 10.88),
-which `Unhandled` counts as removing the whole instance. -/
+which `Unhandled` counts as removing the whole instance. Nor does one Signal throw resume both an interrupting Event
+Sub-Process and a boundary its entry withdraws (`WithdrawsBoundary`), whose firing their order decides and which no
+account records. -/
 def Apart (program : Program) : Prop :=
-  ∀ mechanism ∈ QueuingMechanism.all, ∀ left right, Concurrent program mechanism left right →
-    ¬ Races left right ∧ ¬ Interferes program left right ∧ ¬ Interferes program right left
+  (∀ mechanism ∈ QueuingMechanism.all, ∀ left right, Concurrent program mechanism left right →
+    ¬ Races left right ∧ ¬ Interferes program left right ∧ ¬ Interferes program right left) ∧
+  ∀ thrower ∈ program.elements, SignalThrow thrower → ∀ visit other, SignalWake program thrower visit →
+    SignalWake program thrower other → ¬ WithdrawsBoundary program visit other
 
 theorem mechanism_mem_all (mechanism : QueuingMechanism) : mechanism ∈ QueuingMechanism.all := by
   cases mechanism <;> simp [QueuingMechanism.all]
@@ -744,7 +761,7 @@ def quiet : Program :=
   { identity := { processId := "quiet", sourceSha256 := "", profile := "" }, elements := [], flows := [] }
 
 theorem quiet_apart : Apart quiet := by
-  intro _ _ left right concurrent
+  refine ⟨fun _ _ left right concurrent => ?_, fun _ member => by simp [quiet] at member⟩
   exfalso
   cases concurrent with
   | split member => simp [quiet] at member
@@ -766,16 +783,36 @@ theorem split_race_not_apart {program : Program} {flow : Flow} {other : FlowId} 
     (toLeft : Targets program flow.id left) (toRight : Targets program other right)
     (runsLeft : ¬ Stops branchWalk left) (runsRight : ¬ Stops branchWalk right)
     (race : (runFootprint program left).races (runFootprint program right) = true) : ¬ Apart program := fun apart =>
-  (apart _ (mechanism_mem_all _) _ _ (.split member forks leaving distinct open_ .paths)).1
+  (apart.1 _ (mechanism_mem_all _) _ _ (.split member forks leaving distinct open_ .paths)).1
     ⟨_, _, ⟨.enters left, .start ⟨left, toLeft, rfl⟩, .inl (.inr ⟨runsLeft, rfl⟩)⟩,
       ⟨.enters right, .start ⟨right, toRight, rfl⟩, .inl (.inr ⟨runsRight, rfl⟩)⟩, race⟩
+
+/-- One Signal throw resuming an interrupting Event Sub-Process and a boundary of the Sub-Process it lies in is not
+`Apart` (CIB-INT-0044), the shape of #100's witness: a throw inside a Sub-Process whose Signal boundary does not
+interrupt, beside an interrupting Signal Event Sub-Process in it. -/
+theorem withdrawn_boundary_not_apart {program : Program} {thrower started host : Element} {boundary : Boundary}
+    {record : Boundary} (member : thrower ∈ program.elements) (signals : SignalThrow thrower)
+    (enters : SignalWake program thrower (.enters started)) (fires : SignalWake program thrower (.fires boundary))
+    (interrupts : Interrupts started) (hosted : program.boundary? boundary.id = some (host, record))
+    (inside : started.header.parent = some host.header.id) (single : (host.envelope?).bind (·.multiInstance) = none) :
+    ¬ Apart program := fun apart =>
+  apart.2 thrower member signals _ _ enters fires ⟨interrupts, host, record, hosted, inside, single⟩
+
+/-- An Event Sub-Process withdraws only a boundary: a boundary's firing withdraws nothing by it. -/
+theorem fires_withdraws_nothing {program : Program} {boundary : Boundary} {other : Visit} :
+    ¬ WithdrawsBoundary program (.fires boundary) other := fun withdraws => by cases other <;> exact withdraws
+
+/-- Withdrawal makes two Conditional resumptions one contest, which the input ranks rather than `Together` holds. -/
+theorem withdrawn_contested {program : Program} {left right : Visit} (withdraws : WithdrawsBoundary program left right) :
+    Contested program left right ∧ ¬ Together program left right :=
+  ⟨.inr (.inr (.inl withdraws)), fun together => together.2.1 (.inr (.inr (.inl withdraws)))⟩
 
 theorem shared_handler_not_apart {program : Program} {thrower handler : Element} {first second : ElementId}
     (member : thrower ∈ program.elements) (compensates : Compensates thrower) (handles : HandlersOf program thrower handler)
     (ofFirst : SubjectOf program handler first) (ofSecond : SubjectOf program handler second) (distinct : first ≠ second)
     (unordered : ¬ Ordered program handler handler) (runs : ¬ AwaitsStimulus handler)
     (race : (runFootprint program handler).races (runFootprint program handler) = true) : ¬ Apart program := fun apart =>
-  (apart _ (mechanism_mem_all _) _ _ (.compensating member compensates handles handles
+  (apart.1 _ (mechanism_mem_all _) _ _ (.compensating member compensates handles handles
     (.inr ⟨rfl, .inl ⟨first, ofFirst, ⟨second, ofSecond, distinct⟩⟩⟩) unordered)).1 ⟨_, _, .inr ⟨runs, rfl⟩, .inr ⟨runs, rfl⟩, race⟩
 
 end Kernel.Laws.Flow

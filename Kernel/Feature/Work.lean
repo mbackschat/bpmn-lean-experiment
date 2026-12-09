@@ -107,7 +107,7 @@ unset, and another type throws a `ClassCastException`, which rolls back the inpu
 def textField (code : String) : Value → Except Failure (Option String)
   | .string text => .ok (some text)
   | .null => .ok none
-  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+  -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
 
@@ -116,11 +116,11 @@ which the kernel publishes only the `utcInstant` form, which CIB reads as that s
 unset, and a value neither a String nor a `Date` throws, which rolls back the input that opened the task. -/
 def dateField (code : String) : Value → Except Failure (Option String)
   | .string text =>
-    -- dynamic-only: a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
+    -- dynamic-only(extension CIB-LIM-0092): a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
     -- states statically (`work.user.dueDate`, `work.user.followUpDate`)
     if utcInstant text then .ok (some text) else .error (.unsupported "task-date-text")
   | .null => .ok none
-  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+  -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
 
@@ -129,34 +129,34 @@ Number through `intValue`, which truncates and wraps outside `int`; a failing pa
 Number throw, which rolls back the input that opened the task. -/
 def priorityField (value : Value) : Except Failure (Option Int) :=
   let within (n : Int) : Except Failure (Option Int) :=
-    -- dynamic-only: CIB's `intValue` keeps the low 32 bits, a wrapped priority the kernel does not publish
+    -- dynamic-only(extension CIB-LIM-0093): CIB's `intValue` keeps the low 32 bits, a wrapped priority the kernel does not publish
     if withinJavaInt n then .ok (some n) else .error (.unsupported "task-priority-range")
   match value with
   | .string text =>
-    -- dynamic-only: `Integer.parseInt` reads Unicode digits the kernel does not decide
+    -- dynamic-only(extension CIB-LIM-0093): `Integer.parseInt` reads Unicode digits the kernel does not decide
     if !isAscii text then .error (.unsupported "task-priority-text")
     else match taskPriority? text, parseJavaInt? text with
       | some n, _ => .ok (some n)
-      -- dynamic-only: a `+` sign Java reads and the kernel refuses, as for a literal (`work.user.priority`)
+      -- dynamic-only(extension CIB-LIM-0093): a `+` sign Java reads and the kernel refuses, as for a literal (`work.user.priority`)
       | none, some _ => .error (.unsupported "task-priority-sign")
       | none, none => .error (.rolledBack "task-priority-text")
   | .int n => within n
   | .decimal coefficient scale =>
-    -- dynamic-only: CIB's `BigDecimal.intValue` truncates a fraction
+    -- dynamic-only(extension CIB-LIM-0093): CIB's `BigDecimal.intValue` truncates a fraction
     if coefficient % 10 ^ scale != 0 then .error (.unsupported "task-priority-fraction")
     else within (coefficient / 10 ^ scale)
-  -- dynamic-only: CIB keeps its own default priority, which the kernel does not publish
+  -- dynamic-only(extension CIB-LIM-0093): CIB keeps its own default priority, which the kernel does not publish
   | .null => .error (.unsupported "task-priority-default")
-  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+  -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .bool _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-priority-type")
 
 /-- One member of a candidate Collection, which CIB casts to a String as it adds it (`TaskEntity.java:797-813`). -/
 def candidateMember : Value → Except Failure String
   | .string text => .ok text
-  -- dynamic-only: the cast passes `null`, which CIB adds as an identity link naming neither a user nor a group
+  -- dynamic-only(interpretation CIB-LIM-0094): the cast passes `null`, which CIB adds as an identity link naming neither a user nor a group
   | .null => .error (.unsupported "task-candidate-null")
-  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+  -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-candidate-type")
 
@@ -167,7 +167,7 @@ def candidateField (value : Value) : Except Failure (List String) :=
   | .string text => .ok (candidateSplit text)
   | .stringList items => .ok items
   | .list items => items.mapM candidateMember
-  -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+  -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .null | .bool _ | .int _ | .decimal _ _ | .map _ => .error (.rolledBack "task-candidate-type")
 
@@ -175,7 +175,7 @@ def candidateField (value : Value) : Except Failure (List String) :=
 def candidates (ctx : Ctx) (context : EvalContext) (entries : List ValueSource) : Except Failure (List String) := do
   let found ← entries.mapM fun entry => do candidateField (← fieldValue ctx context entry)
   let found := found.flatten
-  -- dynamic-only: CIB publishes an empty entry as a candidate with the empty ID, which the canonical result cannot
+  -- dynamic-only(interpretation CIB-LIM-0094): CIB publishes an empty entry as a candidate with the empty ID, which the canonical result cannot
   -- hold, as for a literal (`work.user.emptyCandidate`, CIB-EXT-0011)
   if found.any String.isEmpty then .error (.unsupported "task-candidate-empty") else .ok found
 
@@ -335,7 +335,7 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
   | none =>
     match ctx.program.options.submission with
     | .installsVariables =>
-      -- Dynamic-only: a submission's names are the run's data.
+      -- dynamic-only(extension CIB-LIM-0020): a submission's names are the run's data.
       if shadowsCounter ctx payload.envelope values then .error (.unsupported "multiInstance.resultShadowsInstance")
       let written ← completionOutputs ctx state.logicalTimeMs .activityLocals payload.envelope.outputs (outputScope ctx state item) values []
       let installed := state.signal (.write (state.ownScope item.id.occurrence item.scope) values .outward)
@@ -425,7 +425,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
         patch }))
   | .technicalFailure message =>
     match ctx.program.options.technicalFailure, item.kind.view.effect with
-    -- Dynamic-only: a host failure is an input; no admission can tell whether it will arrive.
+    -- dynamic-only(mechanism PLAN:P2): a host failure is an input; no admission can tell whether it will arrive.
     | .hostFailure, _ => .error (.unsupported "effect-technical-failure")
     | .incident, none => .error (.semanticFailure .invariant "effect-result-without-effect")
     | .incident, some detail =>
@@ -435,7 +435,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
       .ok (state.rekindItem item.id
         (.incident { subject := .effect effect, generation := effect.failures
                      cancellable := ctx.program.options.incidentProcessCancellation, cause := message }))
-  -- Dynamic-only: what a host could not represent is known only once the effect ran.
+  -- What a host could not represent is known only once the effect ran.
   | .unsupported code => .error (.unsupported code)
 
 /-- An incident command naming another generation than the open incident's. -/
@@ -451,9 +451,9 @@ def retryIncident (_ : Ctx) (item : OpenItem) (incident : IncidentDetail) (gener
   if generation != incident.generation then staleIncident
   else match incident.subject with
     | .effect effect => .ok (state.rekindItem item.id (.effect effect))
-    -- dynamic-only: no feature opens a job's incident until the job model's stage (AD8) retries it
+    -- dynamic-only(mechanism PLAN:J): no feature opens a job's incident until the job model's stage (AD8) retries it
     | .job (.continuation _) => .error (.unsupported "job-incident-retry")
-    -- dynamic-only: no feature opens a Timer's incident until the job model's stage (AD8) retries it
+    -- dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident until the job model's stage (AD8) retries it
     | .job (.timer _) => .error (.unsupported "timer-incident-retry")
 
 /-- See `retryIncident`. -/
@@ -486,7 +486,7 @@ def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : Acti
       else if delivery.trigger.channel? != some channel then .error (.rejected "message-channel-mismatch")
       else do
         let accepted ← match ctx.program.options.messageCorrelation with
-          -- dynamic-only: a delivery's criteria are its caller's.
+          -- dynamic-only(capacity): a delivery's criteria are its caller's.
           | .modeledKey => if delivery.correlation.isEmpty then .ok true else .error (.unsupported "profile-message-correlation-api-criteria")
           | .apiCriteria => hooks.criteriaHold state (state.ownScope item.id.occurrence item.scope) delivery.correlation
         if !accepted then .error (.rejected "message-correlation-mismatch")

@@ -158,6 +158,7 @@
       "CIB-LIM-0075",
       "CIB-LIM-0084",
       "CIB-LIM-0085",
+      "CIB-LIM-0097",
       "CIB-OP-0001",
       "CIB-OP-0005",
       "CIB-OP-0006",
@@ -201,6 +202,7 @@
     "compensationReferenceScope": "eventSubProcessParent",
     "abnormalScopeEnd": "completesNormally",
     "unhandledError": "endsThrowingPath",
+    "rootOutputsRerun": "rollsBack",
     "errorCatchVariables": "eventScope",
     "callBindingTime": "programAssembly",
     "timerZone": null,
@@ -1178,6 +1180,14 @@
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "writeable"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://www.omg.org/spec/BPMN/20100524/MODEL",
+          "localName": "implementation"
         },
         "form": "attribute",
         "readOn": []

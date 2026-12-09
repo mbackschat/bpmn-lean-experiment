@@ -89,7 +89,11 @@ function activityOrigin(program: Program, header: Header, payload: ActivityPaylo
  * Where a compensation handler sits. BPMN 2.0.2 §10.7.1 puts a Compensation Activity "outside the normal flow" and marks
  * it `isForCompensation` (Table 10.3), the one reading of a handler (`elementIsCompensationActivity`), so an associated
  * element without the mark and a marked one with a Sequence Flow, whether an Association names it or not, are refused;
- * CIB refuses both at deployment (`BpmnParse.java:905-910`, `:4327-4337`). A Compensation Event Sub-Process carries no
+ * CIB refuses both at deployment (`BpmnParse.java:905-910`, `:4327-4337`). A marked one with a boundary Event is refused
+ * under every profile (`compensation.handlerBoundary`, CIB-LIM-0096): a handler runs in a compensation context, which its
+ * run leaves once the handler completes, so a boundary's path there would have no place to run (`compensation.ts`
+ * `handlerCompleted`); BPMN 2.0.2 does not forbid the boundary, and CIB refuses it at deployment, as it parses boundaries
+ * before handlers (`BpmnParse.java:729-743`, `:3283-3286`). A Compensation Event Sub-Process carries no
  * mark and is placed by `processEventSubProcess`. Where a handler sits relative to its subject is `admission/flow.ts`
  * `handlerReference` (`compensation.handlerPlacement`).
  */
@@ -97,6 +101,7 @@ function handlerPlacement(program: Program, header: Header, envelope: Envelope, 
   if (eventSubProcess) return null;
   if (associated(program, header.id) && !envelope.forCompensation) return "compensation.handlerNotForCompensation";
   if (envelope.forCompensation && (envelope.incoming.length > 0 || envelope.outgoing.length > 0)) return "compensation.handlerFlow";
+  if (envelope.forCompensation && envelope.boundaries.length > 0) return "compensation.handlerBoundary";
   return null;
 }
 
@@ -724,6 +729,9 @@ function deploymentFact(errors: DeploymentErrors, kind: DeploymentFactKind): str
     case DeploymentFactKind.FormDataRepeated: return "deployment.formData.repeated";
     case DeploymentFactKind.ValidatorWithoutConfig: return "deployment.formField.validatorWithoutConfig";
     case DeploymentFactKind.ConstraintUnregistered: return "deployment.formField.constraintUnregistered";
+    case DeploymentFactKind.LabelUnparsed: return "deployment.formField.labelSyntax";
+    case DeploymentFactKind.DefaultValueUnparsed: return "deployment.formField.defaultValueSyntax";
+    case DeploymentFactKind.DatePatternRejected: return "deployment.formField.datePattern";
     case DeploymentFactKind.HistoryTimeToLiveInvalid: return "deployment.historyTimeToLive";
   }
   return assertNever(kind);

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_UncaughtInInstance"
+  targetNamespace="urn:bpmn-lean:scenarios:error-multi-instance:uncaught-in-instance">
+  <bpmn:error id="Error_Unsealed" name="Unsealed" errorCode="UNSEALED" />
+  <bpmn:process id="Process_UncaughtInInstance" isExecutable="true">
+    <bpmn:startEvent id="Opened" />
+    <bpmn:parallelGateway id="Fork" gatewayDirection="Diverging" />
+    <bpmn:subProcess id="Parcels" name="Parcels in parallel">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false" camunda:collection="parcels" camunda:elementVariable="parcel"><bpmn:completionCondition>${nrOfCompletedInstances &gt;= 1}</bpmn:completionCondition></bpmn:multiInstanceLoopCharacteristics>
+      <bpmn:startEvent id="Parcel_Start" />
+      <bpmn:parallelGateway id="Parcel_Fork" gatewayDirection="Diverging" />
+      <bpmn:userTask id="ParcelTrigger" name="Seal the parcel" />
+      <bpmn:endEvent id="Parcel_Fail">
+        <bpmn:errorEventDefinition id="ErrorEventDefinition_Parcel_Fail" errorRef="Error_Unsealed" />
+      </bpmn:endEvent>
+      <bpmn:userTask id="ParcelOther" name="Label the parcel" />
+      <bpmn:endEvent id="Parcel_Labelled" />
+      <bpmn:sequenceFlow id="Flow_Parcel_Start_Fork" sourceRef="Parcel_Start" targetRef="Parcel_Fork" />
+      <bpmn:sequenceFlow id="Flow_Parcel_Fork_Trigger" sourceRef="Parcel_Fork" targetRef="ParcelTrigger" />
+      <bpmn:sequenceFlow id="Flow_Parcel_Fork_Other" sourceRef="Parcel_Fork" targetRef="ParcelOther" />
+      <bpmn:sequenceFlow id="Flow_Parcel_Trigger_Fail" sourceRef="ParcelTrigger" targetRef="Parcel_Fail" />
+      <bpmn:sequenceFlow id="Flow_Parcel_Other_End" sourceRef="ParcelOther" targetRef="Parcel_Labelled" />
+    </bpmn:subProcess>
+    <bpmn:userTask id="AfterParcels" name="Release the parcels" />
+    <bpmn:endEvent id="ParcelsReleased" />
+    <bpmn:subProcess id="Batches" name="Batches one after another">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="true" camunda:collection="batches" camunda:elementVariable="batch" />
+      <bpmn:startEvent id="Batch_Start" />
+      <bpmn:userTask id="BatchTrigger" name="Seal the batch" />
+      <bpmn:endEvent id="Batch_Fail">
+        <bpmn:errorEventDefinition id="ErrorEventDefinition_Batch_Fail" errorRef="Error_Unsealed" />
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_Batch_Start_Trigger" sourceRef="Batch_Start" targetRef="BatchTrigger" />
+      <bpmn:sequenceFlow id="Flow_Batch_Trigger_Fail" sourceRef="BatchTrigger" targetRef="Batch_Fail" />
+    </bpmn:subProcess>
+    <bpmn:userTask id="AfterBatches" name="Release the batches" />
+    <bpmn:endEvent id="BatchesReleased" />
+    <bpmn:sequenceFlow id="Flow_Opened_Fork" sourceRef="Opened" targetRef="Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Parcels" sourceRef="Fork" targetRef="Parcels" />
+    <bpmn:sequenceFlow id="Flow_Fork_Batches" sourceRef="Fork" targetRef="Batches" />
+    <bpmn:sequenceFlow id="Flow_Parcels_After" sourceRef="Parcels" targetRef="AfterParcels" />
+    <bpmn:sequenceFlow id="Flow_AfterParcels_End" sourceRef="AfterParcels" targetRef="ParcelsReleased" />
+    <bpmn:sequenceFlow id="Flow_Batches_After" sourceRef="Batches" targetRef="AfterBatches" />
+    <bpmn:sequenceFlow id="Flow_AfterBatches_End" sourceRef="AfterBatches" targetRef="BatchesReleased" />
+  </bpmn:process>
+</bpmn:definitions>

@@ -10,5 +10,6 @@ This directory serves [PC-COMPENSATION-04](../../../docs/PRACTICAL-CIB7-COVERAGE
 | [two-compensation-boundaries](two-compensation-boundaries.scenario.json), [model](two-compensation-boundaries.bpmn) | Two Compensation Boundary Events on one Human Task, each with its own handler. |
 | [association-to-ordinary-activity](association-to-ordinary-activity.scenario.json), [model](association-to-ordinary-activity.bpmn) | A Compensation Boundary Event associated with a Human Task that is not marked `isForCompensation`. |
 | [handler-with-sequence-flow](handler-with-sequence-flow.scenario.json), [model](handler-with-sequence-flow.bpmn) | A compensation Human Task with an outgoing Sequence Flow to another task. |
+| [handler-with-boundary](handler-with-boundary.scenario.json), [model](handler-with-boundary.bpmn) | A compensation Sub-Process with a non-interrupting Escalation Boundary Event of its own, leading to a Human Task. |
 
 The schedules carry no expected deployment outcome; the retained CIB evidence is the answer. Handler forms with ordinary placement are in [compensation-handler-bodies](../compensation-handler-bodies/README.md) and [compensation-event-subprocess-nesting](../compensation-event-subprocess-nesting/README.md).

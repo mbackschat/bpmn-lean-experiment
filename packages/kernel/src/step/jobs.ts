@@ -19,7 +19,7 @@ import { itemDetailOf, type Ctx, type Hooks } from "../hooks.js";
  */
 export function deferred(program: Program, state: State, outcome: Outcome): Outcome {
   if (outcome.ok) return outcome;
-  // dynamic-only: whether a closure fails after it crossed a boundary depends on the run's data and order
+  // dynamic-only(mechanism PLAN:J): whether a closure fails after it crossed a boundary depends on the run's data and order
   const demoted: Outcome = crossed(program, state) ? failed(FailureTag.Unsupported, "async-boundary-failure") : outcome;
   const failure = outcome.failure;
   switch (failure.tag) {
@@ -45,7 +45,7 @@ export function deferred(program: Program, state: State, outcome: Outcome): Outc
 /** A rolled-back timer firing stays rolled back under `ContinuationFailure.RolledBack`, `unsupported` under `Incident`. */
 export function timerJob(failure: ContinuationFailure, outcome: Outcome): Outcome {
   const rolledBack = !outcome.ok && outcome.failure.tag === FailureTag.RolledBack;
-  // dynamic-only: whether a firing's closure rolls back depends on the run's data
+  // dynamic-only(mechanism PLAN:J): whether a firing's closure rolls back depends on the run's data
   return rolledBack && failure === ContinuationFailure.Incident ? failed(FailureTag.Unsupported, "timer-job-failure") : outcome;
 }
 

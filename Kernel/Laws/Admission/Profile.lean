@@ -18,7 +18,7 @@ open Kernel Kernel.Admission.Profile
 
 /-- The order-free value of every option `orderClasses` lists as order-dependent. -/
 def OrderFree (selected : ProfileOptions) : Prop :=
-  selected.unhandledError = .failsInstance ∧ selected.raisedCallOutputs = .none ∧ selected.signalNames = .identifier ∧
+  selected.unhandledError = .failsInstance ∧ selected.rootOutputsRerun = .none ∧ selected.raisedCallOutputs = .none ∧ selected.signalNames = .identifier ∧
     selected.messageNames = .description ∧ selected.multiInstanceCounters = .none ∧
     selected.inclusiveJoinReach = .withBoundaries
 
@@ -27,8 +27,9 @@ theorem orderFree_of_orderDependent {selected : ProfileOptions} (admitted : orde
     (invariant : selected.branchSchedule = .orderInvariant) : OrderFree selected := by
   simp only [orderDependent, List.findSome?_eq_none_iff, orderClasses, List.mem_cons, List.not_mem_nil, or_false,
     forall_eq_or_imp, forall_eq, invariant, true_and, and_true] at admitted
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · cases found : selected.unhandledError <;> simp_all
+  · cases found : selected.rootOutputsRerun <;> simp_all
   · cases found : selected.raisedCallOutputs <;> simp_all
   · cases found : selected.signalNames <;> simp_all
   · cases found : selected.messageNames <;> simp_all

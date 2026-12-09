@@ -10,6 +10,7 @@
  */
 import {
   ExpressionTag,
+  MappingDialect,
   ValueSourceTag,
   assertNever,
   elementActivity,
@@ -61,12 +62,12 @@ import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, evalContext, 
  * Evaluate a Call's copy list against `variables`, each value copy by its dialect (`ctxEvaluateMappings`); its
  * `variables="all"` entries are refused at admission (`work.call.propagateAll`). A Data Association's unavailable source
  * makes the set unavailable, which the state cannot hold at a Call yet, so the step is refused as `unsupported` with
- * `unavailable` (dynamic-only: whether a source variable is set depends on the run).
+ * `unavailable` (dynamic-only, since whether a source variable is set depends on the run).
  */
 function copy(ctx: Ctx, unavailable: string, context: EvalContext, copies: readonly VariableCopy[]): Result<readonly Binding[]> {
   const evaluated = ctxEvaluateMappings(ctx, context, copiedMappings(copies));
   if (!evaluated.ok) return evaluated;
-  // dynamic-only: whether a source is set is the run's data
+  // dynamic-only(via copy): whether a source is set is the run's data
   return evaluated.value === null ? failed(FailureTag.Unsupported, unavailable) : committed(evaluated.value);
 }
 
@@ -105,11 +106,12 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
 export function invoke(ctx: Ctx, header: Header, payload: ActivityPayload, work: CallWork, occurrence: Occurrence, state: State): Outcome {
   const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
   if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
-    return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only: an identifier grows with its chain of Calls
+    return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): an identifier grows with its chain of Calls
   }
   const process = calledProcess(ctx, header, work);
   if (!process.ok) return process;
   const children = programProcessChildren(ctx.program, process.value);
+  // dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
   const inputs = copy(ctx, "call-input-unavailable", evalContext(state, ctx.program, occurrence.scope), work.inputs);
   if (!inputs.ok) return inputs;
   const businessKey = ctxEvaluateBusinessKey(
@@ -135,6 +137,7 @@ export function returnFromCall(
   owner: Occurrence,
   state: State,
 ): Outcome {
+  // dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
   const outputs = copy(ctx, "call-output-unavailable", evalContext(state, ctx.program, root.id), work.outputs);
   if (!outputs.ok) return outputs;
   return committed(signal(state, completeSignal(owner.id, leaveOutgoing, outputs.value, WriteRule.Outward)));
@@ -144,9 +147,12 @@ export function returnFromCall(
  * What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`: its
  * Call's output mappings evaluated against the called instance, to be written outward from the Call's scope occurrence,
  * as its normal return writes them (CIB-EXT-0034; `tree/OutputVariablesPropagator.java:34-43`,
- * `CallableElementActivityBehavior.java:133-139`). The writes take effect before the search goes on, since an outer
- * Call's outputs read what an inner pass wrote, so `registry.ts` hands them to `Data.writeOutputs` instead of queueing
- * a write signal. Whether the profile selects the pass is the search's to decide.
+ * `CallableElementActivityBehavior.java:133-139`). Only its `camunda:out` mappings pass: CIB reads no Call Data
+ * Association (CIB-LIM-0013), and BPMN maps no output of a Call that ends abnormally. Only a Data Association's source
+ * makes a set unavailable (`ctxEvaluateMappingsWith`), so an unavailable one here is an invariant failure. The writes
+ * take effect before the search goes on, since an outer Call's outputs read what an inner pass wrote, so `registry.ts`
+ * hands them to `Data.writeOutputs` instead of queueing a write signal. Whether the profile selects the pass is the
+ * search's to decide.
  */
 export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Result<readonly [ScopeOccurrenceId, readonly Binding[]]> {
   const element = root.element === null ? null : programElement(ctx.program, root.element);
@@ -155,8 +161,10 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
   if (work === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-call");
   const caller = scopeOccurrenceParent(root);
   if (caller === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-caller");
-  const outputs = copy(ctx, "call-output-unavailable", evalContext(state, ctx.program, root.id), work.outputs);
+  const passed = copiedMappings(work.outputs).filter((mapping) => mapping.dialect !== MappingDialect.DataAssociation);
+  const outputs = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, root.id), passed);
   if (!outputs.ok) return outputs;
+  if (outputs.value === null) return semanticFailure(SemanticCause.Invariant, "raised-call-outputs-unavailable");
   return committed([caller, outputs.value] as const);
 }
 

@@ -1,8 +1,8 @@
 /**
  * The non-blocking reports of the kernel guards (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation):
- * shape edits per branch (guards 9 and 15), oversize files and functions (guard 10), and growth and modules changed per
- * delivered row (guards 15 and 18). A report prints as CI output and never blocks; run as
- * `node scripts/kernel-guard-report.ts`, and `kernel-build-budget.ts` prints it in the hosted Lean lane.
+ * shape edits per branch (guards 9 and 15), oversize files and functions (guard 10), growth and modules changed per
+ * delivered row (guards 15 and 18), and the dynamic-only inventory (guard 20). A report prints as CI output and never
+ * blocks; run as `node scripts/kernel-guard-report.ts`, and `kernel-build-budget.ts` prints it in the hosted Lean lane.
  */
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { loadTree, repositoryRoot, type KernelTree } from "./kernel-guard-scan.ts";
 import { kernelModulesChanged, tsMatchSiteCounts, type Commit } from "./kernel-guards-dispatch.ts";
 import { longFunctions } from "./kernel-guards-placement.ts";
+import { dynamicOnlyReport } from "./kernel-guards-refusal.ts";
 import { ilRecordPaths, shapeEditReport } from "./kernel-rebuild-model.ts";
 
 /**
@@ -67,6 +68,7 @@ export function reportLines(tree: KernelTree, commits: readonly Commit[]): strin
     ...longFunctions(tree).map((span) => `function above 80 lines: ${span.file}:${span.line} ${span.name} (${span.lines})`),
     `growth: ${tree.lean.reduce((sum, source) => sum + source.nonblank, 0)} Lean kernel lines, ${tree.typeScript.reduce((sum, source) => sum + source.nonblank, 0)} TypeScript kernel lines, ${tree.lean.length + tree.typeScript.length} modules, largest ${largestFile(tree)}, ${siteTotal} TypeScript match sites`,
     ...rowCommits.map((commit) => `modules changed by ${commit.sha.slice(0, 8)} (${commit.subject}): ${kernelModulesChanged(commit.files).size}`),
+    ...dynamicOnlyReport(tree),
   ];
 }
 

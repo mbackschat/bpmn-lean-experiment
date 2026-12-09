@@ -58,6 +58,7 @@ import {
   completeSignal,
   enterScope,
   failed,
+  idle,
   instanceOf,
   keyOf,
   takeCompletion,
@@ -363,6 +364,7 @@ function resumeRun(ctx: Ctx, state: State, resume: Resume | null, fuel: number):
         rule: WriteRule.Outward,
       }));
     case ResumeTag.Group: {
+      if (!idle(state, resume.context)) return semanticFailure(SemanticCause.Invariant, "compensation-context-left-busy");
       const owner = ending(ctx, resume.context, state);
       return owner === null ? release(ctx, resume.context, state, fuel) : committed(holdEnd(ctx, resume.context, owner, state));
     }
@@ -375,6 +377,10 @@ function resumeRun(ctx: Ctx, state: State, resume: Resume | null, fuel: number):
  * succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start
  * (`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then complete
  * its `resume`, a group's through its own context (`ending`). Another run in the same scope neither delays nor ends it.
+ * Leaving a group's context that still holds anything but what the run left there is the invariant failure
+ * `compensation-context-left-busy`, never a silent drop of that work: a context stands for a completed subject's place,
+ * where no path may run, and admission and the search refuse every entrance into one (`compensation.handlerBoundary`,
+ * `propagation/candidates.ts` `contextCatcher`).
  */
 function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, state: State, fuel: number): Outcome {
   if (fuel === 0) return semanticFailure(SemanticCause.Invariant, "compensation-run-depth");
@@ -394,7 +400,7 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, st
     const left = run.leave === null ? ended : signal(ended, { tag: SignalTag.Cancel, occurrence: run.leave });
     return resumeRun(ctx, left, run.resume, fuel - 1);
   }
-  // Dynamic-only: a dependency cycle needs the retained set, which depends on the run.
+  // dynamic-only(interpretation CIB-INT-0047): a dependency cycle needs the retained set, which depends on the run.
   if (ready.length === 0 && run.running.length === 0 && run.readied.length === 0) return failed(FailureTag.Unsupported, "compensation-dependency-cycle");
   const ordered = mergeSort(ready, (left, right) =>
     position(ctx, left.subject) < position(ctx, right.subject) ||
@@ -473,9 +479,11 @@ export function compensate(
 /**
  * `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
  * context starts what that releases; the context, not a run's scope, names the run, since two runs of one scope share it.
- * A run that leaving it ends queues its end as readiness work instead (`ending`).
+ * A run that leaving it ends queues its end as readiness work instead (`ending`). A context that still holds anything
+ * once its handler completed is the invariant failure `compensation-context-left-busy`, as in `advance`.
  */
 export function handlerCompleted(ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
+  if (!idle(state, occurrence.scope)) return semanticFailure(SemanticCause.Invariant, "compensation-context-left-busy");
   const owner = ending(ctx, occurrence.scope, state);
   return owner === null
     ? release(ctx, occurrence.scope, state, runBound(ctx, occurrence.scope))

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  id="Definitions_RethrowSiblingHandler"
+  targetNamespace="urn:bpmn-lean:scenarios:error-event-subprocess-rethrow:rethrow-sibling-handler">
+  <bpmn:error id="Error_Raw" name="Raw" errorCode="RAW" />
+  <bpmn:error id="Error_Second" name="Second" errorCode="SECOND" />
+  <bpmn:process id="Process_RethrowSiblingHandler" isExecutable="true">
+    <bpmn:startEvent id="Opened" />
+    <bpmn:subProcess id="Core" name="Core">
+      <bpmn:startEvent id="Core_Start" />
+      <bpmn:userTask id="Work" name="Work" />
+      <bpmn:endEvent id="Fail_Raw">
+        <bpmn:errorEventDefinition id="ErrorEventDefinition_Fail_Raw" errorRef="Error_Raw" />
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_Core_Start_Work" sourceRef="Core_Start" targetRef="Work" />
+      <bpmn:sequenceFlow id="Flow_Core_Work_Fail" sourceRef="Work" targetRef="Fail_Raw" />
+      <bpmn:subProcess id="Handler_Raw" triggeredByEvent="true">
+        <bpmn:startEvent id="Start_Raw" isInterrupting="true">
+          <bpmn:errorEventDefinition id="ErrorEventDefinition_Start_Raw" errorRef="Error_Raw" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="Translate" name="Translate" />
+        <bpmn:endEvent id="Raise_Second">
+          <bpmn:errorEventDefinition id="ErrorEventDefinition_Raise_Second" errorRef="Error_Second" />
+        </bpmn:endEvent>
+        <bpmn:sequenceFlow id="Flow_Raw_Translate" sourceRef="Start_Raw" targetRef="Translate" />
+        <bpmn:sequenceFlow id="Flow_Translate_Raise" sourceRef="Translate" targetRef="Raise_Second" />
+      </bpmn:subProcess>
+      <bpmn:subProcess id="Handler_Second" triggeredByEvent="true">
+        <bpmn:startEvent id="Start_Second" isInterrupting="true">
+          <bpmn:errorEventDefinition id="ErrorEventDefinition_Start_Second" errorRef="Error_Second" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="Handle_Second" name="Handle second inside" />
+        <bpmn:endEvent id="Handler_Second_End" />
+        <bpmn:sequenceFlow id="Flow_Second_Handle" sourceRef="Start_Second" targetRef="Handle_Second" />
+        <bpmn:sequenceFlow id="Flow_Second_End" sourceRef="Handle_Second" targetRef="Handler_Second_End" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Boundary_Core_Second" attachedToRef="Core" cancelActivity="true">
+      <bpmn:errorEventDefinition id="ErrorEventDefinition_Boundary_Second" errorRef="Error_Second" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Recover_Second" name="Recover second outside" />
+    <bpmn:endEvent id="Done" />
+    <bpmn:endEvent id="Recovered" />
+    <bpmn:sequenceFlow id="Flow_Opened_Core" sourceRef="Opened" targetRef="Core" />
+    <bpmn:sequenceFlow id="Flow_Core_Done" sourceRef="Core" targetRef="Done" />
+    <bpmn:sequenceFlow id="Flow_Boundary_Recover" sourceRef="Boundary_Core_Second" targetRef="Recover_Second" />
+    <bpmn:sequenceFlow id="Flow_Recover_End" sourceRef="Recover_Second" targetRef="Recovered" />
+  </bpmn:process>
+</bpmn:definitions>

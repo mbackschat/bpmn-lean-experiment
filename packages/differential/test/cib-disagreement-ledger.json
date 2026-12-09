@@ -164,20 +164,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/automation-business-error-routing/route-rejected-unmatched-code.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
-    "owners": [
-      "CIB-LIM-0006"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/automation-business-error-routing/scope-non-ancestor-after-completion.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
-    "owners": [
-      "CIB-LIM-0006"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate-standards.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -316,13 +302,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/call-raised-outputs/error-caught-at-busy-root.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
-    "owners": [
-      "CIB-EXT-0034"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/compensation-activity-ref-refusals/throw-names-a-start-event.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -457,6 +436,69 @@
     "firstDifference": "trace[6].openWaits.length",
     "owners": [
       "CIB-DEV-0013"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-failure-at-wait/error-esp-handler-subject-boundary-catches.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0095"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-failure-at-wait/escalation-esp-handler-interrupting-boundary-catches.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0095"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-failure-at-wait/escalation-esp-handler-subject-esp-catches.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0095"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-failure-at-wait/escalation-esp-handler-subject-interrupting-esp-catches.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0095"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-failure-at-wait/escalation-group-subject-esp-catches.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0095"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-failure-at-wait/escalation-interrupted-scope-handler-raises.cibseven-evidence.json",
+    "firstDifference": "trace[6].openWaits[1].detail.name",
+    "owners": [
+      "CIB-DEV-0003"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-failure-at-wait/escalation-nested-esp-handler-outer-first.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0095"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-failure-at-wait/escalation-nested-esp-handler-path-first.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0095"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/compensation-handler-failure-at-wait/escalation-nested-group-subject-boundary-catches.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0095"
     ]
   },
   {
@@ -800,13 +842,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/error-called-child/finance-unlisted-code.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
-    "owners": [
-      "CIB-LIM-0006"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/error-event-subprocess-precedence/duplicate-code-handlers-standards.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -818,6 +853,13 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0025"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/error-event-subprocess-rethrow/rethrow-sibling-handler.cibseven-evidence.json",
+    "firstDifference": "trace[6].openWaits[0].detail.name",
+    "owners": [
+      "CIB-DEV-0003"
     ]
   },
   {
@@ -835,6 +877,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/error-multi-instance/uncaught-error-ends-task-instance.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-INT-0013"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/error-non-interrupting-declarations/boundary-failure-then-substitute.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -849,10 +898,10 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/error-unhandled-outcomes/root-last-path-with-outputs.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
+    "evidence": "scenarios/open-rows/escalation-event-subprocess-nesting/escalation-deep-rethrow.cibseven-evidence.json",
+    "firstDifference": "trace[6].openWaits[0].detail.name",
     "owners": [
-      "CIB-LIM-0006"
+      "CIB-DEV-0015"
     ]
   },
   {
@@ -1609,20 +1658,6 @@
     "firstDifference": "trace[3].outcome",
     "owners": [
       "CIB-LIM-0013"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/message-esp-interrupting/region-abort-then-deadline.cibseven-evidence.json",
-    "firstDifference": "trace[4].openWaits.length",
-    "owners": [
-      "CIB-INT-0044"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/message-esp-interrupting/region-abort-then-hold.cibseven-evidence.json",
-    "firstDifference": "trace[4].openWaits.length",
-    "owners": [
-      "CIB-INT-0044"
     ]
   },
   {

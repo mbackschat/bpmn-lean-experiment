@@ -28,9 +28,9 @@ A boundary that catches begins its occurrence and leaves on its flows. A caught 
 `Kernel.Feature.Compensation` through `Signal.compensate`, with what follows once its handlers have completed.
 
 An Error that finds no catcher does what the profile selects (`UnhandledError`): the standards reading fails the
-process instance, CIB ends only the throwing path, which the thrower's leave ends, and is refused inside a
-Multi-Instance instance. An Escalation that finds no catcher lets its thrower leave and changes nothing else; a Cancel
-that finds none has no selected meaning.
+process instance, CIB ends only the throwing path, which the thrower's leave ends, and is refused for a thrower that is
+an instance of its own Multi-Instance loop. An Escalation that finds no catcher lets its thrower leave and changes
+nothing else; a Cancel that finds none has no selected meaning.
 -/
 
 public section
@@ -84,60 +84,39 @@ def hostLeaves (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (state :
   | some _ => hooks.mappedErrorOutputs ctx origin [] state
   | none => .ok state
 
-/-- Whether the thrower's output mappings would run as its instance ends: it ran directly in its instance's root and
-nothing but the thrower, whose leave is queued (`hostLeaves`), remains there. CIB then rolls the command back
-(CIB-LIM-0006). -/
-def endsInstanceWithOutputs (ctx : Ctx) (origin : Origin) (state : State) : Bool :=
-  let outputs := (((ctx.program.element? origin.element).bind (·.envelope?)).map (·.outputs)).getD []
-  let left := match origin.host with
-    | some host => state.idleWithout ctx.positionLe origin.scope host
-    | none => state.idle origin.scope
-  !outputs.isEmpty && state.instanceRoot origin.scope == origin.scope && left
-
-/-- Refuse an uncaught Error whose path lies inside a Multi-Instance instance, walking out from `current` to its
-instance's root and no further. What CIB's `execution.end(true)` does to an enclosing instance is PC-ERROR-03's to settle
-(CIB-INT-0013's boundary). A called instance's root ends the walk, even under a Multi-Instance Call: the thrower's path
-ends in the called instance, and with nothing left the called instance ends and its Call returns normally, unless the
-thrower's outputs would run as it ends (`endsInstanceWithOutputs`, `finance-unlisted-code`, CIB-LIM-0006). -/
-def enclosingInstances (ctx : Ctx) (state : State) : Nat → ScopeOccurrenceId → Outcome
-  | 0, _ => .ok state
-  | fuel + 1, current =>
-    -- The path ends at its process instance's root: a called root is the scope of its Call's occurrence, a
-    -- Multi-Instance instance's under a Multi-Instance Call, but that instance and all above it lie in the caller.
-    if state.calledRoot current then .ok state
-    else if ctx.scopeRole state current == .multiInstanceInstance then
-      .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only: where its thrower runs
-    else match (state.scopeOf? current).bind (·.parent) with
-      | some parent => enclosingInstances ctx state fuel parent
-      | none => .ok state
-
 /-- An Error no catcher takes. BPMN 2.0.2 Table 10.88 leaves the outcome unspecified, "a common one being termination of
 the Process instance": `failsInstance` ends the instance failed, naming the thrower. `endsThrowingPath` is CIB's
 `execution.end(true)` (`BpmnExceptionHandler#propagateError`, CIB-INT-0013): the thrower's leave, queued ahead, ends its
-path, and the instance goes on or completes as what remains says. -/
+path, and the instance goes on or completes as what remains says; a Sub-Process instance of a Multi-Instance loop then
+completes normally and its loop counts it as completed, as a called instance returns normally. A thrower that is itself
+an instance of its own loop is refused: its raised leave ends no occurrence that would complete the instance for its
+loop, where CIB's `end(true)` does (`PvmAtomicOperationActivityEnd.java:91-106`). A thrower with output parameters ending
+its instance's last path rolls the command back under `RootOutputsRerun.rollsBack` (`Ctx.rerunsOutputs`,
+CIB-LIM-0006). -/
 def unhandledError (ctx : Ctx) (code : String) (message : Option String) (origin : Origin) (state : State) : Outcome :=
   match ctx.program.options.unhandledError with
   | .failsInstance => .ok (state.signal (.endInstance .failed (some { code, message, occurrence := throwerRef state origin })))
-  | .endsThrowingPath => do
-    let state ← enclosingInstances ctx state (state.scopeMap.size + 1) origin.scope
-    if !endsInstanceWithOutputs ctx origin state then .ok state
-    else .error (.unsupported "unhandled-error-ends-instance-with-outputs") -- dynamic-only: whether its path is the last
+  | .endsThrowingPath =>
+    if ctx.runsAsInstance state origin.element origin.scope then
+      .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only(extension CIB-INT-0013): what its effect reports
+    else if !ctx.rerunsOutputs state origin.element origin.scope origin.thrower then .ok state
+    else .error (.rolledBack "instance-end-reruns-outputs")
 
 /-- The search found no catcher: it ended at `handler`, the scope occurrence of a compensation handler, which an Error
 fails, or it passed its instance's root. Either way a raising Activity leaves first (`hostLeaves`). An Escalation that
 passed the root changes nothing but its thrower's leave (§10.5.1: "execution continues at the location of throwing";
-CIB-INT-0021). What an Escalation at a compensation handler means is not selected; dynamic-only: whether a raised event
-finds a catcher depends on where its thrower runs. A Cancel always finds one: admission admits a Cancel End only directly
-in a Transaction with a Cancel boundary (`throw.cancel.outsideTransaction`, `throw.cancel.uncaught`), which the search
-reaches first. -/
+CIB-INT-0021), and so does one the search stopped with at a compensation handler's context, a project interpretation
+(A4, cold-reviewed 2026-12-08): the stop is the profile's (COMPH-FAIL-01), past which the search offers nothing, and
+failing the handler would make an Escalation critical; the handler goes on and its run continues when it completes. A
+Cancel always finds a catcher: admission admits a Cancel End only directly in a Transaction with a Cancel boundary
+(`throw.cancel.outsideTransaction`, `throw.cancel.uncaught`), which the search reaches first. -/
 def exhausted (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Origin)
     (handler : Option ScopeOccurrenceId) (state : State) : Outcome := do
   let state ← hostLeaves hooks ctx origin state
   match raised, handler with
   | .error code message, some context => .ok (state.signal (.compensationFailed context code message origin))
   | .error code message, none => unhandledError ctx code message origin state
-  | .escalation _, some _ => .error (.unsupported "compensation-handler-escalation") -- dynamic-only: what a handler raises
-  | .escalation _, none => .ok (throwerLeaves ctx origin state)
+  | .escalation _, _ => .ok (throwerLeaves ctx origin state)
   | .cancel, _ => .error (.semanticFailure .invariant "cancel-uncaught")
 
 /-- The search decided at a catcher whose event scope is `scope`: write its code and message variables from there
@@ -224,33 +203,32 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
     let state ← catchDecided hooks ctx origin parent writes state
     .ok (throwerLeaves ctx origin (boundary.fire occurrence.occurrence none parent [] state))
 
-/-- Whether the raise runs directly at the called root `occurrence` while another path stands there and the Call maps
-outputs. For a thrower that is no CIB scope, an Error or Escalation End Event, CIB's walk then starts at the thrower's
-concurrent execution, not the process-instance execution (`tree/ActivityExecutionHierarchyWalker.java:52-54`), and stops
-at a catch by the root's own Event Sub-Process before its propagator sees the root, so whether the outputs pass rests on
-CIB's execution tree (PC-SCOPE-06 item 4). A catcher further out, the Call's own boundary included, lets the walk reach
-the process-instance execution, where the outputs pass (retained `caught-at-busy-called-root`). A raising Service Task
-that CIB makes a scope, one with output parameters or a boundary (`BpmnParse.java:3297`, `:4803-4814`), starts the walk
-at its own execution, which reaches the root's process-instance execution (`:55-58`), so CIB passes the outputs; the
-refusal is conservative there. An Error End Event has left before its raise; an Escalation throw and a raising Activity
-still stand and are no other path. -/
-def busyCalledRoot (ctx : Ctx) (origin : Origin) (occurrence : ScopeOccurrence) (state : State) : Bool :=
-  let mapsOutputs := (((occurrence.element.bind ctx.program.element?).bind (·.activity?)).bind (·.2.work.call?)).any
-    fun work => !work.outputs.isEmpty
-  let otherPath := state.occurrences.any (fun standing => standing.scope == occurrence.id && standing.id != origin.thrower) ||
-    state.tokensBusy occurrence.id
-  origin.scope == occurrence.id && mapsOutputs && otherPath
+/-- Whether the thrower of `origin` is one CIB makes a scope, read off its own IL facts (CIB-EXT-0034): it carries
+`camunda:inputOutput` parameters of any kind (`Element.parameters`, `BpmnParse.java:4799-4814`) or a boundary other than
+a compensation one (`:3290-3301`, where a compensation boundary takes the Activity as its event scope without making it
+one). A Multi-Instance thrower raises in its instance's scope occurrence, never directly at the root. -/
+def throwerIsScope (ctx : Ctx) (origin : Origin) : Bool :=
+  (ctx.program.element? origin.element).any fun element =>
+    !element.parameters.1.isEmpty || !element.parameters.2.isEmpty ||
+      element.envelope?.any (·.boundaries.any (!·.subscription.trigger.isCompensation))
 
-/-- Under `RaisedCallOutputs.atCalledRoot` (CIB-EXT-0034) a called root the search visits passes its Call's outputs.
-When the root's own Event Sub-Process `catches` at a busy root (`busyCalledRoot`) the run is refused, dynamic-only, as
-what else runs at the root decides it. -/
+/-- Under `RaisedCallOutputs.atCalledRoot` (CIB-EXT-0034) a called root the search visits passes its Call's outputs,
+except where the root's own Event Sub-Process `catches` a raise of a thrower that is no scope (`throwerIsScope`) running
+directly at the root beside another path (`Ctx.lastPath`). CIB's walk then starts at the thrower's concurrent execution,
+not the process-instance execution (`tree/ActivityExecutionHierarchyWalker.java:52-54`), and stops at that catch before
+its propagator (`tree/OutputVariablesPropagator.java:34-48`) sees the root (`BpmnExceptionHandler.java:111-117`), so
+nothing passes (retained `error-caught-at-busy-root`). A thrower CIB makes a scope starts the walk at its own
+execution, whose flow scope maps onto the process-instance execution (`:55-58`), so the outputs pass; so do they for
+a thrower alone at the root, which runs on that execution, and for a catcher further out, the Call's own boundary
+included (retained `caught-at-busy-called-root`). An Error End Event has left before its raise; an Escalation throw and
+a raising Activity still stand, and `lastPath` passes them. -/
 def passCallOutputs (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (catches : Bool) (occurrence : ScopeOccurrence)
     (state : State) : Outcome :=
   match ctx.program.options.raisedCallOutputs with
   | .atCalledRoot =>
     if !state.calledRoot occurrence.id then .ok state
-    else if catches && busyCalledRoot ctx origin occurrence state then
-      .error (.unsupported "raise-caught-at-busy-called-root") -- dynamic-only: what else runs at the called root
+    else if catches && origin.scope == occurrence.id && !throwerIsScope ctx origin &&
+        !ctx.lastPath state occurrence.id origin.thrower then .ok state
     else hooks.callOutputs ctx occurrence state
   | .none => .ok state
 
@@ -261,12 +239,13 @@ def propagatesFromHandler (ctx : Ctx) : Bool :=
   | .failsInstance => false
   | .selected _ => false
 
-/-- A non-interrupting boundary of a compensated subject that caught at its handler's context fires into `scope`, the
-scope occurrence holding the subject's record, which declares the subject (`contextCatcher`), and the thrower leaves, as
-`leaveOccurrence` lets one leave its host's parent. -/
+/-- A non-interrupting boundary of a compensated subject that caught at its handler's context writes its catch
+variables from `scope`, the scope occurrence holding the subject's record, which declares the subject and is no
+compensation context (`contextCatcher`), fires into it, and the thrower leaves, as `leaveOccurrence` lets one write from
+and leave into its host's parent. -/
 def contextFires (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (scope : ScopeOccurrenceId)
-    (boundary : Boundary) (state : State) : Outcome := do
-  let state ← catchDecided hooks ctx origin scope [] state
+    (boundary : Boundary) (writes : List (String × Value)) (state : State) : Outcome := do
+  let state ← catchDecided hooks ctx origin scope writes state
   .ok (throwerLeaves ctx origin (boundary.fire none none scope [] state))
 
 /-- Search outward from `current`; `fuel` bounds the walk by the number of scope occurrences, and `jumped` is
@@ -300,10 +279,10 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
           | some record => do
             let raising := record.handler.orElse fun _ => jumped.join
             match ← contextCatcher ctx raised state record raising with
-            | some boundary => contextFires hooks ctx origin record.scope boundary state
+            | some (boundary, writes) => contextFires hooks ctx origin record.scope boundary writes state
             | none => searchScopes hooks ctx raised origin state fuel (some raising) (some record.scope)
       else do
-      let handlers ← levelCandidates ctx raised origin state occurrence jumped
+      let handlers := levelCandidates ctx origin state occurrence jumped
       let handled := best? ctx raised (·.2.1.trigger) handlers
       let attached := match occurrence.element, occurrence.parent with
         | some element, some _ => if role == .multiInstanceInstance then [] else boundariesOf ctx element

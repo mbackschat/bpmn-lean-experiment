@@ -1,11 +1,10 @@
 /**
- * A rethrow from an Event Sub-Process (docs/kernel/semantics/PROPAGATION-SEMANTICS-SPEC.md, PC-ERROR-02): the search
- * passes the handler the raise originates in and goes on to the host's boundaries (BPMN 2.0.2 §13.5.4, CIB-INT-0022).
- * An Error passes it from any depth (`ErrorDeclarationForProcessInstanceFinder.java:41-58`), an Escalation only from
- * directly inside it (`EscalationEventDefinitionFinder.java:58-61`), and a deeper Escalation, which CIB would catch
- * with the same handler again, is refused; so is a raise from an interrupting handler that a sibling handler would
- * catch (§13.5.4: "new Event Handlers MUST NOT be started"; CIB-DEV-0003). The host is the Sub-Process `T`, whose
- * boundary `B` leads to the User Task `W`; each program runs to its first wait on `start`. A Multi-Instance `T` offers its
+ * A rethrow from an Event Sub-Process (docs/kernel/semantics/PROPAGATION-SEMANTICS-SPEC.md, PC-ERROR-02): under every
+ * profile the search passes the handler the raise originates in, from any depth, and goes on to the host's boundaries
+ * (BPMN 2.0.2 §13.5.4, CIB-INT-0022), where CIB catches a deeper Escalation with the same handler again (CIB-DEV-0015);
+ * and while an interrupting handler runs it passes a sibling handler too (§13.5.4: "new Event Handlers MUST NOT be
+ * started"), which CIB starts (CIB-DEV-0003). The host is the Sub-Process `T`, whose boundary `B` leads to the User
+ * Task `W`; each program runs to its first wait on `start`. A Multi-Instance `T` offers its
  * handlers once per instance, in the Sub-Process instance's scope occurrence, never again in the instance's or the
  * body's that wrap it, and a compensation handler Sub-Process offers its own once, never again in the compensation
  * context that wraps it (#158).
@@ -83,12 +82,6 @@ function openAfter(json: Json): string[] {
   return valuesOf(outcome.value.openItems).map((item) => item.element);
 }
 
-function refusedWith(json: Json): string {
-  const outcome = run(json);
-  assert.ok(!outcome.ok && "code" in outcome.failure, JSON.stringify(outcome));
-  return outcome.failure.code;
-}
-
 const raw = errorTrigger({ code: "RAW" });
 const overrun = escalationTrigger({ code: "X" });
 
@@ -110,14 +103,14 @@ test("an Error rethrown from a Sub-Process nested in its handler also passes the
   assert.deepEqual(openAfter(hosted(raw, failing, elements, flows)), ["W"]);
 });
 
-test("an Error an interrupting handler raises that a sibling handler would catch is refused", () => {
+test("an Error an interrupting handler raises passes a sibling handler that would catch it to the host's boundary", () => {
   const second = errorTrigger({ code: "SECOND" });
   const elements = [
     ...handler("H", raw, true), end("HE", raiseError("SECOND"), "H"),
     ...handler("H2", second, true), activity("H2W", userWork(), {}, "H2"), end("H2E", "none", "H2"),
   ];
   const flows = [intoFailing, flow("h1", "HS", "HE"), flow("h21", "H2S", "H2W"), flow("h22", "H2W", "H2E")];
-  assert.equal(refusedWith(hosted(raw, failing, elements, flows)), "rethrow-caught-by-sibling-handler");
+  assert.deepEqual(openAfter(hosted(second, failing, elements, flows)), ["W"]);
 });
 
 /** `T`'s body runs `PS -> PX -> PW -> PE`, the Intermediate throw `PX` raising the Escalation `X`. */
@@ -135,13 +128,21 @@ test("an Escalation rethrown from directly inside its non-interrupting handler r
   assert.deepEqual(openAfter(escalatingHost(elements, [flow("h1", "HS", "HE")])), ["W"]);
 });
 
-test("an Escalation raised deeper inside a handler that matches it is refused", () => {
+/** The handler `H` on `X`, interrupting or not, runs the Sub-Process `HN`, whose End Event raises `X` again. */
+function deeperRethrow(interrupting: boolean): Json {
   const elements = [
-    ...handler("H", overrun, false), scope("HN", "embedded", {}, {}, "H"), end("HE", "none", "H"),
+    ...handler("H", overrun, interrupting), scope("HN", "embedded", {}, {}, "H"), end("HE", "none", "H"),
     start("HNS", null, [], "HN"), end("HNE", raiseEscalation("X"), "HN"),
   ];
-  const flows = [flow("h1", "HS", "HN"), flow("h2", "HN", "HE"), flow("hn1", "HNS", "HNE")];
-  assert.equal(refusedWith(escalatingHost(elements, flows)), "escalation-rethrow-reenters-handler");
+  return escalatingHost(elements, [flow("h1", "HS", "HN"), flow("h2", "HN", "HE"), flow("hn1", "HNS", "HNE")]);
+}
+
+test("an Escalation raised deeper inside a non-interrupting handler that matches it passes the handler to the host's boundary", () => {
+  assert.deepEqual(openAfter(deeperRethrow(false)), ["W"]);
+});
+
+test("an Escalation raised deeper inside an interrupting handler that matches it passes the handler to the host's boundary", () => {
+  assert.deepEqual(openAfter(deeperRethrow(true)), ["W"]);
 });
 
 /** A parallel loop of two instances, counted by its cardinality. */

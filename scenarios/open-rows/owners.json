@@ -303,6 +303,10 @@
   "human-task-result-identity": [
     "PC-HUM-01"
   ],
+  "ignored-standard-properties": [
+    "PC-BASIC-04",
+    "PC-HUM-01"
+  ],
   "inclusive-join-activation": [
     "PC-CF-04"
   ],
@@ -478,6 +482,9 @@
   ],
   "region-interruption-subtree": [
     "PC-SCOPE-07"
+  ],
+  "root-outputs-rerun": [
+    "PC-DATA-06"
   ],
   "same-definition-scope-lifetimes": [
     "PC-SCOPE-02"

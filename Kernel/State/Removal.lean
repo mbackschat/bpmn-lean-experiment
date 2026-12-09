@@ -67,6 +67,18 @@ def disarm (state : State) (host : OccurrenceId) : State :=
       reporting := state.reachReported ((attached.flatMap OpenItem.elementReach).map (·.1)) dropped
       idled := idleReport state.idled state.issuing (attached.flatMap OpenItem.busy) }
 
+/-- Withdraw the boundaries of the Sub-Process whose scope occurrence `scope` an interrupting Event Sub-Process start
+interrupts: the items attached to the occurrence owning `scope` are disarmed, since no new Event Handler of a parent that
+an interrupting Event Sub-Process interrupted may start (BPMN 2.0.2 §13.5.4), and a boundary Event is an Event Handler
+of its Activity (§10.5.6; CIB-INT-0044). The process root has no owner. A called instance's root names its Call occurrence as owner, whose
+boundaries in the caller stay armed (CIB-INT-0044's boundary). A Multi-Instance instance's occurrence holds no attached
+item, the body's boundaries being armed on the body, so they stay armed. -/
+def withdrawHost (state : State) (scope : ScopeOccurrenceId) : State :=
+  if state.calledRoot scope then state
+  else match (state.scopeOf? scope).bind (·.occurrence) with
+    | some host => state.disarm host
+    | none => state
+
 /-- The positions `clearInside` removes inside `scope`: the queued tokens under `taken` and the running batch's inside,
 the open items `items` it closes, the nested scope occurrences, and the arrivals parked and the occurrences held inside;
 the compensation runs' resumes go with the runs (`Compensations.dropScopes`), reported apart (`Compensations.dropReach`).

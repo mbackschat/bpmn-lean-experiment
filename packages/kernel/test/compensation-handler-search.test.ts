@@ -3,7 +3,7 @@
  * (docs/kernel/semantics/COMPENSATION-SEMANTICS-SPEC.md, CIB-INT-0038, #159): through the handler's model scopes, not
  * the trigger's. The context stands for the completed subject's place and offers the subject's catchers only when the
  * subject encloses the handler; the search then goes on from the scope occurrence holding the subject's record. A
- * catcher at the context other than a non-interrupting boundary without catch variables is refused. Every handler here
+ * catcher at the context other than a non-interrupting boundary that fires outside any compensation context is refused. Every handler here
  * raises the Escalation `UNDO` once its User Task `HR` completes; `R` is the process's Event Sub-Process catching it into
  * `RW`, and `BX`, a boundary of the subject `P`, catches it into `AtSubject`.
  */
@@ -18,8 +18,9 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 import type { Part } from "./compensation-support.ts";
 import {
-  chain, compensateAll, complete, drive, driveFrom, handlerScope, parts, raiseError, throwing, userTask, waiting,
+  chain, committedState, compensateAll, complete, drive, driveFrom, handlerScope, parts, raiseError, throwing, userTask, waiting,
 } from "./compensation-support.ts";
+import { rootScope, variablesOf } from "./lean-paired.ts";
 
 const propagates: Json = { compensationHandlerFailure: "propagatesFromHandler" };
 const undo = escalationTrigger({ code: "UNDO" });
@@ -99,9 +100,11 @@ test("a Compensation Event Sub-Process's Escalation is caught at its subject's o
   assert.deepEqual(waiting(drive(program, complete("W"), complete("HR"))), ["After", "AtSubject"]);
 });
 
-test("under failsInstance the search stops at the handler's context, where an Escalation has no selected meaning", () => {
-  assert.deepEqual(failure(drive(subject({ options: { compensationHandlerFailure: "failsInstance" } }), complete("W"), complete("HR"))),
-    unsupported("compensation-handler-escalation"));
+test("under failsInstance an Escalation that reaches the handler's context uncaught lets the handler and its run go on", () => {
+  // The search stops at the context (COMPH-FAIL-01), so neither the subject's boundary `BX` nor the process's `R`
+  // catches; the thrower leaves as at the root (§10.5.1), and the compensation throw continues to `After`.
+  assert.deepEqual(waiting(drive(subject({ options: { compensationHandlerFailure: "failsInstance" } }), complete("W"), complete("HR"))),
+    ["After"]);
 });
 
 test("a subject's other Event Sub-Process that would catch at the handler's context is refused", () => {
@@ -114,13 +117,23 @@ test("a subject's interrupting boundary that would catch at the handler's contex
     unsupported("compensation-context-interrupting-boundary"));
 });
 
-test("a subject's boundary that would write catch variables at the handler's context is refused", () => {
+test("a subject's boundary that catches at the handler's context writes its code variable from the record's scope occurrence", () => {
+  // CIB-EXT-0028: CIB sets it on the boundary's flow scope, here the process, so the code lands at the root.
   const bx = { subscription: { trigger: escalationTrigger({ code: "UNDO", codeVariable: "caught" }), outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [] } };
-  assert.deepEqual(failure(drive(subject({ bx }), complete("W"), complete("HR"))), unsupported("compensation-context-catch-variables"));
+  const outcome = drive(subject({ bx, options: { undeclaredWrite: "atInstanceRoot" } }), complete("W"), complete("HR"));
+  assert.deepEqual(waiting(outcome), ["After", "AtSubject"]);
+  assert.deepEqual(new Map(variablesOf(committedState(outcome).variables)).get(rootScope), [["caught", { tag: "string", value: "UNDO" }]]);
 });
 
 test("a subject's boundary that would fire into a scope occurrence that no longer declares it is refused", () => {
   const program = subject({ within: true, options: { implicitCompensation: "refused" } });
+  assert.deepEqual(failure(drive(program, complete("W"), complete("HR"))), unsupported("compensation-context-boundary-unplaced"));
+});
+
+test("a subject's boundary that would fire into a group's compensation context is refused", () => {
+  // `P`'s record is retained in `U`'s group context, which its run leaves once `H` completes: the boundary's path would
+  // be dropped with it, where CIB rolls the raise back (CIB-LIM-0095).
+  const program = subject({ within: true, options: { implicitCompensation: "everySubProcess" } });
   assert.deepEqual(failure(drive(program, complete("W"), complete("HR"))), unsupported("compensation-context-boundary-unplaced"));
 });
 
@@ -179,7 +192,7 @@ test("a handler compensated from an Event Sub-Process raises past the trigger's 
   assert.deepEqual(waiting(drive(program, complete("A"), complete("HR"))), ["Hold", "RW", "TW"]);
 });
 
-test("a handler's raise that an Event Sub-Process of a scope an interrupting one runs in would catch is refused", () => {
+test("a handler's raise passes the Event Sub-Processes of a scope an interrupting one runs in", () => {
   const program = chain([userTask("A", "HA")], raiseError("BOOM"), parts(
     handlerScope("HA", [userTask("HR", null, "HA")], raiseUndo), catching("R", null),
     {
@@ -191,5 +204,5 @@ test("a handler's raise that an Event Sub-Process of a scope an interrupting one
     },
   ), propagates);
   assert.deepEqual(waiting(drive(program, complete("A"))), ["HR"]);
-  assert.deepEqual(failure(drive(program, complete("A"), complete("HR"))), unsupported("compensation-raise-in-interrupted-scope"));
+  assert.deepEqual(waiting(drive(program, complete("A"), complete("HR"))), []);
 });

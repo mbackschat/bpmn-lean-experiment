@@ -1,0 +1,132 @@
+{
+  "kind": "scenario",
+  "id": "error-multi-instance-uncaught-error-ends-instance-path",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "error-multi-instance-uncaught-in-instance",
+    "relativePath": "scenarios/open-rows/error-multi-instance/uncaught-in-instance.bpmn",
+    "sha256": "962775cef1e2270466ee9c5dc6d3964ef31c987e353dafb20168cb029bcfa6aa",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "batches",
+          "value": {
+            "kind": "stringList",
+            "value": [
+              "b1",
+              "b2"
+            ]
+          }
+        },
+        {
+          "name": "parcels",
+          "value": {
+            "kind": "stringList",
+            "value": [
+              "p1",
+              "p2"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-seal-first-parcel",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ParcelTrigger",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-label-first-parcel",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ParcelOther",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-seal-first-batch",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "BatchTrigger",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-seal-second-batch",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "BatchTrigger",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s06-release-parcels",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "AfterParcels",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s07-release-batches",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "AfterBatches",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.1",
+      "BPMN 2.0.2 §13.5.6",
+      "BPMN 2.0.2 §13.3.7"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ParallelMultiInstanceActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/SequentialMultiInstanceActivityBehavior.java"
+    ]
+  }
+}

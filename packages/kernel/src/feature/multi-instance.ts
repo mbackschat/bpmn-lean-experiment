@@ -323,14 +323,14 @@ const notANumber: Result<number> = semanticFailure(SemanticCause.Model, "multiIn
 
 /** A count, given the rule's width; a refused value is a `semanticFailure` with the rule's code. */
 function counted(rule: MultiInstanceCount, count: bigint): Result<number> {
-  // Dynamic-only: CIB's `intValue` would keep the low 32 bits.
+  // dynamic-only(extension CIB-LIM-0010): CIB's `intValue` would keep the low 32 bits.
   if (rule === MultiInstanceCount.JavaInt && !withinJavaInt(count)) return failed(FailureTag.Unsupported, "multiInstance.countRange");
   return count < 0n ? semanticFailure(SemanticCause.Model, "multiInstance.negativeCount") : committed(Number(count));
 }
 
 /** `Integer.parseInt` over ASCII text: an optional sign and at least one digit, within `int`. */
 function parsedCount(rule: MultiInstanceCount, text: string): Result<number> {
-  // Dynamic-only: `Integer.parseInt` reads Unicode digits the kernel does not model.
+  // dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
   if (!isAscii(text)) return failed(FailureTag.Unsupported, "juel.nonAsciiText");
   const parsed = parseJavaInt(text);
   return parsed === null ? notANumber : counted(rule, parsed);
@@ -351,7 +351,7 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
           return counted(rule, BigInt(value.value));
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Null:
         case ValueTag.Bool:
@@ -369,7 +369,7 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
           return counted(rule, BigInt(value.value));
         case ValueTag.Decimal: {
           const unit = 10n ** BigInt(value.scale);
-          // Dynamic-only: CIB's `BigDecimal.intValue` truncates a fraction.
+          // dynamic-only(extension CIB-LIM-0010): CIB's `BigDecimal.intValue` truncates a fraction.
           if (value.coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "multiInstance.fractionalCount");
           return counted(rule, value.coefficient / unit);
         }
@@ -377,7 +377,7 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
           return parsedCount(rule, value.value);
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Null:
         case ValueTag.Bool:
@@ -574,7 +574,7 @@ function conditionContext(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, 
 function stops(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId, results: readonly string[],
   state: State): Result<boolean> {
   if (loop.completionCondition === null) return committed(false);
-  // Dynamic-only: which names an earlier instance's result left depends on the run's effect results.
+  // dynamic-only(extension CIB-LIM-0010): which names an earlier instance's result left depends on the run's effect results.
   if ((run.results ?? []).some((name) => !results.includes(name))) return failed(FailureTag.Unsupported, "multiInstance.sequentialResultLeftover");
   const evaluation = ctx.evaluate(conditionContext(ctx, loop, run, index, scope, state), loop.completionCondition);
   switch (evaluation.tag) {
@@ -585,7 +585,7 @@ function stops(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: numb
           return committed(result.value);
         case ValueTag.Double:
         case ValueTag.Date:
-          // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
+          // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
           return failed(FailureTag.Unsupported, "value-kind");
         case ValueTag.Null:
         case ValueTag.Int:
@@ -639,9 +639,9 @@ function nextItems(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, next: n
   state: State): Result<readonly Value[]> {
   const read = rereadCollection(ctx, loop);
   if (read === null) return committed(run.members);
-  // Dynamic-only: which names an earlier instance's result left on CIB's body depends on the run's effect results.
+  // dynamic-only(extension CIB-LIM-0010): which names an earlier instance's result left on CIB's body depends on the run's effect results.
   if ((run.results ?? []).some((name) => !results.includes(name))) return failed(FailureTag.Unsupported, "multiInstance.sequentialResultLeftover");
-  // Dynamic-only: a removed or null collection leaves CIB's previous item in place
+  // dynamic-only(extension CIB-LIM-0054): a removed or null collection leaves CIB's previous item in place
   // (`MultiInstanceActivityBehavior.java:85-88`), a value the kernel does not reproduce.
   const removed: Result<readonly Value[]> = failed(FailureTag.Unsupported, "multiInstance.collectionRemoved");
   const evaluation = ctx.evaluate({ ...evalContext(state, ctx.program, scope), domainChecked: false }, read);
@@ -692,7 +692,7 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
   const shadows = results.some((name) => multiInstanceCounterNames.includes(name) || name === item);
   const intact = holdsCounts(ctx, ownVariables(state, found.scope), bodyCounts(loop, orderedSize(found.iterations), found.completed)) &&
     holdsCounts(ctx, ownVariables(state, occurrence.scope), instanceCounts(index));
-  // Dynamic-only: an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
+  // dynamic-only(extension CIB-LIM-0020): an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
   // read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if (shadows || !intact) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
   const completed = runFill(found, index, value.value);
