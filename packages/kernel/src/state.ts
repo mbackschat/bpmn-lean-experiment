@@ -98,7 +98,8 @@ export {
   type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, occurrenceIdScope, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
   type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, roleRank, sameInstanceName, type NamedRole, roleMember, spelledRole,
-  activationRoleIsBody, activationRoleIsElement, activationRoleIsJob, activationRoleSharesCounter, activationRoleSpelled,
+  activationRoleIsBody, activationRoleIsElement, activationRoleIsJob, activationRolePublished, activationRoleSharesCounter,
+  activationRoleSpelled,
 } from "./state/key.js";
 export {
   type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, compareOccurrenceKey, committedScope, finishUnit, idleUnit, type Issued, type IssuingUnit, issuerFor, issuerUnit,

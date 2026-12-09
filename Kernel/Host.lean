@@ -162,6 +162,13 @@ def publicKey (program : Program) (key : OccurrenceKey) : OccurrenceKey :=
 def publicName (program : Program) (name : OccurrenceName) : OccurrenceName :=
   { name with element := program.publicId name.element }
 
+/-- Whether publication carries a journal fact of the occurrence `key`: its element publishes occurrences
+(`Program.publishesOccurrences`, the observation contract's Link exception) and its role is published
+(`ActivationRole.published`: a job's anchor stands for no activity instance, as CIB's job has none, DECISIONS-J item 7).
+The one decision of every filter of the published journal. -/
+def publicFact (program : Program) (key : OccurrenceKey) : Bool :=
+  program.publishesOccurrences key.element && key.role.published
+
 def publicTransition (program : Program) (transition : Transition) : Transition :=
   { transition with
     element := transition.element.map program.publicId
@@ -169,8 +176,7 @@ def publicTransition (program : Program) (transition : Transition) : Transition 
       { fact with occurrence := publicKey program fact.occurrence, parent := fact.parent.map (publicKey program) }
     ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal)
     ready := transition.ready.map (publicKey program)
-    activated := (transition.activated.filter fun key => program.publishesOccurrences key.element && !key.role.isJob).map
-      (publicKey program)
+    activated := (transition.activated.filter (publicFact program)).map (publicKey program)
     instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) } }
 
 def publicFailure (program : Program) (failure : InstanceFailure) : InstanceFailure :=
@@ -201,15 +207,13 @@ def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOcc
     definition := (definitions.get? (state.instanceRoot item.scope)).join
     view := currentInputs state item item.kind.view }
 
-/-- The journal as published: no start or end of an occurrence its element does not publish (`Program.publishesOccurrences`,
-the observation contract's Link exception), none of a job's anchor, which stands for no activity instance (CIB's job has
-none, DECISIONS-J item 7), and no transition acting on such an element once nothing is left in it. -/
+/-- The journal as published: no fact of an occurrence publication does not carry (`publicFact`), and no transition
+acting on an element that publishes no occurrences once nothing is left in it. -/
 def publicJournal (program : Program) (journal : List Transition) : List Transition :=
   journal.filterMap fun transition =>
-    let started := transition.started.filter fun fact =>
-      program.publishesOccurrences fact.occurrence.element && !fact.occurrence.role.isJob
-    let ended := transition.ended.filter fun (key, _) => program.publishesOccurrences key.element && !key.role.isJob
-    let ready := transition.ready.filter (program.publishesOccurrences ·.element)
+    let started := transition.started.filter (publicFact program ·.occurrence)
+    let ended := transition.ended.filter (publicFact program ·.1)
+    let ready := transition.ready.filter (publicFact program)
     if transition.element.all program.publishesOccurrences || !started.isEmpty || !ended.isEmpty || !ready.isEmpty then
       some (publicTransition program { transition with started, ended, ready })
     else none

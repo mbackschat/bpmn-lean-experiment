@@ -61,7 +61,7 @@ import {
   issueNumber,
   compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedInsertIfNew, type ScopeOccurrenceId,
   roleMember,
-  activationRoleIsJob,
+  activationRolePublished,
 } from "./state.js";
 import { messageTriggerChannel } from "./hooks.js";
 
@@ -292,8 +292,7 @@ function publicTransition(
     })),
     ended: ended.map(([key, terminal]) => [publicKey(program, key), terminal] as const),
     ready: ready.map((key) => publicKey(program, key)),
-    activated: transition.activated.filter((key) => programPublishesOccurrences(program, key.element) && !activationRoleIsJob(key.role))
-      .map((key) => publicKey(program, key)),
+    activated: transition.activated.filter((key) => publicFact(program, key)).map((key) => publicKey(program, key)),
     ...(transition.instances === undefined ? {} : {
       instances: transition.instances.map((fact) => ({ ...fact, caller: fact.caller === null ? null : publicKey(program, fact.caller) })),
     }),
@@ -344,17 +343,25 @@ function openWait(program: Program, state: State, definitions: OrderedMap<ScopeO
 }
 
 /**
- * The journal as published: no start or end of an occurrence its element does not publish (`programPublishesOccurrences`,
- * the observation contract's Link exception), none of a job's anchor, which stands for no activity instance (CIB's job has
- * none, DECISIONS-J item 7), and no transition acting on such an element once nothing is left in it.
+ * Lean's `Host.publicFact`: whether publication carries a journal fact of the occurrence `key`: its element publishes
+ * occurrences (`programPublishesOccurrences`, the observation contract's Link exception) and its role is published
+ * (`activationRolePublished`: a job's anchor stands for no activity instance, as CIB's job has none, DECISIONS-J item 7).
+ * The one decision of every filter of the published journal.
+ */
+function publicFact(program: Program, key: OccurrenceKey): boolean {
+  return programPublishesOccurrences(program, key.element) && activationRolePublished(key.role);
+}
+
+/**
+ * The journal as published: no fact of an occurrence publication does not carry (`publicFact`), and no transition acting
+ * on an element that publishes no occurrences once nothing is left in it.
  */
 function publicJournal(program: Program, journal: readonly Transition[]): Transition[] {
   const published: Transition[] = [];
   for (const transition of journal) {
-    const started = transition.started.filter((fact) =>
-      programPublishesOccurrences(program, fact.occurrence.element) && !activationRoleIsJob(fact.occurrence.role));
-    const ended = transition.ended.filter(([key]) => programPublishesOccurrences(program, key.element) && !activationRoleIsJob(key.role));
-    const ready = transition.ready.filter((key) => programPublishesOccurrences(program, key.element));
+    const started = transition.started.filter((fact) => publicFact(program, fact.occurrence));
+    const ended = transition.ended.filter(([key]) => publicFact(program, key));
+    const ready = transition.ready.filter((key) => publicFact(program, key));
     const kept = transition.element === null || programPublishesOccurrences(program, transition.element) ||
       started.length > 0 || ended.length > 0 || ready.length > 0;
     if (kept) published.push(publicTransition(program, transition, started, ended, ready));
