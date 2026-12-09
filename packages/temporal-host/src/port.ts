@@ -331,6 +331,11 @@ export interface PopulationPort<P, S, M> {
     consumed: boolean) => string | null;
   readonly startedInstanceId: (commandId: string, deploymentId: number, startEvent: string) => string;
   readonly timerInstanceId: (deploymentId: number, startEvent: string, dueMs: number) => string;
+  /**
+   * The next due instant of the registered deployment `summary`'s root Timer start strictly after `afterMs`, its first
+   * when `afterMs` is `null`, or `null` when it has none (`timerOccurrences`).
+   */
+  readonly nextTimerOccurrence: (summary: Wire, startEvent: string, afterMs: number | null) => number | null;
   readonly emissionStartedId: (emission: Wire, commandId: string, deploymentId: number, startEvent: string) => string;
   readonly linearize: (waiting: readonly (readonly [string, readonly Wire[]])[], starts: readonly (readonly [number, readonly Wire[]])[]) => readonly Wire[];
   readonly receiverView: (receiver: Wire) => ReceiverView;

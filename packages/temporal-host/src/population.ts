@@ -18,6 +18,9 @@ import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./ca
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
+import {
+  consumeTimer, emptyTimerLedger, timerConsumed, timerLedgerEntries, withoutDeployments, type NextOccurrence, type TimerLedger,
+} from "./population-timers.js";
 import type {
   CommandView, JsonValue, MessageScan, OccurrenceId, PopulationPort, WaitAddressView, ReachOutcome, ResolutionParts,
   SelectorView, Wire,
@@ -168,7 +171,8 @@ export interface IngressState<M> {
   readonly registrations: readonly ChainRegistration[];
   readonly ledger: readonly Settled[];
   readonly queue: readonly Queued[];
-  readonly timers: readonly ConsumedTimer[];
+  /** The consumed Timer start occurrences of current deployments, as watermarks (`population-timers.ts`). */
+  readonly timers: TimerLedger;
   readonly tickets: number;
   /**
    * Answers not yet read by the Update that waits for them, by ticket. Only a waiting Update's item has a ticket, so
@@ -179,7 +183,7 @@ export interface IngressState<M> {
 }
 
 export const emptyIngress: IngressState<never> = {
-  ordinal: 0, deployments: 0, registry: [], compact: null, registrations: [], ledger: [], queue: [], timers: [], tickets: 0, answers: [], current: null,
+  ordinal: 0, deployments: 0, registry: [], compact: null, registrations: [], ledger: [], queue: [], timers: emptyTimerLedger, tickets: 0, answers: [], current: null,
 };
 
 /** What the driver needs answered: a read from or an input to one chain, a scan, or a start. */
@@ -284,7 +288,7 @@ function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressSt
     deployments: deploymentId,
     registry: [...state.registry, { ...base, answer, key: outcome.key, summary: outcome.summary, identifierBytes: "refused" in candidate ? 0 : candidate.identifierBytes }],
     compact: outcome.registry,
-    timers: state.timers.filter((timer) => !superseded.has(timer.deploymentId)),
+    timers: withoutDeployments(state.timers, superseded),
   }, answer];
 }
 
@@ -507,14 +511,14 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
       return withPhase(started, { kind: "conditionsScan", deployments });
     }
     case "timerStart": {
-      const consumed = state.timers.some((timer) => timer.deploymentId === view.deploymentId && timer.startEvent === view.startEvent &&
-        timer.dueMs === view.dueMs);
+      const consumed = timerConsumed(state.timers, view.deploymentId, view.startEvent, view.dueMs);
       const refusal = port.timerStartCheck(compactOf(port, state), registeredEntry(state, view.deploymentId)?.summary ?? null,
         view.startEvent, view.dueMs, atMs, consumed);
       if (refusal !== null) return rejected(port, started, refusal);
-      if (state.timers.length >= populationCapacity.timerOccurrences) return rejected(port, started, timerLedgerCapacityCode);
       const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, dueMs: view.dueMs };
-      if (admittedAtRest(frame, { ...started, timers: [...state.timers, consumes] }) === null) {
+      const timers = consumedLedger(port, state, consumes);
+      if (timerLedgerEntries(timers) > populationCapacity.timerOccurrences) return rejected(port, started, timerLedgerCapacityCode);
+      if (admittedAtRest(frame, { ...started, timers }) === null) {
         return rejected(port, started, ingressContinuationCode);
       }
       const instanceId = port.timerInstanceId(view.deploymentId, view.startEvent, view.dueMs);
@@ -525,6 +529,13 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
       });
     }
   }
+}
+
+/** The Timer start ledger once `occurrence` is consumed, its start's due instants read from its deployment's summary. */
+function consumedLedger<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, occurrence: ConsumedTimer): TimerLedger {
+  const summary = registeredEntry(state, occurrence.deploymentId)?.summary ?? null;
+  const next: NextOccurrence = (afterMs) => summary === null ? null : port.nextTimerOccurrence(summary, occurrence.startEvent, afterMs);
+  return consumeTimer(state.timers, occurrence.deploymentId, occurrence.startEvent, occurrence.dueMs, next);
 }
 
 function signalChains<M>(state: IngressState<M>, address: JsonValue): string[] {
@@ -813,7 +824,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
         return resolve(port, state, { kind: "fanOut", entries: [port.failedEntry(receiver, failure)] });
       }
       const entry = port.startedEntry(summary, phase.instanceId, phase.startEvent);
-      const timers = phase.consumes === null ? state.timers : [...state.timers, phase.consumes];
+      const timers = phase.consumes === null ? state.timers : consumedLedger(port, state, phase.consumes);
       // The started entry is a receiver the bound counts (`Kernel.Population.Signals.cascadeCommitted`).
       const budget = capacity - 1;
       return withPhase({ ...state, timers }, fanningOut(port, current, port.cascadeBegin(commandIdOfFlight(current), outcome.instanceId,

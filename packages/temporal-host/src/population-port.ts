@@ -63,6 +63,7 @@ import {
   startedInstanceId,
   step,
   timerInstanceId,
+  timerOccurrences,
   timerStartCheck,
   type Binding,
   type BroadcastIntent,
@@ -367,6 +368,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       consumed),
   startedInstanceId,
   timerInstanceId,
+  nextTimerOccurrence: (summary, startEvent, afterMs) =>
+    timerOccurrences(decode<DeploymentSummary>(summary), startEvent, afterMs === null ? 0 : afterMs + 1, 1)?.[0] ?? null,
   emissionStartedId: (emission, commandId, deploymentId, startEvent) =>
     emissionStartedId(decode<Emission>(emission), commandId, deploymentId, startEvent),
   linearize: (waiting, starts) => linearizeReceivers(

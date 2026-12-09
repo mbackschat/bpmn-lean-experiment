@@ -164,7 +164,7 @@ test("a deployment request answers once, conflicts with other content, and super
   const kernel = port({
     registerSummary: (_registry, deploymentId, candidate) => ({ summary: candidate, key: String(candidate), versions: [[String(candidate), deploymentId]], registry: null }),
   });
-  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [{ deploymentId: 1, startEvent: "T", dueMs: 60_000 }] };
+  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [{ deploymentId: 1, startEvent: "T", watermark: 60_000, above: [] }] };
   const [first, deployed] = registerDeployment(kernel, state, "r1", "d1", { summary: "Orders", identifierBytes: 8 }, 0);
   assert.deepEqual(deployed, { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 });
   assert.deepEqual(registerDeployment(kernel, first, "r1", "d1", { summary: "Orders", identifierBytes: 8 }, 5)[1], deployed);
@@ -181,10 +181,12 @@ test("a deployment request answers once, conflicts with other content, and super
   assert.deepEqual(redeployed.timers, [], "a superseded deployment's occurrences can never decide a verdict again");
 });
 
-test("a Timer start firing that would add an occurrence past the ledger's capacity is refused", () => {
+test("a Timer start firing that would add an entry past the ledger's capacity is refused", () => {
   const view: CommandView = { kind: "timerStart", commandId: "fire", deploymentId: 1, startEvent: "T", dueMs: 60_000 };
   const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null });
-  const timers = Array.from({ length: populationCapacity.timerOccurrences }, (_, index) => ({ deploymentId: 1, startEvent: "T", dueMs: index }));
+  // One start's watermark and the occurrences consumed past it fill the ledger; the firing would list one more.
+  const timers = [{ deploymentId: 1, startEvent: "T", watermark: null,
+    above: Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1) }];
   const [state, ticket] = enqueueCommand({ ...emptyIngress, timers }, "fire", "timerStart", {}, "d");
   assert.ok(ticket !== null);
   const [settled, action] = advance(kernel, state, 60_000);
