@@ -264,7 +264,10 @@ final class CibSevenCommandExecutor {
    * Advances the controlled clock to the firing's time (`at`, else the deadline), never backwards, and executes the
    * job only after the engine's executable query admits it. A job is executable before the clock moves only when its
    * deadline is not after the current clock (a zero or past Timer, PC-TIMER-01); any other executable job is a
-   * harness defect.
+   * harness defect. A firing that fails runs the Timer job once, as CIB's job executor would (CIB-EXT-0026): CIB rolls
+   * its work back and lowers its retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`),
+   * opening its failed-job incident at zero, and a cycle's first failure creates the next cycle's job
+   * (`RepeatingFailedJobListener.java:57-70`); the input itself commits.
    */
   Execution timerFire(String engineRootId, String stableRootId, TimerFire fire) {
     var wait = open(engineRootId, stableRootId, fire.occurrence());
@@ -290,7 +293,24 @@ final class CibSevenCommandExecutor {
       throw new IllegalStateException("Timer job was not executable when the controlled clock reached its due date");
     }
     var before = timerJobs(job);
-    CibSevenAuthentication.executeJob(engine, job.jobId());
+    var retries = management.createJobQuery().jobId(job.jobId()).singleResult().getRetries();
+    try {
+      CibSevenAuthentication.executeJob(engine, job.jobId());
+    } catch (RuntimeException failure) {
+      CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+      // Without the profile's incident creation the failing job's lifecycle is not CIB-EXT-0026's, so the scenario
+      // must declare it rather than answer a rollback no cibseven profile selects.
+      if (!incidentsEnabled) {
+        throw new IllegalStateException("A failing Timer job needs the scenario's options.incidents", failure);
+      }
+      var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
+      if (failed == null || failed.getRetries() != retries - 1) {
+        throw new IllegalStateException("CIB did not decrement the failed Timer job", failure);
+      }
+      var followers = timerJobs(job).stream().filter(id -> !before.contains(id)).toList();
+      projector.occurrences().timerFailed(job.engineInstanceId(), job.elementId(), job.jobId(), followers);
+      return Execution.of(COMMITTED);
+    }
     var successors = timerJobs(job).stream().filter(id -> !before.contains(id)).toList();
     projector.occurrences().timerFired(job.engineInstanceId(), job.elementId(), job.jobId(), successors);
     return Execution.of(COMMITTED);

@@ -236,9 +236,26 @@ final class CibSevenOccurrences {
    * firing. A successor reserves the next activation, and the fired job's own begins.
    */
   void timerFired(String engineId, String element, String jobId, List<String> successors) {
+    var fired = followed(engineId, element, jobId, successors);
+    if (fired != null) {
+      begin(engineId, element, fired);
+    }
+  }
+
+  /**
+   * The runner's firing of the Timer job `jobId` of `element` failed, so the job stays open with its activation;
+   * `successors` are the jobs of `element` CIB created on the failure, a cycle's next occurrence
+   * (`RepeatingFailedJobListener`), each reserving the next activation as a fired Timer's successor does.
+   */
+  void timerFailed(String engineId, String element, String jobId, List<String> successors) {
+    followed(engineId, element, jobId, successors);
+  }
+
+  /** Numbers the successors of the Timer job `jobId`; its own activation, or null outside a subscription element. */
+  private Long followed(String engineId, String element, String jobId, List<String> successors) {
     var model = models.get(engineId);
     if (model == null || !subscriptionElement(model, element)) {
-      return;
+      return null;
     }
     var fired = subscriptions.get(key(engineId, jobId));
     if (fired == null) {
@@ -248,7 +265,7 @@ final class CibSevenOccurrences {
       subscriptions.put(key(engineId, successor), reserve(engineId, element));
       chainFirings.put(key(engineId, successor), chainFirings.getOrDefault(key(engineId, jobId), 0L) + 1);
     }
-    begin(engineId, element, fired);
+    return fired;
   }
 
   /**

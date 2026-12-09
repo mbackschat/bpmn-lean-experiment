@@ -277,7 +277,10 @@ public class ScenarioJsonTest {
     var id = new OccurrenceId("Instance_1", "Element_1", 2, ScenarioProtocol.ActivationRole.JOB);
     var waits = List.of(
         new OpenWait(id, null, new ScenarioProtocol.JobDetail(0)),
-        new OpenWait(id, null, new IncidentDetail(null, new ScenarioProtocol.IncidentJobSubject(0), 1, true)));
+        new OpenWait(id, null, new IncidentDetail(new ScenarioProtocol.IncidentJobSubject(0), 1, true)),
+        new OpenWait(
+            new OccurrenceId("Instance_1", "Timer_1", 1), null,
+            new IncidentDetail(new ScenarioProtocol.IncidentTimerSubject(2000, null), 2, false)));
     var result = new ScenarioProtocol.ScenarioResult(
         ScenarioProtocol.SCENARIO_RESULT_KIND, "job-roundtrip",
         new ScenarioProtocol.SemanticOutcome(ScenarioProtocol.CommandOutcome.COMMITTED),
@@ -291,8 +294,11 @@ public class ScenarioJsonTest {
     assertEquals("{\"kind\":\"job\",\"dueMs\":0}", tree.get(0).get("detail").toString());
     assertEquals("{\"kind\":\"incident\",\"job\":{\"dueMs\":0},\"generation\":1,\"cancellable\":true}",
         tree.get(1).get("detail").toString());
+    assertEquals(
+        "{\"kind\":\"incident\",\"timer\":{\"deadlineMs\":2000,\"recurrence\":null},\"generation\":2,\"cancellable\":false}",
+        tree.get(2).get("detail").toString());
     assertEquals(false, new ObjectMapper().valueToTree(new OccurrenceId("I", "E", 1)).has("role"));
-    assertThrows(IllegalArgumentException.class, () -> new IncidentDetail(null, null, 1, true));
+    assertThrows(IllegalArgumentException.class, () -> new IncidentDetail(null, null, null, 1, true));
   }
 
   @Test

@@ -979,15 +979,19 @@ public final class ScenarioProtocol {
   /** The failed job an incident replaces: only its due time is observed. */
   public record IncidentJobSubject(long dueMs) {}
 
-  /** An incident names its subject by exactly one member: the failed effect or the failed job. */
+  /** The Timer whose failed job an incident replaces: its due time and, for a cycle, its recurrence. */
+  public record IncidentTimerSubject(long deadlineMs, Recurrence recurrence) {}
+
+  /** An incident names its subject by exactly one member: the failed effect, the failed job or the failed Timer. */
   public record IncidentDetail(
       @JsonInclude(JsonInclude.Include.NON_NULL) Effect effect,
       @JsonInclude(JsonInclude.Include.NON_NULL) IncidentJobSubject job,
+      @JsonInclude(JsonInclude.Include.NON_NULL) IncidentTimerSubject timer,
       long generation,
       boolean cancellable)
       implements WaitDetail {
     public IncidentDetail {
-      if ((effect == null) == (job == null)) {
+      if ((effect != null ? 1 : 0) + (job != null ? 1 : 0) + (timer != null ? 1 : 0) != 1) {
         throw new IllegalArgumentException("an incident names exactly one subject");
       }
       if (generation < 1) {
@@ -996,7 +1000,15 @@ public final class ScenarioProtocol {
     }
 
     public IncidentDetail(Effect effect, long generation, boolean cancellable) {
-      this(effect, null, generation, cancellable);
+      this(effect, null, null, generation, cancellable);
+    }
+
+    public IncidentDetail(IncidentJobSubject job, long generation, boolean cancellable) {
+      this(null, job, null, generation, cancellable);
+    }
+
+    public IncidentDetail(IncidentTimerSubject timer, long generation, boolean cancellable) {
+      this(null, null, timer, generation, cancellable);
     }
 
     @Override

@@ -29,6 +29,7 @@ import org.bpmnlean.cibseven.ScenarioProtocol.FormField;
 import org.bpmnlean.cibseven.ScenarioProtocol.ActivationRole;
 import org.bpmnlean.cibseven.ScenarioProtocol.IncidentDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.IncidentJobSubject;
+import org.bpmnlean.cibseven.ScenarioProtocol.IncidentTimerSubject;
 import org.bpmnlean.cibseven.ScenarioProtocol.JobDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageDetail;
@@ -385,14 +386,7 @@ final class CibSevenOpenWaitProjector {
       var executable = management.createJobQuery().jobId(job.getId()).executable().count() == 1;
       var handle = new JobHandle(job.getId(), instance.engineId(), elementId);
       if (job instanceof TimerEntity timer) {
-        var deadlineMs = job.getDuedate().getTime() - logicalEpoch.getTime();
-        projection.timers().add(new TimerJob(elementId, deadlineMs, executable));
-        var activation =
-            occurrences.subscriptionActivation(instance, elementId, job.getExecutionId(), job.getId());
-        var recurrence =
-            remaining(recurrence(timer.getRepeat()), occurrences.chainFirings(instance.engineId(), job.getId()));
-        projection.waits().add(
-            wait(instance, elementId, activation, new TimerDetail(deadlineMs, recurrence), handle));
+        projectTimer(instance, occurrences, projection, timer, elementId, executable, handle);
       } else if (MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
           && instance.model().getModelElementById(elementId) instanceof ServiceTask task) {
         projectEffect(instance, occurrences, projection, job,
@@ -415,6 +409,58 @@ final class CibSevenOpenWaitProjector {
           case UNREAD -> throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId);
         }
       }
+    }
+  }
+
+  /**
+   * A Timer job: the kernel's Timer wait, and once a failed firing spent its retries, an incident with the Timer as
+   * subject (`TimerDetail.incidentOpen`): CIB runs a Timer in a job (`TimerEntity` is a `JobEntity`), whose failed-job
+   * incident opens at zero retries (`JobEntity.java:312-330`). A Timer job that failed enters the incident evidence.
+   */
+  private void projectTimer(
+      Instance instance,
+      CibSevenOccurrences occurrences,
+      Projection projection,
+      TimerEntity timer,
+      String elementId,
+      boolean executable,
+      JobHandle handle) {
+    var deadlineMs = timer.getDuedate().getTime() - logicalEpoch.getTime();
+    projection.timers().add(new TimerJob(elementId, deadlineMs, executable));
+    var activation = occurrences.subscriptionActivation(instance, elementId, timer.getExecutionId(), timer.getId());
+    var recurrence =
+        remaining(recurrence(timer.getRepeat()), occurrences.chainFirings(instance.engineId(), timer.getId()));
+    var incidents =
+        engine.getRuntimeService().createIncidentQuery().processInstanceId(instance.engineId()).list().stream()
+            .filter(incident -> timer.getId().equals(incident.getConfiguration()))
+            .toList();
+    if (incidents.size() > 1) {
+      throw new IllegalStateException("Job " + timer.getId() + " has more than one incident");
+    }
+    var seen = incidentsByJob.computeIfAbsent(timer.getId(), ignored -> new LinkedHashSet<>());
+    incidents.forEach(incident -> seen.add(incident.getId()));
+    FailedJobIncident raw = null;
+    if (incidents.isEmpty()) {
+      projection.waits().add(wait(instance, elementId, activation, new TimerDetail(deadlineMs, recurrence), handle));
+    } else {
+      var incident = incidents.getFirst();
+      raw =
+          new FailedJobIncident(
+              incident.getId(), incident.getIncidentType(), incident.getConfiguration(),
+              incident.getProcessInstanceId(), incident.getActivityId(), incident.getCauseIncidentId(),
+              incident.getRootCauseIncidentId());
+      projection.waits().add(
+          wait(
+              instance, elementId, activation,
+              new IncidentDetail(
+                  new IncidentTimerSubject(deadlineMs, recurrence), seen.size(), incidentsCancellable),
+              handle));
+    }
+    // Only a failed Timer job enters the incident evidence, so a scenario whose Timers never fail keeps its evidence.
+    if (timer.getExceptionMessage() != null || raw != null) {
+      projection.incidents().add(
+          new IncidentJob(
+              timer.getId(), timer.getRetries(), executable, true, timer.getProcessInstanceId(), elementId, raw));
     }
   }
 
@@ -494,7 +540,7 @@ final class CibSevenOpenWaitProjector {
       projection.waits().add(
           wait(
               instance, elementId, activation, ActivationRole.JOB,
-              new IncidentDetail(null, new IncidentJobSubject(dueMs), seen.size(), incidentsCancellable), handle));
+              new IncidentDetail(new IncidentJobSubject(dueMs), seen.size(), incidentsCancellable), handle));
     }
     projection.incidents().add(
         new IncidentJob(
