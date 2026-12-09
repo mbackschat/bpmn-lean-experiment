@@ -59,19 +59,29 @@ structure Transition where
   activated : List OccurrenceKey := []
   instances : List InstanceFact := []
 
-/-- The `asyncBefore` and `asyncAfter` marks of the occurrence `key`: a Multi-Instance Activity's envelope marks its
-body, and its loop characteristics mark each instance (CIB-EXT-0027, `BpmnParse#parseMultiInstanceLoopCharacteristics`). -/
+/-- The `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses: a Multi-Instance
+Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
+`BpmnParse#parseMultiInstanceLoopCharacteristics`). A mark a job stands for (PLAN:J design D) is none: an arrival by a
+flow leaves the `asyncBefore` job in place of the begin, so the element begins only in the job's run, and a completion
+that leaves by a flow leaves the `asyncAfter` jobs, so nothing past it runs in the closure; the job's run is a
+transaction of its own. An element with no incoming flow begins without a job, and one with no outgoing flow leaves
+none, so their marks stay. -/
 def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=
-  match (program.element? key.element).bind (·.envelope?) with
+  match program.element? key.element with
   | none => (false, false)
-  | some envelope =>
-    match key.role, envelope.multiInstance with
-    | .multiInstanceBody, _ => (envelope.asyncBefore, envelope.asyncAfter)
-    -- CIB skips loop marks on a compensation handler (`BpmnParse.java:2416`); admission refuses a Multi-Instance
-    -- handler (`compensation.handlerMultiInstance`).
-    | .element, some loop => (loop.asyncBefore, loop.asyncAfter)
-    | .element, none => (envelope.asyncBefore, envelope.asyncAfter)
-    -- A job's anchor carries no asynchronous mark of its element.
-    | .job, _ => (false, false)
+  | some element =>
+    match element.envelope? with
+    | none => (false, false)
+    | some envelope =>
+      match key.role, envelope.multiInstance with
+      | .multiInstanceBody, _ => (envelope.asyncBefore, envelope.asyncAfter)
+      -- CIB skips loop marks on a compensation handler (`BpmnParse.java:2416`); admission refuses a Multi-Instance
+      -- handler (`compensation.handlerMultiInstance`).
+      | .element, some loop => (loop.asyncBefore, loop.asyncAfter)
+      | .element, none =>
+        (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
+          envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty))
+      -- A job's anchor carries no asynchronous mark of its element.
+      | .job, _ => (false, false)
 
 end Kernel

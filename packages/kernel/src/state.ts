@@ -376,8 +376,9 @@ export type RefIndex = OrderedMap<OccurrenceKey, OccurrenceId>;
 
 /**
  * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
- * completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel reads the
- * marks only here and where an effect records its issuer (`asyncBefore` in `feature/work.ts`).
+ * completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
+ * micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`asyncBefore` in
+ * `feature/work.ts`).
  */
 export function crossed(program: Program, state: State): boolean {
   const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>

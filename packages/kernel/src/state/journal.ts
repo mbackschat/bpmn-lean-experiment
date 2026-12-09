@@ -4,7 +4,10 @@
  * marks an occurrence carries and the activation counter that numbers a key's activation. Part of `state.ts`, which
  * re-exports it.
  */
-import { type DefinitionRef, elementEnvelope, programElement, type ElementId, type FlowId, type Program } from "../il/types.js";
+import {
+  type DefinitionRef, elementEnvelope, elementIncoming, elementJobAfter, elementJobBefore, elementOutgoing, programElement,
+  type ElementId, type FlowId, type Program,
+} from "../il/types.js";
 import { activationRoleIsElement, activationRoleIsJob, type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
 import { type InputTag } from "./wait.js";
 
@@ -64,15 +67,23 @@ export function instanceFacts(facts: { readonly instances?: readonly InstanceFac
 }
 
 /**
- * The `asyncBefore` and `asyncAfter` marks of the occurrence `key`: a Multi-Instance Activity's envelope marks its body,
- * and its loop characteristics mark each instance (CIB-EXT-0027, `BpmnParse#parseMultiInstanceLoopCharacteristics`).
+ * Lean's `marks`: the `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses: a
+ * Multi-Instance Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
+ * `BpmnParse#parseMultiInstanceLoopCharacteristics`). A mark a job stands for (PLAN:J design D) is none, as the job's run
+ * is a transaction of its own; an element with no incoming flow begins without a job, and one with no outgoing flow
+ * leaves none, so their marks stay.
  */
 export function marks(program: Program, key: OccurrenceKey): readonly [boolean, boolean] {
   const found = programElement(program, key.element);
   const envelope = found === null ? null : elementEnvelope(found);
   // A job's anchor carries no asynchronous mark of its element.
-  if (envelope === null || activationRoleIsJob(key.role)) return [false, false];
+  if (found === null || envelope === null || activationRoleIsJob(key.role)) return [false, false];
   // CIB skips loop marks on a compensation handler (`BpmnParse.java:2416`); admission refuses a Multi-Instance handler.
   const loop = activationRoleIsElement(key.role) ? envelope.multiInstance : null;
-  return loop === null ? [envelope.asyncBefore, envelope.asyncAfter] : [loop.asyncBefore, loop.asyncAfter];
+  if (loop !== null) return [loop.asyncBefore, loop.asyncAfter];
+  if (!activationRoleIsElement(key.role)) return [envelope.asyncBefore, envelope.asyncAfter];
+  return [
+    envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
+    envelope.asyncAfter && !(elementJobAfter(found) && elementOutgoing(found).length > 0),
+  ];
 }
