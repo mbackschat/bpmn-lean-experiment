@@ -193,6 +193,26 @@ test("compares an effect wait's arguments only when neither side is retained CIB
     DisagreementKind.ObservationValue);
 });
 
+test("compares a continuation job's role, due time and incident subject against retained CIB evidence (CIB-OP-0008)", () => {
+  const job = (role: string | null, dueMs: number, incident: boolean) => recut([{
+    id: { processInstanceId: "Instance_1", elementId: "Prepare", activation: 1, ...(role === null ? {} : { role }) },
+    definition: null,
+    input: incident ? "command" : "timerFire",
+    detail: incident ? { kind: "incident", job: { dueMs }, generation: 1, cancellable: true } : { kind: "job", dueMs },
+  }], null);
+  for (const incident of [false, true]) {
+    assert.equal(compareTargetResults(evidence(job("job", 5, incident)), [kernel(job("job", 5, incident))]).kind, ComparisonKind.Agreement);
+    // Seeded mutants: the job read as its element's own occurrence or as a Multi-Instance body's, or opened at another time.
+    for (const [mutant, path] of [
+      [job(null, 5, incident), "trace[2].openWaits[0].id.role"],
+      [job("multiInstanceBody", 5, incident), "trace[2].openWaits[0].id.role"],
+      [job("job", 6, incident), `trace[2].openWaits[0].detail.${incident ? "job." : ""}dueMs`],
+    ] as const) {
+      assert.equal(disagreementLocation(requireDisagreement(compareTargetResults(evidence(job("job", 5, incident)), [kernel(mutant)]))), path);
+    }
+  }
+});
+
 test("compares a root list of Strings as the runner's stringList only against retained CIB evidence (CIB-OP-0015)", () => {
   const strings = (...values: string[]) => ({ kind: "list", value: values.map((value) => ({ kind: "string", value })) });
   const withRoot = (value: unknown, inputs: ReadonlyArray<unknown> = []) => ({

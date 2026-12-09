@@ -151,11 +151,11 @@ const unobservedValueMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new 
  * The members of a wait detail, by its `kind`, that the runner writes only at the kernel's default: an effect's arguments,
  * which the asynchronous continuation has not mapped yet (CIB-OP-0013), and its Send descriptor; a Signal's reference,
  * as CIB addresses a Signal by name; a Message's correlation criteria and a Conditional's last value, which CIB's
- * subscription does not expose; and a job's or an incident's job subject, which no projected wait has.
+ * subscription does not expose; and an incident's Timer subject, which no projected wait has.
  */
 const unobservedDetailMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
   ["effect", ["arguments", "send"]], ["signal", ["signalRef"]], ["message", ["criteria"]], ["conditional", ["lastValue"]],
-  ["job", ["dueMs"]], ["incident", ["job", "timer"]],
+  ["incident", ["timer"]],
 ]);
 
 /** A value tree, at every depth, without the members of each value its kind lists in `unobservedValueMembers`. */
@@ -166,17 +166,19 @@ function observedValue(json: unknown): unknown {
   return Object.fromEntries(Object.entries(kept).map(([member, value]) => [member, observedValue(value)]));
 }
 
-/** An open wait without the members no CIB observation holds: its role, the called definition's tenant and digest. */
+/**
+ * An open wait without the members no CIB observation holds: the called definition's tenant and digest. Its `role` is
+ * claimed, as the runner tells a continuation job's wait from its element's (CIB-OP-0008).
+ */
 function observedWait(wait: unknown): unknown {
   if (!isJsonRecord(wait)) return wait;
-  const id = isJsonRecord(wait["id"]) ? { id: without(wait["id"], ["role"]) } : {};
   const definition = isJsonRecord(wait["definition"]) ? { definition: without(wait["definition"], ["tenant", "sourceSha256"]) } : {};
   const detail = wait["detail"];
-  if (!isJsonRecord(detail)) return { ...wait, ...id, ...definition };
+  if (!isJsonRecord(detail)) return { ...wait, ...definition };
   const effect = detail["kind"] === "incident" && isJsonRecord(detail["effect"])
     ? { effect: without(detail["effect"], ["arguments", "send"]) }
     : {};
-  return { ...wait, ...id, ...definition, detail: { ...without(detail, unobservedDetailMembers.get(detail["kind"]) ?? []), ...effect } };
+  return { ...wait, ...definition, detail: { ...without(detail, unobservedDetailMembers.get(detail["kind"]) ?? []), ...effect } };
 }
 
 /**
