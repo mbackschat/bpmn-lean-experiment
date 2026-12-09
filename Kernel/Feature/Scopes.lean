@@ -44,9 +44,12 @@ def implicitStart (ctx : Ctx) (scope : ElementId) : Except Failure (List Element
     else if child.activity?.isSome || child.scope?.isSome then .ok (begun ++ [child.header.id])
     else .error (.unsupported "scope-implicit-start")) []
 
+/-- Enter the Scope's occurrence with its input mappings as locals, or, where a Data Association's source is
+unavailable, do what `unavailable` says. -/
 def enter (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence) (entry : ScopeEntry)
-    (state : State) : Outcome := do
-  let locals ← ctx.requireMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
+    (unavailable : Outcome) (state : State) : Outcome := do
+  let some locals ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
+    | unavailable
   let (state, scope) := state.enterScope header.id occurrence.scope locals (some occurrence.id)
   let state :=
     if payload.envelope.boundaries.isEmpty || payload.envelope.multiInstance.isSome then state
@@ -69,8 +72,8 @@ start does not apply (`Feature.Subscriptions.startInterrupts`). -/
 def arriveScope (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence) (entry : ScopeEntry)
     (state : State) : Outcome :=
   match payload.kind with
-  | .embedded => enter ctx header payload occurrence entry state
-  | .transaction _ => enter ctx header payload occurrence entry state
+  | .embedded => enter ctx header payload occurrence entry (.ok (state.hold occurrence)) state
+  | .transaction _ => enter ctx header payload occurrence entry (.ok (state.hold occurrence)) state
   | .eventSubProcess _ _ =>
     if occurrence.incoming.isSome then .error (.semanticFailure .invariant "flow-into-event-subprocess")
     else
@@ -82,7 +85,9 @@ def arriveScope (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurren
             (state.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope
               (occurrence.id :: entry.inner.toList)
           else state
-        enter ctx header payload occurrence entry cleared
+        enter ctx header payload occurrence entry
+          -- dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
+          (.error (.unsupported "event-subprocess-input-unavailable")) cleared
 
 /-- An idle Scope's outputs read its own variables, then the parent's chain they are written into
 (`Ctx.outputReads`). -/

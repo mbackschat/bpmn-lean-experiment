@@ -450,6 +450,7 @@ theorem startsOps : Laws.Starts.StartsOps (Laws.State.WellFormed program) where
 
 /-- Scopes' operations record (`Laws.Scopes.ScopesOps`) of `WellFormed`. -/
 theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program) where
+  hold _ _ formed member := hold_wellFormed formed member
   owner _ _ _ formed member owned link := owner_begun formed member owned link
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   disarm _ host formed := Laws.State.disarm_wellFormed formed host

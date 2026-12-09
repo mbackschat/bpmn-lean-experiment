@@ -47,7 +47,7 @@ import {
   semanticFailure, ownVariables,
 } from "../state.js";
 import {
-  clearInside, ctxOutputReads, ctxPositionLe, ctxRequireMappings, ctxRequireMappingsWith, evalContext, withdrawHost, type Ctx,
+  clearInside, ctxEvaluateMappings, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, evalContext, hold, withdrawHost, type Ctx,
   type ScopeEntry,
 } from "../hooks.js";
 
@@ -98,9 +98,12 @@ function implicitStart(ctx: Ctx, scope: ElementId): Result<readonly ElementId[]>
   return committed(begun);
 }
 
-function enter(ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State): Outcome {
-  const locals = ctxRequireMappings(ctx, evalContext(state, ctx.program, occurrence.scope), payload.envelope.inputs);
+function enter(
+  ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, unavailable: () => Outcome, state: State,
+): Outcome {
+  const locals = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), payload.envelope.inputs);
   if (!locals.ok) return locals;
+  if (locals.value === null) return unavailable();
   const [entered, scope] = enterScope(state, header.id, occurrence.scope, locals.value, occurrence.id);
   const armed = payload.envelope.boundaries.length === 0 || payload.envelope.multiInstance !== null
     ? entered
@@ -130,14 +133,16 @@ export function arriveScope(ctx: Ctx, header: Header, payload: ScopePayload, occ
   switch (kind.tag) {
     case ScopeKindTag.Embedded:
     case ScopeKindTag.Transaction:
-      return enter(ctx, header, payload, occurrence, entry, state);
+      return enter(ctx, header, payload, occurrence, entry, () => committed(hold(state, occurrence)), state);
     case ScopeKindTag.EventSubProcess: {
       if (occurrence.incoming !== null) return semanticFailure(SemanticCause.Invariant, "flow-into-event-subprocess");
       const read = ctx.eventStart(payload);
       if (read === null) return semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start-reading");
       const keep = entry.inner === null ? [occurrence.id] : [occurrence.id, entry.inner];
       const cleared = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
-      return enter(ctx, header, payload, occurrence, entry, cleared);
+      return enter(ctx, header, payload, occurrence, entry,
+        // dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
+        () => failed(FailureTag.Unsupported, "event-subprocess-input-unavailable"), cleared);
     }
   }
   return assertNever(kind);

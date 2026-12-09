@@ -26,7 +26,6 @@ import {
   type CallWork,
   type CalledProcess,
   type Header,
-  type VariableCopy,
   copiedMappings,
   mappingExpression,
 } from "../../il/types.js";
@@ -44,7 +43,6 @@ import {
   leaveOutgoing,
   signal,
   type Binding,
-  type EvalContext,
   type Occurrence,
   type Outcome,
   type Result,
@@ -56,20 +54,7 @@ import {
   scopeOf,
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
-import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, evalContext, type Ctx } from "../../hooks.js";
-
-/**
- * Evaluate a Call's copy list against `variables`, each value copy by its dialect (`ctxEvaluateMappings`); its
- * `variables="all"` entries are refused at admission (`work.call.propagateAll`). A Data Association's unavailable source
- * makes the set unavailable, which the state cannot hold at a Call yet, so the step is refused as `unsupported` with
- * `unavailable` (dynamic-only, since whether a source variable is set depends on the run).
- */
-function copy(ctx: Ctx, unavailable: string, context: EvalContext, copies: readonly VariableCopy[]): Result<readonly Binding[]> {
-  const evaluated = ctxEvaluateMappings(ctx, context, copiedMappings(copies));
-  if (!evaluated.ok) return evaluated;
-  // dynamic-only(via copy): whether a source is set is the run's data
-  return evaluated.value === null ? failed(FailureTag.Unsupported, unavailable) : committed(evaluated.value);
-}
+import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRequireMappings, evalContext, hold, type Ctx } from "../../hooks.js";
 
 /**
  * The called process the Call on `header`'s element names, the one its selector admits at its caller's deployment
@@ -101,9 +86,13 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
  * identifier embeds its caller's and the Call's activation (`calledInstanceId`), so a deep enough chain of Calls
  * outgrows `Bounds.instanceIdentityBytes` (OD14) and is refused before anything is evaluated, by the identifier its
  * activation's provisional number gives (`ctxNameText`, measured by `ctxNameFits`): exact under `declarationDepthFirst`;
- * under `orderInvariant` the commit refuses what a higher number adds (`boundIdentities`).
+ * under `orderInvariant` the commit refuses what a higher number adds (`boundIdentities`). A Data Association whose
+ * source is unavailable makes the Call's InputSet unavailable (BPMN 2.0.2 §10.4.2), so the Call is held as the state
+ * `arrived` its arrival began from, before anything changes: the called instance is created at its release (§13.3.4).
  */
-export function invoke(ctx: Ctx, header: Header, payload: ActivityPayload, work: CallWork, occurrence: Occurrence, state: State): Outcome {
+export function invoke(
+  ctx: Ctx, header: Header, payload: ActivityPayload, work: CallWork, occurrence: Occurrence, arrived: State, state: State,
+): Outcome {
   const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
   if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): an identifier grows with its chain of Calls
@@ -111,9 +100,9 @@ export function invoke(ctx: Ctx, header: Header, payload: ActivityPayload, work:
   const process = calledProcess(ctx, header, work);
   if (!process.ok) return process;
   const children = programProcessChildren(ctx.program, process.value);
-  // dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
-  const inputs = copy(ctx, "call-input-unavailable", evalContext(state, ctx.program, occurrence.scope), work.inputs);
+  const inputs = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), copiedMappings(work.inputs));
   if (!inputs.ok) return inputs;
+  if (inputs.value === null) return committed(hold(arrived, occurrence));
   const businessKey = ctxEvaluateBusinessKey(
     ctx, evalContext(state, ctx.program, occurrence.scope), "call-business-key-type", work.businessKeys.at(-1) ?? null);
   if (!businessKey.ok) return businessKey;
@@ -137,8 +126,7 @@ export function returnFromCall(
   owner: Occurrence,
   state: State,
 ): Outcome {
-  // dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
-  const outputs = copy(ctx, "call-output-unavailable", evalContext(state, ctx.program, root.id), work.outputs);
+  const outputs = ctxRequireMappings(ctx, evalContext(state, ctx.program, root.id), copiedMappings(work.outputs));
   if (!outputs.ok) return outputs;
   return committed(signal(state, completeSignal(owner.id, leaveOutgoing, outputs.value, WriteRule.Outward)));
 }

@@ -477,27 +477,31 @@ theorem findSome?_start {children : List Element} {start : Header}
       exact ⟨child, inside, by rw [Laws.Step.start?_header typed]⟩
     · cases picked
 
-/-- A Call's invocation keeps `inv`: it enters the called root, arms its boundaries or not, then queues the root's
-Event Sub-Process arming and its none start's begin. -/
+/-- A Call's invocation keeps `inv`: it holds the occurrence as it arrived, or enters the called root, arms its
+boundaries or not, then queues the root's Event Sub-Process arming and its none start's begin. -/
 theorem invoke_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header}
-    {payload : ActivityPayload} {work : CallWork} {occurrence : Occurrence} {state after : State} (holds : inv state)
+    {payload : ActivityPayload} {work : CallWork} {occurrence : Occurrence} {arrived state after : State}
+    (arrivedHolds : inv arrived) (arrivedMember : occurrence ∈ arrived.occurrences) (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (role : occurrence.role = .element)
     (isActivity : ((ctx.program.element? occurrence.element).bind (·.activity?)).isSome)
     (unowned : ∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id)
     (named : header.id = occurrence.element)
-    (ran : Feature.Work.Call.invoke ctx header payload work occurrence state = .ok after) : inv after := by
+    (ran : Feature.Work.Call.invoke ctx header payload work occurrence arrived state = .ok after) : inv after := by
   unfold Feature.Work.Call.invoke at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran
-  all_goals have listed := calledProcess_mem (by assumption)
-  all_goals have top := findSome?_start (by assumption)
-  · exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top (fun current => current)
-      fun _ held _ => ⟨held, rfl, rfl⟩
-  · exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top (fun current => current.signal
-      (.arm occurrence.id header.id occurrence.scope)) fun _ held present =>
-        ⟨ops.arm _ _ _ held present begun named, (ops.kept _ _).2,
-          (congrArg (fun t : State => t.slots.instances) (Laws.State.signal_eq _ _)).trans rfl⟩
+  all_goals first
+    | exact ops.hold _ _ arrivedHolds arrivedMember
+    | (have listed := calledProcess_mem (by assumption)
+       have top := findSome?_start (by assumption)
+       first
+         | exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top (fun current => current)
+             fun _ held _ => ⟨held, rfl, rfl⟩
+         | exact called_keeps ops holds member begun role isActivity unowned _ _ _ listed _ top
+             (fun current => current.signal (.arm occurrence.id header.id occurrence.scope)) fun _ held present =>
+               ⟨ops.arm _ _ _ held present begun named, (ops.kept _ _).2,
+                 (congrArg (fun t : State => t.slots.instances) (Laws.State.signal_eq _ _)).trans rfl⟩)
 
 /-- `Hooks.arriveActivity` keeps `inv` for a begun occurrence that owns no scope occurrence yet. -/
 theorem arriveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
@@ -519,7 +523,7 @@ theorem arriveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
         (enterLocal_keeps ops holds member begun named).2.1 begun unstarted role named)
     | exact evaluateDecision_keeps ops (enterLocal_keeps ops holds member begun named).1
         (enterLocal_keeps ops holds member begun named).2.1 begun ran
-    | exact invoke_keeps ops (enterLocal_keeps ops holds member begun named).1
+    | exact invoke_keeps ops holds member (enterLocal_keeps ops holds member begun named).1
         (enterLocal_keeps ops holds member begun named).2.1 begun role (by rw [activity]; rfl)
         (fun root inside _ => unowned root ((enterLocal_keeps ops holds member begun named).2.2 root inside ‹_›)) named ran
 
@@ -548,20 +552,6 @@ theorem work_call {work : Work} {call : CallWork} (named : work.call? = some cal
   | script _ => rw [Laws.IL.call?_script] at named; cases named
   | rule _ => rw [Laws.IL.call?_rule] at named; cases named
 
-/-- A Call's copy list copied is its value copies evaluated, all available. -/
-theorem copy_ok {ctx : Ctx} {unavailable : String} {context : EvalContext} {copies : List VariableCopy}
-    {bindings : List (String × Value)} (copied : Feature.Work.Call.copy ctx unavailable context copies = .ok bindings) :
-    ctx.evaluateMappings context (copiedMappings copies) = .ok (some bindings) := by
-  unfold Feature.Work.Call.copy at copied
-  simp only [bind, Except.bind] at copied
-  split at copied
-  · cases copied
-  · rename_i evaluated
-    split at copied
-    · cases copied
-      exact evaluated
-    · cases copied
-
 /-- An arrival at a Call holds its occurrence while its InputSet is unavailable, or enters the Activity's inputs as its
 own scope occurrence (`Feature.Work.enterLocal`) and invokes the called instance: it enters the called root with the
 Call's inputs evaluated against what the Call's scope occurrence then sees, arms the Call's boundaries or not, and
@@ -587,14 +577,15 @@ theorem arriveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
     · split at ran
       · cases ran
       · rename_i inputs _ _
-        refine .inr ⟨inputs, Feature.Work.enterLocal header inputs occurrence state, ?_⟩
         unfold Feature.Work.Call.invoke at ran
         simp only [bind, Except.bind] at ran
         repeat' split at ran
         all_goals first | (cases ran; done) | skip
         all_goals cases ran
-        · exact ⟨_, _, _, _, rfl, copy_ok (by assumption), _, .inl rfl, rfl⟩
-        · exact ⟨_, _, _, _, rfl, copy_ok (by assumption), _, .inr rfl, rfl⟩
+        all_goals first
+          | exact .inl ⟨_, rfl⟩
+          | exact .inr ⟨inputs, _, _, _, _, _, rfl, by assumption, _, .inl rfl, rfl⟩
+          | exact .inr ⟨inputs, _, _, _, _, _, rfl, by assumption, _, .inr rfl, rfl⟩
     · cases ran
       exact .inl ⟨_, rfl⟩
 

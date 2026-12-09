@@ -13,8 +13,8 @@ import { test } from "node:test";
 import { decodeProgram, hostViewJson, valuesOf } from "./lean-paired.ts";
 
 import {
-  activity, append, base, boundary, end, errorTrigger, flow, gateway, juel, mapping, scope, serviceWork, start, userWork,
-  variable, wired, withFlows, withOptions,
+  activity, append, base, boundary, callWork, catchEvent, definitionRef, duration, end, errorTrigger, flow, gateway, juel, mapping, scope,
+  serviceWork, start, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { committedState, driveFrom, instance } from "./compensation-support.ts";
@@ -97,6 +97,57 @@ test("a deletion of a name the held occurrence reads releases it, an empty relea
   assert.equal(held, 1);
   assert.equal(releases(journal).length, 1);
   assert.deepEqual(activated(journal), []);
+});
+
+test("a held Sub-Process is released by a write of its input's source and enters its children", () => {
+  const region = scope("R", "embedded", {}, { inputs: reads("missing") });
+  const program = forked(region, [start("RS", null, [], "R"), activity("RT", userWork(), {}, "R"), end("RE", "none", "R")],
+    [flow("r1", "RS", "RT"), flow("r2", "RT", "RE")]);
+  assert.deepEqual(run(program, []).open, ["W"]);
+  const { open, journal } = run(program, [], write("W", [["missing", str("here")]]));
+  assert.deepEqual(open, ["RT", "W"]);
+  assert.deepEqual(activated(journal), [key("R")]);
+});
+
+/** `forked` with the Call `held` of the process `Called`, `CS -> CT -> CE`, which waits in the User Task `CT`. */
+function calling(held: Json, extra: Json[] = [], extraFlows: Json[] = [], writer = "W"): Json {
+  const program = forked(held, [start("CS"), activity("CT", userWork()), end("CE"), ...extra],
+    [flow("c1", "CS", "CT"), flow("c2", "CT", "CE"), ...extraFlows], writer);
+  return wired({
+    ...program,
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [] }],
+  });
+}
+
+test("a held Call is released by a write of its input's source and starts its called instance", () => {
+  const program = calling(activity("T", callWork({ inputs: [mapping("memo", variable("missing"), "dataAssociation")] })));
+  assert.deepEqual(run(program, []).open, ["W"]);
+  const { open, journal } = run(program, [], write("W", [["missing", str("here")]]));
+  assert.deepEqual(open, ["CT", "W"]);
+  assert.deepEqual(activated(journal), [key("T")]);
+});
+
+test("a held Call's Timer boundary is armed at its release, so it counts from the release", () => {
+  const timed = activity("T", callWork({ inputs: [mapping("memo", variable("missing"), "dataAssociation")] }), {
+    boundaries: [boundary("D", duration("PT30S"))],
+  });
+  // The writer's branch waits in the `PT10S` Timer catch `C` before `W`, so the write comes at 10 s.
+  const program = calling(timed, [catchEvent("C", duration("PT10S"))], [flow("cw", "C", "W")], "C");
+  const fire = { kind: "timerFire", occurrence: at("C"), logicalTimeMs: 10_000 };
+  const { state } = run(program, [], fire, write("W", [["missing", str("here")]]));
+  const deadlines = valuesOf(state.openItems).flatMap((item) =>
+    item.element === "D" ? [(JSON.parse(JSON.stringify(item.kind)) as { detail: { deadlineMs: number } }).detail.deadlineMs] : []);
+  assert.deepEqual(deadlines, [40_000]);
+});
+
+test("a release whose arrival fails fails the writing input", () => {
+  // `T`'s business key reads the Integer `key`, which `CalledBusinessKey.evaluated` refuses once the release begins it.
+  const keyed = callWork({ inputs: [mapping("memo", variable("missing"), "dataAssociation")], businessKeys: [variable("key")] });
+  const program = withOptions(calling(activity("T", keyed)), { ...rootWrites, calledBusinessKey: "evaluated" });
+  const integer = [{ name: "key", value: { kind: "integer", value: 7 } }];
+  assert.deepEqual(run(program, integer).open, ["W"]);
+  const outcome = driveFrom(program, integer, write("W", [["missing", str("here")]]));
+  assert.deepEqual(JSON.parse(JSON.stringify(outcome)), { ok: false, failure: { tag: "rolledBack", code: "call-business-key-type" } });
 });
 
 test("W11: an interrupting Conditional boundary fired by the write that would release a held occurrence inside its host wins", () => {
