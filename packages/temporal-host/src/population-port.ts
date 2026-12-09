@@ -51,7 +51,7 @@ import {
   reachOccurrence,
   refusesSignalVariables,
   compactRegistryCurrent,
-  compactRegistryCurrentIds,
+  compactRegistryCount,
   compactRegistryWith,
   emptyCompactRegistry,
   registerSummary,
@@ -352,7 +352,27 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const summarized: DeploymentSummary = { ...summary, deploymentId, versions, deployedAtMs: atMs };
     return { summary: toWire(summarized), key: summary.key, versions, registry: toWire(compactRegistryWith(compact, summarized)) };
   },
-  currentDeployments: (registry) => compactRegistryCurrentIds(decode<CompactRegistry>(registry)),
+  registryReads: (candidate) => {
+    const summary = decode<DeploymentSummary>(candidate);
+    return { keys: [...new Set([summary.key, ...summary.keys])], names: [...new Set(summary.messageStartNames)] };
+  },
+  summaryKey: (summary) => decode<DeploymentSummary>(summary).key,
+  projectedRegistry: (readings, records) => toWire({
+    counts: records.flatMap((record) => record.count === 0 ? [] : [[record.key, record.count] as const]),
+    current: records.flatMap((record) => record.current === null ? []
+      : [{ deploymentId: record.current.deploymentId, key: record.key, messageStartNames: record.current.messageStartNames }]),
+    readings: decode<CompactRegistry>(readings).readings,
+  } satisfies CompactRegistry),
+  registryRecords: (registry) => {
+    const compact = decode<CompactRegistry>(registry);
+    const keys = [...new Set([...compact.counts.map(([key]) => key), ...compact.current.map((entry) => entry.key)])];
+    return keys.map((key) => {
+      const current = compactRegistryCurrent(compact, key);
+      return { key, count: compactRegistryCount(compact, key),
+        current: current === null ? null : { deploymentId: current.deploymentId, messageStartNames: current.messageStartNames } };
+    });
+  },
+  readingsOf: (registry) => toWire({ ...emptyCompactRegistry, readings: decode<CompactRegistry>(registry).readings }),
   currentOf: (registry, key) => compactRegistryCurrent(decode<CompactRegistry>(registry), key)?.deploymentId ?? null,
   publicationRefusal: (registry, command) => {
     const issued = decode<Command>(command);

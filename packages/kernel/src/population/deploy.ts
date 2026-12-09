@@ -267,11 +267,6 @@ export function compactRegistryCurrent(registry: CompactRegistry, key: string): 
   return registry.current.find((summary) => summary.key === key) ?? null;
 }
 
-/** The current deployments' ordinals, in deploy order. */
-export function compactRegistryCurrentIds(registry: CompactRegistry): readonly number[] {
-  return registry.current.map((summary) => summary.deploymentId);
-}
-
 /**
  * `counts` with one more deployment containing each of `keys`: a held key counts once more, however often `keys` lists
  * it, and a new key starts at one.

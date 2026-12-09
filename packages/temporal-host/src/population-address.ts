@@ -78,6 +78,10 @@ export function registryShardOf(key: string, shards: number): number {
   return Number.parseInt(sha256(canonicalJson(["registryShard", key])).slice(0, 8), 16) % shards;
 }
 
+export function keyShardWorkflowId(population: string, shard: number): string {
+  return `bpmn-keys-sha256:${sha256(canonicalJson(["populationKeys", population, shard]))}`;
+}
+
 export function registryShardWorkflowId(population: string, shard: number): string {
   return `bpmn-registry-sha256:${sha256(canonicalJson(["populationRegistry", population, shard]))}`;
 }

@@ -17,6 +17,7 @@ const timerLedger = await import(new URL("../dist/population-timers.js", import.
 const { MemoryPopulation, heldChains } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
   typeof import("../src/population-memory.ts");
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
+const keys = await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
 const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
 const answer = await import(new URL("../dist/population-answer.js", import.meta.url).href) as typeof import("../src/population-answer.ts");
@@ -172,4 +173,63 @@ test("the 4,097th deployment of a population is refused with the deployment coun
   assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
   assert.deepEqual(memory.deploy("over", "d", programs[0]!, populationCapacity.deployments), { refused: population.deploymentCapacityCode });
   assert.deepEqual(memory.requested("r0"), { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 }, "the first request answers again");
+});
+
+/**
+ * The process of a distinct key of `length` characters for each index (`plainXml`), read once and keyed by
+ * substitution: reading thousands of models would cost the witness more than the ingress does.
+ */
+async function keyedPrograms(length: number): Promise<(index: number) => Program> {
+  const placeholder = "K".repeat(length);
+  const read = await readKernelProgram({
+    bytes: new TextEncoder().encode(plainXml(placeholder)), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+  }, kernelProfileOptions([]));
+  if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
+  const wire = JSON.stringify(read.program);
+  return (index) => kernelPort.decodeProgram(JSON.parse(wire.replaceAll(placeholder, `P${String(index).padStart(length - 1, "0")}`)) as JsonValue);
+}
+
+/** `memory` with 4,096 deployments of distinct keys of `length` characters, each answered with its ordinal. */
+async function distinctKeys(length: number, memory = hourlyPopulation(frame.continuationBytes)) {
+  const keyed = await keyedPrograms(length);
+  for (let index = 0; index < populationCapacity.deployments; index += 1) {
+    const answer = memory.deploy(`r${String(index)}`, "d", keyed(index), index);
+    assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer)}`);
+  }
+  return { memory, keyed };
+}
+
+// The ingress keeps the current deployments' ordinals and the registry's readings, never a key: the key shards hold each
+// key's record, so neither the number of distinct keys nor their length reaches the continuation bound.
+test("4,096 deployments of distinct 36- and 255-character keys reach the deployment count's code, never the continuation bound", async () => {
+  const resting: number[] = [];
+  // 36 characters is a UUID's text; 255 is the width of CIB's `ACT_RE_PROCDEF.KEY_` column.
+  for (const length of [36, 255]) {
+    const { memory, keyed } = await distinctKeys(length);
+    assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
+    assert.deepEqual(memory.deploy("over", "d", keyed(populationCapacity.deployments), populationCapacity.deployments),
+      { refused: population.deploymentCapacityCode });
+    assert.equal(memory.ingress.currentIds.length, populationCapacity.deployments);
+    assert.ok(memory.keyShards.every((shard) => shard.bytes <= keys.keyShardCapacity.bytes));
+    resting.push(carry.restingIngressBytes(frame, memory.ingress));
+  }
+  assert.equal(resting[0], resting[1], "the ingress at rest is the same whatever the keys' length");
+});
+
+test("a key shard whose records would pass its room refuses the deployment with its own code before it takes an ordinal", async () => {
+  // Every record planted in one shard, as a skewed spread would put them.
+  const memory = new MemoryPopulation(binding.populationPort, kernelPort.hostView, populationCapacity.receivers,
+    heldChains(new Map<string, PopulationChain<Program, State>>()), frame, undefined, undefined, () => 0);
+  const keyed = await keyedPrograms(255);
+  let index = 0;
+  let refused: unknown = null;
+  for (; refused === null && index < populationCapacity.deployments; index += 1) {
+    const answer = memory.deploy(`r${String(index)}`, "d", keyed(index), index);
+    if (!("deploymentId" in answer)) refused = answer;
+  }
+  assert.deepEqual(refused, { refused: keys.registryKeysFullCode });
+  assert.ok(index > 400, `${String(index)} keys of 255 characters filled one shard`);
+  assert.equal(memory.ingress.deployments, index - 1, "the refusal took no ordinal");
+  assert.ok(memory.keyShards[0]!.bytes <= keys.keyShardCapacity.bytes);
+  assert.ok("deploymentId" in memory.deploy("again", "d", keyed(0), index), "a new version of a held key still fits");
 });

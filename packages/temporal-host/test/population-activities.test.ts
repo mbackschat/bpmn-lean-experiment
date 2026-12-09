@@ -45,6 +45,9 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   readDeploymentRequest: { population: "p", deploymentRequestId: "request", record: null },
   recordDeploymentRequest: { population: "p", record: { deploymentRequestId: "request", digest: "d", answer: { refused: "x" } } },
   readDeployment: { population: "p", deploymentId: 1 },
+  readKeyShard: { population: "p", shard: 0, ask: { keys: ["k"], names: [] } },
+  keyShardRoom: { population: "p", shard: 0, writes: { keys: [], names: [] } },
+  writeKeyShard: { population: "p", shard: 0, writes: { keys: [], names: [] } },
 };
 
 /** The test's oracle bound on "settles": an Activity that ignores cancellation never does. */

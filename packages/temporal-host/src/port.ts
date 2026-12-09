@@ -228,6 +228,16 @@ export type ReceiverView =
   | { readonly kind: "start"; readonly deploymentId: number; readonly startEvent: string };
 
 /** A population command's definition selector: the current deployment of a key, or one deployment. */
+/**
+ * A process key's record of the compact registry (`Kernel.Population.CompactRegistry`): the number of registered
+ * deployments containing it and, for a root key, its current deployment's entry.
+ */
+export interface KeyRecord {
+  readonly key: string;
+  readonly count: number;
+  readonly current: { readonly deploymentId: number; readonly messageStartNames: readonly string[] } | null;
+}
+
 export type SelectorView = { readonly processKey: string } | { readonly deploymentId: number };
 
 /**
@@ -306,17 +316,37 @@ export interface PopulationPort<P, S, M> {
   readonly identifierBytes: (program: P) => number;
   /** The UTF-8 bytes an instance identity of the program may take at most (`Bounds.instanceIdentityBytes`, OD14). */
   readonly identityBytes: (program: P) => number;
-  /** The compact registry of no deployment (`Kernel.Population.CompactRegistry`). */
+  /**
+   * The compact registry of no deployment (`Kernel.Population.CompactRegistry`). The ingress keeps only a registry's
+   * readings, at most one per Message correlation reading; its key records live in the key shards (`population-keys.ts`).
+   */
   readonly emptyRegistry: Wire;
   /**
-   * The registered summary and its versions, or the kernel's refusal (`deployment.messageStartName`), over the compact
-   * registry of the deployments registered before it; `registry` is that registry with the summary registered.
+   * The process keys and Message start names whose records a registration of the summary `candidate` reads: its root key
+   * and every key it contains, and its root Message start names
+   * (`Kernel.Laws.Population.Deploy.registerSummary_agrees`).
+   */
+  readonly registryReads: (candidate: Wire) => { readonly keys: readonly string[]; readonly names: readonly string[] };
+  /** The root process key of a registered summary, whose record a Timer start check reads. */
+  readonly summaryKey: (summary: Wire) => string;
+  /**
+   * The part of the compact registry the key records `records` hold, with the readings of `readings`: over records read
+   * for a registration's or a Timer start's keys and names, the kernel answers as over the whole registry
+   * (`Kernel.Laws.Population.Deploy.registerSummary_agrees`, `Kernel.Laws.Population.timerStartCheck_agrees`).
+   */
+  readonly projectedRegistry: (readings: Wire, records: readonly KeyRecord[]) => Wire;
+  /** The key records of a compact registry part, each key's count and current entry. */
+  readonly registryRecords: (registry: Wire) => readonly KeyRecord[];
+  /** `registry` holding only its readings. */
+  readonly readingsOf: (registry: Wire) => Wire;
+  /**
+   * The registered summary and its versions, or the kernel's refusal (`deployment.messageStartName`), over the part of
+   * the compact registry of the deployments registered before it that the registration reads (`registryReads`);
+   * `registry` is that part with the summary registered.
    */
   readonly registerSummary: (registry: Wire, deploymentId: number, candidate: Wire, atMs: number) =>
     { readonly summary: Wire; readonly key: string; readonly versions: readonly (readonly [string, number])[]; readonly registry: Wire } |
     { readonly refused: string };
-  /** The current deployments' ordinals, in deploy order. */
-  readonly currentDeployments: (registry: Wire) => readonly number[];
   /** The ordinal of the deployment current for `key`, `null` when none registered it. */
   readonly currentOf: (registry: Wire, key: string) => number | null;
   /**

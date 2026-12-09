@@ -93,8 +93,8 @@ export {
 } from "./population/signals.js";
 export { conditionalStartVerdict, type ConditionalStartVerdict } from "./population/conditions.js";
 export {
-  compactRegistryCount, compactRegistryCurrent, compactRegistryCurrentIds, compactRegistryOf, compactRegistryProject, compactRegistryWith,
-  deploy, deploymentSummary, emptyCompactRegistry, registerSummary, type CompactRegistry, type CurrentEntry, type DeploymentSummary,
+  compactRegistryCount, compactRegistryCurrent, compactRegistryOf, compactRegistryProject, compactRegistryWith, deploy, deploymentSummary,
+  emptyCompactRegistry, registerSummary, type CompactRegistry, type CurrentEntry, type DeploymentSummary,
 } from "./population/deploy.js";
 export { timerInstanceId, timerOccurrences, timerStartCheck } from "./population/timers.js";
 export {

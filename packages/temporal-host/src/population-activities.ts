@@ -18,6 +18,7 @@ import {
   deliveryUpdateId,
   deploymentWorkflowId,
   emitUpdateId,
+  keyShardWorkflowId,
   populationIngressWorkflowId,
   processInstanceWorkflowId,
   registryShardOf,
@@ -26,15 +27,18 @@ import {
 import { PopulationClient } from "./population-client.js";
 import {
   deploymentWorkflowType,
+  keyShardWorkflowType,
   registryShardWorkflowType,
   type Answer,
   type DeploymentArgs,
   type HeldIntents,
+  type KeyShardArgs,
   type PopulationActivities,
   type PopulationIngressArgs,
   type RegistryShardArgs,
   type ScanRequest,
 } from "./population-contract.js";
+import { emptyKeyShard, keyShardRoom, noRecords } from "./population-keys.js";
 import { emptyShard, lookupAll, registryCapacity, shardRequestRoom, type RegistryLookup } from "./population-registry.js";
 import { readPages } from "./capacity.js";
 import { drainingCodes } from "./population.js";
@@ -47,6 +51,9 @@ import {
   deploymentSummaryQuery,
   emitSettledUpdate,
   emitWakeUpdate,
+  keyShardReadQuery,
+  keyShardRoomQuery,
+  keyShardWriteUpdate,
   pendingIntentsQuery,
   populationDeliverUpdate,
   populationEmitUpdate,
@@ -90,6 +97,11 @@ function ingress(client: Client, population: string) {
 
 type ScanAction = ScanRequest["action"];
 type RegistryShard = (args: RegistryShardArgs) => Promise<void>;
+type KeyShard = (args: KeyShardArgs) => Promise<void>;
+
+function keyShardHandle(client: Client, population: string, shard: number) {
+  return client.workflow.getHandle<KeyShard>(keyShardWorkflowId(population, shard));
+}
 
 function shardHandle(client: Client, population: string, shard: number) {
   return client.workflow.getHandle<RegistryShard>(registryShardWorkflowId(population, shard));
@@ -208,6 +220,9 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     readDeploymentRequest: settling(activities.readDeploymentRequest),
     recordDeploymentRequest: settling(activities.recordDeploymentRequest),
     readDeployment: settling(activities.readDeployment),
+    readKeyShard: settling(activities.readKeyShard),
+    keyShardRoom: settling(activities.keyShardRoom),
+    writeKeyShard: settling(activities.writeKeyShard),
   };
 }
 
@@ -305,6 +320,24 @@ export function createPopulationActivities(): PopulationActivities {
     },
     readDeployment: async (request) => unlessGone(() => Context.current().client.workflow
       .getHandle(deploymentWorkflowId(request.population, request.deploymentId)).query(deploymentSummaryQuery)),
+    readKeyShard: async (request) => await unlessGone(() => keyShardHandle(Context.current().client, request.population, request.shard)
+      .query(keyShardReadQuery, request.ask)) ?? noRecords,
+    keyShardRoom: async (request) => {
+      // A shard that never started is empty; the answer is boxed so its `null`, room found, is not read as gone.
+      const found = await unlessGone(async () => ({ room: await keyShardHandle(Context.current().client, request.population, request.shard)
+        .query(keyShardRoomQuery, request.writes) }));
+      return found === null ? keyShardRoom(emptyKeyShard, request.writes) : found.room;
+    },
+    writeKeyShard: async (request) => {
+      const { client, info } = Context.current();
+      await client.workflow.executeUpdateWithStart(keyShardWriteUpdate, {
+        args: [request.writes],
+        startWorkflowOperation: new WithStartWorkflowOperation<KeyShard>(keyShardWorkflowType, {
+          workflowId: keyShardWorkflowId(request.population, request.shard), taskQueue: info.taskQueue,
+          workflowIdConflictPolicy: "USE_EXISTING", args: [{ population: request.population, shard: request.shard, carried: null }],
+        }),
+      });
+    },
     fireTimerStart: async (request) => {
       const { client, info } = Context.current();
       const population = new PopulationClient(client, info.taskQueue, request.population, request.config);

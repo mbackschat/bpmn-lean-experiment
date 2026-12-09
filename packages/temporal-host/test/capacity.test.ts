@@ -184,8 +184,8 @@ test("an ingress command is refused past the stimulus bound or past the continua
 // the largest answer the Query bound lets a command settle, so a near-full ingress refuses new work rather than fail
 // when an answer lands.
 test("a near-full ingress refuses a command at admission, keeping room for the answer in flight", () => {
-  // The compact registry fills it: state the ledger cannot yield.
-  const state: IngressState = { ...population.emptyIngress, compact: "x".repeat(chainCapacity.continuationBytes - chainCapacity.queryBytes) };
+  // The registry readings fill it: state the ledger cannot yield.
+  const state: IngressState = { ...population.emptyIngress, readings: "x".repeat(chainCapacity.continuationBytes - chainCapacity.queryBytes) };
   assert.ok(ingressBytes(state) >= chainCapacity.continuationBytes - chainCapacity.queryBytes);
   const command = { kind: "broadcast", commandId: "c", variables: [], address: { signalRef: { id: "S", namespace: "urn:t" } } };
   assert.ok(ingressBytes(state) + capacity.canonicalBytes(command) + 200 < chainCapacity.continuationBytes, "the command alone would fit");
@@ -193,7 +193,7 @@ test("a near-full ingress refuses a command at admission, keeping room for the a
   const refused = population.enqueueCommand(frame, state, "c", "broadcast", command, "d", []);
   assert.equal("refused" in refused ? refused.refused : "accepted", carry.ingressContinuationCode);
   // Healthy: nothing changed, and once the state shrinks, the same command is taken.
-  const shrunk = { ...state, compact: "x".repeat(chainCapacity.continuationBytes - chainCapacity.queryBytes - 5_000) };
+  const shrunk = { ...state, readings: "x".repeat(chainCapacity.continuationBytes - chainCapacity.queryBytes - 5_000) };
   assert.ok("ticket" in population.enqueueCommand(frame, shrunk, "c", "broadcast", command, "d", []));
 });
 
@@ -225,7 +225,7 @@ test("the ledger yields its oldest answers to the continuation bound, exactly as
   assert.deepEqual(fitted.ledger, ledger.slice(ledger.length - fitted.ledger.length), "the oldest go first");
   assert.ok(ingressBytes({ ...full, ledger: ledger.slice(ledger.length - fitted.ledger.length - 1) }) > chainCapacity.continuationBytes,
     "one more retained answer would not fit");
-  assert.equal(carry.fittedAtRest(frame, { ...full, compact: "x".repeat(chainCapacity.continuationBytes) }), null, "nothing else yields");
+  assert.equal(carry.fittedAtRest(frame, { ...full, readings: "x".repeat(chainCapacity.continuationBytes) }), null, "nothing else yields");
 });
 
 /** An ingress whose emit of `entries` is in flight and only waits to settle, beside `ledger`. */

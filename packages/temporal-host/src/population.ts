@@ -20,13 +20,14 @@ import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes }
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
+import { registryWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
 import type { DeploymentRequestRecord, RegistryLookup } from "./population-registry.js";
 import {
   consumeTimer, emptyTimerLedger, timerConsumed, timerLedgerEntries, withoutDeployments, type NextOccurrence, type TimerLedger,
 } from "./population-timers.js";
 import type {
   CommandView, JsonValue, MessageScan, OccurrenceId, PopulationPort, WaitAddressView, ReachOutcome, ResolutionParts,
-  SelectorView, Wire,
+  KeyRecord, SelectorView, Wire,
 } from "./port.js";
 
 /** Host restrictions of the ingress, each refused with a stable code, never a meaning of the construct. */
@@ -149,8 +150,12 @@ export type Phase<M> =
   | { readonly kind: "messageDeliver"; readonly workflowId: string; readonly target: Wire; readonly channel: Wire }
   | { readonly kind: "broadcastScan" }
   | { readonly kind: "conditionsScan"; readonly deployments: readonly number[] }
-  /** A Timer start of a retired deployment, whose summary the check reads from the deployment's Workflow. */
+  /** A Timer start of a registered deployment, whose summary the check reads from the deployment's Workflow. */
   | { readonly kind: "timerDeployment" }
+  /** Then the record of that summary's key, whose current deployment the check reads. */
+  | { readonly kind: "timerRegistry"; readonly key: string }
+  /** A command's process key selector, whose current deployment the key's record names. */
+  | { readonly kind: "selectorRegistry"; readonly key: string }
   | { readonly kind: "rootStart"; readonly deploymentId: number; readonly startEvent: string; readonly instanceId: string;
       readonly request: Wire; readonly consumes: ConsumedTimer | null }
   | { readonly kind: "fanOut"; readonly machine: M; readonly budget: number; readonly finish: Finish; readonly answer: AnswerBytes;
@@ -171,6 +176,8 @@ export interface InFlight<M> {
   readonly reached: number;
   /** The summaries of retired deployments the item read from their deployment Workflows, by deploy ordinal. */
   readonly summaries: readonly (readonly [number, Wire])[];
+  /** The current deployment the command's process key selector named when its record was read, `null` for none. */
+  readonly named: number | null;
 }
 
 /**
@@ -185,8 +192,16 @@ export interface IngressState<M> {
   readonly deployments: number;
   /** The ordinals refused deployments took, ascending. */
   readonly refused: readonly number[];
-  /** The kernel's compact registry of the registered deployments (`PopulationPort.registerSummary`), `null` before the first. */
-  readonly compact: Wire | null;
+  /**
+   * The current deployments' ordinals, in deploy order. With `refused` it holds at most one number per deployment
+   * ordinal (`populationCapacity.deployments`), whatever the keys' lengths.
+   */
+  readonly currentIds: readonly number[];
+  /**
+   * The compact registry's readings (`PopulationPort.readingsOf`), at most one per Message correlation reading, `null`
+   * before the first deployment; its key and name records live in the key shards (`population-keys.ts`).
+   */
+  readonly readings: Wire | null;
   /** The largest instance identity bound and element identifier of the registered programs (`stopRoom`). */
   readonly identityBytes: number;
   readonly identifierBytes: number;
@@ -209,7 +224,7 @@ export interface IngressState<M> {
 }
 
 export const emptyIngress: IngressState<never> = {
-  ordinal: 0, deployments: 0, refused: [], compact: null, identityBytes: 0, identifierBytes: 0, registered: [], ledger: [], queue: [],
+  ordinal: 0, deployments: 0, refused: [], currentIds: [], readings: null, identityBytes: 0, identifierBytes: 0, registered: [], ledger: [], queue: [],
   timers: emptyTimerLedger, tickets: 0, answers: [], current: null,
 };
 
@@ -224,6 +239,8 @@ export type Action =
       readonly address: Wire; readonly variables: Wire; readonly emitter: string | null }
   | { readonly kind: "scanMessage"; readonly lookup: RegistryLookup; readonly publication: Wire }
   | { readonly kind: "readDeployment"; readonly deploymentId: number }
+  /** The key shards' records of `ask`; deployments write them, so the read waits for none to be under way. */
+  | { readonly kind: "readRegistry"; readonly ask: RegistryAsk }
   | { readonly kind: "scanMessageStarts"; readonly deployments: readonly number[]; readonly message: Wire }
   | { readonly kind: "scanConditionalStarts"; readonly deployments: readonly number[] }
   | { readonly kind: "deliver"; readonly workflowId: string; readonly deliveryId: string; readonly delivery: Wire }
@@ -263,12 +280,13 @@ export type Answer =
       readonly startEvents: readonly string[] }[] }
   /** A deployment's registered summary, which its Workflow holds; `null` for none. */
   | { readonly kind: "deployment"; readonly summary: Wire | null }
+  | { readonly kind: "registry"; readonly records: RegistryRecords }
   | { readonly kind: "reached"; readonly outcome: ReachAnswer };
 
 // Deployments and registrations.
 
-function compactOf<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): Wire {
-  return state.compact ?? port.emptyRegistry;
+function readingsOf<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): Wire {
+  return state.readings ?? port.emptyRegistry;
 }
 
 /** Whether `deploymentId` is a registered deployment: an ordinal taken that no refusal took. */
@@ -292,44 +310,46 @@ function requireSummary<M>(state: IngressState<M>, deploymentId: number): Wire {
 
 /**
  * The deployment request `deploymentRequestId` registered as: `state` with its ordinal taken, its answer, the record its
- * registry shard keeps (`null` when it took no ordinal or answered before) and the registered summary its deployment
- * Workflow holds (`null` unless it registered).
+ * registry shard keeps (`null` when it took no ordinal or answered before), the registered summary its deployment
+ * Workflow holds and the key and name records it changes (each `null` unless it registered).
  */
 export interface DeploymentRegistration<M> {
   readonly state: IngressState<M>;
   readonly answer: DeploymentAnswer;
   readonly record: DeploymentRequestRecord | null;
   readonly summary: Wire | null;
+  readonly writes: RegistryRecords | null;
 }
 
 /**
- * Register a deployment `candidate` (its kernel summary) under the caller's request identifier at `atMs`: the next deploy
- * ordinal and each key's version, or the kernel's refusal, which also takes its ordinal, as does a candidate admission
- * already refused (population contract §2.3). The request's shard decides it then (`requestAnswered`). A registered
- * deployment supersedes its key's current one, whose consumed Timer start occurrences can never decide a verdict again
- * and leave the ledger.
+ * Register a deployment `candidate` (its kernel summary) under the caller's request identifier at `atMs`, over `read`,
+ * the key shards' records of what the registration reads (`registryAskNext`): the next deploy ordinal and each key's
+ * version, or the kernel's refusal, which also takes its ordinal, as does a candidate admission already refused
+ * (population contract §2.3). The request's shard decides it then (`requestAnswered`). A registered deployment
+ * supersedes its key's current one, whose consumed Timer start occurrences can never decide a verdict again and leave
+ * the ledger.
  */
 export function registerDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>,
-  deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number): DeploymentRegistration<M> {
-  const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, record: null, summary: null });
+  read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number): DeploymentRegistration<M> {
+  const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, record: null, summary: null, writes: null });
   if (state.deployments >= populationCapacity.deployments) return unchanged({ refused: deploymentCapacityCode });
-  const [next, answer, summary] = withDeployment(port, state, candidate, atMs);
+  const [next, answer, summary, writes] = withDeployment(port, state, read, candidate, atMs);
   const fitted = admittedAtRest(frame, next);
   return fitted === null ? unchanged({ refused: ingressContinuationCode })
-    : { state: fitted, answer, record: { deploymentRequestId, digest, answer }, summary };
+    : { state: fitted, answer, record: { deploymentRequestId, digest, answer }, summary, writes };
 }
 
 /**
  * `registration` as the request's registry shard decides it: `known`, the record it holds for the request, answers
  * again, another digest is a conflict (population contract §2.3); `room`, the refusal the shard would give the
- * registration's record (`shardRequestRoom`), refuses it before it takes an ordinal. Either leaves `state` as it was.
+ * registration's record (`shardRequestRoom`) or a key shard its changed records (`keyShardRoom`), refuses it before it
+ * takes an ordinal. Either leaves `state` as it was.
  */
 export function requestAnswered<M>(state: IngressState<M>, digest: string, registration: DeploymentRegistration<M>,
   known: DeploymentRequestRecord | null, room: string | null): DeploymentRegistration<M> {
-  if (known !== null) {
-    return { state, answer: known.digest === digest ? known.answer : { refused: deploymentRequestConflictCode }, record: null, summary: null };
-  }
-  return registration.record !== null && room !== null ? { state, answer: { refused: room }, record: null, summary: null } : registration;
+  const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, record: null, summary: null, writes: null });
+  if (known !== null) return unchanged(known.digest === digest ? known.answer : { refused: deploymentRequestConflictCode });
+  return registration.record !== null && room !== null ? unchanged({ refused: room }) : registration;
 }
 
 /**
@@ -340,32 +360,36 @@ export function requestAnswered<M>(state: IngressState<M>, digest: string, regis
  * digit, which the item in flight absorbs as it absorbs its own ordinal's (`restingIngressBytes`).
  */
 export function startedDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>,
-  deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number, started: number,
+  read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number, started: number,
   admits: (candidate: IngressState<M>) => boolean): DeploymentRegistration<M> {
-  const registered = registerDeployment(port, frame, state, deploymentRequestId, digest, candidate, atMs);
+  const registered = registerDeployment(port, frame, state, read, deploymentRequestId, digest, candidate, atMs);
   if (registered.state !== state && admits(registered.state)) return registered;
   const consumed = { ...state, deployments: started, refused: [...state.refused, started] };
-  return { state: admittedAtRest(frame, consumed) ?? consumed, answer: { refused: ingressContinuationCode }, record: null, summary: null };
+  return { state: admittedAtRest(frame, consumed) ?? consumed, answer: { refused: ingressContinuationCode }, record: null, summary: null, writes: null };
 }
 
-function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, candidate: DeploymentCandidate,
-  atMs: number): readonly [IngressState<M>, DeploymentAnswer, Wire | null] {
+function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, read: RegistryRecords,
+  candidate: DeploymentCandidate, atMs: number): readonly [IngressState<M>, DeploymentAnswer, Wire | null, RegistryRecords | null] {
   const deploymentId = state.deployments + 1;
-  const refusedAt = (refusal: string): readonly [IngressState<M>, DeploymentAnswer, null] =>
-    [{ ...state, deployments: deploymentId, refused: [...state.refused, deploymentId] }, { refused: refusal }, null];
+  const refusedAt = (refusal: string): readonly [IngressState<M>, DeploymentAnswer, null, null] =>
+    [{ ...state, deployments: deploymentId, refused: [...state.refused, deploymentId] }, { refused: refusal }, null, null];
   if ("refused" in candidate) return refusedAt(candidate.refused);
-  const outcome = port.registerSummary(compactOf(port, state), deploymentId, candidate.summary, atMs);
+  // The part of the compact registry the records hold answers as the whole registry
+  // (`Kernel.Laws.Population.Deploy.registerSummary_agrees`).
+  const registry = port.projectedRegistry(readingsOf(port, state), read.keys);
+  const outcome = port.registerSummary(registry, deploymentId, candidate.summary, atMs);
   if ("refused" in outcome) return refusedAt(outcome.refused);
   const answer = { deploymentId, versions: outcome.versions, deployedAtMs: atMs };
-  const superseded = port.currentOf(compactOf(port, state), outcome.key);
+  const superseded = port.currentOf(registry, outcome.key);
   return [{
     ...state,
     deployments: deploymentId,
-    compact: outcome.registry,
+    currentIds: [...state.currentIds.filter((held) => held !== superseded), deploymentId],
+    readings: port.readingsOf(outcome.registry),
     identityBytes: Math.max(state.identityBytes, candidate.identityBytes),
     identifierBytes: Math.max(state.identifierBytes, candidate.identifierBytes),
     timers: superseded === null ? state.timers : withoutDeployments(state.timers, new Set([superseded])),
-  }, answer, outcome.summary];
+  }, answer, outcome.summary, registryWrites(read, port.registryRecords(outcome.registry), outcome.key)];
 }
 
 /** The deploy ordinals of the registered deployments, in deploy order; a refused request holds an ordinal but no deployment. */
@@ -580,13 +604,25 @@ function rejected<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
   return resolve(port, state, { kind: "rejected", code });
 }
 
-/** The deployments a selector names: one, none (`definition-not-deployed`) or, without one, every current deployment. */
-function scope<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, selector: SelectorView | null): readonly number[] | null {
-  const current = port.currentDeployments(compactOf(port, state));
-  if (selector === null) return current;
+/**
+ * The deployments a selector names: one, none (`definition-not-deployed`) or, without one, every current deployment. A
+ * process key names the deployment its record named when the command read it (`selectorRegistry`).
+ */
+function scope<M>(state: IngressState<M>, selector: SelectorView | null): readonly number[] | null {
+  if (selector === null) return state.currentIds;
   if ("deploymentId" in selector) return isRegistered(state, selector.deploymentId) ? [selector.deploymentId] : null;
-  const named = port.currentOf(compactOf(port, state), selector.processKey);
+  const named = inFlight(state).named;
   return named === null ? null : [named];
+}
+
+/** The command in flight once its selector's deployments are known: refused when it names none, else its first scan. */
+function scoped<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): IngressState<M> {
+  const view = inFlight(state).view;
+  if (view?.kind !== "publish" && view?.kind !== "evaluateConditions") throw new TypeError("no selector");
+  const deployments = scope(state, view.definition);
+  if (deployments === null) return rejected(port, state, "definition-not-deployed");
+  if (view.kind === "evaluateConditions") return withPhase(state, { kind: "conditionsScan", deployments });
+  return withPhase(state, view.executions ? { kind: "messageScan" } : { kind: "messageStarts" });
 }
 
 /** Take the next queued item at `atMs`: a command takes the next ordinal, and a repeated one answers from the ledger. */
@@ -595,11 +631,11 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
   if (item === undefined) return state;
   const base = { ...state, queue };
   if (item.kind === "emit") {
-    return { ...base, current: { item, ordinal: 0, atMs, command: null, view: null, phase: { kind: "intents" }, routes: [], reached: 0, summaries: [] } };
+    return { ...base, current: { item, ordinal: 0, atMs, command: null, view: null, phase: { kind: "intents" }, routes: [], reached: 0, summaries: [], named: null } };
   }
   const { view, command } = port.decodeCommand(item.commandKind, item.command);
   const ordinal = state.ordinal + 1;
-  const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "messageScan" } as Phase<M>, routes: [], reached: 0, summaries: [] } };
+  const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "messageScan" } as Phase<M>, routes: [], reached: 0, summaries: [], named: null } };
   const recorded = state.ledger.find((entry) => entry.kind === "command" && entry.commandId === view.commandId);
   if (recorded !== undefined && recorded.kind === "command") {
     // A repeated command answers its recorded resolution and changes nothing (population contract §7).
@@ -609,34 +645,38 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
   }
   switch (view.kind) {
     case "publish": {
-      const refusal = port.publicationRefusal(compactOf(port, state), command);
+      const refusal = port.publicationRefusal(readingsOf(port, state), command);
       if (refusal !== null) return resolve(port, started, refusal);
-      if (scope(port, state, view.definition) === null) return rejected(port, started, "definition-not-deployed");
-      return withPhase(started, view.executions ? { kind: "messageScan" } : { kind: "messageStarts" });
+      return selected(port, started, view.definition);
     }
     case "broadcast":
       return withPhase(started, { kind: "broadcastScan" });
-    case "evaluateConditions": {
-      const deployments = scope(port, state, view.definition);
-      if (deployments === null) return rejected(port, started, "definition-not-deployed");
-      return withPhase(started, { kind: "conditionsScan", deployments });
-    }
+    case "evaluateConditions":
+      return selected(port, started, view.definition);
     case "timerStart":
       // A registered deployment's summary is in its Workflow: the check reads it first (`timerDeployment`).
-      return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, frame, started, null);
+      return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, frame, started, null, []);
   }
 }
 
+/** The command in flight with its process key selector's record read first (`selectorRegistry`), else scoped at once. */
+function selected<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, selector: SelectorView | null): IngressState<M> {
+  return selector !== null && "processKey" in selector ? withPhase(state, { kind: "selectorRegistry", key: selector.processKey }) : scoped(port, state);
+}
+
 /**
- * The Timer start in flight checked against its deployment's registered `summary` (`null` for none), and its root start
- * when the kernel lets it fire and the ledger takes its occurrence.
+ * The Timer start in flight checked against its deployment's registered `summary` (`null` for none) over the key
+ * records `records` of its key, and its root start when the kernel lets it fire and the ledger takes its occurrence.
  */
-function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, summary: Wire | null): IngressState<M> {
+function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, summary: Wire | null,
+  records: readonly KeyRecord[]): IngressState<M> {
   const current = inFlight(state);
   const view = current.view;
   if (view?.kind !== "timerStart") throw new TypeError("not a Timer start");
   const consumed = timerConsumed(state.timers, view.deploymentId, view.startEvent, view.dueMs);
-  const refusal = port.timerStartCheck(compactOf(port, state), summary, view.startEvent, view.dueMs, current.atMs, consumed);
+  // Over its key's record the check answers as over the whole registry (`Kernel.Laws.Population.timerStartCheck_agrees`).
+  const registry = port.projectedRegistry(readingsOf(port, state), records);
+  const refusal = port.timerStartCheck(registry, summary, view.startEvent, view.dueMs, current.atMs, consumed);
   if (refusal !== null) return rejected(port, state, refusal);
   const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, dueMs: view.dueMs };
   const timers = consumedLedger(port, state, consumes);
@@ -697,7 +737,7 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
     }
     case "snapshot":
       return [state, {
-        kind: "scanSignal", lookup: { kind: "signal", address: next.address }, deployments: port.currentDeployments(compactOf(port, state)),
+        kind: "scanSignal", lookup: { kind: "signal", address: next.address }, deployments: state.currentIds,
         address: port.emissionAddress(next.emission), variables: port.emissionVariables(next.emission), emitter: next.emitter,
       }];
     case "reach": {
@@ -762,11 +802,11 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
       }
       case "messageScan": {
         if (view?.kind !== "publish" || current.command === null) throw new TypeError("not a publication");
-        return [state, { kind: "scanMessage", lookup: messageLookup(view, scopeOf(port, state, view)), publication: port.publication(current.command) }];
+        return [state, { kind: "scanMessage", lookup: messageLookup(view, view.definition === null ? null : scope(state, view.definition)), publication: port.publication(current.command) }];
       }
       case "messageStarts": {
         if (view?.kind !== "publish" || current.command === null) throw new TypeError("not a publication");
-        return [state, { kind: "scanMessageStarts", deployments: scope(port, state, view.definition) ?? [], message: port.messageAddress(current.command) }];
+        return [state, { kind: "scanMessageStarts", deployments: scope(state, view.definition) ?? [], message: port.messageAddress(current.command) }];
       }
       case "messageDeliver":
         if (current.command === null) throw new TypeError("not a publication");
@@ -774,7 +814,7 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
           delivery: port.messageDelivery(current.command, phase.target, phase.channel) }];
       case "broadcastScan": {
         if (view?.kind !== "broadcast" || current.command === null) throw new TypeError("not a broadcast");
-        return [state, { kind: "scanSignal", lookup: { kind: "signal", address: view.address }, deployments: port.currentDeployments(compactOf(port, state)),
+        return [state, { kind: "scanSignal", lookup: { kind: "signal", address: view.address }, deployments: state.currentIds,
           address: port.emissionAddress(port.broadcastEmission(current.command)),
           variables: port.emissionVariables(port.broadcastEmission(current.command)), emitter: null }];
       }
@@ -784,6 +824,9 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
         if (view?.kind !== "timerStart") throw new TypeError("not a Timer start");
         return [state, { kind: "readDeployment", deploymentId: view.deploymentId }];
       }
+      case "timerRegistry":
+      case "selectorRegistry":
+        return [state, { kind: "readRegistry", ask: { keys: [phase.key], names: [] } }];
       case "rootStart":
         return [state, { kind: "start", deploymentId: phase.deploymentId, instanceId: phase.instanceId, request: phase.request }];
       case "fanOut": {
@@ -812,10 +855,6 @@ function settledFit<M>(frame: IngressFrame, before: IngressState<M>, after: Ingr
   const fitted = fittedAtRest(frame, after, after.ledger.filter((entry) => !earlier.has(entry)).length);
   if (fitted === null) throw new IngressCapacityExceeded();
   return fitted;
-}
-
-function scopeOf<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, view: Extract<CommandView, { kind: "publish" }>): readonly number[] | null {
-  return view.definition === null ? null : scope(port, state, view.definition);
 }
 
 /** The receivers a Signal scan found, each chain's own routed to it, linearized by the kernel. */
@@ -936,8 +975,16 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     }
     case "timerDeployment": {
       if (given.kind !== "deployment" || view?.kind !== "timerStart") break;
-      const read = withSummaries(state, [[view.deploymentId, given.summary]]);
-      return timerChecked(port, frame, read, given.summary);
+      if (given.summary === null) return timerChecked(port, frame, state, null, []);
+      return withPhase(withSummaries(state, [[view.deploymentId, given.summary]]), { kind: "timerRegistry", key: port.summaryKey(given.summary) });
+    }
+    case "timerRegistry":
+      if (given.kind !== "registry" || view?.kind !== "timerStart") break;
+      return timerChecked(port, frame, state, requireSummary(state, view.deploymentId), given.records.keys);
+    case "selectorRegistry": {
+      if (given.kind !== "registry") break;
+      const named = given.records.keys.find((record) => record.key === phase.key)?.current?.deploymentId ?? null;
+      return scoped(port, { ...state, current: { ...current, named } });
     }
     case "rootStart": {
       if (given.kind !== "reached") break;

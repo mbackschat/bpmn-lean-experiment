@@ -32,6 +32,10 @@ import {
 } from "./population.js";
 import { registryShardOf } from "./population-address.js";
 import {
+  askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRoom, keyShardWrite, noRecords,
+  recordsByShard, registrationReads, withRecords, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
+} from "./population-keys.js";
+import {
   emptyShard, registryCapacity, shardLookupAll, shardRecord, shardRegister, shardRequest, shardRequestRoom,
   type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
@@ -83,6 +87,8 @@ export class MemoryPopulation<P, S, M> {
   private readonly summaries = new Map<number, Wire>();
   /** The registry shards, as their Workflows hold them. */
   readonly shards: RegistryShardState[] = Array.from({ length: registryCapacity.shards }, () => emptyShard);
+  /** The key shards, as their Workflows hold them. */
+  readonly keyShards: KeyShardState[] = Array.from({ length: keyShardCapacity.shards }, () => emptyKeyShard);
   /** Each chain's registration revision, which orders its registrations as a chain's publication revision does. */
   private readonly revisions = new Map<string, number>();
   /** Each population start's outcome by its chain, which a repeated start of the identity answers again. */
@@ -105,30 +111,52 @@ export class MemoryPopulation<P, S, M> {
     /** The Workflow ID of the chain a population start makes for an instance identity. */
     private readonly startedWorkflowId: (instanceId: string) => string = (instanceId) => instanceId,
     private readonly spread: RegistrySpread = (key) => registryShardOf(key, registryCapacity.shards),
+    private readonly keySpread: RecordSpread = keyShardOf,
   ) {}
 
   /**
    * Register a deployment of `program`, or one admission refused with `refused`, as the ingress's serialized handler
-   * does: its request's shard answers a repeated request and holds the record.
+   * does: it reads the key records it needs, its request's shard answers a repeated request and holds the record, and
+   * the key shards take the records it changes.
    */
   deploy(deploymentRequestId: string, digest: string, program: P | { readonly refused: string }, atMs: number): DeploymentAnswer {
     const candidate = typeof program === "object" && program !== null && "refused" in program
       ? program : deploymentCandidate(this.port, program as P);
-    const evaluated = registerDeployment(this.port, this.frame, this.ingress, deploymentRequestId, digest, candidate, atMs);
+    const records = "summary" in candidate ? this.readRegistration(this.port.registryReads(candidate.summary)) : noRecords;
+    const evaluated = registerDeployment(this.port, this.frame, this.ingress, records, deploymentRequestId, digest, candidate, atMs);
     const shard = this.spread(deploymentRequestId);
     const held = this.shards[shard]!;
+    const keysRefusal = evaluated.writes === null ? null : recordsByShard(evaluated.writes, this.keySpread)
+      .map(([keyShard, part]) => keyShardRoom(this.keyShards[keyShard]!, part)).find((room) => room !== null) ?? null;
     const registered = requestAnswered(this.ingress, digest, evaluated, shardRequest(held, deploymentRequestId),
-      evaluated.record === null ? null : shardRequestRoom(held, evaluated.record));
+      evaluated.record === null ? null : shardRequestRoom(held, evaluated.record) ?? keysRefusal);
     this.ingress = registered.state;
+    for (const [keyShard, part] of registered.writes === null ? [] : recordsByShard(registered.writes, this.keySpread)) {
+      this.keyShards[keyShard] = keyShardWrite(this.keyShards[keyShard]!, part);
+    }
     if (registered.record !== null) this.shards[shard] = shardRecord(held, registered.record);
     const { answer: deployed, summary } = registered;
     if ("deploymentId" in deployed && summary !== null) {
       this.programs.set(deployed.deploymentId, program as P);
       this.summaries.set(deployed.deploymentId, summary);
     }
-    // A new version that supersedes a larger current entry frees room, which the deferred emits take, as on Temporal.
+    // A new version frees the Timer start ledger entries of the deployment it supersedes, which the deferred emits take,
+    // as on Temporal.
     if (this.waiting.length > 0) this.run(atMs);
     return deployed;
+  }
+
+  /** The key shards' records of `ask`, as the read Activities find them. */
+  private readAsked(ask: RegistryAsk): RegistryRecords {
+    return askByShard(ask, this.keySpread).map(([shard, part]) => keyShardRead(this.keyShards[shard]!, part)).reduce(withRecords, noRecords);
+  }
+
+  /** Every record a registration reading `wanted` needs, read round by round as the ingress reads them. */
+  private readRegistration(wanted: RegistryAsk): RegistryRecords {
+    const reads = registrationReads(wanted);
+    let step = reads.next();
+    while (step.done !== true) step = reads.next(this.readAsked(step.value));
+    return step.value;
   }
 
   /** The answer a deployment request received, which its shard records; `null` for a request never registered. */
@@ -318,6 +346,8 @@ export class MemoryPopulation<P, S, M> {
         };
       case "readDeployment":
         return { kind: "deployment", summary: this.summaries.get(action.deploymentId) ?? null };
+      case "readRegistry":
+        return { kind: "registry", records: this.readAsked(action.ask) };
       case "deliver": {
         const chain = this.chains.get(action.workflowId);
         if (chain === undefined) return { kind: "reached", outcome: { kind: "gone" } };

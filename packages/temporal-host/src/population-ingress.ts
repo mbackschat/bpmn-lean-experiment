@@ -1,5 +1,5 @@
 /**
- * The population ingress Workflow, the deployment Workflow and the registry shard Workflow
+ * The population ingress Workflow, the deployment Workflow, the registry shard Workflow and the key shard Workflow
  * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)).
  *
  * The ingress takes deployments, chain registrations, population commands and emitted hand-offs as Updates and runs the
@@ -8,8 +8,10 @@
  * answer; so the only wait edges run from a chain to an ingress handler and from the main loop to a chain's population
  * handler or wake handler, and the wait graph is acyclic. A chain's registration waits on its registry shard's Update,
  * which waits on nothing, and near the population's count on the registrations already at their shards. A deployment's
- * registration is serialized with every other: it reads its request's record from its shard, takes the next ordinal,
- * starts the deployment's Workflow, only then becomes visible to commands, and records its answer in the shard.
+ * registration is serialized with every other: it reads the key and name records it registers over from the key shards
+ * and its request's record from its shard, takes the next ordinal, starts the deployment's Workflow, only then becomes
+ * visible to commands, writes the records it changed to the key shards, and records its answer in the shard. A command's
+ * read of a key record is serialized with the deployments, so it never sees one written midway.
  *
  * An emit the ingress cannot hold is deferred, not refused: its reference waits in this Run's memory, in arrival order,
  * and the Run accepts it as soon as a settled item or a shrunk registration leaves room; its chain, which already has its
@@ -29,7 +31,8 @@
  *
  * The deployment Workflow holds one registered deployment's program and registered summary, never steps, and answers
  * Queries over them. A registry shard holds its chains' registrations and its deployment requests' records
- * (`population-registry.ts`); it answers lookups a page at a time and continues as new on its own.
+ * (`population-registry.ts`); it answers lookups a page at a time and continues as new on its own. A key shard holds the
+ * compact registry's records of the keys and names spread to it (`population-keys.ts`); only deployments write them.
  */
 import {
   ApplicationFailure,
@@ -49,6 +52,7 @@ import type {
   DeploymentArgs,
   EmitReference,
   IngressState,
+  KeyShardArgs,
   PopulationActivities,
   PopulationIngressArgs,
   RegistryShardArgs,
@@ -88,6 +92,10 @@ import {
   rollingAdmits,
 } from "./population-carry.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import {
+  askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRoom, keyShardWrite, noRecords, recordsByShard,
+  registrationReads, withRecords, type RegistryAsk, type RegistryRecords,
+} from "./population-keys.js";
 import { emptyShard, shardLookup, shardRecord, shardRegister, shardRequest, shardRequestRoom } from "./population-registry.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
 import {
@@ -96,6 +104,9 @@ import {
   deploymentProgramQuery,
   deploymentSignalStartsQuery,
   deploymentSummaryQuery,
+  keyShardReadQuery,
+  keyShardRoomQuery,
+  keyShardWriteUpdate,
   populationCommandUpdate,
   populationEmitUpdate,
   populationRegisterUpdate,
@@ -128,6 +139,28 @@ function rollingOver(workflow = "the population ingress"): ApplicationFailure {
   return ApplicationFailure.create({ message: `${workflow} is continuing as new`, type: "PopulationIngressRollingOver" });
 }
 
+/** The key shards' records of `ask`, one read for each shard it spreads to. */
+async function readAsked(population: string, ask: RegistryAsk): Promise<RegistryRecords> {
+  const found = await Promise.all(askByShard(ask, keyShardOf).map(([shard, part]) => activities.readKeyShard({ population, shard, ask: part })));
+  return found.reduce(withRecords, noRecords);
+}
+
+/** Every record a registration reading `wanted` needs, read round by round (`registrationReads`). */
+async function readRegistration(population: string, wanted: RegistryAsk): Promise<RegistryRecords> {
+  const reads = registrationReads(wanted);
+  let step = reads.next();
+  while (step.done !== true) step = reads.next(await readAsked(population, step.value));
+  return step.value;
+}
+
+/** The first refusal a key shard would give `writes`, `null` when every shard it changes has room. */
+async function keysRoom(population: string, writes: RegistryRecords | null): Promise<string | null> {
+  if (writes === null) return null;
+  const rooms = await Promise.all(recordsByShard(writes, keyShardOf).map(([shard, part]) =>
+    activities.keyShardRoom({ population, shard, writes: part })));
+  return rooms.find((room) => room !== null) ?? null;
+}
+
 async function perform(population: PopulationIngressArgs, action: Action): Promise<Answer> {
   switch (action.kind) {
     case "readIntents": {
@@ -144,6 +177,8 @@ async function perform(population: PopulationIngressArgs, action: Action): Promi
       return activities.scanPopulation({ population: population.population, action });
     case "readDeployment":
       return { kind: "deployment", summary: await activities.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
+    case "readRegistry":
+      return { kind: "registry", records: await readAsked(population.population, action.ask) };
     case "deliver":
       return { kind: "reached", outcome: await activities.deliverPopulation(action) };
     case "start":
@@ -171,8 +206,16 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes,
   };
   let rolling = false;
-  /** Serializes registrations: each takes its ordinal and starts its Workflow before the next is considered. */
+  /**
+   * Serializes registrations: each takes its ordinal, starts its Workflow and writes its key records before the next is
+   * considered.
+   */
   let registering: Promise<unknown> = Promise.resolve();
+  const serialized = <T>(work: () => Promise<T>): Promise<T> => {
+    const turn = registering.then(work);
+    registering = turn.catch(() => undefined);
+    return turn;
+  };
   /** This Run's deferred hand-offs, in arrival order; never carried (see the module comment). */
   let waiting: readonly EmitReference[] = [];
   /** Accepts the waiting hand-offs that now fit, in order; their chains learn of it when each settles. */
@@ -201,7 +244,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   const admits = (candidate: IngressState<M>): boolean => !rolling || rollingAdmits(port, frame, candidate);
 
   setHandler(registerDeploymentUpdate, (request) => {
-    const turn = registering.then(async (): Promise<DeploymentAnswer> => {
+    return serialized(async (): Promise<DeploymentAnswer> => {
       const program = kernel.decodeProgram(request.program);
       const refusal = kernel.admit(program);
       const candidate = refusal === null
@@ -209,13 +252,16 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       // One instant for both evaluations: Workflow time advances across the Activity's await, and the answer's
       // `deployedAtMs` must be the one the registry records and `deployment` reports.
       const atMs = Date.now();
-      const evaluate = () => registerDeployment(port, frame, state, request.deploymentRequestId, request.digest, candidate, atMs);
-      const read = await activities.readDeploymentRequest({
-        population: args.population, deploymentRequestId: request.deploymentRequestId, record: evaluate().record,
-      });
-      // Only deployments change the compact registry and the ordinal, and they are serialized here, so evaluating again
-      // after the read gives the record the shard measured, over the state the ingress holds now.
-      const settled = requestAnswered(state, request.digest, evaluate(), read.known, read.room);
+      const records = "summary" in candidate ? await readRegistration(args.population, port.registryReads(candidate.summary)) : noRecords;
+      const evaluate = () => registerDeployment(port, frame, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
+      const evaluated = evaluate();
+      const [read, keysRefusal] = await Promise.all([
+        activities.readDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId, record: evaluated.record }),
+        keysRoom(args.population, evaluated.writes),
+      ]);
+      // Only deployments change the key records, the readings and the ordinal, and they are serialized here, so
+      // evaluating again after the reads gives the records the shards measured, over the state the ingress holds now.
+      const settled = requestAnswered(state, request.digest, evaluate(), read.known, read.room ?? keysRefusal);
       if (settled.state === state) return settled.answer;
       if (!admits(settled.state)) return { refused: ingressContinuationCode };
       let registered = settled;
@@ -223,17 +269,22 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         const { deploymentId } = settled.answer;
         await activities.startDeployment({ population: args.population, deploymentId, program: request.program, summary: settled.summary });
         // The room the ordinal needs may have gone while the Workflow started.
-        registered = startedDeployment(port, frame, state, request.deploymentRequestId, request.digest, candidate, atMs, deploymentId, admits);
+        registered = startedDeployment(port, frame, state, records, request.deploymentRequestId, request.digest, candidate, atMs,
+          deploymentId, admits);
       }
       state = registered.state;
-      // A new version that supersedes a larger current entry frees room.
+      // The key records change once the ingress holds the deployment: a command reads them only between deployments.
+      const writes = registered.writes;
+      if (writes !== null) {
+        await Promise.all(recordsByShard(writes, keyShardOf).map(([shard, part]) =>
+          activities.writeKeyShard({ population: args.population, shard, writes: part })));
+      }
+      // A new version frees the Timer start ledger entries of the deployment it supersedes.
       admitNow();
       // The answer is recorded once the ingress holds it, so a repeated request never finds a record the ingress refused.
       if (registered.record !== null) await activities.recordDeploymentRequest({ population: args.population, record: registered.record });
       return registered.answer;
     });
-    registering = turn.catch(() => undefined);
-    return turn;
   }, {
     validator: (request) => {
       const conflict = configurationConflict(args.config, request.config);
@@ -356,7 +407,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       await condition(() => state.queue.length > 0 || rolloverDue());
       continue;
     }
-    const answered = await perform(args, action);
+    // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
+    // the records read agree with the current deployments the ingress holds when it applies them.
+    const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action)) : perform(args, action));
     state = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
     admitNow();
     acted = true;
@@ -379,6 +432,28 @@ export function createRunDeployment<P, S, I, M>(
     setHandler(deploymentConditionalStartsQuery, () => port.conditionalStarts(program));
     // A deployment is held for good: it answers Queries and never receives an Update, so its history stays one task.
     await condition(() => false);
+  };
+}
+
+/** The key shard Workflow: only deployments write its records, and it continues as new when its history asks. */
+export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
+  return async (args) => {
+    let state = args.carried ?? emptyKeyShard;
+    let rolling = false;
+    setHandler(keyShardWriteUpdate, (writes) => {
+      state = keyShardWrite(state, writes);
+    }, {
+      // An Update reaching a Run continuing as new fails as transport does; its Activity's retry reaches the next Run.
+      validator: (_writes: RegistryRecords) => {
+        if (rolling) throw rollingOver("the key shard");
+      },
+    });
+    setHandler(keyShardReadQuery, (ask) => keyShardRead(state, ask));
+    setHandler(keyShardRoomQuery, (writes) => keyShardRoom(state, writes));
+    await condition(() => workflowInfo().continueAsNewSuggested);
+    rolling = true;
+    await condition(allHandlersFinished);
+    return continueAsNew<(next: KeyShardArgs) => Promise<void>>({ ...args, carried: state });
   };
 }
 

@@ -148,10 +148,6 @@ start subscriptions (`BpmnDeployer.java:232-292`). -/
 def current? (registry : CompactRegistry) (key : String) : Option CurrentEntry :=
   registry.current.find? (·.key == key)
 
-/-- The current deployments' ordinals, in deploy order. -/
-def currentIds (registry : CompactRegistry) : List Nat :=
-  registry.current.map (·.deploymentId)
-
 /-- `counts` with one more deployment containing each of `keys`: a held key counts once more, however often `keys`
 lists it, and a new key starts at one. -/
 def bump (counts : List (String × Nat)) (keys : List String) : List (String × Nat) :=

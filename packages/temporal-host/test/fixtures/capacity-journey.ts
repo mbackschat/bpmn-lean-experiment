@@ -374,26 +374,61 @@ export interface HandoffChains {
 }
 
 /**
- * The characters of the Message start name one filling deployment holds, which its current entry holds at the
- * ingress byte for byte: two such deployments fill the room an admission may take, each program within the program bound.
+ * The ingress keeps no deployment's keys or names, so its Timer start ledger, whose entries name their start events, is
+ * what a deployment's fired start fills and a new version of the deployment frees (`withoutDeployments`). A filling
+ * program's instance identity bound (`Bounds.instanceIdentityBytes`) is raised from its 1,024-byte default to
+ * `fillIdentity`, so its start identifier can hold `fillIdentifier` characters and a line search deploys tens of
+ * filling programs, not hundreds; the stop reserve of every fan-out grows with it (`stopRoom`), within the answer reserve.
  */
-const fillChunk = 150_000;
-/** The room a smaller version of the first filling deployment frees: one 20 KB hand-off fits 15,000 bytes below the line with it, two do not. */
+const fillIdentity = 8_192;
+const fillIdentifier = 8_000;
+/** The room the freeable filling deployments hold: one 20 KB hand-off fits 15,000 bytes below the line with it freed, two do not. */
 const freedBytes = 10_000;
 
-/** A process `Fill_<index>` started by Message `fill-<index>-` followed by `characters` characters. */
-const fillProgram = (index: number, characters: number): Promise<JsonValue> =>
-  cibProgram(handoffDocument(`<process id="Fill_${String(index)}" isExecutable="true">
-    <startEvent id="Start"><messageEventDefinition messageRef="Message_Fill" /></startEvent><endEvent id="End" />
-    <sequenceFlow id="f1" sourceRef="Start" targetRef="End" />
-  </process>`, `
-  <message id="Message_Fill" name="fill-${String(index)}-${"m".repeat(characters)}" />`));
+/** Each filling program read, by key and identifier: a line search deploys the same ones again in every setup. */
+const fillPrograms = new Map<string, Promise<JsonValue>>();
+
+/** The process `key` whose one root Timer start `startEvent`, due at once, leads to its end. */
+function fillProgram(key: string, startEvent: string): Promise<JsonValue> {
+  const read = fillPrograms.get(`${key}/${startEvent}`) ?? cibProgram(handoffDocument(`<process id="${key}" isExecutable="true">
+    <startEvent id="${startEvent}"><timerEventDefinition><timeDuration>PT0S</timeDuration></timerEventDefinition></startEvent>
+    <sequenceFlow id="f1" sourceRef="${startEvent}" targetRef="End" /><endEvent id="End" />
+  </process>`)).then((program) => {
+    const { options } = program as { options: { bounds: object } };
+    return { ...program as object, options: { ...options, bounds: { ...options.bounds, instanceIdentityBytes: fillIdentity } } };
+  });
+  fillPrograms.set(`${key}/${startEvent}`, read);
+  return read;
+}
+
+/**
+ * Deploys a filling process for each `fillIdentifier` characters of `characters`, keys `prefix` and an index, and fires
+ * each one's Timer start once, so the ingress's Timer start ledger holds its identifier; answers the last deployment's
+ * answer or the first refusal.
+ */
+async function fillWith(population: PopulationHost, prefix: string, characters: number): Promise<DeploymentAnswer> {
+  let answer: DeploymentAnswer = { refused: "nothing-filled" };
+  for (let index = 0; index === 0 || index * fillIdentifier < characters; index += 1) {
+    const key = `${prefix}_${String(index)}`;
+    const startEvent = `S_${"t".repeat(Math.max(1, Math.min(fillIdentifier, characters - index * fillIdentifier) - 2))}`;
+    answer = await population.registerDeployment({ deploymentRequestId: `${key}/${startEvent.length}`, digest: `${key}/${startEvent.length}`,
+      program: await fillProgram(key, startEvent) });
+    if (!("deploymentId" in answer)) return answer;
+    const fired = await population.command("timerStart", {
+      commandId: `fire-${String(answer.deploymentId)}`, deploymentId: answer.deploymentId, startEvent, dueMs: answer.deployedAtMs,
+    });
+    if ("refused" in fired) return fired;
+    const resolution = fired.resolution as { readonly kind: string; readonly code?: string };
+    if (resolution.kind !== "fanOut") return { refused: resolution.code ?? resolution.kind };
+  }
+  return answer;
+}
 
 /**
  * Deploys the hand-off witness's programs to `population`, starts the receiver (from program `receiver`) and the emitter
- * (`instanceId`, from program `emitter`) there, and registers the filling deployments, whose current entries hold
- * `fill` characters of Message start names at the ingress (`fillChunk` each). Answers the last filling deployment's
- * answer, or the first refusal.
+ * (`instanceId`, from program `emitter`) there, and has filling deployments hold `fill` characters of consumed Timer
+ * start identifiers at the ingress, the first `freedBytes` of them in the freeable ones (`freeHandoffRoom`). Answers the
+ * last filling deployment's answer, or the first refusal.
  */
 export async function handoffPopulation(host: ProcessHost, population: PopulationHost, config: HostConfig, chains: HandoffChains,
   fill: number, emitter: keyof Omit<HandoffPrograms, "receiver" | "collector"> = "emitter",
@@ -413,24 +448,18 @@ export async function handoffPopulation(host: ProcessHost, population: Populatio
   };
   await start(chains.receiver, programs[receiver], deployments[1]!, "Receiver_1");
   await start(chains.emitter, programs[emitter], deployments[0]!, instanceId);
-  let answer: DeploymentAnswer | null = null;
-  for (let index = 0, rest = fill; answer === null || ("deploymentId" in answer && rest > 0); index += 1) {
-    const characters = Math.min(fillChunk, rest);
-    rest -= characters;
-    answer = await population.registerDeployment({ deploymentRequestId: `fill-${String(index)}`, digest: `fill-${String(characters)}`,
-      program: await fillProgram(index, characters) });
-  }
-  return answer;
+  const freeable = await fillWith(population, "Free", Math.min(freedBytes, fill));
+  if (!("deploymentId" in freeable) || fill <= freedBytes) return freeable;
+  return fillWith(population, "Fill", fill - freedBytes);
 }
 
-/**
- * Frees `freedBytes` of the room the filling deployments hold: a new version of the first, whose shorter Message start
- * name its current entry holds instead.
- */
+/** Frees the room the freeable filling deployments hold: a new version of each, whose Timer start nothing fired. */
 export async function freeHandoffRoom(population: PopulationHost): Promise<void> {
-  const answer = await population.registerDeployment({ deploymentRequestId: "fill-smaller", digest: "fill-smaller",
-    program: await fillProgram(0, fillChunk - freedBytes) });
-  assert.ok("deploymentId" in answer, `the smaller version: ${JSON.stringify(answer)}`);
+  for (let index = 0; index * fillIdentifier < freedBytes; index += 1) {
+    const key = `Free_${String(index)}`;
+    const answer = await population.registerDeployment({ deploymentRequestId: `${key}/next`, digest: `${key}/next`, program: await fillProgram(key, "S_next") });
+    assert.ok("deploymentId" in answer, `the new version of ${key}: ${JSON.stringify(answer)}`);
+  }
 }
 
 /** The longest fill the ingress still admits after `setup`: one character more is one carried byte more. */

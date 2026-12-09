@@ -14,6 +14,7 @@ import type {
   IngressState,
 } from "./population.js";
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { KeyShardState, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { DeploymentRequestRecord, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
@@ -22,6 +23,8 @@ export const populationIngressWorkflowType = "runPopulationIngress";
 export const deploymentWorkflowType = "runDeployment";
 /** The Workflow type of one registry shard of a population (`population-registry.ts`). */
 export const registryShardWorkflowType = "runRegistryShard";
+/** The Workflow type of one key shard of a population (`population-keys.ts`). */
+export const keyShardWorkflowType = "runKeyShard";
 /** The Workflow type a Timer start's Schedule action starts: it fires one occurrence through the population. */
 export const timerFiringWorkflowType = "runTimerStartFiring";
 
@@ -51,6 +54,12 @@ export interface DeploymentArgs {
 }
 
 /** One registry shard's argument; `carried` its state across Continue-As-New. */
+export interface KeyShardArgs {
+  readonly population: string;
+  readonly shard: number;
+  readonly carried: KeyShardState | null;
+}
+
 export interface RegistryShardArgs {
   readonly population: string;
   readonly shard: number;
@@ -254,6 +263,18 @@ export interface TimerFiringRequest extends TimerFiringArgs {
 }
 
 /** The Activities the population ingress and its chains call; each only transports and retries transport failures. */
+export interface KeyShardRead {
+  readonly population: string;
+  readonly shard: number;
+  readonly ask: RegistryAsk;
+}
+
+export interface KeyShardWrite {
+  readonly population: string;
+  readonly shard: number;
+  readonly writes: RegistryRecords;
+}
+
 export interface PopulationActivities {
   readonly scanPopulation: (request: ScanRequest) => Promise<Answer>;
   readonly deliverPopulation: (request: DeliverRequest) => Promise<ReachOutcome | { readonly kind: "gone" }>;
@@ -273,6 +294,12 @@ export interface PopulationActivities {
   readonly recordDeploymentRequest: (request: DeploymentRequestWrite) => Promise<void>;
   /** A deployment's registered summary, `null` when its Workflow holds none. */
   readonly readDeployment: (request: DeploymentRead) => Promise<Wire | null>;
+  /** The records one key shard holds of an ask; a shard that never started holds none. */
+  readonly readKeyShard: (request: KeyShardRead) => Promise<RegistryRecords>;
+  /** The refusal one key shard would give a deployment's changed records, `null` when it has room (`keyShardRoom`). */
+  readonly keyShardRoom: (request: KeyShardWrite) => Promise<string | null>;
+  /** One key shard's records replaced by a deployment's changed records, the shard started if none runs. */
+  readonly writeKeyShard: (request: KeyShardWrite) => Promise<void>;
   /** Submits a firing's `timerStart` and returns the population's answer to it. */
   readonly fireTimerStart: (request: TimerFiringRequest) => Promise<CommandAnswer>;
 }

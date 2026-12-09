@@ -1,0 +1,142 @@
+/**
+ * The key shards (`population-keys.ts`): a population that keeps its compact registry as key and name records and
+ * registers each deployment over the records it reads answers every deployment as the kernel does over the whole
+ * registry, and a shard's records change only as a deployment's writes say.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { compactRegistryWith, deploymentSummary, emptyCompactRegistry, registerSummary } from "@bpmn-lean/kernel";
+import type { CompactRegistry, Program, State } from "@bpmn-lean/kernel";
+
+import type { PopulationChain } from "../src/population-memory.ts";
+import { cibProgram } from "./fixtures/capacity-journey.ts";
+
+const keys = await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
+const binding = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
+const { MemoryPopulation, heldChains } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
+  typeof import("../src/population-memory.ts");
+const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
+const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
+
+const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
+  continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as import("../src/population-carry.ts").IngressFrame;
+
+/** Code-unit order, which no host locale changes. */
+const byCodeUnit = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+
+/** A deterministic generator of `[0, bound)` (a 32-bit linear congruential sequence), so each case is replayable. */
+function seeded(seed: number): (bound: number) => number {
+  let state = seed >>> 0;
+  return (bound) => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state % bound;
+  };
+}
+
+/** Process `key` started by the Message named `name` under the CIB profile, which makes Message start names addresses. */
+const messageStarted = (key: string, name: string) => cibProgram(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <message id="Message_Start" name="${name}" />
+  <process id="${key}" isExecutable="true">
+    <startEvent id="S"><messageEventDefinition messageRef="Message_Start" /></startEvent>
+    <sequenceFlow id="f1" sourceRef="S" targetRef="E" /><endEvent id="E" />
+  </process>
+</definitions>`));
+
+// `Kernel.Laws.Population.Deploy.registerSummary_agrees` proves the kernel answers alike over any part that agrees with
+// the whole registry on the keys and names it reads; this checks that the records the host reads round by round make
+// such a part.
+test("deployments registered over the key records they read answer as the kernel does over the whole registry", async () => {
+  const processKeys = ["Orders", "Invoices", "Shipments", "Returns"];
+  const names = ["order", "invoice", "shipment"];
+  const programs = new Map<string, Program>();
+  // Under `MessageNames.description` a Message start name is no address, so keys may share one; a population may hold
+  // both, and the name records must keep every key of either.
+  for (const key of processKeys) {
+    for (const name of names) {
+      const read = await messageStarted(key, name) as { options: object };
+      programs.set(`${key}/${name}/addresses`, kernelPort.decodeProgram(read as never));
+      programs.set(`${key}/${name}/description`, kernelPort.decodeProgram({ ...read, options: { ...read.options, messageNames: "description" } } as never));
+    }
+  }
+  for (let seed = 1; seed <= 16; seed += 1) {
+    const next = seeded(seed);
+    // Every record in one of two shards, so a shard holds records of several keys and names.
+    const memory = new MemoryPopulation(binding.populationPort, kernelPort.hostView, 1_000,
+      heldChains(new Map<string, PopulationChain<Program, State>>()), frame, undefined, undefined, (kind, id) => keys.keyShardOf(kind, id, 2));
+    let whole: CompactRegistry = emptyCompactRegistry;
+    let ordinal = 0;
+    for (let step = 0; step < 24; step += 1) {
+      const program = programs.get(`${processKeys[next(processKeys.length)]!}/${names[next(names.length)]!}/${next(3) === 0 ? "description" : "addresses"}`)!;
+      ordinal += 1;
+      const candidate = deploymentSummary(program);
+      const expected = registerSummary(whole, ordinal, candidate);
+      const answer = memory.deploy(`r${String(step)}`, `d${String(step)}`, program, step);
+      if (!expected.ok) {
+        assert.deepEqual(answer, { refused: expected.error }, `seed ${String(seed)} step ${String(step)}`);
+        continue;
+      }
+      assert.deepEqual(answer, { deploymentId: ordinal, versions: expected.value.versions, deployedAtMs: step }, `seed ${String(seed)} step ${String(step)}`);
+      whole = compactRegistryWith(whole, { ...candidate, deploymentId: ordinal, versions: expected.value.versions, deployedAtMs: step });
+    }
+    assert.ok(memory.ingress.deployments > memory.ingress.currentIds.length, `seed ${String(seed)} superseded a deployment`);
+    assert.deepEqual(memory.ingress.currentIds, whole.current.map((entry) => entry.deploymentId), "the ingress holds the current deployments");
+    // The records are the whole registry's, no more: each name lists exactly the keys whose current entry subscribes it.
+    const listed = memory.keyShards.flatMap((shard) => shard.names.map((record) => [record.name, [...record.keys].sort()] as const));
+    const subscribed = names.map((name) => [name, whole.current.filter((entry) => entry.messageStartNames.includes(name)).map((entry) => entry.key).sort()] as const)
+      .filter(([, held]) => held.length > 0).sort(([left], [right]) => byCodeUnit(left, right));
+    assert.deepEqual(listed.sort(([left], [right]) => byCodeUnit(left, right)), subscribed, `seed ${String(seed)} name records`);
+    assert.deepEqual(memory.keyShards.flatMap((shard) => shard.keys).sort((left, right) => byCodeUnit(left.key, right.key)),
+      whole.counts.map(([key, count]) => {
+        const current = whole.current.find((entry) => entry.key === key);
+        return { key, count, current: current === undefined ? null : { deploymentId: current.deploymentId, messageStartNames: current.messageStartNames } };
+      }).sort((left, right) => byCodeUnit(left.key, right.key)), `seed ${String(seed)} key records`);
+  }
+});
+
+test("a key shard's records change only as writes say, and writing them again changes nothing", () => {
+  const orders = { key: "Orders", count: 1, current: { deploymentId: 1, messageStartNames: ["order"] } };
+  const written = keys.keyShardWrite(keys.emptyKeyShard, { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] });
+  assert.equal(keys.keyShardWrite(written, { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] }).bytes, written.bytes);
+  assert.ok(written.bytes >= JSON.stringify({ keys: written.keys, names: written.names }).length - JSON.stringify({ keys: [], names: [] }).length);
+  const released = keys.keyShardWrite(written, { keys: [], names: [{ name: "order", keys: [] }] });
+  assert.deepEqual(released.names, [], "a name no key subscribes leaves");
+  assert.deepEqual(keys.keyShardRead(written, { keys: ["Orders", "Invoices"], names: ["order"] }),
+    { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] });
+  const wide = { key: "k".repeat(keys.keyShardCapacity.bytes), count: 1, current: null };
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { keys: [wide], names: [] }), keys.registryKeysFullCode);
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { keys: [orders], names: [] }), null);
+});
+
+test("a new version leaves the names its key's current deployment subscribed and joins the ones it subscribes", () => {
+  const read = {
+    keys: [{ key: "Orders", count: 1, current: { deploymentId: 1, messageStartNames: ["order"] } }],
+    names: [{ name: "order", keys: ["Orders"] }],
+  };
+  const after = [{ key: "Orders", count: 2, current: { deploymentId: 2, messageStartNames: ["purchase"] } }];
+  assert.deepEqual(keys.registryWrites(read, after, "Orders"),
+    { keys: after, names: [{ name: "order", keys: [] }, { name: "purchase", keys: ["Orders"] }] });
+  assert.deepEqual(keys.registryWrites({ keys: after, names: [{ name: "purchase", keys: ["Orders"] }] }, after, "Orders"),
+    { keys: [], names: [] }, "an unchanged registry writes nothing");
+});
+
+test("the read rounds ask each key and name once, the keys a name lists and the names a key's current entry subscribes", () => {
+  const reads = keys.registrationReads({ keys: ["Shipments"], names: ["order"] });
+  assert.deepEqual(reads.next().value, { keys: ["Shipments"], names: ["order"] });
+  const second = reads.next({
+    keys: [{ key: "Shipments", count: 1, current: { deploymentId: 3, messageStartNames: ["shipment"] } }],
+    names: [{ name: "order", keys: ["Orders"] }],
+  });
+  assert.deepEqual(second.value, { keys: ["Orders"], names: ["shipment"] });
+  const done = reads.next({ keys: [{ key: "Orders", count: 1, current: { deploymentId: 1, messageStartNames: ["order"] } }], names: [] });
+  assert.equal(done.done, true);
+});
+
+test("the key spread is the same for the same identifier and fills every shard", () => {
+  assert.equal(keys.keyShardOf("key", "Orders"), keys.keyShardOf("key", "Orders"));
+  const counts = Array.from({ length: keys.keyShardCapacity.shards }, () => 0);
+  for (let index = 0; index < 4_096; index += 1) counts[keys.keyShardOf("key", `P${String(index).padStart(254, "0")}`)]! += 1;
+  // 256 to a shard on average; a shard past 400 would leave 255-character keys short of their room.
+  assert.ok(counts.every((count) => count > 150 && count < 400), JSON.stringify(counts));
+});

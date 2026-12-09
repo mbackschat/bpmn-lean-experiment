@@ -20,6 +20,8 @@ import { firstDisagreement } from "./large-values.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
+const { emptyKeyShard: keys0, keyShardRead, keyShardWrite, noRecords } =
+  await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
 const binding = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 const { MemoryPopulation } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
   typeof import("../src/population-memory.ts");
@@ -39,7 +41,7 @@ const advance = (kernel: PopulationPort<never, never, Wire>, state: IngressState
 const answerWith = (kernel: PopulationPort<never, never, Wire>, state: IngressState, given: import("../src/population.ts").Answer) =>
   population.answer(kernel, frame, state, given, populationCapacity.receivers);
 const registerDeployment = (kernel: PopulationPort<never, never, Wire>, state: IngressState, ...rest: [string, string,
-  import("../src/population.ts").DeploymentCandidate, number]) => population.registerDeployment(kernel, frame, state, ...rest);
+  import("../src/population.ts").DeploymentCandidate, number]) => population.registerDeployment(kernel, frame, state, noRecords, ...rest);
 /** A command accepted for the queue, as `[state, ticket]`, or `[state, null]` when the ingress refused it. */
 function enqueueCommand(state: IngressState, commandId: string, kind: string, command: JsonValue, digest: string): readonly [IngressState, number | null] {
   const enqueued = population.enqueueCommand(frame, state, commandId, kind, command, digest, []);
@@ -122,21 +124,30 @@ test("a full queue refuses a command before acceptance, and an emit is not count
 });
 
 test("a deployment request answers once, conflicts with other content, and supersedes its key's consumed Timer starts", () => {
-  // A compact registry of [key, deploymentId] pairs, the last of a key its current deployment.
+  // A compact registry of [key, deploymentId] pairs, the last of a key its current deployment, kept as key records.
   const held = (registry: Wire) => (registry ?? []) as [string, number][];
   const kernel = port({
     registerSummary: (registry, deploymentId, candidate) => ({ summary: candidate, key: String(candidate),
       versions: [[String(candidate), deploymentId]], registry: [...held(registry), [String(candidate), deploymentId]] }),
     currentOf: (registry, key) => held(registry).findLast(([heldKey]) => heldKey === key)?.[1] ?? null,
+    registryReads: (candidate) => ({ keys: [String(candidate)], names: [] }),
+    projectedRegistry: (_readings, records) => records.flatMap((record) => record.current === null ? [] : [[record.key, record.current.deploymentId]]),
+    registryRecords: (registry) => [...new Map(held(registry)).entries()]
+      .map(([key, deploymentId]) => ({ key, count: 1, current: { deploymentId, messageStartNames: [] } })),
+    readingsOf: () => null,
   });
+  let keys = keys0;
   const orders = { summary: "Orders", identifierBytes: 8, identityBytes: 8 };
   let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [{ deploymentId: 1, startEvent: "T", watermark: 60_000, above: [] }] };
   // As the ingress registers a request: its shard's record, if any, answers it; otherwise the ingress decides.
   let records: import("../src/population-registry.ts").DeploymentRequestRecord[] = [];
   const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population.ts").DeploymentCandidate, atMs: number) => {
     const known = records.find((record) => record.deploymentRequestId === deploymentRequestId) ?? null;
-    const registered = population.requestAnswered(state, digest, registerDeployment(kernel, state, deploymentRequestId, digest, candidate, atMs), known, null);
+    const read = "summary" in candidate ? keyShardRead(keys, { keys: [String(candidate.summary)], names: [] }) : noRecords;
+    const registered = population.requestAnswered(state, digest,
+      population.registerDeployment(kernel, frame, state, read, deploymentRequestId, digest, candidate, atMs), known, null);
     state = registered.state;
+    if (registered.writes !== null) keys = keyShardWrite(keys, registered.writes);
     if (registered.record !== null) records = [...records, registered.record];
     return registered.answer;
   };
@@ -159,7 +170,7 @@ test("a deployment request answers once, conflicts with other content, and super
 
 test("a Timer start firing that would add an entry past the ledger's capacity is refused", () => {
   const view: CommandView = { kind: "timerStart", commandId: "fire", deploymentId: 1, startEvent: "T", dueMs: 60_000 };
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null });
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null, projectedRegistry: () => null });
   // One start's watermark and the occurrences consumed past it fill the ledger; the firing would list one more.
   const timers = [{ deploymentId: 1, startEvent: "T", watermark: null,
     above: Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1) }];
@@ -175,7 +186,7 @@ test("a broadcast whose first snapshot exceeds the receivers one command may rea
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: false };
   const snapshot = Array.from({ length: populationCapacity.receivers + 1 }, (_, index) => index);
   const kernel = port({
-    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), currentDeployments: () => [], broadcastEmission: () => null,
+    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
     emissionAddress: () => null, emissionVariables: () => null, linearize: () => snapshot, broadcastBegin: () => "machine",
   });
   const [state, ticket] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
@@ -189,7 +200,7 @@ test("a broadcast whose first snapshot exceeds the receivers one command may rea
 test("a publication two chains refuse answers the least refusal code, not the first registered chain's", () => {
   const view: CommandView = { kind: "publish", commandId: "p", definition: null, executions: true, starts: false, channel: null, name: "M" };
   const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "publish" }), publicationRefusal: () => null,
-    currentDeployments: () => [], publication: () => "publication" });
+    publication: () => "publication" });
   const [state, ticket] = enqueueCommand(emptyIngress, "p", "publish", {}, "d");
   assert.ok(ticket !== null);
   const [scanning, scan] = advance(kernel, state, 0);
@@ -212,7 +223,7 @@ test("a caller whose chain configuration differs from the ingress's is refused, 
 test("an ingress continuing as new releases every waiting Update, so no answer outlives the Update it was for", () => {
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: false };
   const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
-    emissionAddress: () => null, emissionVariables: () => null, currentDeployments: () => [], linearize: () => [],
+    emissionAddress: () => null, emissionVariables: () => null, linearize: () => [],
     broadcastBegin: () => null });
   let [state] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
   [state] = enqueueCommand(state, "c", "broadcast", {}, "d");
