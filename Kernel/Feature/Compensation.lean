@@ -77,7 +77,7 @@ def retainedBefore (ctx : Ctx) (record other : Compensable) : Bool :=
   | .declarationDepthFirst => record.completion ≤ other.completion
   | .orderInvariant =>
     let name (key : OccurrenceKey) : OccurrenceName :=
-      { processInstanceId := key.processInstanceId, element := key.element, activation := key.activation }
+      { processInstanceId := key.processInstanceId, element := key.element, activation := key.activation, role := key.role }
     match compare (name record.occurrence) (name other.occurrence) with
     | .lt => true
     | .gt => false
@@ -407,15 +407,18 @@ def failCompensation (_ : Ctx) (handler : ScopeOccurrenceId) (code : String) (me
   let element ← match context.element with
     | some element => .ok element
     | none => .error (.semanticFailure .invariant "compensation-handler-without-element")
-  let handlerActivation ←
-    if origin.element == element then .ok origin.activation
+  let (handlerActivation, handlerRole) ←
+    if origin.element == element then .ok (origin.activation, ActivationRole.element)
     else match state.occurrences.find? (fun candidate => candidate.scope == handler && candidate.element == element) with
-      | some occurrence => .ok occurrence.activation
+      | some occurrence => .ok (occurrence.activation, occurrence.role)
       | none => .error (.semanticFailure .invariant "compensation-handler-not-started")
   let handlerInstance := state.instanceOf handler
   let failure : InstanceFailure :=
-    { code, message, occurrence := { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation }
-      related := [("trigger", run.trigger), ("handler", { processInstanceId := handlerInstance, element, activation := handlerActivation })] }
+    { code, message
+      occurrence := { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation
+                      role := .element }
+      related := [("trigger", run.trigger),
+        ("handler", { processInstanceId := handlerInstance, element, activation := handlerActivation, role := handlerRole })] }
   .ok (state.signal (.endInstance .failed (some failure)))
 
 end Kernel.Feature.Compensation

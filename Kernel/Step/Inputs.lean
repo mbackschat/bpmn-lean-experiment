@@ -90,14 +90,14 @@ def admitHead (hooks : Hooks) (ctx : Ctx) (tag : InputTag) : Except Failure Unit
   else if elements.all (hooks.competes ctx) then .ok ()
   else .error (.rejected "condition-choice-not-candidate")
 
-/-- The occurrence with the public identity `ref`, the instance rather than the body of a Multi-Instance element: a begun
-one, or a reservation an open item holds, as a Conditional arm of an Event-Based Gateway is addressed before it fires
+/-- The occurrence with the public identity `ref`, a Multi-Instance body or an instance as the reference's role names: a
+begun one, or a reservation an open item holds, as a Conditional arm of an Event-Based Gateway is addressed before it fires
 (`conditional-catch/condition-wins`). It is read off the occurrences the reference may name (`Ctx.refOccurrences`), and an
 item that holds a reservation off the reservation's key range (`State.ownItems`), never a pass over the occurrences or the
 open items (DC21). -/
 def occurrenceOf? (ctx : Ctx) (state : State) (ref : OccurrenceRef) : Option Occurrence :=
   (ctx.refOccurrences state ref).find? fun occurrence =>
-    (occurrence.begun || (state.ownItems occurrence.id).any (·.id.occurrence == occurrence.id)) && occurrence.role == .element && occurrence.activation == .committed ref.activation &&
+    (occurrence.begun || (state.ownItems occurrence.id).any (·.id.occurrence == occurrence.id)) && occurrence.role == ref.role && occurrence.activation == .committed ref.activation &&
       ctx.program.publicId occurrence.element == ref.element && (state.instanceOf occurrence.scope).text == ref.processInstanceId
 
 /-- Run `onActivity` on the Activity an open item belongs to. -/

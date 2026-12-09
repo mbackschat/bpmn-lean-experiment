@@ -9,10 +9,12 @@ export function openWaitKey(wait: StateOpenWait): string {
     wait.id.processInstanceId,
     wait.id.elementId,
     wait.id.activation,
+    wait.id.role ?? null,
     wait.detail.kind,
   ]);
 }
 
 export function displayOccurrence(id: StateOccurrenceId): string {
-  return `${id.processInstanceId} / ${id.elementId} / activation ${id.activation}`;
+  const body = id.role === undefined ? "" : " (Multi-Instance body)";
+  return `${id.processInstanceId} / ${id.elementId} / activation ${id.activation}${body}`;
 }

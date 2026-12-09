@@ -67,8 +67,8 @@ theorem mem_refOccurrences {ctx : Ctx} {state : State} {ref : OccurrenceRef} {oc
 reference index holds under the reference's public key, found by its identity, sorted by identity. -/
 theorem refOccurrences_eq (ctx : Ctx) (state : State) (ref : OccurrenceRef) : ctx.refOccurrences state ref =
     ((ctx.program.publicNamed ref.element).filterMap fun element =>
-      (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation } :
-        OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt := by
+      (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation
+                     role := ref.role } : OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt := by
   unfold Ctx.refOccurrences; rfl
 
 /-- An item of an occurrence's key range stands. -/
@@ -90,7 +90,8 @@ theorem itemDetail?_some {α : Type} {ctx : Ctx} {state : State} {ref : Occurren
     {item : OpenItem} {value : α} (found : itemDetail? ctx state ref detail = some (item, value)) :
     item ∈ itemList state.openItems ∧ ctx.program.publicId item.element = ref.element ∧
       (state.occurrence? item.id.occurrence).map (·.activation) = some (.committed ref.activation) ∧
-      (state.instanceOf item.scope).text = ref.processInstanceId := by
+      (state.instanceOf item.scope).text = ref.processInstanceId ∧
+      (state.occurrence? item.id.occurrence).map (·.role) = some ref.role := by
   unfold itemDetail? at found
   obtain ⟨candidate, member, made⟩ := List.exists_of_findSome?_eq_some found
   split at made
@@ -98,7 +99,7 @@ theorem itemDetail?_some {α : Type} {ctx : Ctx} {state : State} {ref : Occurren
     obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp made
     obtain ⟨rfl, _⟩ := Prod.mk.inj same
     simp only [Bool.and_eq_true, beq_iff_eq] at matches_
-    exact ⟨mem_ownItemsIn member, matches_.1.1, matches_.1.2, matches_.2⟩
+    exact ⟨mem_ownItemsIn member, matches_.1.1.1, matches_.1.1.2, matches_.1.2, matches_.2⟩
   · simp at made
 
 /-- **The item an input addresses opened first** among the items of the occurrences its reference may name that match
@@ -110,7 +111,8 @@ theorem itemDetail?_first {α : Type} {ctx : Ctx} {state : State} {ref : Occurre
         earlier ++ item :: later ∧
       ∀ other ∈ earlier, ctx.program.publicId other.element = ref.element →
         (state.occurrence? other.id.occurrence).map (·.activation) = some (.committed ref.activation) →
-        (state.instanceOf other.scope).text = ref.processInstanceId → detail other.kind.view = none := by
+        (state.instanceOf other.scope).text = ref.processInstanceId →
+        (state.occurrence? other.id.occurrence).map (·.role) = some ref.role → detail other.kind.view = none := by
   unfold itemDetail? at found
   obtain ⟨earlier, first, later, chosen⟩ := List.findSome?_eq_some_iff.mp found
   obtain ⟨split, picked, before⟩ := chosen
@@ -119,9 +121,9 @@ theorem itemDetail?_first {α : Type} {ctx : Ctx} {state : State} {ref : Occurre
     · obtain ⟨_, _, pair⟩ := Option.map_eq_some_iff.mp picked
       exact (Prod.mk.inj pair).1
     · cases picked
-  refine ⟨earlier, later, same ▸ split, fun other inside element activation named => ?_⟩
+  refine ⟨earlier, later, same ▸ split, fun other inside element activation named role => ?_⟩
   have skipped := before other inside
-  simp only [element, activation, named, beq_self_eq_true, Bool.and_self, ↓reduceIte, Option.map_eq_none_iff]
+  simp only [element, activation, named, role, beq_self_eq_true, Bool.and_self, ↓reduceIte, Option.map_eq_none_iff]
     at skipped
   exact skipped
 
@@ -132,7 +134,8 @@ theorem itemDetail?_eq {α : Type} (ctx : Ctx) (state : State) (ref : Occurrence
       (inOpenOrder ctx.positionLe ((ctx.refOccurrences state ref).flatMap (state.ownItems ·.id))).findSome? fun item =>
         if ctx.program.publicId item.element == ref.element &&
             ((state.occurrence? item.id.occurrence).map (·.activation)) == some (.committed ref.activation) &&
-            (state.instanceOf item.scope).text == ref.processInstanceId
+            (state.instanceOf item.scope).text == ref.processInstanceId &&
+            ((state.occurrence? item.id.occurrence).map (·.role)) == some ref.role
         then (detail item.kind.view).map (item, ·) else none := by
   unfold itemDetail?; rfl
 

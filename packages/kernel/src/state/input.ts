@@ -4,22 +4,30 @@
  * the population. Part of `state.ts`, which re-exports it.
  */
 import { type Bounds, type ElementId, type Value } from "../il/types.js";
-import { instanceText, issueNumber, type OccurrenceName } from "./key.js";
+import { instanceText, issueNumber, type NamedRole, type OccurrenceName, roleMember, spelledRole } from "./key.js";
 import { type Binding, InputTag, type Issuer, type MessageChannel, type SignalAddress } from "./wait.js";
 import { type Answers } from "./request.js";
 /** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
 
-/** The public identity of an occurrence: its process instance, the element and its activation number. */
+/**
+ * The public identity of an occurrence: its process instance, the element, its activation number and the counter that
+ * numbered it, so a Multi-Instance body and its first instance, which share element and activation, stay apart.
+ */
 export interface OccurrenceRef {
   readonly processInstanceId: string;
   readonly element: ElementId;
   readonly activation: number;
+  /** Absent for the element's own counter (`NamedRole`), as on the wire. */
+  readonly role?: NamedRole;
 }
 
 /** Lean's `OccurrenceName.toRef`: the public identity of the occurrence `name` names in a committed state. */
 export function nameRef(name: OccurrenceName): OccurrenceRef {
-  return { processInstanceId: instanceText(name.processInstanceId), element: name.element, activation: issueNumber(name.activation) };
+  return {
+    processInstanceId: instanceText(name.processInstanceId), element: name.element, activation: issueNumber(name.activation),
+    ...roleMember(spelledRole(name)),
+  };
 }
 
 // guard-exception(3): the start input's own statement of how it fired, not a second dispatch over `Trigger`.

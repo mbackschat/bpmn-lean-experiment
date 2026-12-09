@@ -210,6 +210,7 @@
       ]
     },
     "occurrenceId": {
+      "description": "An occurrence's public identity. role names the counter that numbered it and is present only for a Multi-Instance body, which shares elementId and activation with its first instance; absent, the occurrence is numbered under its element's own counter.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -228,6 +229,11 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
+        },
+        "role": {
+          "enum": [
+            "multiInstanceBody"
+          ]
         }
       }
     },

@@ -9,7 +9,7 @@
  */
 import type { CommandAnswer, PopulationResult } from "@bpmn-lean/temporal-host/host";
 
-import { member, requireWireString, type EngineOccurrenceId } from "./common.js";
+import { member, occurrenceRoleOf, requireWireString, type EngineOccurrenceId } from "./common.js";
 import type { EngineHost } from "./host.js";
 import {
   engineProcessLocatorForCanonicalProcess,
@@ -139,10 +139,12 @@ function natural(json: unknown, key: string): number {
 }
 
 function occurrence(json: unknown): EngineOccurrenceId {
+  const role = occurrenceRoleOf(json, "a population result's occurrence");
   return {
     processInstanceId: text(json, "processInstanceId"),
     elementId: text(json, "elementId"),
     activation: natural(json, "activation"),
+    ...(role === undefined ? {} : { role }),
   };
 }
 

@@ -193,7 +193,8 @@ def definitionsByRoot (state : State) : TreeMap ScopeOccurrenceId (Option Defini
 def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
     (item : OpenItem) : OpenWait :=
   { id := publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
-                              activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0 }
+                              activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
+                              role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
     definition := (definitions.get? (state.instanceRoot item.scope)).join
     view := currentInputs state item item.kind.view }
 

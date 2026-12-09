@@ -90,7 +90,9 @@ export function engineDefinitionIdentity(identity: PublicationDefinitionIdentity
  * never equal a stored one.
  */
 export function occurrenceId(id: EngineOccurrenceId): EngineOccurrenceId {
-  return { processInstanceId: id.processInstanceId, elementId: id.elementId, activation: id.activation };
+  return {
+    processInstanceId: id.processInstanceId, elementId: id.elementId, activation: id.activation, ...(id.role === undefined ? {} : { role: id.role }),
+  };
 }
 
 /** Product 2's value arms are a subset of the engine's, in the same wire form. */

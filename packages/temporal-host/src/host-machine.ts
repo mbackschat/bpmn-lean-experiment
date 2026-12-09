@@ -57,8 +57,9 @@ export interface LiveWork {
   readonly effects: ReadonlySet<string>;
 }
 
-function identity(id: OccurrenceId): readonly [string, string, number] {
-  return [id.processInstanceId, id.elementId, id.activation];
+/** An identity's parts, its role only when it names one, so an instance's work keys keep their bytes. */
+function identity(id: OccurrenceId): readonly (string | number)[] {
+  return [id.processInstanceId, id.elementId, id.activation, ...(id.role === undefined ? [] : [id.role])];
 }
 
 /** A cycle re-arms its occurrence with a later deadline, which is new work. */

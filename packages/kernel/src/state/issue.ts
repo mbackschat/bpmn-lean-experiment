@@ -9,7 +9,7 @@
 import { assertNever, compareStrings, type ElementId } from "../il/types.js";
 import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeSlot, type InstanceName, type FreshIssue, freshIssue, type Issue, occurrenceIdParts, type OccurrenceId, type OccurrenceKey, pushUnit,
-  type IssuerLead, issuerLead, type IssuerText, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, type ScopeSlot, type UnitKey, unitRoot, UnitRootTag,
+  type IssuerLead, issuerLead, type IssuerText, roleRank, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, type ScopeSlot, type UnitKey, unitRoot, UnitRootTag,
   UnitStepTag,
 } from "./key.js";
 import { orderedGet, type OrderedMap, orderedOfSortedChecked, orderedSize } from "./map.js";
@@ -158,17 +158,6 @@ export interface ActivationSlot {
   readonly processInstance: InstanceName;
   readonly element: ElementId;
   readonly role: ActivationRole;
-}
-
-/** Lean's `ActivationRole.rank`: the roles' order, which an activation slot compares them in. */
-function roleRank(role: ActivationRole): number {
-  switch (role) {
-    case ActivationRole.Element:
-      return 0;
-    case ActivationRole.MultiInstanceBody:
-      return 1;
-  }
-  return assertNever(role);
 }
 
 /** Lean's `Ord ActivationSlot`: by process instance, element, then role. */

@@ -1163,7 +1163,7 @@ def RollsBack (inv : State → Prop) (trigger : OccurrenceName) (state : State) 
     raised.isCancel = true ∧
     Steady base searched ∧ (state = searched ∨ ∃ host, state = searched.disarm host) ∧
     trigger = { processInstanceId := searched.instanceOf origin.scope, element := origin.element,
-                activation := origin.activation }
+                activation := origin.activation, role := .element }
 
 section Weaken
 

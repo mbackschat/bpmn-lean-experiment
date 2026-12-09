@@ -7,6 +7,8 @@
  * encoded machine never grows with its stack.
  */
 import {
+  ActivationRole,
+  referenceJson,
   CommandTag,
   DefinitionSelectorTag,
   DeliveryTriggerTag,
@@ -89,7 +91,7 @@ import { assertNever } from "./host-machine.js";
 import { hostRecorded } from "./kernel-port.js";
 import { fanOutCapacityCode } from "./population.js";
 import type {
-  CommandView, FanOutStep, JsonValue, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, Wire,
+  CommandView, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, Wire,
 } from "./port.js";
 import { fromWire, toWire } from "./wire-codec.js";
 
@@ -114,7 +116,10 @@ function stopEntryBytes(instanceIdBytes: number, identifierBytes: number): numbe
   const failure: RecordedFailure = { tag: FailureTag.Unsupported, code: fanOutCapacityCode };
   const largest = Number.MAX_SAFE_INTEGER;
   const receivers: Receiver[] = [
-    { tag: ReceiverTag.Occurrence, ref: { processInstanceId: text(instanceIdBytes), element: text(identifierBytes), activation: largest } },
+    {
+      tag: ReceiverTag.Occurrence,
+      ref: { processInstanceId: text(instanceIdBytes), element: text(identifierBytes), activation: largest, role: ActivationRole.MultiInstanceBody },
+    },
     { tag: ReceiverTag.Start, deploymentId: largest, startEvent: text(identifierBytes) },
   ];
   return Math.max(...receivers.map((target) => canonicalBytes(fanOutEntryJson({ tag: FanOutEntryTag.Failed, target, failure }))));
@@ -174,7 +179,7 @@ export function machineFromWire(wire: Wire): FanOutMachine {
 const decode = <T>(wire: Wire): T => fromWire(wire) as T;
 
 function reference(ref: OccurrenceRef): ReceiverView {
-  return { kind: "occurrence", occurrence: { processInstanceId: ref.processInstanceId, elementId: ref.element, activation: ref.activation } };
+  return { kind: "occurrence", occurrence: referenceJson(ref) as unknown as OccurrenceId };
 }
 
 function receiverView(receiver: Receiver): ReceiverView {

@@ -6,6 +6,7 @@
 import { MessageNames, assertNever, compareStrings, programPublicId, valueSourceLiteral, type ElementId, type Program } from "../il/types.js";
 import { ctxPositionLe, messageTriggerChannel, type Hooks } from "../hooks.js";
 import {
+  ActivationRole,
   DeliveryTriggerTag,
   InputTag,
   StartTriggerTag,
@@ -30,6 +31,7 @@ import {
   failedWith,
   itemsInOrder,
   issueNumber,
+  roleMember,
 } from "../state.js";
 import { criteriaRefusal, startCriteriaRefusal } from "../state/criteria.js";
 import { step } from "../step.js";
@@ -88,6 +90,7 @@ export function occurrence(program: Program, state: State, item: OpenItem): Occu
     processInstanceId: instanceText(instanceOf(state, item.scope)),
     element: programPublicId(program, item.element),
     activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
+    ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
   };
 }
 

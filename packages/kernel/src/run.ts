@@ -58,7 +58,7 @@ import {
   type State,
   type Transition,
   type UserTaskDetail,
-  type WaitView, instanceText, nameRef,
+  type WaitView, instanceText, nameRef, roleRank, spelledRole,
 } from "./state.js";
 import { step, stepUnder } from "./step.js";
 import { defaultSchedule, type Schedule } from "./step/order.js";
@@ -231,6 +231,8 @@ function publishedWaitLe(left: PublishedWait, right: PublishedWait): boolean {
   const element = compareStrings(left.id.element, right.id.element);
   if (element !== 0) return element < 0;
   if (left.id.activation !== right.id.activation) return left.id.activation < right.id.activation;
+  const role = roleRank(spelledRole(left.id)) - roleRank(spelledRole(right.id));
+  if (role !== 0) return role < 0;
   return compareStrings(left.kind, right.kind) <= 0;
 }
 

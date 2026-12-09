@@ -15,6 +15,7 @@ import type {
   SignalAddress,
   State,
 } from "../state.js";
+import { ActivationRole, spelledRole } from "../state.js";
 
 /** Lean's `Except String α`: a population refusal is a harness error with a stable code. */
 export type Refusable<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
@@ -306,10 +307,22 @@ export function startedInstanceId(commandId: string, deploymentId: number, start
  * command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts):
  * `startedInstanceId`'s parts, then the throw's own occurrence `emitter` as one length-prefixed key
  * `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `calledInstanceId` writes an occurrence,
- * so two throws of one cascade never start the same instance.
+ * and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by absence, so
+ * two throws of one cascade never start the same instance.
  */
+/** The suffix a body's identity adds to an emitter's key in `cascadeInstanceId`. */
+function roleSuffix(role: ActivationRole): string {
+  switch (role) {
+    case ActivationRole.Element:
+      return "";
+    case ActivationRole.MultiInstanceBody:
+      return ":multiInstanceBody";
+  }
+  return assertNever(role);
+}
+
 export function cascadeInstanceId(commandId: string, deploymentId: number, startEvent: string, emitter: OccurrenceRef): string {
   const key = `${utf8ByteSize(emitter.processInstanceId)}:${emitter.processInstanceId}:` +
-    `${utf8ByteSize(emitter.element)}:${emitter.element}:${emitter.activation}`;
+    `${utf8ByteSize(emitter.element)}:${emitter.element}:${emitter.activation}${roleSuffix(spelledRole(emitter))}`;
   return `${startedInstanceId(commandId, deploymentId, startEvent)}:${utf8ByteSize(key)}:${key}`;
 }

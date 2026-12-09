@@ -725,7 +725,7 @@ theorem thrower_fresh {program : Program} {precedes : Compensable → Compensabl
     (instanceId : t.instanceId = base.instanceId) (compensation : t.slots.compensation = base.slots.compensation)
     (triggers : Laws.Step.triggersOf (Laws.State.allSignals t) = Laws.Step.triggersOf (Laws.State.allSignals base)) :
     occurrence ∈ t.occurrences ∧ FreshTrigger t { processInstanceId := t.instanceOf occurrence.scope,
-                                                  element := occurrence.element, activation := occurrence.activation } := by
+                                                  element := occurrence.element, activation := occurrence.activation, role := .element } := by
   obtain ⟨before, request, rest⟩ := begun
   obtain ⟨role, sourceType, holds, rest⟩ := rest
   obtain ⟨began, made⟩ := rest
@@ -734,7 +734,7 @@ theorem thrower_fresh {program : Program} {precedes : Compensable → Compensabl
   have instances : ∀ x, t.instanceOf x = before.instanceOf x := fun x =>
     (Laws.State.instanceOf_congr scopes instanceId x).trans (begins.instances x)
   have keyOf : triggerKey { processInstanceId := t.instanceOf occurrence.scope, element := occurrence.element,
-                            activation := occurrence.activation } = Laws.State.key t occurrence := by
+                            activation := occurrence.activation, role := .element } = Laws.State.key t occurrence := by
     unfold triggerKey Laws.State.key
     rw [began.role]
   have member : occurrence ∈ t.occurrences := by
@@ -751,14 +751,14 @@ theorem thrower_fresh {program : Program} {precedes : Compensable → Compensabl
     rcases begins.source with ⟨reserved, taken⟩ | ⟨reserved, taken⟩ | issued
     · obtain ⟨unbegun, -, placed⟩ := (began.reserved reserved.id taken.named).2 reserved taken.member rfl
       have same : triggerKey { processInstanceId := t.instanceOf occurrence.scope, element := occurrence.element,
-                               activation := occurrence.activation } = Laws.State.key before reserved := by
+                               activation := occurrence.activation, role := .element } = Laws.State.key before reserved := by
         unfold triggerKey Laws.State.key
         rw [instances, begins.scope, placed began.scope, taken.element, taken.activation, ← taken.role, began.role]
       rw [same]
       exact holds.2.triggers.unreserved reserved taken.member unbegun trigger inside
     · obtain ⟨unbegun, -, placed⟩ := (began.reserved reserved.id taken.named).2 reserved taken.member rfl
       have same : triggerKey { processInstanceId := t.instanceOf occurrence.scope, element := occurrence.element,
-                               activation := occurrence.activation } = Laws.State.key before reserved := by
+                               activation := occurrence.activation, role := .element } = Laws.State.key before reserved := by
         unfold triggerKey Laws.State.key
         rw [instances, begins.scope, placed began.scope, taken.element, taken.activation, ← taken.role, began.role]
       rw [same]
@@ -800,7 +800,7 @@ theorem formed_occursAlongside (program : Program) (precedes : Compensable → C
     obtain ⟨base, begun, at_⟩ := raises
     obtain ⟨member, fresh⟩ : occurrence ∈ s.occurrences ∧
         FreshTrigger s { processInstanceId := s.instanceOf occurrence.scope, element := occurrence.element,
-                         activation := occurrence.activation } := by
+                         activation := occurrence.activation, role := .element } := by
       rcases at_ with rfl | ⟨leave, rfl⟩
       · exact thrower_fresh begun well rfl rfl rfl rfl rfl
       · rw [Laws.State.signal_eq] at well ⊢

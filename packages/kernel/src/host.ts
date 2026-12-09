@@ -39,6 +39,7 @@ import {
 } from "./il/types.js";
 import { resolve, type Resolved } from "./il/timer.js";
 import {
+  ActivationRole,
   instanceOf, instanceText,
   instanceRoot,
   messageChannelEquals,
@@ -59,6 +60,7 @@ import {
   breadthUnitKey, issueNotAfter, itemsInOrder, ownVariables, type OccurrenceName,
   issueNumber,
   compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedInsertIfNew, type ScopeOccurrenceId,
+  roleMember,
 } from "./state.js";
 import { messageTriggerChannel } from "./hooks.js";
 
@@ -327,6 +329,7 @@ function openWait(program: Program, state: State, definitions: OrderedMap<ScopeO
       processInstanceId: instanceText(instanceOf(state, item.scope)),
       element: item.element,
       activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
+      ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
     }),
     definition: orderedGet(definitions, instanceRoot(state, item.scope), compareScopeOccurrenceId) ?? null,
     view: currentInputs(state, item, openKindView(item.kind)),

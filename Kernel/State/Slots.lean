@@ -253,7 +253,7 @@ instance : Std.LawfulEqOrd RunKey where
 /-- The key that anchors the run keys of `scope`, which lead with it (`Ord RunKey`): a key range read of them starts
 here (DC21). -/
 def RunKey.scopeAnchor (scope : ScopeOccurrenceId) : RunKey :=
-  { scope, trigger := { processInstanceId := .named "", element := ⟨""⟩, activation := .committed 0 } }
+  { scope, trigger := { processInstanceId := .named "", element := ⟨""⟩, activation := .committed 0, role := .element } }
 
 /-- A compensation run's record under its key (`RunMap`): the `CompensationRun` without its scope occurrence and
 trigger, which the key holds, so one run per key holds by type. -/

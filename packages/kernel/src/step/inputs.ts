@@ -14,12 +14,16 @@ import {
   semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
   type OpenItem, type IncidentDetail, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
+  spelledRole,
 } from "../state.js";
 import { admitThen, itemDetailOf, itemOf, ownItems, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
-/** The begun occurrence with the public identity `ref`, the instance rather than the body of a Multi-Instance element. */
+/**
+ * Lean's `occurrenceOf?`: the occurrence with the public identity `ref`, a begun one or a reservation an open item holds,
+ * a Multi-Instance body or an instance as the reference's role names.
+ */
 function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence | null {
   return refOccurrences(ctx, state, ref).find((occurrence) =>
-    (occurrence.begun || ownItems(state, occurrence.id).some((item) => item.id.occurrence === occurrence.id)) && occurrence.role === ActivationRole.Element && occurrence.activation === ref.activation &&
+    (occurrence.begun || ownItems(state, occurrence.id).some((item) => item.id.occurrence === occurrence.id)) && occurrence.role === spelledRole(ref) && occurrence.activation === ref.activation &&
     programPublicId(ctx.program, occurrence.element) === ref.element &&
     instanceText(instanceOf(state, occurrence.scope)) === ref.processInstanceId) ?? null;
 }

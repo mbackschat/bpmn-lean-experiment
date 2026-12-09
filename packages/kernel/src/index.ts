@@ -29,6 +29,7 @@ export {
   failureName,
   firingStimulusFromJson,
   hostRequestToJson,
+  occurrenceFromJson,
   signalAddressToJson,
   stimulusFromJson,
   type TimerFiring,
@@ -59,7 +60,7 @@ export {
   insertScope, scopeList, scopeMapOf, insertItem, itemList, openItemsOf, variablesList, variablesMapOf, orderedInsert, variableList, variableSetOf,
 } from "./state.js";
 export type { Compensable, CompensableChild, CompensationRun, Compensations, FeatureSlots, Held, Iteration, MultiInstanceRun, Occurrence, OpenItem, Parked, ScopeOccurrence, Variables } from "./state.js";
-export { compareScopeOccurrenceId, instanceText, occurrenceIdScope, rootScope, scopeParent } from "./state/key.js";
+export { ActivationRole, compareScopeOccurrenceId, instanceText, occurrenceIdScope, rootScope, scopeParent } from "./state/key.js";
 export type { OccurrenceId, ScopeSlot } from "./state/key.js";
 export { activationsOf, type ActivationSlot } from "./state/issue.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
@@ -96,6 +97,7 @@ export { timerInstanceId, timerOccurrences, timerStartCheck } from "./population
 export {
   definitionRefFromJson, deploymentSourceFromJson, fanOutEntryJson, populationCommandFromJson, resolutionJson, stimuliOfPopulation, type Declared,
 } from "./run/population.js";
+export { referenceJson } from "./run/wire.js";
 export {
   CommandTag,
   DefinitionSelectorTag,

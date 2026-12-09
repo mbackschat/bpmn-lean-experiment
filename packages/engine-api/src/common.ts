@@ -53,8 +53,22 @@ export type EngineSourceIdentity = Readonly<{
 
 export type EngineLimits = Readonly<{ maxBytes: number; parserDeadlineMs: number }>;
 
-/** A public occurrence identity (`Kernel.Run.referenceJson`). */
-export type EngineOccurrenceId = Readonly<{ processInstanceId: string; elementId: string; activation: number }>;
+/**
+ * A public occurrence identity (`Kernel.Run.referenceJson`): `role` names the counter that numbered it, absent for the
+ * element's own, so a Multi-Instance body stays apart from its first instance, which shares element and activation.
+ */
+export type EngineOccurrenceId = Readonly<{ processInstanceId: string; elementId: string; activation: number; role?: EngineOccurrenceRole }>;
+
+/** The roles an occurrence identity names (`Kernel.ActivationRole`) besides the element's own, which is spelled by absence. */
+export type EngineOccurrenceRole = "multiInstanceBody";
+
+/** An occurrence identity's `role` member, `undefined` when absent; any other value is a wire error. */
+export function occurrenceRoleOf(json: unknown, name: string): EngineOccurrenceRole | undefined {
+  const role = member(json, "role");
+  if (role === undefined) return undefined;
+  if (role !== "multiInstanceBody") throw new TypeError(`${name}'s role must be absent or multiInstanceBody`);
+  return role;
+}
 
 /** The Java class of an Integer, absent when unknown (`Kernel.IntClass`). */
 export type EngineIntegerCarrier = "integer" | "long" | "short";

@@ -396,7 +396,7 @@ function FailureDetails({ failure }: Readonly<{ failure: StateInstanceFailure }>
       {failure.related.map(({ name, occurrence }, index) => (
         <FailureOccurrence
           id={`failure-related-heading-${index}`}
-          key={JSON.stringify([name, occurrence.processInstanceId, occurrence.elementId, occurrence.activation])}
+          key={JSON.stringify([name, occurrence.processInstanceId, occurrence.elementId, occurrence.activation, occurrence.role ?? null])}
           label={`Related occurrence: ${name}`}
           occurrence={occurrence}
         />
@@ -420,6 +420,7 @@ function FailureOccurrence({ id, label, occurrence }: Readonly<{
         <Fact label="Process-instance ID" value={occurrence.processInstanceId} />
         <Fact label="Element ID" value={occurrence.elementId} />
         <Fact label="Activation" value={String(occurrence.activation)} />
+        {occurrence.role === undefined ? null : <Fact label="Role" value="Multi-Instance body" />}
       </dl>
     </section>
   );

@@ -440,8 +440,11 @@ function withPhase<M>(state: IngressState<M>, phase: Phase<M>, extra: Partial<Pi
   return { ...state, current: { ...inFlight(state), ...extra, phase } };
 }
 
+/** An occurrence's key, its role only when it names one, so an instance's key keeps its bytes. */
 function occurrenceKey(occurrence: OccurrenceId): string {
-  return canonicalJson([occurrence.processInstanceId, occurrence.elementId, occurrence.activation]);
+  return canonicalJson([
+    occurrence.processInstanceId, occurrence.elementId, occurrence.activation, ...(occurrence.role === undefined ? [] : [occurrence.role]),
+  ]);
 }
 
 /** Settle the command in flight with `parts`; `chain` is the chain a Message delivery reached. */

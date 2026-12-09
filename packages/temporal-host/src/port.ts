@@ -16,15 +16,19 @@ export type JsonValue =
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
 
-/** A public occurrence identity (`Kernel.Run.referenceJson`). */
+/**
+ * A public occurrence identity (`Kernel.Run.referenceJson`): `role` names the counter that numbered it, absent for the
+ * element's own, so a Multi-Instance body stays apart from its first instance.
+ */
 export interface OccurrenceId {
   readonly processInstanceId: string;
   readonly elementId: string;
   readonly activation: number;
+  readonly role?: "multiInstanceBody";
 }
 
-/** A journal key (`Kernel.Run.keyJson`): a Multi-Instance body and its instances number apart under `role`. */
-export interface OccurrenceKey extends OccurrenceId {
+/** A journal key (`Kernel.Run.keyJson`): a Multi-Instance body and its instances number apart under `role`, always written. */
+export interface OccurrenceKey extends Omit<OccurrenceId, "role"> {
   readonly role: string;
 }
 

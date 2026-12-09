@@ -25,6 +25,7 @@ import {
 } from "../codec.js";
 import { kindTable } from "./value.js";
 import {
+  ActivationRole,
   CommandActionTag,
   CriterionTargetTag,
   DeliveryTriggerTag,
@@ -56,6 +57,7 @@ import {
   type ScriptRequest,
   type StartTrigger,
   sameKey,
+  roleMember,
 } from "../../state.js";
 import {
   ValueTag, assertNever, compareStrings, defaultBounds, utf8ByteSize, withinJavaInt, type ElementId, type Value,
@@ -142,9 +144,12 @@ export function channelToJson(channel: MessageChannel): JsonValue {
   return { kind: "directMessage", messageId: channel.messageId };
 }
 
-/** An `occurrenceId` object, by process instance, element and activation. */
+/**
+ * An `occurrenceId` object, by process instance, element, activation and the optional `role`: absent is the element's
+ * own counter, which has no name, so the wire spells each role one way.
+ */
 export function occurrenceFromJson(json: unknown): Decoded<OccurrenceRef> {
-  const refusal = fieldsRefusal(json, ["processInstanceId", "elementId", "activation"]);
+  const refusal = fieldsRefusal(json, ["processInstanceId", "elementId", "activation"], ["role"]);
   if (refusal !== null) {
     return refuseDecoding(refusal);
   }
@@ -156,12 +161,31 @@ export function occurrenceFromJson(json: unknown): Decoded<OccurrenceRef> {
   if (!element.ok) {
     return element;
   }
+  const role = occurrenceRoleOf(json);
+  if (!role.ok) {
+    return role;
+  }
   return mapDecoded(nat.decode(objValD(json, "activation")), (activation) => ({
     processInstanceId: processInstanceId.value,
     element: element.value,
     activation,
+    ...roleMember(role.value),
   }));
 }
+
+/** An occurrence's optional `role` member (`Codec.occurrenceFromJson`): absent is `Element`, which has no name. */
+function occurrenceRoleOf(json: unknown): Decoded<ActivationRole> {
+  const named = (json as Record<string, unknown>)["role"];
+  if (named === undefined) return accept(ActivationRole.Element);
+  const name = string.decode(named);
+  if (!name.ok) return name;
+  const role = occurrenceRoles(name.value);
+  return role === undefined ? refuseDecoding(`unknown occurrence role ${name.value}`) : accept(role);
+}
+
+const occurrenceRoles = kindTable<Exclude<ActivationRole, ActivationRole.Element>, ActivationRole>({
+  [ActivationRole.MultiInstanceBody]: ActivationRole.MultiInstanceBody,
+});
 
 /** A refusal raised inside a decoder and returned by `decoding`: Lean's `Except` early exit. */
 class Refusal {

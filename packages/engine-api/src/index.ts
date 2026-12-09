@@ -13,6 +13,7 @@ export {
   type EngineIntent,
   type EngineLimits,
   type EngineOccurrenceId,
+  type EngineOccurrenceRole,
   type EngineProfile,
   type EngineSourceIdentity,
   type EngineSourceOverlayIdentity,

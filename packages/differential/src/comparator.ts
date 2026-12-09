@@ -92,19 +92,20 @@ const kernelTargets: ReadonlySet<DifferentialTarget> = new Set([DifferentialTarg
  */
 type Observed = Readonly<{ kernelFields: boolean; cibEvidence: boolean }>;
 
-type OpenWaitKey = readonly [string, string, number, string];
+type OpenWaitKey = readonly [string, string, number, string, string];
 
+/** The schema's canonical key; an absent `role`, the element's own counter, reads as the empty string, so it sorts first. */
 function openWaitKey(wait: unknown): OpenWaitKey {
   const record = isJsonRecord(wait) ? wait : {};
   const id = isJsonRecord(record["id"]) ? record["id"] : {};
   const detail = isJsonRecord(record["detail"]) ? record["detail"] : {};
-  return [String(id["processInstanceId"]), String(id["elementId"]), Number(id["activation"]), String(detail["kind"])];
+  return [String(id["processInstanceId"]), String(id["elementId"]), Number(id["activation"]), String(id["role"] ?? ""), String(detail["kind"])];
 }
 
 function compareOpenWaits(left: unknown, right: unknown): number {
   const [a, b] = [openWaitKey(left), openWaitKey(right)];
   return compareCanonicalStrings(a[0], b[0]) || compareCanonicalStrings(a[1], b[1]) || a[2] - b[2] ||
-    compareCanonicalStrings(a[3], b[3]);
+    compareCanonicalStrings(a[3], b[3]) || compareCanonicalStrings(a[4], b[4]);
 }
 
 /**

@@ -329,6 +329,7 @@ theorem failCompensation_keeps {inv : State → Prop} {program : Program} (ops :
     {code : String} {message : Option String} {origin : Origin} {state after : State} (holds : inv state)
     (ran : Feature.Compensation.failCompensation ctx handler code message origin state = .ok after) : inv after := by
   obtain ⟨_, _, _, failed⟩ := Laws.Compensation.failCompensation_spec ran
+  obtain ⟨_, failed⟩ := failed
   obtain ⟨_, -, -, failed⟩ := failed
   obtain ⟨-, -, rfl⟩ := failed
   exact ops.fail _ _ holds

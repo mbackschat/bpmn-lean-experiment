@@ -647,6 +647,43 @@ export function breadthUnitKey(left: UnitKey, right: UnitKey): number {
 export enum ActivationRole { Element = "element", MultiInstanceBody = "multiInstanceBody" }
 
 /**
+ * Lean's `ActivationRole.roleRank`: the roles' order, which an activation slot and an occurrence's name compare them in: the
+ * element's own counter first, so a name order that ignored the role is kept among names of one role.
+ */
+export function roleRank(role: ActivationRole): number {
+  switch (role) {
+    case ActivationRole.Element:
+      return 0;
+    case ActivationRole.MultiInstanceBody:
+      return 1;
+  }
+  return assertNever(role);
+}
+
+/**
+ * The roles a reference or name spells: Lean's field is required, but here `Element` is the absent member, as on the
+ * wire, because the Temporal host stores committed state in this form and an always-present member breaks the ratified
+ * state-byte bound (PC-QUALIFY-10). Read it only through `spelledRole`, so every match stays exhaustive.
+ */
+export type NamedRole = Exclude<ActivationRole, ActivationRole.Element>;
+
+/** The full role a reference or name carries: absent is the element's own counter. */
+export function spelledRole(named: { readonly role?: NamedRole }): ActivationRole {
+  return named.role ?? ActivationRole.Element;
+}
+
+/** The `role` member that spells `role` on a reference or name: none for the element's own counter. */
+export function roleMember(role: ActivationRole): { readonly role?: NamedRole } {
+  switch (role) {
+    case ActivationRole.Element:
+      return {};
+    case ActivationRole.MultiInstanceBody:
+      return { role };
+  }
+  return assertNever(role);
+}
+
+/**
  * Lean's `State.calledInstanceId`: the identifier of the process instance a Call Activity's `activation` calls from the
  * instance `caller`, each part prefixed by its UTF-8 byte length, so that nested identifiers never collide.
  */
@@ -736,18 +773,20 @@ export interface OccurrenceKey {
 
 /**
  * Lean's `OccurrenceName`: the occurrence a stored record names (a compensation run's trigger, an instance failure's
- * occurrences, a broadcast's origin), which the commit renames with the state and a reader of a committed state publishes
- * as its `OccurrenceRef` (`nameRef`). Its fields' committed forms are a public reference's, so a committed state's
- * wire form is unchanged.
+ * occurrences, a broadcast's origin) with the counter that numbered it, which the commit renames with the state and a
+ * reader of a committed state publishes as its `OccurrenceRef` (`nameRef`). Its fields' committed forms are a public
+ * reference's, so a committed state's wire form is unchanged.
  */
 export interface OccurrenceName {
   readonly processInstanceId: InstanceName;
   readonly element: ElementId;
   readonly activation: Issue;
+  /** Absent for the element's own counter (`NamedRole`). */
+  readonly role?: NamedRole;
 }
 
-/** Lean's `Ord OccurrenceName`: by process instance, element and activation. */
+/** Lean's `Ord OccurrenceName`: by process instance, element and activation, then role (`roleRank`). */
 export function compareOccurrenceName(left: OccurrenceName, right: OccurrenceName): number {
   return compareInstanceName(left.processInstanceId, right.processInstanceId) || compareStrings(left.element, right.element) ||
-    compareIssue(left.activation, right.activation);
+    compareIssue(left.activation, right.activation) || roleRank(spelledRole(left)) - roleRank(spelledRole(right));
 }

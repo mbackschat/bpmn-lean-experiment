@@ -84,6 +84,7 @@ import {
   scopeOf,
   compensationsGet, orderedFind,
   orderedSize, ownedBy,
+  roleMember, type OccurrenceKey,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -144,7 +145,9 @@ function retainedBefore(ctx: Ctx): (record: Compensable, other: Compensable) => 
       return (record, other) => record.completion <= other.completion;
     case BranchSchedule.OrderInvariant:
       return (record, other) => {
-        const order = compareOccurrenceName(record.occurrence, other.occurrence);
+        const name = (key: OccurrenceKey): OccurrenceName =>
+          ({ processInstanceId: key.processInstanceId, element: key.element, activation: key.activation, ...roleMember(key.role) });
+        const order = compareOccurrenceName(name(record.occurrence), name(other.occurrence));
         return order < 0 || (order === 0 && (record.occurrence.role === ActivationRole.Element || other.occurrence.role === ActivationRole.MultiInstanceBody));
       };
   }
@@ -585,18 +588,22 @@ export function failCompensation(
   const element = context.element;
   if (element === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-element");
   let handlerActivation = origin.activation;
+  let handlerRole = ActivationRole.Element;
   if (origin.element !== element) {
     const started = orderedFind(state.occurrences, (candidate) => candidate.scope === handler && candidate.element === element);
     if (started === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-not-started");
     handlerActivation = started.activation;
+    handlerRole = started.role;
   }
   const failure: InstanceFailure = {
     code,
     message,
-    occurrence: { processInstanceId: instanceOf(state, origin.scope), element: origin.element, activation: origin.activation },
+    occurrence: {
+      processInstanceId: instanceOf(state, origin.scope), element: origin.element, activation: origin.activation,
+    },
     related: [
       ["trigger", run.trigger],
-      ["handler", { processInstanceId: instanceOf(state, handler), element, activation: handlerActivation }],
+      ["handler", { processInstanceId: instanceOf(state, handler), element, activation: handlerActivation, ...roleMember(handlerRole) }],
     ],
   };
   return committed(signal(state, { tag: SignalTag.EndInstance, status: InstanceStatus.Failed, failure }));

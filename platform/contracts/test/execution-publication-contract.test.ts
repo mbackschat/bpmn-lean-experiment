@@ -367,6 +367,24 @@ test("keeps the current state exact: kind, instance, status and the failure only
   rejectPage(pageWithState(null), /must be an object/u);
 });
 
+test("keeps a Multi-Instance body's occurrence apart from its first instance's by the published role", () => {
+  const instance = instanceFailure.occurrence;
+  const body = { ...instance, role: "multiInstanceBody" };
+  const failed = pageWithState({
+    ...completedState, status: "failed", failure: { ...instanceFailure, related: [{ name: "handler", occurrence: body }] },
+  });
+  const decoded = decodePage(failed);
+  assert.deepEqual(decoded, failed);
+  const related = (decoded as unknown as { current: { state: { failure: { occurrence: unknown; related: { occurrence: unknown }[] } } } })
+    .current.state.failure;
+  assert.notDeepEqual(related.related[0]?.occurrence, related.occurrence);
+  for (const role of ["element", "job", 1, null]) {
+    rejectPage(pageWithState({
+      ...completedState, status: "failed", failure: { ...instanceFailure, related: [{ name: "handler", occurrence: { ...instance, role } }] },
+    }), /role must be multiInstanceBody/u);
+  }
+});
+
 test("keeps variables, scopes and open waits in the engine's typed form without reinterpreting them", () => {
   const typed = [
     { name: "decimal", value: { kind: "decimal", coefficient: "12345", scale: 2 } },
@@ -419,7 +437,7 @@ test("refuses malformed variables, scopes and open waits", () => {
   const rejectedWaits: Array<[unknown, RegExp]> = [
     [{ ...wait, id: { ...wait.id, activation: 0 } }, /positive safe integer/u],
     [{ ...wait, id: { ...wait.id, elementId: "" } }, /must not be empty/u],
-    [{ ...wait, id: { ...wait.id, role: "element" } }, /public fields/u],
+    [{ ...wait, id: { ...wait.id, role: "element" } }, /role must be multiInstanceBody/u],
     [{ ...wait, id: wait.id.elementId }, /must be an object/u],
     [{ ...wait, definition: "Called" }, /must be an object/u],
     [{ ...wait, input: "" }, /must not be empty/u],

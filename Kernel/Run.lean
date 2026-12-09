@@ -133,12 +133,14 @@ def renderWait (wait : Host.OpenWait) : PublishedWait :=
       ("input", nullable wait.view.input fun tag => Json.str (inputTagName tag)),
       ("detail", Json.mkObj (("kind", Json.str kind) :: fields))] }
 
-/-- The schema's canonical order: process instance, element (both in `String` order), activation, detail kind. -/
+/-- The schema's canonical order: process instance, element (both in `String` order), activation, role (the element's
+own counter, which the wire spells by absence, first), detail kind. -/
 def PublishedWait.canonicalLe (left right : PublishedWait) : Bool :=
   let (l, r) := (left.id, right.id)
   decide (l.processInstanceId < r.processInstanceId) || (l.processInstanceId == r.processInstanceId &&
     (decide (l.element.value < r.element.value) || (l.element.value == r.element.value &&
-      (l.activation < r.activation || (l.activation == r.activation && decide (left.kind ≤ right.kind))))))
+      (l.activation < r.activation || (l.activation == r.activation &&
+        (l.role.roleRank < r.role.roleRank || (l.role.roleRank == r.role.roleRank && decide (left.kind ≤ right.kind))))))))
 
 /-- A Signal an input threw to the population: kernel-only, since an observer sees an intent only through its
 receivers (PC-SIGNAL-01). -/
@@ -619,7 +621,7 @@ reads. -/
 def keyOrderProbe : Json :=
   let root : ScopeOccurrenceId := default
   let occurrence : OccurrenceId := { scope := root, element := ⟨"a"⟩, ordinal := 0 }
-  let name (activation : Issue) : OccurrenceName := { processInstanceId := default, element := ⟨"a"⟩, activation }
+  let name (activation : Issue) : OccurrenceName := { processInstanceId := default, element := ⟨"a"⟩, activation, role := .element }
   Json.mkObj [
     ("scopeOccurrence", Json.bool (listsReversed root (root.child ⟨"a"⟩ 0))),
     ("scopeSlot", Json.bool (listsReversed ({ parent := root, element := ⟨"a"⟩ } : ScopeSlot) { parent := root, element := ⟨"b"⟩ })),

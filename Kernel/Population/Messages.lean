@@ -16,7 +16,8 @@ namespace Kernel.Population
 
 def occurrence (program : Program) (state : State) (item : OpenItem) : OccurrenceRef :=
   { processInstanceId := (state.instanceOf item.scope).text, element := program.publicId item.element
-    activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0 }
+    activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
+    role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
 
 /-- The code a refusal carries; a request is no refusal and carries none. -/
 def refusalCode : Failure → Option String

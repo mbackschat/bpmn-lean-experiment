@@ -420,8 +420,8 @@ reference index holds (`State.refs`) for each element its public identifier name
 each (DC21), never a pass over the occurrences. -/
 def Ctx.refOccurrences (ctx : Ctx) (state : State) (ref : OccurrenceRef) : List Occurrence :=
   ((ctx.program.publicNamed ref.element).filterMap fun element =>
-    (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation } :
-      OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt
+    (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation
+                   role := ref.role } : OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt
 
 /-- The open item with the public identity `occurrence` whose view has the detail `detail` reads, with that detail: the
 first in the order the items opened (`inOpenOrder`) among the items of the occurrences the reference may name
@@ -431,7 +431,8 @@ def itemDetail? {α : Type} (ctx : Ctx) (state : State) (occurrence : Occurrence
   (inOpenOrder ctx.positionLe ((ctx.refOccurrences state occurrence).flatMap (state.ownItems ·.id))).findSome? fun item =>
     if ctx.program.publicId item.element == occurrence.element &&
         ((state.occurrence? item.id.occurrence).map (·.activation)) == some (.committed occurrence.activation) &&
-        (state.instanceOf item.scope).text == occurrence.processInstanceId
+        (state.instanceOf item.scope).text == occurrence.processInstanceId &&
+        ((state.occurrence? item.id.occurrence).map (·.role)) == some occurrence.role
     then (detail item.kind.view).map (item, ·) else none
 
 /-- The open item with the public identity `occurrence` whose view has the detail `detail` reads. -/

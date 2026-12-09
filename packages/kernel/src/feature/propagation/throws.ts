@@ -91,7 +91,11 @@ export function throwLeave(payload: EventPayload): Leave {
   return assertNever(payload.placement);
 }
 
-/** The public identity of a trigger: the thrower's occurrence, as `origin` names it. */
+/**
+ * The public identity of a trigger: the thrower's occurrence, as `origin` names it. A thrower is a throw Event's
+ * occurrence or the Activity occurrence an effect's item waits for, each numbered under its element's own counter
+ * (`Laws.State.ItemRoles`), never a Multi-Instance body, which throws nothing itself.
+ */
 export function throwerRef(state: State, origin: Origin): OccurrenceName {
   return { processInstanceId: instanceOf(state, origin.scope), element: origin.element, activation: origin.activation };
 }

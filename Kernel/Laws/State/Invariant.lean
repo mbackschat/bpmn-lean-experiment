@@ -409,14 +409,15 @@ theorem ResumeIssued.grow {s t : State} {resume : Option Resume} (issued : Resum
 
 /-- The key of the occurrence a compensation trigger names, which numbers under its element's own counter. -/
 def triggerKey (trigger : OccurrenceName) : OccurrenceKey :=
-  { processInstanceId := trigger.processInstanceId, element := trigger.element, activation := trigger.activation }
+  { processInstanceId := trigger.processInstanceId, element := trigger.element, activation := trigger.activation
+    role := trigger.role }
 
 /-- Two triggers with one key are one. -/
 theorem triggerKey_inj {one two : OccurrenceName} (same : triggerKey one = triggerKey two) : one = two := by
   cases one; cases two
   simp only [triggerKey, OccurrenceKey.mk.injEq] at same
   simp only [OccurrenceName.mk.injEq]
-  exact ⟨same.1, same.2.1, same.2.2.1⟩
+  exact ⟨same.1, same.2.1, same.2.2.1, same.2.2.2⟩
 
 /-- The occurrence a compensation run leaves once it ends was issued. -/
 def LeaveIssued (s : State) (leave : Option OccurrenceId) : Prop :=
@@ -435,7 +436,8 @@ theorem CompensationQueued.keep {s t : State} {trigger : OccurrenceName} {leave 
 
 /-- The key of the occurrence a raise's origin names in `s`. -/
 def throwerKey (s : State) (origin : Origin) : OccurrenceKey :=
-  { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation }
+  { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation
+    role := .element }
 
 /-- A queued Cancel raise's scope occurrence was issued and, while it stands, its thrower's key is counted: the
 trigger of the compensation a catch of it queues (`RollsBack`), which a queued raise does not otherwise bound once its

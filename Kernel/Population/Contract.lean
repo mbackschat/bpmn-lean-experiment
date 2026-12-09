@@ -194,11 +194,15 @@ def startedInstanceId (commandId : String) (deploymentId : Nat) (startEvent : St
 command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): `startedInstanceId`'s
 parts, then the throw's own occurrence `emitter` as one length-prefixed key
 `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `State.calledInstanceId` writes an
-occurrence, so two throws of one cascade never start the same instance. -/
+occurrence, and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by
+absence, so two throws of one cascade never start the same instance. -/
 def cascadeInstanceId (commandId : String) (deploymentId : Nat) (startEvent : String) (emitter : OccurrenceRef) :
     String :=
+  let role := match emitter.role with
+    | .element => ""
+    | .multiInstanceBody => ":multiInstanceBody"
   let key := s!"{emitter.processInstanceId.utf8ByteSize}:{emitter.processInstanceId}:" ++
-    s!"{emitter.element.value.utf8ByteSize}:{emitter.element.value}:{emitter.activation}"
+    s!"{emitter.element.value.utf8ByteSize}:{emitter.element.value}:{emitter.activation}{role}"
   s!"{startedInstanceId commandId deploymentId startEvent}:{key.utf8ByteSize}:{key}"
 
 end Kernel.Population

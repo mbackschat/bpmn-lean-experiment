@@ -105,6 +105,7 @@ import {
   issueNotAfter, type Issue, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
+  spelledRole,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -755,7 +756,7 @@ export function ctxRequireMappings(ctx: Ctx, context: EvalContext, mappings: rea
  */
 export function refOccurrences(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence[] {
   return programPublicNamed(ctx.program, ref.element).flatMap((element) => {
-    const id = orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: ActivationRole.Element },
+    const id = orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: spelledRole(ref) },
       compareOccurrenceKey);
     const found = id === undefined ? null : occurrenceOf(state, id);
     return found === null ? [] : [found];
@@ -774,7 +775,8 @@ export function itemDetailOf<T>(
   for (const item of inOpenOrder(ctxPositionLe(ctx, state), items)) {
     if (programPublicId(ctx.program, item.element) !== occurrence.element ||
       occurrenceOf(state, item.id.occurrence)?.activation !== occurrence.activation || // a committed activation is its number
-      instanceText(instanceOf(state, item.scope)) !== occurrence.processInstanceId) continue;
+      instanceText(instanceOf(state, item.scope)) !== occurrence.processInstanceId ||
+      occurrenceOf(state, item.id.occurrence)?.role !== spelledRole(occurrence)) continue;
     const found = detail(openKindView(item.kind));
     if (found !== null) return [item, found];
   }

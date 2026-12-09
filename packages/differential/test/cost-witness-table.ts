@@ -141,7 +141,7 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   refs: {
     mechanism: "reference index", witness: "items",
     edits: [answered("refs", "hooks.js",
-      "orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: ActivationRole.Element }, compareOccurrenceKey)",
-      "__cw.scanGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: ActivationRole.Element }, compareOccurrenceKey)")],
+      "orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: spelledRole(ref) }, compareOccurrenceKey)",
+      "__cw.scanGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: spelledRole(ref) }, compareOccurrenceKey)")],
   },
 };

@@ -130,6 +130,7 @@ theorem failCompensation_formed (hooks : Hooks) {ctx : Ctx} {handler : ScopeOccu
     Formed (DependsIn hooks footprintReads footprintWrites ctx.program) t := by
   obtain ⟨_, _, _, rest⟩ := Laws.Compensation.failCompensation_spec ran
   obtain ⟨_, rest⟩ := rest
+  obtain ⟨_, rest⟩ := rest
   obtain rfl := rest.2.2.2.2
   exact formed.signal _
 

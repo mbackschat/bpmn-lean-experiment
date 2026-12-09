@@ -4,13 +4,25 @@
  */
 import { isObject, type JsonValue } from "../il/codec.js";
 import { stimulusFromJson } from "../il/codec/stimulus.js";
-import type { Input, OccurrenceRef } from "../state.js";
+import { ActivationRole, type Input, type OccurrenceRef, spelledRole } from "../state.js";
+import { assertNever } from "../il/types.js";
 
 export type ScenarioStimulus = readonly [string, Input];
 
-/** An already public reference (`host.ts` `publicRef`, `population.ts` `occurrence`): the schema's `occurrenceId`. */
+/**
+ * An already public reference (`host.ts` `publicRef`, `population.ts` `occurrence`): the schema's `occurrenceId`, its
+ * `role` absent for the element's own counter.
+ */
 export function referenceJson(ref: OccurrenceRef): JsonValue {
-  return { processInstanceId: ref.processInstanceId, elementId: ref.element, activation: ref.activation };
+  const reference = { processInstanceId: ref.processInstanceId, elementId: ref.element, activation: ref.activation };
+  const role = spelledRole(ref);
+  switch (role) {
+    case ActivationRole.Element:
+      return reference;
+    case ActivationRole.MultiInstanceBody:
+      return { ...reference, role: "multiInstanceBody" };
+  }
+  return assertNever(role);
 }
 
 /** A present value, or JSON null: the schema's nullable members. */

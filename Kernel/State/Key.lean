@@ -781,6 +781,24 @@ inductive ActivationRole where
   | multiInstanceBody
   deriving DecidableEq
 
+/-- The roles' order, which an activation slot and an occurrence's name compare them in: the element's own counter
+first, so a name order that ignored the role is kept among names of one role. -/
+def ActivationRole.roleRank : ActivationRole → Nat
+  | .element => 0
+  | .multiInstanceBody => 1
+
+/-- By `ActivationRole.roleRank`; its lawfulness is proved here, where the rank's body is visible, so an importer
+compares roles without unfolding it. -/
+instance : Ord ActivationRole where
+  compare := compareOn ActivationRole.roleRank
+
+instance : Std.TransOrd ActivationRole := inferInstanceAs <| Std.TransCmp (compareOn _)
+
+instance : Std.LawfulEqOrd ActivationRole where
+  eq_of_compare {a b} h := by
+    have ranks : a.roleRank = b.roleRank := Std.LawfulEqOrd.eq_of_compare (show compareOn ActivationRole.roleRank a b = .eq from h)
+    cases a <;> cases b <;> simp_all [ActivationRole.roleRank]
+
 /-- The identifier of the process instance a Call Activity's `activation` calls from the instance `caller`: each
 part prefixed by its UTF-8 byte length, so that nested identifiers never collide. -/
 def State.calledInstanceId (caller : String) (call : ElementId) (activation : Nat) : String :=
@@ -897,36 +915,40 @@ structure OccurrenceKey where
   processInstanceId : InstanceName
   element : ElementId
   activation : Issue
-  role : ActivationRole := .element
+  role : ActivationRole
   deriving DecidableEq
 
 /-- The occurrence a stored record names (a compensation run's trigger, an instance failure's occurrences, a broadcast's
-origin): its process instance, element and activation, which the commit renames with the state and a reader of a
-committed state publishes as its `OccurrenceRef` (`OccurrenceName.toRef`). -/
+origin): its process instance, element, activation and the counter that numbered it, which the commit renames with the
+state and a reader of a committed state publishes as its `OccurrenceRef` (`OccurrenceName.toRef`). -/
 structure OccurrenceName where
   processInstanceId : InstanceName
   element : ElementId
   activation : Issue
+  role : ActivationRole
   deriving DecidableEq
 
-/-- By process instance, element and activation. -/
+/-- By process instance, element and activation, then role (`Ord ActivationRole`). -/
 instance : Ord OccurrenceName where
-  compare := compareLex (compareOn (·.processInstanceId)) <| compareLex (compareOn (·.element.value)) (compareOn (·.activation))
+  compare := compareLex (compareOn (·.processInstanceId)) <| compareLex (compareOn (·.element.value)) <|
+    compareLex (compareOn (·.activation)) (compareOn (·.role))
 
-instance : Std.TransOrd OccurrenceName := inferInstanceAs <| Std.TransCmp (compareLex _ (compareLex _ _))
+instance : Std.TransOrd OccurrenceName := inferInstanceAs <| Std.TransCmp (compareLex _ (compareLex _ (compareLex _ _)))
 
 instance : Std.LawfulEqOrd OccurrenceName where
   eq_of_compare {a b} h := by
     have h : compareLex (compareOn fun name : OccurrenceName => name.processInstanceId) (compareLex
-        (compareOn fun name : OccurrenceName => name.element.value) (compareOn fun name : OccurrenceName => name.activation))
+        (compareOn fun name : OccurrenceName => name.element.value) (compareLex
+          (compareOn fun name : OccurrenceName => name.activation) (compareOn fun name : OccurrenceName => name.role)))
         a b = .eq := h
-    rw [compareLex_eq_eq, compareLex_eq_eq] at h
-    obtain ⟨process, ⟨element⟩, activation⟩ := a
-    obtain ⟨process', ⟨element'⟩, activation'⟩ := b
+    rw [compareLex_eq_eq, compareLex_eq_eq, compareLex_eq_eq] at h
+    obtain ⟨process, ⟨element⟩, activation, role⟩ := a
+    obtain ⟨process', ⟨element'⟩, activation', role'⟩ := b
     have processes : process = process' := Std.LawfulEqOrd.eq_of_compare h.1
     have same : element = element' := Std.LawfulEqOrd.eq_of_compare h.2.1
-    have activations : activation = activation' := Std.LawfulEqOrd.eq_of_compare h.2.2
-    subst processes same activations
+    have activations : activation = activation' := Std.LawfulEqOrd.eq_of_compare h.2.2.1
+    have roles : role = role' := Std.LawfulEqOrd.eq_of_compare h.2.2.2
+    subst processes same activations roles
     rfl
 
 end Kernel

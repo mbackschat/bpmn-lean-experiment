@@ -190,6 +190,7 @@ theorem handlerFailure_of {hooks : Hooks} {propagation : Feature.Propagation.Pro
       Laws.Propagation.searchScopes_stops found role (by rw [fails]; nofun)⟩
   · rw [registered.failCompensation] at ran
     obtain ⟨owner, _, _, rest⟩ := Laws.Compensation.failCompensation_spec ran
+    obtain ⟨_, rest⟩ := rest
     obtain ⟨_, first, -, rest⟩ := rest
     obtain ⟨-, -, made⟩ := rest
     subst made

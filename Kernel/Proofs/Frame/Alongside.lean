@@ -58,7 +58,7 @@ structure OccursAlongside (program : Program) (rel : State → Prop) : Prop wher
   throwCompensate : ∀ s occurrence scope activity trigger leave, WellFormed program s →
     Laws.State.BegunFrom (fun t => WellFormed program t ∧ rel t) s occurrence →
     trigger = { processInstanceId := s.instanceOf occurrence.scope, element := occurrence.element,
-                activation := occurrence.activation } → (∀ selected, leave = .flows selected → selected = []) →
+                activation := occurrence.activation, role := .element } → (∀ selected, leave = .flows selected → selected = []) →
     rel s → rel (s.signal (.compensate scope activity trigger none (some (.complete occurrence.id leave))))
   raise : ∀ s raised occurrence, WellFormed program s →
     Laws.State.RaisesFrom (fun t => WellFormed program t ∧ rel t) occurrence s → rel s →

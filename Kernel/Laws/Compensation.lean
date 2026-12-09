@@ -698,14 +698,14 @@ occurrence in that context, and changed nothing else. -/
 theorem failCompensation_spec {ctx : Ctx} {handler : ScopeOccurrenceId} {code : String} {message : Option String}
     {origin : Origin} {state after : State}
     (ran : Feature.Compensation.failCompensation ctx handler code message origin state = .ok after) :
-    ∃ owner context element activation, state.slots.compensation.holder? handler = some owner ∧
+    ∃ owner context element activation role, state.slots.compensation.holder? handler = some owner ∧
       context ∈ state.scopes ∧ context.id = handler ∧ context.element = some element ∧
       after = state.signal (.endInstance .failed (some {
         code, message,
         occurrence := {
-          processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation },
+          processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element },
         related := [("trigger", owner.trigger),
-          ("handler", { processInstanceId := state.instanceOf handler, element, activation })] })) := by
+          ("handler", { processInstanceId := state.instanceOf handler, element, activation, role })] })) := by
   unfold Feature.Compensation.failCompensation at ran
   simp only [bind, Except.bind] at ran
   split at ran
@@ -716,7 +716,7 @@ theorem failCompensation_spec {ctx : Ctx} {handler : ScopeOccurrenceId} {code : 
       · rename_i element elementOf
         repeat' split at ran
         all_goals cases ran
-        all_goals exact ⟨owner, context, element, _, foundRun,
+        all_goals exact ⟨owner, context, element, _, _, foundRun,
           (Laws.State.scopeOf?_some foundContext).1, (Laws.State.scopeOf?_some foundContext).2, elementOf, rfl⟩
       · cases ran
     · cases ran

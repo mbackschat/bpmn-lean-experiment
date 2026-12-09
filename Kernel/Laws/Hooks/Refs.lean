@@ -18,8 +18,9 @@ is a candidate (`candidates_complete`), and so an input that addresses no item t
 through the pass (`itemDetail?_none_scan`), and the index addresses an item exactly when the pass did
 (`itemDetail?_isSome_scan`). Under a transitive order of units it picks the item the pass picked
 (`itemDetail?_eq_scan`): the candidates are the open items of the occurrences the reference may name in key order
-(`candidates_eq_filter`), and the opening order's stable sort commutes with that filter (`mergeSort_filter`). That an item's occurrence is no Multi-Instance body, which the index's key
-(role `element`) needs, is `WellFormed`'s `ItemRoles`. Nothing executable imports this module.
+(`candidates_eq_filter`), and the opening order's stable sort commutes with that filter (`mergeSort_filter`). The
+reference names its occurrence's role, which the index's key carries, so no law here reads which roles hold items.
+Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -53,8 +54,8 @@ theorem instanceOf_text {s : State} (issued : IssuedBelow s) (empty : s.issued =
 element its public identifier may name, each found by its identity. -/
 theorem mem_refOccurrences_iff {ctx : Ctx} {state : State} {ref : OccurrenceRef} {occurrence : Occurrence} :
     occurrence ∈ ctx.refOccurrences state ref ↔ ∃ element ∈ ctx.program.publicNamed ref.element, ∃ id,
-      state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation } :
-        OccurrenceKey)]? = some id ∧ state.occurrence? id = some occurrence := by
+      state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation
+                    role := ref.role } : OccurrenceKey)]? = some id ∧ state.occurrence? id = some occurrence := by
   rw [refOccurrences_eq]
   simp only [List.mem_mergeSort, List.mem_filterMap, Option.bind_eq_some_iff]
 
@@ -63,7 +64,7 @@ theorem mem_refOccurrences_iff {ctx : Ctx} {state : State} {ref : OccurrenceRef}
 clause aside, which both read alike): an occurrence of the state numbered under its element's counter, whose element's
 public identifier, activation and process instance's identifier are the reference's. -/
 def ScanNames (ctx : Ctx) (s : State) (ref : OccurrenceRef) (occurrence : Occurrence) : Prop :=
-  occurrence ∈ s.occurrences ∧ occurrence.role = .element ∧ occurrence.activation = .committed ref.activation ∧
+  occurrence ∈ s.occurrences ∧ occurrence.role = ref.role ∧ occurrence.activation = .committed ref.activation ∧
     ctx.program.publicId occurrence.element = ref.element ∧ (s.instanceOf occurrence.scope).text = ref.processInstanceId
 
 /-- An occurrence under the reference's public key is one the reference may name: the index holds its identity under
@@ -71,7 +72,7 @@ its key (`RefsIndexed`), and its element is among those the public identifier ma
 theorem mem_refOccurrences_of_key {ctx : Ctx} {s : State} {ref : OccurrenceRef} (refs : RefsIndexed s)
     (naming : PublicNaming ctx.program)
     (keyed : OccurrencesKeyed s.occurrenceMap) {occurrence : Occurrence} (present : occurrence ∈ s.occurrences)
-    (role : occurrence.role = .element) (activation : occurrence.activation = .committed ref.activation)
+    (role : occurrence.role = ref.role) (activation : occurrence.activation = .committed ref.activation)
     (element : ctx.program.publicId occurrence.element = ref.element)
     (named : s.instanceOf occurrence.scope = .named ref.processInstanceId) :
     occurrence ∈ ctx.refOccurrences s ref := by
@@ -102,7 +103,8 @@ public identifier, occurrence's activation and process instance's identifier are
 def ScanMatch (ctx : Ctx) (s : State) (ref : OccurrenceRef) (item : OpenItem) : Bool :=
   ctx.program.publicId item.element == ref.element &&
     ((s.occurrence? item.id.occurrence).map (·.activation)) == some (.committed ref.activation) &&
-    (s.instanceOf item.scope).text == ref.processInstanceId
+    (s.instanceOf item.scope).text == ref.processInstanceId &&
+    ((s.occurrence? item.id.occurrence).map (·.role)) == some ref.role
 
 /-- The former pass (`Hooks.itemDetail?` before `88e2bf65a`): the first open item, in the order the items opened, that
 matches the reference and carries the detail, with that detail. -/
@@ -134,21 +136,20 @@ theorem ownItems_eq_filter {s : State} (keyed : KeyedBy s.openItems) (id : Occur
   simp only [Function.comp_apply, keyed _ _ (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp member)]
 
 /-- **The candidates of an addressed item hold every item the former pass accepted** (`ScanMatch`), in a well-formed
-committed state: the item's occurrence stands with its element and scope (`Owned.itemOccurrences`), is
-no Multi-Instance body (`ItemRoles`), so stands under the reference's public key, and the item lies in its key range. -/
+committed state: the item's occurrence stands with its element and scope (`Owned.itemOccurrences`) and the reference's
+role (`ScanMatch`), so stands under the reference's public key, and the item lies in its key range. -/
 theorem candidates_complete {program : Program} {ctx : Ctx} {s : State} {ref : OccurrenceRef}
     (formed : WellFormed program s) (empty : s.issued = ∅) (naming : PublicNaming ctx.program) {item : OpenItem}
     (member : item ∈ itemList s.openItems) (scanned : ScanMatch ctx s ref item = true) :
     item ∈ inOpenOrder ctx.positionLe ((ctx.refOccurrences s ref).flatMap (s.ownItems ·.id)) := by
   simp only [ScanMatch, Bool.and_eq_true, beq_iff_eq] at scanned
-  obtain ⟨⟨element, activation⟩, text⟩ := scanned
+  obtain ⟨⟨⟨element, activation⟩, text⟩, role⟩ := scanned
   obtain ⟨occurrence, present, placed⟩ := formed.owned.itemOccurrences item member
   obtain ⟨same, elements, scopes⟩ := placed
   have found := occurrence?_of_mem formed.distinct.occurrencesKeyed present
-  rw [← same, found, Option.map_some, Option.some.injEq] at activation
+  rw [← same, found, Option.map_some, Option.some.injEq] at activation role
   have reached : occurrence ∈ ctx.refOccurrences s ref :=
-    mem_refOccurrences_of_key formed.refs naming formed.distinct.occurrencesKeyed present
-      (formed.itemRoles item member occurrence present same) activation (by rw [elements]; exact element)
+    mem_refOccurrences_of_key formed.refs naming formed.distinct.occurrencesKeyed present role activation (by rw [elements]; exact element)
       (by rw [scopes]; exact instanceOf_text formed.issued empty text)
   refine Laws.State.mem_inOpenOrder.mpr (List.mem_flatMap.mpr ⟨occurrence, reached, ?_⟩)
   rw [same, ownItems_eq_filter formed.distinct.items]
@@ -218,11 +219,11 @@ theorem refOccurrences_sorted {ctx : Ctx} {s : State} {ref : OccurrenceRef} (ref
       · exact .inl (by simp)
       · exact .inr (by rw [Std.OrientedCmp.eq_swap (cmp := compare), ab]; simp [Ordering.swap]))
     (((ctx.program.publicNamed ref.element).filterMap fun element =>
-      (s.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation } :
-        OccurrenceKey)]?).bind s.occurrence?))
+      (s.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation
+                 role := ref.role } : OccurrenceKey)]?).bind s.occurrence?))
   have apart : ((ctx.program.publicNamed ref.element).filterMap fun element =>
-      (s.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation } :
-        OccurrenceKey)]?).bind s.occurrence?).Pairwise fun a b => a.id ≠ b.id := by
+      (s.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation
+                 role := ref.role } : OccurrenceKey)]?).bind s.occurrence?).Pairwise fun a b => a.id ≠ b.id := by
     refine List.pairwise_filterMap.mpr ((naming.2 _).imp fun {e e'} differ => ?_)
     intro o found o' found' same
     obtain ⟨id, at_, read⟩ := Option.bind_eq_some_iff.mp found

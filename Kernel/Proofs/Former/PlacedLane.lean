@@ -526,7 +526,7 @@ theorem named_resume_rejected (flow : FlowId) (thrown : OccurrenceName) :
 theorem misplaced_record_rejected :
     ¬ PlacedLane { program with elements := [] }
       (placedCompensating definition { retained := [{ subject := ⟨"A"⟩, handler := none, scope := calledKey
-                                                      occurrence := { processInstanceId := .named "I", element := ⟨"A"⟩, activation := 1 } }] }) :=
+                                                      occurrence := { processInstanceId := .named "I", element := ⟨"A"⟩, activation := 1, role := .element } }] }) :=
   fun lane => placed_misplaced (definition := definition)
     (lane.records _ (List.mem_singleton_self _) (placed_present definition) ⟨"A"⟩
       (by simp [recordElements]))
@@ -536,7 +536,7 @@ theorem misplaced_record_rejected :
 theorem misplaced_pending_rejected (thrown : OccurrenceName) :
     ¬ PlacedLane { program with elements := [] } (placedCompensating definition
         { runMap := (∅ : RunMap).put (placedRun thrown calledKey [{ subject := ⟨"A"⟩, handler := none, scope := calledKey
-                                                                    occurrence := { processInstanceId := .named "I", element := ⟨"A"⟩, activation := 1 } }] none) }) :=
+                                                                    occurrence := { processInstanceId := .named "I", element := ⟨"A"⟩, activation := 1, role := .element } }] none) }) :=
   fun lane => placed_misplaced (definition := definition)
     (lane.pending _ (Laws.State.mem_put_new _ _) (placed_present definition) _ (List.mem_singleton_self _) ⟨"A"⟩
       (by simp [recordElements]))

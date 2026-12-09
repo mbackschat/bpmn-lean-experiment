@@ -56,11 +56,16 @@ def channelToJson (channel : MessageChannel) : Json :=
   | some message, _, _ => Json.mkObj [("kind", "directMessage"), ("messageId", Json.str message)]
   | none, _, _ => Json.mkObj [("kind", "unspecifiedMessage")]
 
-/-- An `occurrenceId` object, by process instance, element and activation. -/
+/-- An `occurrenceId` object, by process instance, element, activation and the optional `role`: absent is the element's
+own counter, which has no name, so the wire spells each role one way. -/
 def occurrenceFromJson (json : Json) : Except String OccurrenceRef := do
-  fields json ["processInstanceId", "elementId", "activation"]
+  fields json ["processInstanceId", "elementId", "activation"] ["role"]
+  let role ← match ← ((json.getObjVal? "role").toOption.mapM (·.getStr?)) with
+    | none => pure ActivationRole.element
+    | some "multiInstanceBody" => pure .multiInstanceBody
+    | some other => throw s!"unknown occurrence role {other}"
   pure { processInstanceId := ← json.getObjValAs? String "processInstanceId"
-         element := ⟨← json.getObjValAs? String "elementId"⟩, activation := ← json.getObjValAs? Nat "activation" }
+         element := ⟨← json.getObjValAs? String "elementId"⟩, activation := ← json.getObjValAs? Nat "activation", role }
 
 /-- `field` when present; the contract's optional members, which are never `null`. -/
 def optionalField (json : Json) (field : String) : Option Json :=

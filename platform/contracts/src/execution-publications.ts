@@ -91,10 +91,15 @@ export const ProcessStatus = {
 
 export type ProcessStatus = typeof ProcessStatus[keyof typeof ProcessStatus];
 
+/**
+ * An engine-published occurrence identity (`scenario.schema.json#/$defs/occurrenceId`): `role` is present only for a
+ * Multi-Instance body, which shares element and activation with its first instance, so the two stay apart.
+ */
 export type StateOccurrenceId = DeepReadonly<{
   processInstanceId: string;
   elementId: string;
   activation: number;
+  role?: "multiInstanceBody";
 }>;
 
 /*

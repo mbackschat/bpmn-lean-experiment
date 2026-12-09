@@ -173,7 +173,7 @@
           }
         },
         "openWaits": {
-          "description": "Every open wait of the instance and its called instances. Producers emit them in canonical order: by id.processInstanceId, id.elementId (Unicode scalar order), id.activation, then detail.kind; comparisons sort both sides by that key.",
+          "description": "Every open wait of the instance and its called instances. Producers emit them in canonical order: by id.processInstanceId, id.elementId (Unicode scalar order), id.activation, id.role (absent first, then enumeration order), then detail.kind; comparisons sort both sides by that key.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/openWait"

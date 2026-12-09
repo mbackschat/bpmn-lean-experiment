@@ -7,6 +7,7 @@
  * the Lean runner's `--host-view` mode prints identically.
  */
 import {
+  occurrenceFromJson,
   InputTag,
   EffectOutcomeTag,
   FailureTag,
@@ -107,8 +108,9 @@ function decoded<T>(result: { readonly ok: true; readonly value: T } | { readonl
   return result.value;
 }
 
+/** A published identity as the kernel's own: the kernel's decoder, so a role reads one way in both. */
 function reference(id: OccurrenceId): OccurrenceRef {
-  return { processInstanceId: id.processInstanceId, element: id.elementId, activation: id.activation };
+  return decoded(occurrenceFromJson(id), "occurrence");
 }
 
 function bindings(values: readonly Binding[]) {

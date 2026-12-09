@@ -15,20 +15,24 @@ public section
 
 namespace Kernel
 
-/-- The public identity of an occurrence: its process instance, the element and its activation number. -/
+/-- The public identity of an occurrence: its process instance, the element, its activation number and the counter
+that numbered it, so a Multi-Instance body and its first instance, which share element and activation, stay apart. -/
 structure OccurrenceRef where
   processInstanceId : String
   element : ElementId
   activation : Nat
+  role : ActivationRole
   deriving DecidableEq
 
 /-- The public identity of the occurrence `name` names in a committed state, whose names are its identifiers. -/
 def OccurrenceName.toRef (name : OccurrenceName) : OccurrenceRef :=
-  { processInstanceId := name.processInstanceId.text, element := name.element, activation := name.activation.number }
+  { processInstanceId := name.processInstanceId.text, element := name.element, activation := name.activation.number
+    role := name.role }
 
 /-- The name of the occurrence a public identity names in a committed state. -/
 def OccurrenceRef.toName (ref : OccurrenceRef) : OccurrenceName :=
-  { processInstanceId := .named ref.processInstanceId, element := ref.element, activation := .committed ref.activation }
+  { processInstanceId := .named ref.processInstanceId, element := ref.element, activation := .committed ref.activation
+    role := ref.role }
 
 inductive StartTrigger where
   -- guard-exception(3): the start input's own statement of how it fired, not a second dispatch over `Trigger`.

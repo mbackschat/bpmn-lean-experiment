@@ -110,7 +110,7 @@ def queuedTrigger (s : State) : OccurrenceName ⊕ Origin → Option OccurrenceN
   | .inl trigger => some trigger
   | .inr origin =>
     if origin.scope ∈ scopeIds s then
-      some { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation }
+      some { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element }
     else none
 
 /-- The triggers `s`'s queued compensations and Cancel raises name (`queuedTrigger`). -/
@@ -202,8 +202,8 @@ def throwerIn (scope : ScopeOccurrenceId) : OccurrenceId := { scope, element := 
 
 def recordA : Compensable :=
   { subject := subjectA, handler := some ⟨"UndoA"⟩, scope := rootScope, completion := 1
-    occurrence := { processInstanceId := .named "I", element := subjectA, activation := 1 } }
-def thrownBy : OccurrenceName := { processInstanceId := .named "p", element := thrower, activation := 1 }
+    occurrence := { processInstanceId := .named "I", element := subjectA, activation := 1, role := .element } }
+def thrownBy : OccurrenceName := { processInstanceId := .named "p", element := thrower, activation := 1, role := .element }
 def pendingRun : CompensationRun := { trigger := thrownBy, scope := rootScope, pending := [recordA], leave := none, resume := none }
 
 /- The witnesses read their scopes through the scope map's list view. -/
@@ -300,7 +300,7 @@ def reservedRaise : State :=
 from a key the trigger already holds. -/
 theorem reserved_trigger_rejected : ¬ TriggersApart reservedRaise := fun apart =>
   apart.unreserved _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl
-    { processInstanceId := reservedRaise.instanceOf rootScope, element := thrower, activation := 1 }
+    { processInstanceId := reservedRaise.instanceOf rootScope, element := thrower, activation := 1, role := .element }
     (List.mem_append_right _ (by
       simp [queuedTriggers, Laws.State.allSignals, reservedRaise, holdingState, Laws.Step.triggersOf_raise, Laws.State.isCancel_cancel,
         queuedTrigger, scopeIds]))

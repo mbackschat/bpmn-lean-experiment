@@ -287,8 +287,8 @@ theorem ScanRefusalDecides.perm {α σ : Type} {scans scans' : List (Except Fail
 
 /-! ## Non-vacuity -/
 
-def refA : OccurrenceRef := { processInstanceId := "a", element := ⟨"Catch"⟩, activation := 1 }
-def refB : OccurrenceRef := { processInstanceId := "b", element := ⟨"Catch"⟩, activation := 1 }
+def refA : OccurrenceRef := { processInstanceId := "a", element := ⟨"Catch"⟩, activation := 1, role := .element }
+def refB : OccurrenceRef := { processInstanceId := "b", element := ⟨"Catch"⟩, activation := 1, role := .element }
 def stop : FanOutEntry := .failed (.occurrence refB) (.unsupported "population-cascade-bound")
 
 theorem one_binding (result : StepResult) : LedgerKeyed [{ commandId := "c", digest := "d", result }] := by

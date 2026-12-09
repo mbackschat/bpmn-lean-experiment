@@ -28,6 +28,7 @@ import {
   type State,
   breadthUnitKey, issueNotAfter, nameRef,
   itemList,
+  spelledRole,
 } from "../state.js";
 import { closureBound, step } from "../step.js";
 import { context } from "../step/context.js";
@@ -74,7 +75,8 @@ export {
 export const cascadeBound = closureBound;
 
 function sameOccurrence(left: OccurrenceRef, right: OccurrenceRef): boolean {
-  return left.processInstanceId === right.processInstanceId && left.element === right.element && left.activation === right.activation;
+  return left.processInstanceId === right.processInstanceId && left.element === right.element && left.activation === right.activation &&
+    spelledRole(left) === spelledRole(right);
 }
 
 /** Whether two receivers are one. */

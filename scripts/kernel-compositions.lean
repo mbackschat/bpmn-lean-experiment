@@ -441,7 +441,8 @@ theorem registered_cancelRaised {ctx : Ctx} (admitted : AdmissionRegistry.admit 
     (∀ token ∈ Laws.State.allQueuedTokens after, token ∈ Laws.State.allQueuedTokens state) ∧
       ∃ scope leave element at_ flows,
         Laws.State.Queues state after [.compensate scope none
-          { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation }
+          { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation
+            role := .element }
           leave (some (.occur element at_ flows))] ∧ Proofs.Compensation.CancelBoundary ctx.program element flows :=
   Proofs.Compensation.registered_cancelCompensatesFirst.2 ctx origin state after queries
     ⟨Laws.AdmissionRegistry.cancelStarts_of_admit admitted Laws.Step.scope?_some Laws.Step.start?_some
