@@ -294,12 +294,6 @@ def mayHold (program : Program) (element : Element) : Bool :=
   !((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && element.envelope?.any fun envelope =>
     holdsInput program element || (envelope.multiInstance.isSome && decide (program.options.multiInstanceInputFailure = .hold))
 
-/-- The names whose write may release a held occurrence of `element`: what its arrival reads as it begins
-(`beginReads`, every name for a Multi-Instance body) and a Call's input copies, so every name its InputSet's
-availability reads. -/
-def releaseReads (program : Program) (element : Element) : NameSet :=
-  (beginReads program element).union (mappingReads (callInputs element))
-
 /-- The releases of every element that may hold (`mayHold`). -/
 def releasable (program : Program) : List Visit :=
   (program.elements.filter (mayHold program)).map Visit.released

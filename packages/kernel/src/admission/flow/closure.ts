@@ -49,10 +49,10 @@ import {
   type Program,
   type Subscription,
 } from "../../il/types.js";
+import { conditionNames, footprint, joined, type Footprint } from "../../il/footprint.js";
 import {
-  beginReads, conditionNames, expressionReads, footprint, joined, mappingReads, meets, noNames, sourceReads, union, type Footprint,
-  type NameSet,
-} from "../../il/footprint.js";
+  beginReads, expressionReads, mappingReads, meets, noNames, releaseReads, sourceReads, union, type NameSet,
+} from "../../il/reads.js";
 import { onward, programEnteredChildren } from "../../il/paths.js";
 import { flowTargets, leaving, routing } from "../flow.js";
 
@@ -447,14 +447,6 @@ export function mayHold(program: Program, element: Element): boolean {
   if (envelope === null || (scope !== null && scopeKindStart(scope[1].kind) !== null)) return false;
   return holdsInput(program, element) ||
     (envelope.multiInstance !== null && program.options.multiInstanceInputFailure === MultiInstanceInputFailure.Hold);
-}
-
-/**
- * The names whose write may release a held occurrence of `element`: what its arrival reads as it begins (`beginReads`,
- * every name for a Multi-Instance body) and a Call's input copies, so every name its InputSet's availability reads.
- */
-export function releaseReads(program: Program, element: Element): NameSet {
-  return union(beginReads(program, element), mappingReads(callInputs(element)));
 }
 
 /** The releases of every element that may hold (`mayHold`). */
