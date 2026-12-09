@@ -36,6 +36,7 @@ export interface OccurrenceTransition {
   readonly started: readonly StartedView[];
   readonly ended: readonly EndedView[];
   readonly ready?: readonly OccurrenceKey[];
+  readonly activated?: readonly OccurrenceKey[];
 }
 
 export interface Batch<T> {
@@ -101,8 +102,12 @@ export function appendJournal(log: PublicationLog, commandId: string, journal: r
       sourceType: transition.element === null ? null : sourceTypes.get(transition.element) ?? null,
     });
     const ready = transition.ready ?? [];
-    if (transition.started.length > 0 || transition.ended.length > 0 || ready.length > 0) {
-      occurrences.push({ revision, started: transition.started, ended: transition.ended, ...(ready.length === 0 ? {} : { ready }) });
+    const activated = transition.activated ?? [];
+    if (transition.started.length > 0 || transition.ended.length > 0 || ready.length > 0 || activated.length > 0) {
+      occurrences.push({
+        revision, started: transition.started, ended: transition.ended,
+        ...(ready.length === 0 ? {} : { ready }), ...(activated.length === 0 ? {} : { activated }),
+      });
     }
   });
   const throughRevision = fromRevision + journal.length;

@@ -50,6 +50,15 @@ test("a held occurrence's Ready list is carried into its occurrence transition, 
   ]);
 });
 
+test("a released occurrence's activated list is carried into its occurrence transition, even on a step that starts nothing", () => {
+  const task = { processInstanceId: views.instance, elementId: "Task_Probe", activation: 1, role: "element" };
+  const log = publication.appendJournal(publication.openLog(publication.initialCursor), "update", [
+    { cause: { kind: "input", input: "setVariables" }, element: null, started: [], ended: [] },
+    { cause: { kind: "signal", signal: "release" }, element: "Task_Probe", started: [], ended: [], activated: [task] },
+  ]);
+  assert.deepEqual(log.occurrences[0]!.transitions, [{ revision: 2, started: [], ended: [], activated: [task] }]);
+});
+
 test("an element that began in an earlier input keeps the source type its start recorded", () => {
   const started = publication.appendJournal(publication.openLog(publication.initialCursor), "start", views.effectOpen.journal);
   const revisit = publication.appendJournal(started, "again", [

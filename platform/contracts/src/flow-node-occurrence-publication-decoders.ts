@@ -162,7 +162,10 @@ function requireBatch(
     const itemLabel = `${label}.transitions[${index}]`;
     requireObject(transition, itemLabel);
     const held = Object.hasOwn(transition, "ready");
-    exact(transition, itemLabel, held ? ["revision", "started", "ended", "ready"] : ["revision", "started", "ended"]);
+    const released = Object.hasOwn(transition, "activated");
+    exact(transition, itemLabel, [
+      "revision", "started", "ended", ...(held ? ["ready"] : []), ...(released ? ["activated"] : []),
+    ]);
     const revision = requirePositiveSafeInteger(readOwn(transition, "revision"), `${itemLabel}.revision`);
     if (revision <= prior || revision > through) {
       throw new TypeError(`${itemLabel}.revision is outside its batch or out of order`);
@@ -170,8 +173,8 @@ function requireBatch(
     prior = revision;
     const started = readOwn(transition, "started");
     const ended = readOwn(transition, "ended");
-    if (!isDenseFlowNodeArray(started) || !isDenseFlowNodeArray(ended) || (started.length + ended.length === 0 && !held)) {
-      throw new TypeError(`${itemLabel} must start, end or make Ready at least one occurrence`);
+    if (!isDenseFlowNodeArray(started) || !isDenseFlowNodeArray(ended) || (started.length + ended.length === 0 && !held && !released)) {
+      throw new TypeError(`${itemLabel} must start, end, make Ready or activate at least one occurrence`);
     }
     started.forEach((start, startIndex) => {
       const startLabel = `${itemLabel}.started[${startIndex}]`;
@@ -180,6 +183,17 @@ function requireBatch(
       lifecycle.start(requireKey(readOwn(start, "occurrence"), `${startLabel}.occurrence`), startLabel);
       requireNonemptyString(readOwn(start, "sourceType"), `${startLabel}.sourceType`);
     });
+    if (released) {
+      const activated = readOwn(transition, "activated");
+      // One current representation, as for `ready`: a micro-step that releases nothing omits the list.
+      if (!isDenseFlowNodeArray(activated) || activated.length === 0) {
+        throw new TypeError(`${itemLabel}.activated must be a nonempty dense array`);
+      }
+      activated.forEach((key, activatedIndex) => {
+        const activatedLabel = `${itemLabel}.activated[${activatedIndex}]`;
+        lifecycle.activate(requireKey(key, activatedLabel), activatedLabel);
+      });
+    }
     ended.forEach((end, endIndex) => {
       const endLabel = `${itemLabel}.ended[${endIndex}]`;
       requireObject(end, endLabel);
@@ -196,18 +210,22 @@ function requireBatch(
         lifecycle.ready(requireKey(key, readyLabel), readyLabel);
       });
     }
+    lifecycle.closeStep();
   });
   return value as FlowNodeOccurrenceBatch;
 }
 
 /**
- * The lifecycle facts one page shows: no occurrence starts, ends or becomes Ready twice, and none becomes Ready once it
- * ended. A page may end an occurrence that began before it, so an end needs no start in the page.
+ * The lifecycle facts one page shows: no occurrence starts, ends, becomes Ready or is activated twice, none becomes
+ * Ready or is activated once it ended, and none is activated in the step that makes it Ready. A page may end or activate
+ * an occurrence that began or became Ready before it, so neither needs its earlier fact in the page.
  */
 class PageLifecycle {
   readonly #started = new Set<string>();
   readonly #ended = new Set<string>();
   readonly #ready = new Set<string>();
+  readonly #activated = new Set<string>();
+  readonly #stepActivated = new Set<string>();
 
   start(key: FlowNodeOccurrenceKey, label: string): void {
     const text = flowNodeOccurrenceKeyText(key);
@@ -224,7 +242,20 @@ class PageLifecycle {
   ready(key: FlowNodeOccurrenceKey, label: string): void {
     const text = flowNodeOccurrenceKeyText(key);
     if (this.#ready.has(text) || this.#ended.has(text)) throw new TypeError(`${label} makes an occurrence Ready again`);
+    if (this.#stepActivated.has(text)) throw new TypeError(`${label} activates an occurrence in the step that makes it Ready`);
     this.#ready.add(text);
+  }
+
+  activate(key: FlowNodeOccurrenceKey, label: string): void {
+    const text = flowNodeOccurrenceKeyText(key);
+    if (this.#activated.has(text)) throw new TypeError(`${label} activates an occurrence again`);
+    if (this.#ended.has(text)) throw new TypeError(`${label} activates an occurrence that ended`);
+    this.#activated.add(text);
+    this.#stepActivated.add(text);
+  }
+
+  closeStep(): void {
+    this.#stepActivated.clear();
   }
 }
 

@@ -258,6 +258,7 @@ export function canonicalBatchText(batch: FlowNodeOccurrenceBatch): string {
         terminal: ended.terminal,
       })),
       ...(transition.ready === undefined ? {} : { ready: transition.ready.map(keyValue) }),
+      ...(transition.activated === undefined ? {} : { activated: transition.activated.map(keyValue) }),
     })),
   });
 }
