@@ -299,8 +299,11 @@ export interface PopulationActivities {
   readonly readKeyShard: (request: KeyShardRead) => Promise<RegistryRecords>;
   /** The refusal one key shard would give a deployment's changed records, `null` when it has room (`keyShardRoom`). */
   readonly keyShardRoom: (request: KeyShardWrite) => Promise<string | null>;
-  /** One key shard's records replaced by a deployment's changed records, the shard started if none runs. */
-  readonly writeKeyShard: (request: KeyShardWrite) => Promise<void>;
+  /**
+   * One key shard's records replaced by a deployment's changed records, the shard started if none runs; the shard's
+   * refusal, `null` when it took them (`keyShardWrite`).
+   */
+  readonly writeKeyShard: (request: KeyShardWrite) => Promise<string | null>;
   /** Submits a firing's `timerStart` and returns the population's answer to it. */
   readonly fireTimerStart: (request: TimerFiringRequest) => Promise<CommandAnswer>;
 }

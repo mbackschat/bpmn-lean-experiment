@@ -82,8 +82,9 @@ test("8,192 chains each waiting on a Message of its own 16 KiB correlation value
   assert.deepEqual(memory.shards.flatMap((shard) => registry.shardLookupAll(shard, lookup)), [chain(7)], "a lookup by the value finds its chain");
 });
 
-// A chain holds a key per distinct address of its open waits, about 414 at most within its state row, so the population
-// counts the keys too: 8,192 such chains would hold 3.4 million, which no registry shard count carries.
+// A chain holds a key per distinct address of its open waits, about 414 in the cheapest wait measured within its state
+// row (2026-12-09), so the population counts the keys too: 8,192 such chains would hold 3.4 million, which no registry
+// shard count carries.
 test("chains of 414 distinct Message addresses reach the address-key count before the chain count, never a shard's room", () => {
   const keysEach = 414;
   const { memory, commit } = waitingPopulation(undefined, (instanceId) => Array.from({ length: keysEach }, (_, index) => ({
@@ -98,6 +99,23 @@ test("chains of 414 distinct Message addresses reach the address-key count befor
   assert.ok(memory.shards.every((shard) => shard.registrationBytes < registry.shardRoom(shardFrame)));
   assert.equal(commit(chain(1), true), null, "a chain leaving frees its keys");
   assert.equal(commit("Inext"), null, "which the next chain takes");
+});
+
+test("a chain bringing the registered address keys to exactly 65,536 is admitted, and one more key is refused", () => {
+  const keysEach = 414;
+  const fits = Math.floor(populationCapacity.addressKeys / keysEach);
+  const rest = populationCapacity.addressKeys - fits * keysEach;
+  // Chains named `I<n>` wait on 414 addresses each, `Ilast` on the keys left, `Iover` on one.
+  const sizes: Readonly<Record<string, number>> = { Ilast: rest, Iover: 1 };
+  const { memory, commit } = waitingPopulation(undefined, (instanceId) => Array.from({ length: sizes[instanceId] ?? keysEach }, (_, index) => ({
+    occurrence: { processInstanceId: instanceId, elementId: `C${String(index)}`, activation: 1 },
+    message: { name: "M", channel: { name: "M", correlation: `${instanceId}:${String(index)}` } },
+  })));
+  for (let index = 0; index < fits; index += 1) assert.equal(commit(chain(index)), null, chain(index));
+  assert.equal(commit("Ilast"), null, `the last ${String(rest)} keys`);
+  assert.equal(population.registeredAddressKeys(memory.ingress), populationCapacity.addressKeys);
+  assert.equal(commit("Iover"), addressKeyCapacityCode);
+  assert.equal(population.registeredAddressKeys(memory.ingress), populationCapacity.addressKeys, "the refused key is not held");
 });
 
 test("a shard at its own cap refuses a new chain with its own code, though the population's count would take it", () => {
@@ -115,6 +133,28 @@ test("near the count, a registration waits for those at their shards, so concurr
   const near = population.withRegistered(population.emptyIngress, 3, { count: populationCapacity.registrations - 1, keys: 0, version: 1 });
   assert.ok(population.admitsNewRegistration(near, 0));
   assert.equal(population.admitsNewRegistration(near, 1), false, "one already at its shard may take the last place");
+});
+
+// The address-key count is one arithmetic: the keys the shards hold, those the registrations at their shards hold, each
+// counted whole, and a registration's own change, which only an addition can be refused for.
+test("the key room counts pending registrations whole and never refuses a removal or a smaller registration", () => {
+  const keysOf = (count: number, tag: string, revision = 2) => keyedRegistration({ workflowId: "W", processInstanceId: "I", deploymentId: 1,
+    revision, addresses: Array.from({ length: count }, (_, index) => ({ signal: { name: `${tag}${String(index)}` } })) });
+  const near = population.withRegistered(population.emptyIngress, 0, { count: 10, keys: populationCapacity.addressKeys - 10, version: 1 });
+  assert.equal(population.addressKeyRoom(near, 0), 10);
+  assert.equal(population.addressKeyRoom(near, 6), 4, "a registration at its shard holds its keys whole");
+  assert.ok(population.registrationProceeds(near, { registrations: 0, keys: 0 }, 12), "alone it proceeds, and its shard decides");
+  assert.ok(population.registrationProceeds(near, { registrations: 1, keys: 6 }, 4), "beside one at its shard, within the room left");
+  assert.equal(population.registrationProceeds(near, { registrations: 1, keys: 6 }, 5), false, "past it, it waits");
+  const [held] = registry.shardRegister(shardFrame, registry.emptyShard, keysOf(10, "a", 1), true, registrationCapacityCode, 10);
+  for (const room of [0, -5]) {
+    const [smaller, shrunk] = registry.shardRegister(shardFrame, held, keysOf(9, "b"), true, registrationCapacityCode, room);
+    assert.deepEqual([smaller.keys, shrunk.refused], [9, null], `a smaller registration with ${String(room)} keys of room`);
+    const [, removed] = registry.shardRegister(shardFrame, held, keysOf(0, "c"), true, registrationCapacityCode, room);
+    assert.deepEqual([removed.count, removed.keys, removed.refused], [0, 0, null], `a removal with ${String(room)} keys of room`);
+  }
+  const [, grown] = registry.shardRegister(shardFrame, held, keysOf(11, "d"), true, registrationCapacityCode, 0);
+  assert.equal(grown.refused, addressKeyCapacityCode, "a registration adding a key past the room is refused");
 });
 
 // An Activity whose Update its shard applied may retry it (`settlingOnCancellation`): the retry changes nothing and
@@ -196,8 +236,8 @@ test("a lookup paged across a re-registration and a removal finds every chain st
 
 // A chain sends its registration to its Activity with values and all, since Workflow code has no `node:crypto` for the
 // keys. Every distinct string its addresses hold comes from its committed state or its program, which their rows bound
-// (256 and 192 KiB), so written once each, about 414 waits (the cheapest measured, 633 bytes of state each, 2026-12-09)
-// keep the request far below Temporal's 2 MB payload limit; listed whole, a long Message name repeats in every channel.
+// (256 and 192 KiB), so written once each they keep the request far below Temporal's 2 MB payload limit; 414 waits are
+// the cheapest measured (633 bytes of state each, 2026-12-09); listed whole, a long Message name repeats in every channel.
 test("a chain's widest registration request sends each address once and each string once, well within one payload", () => {
   const name = "n".repeat(150 * 1_024);
   const waits = Array.from({ length: 414 }, (_, index) => ({

@@ -99,7 +99,7 @@ export const keyShardReadQuery = defineQuery<RegistryRecords, [ask: RegistryAsk]
 /** The refusal the key shard would give `writes`, `null` when it has room (`keyShardRoom`). */
 export const keyShardRoomQuery = defineQuery<string | null, [writes: KeyWrites]>("keyShardRoom");
 /** The key shard's records replaced by `writes`; writing them again changes nothing. */
-export const keyShardWriteUpdate = defineUpdate<void, [writes: KeyWrites]>("keyShardWrite");
+export const keyShardWriteUpdate = defineUpdate<string | null, [writes: KeyWrites]>("keyShardWrite");
 /** The record of a deployment request the key shard holds, `null` for none. */
 export const keyShardRequestQuery = defineQuery<DeploymentRequestRecord | null, [deploymentRequestId: string]>("keyShardRequest");
 export const deploymentSignalStartsQuery =

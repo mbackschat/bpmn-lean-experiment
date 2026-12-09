@@ -147,7 +147,7 @@ test("a deployment request answers once, conflicts with other content, and super
     const registered = population.requestAnswered(state, digest,
       population.registerDeployment(kernel, frame, state, read, deploymentRequestId, digest, candidate, atMs), known, null);
     state = registered.state;
-    if (registered.writes !== null) keys = keyShardWrite(keys, registered.writes);
+    if (registered.writes !== null) [keys] = keyShardWrite(keys, registered.writes);
     if (registered.writes !== null) records = [...records, ...registered.writes.requests];
     return registered.answer;
   };

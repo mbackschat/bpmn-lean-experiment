@@ -95,8 +95,8 @@ test("a Signal scan of every registered chain at the widest identities answers p
   assert.equal(joined.starts.map((start) => start.deploymentId).join(","), action.deployments.join(","), "every deployment once, in the order named");
 });
 
-// A chain's receivers each name its instance identity and their element; at the widest, about 414 open waits fit the
-// 256 KiB state row (633 bytes each at the cheapest measured, 2026-12-09), an identity of 1,024 control characters
+// A chain's receivers each name its instance identity and their element; in the cheapest wait measured about 414 open
+// waits fit the 256 KiB state row (633 bytes each, 2026-12-09, a measurement, not a bound), an identity of 1,024 control characters
 // takes 6 bytes each in canonical JSON, and each element identifier 255 bytes. Listed whole that is about 2.7 MB, past
 // Temporal's 2 MB payload limit; packed, the identity travels once.
 test("a chain's widest Signal answer travels within one page, its identity once, and unpacks to its receivers", () => {

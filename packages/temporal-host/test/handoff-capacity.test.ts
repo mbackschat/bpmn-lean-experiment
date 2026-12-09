@@ -240,3 +240,27 @@ test("a deployment the ingress no longer takes once its Workflow started is refu
   const taken = population.startedDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0, deployed.deploymentId, admits);
   assert.deepEqual(taken, first, "one that still fits is registered as first answered");
 });
+
+// The cold audit's finding 1: the ingress measured the key shards' room for the request's first evaluation, which the
+// ingress's own room had refused and which so left no writes, then applied a later evaluation's writes, which inputs
+// taken during the awaits had made fit: writes no shard measured. The writes it measures follow from the deployments it
+// holds alone, so they are the ones a later evaluation applies.
+test("a deployment's key writes measured while the ingress has no room are the ones it applies once room returns", () => {
+  const registry = port({ emptyRegistry: null, currentOf: () => null, projectedRegistry: (readings: Wire) => readings,
+    registryRecords: () => [], readingsOf: (registry: Wire) => registry, registryReads: () => ({ keys: ["k"], names: [] }),
+    registerSummary: (registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: `${String(registry)}${String(summary)}` }) });
+  const candidate = { summary: "s".repeat(1_000), identifierBytes: 1, identityBytes: 1 };
+  const base = restingAt(admissible - 5_000);
+  let filled = base;
+  for (let index = 0; ; index += 1) {
+    const offered = population.enqueueEmit(frame, filled, reference(commandId(index), chainId(index)), []);
+    if (!("state" in offered)) break;
+    filled = offered.state;
+  }
+  assert.equal(population.registerDeployment(registry, frame, filled, noRecords, "r", "d", candidate, 0).writes, null,
+    "with no room at rest the ingress refuses the request for now");
+  const measured = population.deploymentWrites(registry, filled, noRecords, "r", "d", candidate, 0);
+  const applied = population.registerDeployment(registry, frame, base, noRecords, "r", "d", candidate, 0).writes;
+  assert.notEqual(applied, null, "once the emits settle it takes the request");
+  assert.deepEqual(measured, applied);
+});

@@ -58,14 +58,15 @@ import type {
   ScanRequest,
 } from "./population-contract.js";
 import {
+  addressKeyRoom,
   admitWaiting,
+  admitsNewRegistration,
   advance,
   answer,
   commandRefusal,
   configurationConflict,
-  addressKeyRoom,
-  admitsNewRegistration,
   deploymentCandidate,
+  deploymentWrites,
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
@@ -74,6 +75,7 @@ import {
   registerDeployment,
   registeredDeploymentIds,
   registrationCapacityCode,
+  registrationProceeds,
   registrationRefusal,
   requestAnswered,
   sameEmit,
@@ -81,6 +83,7 @@ import {
   takeAnswer,
   withRegistered,
   type Action,
+  type PendingRegistrations,
   type Queued,
 } from "./population.js";
 import {
@@ -94,6 +97,7 @@ import {
   resumedState,
   rollingAdmits,
 } from "./population-carry.js";
+import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import {
   askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
@@ -269,10 +273,12 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const atMs = Date.now();
       const records = "summary" in candidate ? await readRegistration(args.population, port.registryReads(candidate.summary)) : noRecords;
       const evaluate = () => registerDeployment(port, frame, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
-      const evaluated = evaluate();
+      // The room is measured for the writes the request leaves whatever the ingress's own room, which other inputs change
+      // during the awaits: an evaluation refused for that room before them may be taken after them.
+      const measured = deploymentWrites(port, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
       const [known, keysRefusal] = await Promise.all([
         activities.readDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId }),
-        keysRoom(args.population, evaluated.writes),
+        keysRoom(args.population, measured),
       ]);
       // Only deployments change the key shards' records, the readings and the ordinal, and they are serialized here, so
       // evaluating again after the reads gives the records the shards measured, over the state the ingress holds now.
@@ -292,8 +298,13 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       // deployments, and a repeated request never finds a record the ingress refused.
       const writes = registered.writes;
       if (writes !== null) {
-        await Promise.all(writesByShard(writes, keyShardOf).map(([shard, part]) =>
+        if (canonicalJson(writes) !== canonicalJson(measured)) throw new TypeError("a deployment applied writes the key shards did not measure");
+        const refusals = await Promise.all(writesByShard(writes, keyShardOf).map(([shard, part]) =>
           activities.writeKeyShard({ population: args.population, shard, writes: part })));
+        // The shards measured these writes and only serialized deployments write, so a refusal marks a broken invariant:
+        // the shard kept its records, and the ingress fails closed rather than hold a deployment whose records are missing.
+        const refused = refusals.find((refusal) => refusal !== null);
+        if (refused !== undefined) throw new TypeError(`a key shard refused a deployment's measured writes: ${refused}`);
       }
       // A new version frees the Timer start ledger entries of the deployment it supersedes.
       admitNow();
@@ -317,26 +328,22 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   });
 
   /** Registrations at their shards, which may each add a chain to the count, and the address keys they hold. */
-  let pendingRegistrations = 0;
-  let pendingKeys = 0;
+  let pending: PendingRegistrations = { registrations: 0, keys: 0 };
   setHandler(populationRegisterUpdate, async (registration) => {
     const refused = registrationRefusal(state, registration);
     if (refused !== null) return refused;
     // Near either count a registration waits for those at their shards, so the count decides what it adds exactly.
     const keys = registration.addresses.length;
-    await condition(() => pendingRegistrations === 0 ||
-      (admitsNewRegistration(state, pendingRegistrations) && addressKeyRoom(state, pendingKeys) >= keys));
-    const admitsNew = admitsNewRegistration(state, pendingRegistrations);
-    const keyRoom = addressKeyRoom(state, pendingKeys);
-    pendingRegistrations += 1;
-    pendingKeys += keys;
+    await condition(() => registrationProceeds(state, pending, keys));
+    const admitsNew = admitsNewRegistration(state, pending.registrations);
+    const keyRoom = addressKeyRoom(state, pending.keys);
+    pending = { registrations: pending.registrations + 1, keys: pending.keys + keys };
     try {
       const outcome = await activities.registerInShard({ population: args.population, registration, admitsNew, keyRoom });
       state = withRegistered(state, outcome.shard, outcome);
       return outcome.refused;
     } finally {
-      pendingRegistrations -= 1;
-      pendingKeys -= keys;
+      pending = { registrations: pending.registrations - 1, keys: pending.keys - keys };
     }
   }, {
     // A registration may grow the carry the rollover measured; its chain's Activity retries into the next Run.
@@ -467,7 +474,9 @@ export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
     let state = args.carried ?? emptyKeyShard;
     let rolling = false;
     setHandler(keyShardWriteUpdate, (writes) => {
-      state = keyShardWrite(state, writes);
+      const [next, refused] = keyShardWrite(state, writes);
+      state = next;
+      return refused;
     }, {
       // An Update reaching a Run continuing as new fails as transport does; its Activity's retry reaches the next Run.
       validator: (_writes: KeyWrites) => {

@@ -15,6 +15,7 @@ import {
   advance,
   answer,
   deploymentCandidate,
+  deploymentWrites,
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
@@ -123,13 +124,16 @@ export class MemoryPopulation<P, S, M> {
     const candidate = typeof program === "object" && program !== null && "refused" in program
       ? program : deploymentCandidate(this.port, program as P);
     const records = "summary" in candidate ? this.readRegistration(this.port.registryReads(candidate.summary)) : noRecords;
-    const evaluated = registerDeployment(this.port, this.frame, this.ingress, records, deploymentRequestId, digest, candidate, atMs);
-    const keysRefusal = evaluated.writes === null ? null : writesByShard(evaluated.writes, this.keySpread)
+    const measured = deploymentWrites(this.port, this.ingress, records, deploymentRequestId, digest, candidate, atMs);
+    const keysRefusal = measured === null ? null : writesByShard(measured, this.keySpread)
       .map(([keyShard, part]) => keyShardRoom(this.keyShards[keyShard]!, part)).find((room) => room !== null) ?? null;
+    const evaluated = registerDeployment(this.port, this.frame, this.ingress, records, deploymentRequestId, digest, candidate, atMs);
     const registered = requestAnswered(this.ingress, digest, evaluated, this.requestRecord(deploymentRequestId), keysRefusal);
     this.ingress = registered.state;
     for (const [keyShard, part] of registered.writes === null ? [] : writesByShard(registered.writes, this.keySpread)) {
-      this.keyShards[keyShard] = keyShardWrite(this.keyShards[keyShard]!, part);
+      const [next, refused] = keyShardWrite(this.keyShards[keyShard]!, part);
+      if (refused !== null) throw new TypeError(`a key shard refused a deployment's measured writes: ${refused}`);
+      this.keyShards[keyShard] = next;
     }
     const { answer: deployed, summary } = registered;
     if ("deploymentId" in deployed && summary !== null) {

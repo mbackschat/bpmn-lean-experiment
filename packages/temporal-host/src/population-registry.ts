@@ -16,9 +16,11 @@ export const registryCapacity = {
   /**
    * The registrations hold at most 65,536 address keys of 101 bytes each, a Message's channel and name keys with their
    * comma, beside 8,192 entries of at most 1,109 bytes, a 1,000-byte Workflow ID among them: about 15.7 MB, 61 KB to a
-   * shard on average, an eighth of its room. Chains spread by a hash, so the fill is statistical; a chain holds at most
-   * about 414 keys, about 43 KB, and 200 spreads of 138 such chains beside 8,054 one-key chains filled the fullest shard
-   * to 300 KB of its 448 KiB (scratch simulation, 2026-12-09), where 128 shards reached 374 KB.
+   * shard on average, an eighth of its room. Chains spread by a hash of their Workflow IDs, which follow from identities
+   * callers choose, so the fill holds for identities not chosen to collide; chosen ones meet `registryShardFullCode` or
+   * `host.capacity.continuation` in their shard. In the cheapest wait measured a chain held about 414 keys, about 43 KB
+   * (2026-12-09, a measurement, not a bound), and 200 spreads of 138 such chains beside 8,054 one-key chains filled the
+   * fullest shard to 300 KB of its 448 KiB (scratch simulation, 2026-12-09), where 128 shards reached 374 KB.
    */
   shards: 256,
   /** Registrations one shard holds at most, whatever the population's count. */
@@ -149,7 +151,8 @@ export function shardRegister(frame: RegistryShardFrame, state: RegistryShardSta
   const entry = slimRegistration(registration, held?.sequence ?? state.sequence);
   // The same registration again, as a retried Update brings it, changes nothing.
   if (held !== undefined && canonicalJson(held) === canonicalJson(entry)) return as(state);
-  if (entry.addresses.length - heldKeys > keyRoom) return as(state, addressKeyCapacityCode);
+  const addedKeys = entry.addresses.length - heldKeys;
+  if (addedKeys > 0 && addedKeys > keyRoom) return as(state, addressKeyCapacityCode);
   const bytes = without + entryBytes(entry, others.length);
   if (bytes > shardRoom(frame)) return as(state, ingressContinuationCode);
   // A held chain keeps its place, so a lookup paging by sequence reaches it once.

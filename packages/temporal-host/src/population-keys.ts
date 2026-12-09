@@ -133,22 +133,27 @@ function replaced<T extends KeyRecord | NameRecord>(list: readonly Stamped<T>[],
 
 /**
  * `state` with the records of `writes` in place of those of their identity, unless the shard holds one at a later
- * ordinal: a late repeat of an older deployment's write changes nothing, and so does the same write again.
+ * ordinal: a late repeat of an older deployment's write changes nothing, and so does the same write again. A write that
+ * would pass the shard's room leaves `state` as it was and answers `registryKeysFullCode`, whoever sends it, so no
+ * caller's ordering takes a shard past the Query row its reads answer within.
  */
-export function keyShardWrite(state: KeyShardState, writes: KeyWrites): KeyShardState {
+export function keyShardWrite(state: KeyShardState, writes: KeyWrites): readonly [KeyShardState, string | null] {
   const [keys, keyBytes] = replaced(state.keys, writes.records.keys, writes.ordinal, (record) => record.key);
   const [names, nameBytes] = replaced(state.names, writes.records.names, writes.ordinal, (record) => record.name);
   const added = writes.requests.filter((record) => keyShardRequest(state, record.deploymentRequestId) === null);
   const requestBytes = added.reduce((total, record) => total + recordBytes(record), 0);
-  return { keys, names, requests: [...state.requests, ...added], bytes: state.bytes + keyBytes + nameBytes + requestBytes };
+  const bytes = state.bytes + keyBytes + nameBytes + requestBytes;
+  return bytes > keyShardCapacity.bytes ? [state, registryKeysFullCode]
+    : [{ keys, names, requests: [...state.requests, ...added], bytes }, null];
 }
 
 /**
  * The refusal `writes` would meet in the shard, `null` when it has room. The ingress asks before its deployment takes an
- * ordinal; deployments are serialized and only they write records, so the room it found is still there when it writes.
+ * ordinal, for the writes it applies whatever its own room (`deploymentWrites`); deployments are serialized and only they
+ * write records, so the room it found is still there when it writes.
  */
 export function keyShardRoom(state: KeyShardState, writes: KeyWrites): string | null {
-  return keyShardWrite(state, writes).bytes > keyShardCapacity.bytes ? registryKeysFullCode : null;
+  return keyShardWrite(state, writes)[1];
 }
 
 /** `read` with the records `more` found that it does not hold yet. */

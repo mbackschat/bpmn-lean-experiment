@@ -37,8 +37,9 @@ export const populationCapacity = {
   registrations: 8_192,
   /**
    * The address keys the registrations hold together, eight a chain at the registration count: a chain holds a key per
-   * distinct address of its open waits, about 414 at most (the cheapest wait measured takes 633 bytes of its 256 KiB
-   * state, 2026-12-09), so this, not the chain count, bounds what the registry shards hold (`registryCapacity.shards`).
+   * distinct address of its open waits, which its state row bounds, about 414 in the cheapest wait measured (633 bytes of
+   * its 256 KiB state, 2026-12-09; a measurement that explains this figure, not a bound), so this, not the chain count,
+   * bounds what the registry shards hold (`registryCapacity.shards`).
    */
   addressKeys: 65_536,
   deployments: 4_096,
@@ -389,17 +390,36 @@ function boundRefusal<P, S, M>(port: PopulationPort<P, S, M>, deploymentRequestI
 
 export function registerDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>,
   read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number): DeploymentRegistration<M> {
+  const proposed = proposedDeployment(port, state, read, deploymentRequestId, digest, candidate, atMs);
   const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, summary: null, writes: null });
+  if ("refused" in proposed) return unchanged(proposed);
+  const fitted = admittedAtRest(frame, proposed.state);
+  return fitted === null ? unchanged({ refused: ingressContinuationCode }) : { ...proposed, state: fitted };
+}
+
+/**
+ * The records a deployment request leaves if the ingress takes it, `null` if its own bounds refuse it. They follow from
+ * the deployments the ingress holds, never from its room at rest, which other inputs change while the request waits on
+ * the key shards: so the room the shards measure for them (`keyShardRoom`) is the room the writes it applies need,
+ * whichever evaluation applies them. Deployments are serialized, so the deployments it holds do not change meanwhile.
+ */
+export function deploymentWrites<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, read: RegistryRecords,
+  deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number): KeyWrites | null {
+  const proposed = proposedDeployment(port, state, read, deploymentRequestId, digest, candidate, atMs);
+  return "refused" in proposed ? null : proposed.writes;
+}
+
+function proposedDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, read: RegistryRecords,
+  deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number):
+  (DeploymentRegistration<M> & { readonly writes: KeyWrites }) | { readonly refused: string } {
   const bound = boundRefusal(port, deploymentRequestId, digest, candidate);
-  if (bound !== null) return unchanged({ refused: bound });
-  if (state.deployments >= populationCapacity.deployments) return unchanged({ refused: deploymentCapacityCode });
+  if (bound !== null) return { refused: bound };
+  if (state.deployments >= populationCapacity.deployments) return { refused: deploymentCapacityCode };
   const [next, answer, summary, records] = withDeployment(port, state, read, candidate, atMs);
   if (records.names.some((record) => record.keys.length > populationCapacity.messageStartSubscribers)) {
-    return unchanged({ refused: messageStartSubscribersBoundCode });
+    return { refused: messageStartSubscribersBoundCode };
   }
-  const fitted = admittedAtRest(frame, next);
-  const writes = { ordinal: next.deployments, records, requests: [{ deploymentRequestId, digest, answer }] };
-  return fitted === null ? unchanged({ refused: ingressContinuationCode }) : { state: fitted, answer, summary, writes };
+  return { state: next, answer, summary, writes: { ordinal: next.deployments, records, requests: [{ deploymentRequestId, digest, answer }] } };
 }
 
 /**
@@ -484,6 +504,22 @@ export function admitsNewRegistration<M>(state: IngressState<M>, pending: number
  */
 export function addressKeyRoom<M>(state: IngressState<M>, pendingKeys: number): number {
   return populationCapacity.addressKeys - registeredAddressKeys(state) - pendingKeys;
+}
+
+/** Registrations at their shards: how many, and the address keys they hold together. */
+export interface PendingRegistrations {
+  readonly registrations: number;
+  readonly keys: number;
+}
+
+/**
+ * Whether a registration holding `keys` address keys goes to its shard now, beside the `pending` ones at theirs. Alone it
+ * always does, and its shard decides by both counts exactly; beside others only while the chain count takes one more and
+ * the key room left holds all its keys, so concurrent registrations never pass either count.
+ */
+export function registrationProceeds<M>(state: IngressState<M>, pending: PendingRegistrations, keys: number): boolean {
+  return pending.registrations === 0 ||
+    (admitsNewRegistration(state, pending.registrations) && addressKeyRoom(state, pending.keys) >= keys);
 }
 
 /** The address keys the registry shards hold. */

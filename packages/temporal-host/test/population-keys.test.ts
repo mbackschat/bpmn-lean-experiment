@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { compactRegistryWith, deploymentSummary, emptyCompactRegistry, registerSummary } from "@bpmn-lean/kernel";
 import type { CompactRegistry, Program, State } from "@bpmn-lean/kernel";
 
+import type { KeyShardState, KeyWrites } from "../src/population-keys.ts";
 import type { PopulationChain } from "../src/population-memory.ts";
 import { cibProgram } from "./fixtures/capacity-journey.ts";
 
@@ -44,9 +45,13 @@ const messageStarted = (key: string, name: string) => cibProgram(new TextEncoder
   </process>
 </definitions>`));
 
+/** The shard after `writes`, which the test keeps within its room. */
+const afterWrite = (state: KeyShardState, writes: KeyWrites): KeyShardState => keys.keyShardWrite(state, writes)[0];
+
 // `Kernel.Laws.Population.Deploy.registerSummary_agrees` proves the kernel answers alike over any part that agrees with
 // the whole registry on the keys and names it reads; this checks that the records the host reads round by round make
 // such a part.
+
 test("deployments registered over the key records they read answer as the kernel does over the whole registry", async () => {
   const processKeys = ["Orders", "Invoices", "Shipments", "Returns"];
   const names = ["order", "invoice", "shipment"];
@@ -101,10 +106,10 @@ test("deployments registered over the key records they read answer as the kernel
 test("a key shard's records change only as writes say, and writing them again changes nothing", () => {
   const orders = { key: "Orders", count: 1, current: { deploymentId: 1, messageStartNames: ["order"] } };
   const first = { ordinal: 1, records: { keys: [orders], names: [{ name: "order", keys: ["Orders"] }] }, requests: [] };
-  const written = keys.keyShardWrite(keys.emptyKeyShard, first);
-  assert.deepEqual(keys.keyShardWrite(written, first), written);
+  const written = afterWrite(keys.emptyKeyShard, first);
+  assert.deepEqual(afterWrite(written, first), written);
   assert.ok(written.bytes >= JSON.stringify({ keys: written.keys, names: written.names }).length - JSON.stringify({ keys: [], names: [] }).length);
-  const released = keys.keyShardWrite(written, { ordinal: 2, records: { keys: [], names: [{ name: "order", keys: [] }] }, requests: [] });
+  const released = afterWrite(written, { ordinal: 2, records: { keys: [], names: [{ name: "order", keys: [] }] }, requests: [] });
   assert.deepEqual(keys.keyShardRead(released, { keys: [], names: ["order"] }), { keys: [], names: [{ name: "order", keys: [] }] },
     "a name no key subscribes stays, listing none");
   assert.deepEqual(keys.keyShardRead(written, { keys: ["Orders", "Invoices"], names: ["order"] }),
@@ -114,14 +119,28 @@ test("a key shard's records change only as writes say, and writing them again ch
   assert.equal(keys.keyShardRoom(keys.emptyKeyShard, { ordinal: 1, records: { keys: [orders], names: [] }, requests: [] }), null);
 });
 
+// The cold audit's finding 1: the ingress measured the room for one evaluation of a deployment and applied another's
+// writes, and the shard took any write. The shard now refuses a write past its room itself, whoever sends it.
+test("a key shard refuses a write past its room with its code and keeps its records", () => {
+  const orders = { key: "Orders", count: 1, current: null };
+  const [held] = keys.keyShardWrite(keys.emptyKeyShard, { ordinal: 1, records: { keys: [orders], names: [] }, requests: [] });
+  const wide = { key: "k".repeat(keys.keyShardCapacity.bytes), count: 1, current: null };
+  assert.deepEqual(keys.keyShardWrite(held, { ordinal: 2, records: { keys: [wide], names: [] }, requests: [] }),
+    [held, keys.registryKeysFullCode]);
+  const fill = { key: "f".repeat(keys.keyShardCapacity.bytes - held.bytes - 50), count: 1, current: null };
+  const [full, refused] = keys.keyShardWrite(held, { ordinal: 2, records: { keys: [fill], names: [] }, requests: [] });
+  assert.equal(refused, null);
+  assert.ok(full.bytes <= keys.keyShardCapacity.bytes, "a write within the room is taken");
+});
+
 test("a key shard records a request's answer once, in the shard its identifier spreads to", () => {
   const record = (id: string, digest = "d") => ({ deploymentRequestId: id, digest, answer: { refused: "x" } });
   const at = (id: string) => ({ ordinal: 1, records: keys.noRecords, requests: [record(id)] });
-  const written = keys.keyShardWrite(keys.emptyKeyShard, at("r1"));
+  const written = afterWrite(keys.emptyKeyShard, at("r1"));
   assert.deepEqual(keys.keyShardRequest(written, "r1"), record("r1"));
   assert.equal(keys.keyShardRequest(written, "r2"), null);
-  assert.equal(keys.keyShardWrite(written, { ...at("r1"), requests: [record("r1", "other")] }).requests.length, 1, "a request answers once");
-  assert.deepEqual(keys.keyShardWrite(written, at("r1")), written);
+  assert.equal(afterWrite(written, { ...at("r1"), requests: [record("r1", "other")] }).requests.length, 1, "a request answers once");
+  assert.deepEqual(afterWrite(written, at("r1")), written);
   assert.equal(written.bytes, Buffer.byteLength(JSON.stringify(record("r1"))) + 1);
   const wide = { ordinal: 1, records: keys.noRecords, requests: [record("r".repeat(keys.keyShardCapacity.bytes))] };
   assert.equal(keys.keyShardRoom(keys.emptyKeyShard, wide), keys.registryKeysFullCode);
@@ -141,8 +160,8 @@ test("a late repeat of an older deployment's write leaves the newer records the 
     keys: [{ key: "Orders", count: 2, current: { deploymentId: 2, messageStartNames: ["purchase"] } }],
     names: [{ name: "order", keys: [] }, { name: "purchase", keys: ["Orders"] }],
   }, requests: [] };
-  const newer = keys.keyShardWrite(keys.keyShardWrite(keys.emptyKeyShard, first), second);
-  assert.deepEqual(keys.keyShardWrite(newer, first), newer);
+  const newer = afterWrite(afterWrite(keys.emptyKeyShard, first), second);
+  assert.deepEqual(afterWrite(newer, first), newer);
   assert.deepEqual(keys.keyShardRead(newer, { keys: ["Orders"], names: ["order", "purchase"] }), second.records);
 });
 

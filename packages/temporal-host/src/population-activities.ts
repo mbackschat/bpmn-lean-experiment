@@ -359,7 +359,7 @@ export function createPopulationActivities(): PopulationActivities {
     },
     writeKeyShard: async (request) => {
       const { client, info } = Context.current();
-      await client.workflow.executeUpdateWithStart(keyShardWriteUpdate, {
+      return client.workflow.executeUpdateWithStart(keyShardWriteUpdate, {
         args: [request.writes],
         startWorkflowOperation: new WithStartWorkflowOperation<KeyShard>(keyShardWorkflowType, {
           workflowId: keyShardWorkflowId(request.population, request.shard), taskQueue: info.taskQueue,
