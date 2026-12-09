@@ -230,7 +230,7 @@ const sharedHandler = (shared: boolean, writes = true) => {
 /** A root Parallel fork into `first` and the User Task `B`, each to its own End. */
 const forkBeside = (first: Json[], firstFlows: Json[], into: string) => model(
   [start("S"), gateway("F", "parallel"), ...first, activity("B", userWork()), end("BE")],
-  [flow("f1", "S", "F"), flow("fa", "F", into), flow("fb", "F", "B"), flow("b", "B", "BE"), ...firstFlows]);
+  [flow("f1", "S", "F"), flow("fa", "F", into), flow("fb", "F", "B"), flow("b", "B", "EB"), ...firstFlows]);
 
 /**
  * The called process `Q`, `QS → QA → QE`: the Sub-Process `QA` ends at an Error End `E`, and with `caughtInside` its own
@@ -275,6 +275,25 @@ const entryCondition = (writes: boolean, interrupting = false) => {
     start("RS", null, [], "R"), ...inside, end("RE", "none", "R"), ...caught, end("NE"), end("E")],
   [flow("f1", "S", "R"), flow("rs", "RS", "W"), flow("w", "W", "RE"), flow("r", "R", "E"), flow("n", "N", "NW"),
     flow("nw", "NW", "NE"), ...insideInner, ...caughtInner]);
+};
+
+/**
+ * Issue #211's witness: a fork into the User Task `UA`, whose non-interrupting Conditional boundary `N` on `a` writes
+ * `outcome`, and the User Task `UX` before the User Task `UB`, whose boundary `M` on `b` writes `outcome` when
+ * `writes`, else waits at the User Task `MW`. `UB` opens only after `UX` completes, so no split branch walks both paths;
+ * one variable command writing `a` and `b` is one write signal, which fires both though their reads do not meet.
+ */
+const disjointConditions = (writes: boolean) => {
+  const [first, firstInner] = writer("NW", "outcome", "first");
+  const [second, secondInner] = writes ? writer("MW", "outcome", "second") : [[activity("MW", userWork())], []];
+  return model([start("S"), gateway("P", "parallel"),
+    activity("UA", userWork(), { boundaries: [boundary("N", whenPresent("a"), { interrupting: false })] }), end("EA"),
+    ...first, end("NE"), activity("UX", userWork()),
+    activity("UB", userWork(), { boundaries: [boundary("M", whenPresent("b"), { interrupting: false })] }), end("EB"),
+    ...second, end("ME")],
+  [flow("f1", "S", "P"), flow("pa", "P", "UA"), flow("px", "P", "UX"), flow("ua", "UA", "EA"), flow("xb", "UX", "UB"),
+    flow("ub", "UB", "EB"), flow("n", "N", "NW"), flow("nw", "NW", "NE"), flow("m", "M", "MW"), flow("mw", "MW", "ME"),
+    ...firstInner, ...secondInner]);
 };
 
 /**
@@ -449,6 +468,12 @@ const rows: Row[] = [
     description: "two children a Scope without a start Event begins together, writing the same name",
     mutate: implicitPair("outcome"),
     control: implicitPair("other"),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "two Conditional boundaries on disjoint names one variable command fires together, writing the same name (#211)",
+    mutate: disjointConditions(true),
+    control: disjointConditions(false),
   },
   {
     code: "flow.concurrentWrite",

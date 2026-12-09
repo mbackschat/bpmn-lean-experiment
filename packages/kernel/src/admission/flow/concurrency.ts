@@ -881,8 +881,9 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
  * input states (issue #81, review change 2). A writer is an element whose run writes, or a boundary whose firing
  * writes; its continuation is held against each resumption its write may make true (`mayMakeTrue`), except one whose
  * first visit removes it (`preempts`); an Event Sub-Process writes its start's outputs as it begins, so its entered
- * children are held against them too. The Conditional resumptions `element` holds are held against every other one a
- * single write may make true with them, a variable command's included, unless they are one contest (`contested`), whose
+ * children are held against them too. The Conditional resumptions `element` holds are held against every other one,
+ * whatever their reads: one write signal may write several names, a variable command's or a completion's outputs, and
+ * fire every Conditional reading any of them in one batch (#211); unless they are one contest (`contested`), whose
  * order the input's ranking states, two anchored in distinct regions of a block stopping at the join closing it
  * (`joinBetween`, #163), and against themselves when open twice at once (`againstItself`). Every walk arms
  * every Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path
@@ -908,14 +909,8 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
     const next = checkedWalk(reading, program, { stop: awaitsStimulus, ascends: true }, flowTargets(program, attached.outgoing).map(toEnter));
     return firstOf(resumed({ names, all: false }), ([, wake]) => conflict(program, next, wake));
   });
-  const reads = (visit: Visit): NameSet => {
-    const subscription = visitSubscription(visit);
-    const trigger = subscription === null ? null : triggerCondition(subscription.trigger);
-    return trigger === null ? { names: [], all: false } : expressionReads(trigger.condition);
-  };
   const together = (left: Visit) => (right: Visit): boolean =>
-    visitKey(left) !== visitKey(right) && !contested(reading, program, left, right) &&
-    (program.options.conditionalRetrigger === ConditionalRetrigger.EachWrite || meets(reads(left), reads(right)));
+    visitKey(left) !== visitKey(right) && !contested(reading, program, left, right);
   const rivals = (): string | null => firstOf(catching(conditional, element), (visit) => {
     const wake = pathOf(reading, program, [visit]);
     return againstItself(reading, program, visit) ??

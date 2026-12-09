@@ -94,10 +94,6 @@ def MayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Prop :
     (∀ name, trigger.variableName = some name → written.all = true ∨ name ∈ written.names) ∧
     (program.options.conditionalRetrigger = .eachWrite ∨ (expressionReads trigger.condition).meets written = true)
 
-def conditionReads (visit : Visit) : NameSet :=
-  ((visitSubscription visit).bind fun subscription =>
-    subscription.trigger.condition?.map (expressionReads ·.condition)).getD {}
-
 /-- An interrupting Event Sub-Process's entry withdraws the boundary the other resumption fires, so that boundary never
 fires after it (BPMN 2.0.2 §13.5.4, §10.5.6; CIB-INT-0044): the boundary's host is the Sub-Process the Event
 Sub-Process lies directly in, and no Multi-Instance body, whose boundaries hang on the body rather than on the instance
@@ -121,10 +117,10 @@ def Contested (program : Program) (left right : Visit) : Prop :=
   ∃ id gateway, Anchors program left id ∧ Anchors program right id ∧ program.element? id = some gateway ∧
     WaitsGateway gateway
 
-/-- Two Conditional resumptions one write may make true together, in distinct contests. -/
+/-- Two Conditional resumptions one write may make true together, in distinct contests: one write signal may write
+several names, a variable command's or a completion's outputs, so no read filter applies (#211). -/
 def Together (program : Program) (left right : Visit) : Prop :=
-  left ≠ right ∧ ¬ Contested program left right ∧
-    (program.options.conditionalRetrigger = .eachWrite ∨ (conditionReads left).meets (conditionReads right) = true)
+  left ≠ right ∧ ¬ Contested program left right
 
 /-- One step of a Sequence Flow path from an element, by its onward flows, or from a boundary Event. -/
 def StepsOn (program : Program) (source : ElementId) (flow : FlowId) : Prop :=
@@ -805,7 +801,7 @@ theorem fires_withdraws_nothing {program : Program} {boundary : Boundary} {other
 /-- Withdrawal makes two Conditional resumptions one contest, which the input ranks rather than `Together` holds. -/
 theorem withdrawn_contested {program : Program} {left right : Visit} (withdraws : WithdrawsBoundary program left right) :
     Contested program left right ∧ ¬ Together program left right :=
-  ⟨.inr (.inr (.inl withdraws)), fun together => together.2.1 (.inr (.inr (.inl withdraws)))⟩
+  ⟨.inr (.inr (.inl withdraws)), fun together => together.2 (.inr (.inr (.inl withdraws)))⟩
 
 theorem shared_handler_not_apart {program : Program} {thrower handler : Element} {first second : ElementId}
     (member : thrower ∈ program.elements) (compensates : Compensates thrower) (handles : HandlersOf program thrower handler)

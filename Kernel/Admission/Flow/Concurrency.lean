@@ -598,8 +598,9 @@ after the writer's completion, each contest at its first member's place in evalu
 (issue #81, review change 2). A writer is an element whose run writes, or a boundary whose firing writes; its
 continuation is held against each resumption its write may make true (`mayMakeTrue`), except one whose first visit
 removes it (`preempts`); an Event Sub-Process writes its start's outputs as it begins, so its entered children are
-held against them too. The Conditional resumptions `element` holds are held against every other one a single write
-may make true with them, a variable command's included, unless they are one contest (`contested`), whose order the
+held against them too. The Conditional resumptions `element` holds are held against every other one, whatever their
+reads: one write signal may write several names, a variable command's or a completion's outputs, and fire every
+Conditional reading any of them in one batch (#211); unless they are one contest (`contested`), whose order the
 input's ranking states, two anchored in distinct regions of a block stopping at the join closing it (`joinBetween`,
 #163), and against themselves when open twice at once (`againstItself`). Every walk arms every
 Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path conflict: a
@@ -623,11 +624,7 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
       let next := checkedWalk reading program { stop := awaitsStimulus, ascends := true }
         ((flowTargets program boundary.outgoing).map Visit.enters)
       (resumed { names := reading.fires boundary }).findSome? fun (_, wake) => conflict program next wake
-  let reads (visit : Visit) : NameSet := ((visitSubscription visit).bind fun subscription =>
-    (subscription.trigger.condition?).map (expressionReads ·.condition)).getD {}
-  let together (left right : Visit) : Bool :=
-    visitKey left != visitKey right && !contested reading program left right &&
-      (program.options.conditionalRetrigger == .eachWrite || (reads left).meets (reads right))
+  let together (left right : Visit) : Bool := visitKey left != visitKey right && !contested reading program left right
   let rivals := (catching conditional element).findSome? fun visit =>
     let wake := pathOf reading program [visit]
     againstItself reading program visit <|>
