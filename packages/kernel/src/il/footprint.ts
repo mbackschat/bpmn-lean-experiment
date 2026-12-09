@@ -345,7 +345,10 @@ export enum QueuingMechanism {
   Signalled = "signalled",
   /** An Escalation throw's continuation beside its non-interrupting catchers (§10.5.1). */
   Escalated = "escalated",
-  /** The Conditional firings one write offers (Tables 10.89, 10.90). */
+  /**
+   * What one write wakes: the Conditional firings it offers (Tables 10.89, 10.90) and the releases of the held
+   * occurrences whose InputSet it may make available (§10.4.2).
+   */
   Writes = "writes",
   /** The handler runs one Compensation throw or Cancel End begins (§13.5.5). */
   Compensating = "compensating",

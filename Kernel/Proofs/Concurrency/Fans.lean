@@ -279,8 +279,8 @@ def writeTags (program : Program) (writer : Element) : Tag → Prop
   | .continuation => Writes program writer
   | .child id => Writes program writer ∧ ∃ header payload subscription, writer.scope? = some (header, payload) ∧
       payload.kind.start? = some subscription ∧ id = header.id
-  | .resumed visit occurrence => ProgramCatching program Conditional visit ∧
-      MayMakeTrue program (Written program writer) visit ∧ (occurrence = 0 ∨ ∃ holder, Holder program visit holder)
+  | .resumed visit occurrence => WriteWakes program (Written program writer) visit ∧
+      ¬ ClosedRelease program writer visit ∧ (occurrence = 0 ∨ ∃ holder, Holder program visit holder)
   | _ => False
 
 noncomputable def writeArms (program : Program) (writer : Element) (cross : Visit → Visit → Option ElementId) :
@@ -300,15 +300,17 @@ def writeOrdered (program : Program) (writer : Element) : Tag → Tag → Prop
   | .continuation, .child _ => True
   | _, _ => False
 
-/-- Two Conditional resumptions of one write or arming, as a `Concurrent .writes` pair under the element holding the
-first: a second occurrence of one subscription, or two together, closed when a block holds them apart. -/
+/-- Two wakes of one write, as a `Concurrent .writes` pair under the element holding the first: a second occurrence of
+one, or two together, closed when a block holds them apart. -/
 theorem conditional_writes {program : Program} {cross : Visit → Visit → Option ElementId} (crossing : Crossing program cross)
     {visit other : Visit} {n m : Nat} (distinct : Tag.resumed visit n ≠ Tag.resumed other m)
-    (catching : ProgramCatching program Conditional visit) (catching' : ProgramCatching program Conditional other)
+    {written written' : NameSet} (catching : WriteWakes program written visit)
+    (catching' : WriteWakes program written' other)
     (first : n = 0 ∨ ∃ holder, Holder program visit holder) (second : m = 0 ∨ ∃ holder, Holder program other holder)
     (together : ¬ (visit ≠ other ∧ ¬ Together program visit other)) :
     Concurrent program .writes (conditionalArm program cross visit other) (conditionalArm program cross other visit) := by
-  obtain ⟨holder, held, catches⟩ := catching
+  obtain ⟨holder, held, catches⟩ := catching.owned
+  have catching' : Wakeable program other := ⟨written', catching'⟩
   simp only [conditionalArm]
   by_cases same : visit = other
   · subst same
@@ -363,11 +365,10 @@ noncomputable def writeFan (program : Program) (writer : Element) (cross : Visit
     | .child _, .index _, _, tt, _, _ | .resumed _ _, .flow _, _, tt, _, _ | .resumed _ _, .index _, _, tt, _, _ =>
       exact tt.elim
 
-def firedTags (program : Program) (boundary : Boundary) : Tag → Prop
+def firedTags (program : Program) (writer : Element) (boundary : Boundary) : Tag → Prop
   | .continuation => catchWrites boundary.subscription ≠ []
-  | .resumed visit occurrence => ProgramCatching program Conditional visit ∧
-      MayMakeTrue program { names := catchWrites boundary.subscription } visit ∧
-      (occurrence = 0 ∨ ∃ holder, Holder program visit holder)
+  | .resumed visit occurrence => WriteWakes program { names := catchWrites boundary.subscription } visit ∧
+      ¬ ClosedRelease program writer visit ∧ (occurrence = 0 ∨ ∃ holder, Holder program visit holder)
   | _ => False
 
 noncomputable def firedArms (program : Program) (boundary : Boundary) (cross : Visit → Visit → Option ElementId) :
@@ -388,7 +389,7 @@ noncomputable def firedFan (program : Program) (writer : Element) (envelope : En
     (enveloped : writer.envelope? = some envelope) (attached : boundary ∈ envelope.boundaries)
     (crossing : Crossing program cross) : FanOut program where
   mechanism := .writes
-  tags := firedTags program boundary
+  tags := firedTags program writer boundary
   arm := firedArms program boundary cross
   ordered := firedOrdered program
   pairs s t distinct ts tt os _ := by

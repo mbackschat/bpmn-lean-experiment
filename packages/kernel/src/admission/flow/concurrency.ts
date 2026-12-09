@@ -11,6 +11,9 @@
 import {
   BranchSchedule,
   ConditionalRetrigger,
+  MappingDialect,
+  MultiInstanceInputFailure,
+  copiedMappings,
   assertNever,
   definitionRefEquals,
   elementActivity,
@@ -44,11 +47,13 @@ import {
   type Flow,
   type FlowId,
   type Header,
+  type Mapping,
   type Program,
   workCall,
 } from "../../il/types.js";
 import {
-  QueuingMechanism, QueuingSite, expressionReads, joined, meets, queuedAt, queuingMechanisms, races, type NameSet,
+  QueuingMechanism, QueuingSite, beginReads, expressionReads, joined, mappingReads, meets, queuedAt, queuingMechanisms, races,
+  sourceReads, union, type NameSet,
 } from "../../il/footprint.js";
 import { flowReaches, onward, programEnteredChildren } from "../../il/paths.js";
 import {
@@ -76,6 +81,7 @@ import {
   subjectsOf,
   surelyRemoves,
   toEnter,
+  toRelease,
   visitKey,
   visitSubscription,
   type Closure,
@@ -878,6 +884,78 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
 }
 
 /**
+ * Whether an occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2), so
+ * that a later write may release it: an Activity, embedded Sub-Process or Transaction with a Data Input Association
+ * whose source may be unavailable (`holdsInput`), or a Multi-Instance body under `MultiInstanceInputFailure.Hold`. An
+ * Event Sub-Process holds nothing.
+ */
+function mayHold(program: Program, element: Element): boolean {
+  const envelope = elementEnvelope(element);
+  const scope = elementScope(element);
+  if (envelope === null || (scope !== null && scopeKindStart(scope[1].kind) !== null)) return false;
+  return holdsInput(program, element) ||
+    (envelope.multiInstance !== null && program.options.multiInstanceInputFailure === MultiInstanceInputFailure.Hold);
+}
+
+/**
+ * Whether `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: one that
+ * reads a name no loop around it, or of it, installs in every instance before the instance's work arrives (`instanceItems`).
+ */
+function holdsInput(program: Program, element: Element): boolean {
+  const provided = [element, ...ancestors(program, elementHeader(element).parent)].flatMap(instanceItems);
+  return [...(elementEnvelope(element)?.inputs ?? []), ...callInputs(element)].some((mapping) => {
+    const reads = sourceReads(mapping.source);
+    return mapping.dialect === MappingDialect.DataAssociation && (reads.all || reads.names.some((name) => !provided.includes(name)));
+  });
+}
+
+/** The names a loop of `element` installs in each instance before its work arrives: its element variable and input data item. */
+function instanceItems(element: Element): string[] {
+  const loop = elementEnvelope(element)?.multiInstance ?? null;
+  return loop === null ? [] : [loop.elementVariable, loop.inputDataItem, loop.inputDataItemName].filter((name) => name !== null);
+}
+
+/**
+ * Whether no release of `element` can happen while `writer` runs inside it: its level is entered once at a time
+ * (`solitary`) and it holds no looping instance apart from its body, so its one occurrence that could hold runs the
+ * writer instead.
+ */
+function holdsWriter(reading: Reading, program: Program, writer: Element, element: Element): boolean {
+  const id = elementHeader(element).id;
+  return solitary(reading, program, element) && !(elementEnvelope(element)?.multiInstance != null && holdsInput(program, element)) &&
+    ancestors(program, elementHeader(writer).parent).some((scope) => elementHeader(scope).id === id);
+}
+
+/** The value copies a Call maps into its called instance, none for other work. */
+function callInputs(element: Element): readonly Mapping[] {
+  const activity = elementActivity(element);
+  const call = activity === null ? null : workCall(activity[1].work);
+  return call === null ? [] : copiedMappings(call.inputs);
+}
+
+/**
+ * The names whose write may release a held occurrence of `element`: what its arrival reads as it begins (`beginReads`,
+ * every name for a Multi-Instance body) and a Call's input copies, so every name its InputSet's availability reads.
+ */
+function releaseReads(program: Program, element: Element): NameSet {
+  return union(beginReads(program, element), mappingReads(callInputs(element)));
+}
+
+/** The releases of every element that may hold (`mayHold`). */
+function releasable(program: Program): Visit[] {
+  return program.elements.filter((element) => mayHold(program, element)).map(toRelease);
+}
+
+/**
+ * What one write of `written` may wake: the Conditional resumptions it may make true (`mayMakeTrue`) and the releases of
+ * the held occurrences whose availability it may change (`releaseReads`), deletions included.
+ */
+function writeWakes(program: Program, written: NameSet): Visit[] {
+  return [...conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit)),
+    ...releasable(program).filter((visit) => visit.tag === VisitTag.Released && meets(releaseReads(program, visit.element), written))];
+}
+
+/**
  * Under `BranchSchedule.OrderInvariant`, a write's Conditional firings may not conflict with the writer's continuation
  * nor with each other: `feature/subscriptions/conditions.ts` `offerWrites` queues the firings of the items one write
  * makes true after the writer's completion, each contest at its first member's place in evaluation order, an order no
@@ -890,11 +968,17 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
  * order the input's ranking states, two anchored in distinct regions of a block stopping at the join closing it
  * (`joinBetween`, #163), and against themselves when open twice at once (`againstItself`). Every walk arms
  * every Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path
- * conflict: a conservative bound.
+ * conflict: a conservative bound. The releases one write queues after its firings run the same way (A5): each wake a
+ * write may cause (`writeWakes`) is held against the writer's continuation, unless it is the release of an element that
+ * cannot hold while the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element` against every other
+ * wake and against a second occurrence of itself. A released occurrence begins as its arrival would, so its path
+ * follows what follows that arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's
+ * resumption (`beyond`).
  */
 function writeFanOut(reading: Reading, program: Program, element: Element): string | null {
   const resumed = (written: NameSet): Array<readonly [Visit, Closure]> =>
-    conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit))
+    writeWakes(program, written).filter((visit) => visit.tag !== VisitTag.Released ||
+      !(closedAt(reading, program, element, visit) || holdsWriter(reading, program, element, visit.element)))
       .map((visit) => [visit, pathOf(reading, program, [visit])] as const);
   const written = contribution(reading, program, element).footprint.writes;
   const scope = elementScope(element);
@@ -914,10 +998,12 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
   });
   const together = (left: Visit) => (right: Visit): boolean =>
     visitKey(left) !== visitKey(right) && !contested(reading, program, left, right);
-  const rivals = (): string | null => firstOf(catching(conditional, element), (visit) => {
+  const owned = [...catching(conditional, element), ...(mayHold(program, element) ? [toRelease(element)] : [])];
+  const wakes = [...conditionalCatches(program), ...releasable(program)];
+  const rivals = (): string | null => firstOf(owned, (visit) => {
     const wake = pathOf(reading, program, [visit]);
     return againstItself(reading, program, visit) ??
-      firstOf(conditionalCatches(program).filter(together(visit)), (other) => {
+      firstOf(wakes.filter(together(visit)), (other) => {
         const join = joinBetween(program, visit, other);
         return join === null ? conflict(program, wake, pathOf(reading, program, [other]))
           : conflict(program, checkedWalk(reading, program, stoppingAt(join), [visit]), checkedWalk(reading, program, stoppingAt(join), [other]));

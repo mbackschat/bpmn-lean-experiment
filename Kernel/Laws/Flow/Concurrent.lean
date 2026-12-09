@@ -96,6 +96,62 @@ def MayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Prop :
     (∀ name, trigger.variableName = some name → written.all = true ∨ name ∈ written.names) ∧
     (program.options.conditionalRetrigger = .eachWrite ∨ (expressionReads trigger.condition).meets written = true)
 
+/-- The value copies a Call maps into its called instance, none for other work. -/
+def callCopies (element : Element) : List Mapping :=
+  ((element.activity?.bind fun (_, payload) => payload.work.call?).map fun work => copiedMappings work.inputs).getD []
+
+/-- A loop of `scope` installs `name` in each instance before the instance's work arrives: its element variable or
+input data item. -/
+def LoopItem (scope : Element) (name : String) : Prop :=
+  ∃ loop, (scope.envelope?).bind (·.multiInstance) = some loop ∧
+    (loop.elementVariable = some name ∨ loop.inputDataItem = some name ∨ loop.inputDataItemName = some name)
+
+/-- `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: it reads every
+name, or a name no loop of it or around it installs (`LoopItem`). -/
+def Associated (program : Program) (element : Element) : Prop :=
+  ∃ mapping, (mapping ∈ (element.envelope?.map (·.inputs)).getD [] ∨ mapping ∈ callCopies element) ∧
+    mapping.dialect = .dataAssociation ∧ ((sourceReads mapping.source).all = true ∨
+      ∃ name ∈ (sourceReads mapping.source).names, ∀ scope, (scope = element ∨ Ancestor program element scope) →
+        ¬ LoopItem scope name)
+
+/-- An occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2): an Activity,
+embedded Sub-Process or Transaction with a Data Input Association whose source may be unavailable (`Associated`), or a
+Multi-Instance body under `MultiInstanceInputFailure.hold`; never an Event Sub-Process. -/
+def MayHold (program : Program) (element : Element) : Prop :=
+  ¬ EventSubProcess element ∧ ∃ envelope, element.envelope? = some envelope ∧
+    (Associated program element ∨
+      (envelope.multiInstance.isSome = true ∧ program.options.multiInstanceInputFailure = .hold))
+
+/-- The names whose write may release a held occurrence of `element`: what its arrival reads as it begins and a Call's
+input copies. -/
+def ReleaseReads (program : Program) (element : Element) : NameSet :=
+  (beginReads program element).union (mappingReads (callCopies element))
+
+/-- What one write of `written` may wake: a Conditional resumption it may make true, or the release of a held
+occurrence whose availability it may change, deletions included (A5 R2, R4). -/
+inductive WriteWakes (program : Program) (written : NameSet) : Visit → Prop where
+  | conditional {visit : Visit} : ProgramCatching program Conditional visit → MayMakeTrue program written visit →
+      WriteWakes program written visit
+  | release {element : Element} : element ∈ program.elements → MayHold program element →
+      (ReleaseReads program element).meets written = true → WriteWakes program written (.released element)
+
+/-- The wakes `holder` holds: its Conditional resumptions and the release of its own held occurrence. -/
+inductive Owns (program : Program) (holder : Element) : Visit → Prop where
+  | conditional {visit : Visit} : Catching Conditional holder visit → Owns program holder visit
+  | release : MayHold program holder → Owns program holder (.released holder)
+
+/-- A wake some element of the program holds. -/
+def ProgramOwns (program : Program) (visit : Visit) : Prop := ∃ holder ∈ program.elements, Owns program holder visit
+
+/-- A visit some write may wake. -/
+def Wakeable (program : Program) (visit : Visit) : Prop := ∃ written, WriteWakes program written visit
+
+theorem WriteWakes.owned {program : Program} {written : NameSet} {visit : Visit}
+    (wakes : WriteWakes program written visit) : ProgramOwns program visit := by
+  cases wakes with
+  | conditional catching _ => obtain ⟨holder, member, catches⟩ := catching; exact ⟨holder, member, .conditional catches⟩
+  | release member holds _ => exact ⟨_, member, .release holds⟩
+
 /-- An interrupting Event Sub-Process's entry withdraws the boundary the other resumption fires, so that boundary never
 fires after it (BPMN 2.0.2 §13.5.4, §10.5.6; CIB-INT-0044): the boundary's host is the Sub-Process the Event
 Sub-Process lies directly in, and no Multi-Instance body, whose boundaries hang on the body rather than on the instance
@@ -119,8 +175,8 @@ def Contested (program : Program) (left right : Visit) : Prop :=
   ∃ id gateway, Anchors program left id ∧ Anchors program right id ∧ program.element? id = some gateway ∧
     WaitsGateway gateway
 
-/-- Two Conditional resumptions one write may make true together, in distinct contests: one write signal may write
-several names, a variable command's or a completion's outputs, so no read filter applies (#211). -/
+/-- Two wakes one write may cause together, in distinct contests: one write signal may write several names, a variable
+command's or a completion's outputs, so no read filter applies (#211). -/
 def Together (program : Program) (left right : Visit) : Prop :=
   left ≠ right ∧ ¬ Contested program left right
 
@@ -566,37 +622,46 @@ def boundaryPath (program : Program) (boundary : Boundary) : WorkUnit :=
   { walk := continuationWalk,
     start := fun visit => ∃ flow target, flow ∈ boundary.outgoing ∧ Targets program flow target ∧ visit = .enters target }
 
-/-- The units a write's Conditional firings start together (`Kernel.Feature.Subscriptions.offerWrites`): the writer's
-continuation against each resumption its write may make true and whose first visit does not remove it, an Event
-Sub-Process's entered children against the same, a writing boundary's path against the resumptions its write may make
-true, and the Conditional resumptions the writer holds against every other one a write may make true with them in
-another contest, two anchored in distinct regions of a block stopping at its join (`pathTo`), and against a second open
-occurrence of themselves. -/
+
+
+/-- A release whose element cannot hold while `writer` runs, so no wake of the writer's write: its anchor's solitary
+level holds its one token elsewhere (`ClosedAt`), or the writer runs inside the element's one occurrence, which holds no
+looping instance apart from its body. -/
+def ClosedRelease (program : Program) (writer : Element) (visit : Visit) : Prop :=
+  ∃ element, visit = .released element ∧ (ClosedAt program writer visit ∨
+    (Solitary program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated program element) ∧
+      Ancestor program writer element))
+
+/-- The units one write wakes together (`Kernel.Feature.Subscriptions.offerWrites` and the releases queued after its
+firings): the writer's continuation against each wake its write may cause (`WriteWakes`) whose first visit does not
+remove it and that is no release closed at the writer, an Event Sub-Process's entered children against the same, a
+writing boundary's path against the wakes its write may cause, and the wakes the writer holds (`Owns`) against every
+other wake some write may cause in another contest, two anchored in distinct regions of a block stopping at its join
+(`pathTo`), and against a second open occurrence of themselves. -/
 inductive WritePair (program : Program) (writer : Element) : Account → Account → Prop where
   | continuation {visit : Visit} :
       ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
-      ProgramCatching program Conditional visit → MayMakeTrue program (Written program writer) visit →
+      WriteWakes program (Written program writer) visit → ¬ ClosedRelease program writer visit →
       ¬ Preempts program visit writer →
       WritePair program writer ((continuationOf program writer).account program) ((pathFrom (· = visit)).account program)
   | inside {visit : Visit} {header : Header} {payload : ScopePayload} {subscription : Subscription} :
       ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
-      ProgramCatching program Conditional visit → MayMakeTrue program (Written program writer) visit →
+      WriteWakes program (Written program writer) visit → ¬ ClosedRelease program writer visit →
       ¬ Preempts program visit writer → writer.scope? = some (header, payload) →
       payload.kind.start? = some subscription →
       WritePair program writer ((enteredFrom program header.id branchWalk).account program)
         ((pathFrom (· = visit)).account program)
   | fired {envelope : Envelope} {boundary : Boundary} {visit : Visit} : writer.envelope? = some envelope →
       boundary ∈ envelope.boundaries → catchWrites boundary.subscription ≠ [] →
-      ProgramCatching program Conditional visit →
-      MayMakeTrue program { names := catchWrites boundary.subscription } visit →
+      WriteWakes program { names := catchWrites boundary.subscription } visit → ¬ ClosedRelease program writer visit →
       WritePair program writer ((boundaryPath program boundary).account program) ((pathFrom (· = visit)).account program)
-  | itself {visit : Visit} {holder : ElementId} : Catching Conditional writer visit → Holder program visit holder →
+  | itself {visit : Visit} {holder : ElementId} : Owns program writer visit → Holder program visit holder →
       WritePair program writer (itselfAt program visit) (itselfAt program visit)
-  | rivals {visit other : Visit} : Catching Conditional writer visit → ProgramCatching program Conditional other →
+  | rivals {visit other : Visit} : Owns program writer visit → Wakeable program other →
       Together program visit other → (∀ join, ¬ CrossRegion program visit other join) →
       WritePair program writer ((pathFrom (· = visit)).account program) ((pathFrom (· = other)).account program)
-  | rivalsClosed {visit other : Visit} {join : ElementId} : Catching Conditional writer visit →
-      ProgramCatching program Conditional other → Together program visit other → CrossRegion program visit other join →
+  | rivalsClosed {visit other : Visit} {join : ElementId} : Owns program writer visit →
+      Wakeable program other → Together program visit other → CrossRegion program visit other join →
       WritePair program writer ((pathTo join (· = visit)).account program) ((pathTo join (· = other)).account program)
 
 /-- The Conditional resumptions the arming on entering `element` evaluates together
@@ -702,9 +767,9 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
   | escalated {thrower : Element} : thrower ∈ program.elements → Escalates thrower →
       Concurrent program .escalated ((continuationOf program thrower).account program)
         ((pathFrom fun visit => Catcher program thrower visit ∧ NonInterrupting visit).account program)
-  /-- The Conditional firings one write offers, in evaluation order (Tables 10.89, 10.90; CIB-EXT-0035), a contest's
-  members ranked by the input (CIB-LIM-0053); `flow.concurrentWrite` and `flow.concurrentInterference`
-  (`Kernel.Admission.Flow.Concurrency.writeFanOut`). -/
+  /-- What one write wakes: the Conditional firings it offers, in evaluation order (Tables 10.89, 10.90; CIB-EXT-0035),
+  a contest's members ranked by the input (CIB-LIM-0053), and the releases of held occurrences queued after them
+  (§10.4.2); `flow.concurrentWrite` and `flow.concurrentInterference` (`Kernel.Admission.Flow.Concurrency.writeFanOut`). -/
   | writes {writer : Element} {left right : Account} : writer ∈ program.elements → WritePair program writer left right →
       Concurrent program .writes left right
   /-- The handler runs one Compensation throw or Cancel End begins together, in declaration order, unless their

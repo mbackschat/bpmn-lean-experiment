@@ -297,6 +297,80 @@ const disjointConditions = (writes: boolean) => {
 };
 
 /**
+ * A5's W9: a fork into the User Task `A`, then `G`, a writer of `x`, and `W`, a writer of `outcome`, or `other` when not
+ * `shared`; and the Sub-Process `B`, whose Data Input Association reads `x` and which writes `outcome`. `B` holds until
+ * `G` writes `x`, and that write's release runs `B`'s path beside `G`'s continuation.
+ */
+const releaseBesideWriter = (shared: boolean) => {
+  const [supplied, suppliedInner] = writer("G", "x", "set");
+  const [next, nextInner] = writer("W", shared ? "outcome" : "other", "writer");
+  const [released, releasedInner] = writer("B", "outcome", "released", null,
+    { inputs: [mapping("input", variable("x"), "dataAssociation")] });
+  return model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, ...next, end("E"),
+    ...released, end("EB")],
+  [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "G"), flow("g", "G", "W"), flow("w", "W", "E"),
+    flow("fb", "F", "B"), flow("b", "B", "EB"), ...suppliedInner, ...nextInner, ...releasedInner]);
+};
+
+/**
+ * A fork into the User Task `A`, then `G`, a writer of `x`, then `W`, a writer of `outcome` when `writes`, else the End;
+ * and the parallel Multi-Instance Sub-Process `B` over `items`, which holds while `items` is unset
+ * (`MultiInstanceInputFailure.hold`) and goes on to `BW`, a writer of `outcome`. Every write may release `B`, whose
+ * release continues past its body's completion (A5 decision 12).
+ */
+const releasedBody = (writes: boolean) => {
+  const [supplied, suppliedInner] = writer("G", "x", "set");
+  const [next, nextInner] = writes ? writer("W", "outcome", "writer") : [[], []];
+  const [after, afterInner] = writer("BW", "outcome", "released");
+  return model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, ...next, end("E"),
+    scope("B", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }), start("BS", null, [], "B"),
+    end("BE", "none", "B"), ...after, end("EB")],
+  [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "G"), ...(writes ? [flow("g", "G", "W"), flow("w", "W", "E")]
+    : [flow("g", "G", "E")]), flow("fb", "F", "B"), flow("bs", "BS", "BE"), flow("b", "B", "BW"), flow("bw", "BW", "EB"),
+  ...suppliedInner, ...nextInner, ...afterInner]);
+};
+
+/**
+ * A fork into the User Task `A`, then `G`, a writer of `x`; and the parallel Multi-Instance Sub-Process `M`, whose
+ * instances each wait at the User Task `U` and then hold the Sub-Process `B`, whose Data Input Association reads `x` and
+ * which writes `outcome` when `writes`. One write of `x` releases `B` in every instance (A5 decision 14); the loop
+ * rolls back on an unavailable collection, so `M` itself never holds.
+ */
+const releasedTwice = (writes: boolean) => (program: Json): Json => {
+  const [supplied, suppliedInner] = writer("G", "x", "set");
+  const inputs = { inputs: [mapping("input", variable("x"), "dataAssociation")] };
+  const held = writes ? writer("B", "outcome", "released", "M", inputs)
+    : [[scope("B", "embedded", {}, inputs, "M"), start("BS", null, [], "B"), end("BE", "none", "B")], [flow("Bs", "BS", "BE")]];
+  return withOptions(model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, end("E"),
+    scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }), start("MS", null, [], "M"),
+    activity("U", userWork(), {}, "M"), ...held[0], end("ME", "none", "M"), end("EM")],
+  [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "G"), flow("g", "G", "E"), flow("fm", "F", "M"),
+    flow("ms", "MS", "U"), flow("u", "U", "B"), flow("b", "B", "ME"), flow("m", "M", "EM"), ...suppliedInner, ...held[1]])(program),
+  { multiInstanceInputFailure: "rollback" });
+};
+
+/**
+ * A fork into the User Task `A`, then `G`, a writer of `x`, then `W`, a writer of `outcome`, or `other` when not
+ * `shared`; and the User Task subject `C`, whose handler `HC`, a Sub-Process with a Data Input Association reading `x`,
+ * holds when the Compensation throw `X` begins it, and `XW`, a writer of `outcome` once `X` resumes. `G`'s write
+ * releases `HC`, whose completion resumes `X` (A5 decision 12).
+ */
+const releasedHandler = (shared: boolean) => {
+  const [supplied, suppliedInner] = writer("G", "x", "set");
+  const [next, nextInner] = writer("W", shared ? "outcome" : "other", "writer");
+  const [undo, undoInner] = writer("HC", "undone", "yes", null,
+    { forCompensation: true, incoming: [], outgoing: [], inputs: [mapping("input", variable("x"), "dataAssociation")] });
+  const [resumed, resumedInner] = writer("XW", "outcome", "resumed");
+  return model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, ...next, end("E"),
+    activity("C", userWork(), { compensationHandlers: ["HC"],
+      boundaries: [boundary("CC", compensationTrigger, { interrupting: false })] }), ...undo,
+    throwing("X", compensateAll), ...resumed, end("EC")],
+  [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "G"), flow("g", "G", "W"), flow("w", "W", "E"),
+    flow("fc", "F", "C"), flow("c", "C", "X"), flow("x", "X", "XW"), flow("xw", "XW", "EC"),
+    ...suppliedInner, ...nextInner, ...undoInner, ...resumedInner]);
+};
+
+/**
  * The User Task `H` carries the non-interrupting Conditional boundaries `N` on `a` and `M` on `b`, which one arming may
  * find true together though no single write makes both true; `N`'s path writes `outcome`, `M`'s too when `writes`, else
  * waits at the User Task `MW` (P1 census, G2).
@@ -474,6 +548,30 @@ const rows: Row[] = [
     description: "two Conditional boundaries on disjoint names one variable command fires together, writing the same name (#211)",
     mutate: disjointConditions(true),
     control: disjointConditions(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a write's continuation beside the path of a held Sub-Process the write releases, writing the same name (W9)",
+    mutate: releaseBesideWriter(true),
+    control: releaseBesideWriter(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a write's continuation beside a released Multi-Instance body's continuation, writing the same name",
+    mutate: releasedBody(true),
+    control: releasedBody(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a write's continuation beside a released compensation handler's thrower resuming, writing the same name",
+    mutate: releasedHandler(true),
+    control: releasedHandler(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a held Sub-Process one write releases in two parallel Multi-Instance instances, writing the same name",
+    mutate: releasedTwice(true),
+    control: releasedTwice(false),
   },
   {
     code: "flow.concurrentWrite",
