@@ -39,6 +39,8 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   ElementTag: 12,
   EventRoleTag: 6,
   InputTag: 1,
+  // owner decision 2026-12-09 (O-J-3): the role owner functions in `state/key.ts` and the role codecs.
+  ActivationRole: 6,
   SignalTag: 1,
   ContinuationTag: 3,
   RaisedTag: 5,

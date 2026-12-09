@@ -40,6 +40,7 @@ def owners : List (Name × List Name) := [
   (`Kernel.Element, [`Kernel.Step, `Kernel.AdmissionRegistry, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.EventRole, [`Kernel.Step, `Kernel.AdmissionRegistry, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Input, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
+  (`Kernel.ActivationRole, [`Kernel.State, `Kernel.Step, `Kernel.Laws.State, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Signal, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Continuation, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.HostRequest, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
