@@ -178,13 +178,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/business-rule-hit-policies/after-timer-failure.cibseven-evidence.json",
-    "firstDifference": "trace[4].logicalTimeMs",
-    "owners": [
-      "CIB-OP-0017"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/business-rule-hit-policies/unknown-decision.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -1046,7 +1039,7 @@
   },
   {
     "evidence": "scenarios/open-rows/human-task-metadata-composition/undeclared-handler-key.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
+    "firstDifference": "trace[6].openWaits.length",
     "owners": [
       "CIB-LIM-0017"
     ]

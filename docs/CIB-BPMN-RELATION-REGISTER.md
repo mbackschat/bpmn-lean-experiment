@@ -1470,7 +1470,7 @@ CIB Seven `2.2.0` runs a closure without a wait state in one transaction to its 
 
 CIB evaluates `camunda:delegateExpression` as JUEL when the job runs (`ServiceTaskDelegateExpressionActivityBehavior.java:107-122`), and its resolver chain reads process variables (`JuelExpressionManager.java:144`) before the configured beans (`:150`). A visible variable named like the token therefore shadows the handler, and the job fails because the delegate is no `JavaDelegate` (`:120`). The kernel binds the token to its operation when it reads the model and carries it as the work's `delegateRoot`. `Kernel.Admission.Work` refuses a program that declares a name equal to a token one of its Service or Send Tasks or bound Message throws (CIB-EXT-0039) binds (`work.handlerKeyName`). Declared names are input and output parameter targets, `resultVariable`, `elementVariable`, an input data item's name, which CIB binds as the element variable (`BpmnParse.java:1868-1872`), and Call input and output targets. Form field ids and an input data item's id are refused as well, conservatively: `TaskService.complete` installs a submission without the form handler (`CompleteTaskCmd.java:70-72`), and CIB never binds the item's id, so neither shadows a handler in CIB.
 
-**Evidence:** The retained `writable-handler-key` answer, where CIB rolls back the effect's result with the job's retries at 2, and `undeclared-handler-key`, its runtime counterpart (CIB Seven `2.2.0`).
+**Evidence:** The retained `writable-handler-key` answer, where CIB fails the effect's job until its incident opens (CIB-EXT-0026; Verify run 48391742502), and `undeclared-handler-key`, its runtime counterpart (CIB Seven `2.2.0`).
 
 **Boundary:** Names only the run supplies are outside the claim, where the kernel commits and CIB fails the job: an undeclared name a User Task submission installs (CIB-EXT-0005), a Start variable, and a `setVariables` command. A Process's Property, Data Object or Data Input or Output and a Data Association target are no declared names, since CIB installs none of them: `parseProperties` is commented out at process level (`BpmnParse.java:726`), and the pinned parser reads no Data Object, process I/O specification or Data Association.
 
@@ -3352,9 +3352,9 @@ The retained witnesses agree: `parallel-two-bodies-natural`, `parallel-two-bodie
 
 **Status:** Operational mapping
 
-A rolled-back input leaves the kernel's state, its logical time included, as before the input (the Outcome contract). The CIB runner sets `ClockUtil` to the stimulus's time before it executes the job or command, so CIB's next observation shows that time even though the command rolled back (`business-rule-hit-policies/after-timer-failure`: the Timer still open at 10,000, the clock at 10,000). The clock reading after a rolled-back input is the harness's environment, not a semantic fact. No comparator maps it: the disagreement ledger lists the observation under this entry, so the comparison still reports it.
+A rolled-back input leaves the kernel's state, its logical time included, as before the input (the Outcome contract). The CIB runner sets `ClockUtil` to the stimulus's time before it executes the job or command, so CIB's next observation shows that time even though the command rolled back. Its witness was `business-rule-hit-policies/after-timer-failure` (the Timer still open at 10,000, the clock at 10,000) until the cibseven profiles selected CIB-EXT-0026, under which that firing fails its Timer job and commits. The clock reading after a rolled-back input is the harness's environment, not a semantic fact. No comparator maps it: the disagreement ledger lists the observation under this entry, so the comparison still reports it.
 
-**Evidence:** `runners/cibseven/.../CibSevenCommandExecutor.java:184-196`; retained `after-timer-failure`.
+**Evidence:** `runners/cibseven/.../CibSevenCommandExecutor.java:184-196`; retained `after-timer-failure` before Verify run 48391742502. No retained answer witnesses it since; the mapping still governs any rolled-back input that states a later time.
 
 **Boundary:** Observations after a `rolledBack` input that stated a later time.
 
