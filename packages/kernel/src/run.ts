@@ -308,11 +308,16 @@ function commandJson(commandId: string, outcome: string, code: string | null): J
  * the firing from the stimulus, so nothing outside the step matches the input.
  */
 export function runStep(program: Program, state: State | null, input: Input, firing: TimerFiring | null): Outcome {
-  return scheduledStep(program, state, input, firing, defaultSchedule);
+  return runStepScheduled(program, state, input, firing, defaultSchedule);
 }
 
-/** `runStep` under the closure schedule `choice`, which only `runHostViewScheduled` passes other than the default (K3). */
-function scheduledStep(program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule): Outcome {
+/**
+ * `runStep` under the closure schedule `choice`, which only `runHostViewScheduled` and the schedule oracle
+ * (`packages/differential/test/schedule-oracle.ts`) pass other than the default (K3). It steps past the admission gate, so
+ * the oracle can run a program admission refuses and compare the refusal with the orders' results; no host imports it
+ * (`scripts/schedule-boundary.test.ts`).
+ */
+export function runStepScheduled(program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule): Outcome {
   const refusal = firing === null ? null : onTimeRefusal(program, firing.startEvent, firing.dueMs);
   return refusal === null ? stepUnder(hooks, program, state, input, choice) : { ok: false, failure: { tag: FailureTag.Rejected, code: refusal } };
 }
@@ -327,7 +332,7 @@ type RunStimulus = readonly [string, Input, TimerFiring | null];
 function observedStep(
   program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule,
 ): Result<readonly [State, JsonValue, View]> {
-  const stepped = scheduledStep(program, state, input, firing, choice);
+  const stepped = runStepScheduled(program, state, input, firing, choice);
   if (!stepped.ok) return stepped;
   const view = hostView(program, stepped.value);
   const observed = observationOf(program, stepped.value, view);

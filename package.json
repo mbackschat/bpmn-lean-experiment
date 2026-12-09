@@ -97,6 +97,8 @@
     "test:differential:built": "node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/*.test.ts",
     "test:differential:hosted": "pnpm build:differential && pnpm test:differential:hosted:built",
     "test:differential:hosted:built": "node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-timeout=180000 --test-force-exit packages/differential/test/*.temporal-test.ts",
+    "test:schedule-oracle:hosted": "pnpm build:differential && pnpm test:schedule-oracle:hosted:built",
+    "test:schedule-oracle:hosted:built": "node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-timeout=3600000 packages/differential/test/schedule-oracle.hosted-test.ts",
     "test:engine-api:hosted": "pnpm --filter @bpmn-lean/engine-api... --if-present run build && pnpm test:engine-api:hosted:built",
     "test:engine-api:hosted:built": "node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-timeout=180000 --test-force-exit packages/engine-api/test/*.temporal-test.ts",
     "test:infrastructure": "pnpm check:harness-types && pnpm test:infrastructure:runtime",
