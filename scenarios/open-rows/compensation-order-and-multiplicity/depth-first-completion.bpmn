@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_DepthFirstCompletion"
+  targetNamespace="urn:bpmn-lean:scenarios:compensation-order-and-multiplicity:depth-first-completion">
+  <bpmn:process id="Process_DepthFirstCompletion" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="StartEvent_Start" targetRef="Gateway_Fork" />
+    <bpmn:parallelGateway id="Gateway_Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Prepare" sourceRef="Gateway_Fork" targetRef="ManualTask_Prepare" />
+    <bpmn:sequenceFlow id="Flow_Fork_B" sourceRef="Gateway_Fork" targetRef="SubProcess_B" />
+
+    <bpmn:manualTask id="ManualTask_Prepare" name="Prepare" />
+    <bpmn:sequenceFlow id="Flow_Prepare_A2" sourceRef="ManualTask_Prepare" targetRef="SubProcess_A2" />
+    <bpmn:subProcess id="SubProcess_A2" name="Book A2">
+      <bpmn:startEvent id="StartEvent_A2" />
+      <bpmn:sequenceFlow id="Flow_A2_Inner" sourceRef="StartEvent_A2" targetRef="ManualTask_A2" />
+      <bpmn:manualTask id="ManualTask_A2" />
+      <bpmn:sequenceFlow id="Flow_A2_Done" sourceRef="ManualTask_A2" targetRef="EndEvent_A2" />
+      <bpmn:endEvent id="EndEvent_A2" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Boundary_CompensateA2" attachedToRef="SubProcess_A2">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_A2" />
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="Flow_A2_Join" sourceRef="SubProcess_A2" targetRef="Gateway_Join" />
+
+    <bpmn:subProcess id="SubProcess_B" name="Book B">
+      <bpmn:startEvent id="StartEvent_B" />
+      <bpmn:sequenceFlow id="Flow_B_Inner" sourceRef="StartEvent_B" targetRef="ManualTask_B" />
+      <bpmn:manualTask id="ManualTask_B" />
+      <bpmn:sequenceFlow id="Flow_B_Done" sourceRef="ManualTask_B" targetRef="EndEvent_B" />
+      <bpmn:endEvent id="EndEvent_B" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Boundary_CompensateB" attachedToRef="SubProcess_B">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_B" />
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="Flow_B_Join" sourceRef="SubProcess_B" targetRef="Gateway_Join" />
+
+    <bpmn:parallelGateway id="Gateway_Join" />
+    <bpmn:sequenceFlow id="Flow_Join_Wait" sourceRef="Gateway_Join" targetRef="UserTask_Wait" />
+    <bpmn:userTask id="UserTask_Wait" name="Wait" />
+    <bpmn:sequenceFlow id="Flow_Wait_Throw" sourceRef="UserTask_Wait" targetRef="IntermediateThrow_Undo" />
+    <bpmn:intermediateThrowEvent id="IntermediateThrow_Undo">
+      <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:sequenceFlow id="Flow_Throw_Inspect" sourceRef="IntermediateThrow_Undo" targetRef="UserTask_Inspect" />
+    <bpmn:userTask id="UserTask_Inspect" name="Inspect" />
+    <bpmn:sequenceFlow id="Flow_Inspect_End" sourceRef="UserTask_Inspect" targetRef="EndEvent_End" />
+    <bpmn:endEvent id="EndEvent_End" />
+
+    <bpmn:subProcess id="SubProcess_UndoA2" isForCompensation="true">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="undone">a2</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="StartEvent_UndoA2" />
+      <bpmn:sequenceFlow id="Flow_UndoA2" sourceRef="StartEvent_UndoA2" targetRef="EndEvent_UndoA2" />
+      <bpmn:endEvent id="EndEvent_UndoA2" />
+    </bpmn:subProcess>
+    <bpmn:subProcess id="SubProcess_UndoB" isForCompensation="true">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="undone">b</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="StartEvent_UndoB" />
+      <bpmn:sequenceFlow id="Flow_UndoB" sourceRef="StartEvent_UndoB" targetRef="EndEvent_UndoB" />
+      <bpmn:endEvent id="EndEvent_UndoB" />
+    </bpmn:subProcess>
+    <bpmn:association id="Association_A2" associationDirection="One" sourceRef="Boundary_CompensateA2" targetRef="SubProcess_UndoA2" />
+    <bpmn:association id="Association_B" associationDirection="One" sourceRef="Boundary_CompensateB" targetRef="SubProcess_UndoB" />
+  </bpmn:process>
+</bpmn:definitions>
