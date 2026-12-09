@@ -39,9 +39,9 @@ theorem begin_unheld {program : Program} {state : State} {request : BeginRequest
 `HeldInv`, and of the three arrival hooks that hold, `Hooks.arriveActivity` (an unavailable InputSet, BPMN 2.0.2
 §10.4.2, a Call's included), `Hooks.arriveScope` (a Sub-Process's) and `Hooks.arriveMultiInstance` (an unavailable count
 or collection), that the only held entry they create is their own occurrence's in its scope occurrence, and that they
-drop none. An Activity's or a Scope's arrival that holds returns exactly `State.hold` of the state it began from, so a
-release that holds again changes nothing but the hold (`Step.releaseHeld`). Apart from `HookContract`, so the registered
-hooks' contract of `WellFormed` stands unchanged; the registered hooks discharge it with the feature bodies (K5b). -/
+drop none. A release that holds again needs no obligation: `Step.releaseHeld` then returns the state it started from.
+Apart from `HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged; the registered hooks
+discharge it with the feature bodies (K5b). -/
 structure HeldHooks (hooks : Hooks) : Prop where
   contract : HookContract hooks HeldInv
   arriveActivity : ∀ ctx header payload occurrence state after, HeldInv ctx.program state →
@@ -54,12 +54,6 @@ structure HeldHooks (hooks : Hooks) : Prop where
     hooks.arriveScope ctx header payload occurrence entry state = .ok after →
     after.slots.heldMap = state.slots.heldMap ∨
       after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
-  holdsActivity : ∀ ctx header payload occurrence state after, HeldInv ctx.program state →
-    state.slots.heldMap[occurrence.id]? = none → hooks.arriveActivity ctx header payload occurrence state = .ok after →
-    after.slots.heldMap.contains occurrence.id = true → after = state.hold occurrence
-  holdsScope : ∀ ctx header payload occurrence entry state after, HeldInv ctx.program state →
-    state.slots.heldMap[occurrence.id]? = none → hooks.arriveScope ctx header payload occurrence entry state = .ok after →
-    after.slots.heldMap.contains occurrence.id = true → after = state.hold occurrence
   arriveMultiInstance : ∀ ctx header envelope loop occurrence state after, HeldInv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
     hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after →
