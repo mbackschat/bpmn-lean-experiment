@@ -198,4 +198,22 @@ theorem ownItems_def (state : State) (id : OccurrenceId) :
     state.ownItems id = rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id) := by
   unfold State.ownItems; rfl
 
+/-! ## The subtree walk (`State.inSubtree`), as equations -/
+
+theorem climbsTo_zero (s : State) (owner current : ScopeOccurrenceId) : s.climbsTo owner 0 current = false := by
+  simp only [State.climbsTo]
+
+theorem climbsTo_succ (s : State) (owner current : ScopeOccurrenceId) (fuel : Nat) :
+    s.climbsTo owner (fuel + 1) current =
+      if current == owner then true
+      else if s.calledRoot current then false
+      else match (s.scopeOf? current).bind (·.parent) with
+        | some parent => s.climbsTo owner fuel parent
+        | none => false := by
+  rw [State.climbsTo]; rfl
+
+theorem inSubtree_def (s : State) (owner scope : ScopeOccurrenceId) :
+    s.inSubtree owner scope = s.climbsTo owner (s.scopeMap.size + 1) scope := by
+  simp only [State.inSubtree]
+
 end Kernel.Laws.State

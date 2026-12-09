@@ -111,7 +111,7 @@ import { putHeld } from "./state/summarized.js";
 // The closure's token take, re-exported to `step.ts`, as Lean's `Kernel.Hooks` re-exports `Kernel.State.Summarized`
 // (guard 15).
 export { offerCounted, takeToken } from "./state/summarized.js";
-export { inside, itemKeysWithin, ownItems } from "./state/tree.js";
+export { inSubtree, inside, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 
 /**

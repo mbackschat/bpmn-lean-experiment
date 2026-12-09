@@ -679,10 +679,10 @@ open Kernel.Laws.State
 
 /-- What `inSubtree`'s walk (`climbsTo`) accepts lies within the owner's key: it climbs parent links, each a key's parent. -/
 theorem climbsTo_within {s : State} {w : ScopeOccurrenceId} :
-    ∀ fuel x, Feature.Subscriptions.climbsTo s w fuel x = true → State.atOrBelow w x = true
-  | 0, _, walked => by simp [Feature.Subscriptions.climbsTo] at walked
+    ∀ fuel x, State.climbsTo s w fuel x = true → State.atOrBelow w x = true
+  | 0, _, walked => by simp [climbsTo_zero] at walked
   | fuel + 1, x, walked => by
-    rw [Feature.Subscriptions.climbsTo] at walked
+    rw [climbsTo_succ] at walked
     split at walked
     · rename_i same
       rw [beq_iff_eq.mp same, atOrBelow_def]
@@ -697,9 +697,9 @@ theorem climbsTo_within {s : State} {w : ScopeOccurrenceId} :
           exact atOrBelow_child up (climbsTo_within fuel parent walked)
         · cases walked
 
-theorem inSubtree_within {s : State} {w x : ScopeOccurrenceId} (walked : Feature.Subscriptions.inSubtree s w x = true) :
+theorem inSubtree_within {s : State} {w x : ScopeOccurrenceId} (walked : State.inSubtree s w x = true) :
     State.atOrBelow w x = true :=
-  climbsTo_within _ _ walked
+  climbsTo_within _ _ (inSubtree_def s w x ▸ walked)
 
 /-- An open item of a Conditional element whose trigger passes the write, keyed within the write's scope occurrence, is
 among `conditionalWithin`'s keys, wherever the element index indexes the open items. -/
@@ -755,7 +755,7 @@ theorem offered_eq {program : Program} (ctx : Ctx) {s : State} (formed : WellFor
   have keyed : item.id = k := formed.distinct.items k item found
   obtain ⟨trigger, condition, passed, walked⟩ : ∃ trigger, Feature.Subscriptions.conditionOf? ctx item.element = some trigger ∧
       Feature.Subscriptions.passes trigger write = true ∧
-      Feature.Subscriptions.inSubtree s write.scope (Feature.Subscriptions.homeScope s item) = true := by
+      State.inSubtree s write.scope (Feature.Subscriptions.homeScope s item) = true := by
     unfold Feature.Subscriptions.offer Feature.Subscriptions.itemCondition? at selected
     cases c : Feature.Subscriptions.conditionOf? ctx item.element with
     | none => simp [c] at selected

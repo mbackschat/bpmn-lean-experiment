@@ -154,6 +154,24 @@ subtree's list. -/
 def clearedItems (state : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) : List OpenItem :=
   (state.itemsWithin scope).filter fun item => state.insideHas scope item.scope && !keep.contains item.id.occurrence
 
+/-- Whether `current` climbs to `owner` by parent links within `fuel` steps, no called instance's root on the way
+(`inSubtree`'s walk). -/
+def climbsTo (state : State) (owner : ScopeOccurrenceId) : Nat → ScopeOccurrenceId → Bool
+  | 0, _ => false
+  | fuel + 1, current =>
+    if current == owner then true
+    else if state.calledRoot current then false
+    else match (state.scopeOf? current).bind (·.parent) with
+      | some parent => climbsTo state owner fuel parent
+      | none => false
+
+/-- Whether `scope` lies in `owner`'s subtree, no called instance's root between them: CIB offers a write to the
+subscriptions under the scope that owns the variable (`VariableListenerInvocationListener.java:75-80`), whatever
+shadows it there, and a called instance has its own variables; a held occurrence's release reads the same rule
+(`Kernel.Step.Release`). -/
+def inSubtree (state : State) (owner scope : ScopeOccurrenceId) : Bool :=
+  climbsTo state owner (state.scopeMap.size + 1) scope
+
 end State
 
 end Kernel
