@@ -172,8 +172,12 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
           <HostRestrictionTable kind={HostRestrictionKind.Restriction} caption="Hosted engine — restrictions and limits" />
         </section>
         <section className={styles.families} aria-label="Hosted engine caller errors">
-          <p>The hosted engine also refuses a request that contradicts what it already holds or what its operator configured it to serve. These are errors in the request or the configuration, not limits on what a process may do, so no issue tracks them: correcting the request or the configuration resolves them.</p>
+          <p>The hosted engine also refuses a request that contradicts what it already holds. These are errors in the request, not limits on what a process may do, so no issue tracks them: correcting the request resolves them.</p>
           <HostRestrictionTable kind={HostRestrictionKind.CallerError} caption="Hosted engine — errors in a request" />
+        </section>
+        <section className={styles.families} aria-label="Hosted engine configuration refusals">
+          <p>The hosted engine refuses a process that needs a capability its operator configured the Workers not to serve. No issue tracks these: the operator configures the Workers to serve the capability, or the process runs where they do.</p>
+          <HostRestrictionTable kind={HostRestrictionKind.Configuration} caption="Hosted engine — capabilities not configured" />
         </section>
         <section className={styles.families} aria-label="Hosted engine transient refusals">
           <p>These refusals end on their own as a population works through what it holds, so no issue tracks them: retry the request as you would retry a transport failure.</p>
@@ -244,7 +248,7 @@ function reachLabel(reach: OutsideTargetReachValue): string {
 /** The hosted engine's rows of one kind: a restriction with its limit and issue, a transient refusal with its limit. */
 function HostRestrictionTable({ kind, caption }: { kind: HostRestrictionKind; caption: string }) {
   const tracked = kind === HostRestrictionKind.Restriction;
-  const limited = kind !== HostRestrictionKind.CallerError;
+  const limited = kind === HostRestrictionKind.Restriction || kind === HostRestrictionKind.Transient;
   const tableClass = tracked ? styles.hostTable : limited ? styles.hostTransientTable : styles.hostCallerTable;
   return (
     <div className={`${styles.tableOwner} ${tableClass}`}>

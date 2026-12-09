@@ -152,9 +152,9 @@ test("every disclosed limit equals the host's capacity table", () => {
   }
 });
 
-// A caller's error or a refusal that ends on its own is no restriction an issue could lift, so the About page must not
+// A caller's error, a refusal that ends on its own or an unconfigured capability is no restriction an issue could lift, so the About page must not
 // present it as one; a restriction the status map lists names that row's issue, and one it lacks names its own.
-test("every row has a kind, every restriction names its issue, and no caller error or transient refusal names one", async () => {
+test("every row has a kind, every restriction names its issue, and no other kind names one", async () => {
   const rows = await statusMapRows();
   const kinds: ReadonlySet<unknown> = new Set(Object.values(HostRestrictionKind));
   for (const { code, kind, issue } of hostRestrictions) {
@@ -170,7 +170,8 @@ test("every row has a kind, every restriction names its issue, and no caller err
   }
   const codesOf = (kind: HostRestrictionKind) => hostRestrictions.filter((row) => row.kind === kind).map(({ code }) => code).sort();
   assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode,
-    "host.population.instanceIdentityInUse", ...Object.values(engineHostRefusalCodes)].sort());
+    "host.population.instanceIdentityInUse"].sort());
+  assert.deepEqual(codesOf(HostRestrictionKind.Configuration), Object.values(engineHostRefusalCodes).sort());
   assert.deepEqual(codesOf(HostRestrictionKind.Transient), [handOffsWaitingCode, queueFullCode,
     capacityCode(CapacityBound.Updates), capacityCode(CapacityBound.UpdatesInFlight)].sort());
 });

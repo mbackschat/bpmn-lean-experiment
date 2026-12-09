@@ -1,8 +1,8 @@
 /**
  * What the hosted engine refuses of what the kernel executes: the stable `host.` code the engine API answers with, what
  * it refuses and the bound it enforces. A restriction names the open issue that tracks it ([kernel status map, Host
- * restrictions](../docs/kernel/KERNEL-STATUS-MAP.md#host-restrictions)); an error in the caller's request and a refusal
- * that ends on its own name none, since no issue lifts them.
+ * restrictions](../docs/kernel/KERNEL-STATUS-MAP.md#host-restrictions)); an error in the caller's request, a refusal
+ * that ends on its own and a capability the operator did not configure name none, since no issue lifts them.
  *
  * Product 2 may not import the host, so each limit restates its value from one of the host's capacity tables under that
  * table's key: `chainCapacity` in `packages/temporal-host/src/capacity.ts`, `populationCapacity`, and the registry and
@@ -35,11 +35,15 @@ export type HostLimit = Readonly<{
   unit: HostLimitUnit;
 }>;
 
-/** What a row discloses: a limit an issue tracks, an error in the caller's request, or a refusal that ends on its own. */
+/**
+ * What a row discloses: a limit an issue tracks, an error in the caller's request, a refusal that ends on its own, or a
+ * capability the operator configured the Workers not to serve. Each has its own remedy, which the About page names.
+ */
 export const HostRestrictionKind = {
   Restriction: "restriction",
   CallerError: "callerError",
   Transient: "transient",
+  Configuration: "configuration",
 } as const;
 
 export type HostRestrictionKind = typeof HostRestrictionKind[keyof typeof HostRestrictionKind];
@@ -51,7 +55,7 @@ export type HostRestriction = Readonly<{
   limit: HostLimit | null;
 }> & (
   | Readonly<{ kind: typeof HostRestrictionKind.Restriction; issue: number }>
-  | Readonly<{ kind: typeof HostRestrictionKind.CallerError | typeof HostRestrictionKind.Transient; issue: null }>
+  | Readonly<{ kind: Exclude<HostRestrictionKind, typeof HostRestrictionKind.Restriction>; issue: null }>
 );
 
 const KiB = 1_024;
@@ -66,6 +70,9 @@ const restriction = (code: string, text: string, limit: HostLimit | null, issue:
   Object.freeze({ kind: HostRestrictionKind.Restriction, code, restriction: text, limit, issue });
 const callerError = (code: string, text: string): HostRestriction =>
   Object.freeze({ kind: HostRestrictionKind.CallerError, code, restriction: text, limit: null, issue: null });
+/** A capability the operator configured the Workers not to serve; `text` says what to configure. */
+const configuration = (code: string, text: string): HostRestriction =>
+  Object.freeze({ kind: HostRestrictionKind.Configuration, code, restriction: text, limit: null, issue: null });
 /** A refusal that ends on its own; `text` says how to retry. */
 const transient = (code: string, text: string, limit: HostLimit | null): HostRestriction =>
   Object.freeze({ kind: HostRestrictionKind.Transient, code, restriction: text, limit, issue: null });
@@ -106,10 +113,10 @@ export const hostRestrictions: ReadonlyArray<HostRestriction> = Object.freeze([
   restriction("host.population.addressKeyCapacity", "An instance whose distinct Message and Signal wait addresses would make the population hold more than the limit halts with this code, never left with a wait no Message or Signal can reach (CIB-LIM-0143).", count("addressKeys", 65_536, population), capacityIssue),
   restriction("host.population.registryShardFull", "An instance that would begin waiting on a Message or Signal while the limit's number of instances wait in its registry shard halts with this code. Instances spread over 256 registry shards by a hash of their caller-chosen identities, so the population's counts hold for identities not chosen to collide; identities chosen to share a shard meet this code at the limit, far below 8,192.", count("registrations", 1_024, HostLimitTable.RegistryShard), capacityIssue),
   restriction("host.population.timerLedgerCapacity", "A Timer start of a current deployment whose occurrence would pass the limit, such as an unbounded cycle's 4,097th; that occurrence does not start.", count("timerOccurrences", 4_096, population), capacityIssue),
-  callerError("host.timers", "A start of a program that needs Timers, on an engine whose Workers its operator configured not to serve Timers; nothing starts. Configure the Workers to serve Timers, or run the program where they do."),
-  callerError("host.messages", "A start of a program that needs Messages, on an engine whose Workers its operator configured not to serve Messages, or a Message published to it; nothing starts. Configure the Workers to serve Messages, or run the program where they do."),
-  callerError("host.effects", "A start of a program that needs service work, on an engine whose Workers its operator configured not to serve service work; nothing starts. Configure the Workers to serve service work, or run the program where they do."),
-  callerError("host.userTasks", "A start of a program that needs User Tasks, on an engine whose Workers its operator configured not to serve User Tasks; nothing starts. Configure the Workers to serve User Tasks, or run the program where they do."),
-  callerError("host.calls", "A start of a program that needs Call Activities, on an engine whose Workers its operator configured not to serve Call Activities; nothing starts. Configure the Workers to serve Call Activities, or run the program where they do."),
+  configuration("host.timers", "A start of a program that needs Timers, on an engine whose Workers its operator configured not to serve Timers; nothing starts. Configure the Workers to serve Timers, or run the program where they do."),
+  configuration("host.messages", "A start of a program that needs Messages, on an engine whose Workers its operator configured not to serve Messages, or a Message published to it; nothing starts. Configure the Workers to serve Messages, or run the program where they do."),
+  configuration("host.effects", "A start of a program that needs service work, on an engine whose Workers its operator configured not to serve service work; nothing starts. Configure the Workers to serve service work, or run the program where they do."),
+  configuration("host.userTasks", "A start of a program that needs User Tasks, on an engine whose Workers its operator configured not to serve User Tasks; nothing starts. Configure the Workers to serve User Tasks, or run the program where they do."),
+  configuration("host.calls", "A start of a program that needs Call Activities, on an engine whose Workers its operator configured not to serve Call Activities; nothing starts. Configure the Workers to serve Call Activities, or run the program where they do."),
   restriction("host.call.crossDeployment", "A Call that only a process of another deployment answers: the host compiles each deployment's own document. A Call that no deployment answers keeps the kernel's work.call.calledProcessMissing.", null, 94),
 ]);

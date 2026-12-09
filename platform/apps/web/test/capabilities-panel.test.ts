@@ -104,6 +104,7 @@ test("discloses every kernel restriction row and every hosted-engine restriction
     [HostRestrictionKind.Restriction]: "Hosted engine restriction overview",
     [HostRestrictionKind.CallerError]: "Hosted engine caller errors",
     [HostRestrictionKind.Transient]: "Hosted engine transient refusals",
+    [HostRestrictionKind.Configuration]: "Hosted engine configuration refusals",
   } as const;
   for (const { code, restriction, limit, kind, issue } of hostRestrictions) {
     const start = html.indexOf(`aria-label="${groups[kind]}"`);
@@ -115,7 +116,8 @@ test("discloses every kernel restriction row and every hosted-engine restriction
     const limitText = limit === null ? "No numeric limit" : limit.unit === HostLimitUnit.Count
       ? limit.value.toLocaleString("en-US")
       : limit.value % 1_024 === 0 ? `${String(limit.value / 1_024)} KiB` : `${limit.value.toLocaleString("en-US")} bytes`;
-    const texts = [code, restriction, ...kind === HostRestrictionKind.CallerError ? [] : [limitText],
+    const limitless = kind === HostRestrictionKind.CallerError || kind === HostRestrictionKind.Configuration;
+    const texts = [code, restriction, ...limitless ? [] : [limitText],
       ...issue === null ? [] : [`Issue #${String(issue)}`]];
     for (const text of texts) assert.ok(row?.includes(escapedText(text)), `${code} must render ${JSON.stringify(text)}`);
     if (issue === null) assert.equal(row?.includes("Issue #"), false, `${code} must name no issue`);
