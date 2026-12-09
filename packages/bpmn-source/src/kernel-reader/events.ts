@@ -120,9 +120,19 @@ function bindingValue(binding: ElementRecord): KernelJson {
     : foreign(language, body);
 }
 
+/** A Correlation Property a key or binding names (`correlationPropertyRef`, BPMN 2.0.2 Tables 8.31 and 8.35). */
+function correlationProperty(owner: ElementRecord, property: ElementRecord): string {
+  if (property.$type !== "bpmn:CorrelationProperty") {
+    throw new ReadRefusal(ReadRefusalCode.SourceReference, optionalId(owner),
+      `correlationPropertyRef resolves to ${String(property.$type)}, expected bpmn:CorrelationProperty`);
+  }
+  return requireId(property);
+}
+
 /**
- * The criteria of the key whose Message flow reaches this element. An element that writes the Property a binding
- * reads initializes the key from the Message itself (BPMN 2.0.2 §8.4.2) and carries no criterion for that binding.
+ * The criteria of the key whose Message flow reaches this element, each with the Correlation Properties its key names
+ * and the one its binding binds (BPMN 2.0.2 §8.4.2), which admission compares. An element that writes the Property a
+ * binding reads initializes the key from the Message itself (§8.4.2) and carries no criterion for that binding.
  */
 function correlationCriteria(ctx: ReadContext, owner: ElementRecord, ownerId: string): KernelJson[] {
   const keys = messageFlowKeys(ctx, ownerId);
@@ -132,10 +142,15 @@ function correlationCriteria(ctx: ReadContext, owner: ElementRecord, ownerId: st
   return subscriptions.flatMap((candidate) => {
     const key = asElement(candidate.correlationKeyRef);
     if (key === undefined || !keys.includes(key)) return [];
+    const keyProperties = list(key, "correlationPropertyRef").map((property) => correlationProperty(key, property));
     return list(candidate, "correlationPropertyBinding").flatMap((binding) => {
       const value = bindingValue(binding);
       const name = asElement(asElement(value)?.variable)?.name;
-      return typeof name === "string" && written.has(name) ? [] : [{ key: requireId(key), value }];
+      // `tCorrelationPropertyBinding` requires the reference (`Semantic.xsd`), which the source schema checks.
+      const bound = reference(binding, "correlationPropertyRef", "bpmn:CorrelationProperty");
+      if (bound === null) throw new TypeError("a schema-valid Correlation Property Binding names its property");
+      return typeof name === "string" && written.has(name) ? []
+        : [{ key: requireId(key), keyProperties, property: requireId(bound), value }];
     });
   });
 }

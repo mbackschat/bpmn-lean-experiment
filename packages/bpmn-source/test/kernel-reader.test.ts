@@ -1090,3 +1090,39 @@ test("a correlation key applies to a Message Flow from every container that grou
   assert.equal(await criteria(onCollaboration), expected);
   assert.equal(await criteria(onSubConversation), expected);
 });
+
+test("a correlation criterion carries its key's Correlation Properties and the one its binding binds", async () => {
+  // BPMN 2.0.2 Table 8.31 makes a key's properties its partial keys and Table 8.35 relates each binding to one of them;
+  // admission compares the two (`message.correlation.compositeKey`, `message.correlation.bindingOutsideKey`).
+  const original = await readFile(new URL("../../../scenarios/message-key-correlation/process.bpmn", import.meta.url), "utf8");
+  const second = `<bpmn:correlationProperty id="CorrelationProperty_Second" name="second">
+    <bpmn:correlationPropertyRetrievalExpression messageRef="Message_SettlementConfirmed"><bpmn:messagePath>payload</bpmn:messagePath>
+    </bpmn:correlationPropertyRetrievalExpression></bpmn:correlationProperty>`;
+  const keyRef = "<bpmn:correlationPropertyRef>CorrelationProperty_SettlementReference</bpmn:correlationPropertyRef>";
+  const bound = `correlationPropertyRef="CorrelationProperty_SettlementReference"`;
+  assert.ok(original.includes(keyRef) && original.includes(bound));
+  const criteriaOf = async (xml: string): Promise<unknown[]> => {
+    const result = await read(xml);
+    assert.equal(result.kind, "read", JSON.stringify(result));
+    const found: unknown[] = [];
+    const visit = (node: unknown): void => {
+      if (node === null || typeof node !== "object") return;
+      if ("correlation" in node) found.push(...(node as { correlation: unknown[] }).correlation);
+      for (const value of Object.values(node)) visit(value);
+    };
+    visit(result.kind === "read" ? result.program : null);
+    return found;
+  };
+  const withSecond = (xml: string): string => xml.replace("<bpmn:correlationProperty", `${second}<bpmn:correlationProperty`);
+  const pick = (criteria: unknown[]) => criteria.map((entry) => {
+    const { keyProperties, property } = entry as { keyProperties: unknown; property: unknown };
+    return { keyProperties, property };
+  });
+  assert.deepEqual(pick(await criteriaOf(original)),
+    [{ keyProperties: ["CorrelationProperty_SettlementReference"], property: "CorrelationProperty_SettlementReference" }]);
+  assert.deepEqual(pick(await criteriaOf(withSecond(original).replace(keyRef,
+    `${keyRef}<bpmn:correlationPropertyRef>CorrelationProperty_Second</bpmn:correlationPropertyRef>`))),
+  [{ keyProperties: ["CorrelationProperty_SettlementReference", "CorrelationProperty_Second"], property: "CorrelationProperty_SettlementReference" }]);
+  assert.deepEqual(pick(await criteriaOf(withSecond(original).replace(bound, `correlationPropertyRef="CorrelationProperty_Second"`))),
+    [{ keyProperties: ["CorrelationProperty_SettlementReference"], property: "CorrelationProperty_Second" }]);
+});

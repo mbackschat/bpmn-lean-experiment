@@ -296,7 +296,9 @@ const timerSchedule = inductive<TimerSchedule>("TimerSchedule", {
   [TimerScheduleTag.Cycle]: { value: valueSource, dialect: members("CycleDialect", CycleDialect) },
 });
 
-const correlationCriterion = struct<CorrelationCriterion>("CorrelationCriterion", { key: string, value: expression });
+const correlationCriterion = struct<CorrelationCriterion>("CorrelationCriterion", {
+  key: string, keyProperties: list(string), property: string, value: expression,
+});
 
 const itemRef = struct<ItemRef>("ItemRef", { id: string, isCollection: bool });
 

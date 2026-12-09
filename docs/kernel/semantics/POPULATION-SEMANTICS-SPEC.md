@@ -78,6 +78,8 @@ Interpretation M8 (2026-11-11; cold interpretation review approved with required
 | Refusal code | Refused | Reason or owning row |
 |---|---|---|
 | `message.correlation.keys` | more than one modeled correlation key on a catch | a compound modeled key; CIB executes no modeled key, so the standards reading `messageCorrelation = modeledKey` stays at one key ([CIB-LIM-0002](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0002-modeled-bpmn-key-and-context-correlation-is-not-executed)) |
+| `message.correlation.compositeKey` | a modeled key of more than one Correlation Property | a composite key, whose partial keys BPMN 2.0.2 §8.4.2 matches together (Table 8.31, `BPMN-2.0.2.md:2546`); a delivery's criterion names a key, not its partial keys, so the kernel could not tell them apart. CIB executes no modeled key ([CIB-LIM-0002](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0002-modeled-bpmn-key-and-context-correlation-is-not-executed)): pinned `engine/src/main/java` holds no read of a Correlation Key, Property or Subscription (searched 2026-12-09) |
+| `message.correlation.bindingOutsideKey` | a subscription's binding of a Correlation Property its key does not name, a key naming none included | each binding relates to a property of its key (Table 8.35, `BPMN-2.0.2.md:2588`), so such a binding gives the key no value |
 | `message.correlation.value` | a criterion bound to anything but a variable read | the key domain above |
 | `message.correlation.channel` | a correlated catch without Message, Interface and Operation | the publication addresses an Operation channel |
 | `message.correlation.output` | a correlated catch that writes its payload | the payload is the key; it is never written ([MKC scope][mkc-scope]) |

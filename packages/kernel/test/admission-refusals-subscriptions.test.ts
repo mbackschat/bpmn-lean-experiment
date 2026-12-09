@@ -329,6 +329,31 @@ export const rows: readonly Row[] = [
     control: catching(correlated(key)),
   },
   {
+    code: "message.correlation.compositeKey",
+    description: "a catch Message whose one key has two Correlation Properties",
+    mutate: catching(correlated(criterion("k", variable("x"), { keyProperties: ["P", "Q"] }))),
+    control: catching(correlated(key)),
+  },
+  {
+    code: "message.correlation.compositeKey",
+    description: "a catch Message bound to both partial keys of a composite key",
+    mutate: catching(correlated(criterion("k", variable("x"), { keyProperties: ["P", "Q"] }),
+      criterion("k", variable("y"), { keyProperties: ["P", "Q"], property: "Q" }))),
+    control: catching(correlated(key)),
+  },
+  {
+    code: "message.correlation.bindingOutsideKey",
+    description: "a catch Message whose binding binds a property its key does not name",
+    mutate: catching(correlated(criterion("k", variable("x"), { property: "Q" }))),
+    control: catching(correlated(key)),
+  },
+  {
+    code: "message.correlation.bindingOutsideKey",
+    description: "a catch Message whose key names no property",
+    mutate: catching(correlated(criterion("k", variable("x"), { keyProperties: [] }))),
+    control: catching(correlated(key)),
+  },
+  {
     code: "message.correlation.output",
     description: "a correlated catch Message that writes its payload",
     mutate: catching(correlated(key), output),

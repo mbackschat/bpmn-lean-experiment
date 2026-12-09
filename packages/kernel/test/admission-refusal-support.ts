@@ -78,7 +78,8 @@ export const itemDecl = (id: string, item: Json | null = null, collection: boole
 /** `alternatives` are a Multiple Event's definitions after the first; `parallelMultiple` its Parallel Multiple mark. */
 export const subscription = (trigger: Json | string, outputs: Json[] = [], alternatives: Array<Json | string> = [], parallelMultiple = false): Json =>
   ({ trigger, outputs, alternatives, parallelMultiple, definitionRefs: [], dataOutputs: [] });
-export const criterion = (key: string, value: Json): Json => ({ key, value });
+/** A criterion of the key `key`, whose one Correlation Property `P` its binding binds, unless `over` says otherwise. */
+export const criterion = (key: string, value: Json, over: Json = {}): Json => ({ key, keyProperties: ["P"], property: "P", value, ...over });
 /** A message trigger an Operation carries, the channel a correlated catch needs. */
 export const channel = (over: Json = {}): Json => ({ messageRef: "M", name: text("M"), interfaceRef: "I", operationRef: "O", ...over });
 

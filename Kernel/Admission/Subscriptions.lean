@@ -139,11 +139,17 @@ def signalAddress (options : ProfileOptions) (reading : Reading) (rootStart : Bo
       if rootStart then some "start.signalNameExpression" else eventsExpression options reading "signal.nameExpression" body
 
 /-- A correlated catch, as the [specification](../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md)
-bounds it: one key bound to a variable, an Operation channel, and no output, since its payload is never written. Under
-`MessageCorrelation.apiCriteria` CIB executes no modeled key (CIB-LIM-0002), so one is refused rather than erased. -/
+bounds it: one key of one Correlation Property, bound to a variable, an Operation channel, and no output, since its
+payload is never written. A delivery's criterion names a key, not its partial keys, so a composite key, whose partial
+keys BPMN 2.0.2 §8.4.2 matches together, is refused; a binding relates to a property of its key (Table 8.35), so one of
+another property is refused. Under `MessageCorrelation.apiCriteria` CIB executes no modeled key (CIB-LIM-0002), so one is
+refused rather than erased. -/
 def correlatedCatch (options : ProfileOptions) (reading : Reading) (subscription : Subscription)
     (trigger : MessageTrigger) : Option String :=
   if options.messageCorrelation == .apiCriteria && !trigger.correlation.isEmpty then some "message.correlation.modeled"
+  else if trigger.correlation.any (·.keyProperties.length > 1) then some "message.correlation.compositeKey"
+  else if trigger.correlation.any fun criterion => !criterion.keyProperties.contains criterion.property then
+    some "message.correlation.bindingOutsideKey"
   else
   match trigger.correlation with
   | [] => message options reading false trigger

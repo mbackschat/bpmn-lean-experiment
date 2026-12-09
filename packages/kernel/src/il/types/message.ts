@@ -16,7 +16,19 @@ export function itemRefEquals(left: ItemRef | null, right: ItemRef | null): bool
   return left === null || right === null ? left === right : left.id === right.id && left.isCollection === right.isCollection;
 }
 
-export interface CorrelationCriterion { readonly key: string; readonly value: Expression; }
+/**
+ * A modeled correlation criterion (BPMN 2.0.2 §8.4.2): `key` is the CorrelationKey's identifier, `keyProperties` the
+ * CorrelationProperties that key names, its partial keys in document order (Table 8.31), `property` the one the
+ * subscription's binding binds (Table 8.35) and `value` the binding's data path. Admission refuses a key of several
+ * properties (`message.correlation.compositeKey`) and a binding of a property its key does not name
+ * (`message.correlation.bindingOutsideKey`).
+ */
+export interface CorrelationCriterion {
+  readonly key: string;
+  readonly keyProperties: readonly string[];
+  readonly property: string;
+  readonly value: Expression;
+}
 
 /**
  * `messageRef` is the BPMN Message's identifier, `null` for an unspecified Message (a Receive Task without
