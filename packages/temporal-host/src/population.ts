@@ -39,6 +39,17 @@ export const populationCapacity = {
   ledger: 1_024,
   queue: 256,
   timerOccurrences: 4_096,
+  /**
+   * The UTF-8 bytes of a deployment request's identifier and digest, of each process key and of each root Message start
+   * name a deployment holds at most: the registry and key shards' records grow with them. A key and a name are as wide as
+   * CIB's columns (`ACT_RE_PROCDEF.KEY_` and `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255)), measured in bytes; an
+   * identifier as wide as CIB's deployment name (`ACT_RE_DEPLOYMENT.NAME_`); a digest is a SHA-256 in hex, as the engine
+   * forms it.
+   */
+  deploymentRequestIdBytes: 255,
+  deploymentDigestBytes: 64,
+  processKeyBytes: 255,
+  messageStartNameBytes: 255,
 } as const;
 
 export const queueFullCode = "host.population.queueFull";
@@ -53,6 +64,11 @@ export const registrationCapacityCode = "host.population.registrationCapacity";
 export const deploymentCapacityCode = "host.population.deploymentCapacity";
 export const fanOutCapacityCode = "host.population.fanOutCapacity";
 export const timerLedgerCapacityCode = "host.population.timerLedgerCapacity";
+/** A deployment request whose identifier, digest, a process key or a root Message start name passes its byte bound. */
+export const deploymentRequestIdBoundCode = "host.population.deploymentRequestIdBound";
+export const deploymentDigestBoundCode = "host.population.deploymentDigestBound";
+export const processKeyBoundCode = "host.population.processKeyBound";
+export const messageStartNameBoundCode = "host.population.messageStartNameBound";
 /** A deployment request identifier registered again with another definition digest. */
 export const deploymentRequestConflictCode = "host.population.deploymentRequestConflict";
 /** The code a delivery to a chain that no longer exists fails with. */
@@ -332,9 +348,23 @@ export interface DeploymentRegistration<M> {
  * supersedes its key's current one, whose consumed Timer start occurrences can never decide a verdict again and leave
  * the ledger.
  */
+/** The code of the first byte bound a deployment request passes (`populationCapacity`), `null` for none. */
+function boundRefusal<P, S, M>(port: PopulationPort<P, S, M>, deploymentRequestId: string, digest: string,
+  candidate: DeploymentCandidate): string | null {
+  if (utf8Bytes(deploymentRequestId) > populationCapacity.deploymentRequestIdBytes) return deploymentRequestIdBoundCode;
+  if (utf8Bytes(digest) > populationCapacity.deploymentDigestBytes) return deploymentDigestBoundCode;
+  if (!("summary" in candidate)) return null;
+  const { keys, names } = port.registryReads(candidate.summary);
+  if (keys.some((key) => utf8Bytes(key) > populationCapacity.processKeyBytes)) return processKeyBoundCode;
+  if (names.some((name) => utf8Bytes(name) > populationCapacity.messageStartNameBytes)) return messageStartNameBoundCode;
+  return null;
+}
+
 export function registerDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>,
   read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number): DeploymentRegistration<M> {
   const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, record: null, summary: null, writes: null });
+  const bound = boundRefusal(port, deploymentRequestId, digest, candidate);
+  if (bound !== null) return unchanged({ refused: bound });
   if (state.deployments >= populationCapacity.deployments) return unchanged({ refused: deploymentCapacityCode });
   const [next, answer, summary, writes] = withDeployment(port, state, read, candidate, atMs);
   const fitted = admittedAtRest(frame, next);

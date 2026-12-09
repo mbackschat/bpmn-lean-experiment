@@ -211,7 +211,7 @@ test("three repeats of a command whose answer filled the Query bound settle in o
 // request would take it and find the started Workflow holding this program.
 test("a deployment the ingress no longer takes once its Workflow started is refused and still consumes its ordinal", () => {
   const registry = port({ emptyRegistry: null, currentOf: () => null, projectedRegistry: (readings: Wire) => readings,
-    registryRecords: () => [], readingsOf: (registry: Wire) => registry,
+    registryRecords: () => [], readingsOf: (registry: Wire) => registry, registryReads: () => ({ keys: ["k"], names: [] }),
     // The readings the ingress keeps grow with the summary, as a kernel registry would with a deployment.
     registerSummary: (registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: `${String(registry)}${String(summary)}` }) });
   const candidate = { summary: "s".repeat(1_000), identifierBytes: 1, identityBytes: 1 };

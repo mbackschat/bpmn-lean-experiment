@@ -216,6 +216,39 @@ test("4,096 deployments of distinct 36- and 255-character keys reach the deploym
   assert.equal(resting[0], resting[1], "the ingress at rest is the same whatever the keys' length");
 });
 
+/** A process of key `id` a Message named `name` starts. */
+const messageStartXml = (id: string, name: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:message id="M" name="${name}"/>
+  <bpmn:process id="${id}" isExecutable="true">
+    <bpmn:startEvent id="S"><bpmn:messageEventDefinition messageRef="M"/></bpmn:startEvent>
+    <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`;
+
+// The records a deployment leaves grow with its request identifier, its digest, its process keys and its Message start
+// names, so each has a bound of its own, measured in UTF-8 bytes; a request past one takes no ordinal and records nothing.
+test("a deployment request past an identifier's byte bound is refused with that bound's code before it takes an ordinal", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  const twoByte = (bytes: number) => "\u00e9".repeat(Math.floor(bytes / 2)) + "x".repeat(bytes % 2);
+  const plain = await program(plainXml("Orders"));
+  const named = async (bytes: number) => program(messageStartXml("Orders", twoByte(bytes)));
+  const longKey = await keyedPrograms(populationCapacity.processKeyBytes + 1);
+  assert.deepEqual(memory.deploy(twoByte(populationCapacity.deploymentRequestIdBytes + 1), "d", plain, 0),
+    { refused: population.deploymentRequestIdBoundCode });
+  assert.deepEqual(memory.deploy("r", "d".repeat(populationCapacity.deploymentDigestBytes + 1), plain, 0),
+    { refused: population.deploymentDigestBoundCode });
+  assert.deepEqual(memory.deploy("r", "d", longKey(0), 0), { refused: population.processKeyBoundCode });
+  assert.deepEqual(memory.deploy("r", "d", await named(populationCapacity.messageStartNameBytes + 1), 0),
+    { refused: population.messageStartNameBoundCode });
+  assert.equal(memory.ingress.deployments, 0, "no refusal took an ordinal");
+  assert.equal(memory.requested("r"), null, "no refusal recorded an answer");
+  const atBound = await keyedPrograms(populationCapacity.processKeyBytes);
+  assert.ok("deploymentId" in memory.deploy(twoByte(populationCapacity.deploymentRequestIdBytes), "d".repeat(populationCapacity.deploymentDigestBytes),
+    atBound(0), 0));
+  assert.ok("deploymentId" in memory.deploy("n", "d", await named(populationCapacity.messageStartNameBytes), 0));
+});
+
 /** A process of key `id` an hourly cycle starts at a start event of 255 characters, the longest the witness names. */
 const longStart = `S${"t".repeat(254)}`;
 const hourlyKeyedXml = (id: string) => hourlyXml.replace('id="Hourly"', `id="${id}"`).replaceAll("EveryHour", longStart);
