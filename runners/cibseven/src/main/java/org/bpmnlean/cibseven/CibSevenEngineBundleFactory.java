@@ -54,7 +54,7 @@ final class CibSevenEngineBundleFactory {
     configuration.setMetricsEnabled(false);
     configuration.setDbMetricsReporterActivate(false);
     configuration.setTaskMetricsEnabled(false);
-    configuration.setHistory(ProcessEngineConfiguration.HISTORY_AUDIT);
+    CibSevenHistoryLevel.install(configuration);
     configuration.setHistoryTimeToLive("P180D");
     configuration.setEnforceHistoryTimeToLive(true);
     if (incidentCreationEnabled) {

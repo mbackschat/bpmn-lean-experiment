@@ -13,10 +13,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.bpmnlean.cibseven.ScenarioProtocol.DefinitionRef;
 import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParse;
+import org.cibseven.bpm.engine.history.HistoricJobLog;
 import org.cibseven.bpm.engine.impl.jobexecutor.MessageJobDeclaration;
+import org.cibseven.bpm.engine.management.JobDefinition;
 import org.cibseven.bpm.engine.repository.ProcessDefinition;
 import org.cibseven.bpm.engine.runtime.ActivityInstance;
 import org.cibseven.bpm.engine.runtime.Job;
@@ -81,8 +84,6 @@ final class CibSevenOccurrences {
   private final Map<String, ArrayDeque<Long>> pendingBegins = new HashMap<>();
   /** The activation each begun activity instance of a subscription element took. */
   private final Map<String, Long> begun = new HashMap<>();
-  /** Per instance and job definition, the id of every job observed so far, the jobs since run or removed included. */
-  private final Map<String, Set<String>> observedJobs = new HashMap<>();
 
   /** `calledDefinition` names the definition a called instance runs, as its open waits publish it. */
   CibSevenOccurrences(ProcessEngine engine, Function<ProcessDefinition, DefinitionRef> calledDefinition) {
@@ -502,95 +503,58 @@ final class CibSevenOccurrences {
    * <p>Any other element takes its arrival rank among every occurrence that arrived at it in the process instance,
    * begun, pending or removed. The kernel counts an activation per begun occurrence in arrival order and begins an
    * effect when its token arrives, where CIB's wait is the `asyncBefore` job that precedes the activity (CIB-EXT-0001,
-   * CIB-EXT-0038). An occurrence arrives when CIB inserts that job, which draws its id as it inserts it
-   * (`JobEntity#insert`, `JobManager#insertJob`, `DbEntityManager#insert` and `#ensureHasId`) from a generator that
-   * counts up (`DbIdGenerator#getNextId`, the runner's `ScenarioIds`), so the numeric order of job ids is the order of
-   * arrival, whichever job the runner releases first. A job leaves the runtime when it runs or its scope is cancelled,
-   * and only the historic job log keeps it. CIB writes that log at history level full alone
-   * (`HistoryLevelFull.java:36-38`, `HistoricJobLogManager.java:183-185`; `HistoryLevelAudit.java:43-53` omits it) and
-   * this runner's engine records audit, so every projection keeps the ids it sees (`observeJobs`): each pending job is
-   * projected, and one projection precedes every command that can run or remove it. The rank is one more than the
-   * observed jobs of the same job definition with a smaller id, so a wait whose earlier arrivals all began answers
-   * what a count of begun activity instances plus one would.
-   *
-   * <p>The projection fails rather than guess when a job id is not a number, or when a begun occurrence has no observed
-   * job, since its arrival could then fall on either side of this wait. A job created and removed inside one command
-   * is never observed, so it takes no activation.
+   * CIB-EXT-0038). An occurrence arrives when CIB inserts that job ({@link #createdJobs}).
    */
   long pendingActivation(Instance instance, String activityId, Job job) {
     if (instance.model().getModelElementById(activityId) instanceof Activity activity
         && activity.getLoopCharacteristics() instanceof MultiInstanceLoopCharacteristics) {
       return generatedInstanceActivation(instance, activityId, job.getExecutionId());
     }
-    observeJobs(instance.engineId());
-    var arrivals =
-        observedJobs.computeIfAbsent(
-            key(instance.engineId(), job.getJobDefinitionId()), ignored -> new LinkedHashSet<>());
-    var pending =
-        engine.getManagementService().createJobQuery().processInstanceId(instance.engineId())
-            .jobDefinitionId(job.getJobDefinitionId()).count();
-    var begun =
-        engine.getHistoryService().createHistoricActivityInstanceQuery()
-            .processInstanceId(instance.engineId()).activityId(activityId).count();
-    var removed = arrivals.size() - pending;
-    if (begun > removed) {
-      throw new IllegalStateException(
-          "Asynchronous waits of " + activityId + " cannot be numbered by arrival: " + (begun - removed)
-              + " begun occurrences have no observed job");
-    }
-    var own = sequence(activityId, job.getId());
-    var earlier = 0L;
-    for (var arrived : arrivals) {
-      if (sequence(activityId, arrived) < own) {
-        earlier++;
-      }
-    }
-    return earlier + 1;
+    return rank(activityId, job, createdJobs(instance, activityId, Set.of(job.getJobDefinitionId())));
   }
 
   /**
    * The activation of an asynchronous continuation's job on its element's job counter (`ActivationRole.job`): the
    * kernel reserves one per job it opens, `asyncBefore` and `asyncAfter` alike (`Kernel/Feature/Flow.lean` `openJob`),
-   * in the order CIB inserts them, which the numeric order of their ids follows ({@link #pendingActivation}). The rank
-   * counts every continuation job of the element observed so far, run or removed included, so it fails rather than
-   * guess when a begun `asyncBefore` occurrence has no observed job. A job created and removed inside one command is
-   * never observed (history level audit keeps no job log), so it takes no activation where the kernel reserved one.
+   * so the job ranks among every continuation job CIB created at the element ({@link #createdJobs}).
    */
   long jobActivation(Instance instance, String elementId, Job job) {
-    var management = engine.getManagementService();
     var definitions =
-        management.createJobDefinitionQuery().processDefinitionId(job.getProcessDefinitionId())
-            .activityIdIn(elementId).list().stream()
+        engine.getManagementService().createJobDefinitionQuery()
+            .processDefinitionId(job.getProcessDefinitionId()).activityIdIn(elementId).list().stream()
             .filter(definition -> MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
                 || MessageJobDeclaration.ASYNC_AFTER.equals(definition.getJobConfiguration()))
+            .map(JobDefinition::getId)
+            .collect(Collectors.toSet());
+    return rank(elementId, job, createdJobs(instance, elementId, definitions));
+  }
+
+  /**
+   * The ids of every job of `definitions` CIB created in the instance, from the job log of the runner's history level
+   * ({@link CibSevenHistoryLevel}): the ones since run or removed too, one a single command created and removed
+   * included. CIB draws a job's id as it inserts the job (`JobEntity#insert`, `JobManager#insertJob`,
+   * `DbEntityManager#insert` and `#ensureHasId`) from a generator that counts up (`DbIdGenerator#getNextId`, the
+   * runner's `ScenarioIds`), so the numeric order of job ids is the order of creation, whichever job the runner
+   * releases first.
+   */
+  private List<String> createdJobs(Instance instance, String elementId, Set<String> definitions) {
+    var created =
+        engine.getHistoryService().createHistoricJobLogQuery().processInstanceId(instance.engineId())
+            .activityIdIn(elementId).creationLog().list().stream()
+            .filter(log -> definitions.contains(log.getJobDefinitionId()))
+            .map(HistoricJobLog::getJobId)
             .toList();
-    var arrivals =
-        observedJobs.computeIfAbsent(key(instance.engineId(), "job", elementId), ignored -> new LinkedHashSet<>());
-    for (var definition : definitions) {
-      for (var current : management.createJobQuery().processInstanceId(instance.engineId())
-          .jobDefinitionId(definition.getId()).list()) {
-        arrivals.add(current.getId());
-      }
+    if (created.isEmpty()) {
+      throw new IllegalStateException("The job log of " + elementId + " holds no job; history level "
+          + CibSevenHistoryLevel.NAME + " writes one for every job");
     }
-    // Every arrival at an `asyncBefore` element passes its job, so its begun occurrences cannot outnumber its removed jobs.
-    var before = definitions.stream()
-        .filter(definition -> MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration()))
-        .findFirst();
-    if (before.isPresent()) {
-      var pending = definitions.stream()
-          .mapToLong(definition -> management.createJobQuery().processInstanceId(instance.engineId())
-              .jobDefinitionId(definition.getId()).count())
-          .sum();
-      var begun = engine.getHistoryService().createHistoricActivityInstanceQuery()
-          .processInstanceId(instance.engineId()).activityId(elementId).count();
-      if (begun > arrivals.size() - pending) {
-        throw new IllegalStateException(
-            "Continuation jobs of " + elementId + " cannot be numbered: a begun occurrence has no observed job");
-      }
-    }
+    return created;
+  }
+
+  /** One more than the created jobs with a smaller id. */
+  private static long rank(String elementId, Job job, List<String> created) {
     var own = sequence(elementId, job.getId());
-    var earlier = arrivals.stream().filter(id -> sequence(elementId, id) < own).count();
-    return earlier + 1;
+    return created.stream().filter(id -> sequence(elementId, id) < own).count() + 1;
   }
 
   /** The position of a job id in the engine's id sequence. */
@@ -602,14 +566,6 @@ final class CibSevenOccurrences {
           "Asynchronous waits of " + activityId + " cannot be ordered by arrival: job id " + jobId
               + " is not a sequence number",
           notNumeric);
-    }
-  }
-
-  /** Remembers every job `engineId` has now, so a job later run or removed keeps its place in arrival order. */
-  private void observeJobs(String engineId) {
-    for (var job : engine.getManagementService().createJobQuery().processInstanceId(engineId).list()) {
-      observedJobs.computeIfAbsent(key(engineId, job.getJobDefinitionId()), ignored -> new LinkedHashSet<>())
-          .add(job.getId());
     }
   }
 

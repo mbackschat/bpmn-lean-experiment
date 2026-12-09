@@ -32,7 +32,7 @@ final class CibSevenTestEngine {
             + databaseName
             + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000");
     configuration.setJobExecutorActivate(false);
-    configuration.setHistory(ProcessEngineConfiguration.HISTORY_AUDIT);
+    CibSevenHistoryLevel.install(configuration);
     configuration.setHistoryTimeToLive("P180D");
     configuration.setEnforceHistoryTimeToLive(true);
     customize.accept(configuration);
