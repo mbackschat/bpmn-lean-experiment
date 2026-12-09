@@ -7,7 +7,7 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
-import { HostLimitUnit, hostRestrictions } from "../../../../model-corpus/host-restrictions.ts";
+import { HostLimitUnit, HostRestrictionKind, hostRestrictions } from "../../../../model-corpus/host-restrictions.ts";
 import { mvpBpmnRestrictions, mvpCapabilityCatalog } from "../../../../model-corpus/mvp-capabilities.ts";
 import { OutsideTargetReach, outsideTargetFeatures } from "../../../../model-corpus/outside-target-features.ts";
 import { muePreviewBetaTestOracle } from "../../../../scripts/mue-preview-beta-test-oracle.ts";
@@ -99,15 +99,26 @@ test("discloses every kernel restriction row and every hosted-engine restriction
     mvpBpmnRestrictions.map(({ refusalCode }) => refusalCode).sort(),
   );
 
-  for (const { code, restriction, limit, issue } of hostRestrictions) {
-    const row = rowWith(html, `data-host-restriction-code="${code}"`);
-    assert.notEqual(row, null, `missing host restriction ${code}`);
+  // Each kind renders under its own lead sentence; only a restriction names an issue, only a caller error no limit.
+  const groups = {
+    [HostRestrictionKind.Restriction]: "Hosted engine restriction overview",
+    [HostRestrictionKind.CallerError]: "Hosted engine caller errors",
+    [HostRestrictionKind.Transient]: "Hosted engine transient refusals",
+  } as const;
+  for (const { code, restriction, limit, kind, issue } of hostRestrictions) {
+    const start = html.indexOf(`aria-label="${groups[kind]}"`);
+    assert.notEqual(start, -1, `missing the ${kind} group`);
+    const group = html.slice(start, html.indexOf("</section>", start));
+    const row = rowWith(group, `data-host-restriction-code="${code}"`);
+    assert.notEqual(row, null, `missing host ${kind} ${code} in its group`);
+    assert.ok(row?.includes(`data-host-restriction-kind="${kind}"`), `${code} must mark its kind`);
     const limitText = limit === null ? "No numeric limit" : limit.unit === HostLimitUnit.Count
       ? limit.value.toLocaleString("en-US")
       : limit.value % 1_024 === 0 ? `${String(limit.value / 1_024)} KiB` : `${limit.value.toLocaleString("en-US")} bytes`;
-    for (const text of [code, restriction, limitText, `#${String(issue)}`]) {
-      assert.ok(row?.includes(escapedText(text)), `${code} must render ${JSON.stringify(text)}`);
-    }
+    const texts = [code, restriction, ...kind === HostRestrictionKind.CallerError ? [] : [limitText],
+      ...issue === null ? [] : [`Issue #${String(issue)}`]];
+    for (const text of texts) assert.ok(row?.includes(escapedText(text)), `${code} must render ${JSON.stringify(text)}`);
+    if (issue === null) assert.equal(row?.includes("Issue #"), false, `${code} must name no issue`);
   }
   assert.deepEqual(
     [...html.matchAll(/data-host-restriction-code="([^"]+)"/gu)].map((match) => match[1]).sort(),

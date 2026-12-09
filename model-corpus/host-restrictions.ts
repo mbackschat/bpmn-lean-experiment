@@ -1,7 +1,8 @@
 /**
- * What the hosted engine refuses although the kernel executes it: the stable `host.` code the engine API answers with,
- * what it refuses, the bound it enforces and the open issue that tracks it ([kernel status map, Host
- * restrictions](../docs/kernel/KERNEL-STATUS-MAP.md#host-restrictions)).
+ * What the hosted engine refuses of what the kernel executes: the stable `host.` code the engine API answers with, what
+ * it refuses and the bound it enforces. A restriction names the open issue that tracks it ([kernel status map, Host
+ * restrictions](../docs/kernel/KERNEL-STATUS-MAP.md#host-restrictions)); an error in the caller's request and a refusal
+ * that ends on its own name none, since no issue lifts them.
  *
  * Product 2 may not import the host, so each limit restates its value from one of the host's capacity tables under that
  * table's key: `chainCapacity` in `packages/temporal-host/src/capacity.ts`, `populationCapacity`, and the registry and
@@ -34,12 +35,24 @@ export type HostLimit = Readonly<{
   unit: HostLimitUnit;
 }>;
 
+/** What a row discloses: a limit an issue tracks, an error in the caller's request, or a refusal that ends on its own. */
+export const HostRestrictionKind = {
+  Restriction: "restriction",
+  CallerError: "callerError",
+  Transient: "transient",
+} as const;
+
+export type HostRestrictionKind = typeof HostRestrictionKind[keyof typeof HostRestrictionKind];
+
+/** A row: a restriction names the issue that tracks it; a caller error or a transient refusal names none. */
 export type HostRestriction = Readonly<{
   code: string;
   restriction: string;
   limit: HostLimit | null;
-  issue: number;
-}>;
+}> & (
+  | Readonly<{ kind: typeof HostRestrictionKind.Restriction; issue: number }>
+  | Readonly<{ kind: typeof HostRestrictionKind.CallerError | typeof HostRestrictionKind.Transient; issue: null }>
+);
 
 const KiB = 1_024;
 const capacityIssue = 125;
@@ -50,7 +63,12 @@ const count = (capacity: string, value: number, table: HostLimitTable = HostLimi
   Object.freeze({ table, capacity, value, unit: HostLimitUnit.Count });
 const population = HostLimitTable.Population;
 const restriction = (code: string, text: string, limit: HostLimit | null, issue: number): HostRestriction =>
-  Object.freeze({ code, restriction: text, limit, issue });
+  Object.freeze({ kind: HostRestrictionKind.Restriction, code, restriction: text, limit, issue });
+const callerError = (code: string, text: string): HostRestriction =>
+  Object.freeze({ kind: HostRestrictionKind.CallerError, code, restriction: text, limit: null, issue: null });
+/** A refusal that ends on its own; `text` says how to retry. */
+const transient = (code: string, text: string, limit: HostLimit | null): HostRestriction =>
+  Object.freeze({ kind: HostRestrictionKind.Transient, code, restriction: text, limit, issue: null });
 
 export const hostRestrictions: ReadonlyArray<HostRestriction> = Object.freeze([
   restriction("host.capacity.program", "A deployment or start whose compiled process program exceeds the limit; nothing starts.", bytes("programBytes", 192 * KiB), capacityIssue),
@@ -69,11 +87,11 @@ export const hostRestrictions: ReadonlyArray<HostRestriction> = Object.freeze([
   restriction("host.capacity.updates", "A command to an instance whose current Workflow Run already accepted the limit's number of commands; it is refused until the instance continues in its next Run.", count("updatesPerRun", 1_500), capacityIssue),
   restriction("host.capacity.updatesInFlight", "A command to an instance while the limit's number of commands to it are still in progress.", count("updatesInFlight", 8), capacityIssue),
   restriction("host.population.fanOutCapacity", "A Signal or other fan-out to several instances stops at the receiver whose answer would exceed the limit, or past 1,000 receivers; a cascade of Signal starts reaches it early (#126).", bytes("queryBytes", 192 * KiB), capacityIssue),
-  restriction("host.population.queueFull", "A population command while the limit's number of commands wait in the population's queue; it is refused before acceptance, and a caller retries it as it retries transport.", count("queue", 256, population), capacityIssue),
-  restriction("host.population.handOffsWaiting", "A population command while Signal hand-offs wait for room the next drain frees; it is refused before acceptance, and a caller retries it as it retries transport.", null, capacityIssue),
-  restriction("host.population.configurationConflict", "A deployment or population command naming a chain configuration other than the one the population runs with; no instance runs under settings its caller did not give.", null, capacityIssue),
+  transient("host.population.queueFull", "A population command while the limit's number of commands wait in the population's queue, refused before acceptance. Retry it as a transport failure is retried: the queue empties as its commands settle.", count("queue", 256, population)),
+  transient("host.population.handOffsWaiting", "A population command while Signal hand-offs wait for room the next drain frees, refused before acceptance. Retry it as a transport failure is retried: the refusal ends once the hand-offs are taken.", null),
+  callerError("host.population.configurationConflict", "A deployment or population command naming a chain configuration other than the one the population runs with, so no instance runs under settings its caller did not give; send the population's configuration."),
   restriction("host.population.deploymentCapacity", "A deployment request beyond the limit's number of deployments to one population; nothing is deployed.", count("deployments", 4_096, population), capacityIssue),
-  restriction("host.population.deploymentRequestConflict", "A deployment request whose identifier the population already holds with another definition digest; nothing is deployed.", null, capacityIssue),
+  callerError("host.population.deploymentRequestConflict", "A deployment request whose identifier the population already holds with another definition digest; nothing is deployed. Another definition needs a new request identifier."),
   restriction("host.population.deploymentRequestIdBound", "A deployment request whose identifier is longer than the limit, counted in UTF-8 bytes; nothing is deployed.", bytes("deploymentRequestIdBytes", 255, population), capacityIssue),
   restriction("host.population.deploymentDigestBound", "A deployment request whose definition digest is longer than the limit, counted in UTF-8 bytes; nothing is deployed.", bytes("deploymentDigestBytes", 64, population), capacityIssue),
   restriction("host.population.processKeyBound", "A deployment with a process key longer than the limit, counted in UTF-8 bytes; nothing is deployed.", bytes("processKeyBytes", 255, population), capacityIssue),
@@ -82,7 +100,7 @@ export const hostRestrictions: ReadonlyArray<HostRestriction> = Object.freeze([
   restriction("host.population.deploymentMessageStartsBound", "A deployment with more distinct root Message start names than the limit; nothing is deployed (CIB-LIM-0141).", count("deploymentMessageStarts", 4, population), capacityIssue),
   restriction("host.population.messageStartSubscribersBound", "A deployment that would make more process keys than the limit subscribe one root Message start name; nothing is deployed (CIB-LIM-0141).", count("messageStartSubscribers", 64, population), capacityIssue),
   restriction("host.population.registryKeysFull", "A deployment whose process key, Message start name or request records the population's key shard has no room for, which the other limits make improbable; nothing is deployed.", bytes("bytes", 160 * KiB, HostLimitTable.KeyShard), capacityIssue),
-  restriction("host.population.instanceIdentityInUse", "A population start whose instance identity an instance started directly already holds; nothing starts.", null, capacityIssue),
+  callerError("host.population.instanceIdentityInUse", "A population start whose instance identity an instance started directly already holds; nothing starts, and the start is never attached to that instance."),
   restriction("host.population.instanceIdentityBound", "A population start or Message or Signal registration naming an instance identity longer than the largest identity bound of the population's deployments: a start records a failed entry without starting, a registration halts its instance.", null, capacityIssue),
   restriction("host.population.registrationCapacity", "An instance that would begin waiting on a Message or Signal while the limit's number of instances wait in its population halts with this code, never left with a wait no Message or Signal can reach (CIB-LIM-0143).", count("registrations", 8_192, population), capacityIssue),
   restriction("host.population.addressKeyCapacity", "An instance whose distinct Message and Signal wait addresses would make the population hold more than the limit halts with this code, never left with a wait no Message or Signal can reach (CIB-LIM-0143).", count("addressKeys", 65_536, population), capacityIssue),
