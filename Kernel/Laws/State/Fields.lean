@@ -159,11 +159,13 @@ def journalRows : List Field := [
   ordered ``Kernel.Transition.started "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.ended "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.ready "one unit's facts in the order it produced them",
+  ordered ``Kernel.Transition.activated "one unit's facts in the order it produced them",
   -- `Draft`
   ordered ``Kernel.Draft.started "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.ended "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.cancelled "the running unit's cancellations in its cancellation order, which `Hooks.cancelled` runs in (DC25)",
   ordered ``Kernel.Draft.ready "the running unit's facts in the order it produces them",
+  ordered ``Kernel.Draft.activated "the running unit's facts in the order it produces them",
   -- `StartedFact`
   content ``Kernel.StartedFact.occurrence,
   content ``Kernel.StartedFact.owner,
