@@ -435,12 +435,17 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
         -- dynamic-only(mechanism PLAN:J): CIB fails the Multi-Instance body's job, which the kernel crosses (CIB-LIM-0145)
         .error (.unsupported "job.multiInstanceBody")
       else
-      -- One failed run of the effect's job lowers its retries (`lowered`); the effect waits for its next run until none
-      -- is left, when its incident opens as the next incident generation of the occurrence, so a command its issuer
-      -- took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2).
-      let retries := lowered detail.retries
-      if retries != 0 then .ok (state.rekindItem item.id (.effect { detail with retries := some retries })) else
-      let effect := { detail with failures := detail.failures + 1, retries := some 0 }
+      -- One failed run of the effect's job lowers its retries and may move its next run (`failedRun`); the effect waits
+      -- for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
+      -- a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
+      -- publishes generation 2).
+      match failedRun (retryCycleOf ctx.program item.element) detail.retries state.logicalTimeMs with
+      -- dynamic-only(mechanism PLAN:J): the run's due time counts from the input's logical time
+      | none => .error (.unsupported "job-retry-due")
+      | some (retries, dueMs) =>
+      let detail := { detail with retries := some retries, dueMs := dueMs.or detail.dueMs }
+      if retries != 0 then .ok (state.rekindItem item.id (.effect detail)) else
+      let effect := { detail with failures := detail.failures + 1 }
       .ok (state.rekindItem item.id
         (.incident { subject := .effect effect, generation := effect.failures
                      cancellable := ctx.program.options.incidentProcessCancellation, cause := message }))

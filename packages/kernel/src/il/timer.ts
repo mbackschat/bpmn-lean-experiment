@@ -719,3 +719,60 @@ export function dueInstants(originMs: number, fromMs: number, limit: number, res
   }
   return assertNever(resolved);
 }
+
+// Retry cycles
+
+/**
+ * Lean's `RetryCycle`: a job's `camunda:failedJobRetryTimeCycle` as the kernel reads it, the retries its first failure
+ * gives the job and the intervals its failed runs wait (`ParseUtil.parseRetryIntervals`, `ParseUtil.java:76-105`).
+ */
+export interface RetryCycle {
+  readonly retries: number;
+  readonly intervals: readonly Duration[];
+}
+
+/** `chars` without the leading and trailing characters at or below a space, as Java's `String#trim`. */
+function trimJava(chars: readonly string[]): string[] {
+  const blank = (char: string | undefined): boolean => char !== undefined && (char.codePointAt(0) ?? 0) <= 32;
+  let start = 0;
+  let end = chars.length;
+  while (start < end && blank(chars[start])) start += 1;
+  while (end > start && blank(chars[end - 1])) end -= 1;
+  return chars.slice(start, end);
+}
+
+/**
+ * Lean's `retryCycle`: the cycle a text states, `null` outside the subset. One `R<n>/<duration>` part gives `n`
+ * retries, Java's `Integer.MAX_VALUE` without `n`, and its period as the one interval; any other list of durations
+ * gives one retry more than it has intervals; an expression, a repeat in a list, an empty list or part and any lexeme
+ * outside the Timer subset are outside.
+ */
+export function retryCycle(text: string): RetryCycle | null {
+  const parts = splitJava(Array.from(text), ",").map(trimJava);
+  const first = parts[0];
+  if (first === undefined) return null;
+  if (parts.length === 1 && first[0] === "R") {
+    const classified = classifyCycle(first.join(""));
+    return classified.tag === ClassifiedTag.Admitted && classified.parsed.tag === ParsedTag.Cycle
+      ? { retries: classified.parsed.count ?? maxComponent, intervals: [classified.parsed.period] }
+      : null;
+  }
+  const intervals: Duration[] = [];
+  for (const part of parts) {
+    const classified = classifyDuration(part.join(""));
+    if (classified.tag !== ClassifiedTag.Admitted || classified.parsed.tag !== ParsedTag.Duration) return null;
+    intervals.push(classified.parsed.value);
+  }
+  return { retries: intervals.length + 1, intervals };
+}
+
+/**
+ * Lean's `retryDue`: the due time of the run after a failed one that found `retries` left, as CIB's
+ * `DefaultJobRetryCmd` picks it (`DefaultJobRetryCmd.java:113-118`): the interval the retries select, the last for every
+ * run past the list, after `nowMs`; `null` past `maxDeadlineMs`.
+ */
+export function retryDue(cycle: RetryCycle, retries: number, nowMs: number): number | null {
+  const count = cycle.intervals.length;
+  const index = Math.min(Math.max(count - 1, 0), Math.max(count - Math.max(retries - 1, 0), 0));
+  return bounded(addDuration(nowMs, cycle.intervals[index] ?? zero));
+}

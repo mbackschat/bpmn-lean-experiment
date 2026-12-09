@@ -750,8 +750,8 @@ export interface ProfileOptions {
   readonly initiator: Initiator;
   readonly structuredParameters: StructuredParameters;
   /**
-   * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8); admission
-   * refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it.
+   * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none or an empty one
+   * (AD8, `retryCycleOf` in `hooks.ts`); admission refuses one outside what the kernel reads (`profile.defaultRetryCycle`).
    */
   readonly defaultRetryCycle: string | null;
   /**

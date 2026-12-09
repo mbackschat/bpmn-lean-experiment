@@ -541,15 +541,22 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       own(timers, key, () => sleep(timerDelayMs(deadlineMs, Date.now())),
         () => ({ kind: ArrivalKind.Timer, key, timer, deadlineMs }));
     }
+    // A run a retry cycle moved waits for its due time inside the Activity's own scope, so withdrawing it cancels both.
+    const due = async (key: string): Promise<void> => {
+      const notBeforeMs = plan.notBeforeMs[key];
+      if (notBeforeMs !== undefined) await sleep(timerDelayMs(notBeforeMs, Date.now()));
+    };
     for (const request of plan.startEffects) {
-      own(effects, request.key, () => scheduleActivity<EffectResult>("executeEffect" satisfies keyof HostActivities,
-        [request], activityOptions),
-        (result) => ({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }));
+      own(effects, request.key, async () => {
+        await due(request.key);
+        return scheduleActivity<EffectResult>("executeEffect" satisfies keyof HostActivities, [request], activityOptions);
+      }, (result) => ({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }));
     }
     for (const request of plan.evaluateScripts) {
-      own(effects, request.key, () => scheduleActivity<EffectResult>("evaluateScript" satisfies keyof HostActivities,
-        [request], activityOptions),
-        (result) => ({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }));
+      own(effects, request.key, async () => {
+        await due(request.key);
+        return scheduleActivity<EffectResult>("evaluateScript" satisfies keyof HostActivities, [request], activityOptions);
+      }, (result) => ({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }));
     }
   };
 

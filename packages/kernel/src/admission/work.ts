@@ -189,17 +189,18 @@ export function handlerCount(fields: Envelope): string | null {
 }
 
 /**
- * The settings of the jobs an asynchronous continuation creates, on the element and on its loop's instances: CIB's
- * `camunda:exclusive` (`BpmnParse.java:4750-4752`) and `camunda:failedJobRetryTimeCycle`
- * (`DefaultFailedJobParseListener.java:158-178`). The kernel reads neither, so both are refused while carried (AD3); a
+ * Lean's `jobs`: the settings of the jobs an asynchronous continuation creates, on the element and on its loop's
+ * instances: CIB's `camunda:exclusive` (`BpmnParse.java:4750-4752`), which the kernel does not read and so refuses while
+ * carried (AD3), and `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`), refused where
+ * `admits` does not read it (`retryCycleAdmitted` in `admission/subscriptions.ts`, passed by `admission-registry.ts`); a
  * second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first.
  */
-export function jobs(fields: Envelope): string | null {
+export function jobs(admits: (text: string) => boolean, fields: Envelope): string | null {
   const loop = fields.multiInstance;
   const cycles = [fields.retryCycles, loop === null ? [] : loop.retryCycles];
   if (cycles.some((list) => list.length > 1)) return "job.retryCycleRepeated";
   if (fields.exclusive !== null || (loop !== null && loop.exclusive !== null)) return "job.exclusive";
-  if (cycles.some((list) => list.length > 0)) return "job.retryCycle";
+  if (cycles.some((list) => list.some((text) => !admits(text)))) return "job.retryCycle";
   return null;
 }
 
@@ -257,17 +258,19 @@ function deferredPosition(element: Element): string | null {
  * scope (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it, and
  * whose lifting widens `ctxRerunsOutputs` (CIB-LIM-0006) to an intermediate Event with outputs, which CIB admits
  * (`:4829`); then
- * the job settings in `jobs`' order; then an asynchronous continuation, refused as `asynchronous` names it for the
- * element's position (`job.asynchronous.<position>`).
+ * the job settings in `jobs`' order, a retry cycle refused where `admits` does not read it; then an asynchronous
+ * continuation, refused as `asynchronous` names it for the element's position (`job.asynchronous.<position>`).
  */
-export function eventEnvelope(asynchronous: string, finish: boolean, envelope: EventEnvelope): string | null {
+export function eventEnvelope(
+  admits: (text: string) => boolean, asynchronous: string, finish: boolean, envelope: EventEnvelope,
+): string | null {
   if (finish && envelope.outputs.length > 0) return "event.inputOutput.endOutput";
   if (envelope.inputs.length + envelope.outputs.length > 0) {
     return "event.inputOutput";
   }
   if (envelope.retryCycles.length > 1) return "job.retryCycleRepeated";
   if (envelope.exclusive !== null) return "job.exclusive";
-  if (envelope.retryCycles.length > 0) return "job.retryCycle";
+  if (envelope.retryCycles.some((text) => !admits(text))) return "job.retryCycle";
   if (envelope.asyncBefore || envelope.asyncAfter) return asynchronous;
   return null;
 }

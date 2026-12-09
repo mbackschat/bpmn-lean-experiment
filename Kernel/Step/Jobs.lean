@@ -40,12 +40,18 @@ def jobRun (failure : ContinuationFailure) (outcome : Outcome) (fail : Unit → 
     | .error (.semanticFailure .invariant _), _ | .error (.rejected _ _), _ | .error (.unsupported _), _
     | .error (.request _), _ | .ok _, _ => outcome
 
-/-- The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): one retry fewer
-(`lowered`), so its third failure opens its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`). -/
+/-- The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): the retries and due
+time its element's retry cycle gives a failed run (`failedRun`), without one a retry fewer, so its third failure opens
+its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`). -/
 def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (state : State) : Outcome :=
+  let fail (item : OpenItem) (retries : Option Nat) : Outcome :=
+    match failedRun (retryCycleOf ctx.program item.element) retries state.logicalTimeMs with
+    -- dynamic-only(mechanism PLAN:J): the run's due time counts from the input's logical time
+    | none => .error (.unsupported "job-retry-due")
+    | some (left, dueMs) => hooks.setJobRetries ctx item left dueMs state
   match itemDetail? ctx state data.occurrence (·.job), itemDetail? ctx state data.occurrence (·.timer) with
-  | some (item, job), _ => hooks.setJobRetries ctx item (lowered job.retries) state
-  | none, some (item, timer) => hooks.setJobRetries ctx item (lowered timer.retries) state
+  | some (item, job), _ => fail item job.retries
+  | none, some (item, timer) => fail item timer.retries
   | none, none => .error (.rejected "unknown-job")
 
 /-- A continuation an effect result reaches that cannot go on rolls back, or fails with a `model` cause; under a profile

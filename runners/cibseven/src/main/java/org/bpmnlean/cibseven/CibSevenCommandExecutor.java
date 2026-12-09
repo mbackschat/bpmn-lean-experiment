@@ -293,7 +293,9 @@ final class CibSevenCommandExecutor {
       throw new IllegalStateException("Timer job was not executable when the controlled clock reached its due date");
     }
     var before = timerJobs(job);
-    var retries = management.createJobQuery().jobId(job.jobId()).singleResult().getRetries();
+    var unfired = management.createJobQuery().jobId(job.jobId()).singleResult();
+    var retries = unfired.getRetries();
+    var first = unfired.getExceptionMessage() == null;
     try {
       CibSevenAuthentication.executeJob(engine, job.jobId());
     } catch (RuntimeException failure) {
@@ -304,7 +306,7 @@ final class CibSevenCommandExecutor {
         throw new IllegalStateException("A failing Timer job needs the scenario's options.incidents", failure);
       }
       var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
-      if (failed == null || failed.getRetries() != retries - 1) {
+      if (!lowered(failed, retries, first)) {
         throw new IllegalStateException("CIB did not decrement the failed Timer job", failure);
       }
       var followers = timerJobs(job).stream().filter(id -> !before.contains(id)).toList();
@@ -330,7 +332,9 @@ final class CibSevenCommandExecutor {
     }
     ClockUtil.setCurrentTime(new Date(logicalEpoch.getTime() + fire.firedAtMs()));
     var management = engine.getManagementService();
-    var before = management.createJobQuery().jobId(job.jobId()).singleResult().getRetries();
+    var unrun = management.createJobQuery().jobId(job.jobId()).singleResult();
+    var before = unrun.getRetries();
+    var first = unrun.getExceptionMessage() == null;
     try {
       CibSevenAuthentication.executeJob(engine, job.jobId());
     } catch (RuntimeException failure) {
@@ -339,7 +343,7 @@ final class CibSevenCommandExecutor {
         throw new IllegalStateException("A failing continuation job needs the scenario's options.incidents", failure);
       }
       var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
-      if (failed == null || failed.getRetries() != before - 1) {
+      if (!lowered(failed, before, first)) {
         throw new IllegalStateException("CIB did not decrement the failed continuation job", failure);
       }
     }
@@ -375,7 +379,9 @@ final class CibSevenCommandExecutor {
       return Execution.of(REJECTED);
     }
     var management = engine.getManagementService();
-    var initialRetries = management.createJobQuery().jobId(job.jobId()).singleResult().getRetries();
+    var unrun = management.createJobQuery().jobId(job.jobId()).singleResult();
+    var initialRetries = unrun.getRetries();
+    var first = unrun.getExceptionMessage() == null;
     Long retriesAfterFirstFailure = null;
     effects.arm(result.occurrence().elementId(), result.outcome());
     try {
@@ -383,9 +389,9 @@ final class CibSevenCommandExecutor {
         if (!incidentsEnabled) {
           throw new IllegalStateException("A technical failure needs the scenario's options.incidents");
         }
-        retriesAfterFirstFailure = failOnce(job, initialRetries);
+        retriesAfterFirstFailure = failOnce(job, initialRetries, first);
       } else {
-        retriesAfterFirstFailure = executeToCompletion(job, initialRetries);
+        retriesAfterFirstFailure = executeToCompletion(job, initialRetries, first);
       }
     } finally {
       effects.disarm();
@@ -401,7 +407,7 @@ final class CibSevenCommandExecutor {
             retriesAfterFirstFailure));
   }
 
-  private Long executeToCompletion(JobHandle job, int initialRetries) {
+  private Long executeToCompletion(JobHandle job, int initialRetries, boolean first) {
     var management = engine.getManagementService();
     Long retriesAfterFirstFailure = null;
     try {
@@ -417,14 +423,14 @@ final class CibSevenCommandExecutor {
           throw new IllegalStateException("A delivered result's failing continuation needs the scenario's options.incidents", failure);
         }
         var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
-        if (failed == null || failed.getRetries() != initialRetries - 1) {
+        if (!lowered(failed, initialRetries, first)) {
           throw failure;
         }
         requireIncidentAtZero(job, failed.getRetries());
         return (long) failed.getRetries();
       }
       var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
-      if (failed == null || failed.getRetries() != initialRetries - 1) {
+      if (!lowered(failed, initialRetries, first)) {
         throw new IllegalStateException("CIB did not retain and decrement the failed Service Task job", failure);
       }
       retriesAfterFirstFailure = (long) failed.getRetries();
@@ -441,14 +447,14 @@ final class CibSevenCommandExecutor {
    * (`DefaultJobRetryCmd`), opening its failed-job incident at zero; the retries left, or null when a boundary whose
    * Error code names the failure's exception class caught it and completed the job.
    */
-  private Long failOnce(JobHandle job, int before) {
+  private Long failOnce(JobHandle job, int before, boolean first) {
     var management = engine.getManagementService();
     try {
       CibSevenAuthentication.executeJob(engine, job.jobId());
     } catch (RuntimeException expected) {
       CibSevenEngineScenarioRunner.requireNoIntegrityViolation(expected);
       var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
-      if (failed == null || failed.getRetries() != before - 1) {
+      if (!lowered(failed, before, first)) {
         throw new IllegalStateException("CIB did not decrement the failed public job", expected);
       }
       requireIncidentAtZero(job, failed.getRetries());
@@ -460,6 +466,15 @@ final class CibSevenCommandExecutor {
       throw new IllegalStateException("A scripted technical failure neither failed nor completed the job");
     }
     return null;
+  }
+
+  /**
+   * Whether a failed run lowered the job's retries as CIB's `DefaultJobRetryCmd` does (`DefaultJobRetryCmd.java:94-123`):
+   * by one, or, on the job's first failure (no exception recorded before it) under a `camunda:failedJobRetryTimeCycle`,
+   * from the cycle's retries, which the model states and the canonical comparison holds the kernel's answer against.
+   */
+  private static boolean lowered(org.cibseven.bpm.engine.runtime.Job failed, int before, boolean first) {
+    return failed != null && (failed.getRetries() == before - 1 || first && failed.getRetries() >= 0);
   }
 
   /** A failed job without retries left carries exactly one failed-job incident, and one with retries left none. */

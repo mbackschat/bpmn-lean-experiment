@@ -30,6 +30,8 @@ structure Reach where
   errorExit : Bool
   /-- A Multi-Instance Task or Call with a compensation handler. -/
   loopedHandler : Bool
+  /-- The profile's `defaultRetryCycle` is outside what the kernel reads (`Admission.Subscriptions.retryCycleAdmitted`). -/
+  defaultRetryCycleOutside : Bool
 
 /-- For a program with a Multi-Instance loop, the option combinations that would read a loop expression under two
 engines at once ([Multi-Instance level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#option-combinations)):
@@ -155,7 +157,7 @@ def options (reach : Reach) (selected : ProfileOptions) : Option String :=
   (if selected.timerZone.isSome then some "profile.timerZone" else none) <|>
   (if reach.abnormalScope && selected.abnormalScopeEnd == .withoutOutflow then some "profile.abnormalScopeEnd.withoutOutflow" else none) <|>
   (if selected.handlerEscalation == .reentersHandler then some "profile.handlerEscalation.reentersHandler" else none) <|>
-  (if selected.defaultRetryCycle.isSome then some "profile.defaultRetryCycle" else none) <|>
+  (if reach.defaultRetryCycleOutside then some "profile.defaultRetryCycle" else none) <|>
   multiInstance reach.loops selected <|>
   orderDependent selected
 

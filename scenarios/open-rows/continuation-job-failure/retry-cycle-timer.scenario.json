@@ -1,0 +1,60 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-retry-cycle-timer",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "continuation-job-retry-cycle-timer",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/retry-cycle-timer.bpmn",
+    "sha256": "76b8420f7c014afa2999221540ac76fa14fc46a8da65e21ddfb74b0b90dbd491",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Wait_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-wait-1",
+      "occurrence": {
+        "processInstanceId": "Wait_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "logicalTimeMs": 2000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-wait-2",
+      "occurrence": {
+        "processInstanceId": "Wait_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "logicalTimeMs": 7000
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.6",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/util/ParseUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/DefaultFailedJobParseListener.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/calendar/DurationHelper.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/JobEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/SetJobRetriesCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/TimerEntity.java"
+    ]
+  }
+}

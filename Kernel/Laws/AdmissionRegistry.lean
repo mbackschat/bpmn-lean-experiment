@@ -61,7 +61,8 @@ theorem orderFree_of_admit {program : Program} (admitted : AdmissionRegistry.adm
     (invariant : program.options.branchSchedule = .orderInvariant) : OrderFree program.options := by
   let reach : Admission.Profile.Reach :=
     { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
-      loopedHandler := loopedHandler program }
+      loopedHandler := loopedHandler program
+      defaultRetryCycleOutside := !program.options.defaultRetryCycle.all Admission.Subscriptions.retryCycleAdmitted }
   refine orderFree_of_options (reach := reach) ?_ invariant
   have passed := findings_nil_of_admit admitted .options (by simp [Check.sequence])
   cases found : Admission.Profile.options reach program.options with

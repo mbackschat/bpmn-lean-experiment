@@ -99,7 +99,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
-  behind, bodyJobInstance, inValueDomain, lowered, messageTriggerChannel, type Ctx,
+  behind, bodyJobInstance, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
@@ -501,7 +501,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       return committed(openWork({
         tag: OpenKindTag.Effect,
         detail: {
-          protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null,
+          protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null, dueMs: null,
         },
       }, header, payload, occurrence, entered));
     }
@@ -515,7 +515,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
         tag: OpenKindTag.Effect,
         detail: {
           protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0,
-          send: null, issuer: issuer.value, retries: null,
+          send: null, issuer: issuer.value, retries: null, dueMs: null,
         },
       }, header, payload, occurrence, entered));
     }
@@ -812,12 +812,17 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
         // dynamic-only(mechanism PLAN:J): CIB fails the Multi-Instance body's job, which the kernel crosses (CIB-LIM-0145)
         return failed(FailureTag.Unsupported, "job.multiInstanceBody");
       }
-      // One failed run of the effect's job lowers its retries (`lowered`); the effect waits for its next run until none
-      // is left, when its incident opens as the next incident generation of the occurrence, so a command its issuer
-      // took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2).
-      const retries = lowered(detail.retries);
-      if (retries !== 0) return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: { ...detail, retries } }));
-      const effect = { ...detail, failures: detail.failures + 1, retries: 0 };
+      // One failed run of the effect's job lowers its retries and may move its next run (`failedRun`); the effect waits
+      // for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
+      // a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
+      // publishes generation 2).
+      const run = failedRun(retryCycleOf(ctx.program, item.element), detail.retries, state.logicalTimeMs);
+      // dynamic-only(mechanism PLAN:J): the run's due time counts from the input's logical time
+      if (run === null) return failed(FailureTag.Unsupported, "job-retry-due");
+      const [retries, dueMs] = run;
+      const next = { ...detail, retries, dueMs: dueMs ?? detail.dueMs };
+      if (retries !== 0) return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: next }));
+      const effect = { ...next, failures: detail.failures + 1 };
       const cancellable = ctx.program.options.incidentProcessCancellation;
       return committed(rekindItem(state, item.id, {
         tag: OpenKindTag.Incident,

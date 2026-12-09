@@ -650,8 +650,8 @@ structure ProfileOptions where
   startForm : StartForm := .refused
   initiator : Initiator := .refused
   structuredParameters : StructuredParameters := .refused
-  /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
-  admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
+  /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none or an empty
+  one (AD8, `Hooks.retryCycleOf`); admission refuses one outside what the kernel reads (`profile.defaultRetryCycle`). -/
   defaultRetryCycle : Option String := none
   /-- AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass, each on every
   element type outside its entry's `readOn`; every other is refused (`extension.retained`). The reader derives it from

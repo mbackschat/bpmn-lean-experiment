@@ -481,6 +481,7 @@ function waitJson(wait: OpenWait): JsonValue {
         arguments: bindingsToJson(view.effect.arguments),
         failures: view.effect.failures,
         retries: view.effect.retries,
+        dueMs: view.effect.dueMs,
       },
     }),
     ...(incident === null ? {} : { incident: { generation: incident[0], cancellable: incident[1] } }),

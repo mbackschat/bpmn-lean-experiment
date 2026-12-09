@@ -18,7 +18,9 @@ import {
   assertNever,
   compareStrings,
   mergeSort,
+  elementEnvelope,
   elementEvent,
+  elementGateway,
   elementScope,
   elementStart,
   eventPayloadCatch,
@@ -52,6 +54,10 @@ import {
   intClassWireName,
   valueNullType,
 } from "./il/types.js";
+import { retryCycle, retryDue, type RetryCycle } from "./il/timer.js";
+// The Timer lexemes reach the features through this hub, as Lean's `Kernel.Hooks` imports `Kernel.IL.Timer` publicly,
+// so `il/timer.ts` keeps five direct importers (guard 15).
+export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, successor } from "./il/timer.js";
 import {
   DeliveryTriggerTag,
   FailureTag,
@@ -473,7 +479,7 @@ export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Resu
 /**
  * Lean's `defaultJobRetries`: the retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), an
  * effect's included (`EffectDetail.retries`), under the default failed-job handling the profile environment pins
- * (CIB-CFG-0008), which no retry cycle changes (`job.retryCycle`).
+ * (CIB-CFG-0008), where no retry cycle sets them (`failedRun`).
  */
 export const defaultJobRetries = 3;
 
@@ -484,6 +490,43 @@ export const defaultJobRetries = 3;
  */
 export function lowered(retries: number | null): number {
   return Math.max((retries ?? defaultJobRetries) - 1, 0);
+}
+
+/**
+ * Lean's `retryCycleOf`: the retry cycle of the job an item on `element` stands for, the
+ * `camunda:failedJobRetryTimeCycle` CIB's `DefaultFailedJobParseListener` sets on its activity: a boundary's own, a
+ * Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads
+ * the profile's `defaultRetryCycle`. `null` is CIB's standard strategy, also for a text outside the subset.
+ */
+export function retryCycleOf(program: Program, element: ElementId): RetryCycle | null {
+  const texts = ((): readonly string[] => {
+    const boundary = programBoundary(program, element);
+    if (boundary !== null) return boundary[1].envelope.retryCycles;
+    const found = programElement(program, element);
+    if (found === null) return [];
+    const envelope = elementEnvelope(found);
+    if (envelope !== null) return envelope.multiInstance?.retryCycles ?? envelope.retryCycles;
+    const payload = elementEvent(found)?.[1] ?? elementGateway(found)?.[1] ?? elementStart(found)?.[1] ?? null;
+    return payload?.envelope.retryCycles ?? [];
+  })();
+  const first = texts[0];
+  const text = first === undefined || first.length === 0 ? program.options.defaultRetryCycle : first;
+  return text === null ? null : retryCycle(text);
+}
+
+/**
+ * Lean's `failedRun`: what a failed run leaves its job, a Timer's or an effect's, the retries left and, under a retry
+ * cycle, the due time of its next run (`DefaultJobRetryCmd.java:94-123`). Without a cycle the job loses one retry and
+ * keeps its due time; with one, its first failure (`retries === null`, CIB's `isFirstJobExecution`) starts from the
+ * cycle's retries, and the next run waits `retryDue`; `null` when that time is past `maxDeadlineMs`.
+ */
+export function failedRun(
+  cycle: RetryCycle | null, retries: number | null, nowMs: number,
+): readonly [number, number | null] | null {
+  if (cycle === null) return [lowered(retries), null];
+  const left = retries ?? cycle.retries;
+  const dueMs = retryDue(cycle, left, nowMs);
+  return dueMs === null ? null : [Math.max(left - 1, 0), dueMs];
 }
 
 /**
@@ -903,7 +946,7 @@ export interface Hooks {
    * Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`step/jobs.ts#jobFailure`)
    * and a retry of its incident raises (`step/inputs.ts`).
    */
-  readonly setJobRetries: (ctx: Ctx, item: OpenItem, retries: number, state: State) => Outcome;
+  readonly setJobRetries: (ctx: Ctx, item: OpenItem, retries: number, dueMs: number | null, state: State) => Outcome;
   /** Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. */
   readonly triggerActivity: (
     ctx: Ctx, header: Header, payload: ActivityPayload, item: OpenItem, fired: Fired, state: State) => Outcome;

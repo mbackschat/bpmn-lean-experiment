@@ -50,7 +50,7 @@ import {
   scriptSourceRefusal,
 } from "../il/types.js";
 import type { JuelNode } from "../il/types/juel.js";
-import { ClassifiedTag, TimerCode, TimerKind, classify, resolve } from "../il/timer.js";
+import { ClassifiedTag, TimerCode, TimerKind, classify, resolve, retryCycle } from "../il/timer.js";
 
 /** The static refusal of a Timer lexeme family; `il/timer.ts#dynamicCode` is its run-time twin. */
 function timerRefusal(code: TimerCode): string {
@@ -357,6 +357,16 @@ export function carried(subscription: Subscription): string | null {
   if (message !== null && message.messageRef !== null &&
     subscription.dataOutputs.some((output) => !itemRefEquals(output.itemRef, message.itemRef))) return "event.dataOutputItem";
   return null;
+}
+
+/**
+ * Lean's `retryCycleAdmitted`: whether the kernel reads a `camunda:failedJobRetryTimeCycle` text as CIB does
+ * (`retryCycle` in `il/timer.ts`, read at a failed run by `failedRun` in `hooks.ts`): an empty one, which reads the
+ * profile's `defaultRetryCycle`, or one inside the subset. Any other is refused (`job.retryCycle`,
+ * `profile.defaultRetryCycle`).
+ */
+export function retryCycleAdmitted(text: string): boolean {
+  return text.length === 0 || retryCycle(text) !== null;
 }
 
 /** Only a Message subscription writes what its delivery carries; any other trigger's outputs would be dropped. */

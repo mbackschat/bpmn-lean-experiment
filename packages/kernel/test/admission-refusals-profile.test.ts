@@ -89,9 +89,9 @@ export const rows: readonly Row[] = [
   },
   {
     code: "profile.defaultRetryCycle",
-    description: "an engine-wide default retry cycle, before the job model reads it (AD8)",
-    mutate: option({ defaultRetryCycle: "R3/PT5M" }),
-    control: option({ defaultRetryCycle: null }),
+    description: "an engine-wide default retry cycle outside what the kernel reads (AD8)",
+    mutate: option({ defaultRetryCycle: "${cycle}" }),
+    control: option({ defaultRetryCycle: "R3/PT5M" }),
   },
   {
     code: "profile.abnormalScopeEnd.withoutOutflow",

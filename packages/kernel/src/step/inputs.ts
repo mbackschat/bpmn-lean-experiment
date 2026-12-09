@@ -92,7 +92,7 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
         if (action.generation !== current) return stale();
         const view = openKindView(item.kind);
         if (view.incident !== null) return hooks.retryIncident(ctx, item, view.incident, state);
-        if (view.job !== null || view.timer !== null) return hooks.setJobRetries(ctx, item, action.retries, state);
+        if (view.job !== null || view.timer !== null) return hooks.setJobRetries(ctx, item, action.retries, null, state);
         return semanticFailure(SemanticCause.Invariant, "incident-without-failure");
       });
     case CommandActionTag.CancelIncidentProcess:

@@ -678,14 +678,14 @@ const rows: readonly Row[] = [
     control: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true }) })),
   },
   {
-    code: "job.retryCycle", description: "an asynchronous Task with a camunda:failedJobRetryTimeCycle",
-    mutate: withTask("manual", { asyncBefore: true, retryCycles: ["R3/PT10S"] }),
-    control: withTask("manual", { asyncBefore: true }),
+    code: "job.retryCycle", description: "an asynchronous Task whose camunda:failedJobRetryTimeCycle is an expression",
+    mutate: withTask("manual", { asyncBefore: true, retryCycles: ["${cycle}"] }),
+    control: withTask("manual", { asyncBefore: true, retryCycles: ["R3/PT10S"] }),
   },
   {
-    code: "job.retryCycle", description: "a loop whose instances have a camunda:failedJobRetryTimeCycle",
-    mutate: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true, retryCycles: ["PT1M,PT5M"] }) })),
-    control: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true }) })),
+    code: "job.retryCycle", description: "a loop whose instances' camunda:failedJobRetryTimeCycle lists a repeat",
+    mutate: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true, retryCycles: ["PT1M,R2/PT5M"] }) })),
+    control: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true, retryCycles: ["PT1M,PT5M"] }) })),
   },
   // Carried as written and refused under every profile (A1.3).
   {

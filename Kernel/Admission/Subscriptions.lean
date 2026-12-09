@@ -216,6 +216,11 @@ def carried (subscription : Subscription) : Option String :=
   else if (subscription.trigger.message?).any mismatched then some "event.dataOutputItem"
   else none
 
+/-- Whether the kernel reads a `camunda:failedJobRetryTimeCycle` text as CIB does (`Timer.retryCycle`, read at a failed
+run by `Hooks.failedRun`): an empty one, which reads the profile's `defaultRetryCycle`, or one inside the subset. Any
+other is refused (`job.retryCycle`, `profile.defaultRetryCycle`). -/
+def retryCycleAdmitted (text : String) : Bool := text.isEmpty || (Timer.retryCycle text).isSome
+
 /-- Only a Message subscription writes what its delivery carries; any other trigger's outputs would be dropped. -/
 def subscriptionOutputs (subscription : Subscription) : Option String :=
   if subscription.trigger.message?.isSome || subscription.outputs.isEmpty then none else some "event.outputs"

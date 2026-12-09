@@ -247,7 +247,7 @@ inductive Commands (hooks : Hooks) (ctx : Ctx) (state after : State) : Prop wher
       hooks.retryIncident ctx item detail state = .ok after →
       Commands hooks ctx state after
   | retryJob {item : OpenItem} {retries : Nat} :
-      item ∈ itemList state.openItems → hooks.setJobRetries ctx item retries state = .ok after →
+      item ∈ itemList state.openItems → hooks.setJobRetries ctx item retries none state = .ok after →
       Commands hooks ctx state after
   | cancelIncidentProcess :
       hooks.cancelIncidentProcess ctx state = .ok after → Commands hooks ctx state after

@@ -42,6 +42,8 @@ export interface Reach {
   readonly errorExit: boolean;
   /** A Multi-Instance Task or Call with a compensation handler. */
   readonly loopedHandler: boolean;
+  /** The profile's `defaultRetryCycle` is outside what the kernel reads (`retryCycleAdmitted`). */
+  readonly defaultRetryCycleOutside: boolean;
 }
 
 /**
@@ -177,7 +179,7 @@ export function options(reach: Reach, selected: ProfileOptions): string | null {
   if (selected.timerZone !== null) return "profile.timerZone";
   if (reach.abnormalScope && selected.abnormalScopeEnd === AbnormalScopeEnd.WithoutOutflow) return "profile.abnormalScopeEnd.withoutOutflow";
   if (selected.handlerEscalation === HandlerEscalation.ReentersHandler) return "profile.handlerEscalation.reentersHandler";
-  if (selected.defaultRetryCycle !== null) return "profile.defaultRetryCycle";
+  if (reach.defaultRetryCycleOutside) return "profile.defaultRetryCycle";
   const loops = multiInstance(reach.loops, selected);
   if (loops !== null) return loops;
   return orderDependent(selected);

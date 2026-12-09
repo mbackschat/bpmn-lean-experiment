@@ -226,7 +226,7 @@ function subscriptionData(program: Program, owner: Header, id: ElementId | null,
 function boundaryData(program: Program, host: Header, boundaries: readonly Boundary[]): string | null {
   for (const boundary of boundaries) {
     const refused = subscriptionData(program, host, host.parent, boundary.subscription) ??
-      Work.eventEnvelope("job.asynchronous.boundary", false, boundary.envelope);
+      Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.boundary", false, boundary.envelope);
     if (refused !== null) return refused;
   }
   return null;
@@ -461,7 +461,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
       return first(
         () => envelopeData(program, header, payload.envelope, workReceive(payload.work)?.dataOutputs ?? []),
         () => Work.handlerCount(payload.envelope),
-        () => Work.jobs(payload.envelope),
+        () => Work.jobs(Subscriptions.retryCycleAdmitted, payload.envelope),
         () => (call === null
           ? null
           : Data.mappings(program.options, [[site(program, header.id), copiedMappings(call.inputs)],
@@ -488,7 +488,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
       return first(
         () => envelopeData(program, header, payload.envelope, []),
         () => Work.handlerCount(payload.envelope),
-        () => Work.jobs(payload.envelope),
+        () => Work.jobs(Subscriptions.retryCycleAdmitted, payload.envelope),
         () => Scopes.scope(program, header, payload),
         () => handlerPlacement(program, header, payload.envelope, subProcess !== null),
         () => processEventSubProcess(header, payload),
@@ -517,10 +517,10 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
     }
     case ElementTag.Event:
       return FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
-        Work.eventEnvelope("job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
     case ElementTag.Gateway:
       return FlowAdmission.gateway(program, entry.payload) ??
-        Work.eventEnvelope("job.asynchronous.gateway", false, entry.payload.envelope);
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.gateway", false, entry.payload.envelope);
     case ElementTag.Start: {
       const subscription = entry.payload.subscription;
       return first(
@@ -534,7 +534,11 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
           ? null
           : Starts.start(program.options, subscriptionReading(program, header.id), header.parent !== null, subscription) ??
             subscriptionData(program, header, header.id, subscription)),
-        () => Work.eventEnvelope("job.asynchronous.start", false, entry.payload.envelope),
+        // A process-level start's job is no job the kernel fails (`timerStart` in `population/timers.ts`), so no cycle of
+        // it is read.
+        () => Work.eventEnvelope(
+          header.parent !== null ? Subscriptions.retryCycleAdmitted : (text: string) => text.length === 0,
+          "job.asynchronous.start", false, entry.payload.envelope),
         () => FlowAdmission.startFlows(program, header, entry.payload),
       );
     }
@@ -875,6 +879,8 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
     case Check.Options: return unlocated(Profile.options({
       abnormalScope: abnormalScope(program), loops: loops(program), errorExit: errorExit(program),
       loopedHandler: loopedHandler(program),
+      defaultRetryCycleOutside: program.options.defaultRetryCycle !== null &&
+        !Subscriptions.retryCycleAdmitted(program.options.defaultRetryCycle),
     }, program.options));
     case Check.Executable: return levelRefusals(program, (_, marked) => executable(marked));
     case Check.Declarations:

@@ -115,8 +115,8 @@ import {
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
   messageTriggerChannel, ctxPositionLe, disarm, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, successor,
 } from "../hooks.js";
-import { ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, successor } from "../il/timer.js";
 import { armed, conditionOf, evaluateItem, fireAll, predicateHolds, resolveContests } from "./subscriptions/conditions.js";
 import { payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
 
@@ -776,12 +776,13 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
 
 /**
  * Lean's `setJobRetries` (`Hooks.setJobRetries`): the job or Timer item keeps waiting with `retries` left, CIB's
- * `JobEntity#setRetries` (`JobEntity.java:312-330`): a fall to none opens its incident, as its next generation
+ * `JobEntity#setRetries` (`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's
+ * deadline is its job's due date): a fall to none opens its incident, as its next generation
  * (`failures`), whose cancellation the profile fixes now, as an effect incident's (`effectResult` in `feature/work.ts`);
  * a rise above none resolves it, and nothing holds a job's open (`incidentHeld`). A cycle Timer's first failure also
  * arms its next occurrence (`followUp`), on the subscription the Timer's element is, a boundary or a start Event.
  */
-export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, state: State): Outcome {
+export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: number | null, state: State): Outcome {
   const view = openKindView(item.kind);
   const job = view.job;
   if (job !== null) {
@@ -791,6 +792,7 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, state: 
       detail: {
         ...job,
         retries,
+        dueMs: dueMs ?? job.dueMs,
         incidentHeld: false,
         failures: opens ? job.failures + 1 : job.failures,
         cancellable: opens ? ctx.program.options.incidentProcessCancellation : job.cancellable,
@@ -804,6 +806,7 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, state: 
     tag: OpenKindTag.Timer,
     detail: {
       ...timer,
+      deadlineMs: dueMs ?? timer.deadlineMs,
       retries,
       failures: opens ? timer.failures + 1 : timer.failures,
       cancellable: opens ? ctx.program.options.incidentProcessCancellation : timer.cancellable,

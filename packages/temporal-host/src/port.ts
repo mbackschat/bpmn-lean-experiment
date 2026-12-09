@@ -41,7 +41,9 @@ export interface Binding {
 /**
  * `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation and one
  * run left. `retries` is the runs of its job left once one failed, `null` before the first failure: each failed run is
- * an input of its own, after which the effect waits for its next run, so the pair names one run.
+ * an input of its own, after which the effect waits for its next run, so the pair names one run. `dueMs` is the
+ * logical time that run is due at once a retry cycle moved it (`camunda:failedJobRetryTimeCycle`), `null` when it is
+ * due at once: CIB's job executor acquires no job before its due date.
  */
 export interface EffectView {
   readonly protocol: string;
@@ -49,6 +51,7 @@ export interface EffectView {
   readonly arguments: readonly Binding[];
   readonly failures: number;
   readonly retries: number | null;
+  readonly dueMs: number | null;
 }
 
 export interface IncidentView {

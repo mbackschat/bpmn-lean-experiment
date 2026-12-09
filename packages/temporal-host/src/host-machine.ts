@@ -43,12 +43,17 @@ export interface TimerArm {
   readonly deadlineMs: number;
 }
 
+/**
+ * `notBeforeMs` names, by key, the started Activities whose run a retry cycle moved (`EffectView.dueMs`): the host starts
+ * each no earlier than that time, so the Activity's request stays the run's identity alone.
+ */
 export interface HostPlan {
   readonly armTimers: readonly TimerArm[];
   readonly cancelTimers: readonly string[];
   readonly startEffects: readonly EffectRequest[];
   readonly evaluateScripts: readonly ScriptRequest[];
   readonly cancelEffects: readonly string[];
+  readonly notBeforeMs: Readonly<Record<string, number>>;
 }
 
 /** The timers and Activities the host owns now, by key; an Activity whose result is queued is still live. */
@@ -86,9 +91,11 @@ export function planHost(
     wait.deadlineMs === undefined ? [] : [{ key: timerKey(wait.id, wait.deadlineMs), timer: wait.id, deadlineMs: wait.deadlineMs }]);
   const effects: EffectRequest[] = [];
   const scripts: ScriptRequest[] = [];
+  const due: Record<string, number> = {};
   for (const wait of view.openWaits) {
     if (wait.effect === undefined) continue;
     const key = effectKey(wait.id, wait.effect.failures, wait.effect.retries);
+    if (wait.effect.dueMs !== null) due[key] = wait.effect.dueMs;
     const script = scriptOf(wait);
     if (script === null) {
       effects.push({
@@ -107,12 +114,14 @@ export function planHost(
   const effectKeys = new Set([...effects, ...scripts].map((effect) => effect.key));
   const fresh = <T extends { readonly key: string }>(work: readonly T[]): T[] =>
     startEffects ? work.filter((entry) => !live.effects.has(entry.key)) : [];
+  const started = [...fresh(effects), ...fresh(scripts)].map((entry) => entry.key).filter((key) => key in due);
   return {
     armTimers: timers.filter((timer) => !live.timers.has(timer.key)),
     cancelTimers: [...live.timers].filter((key) => !timerKeys.has(key)),
     startEffects: fresh(effects),
     evaluateScripts: fresh(scripts),
     cancelEffects: [...live.effects].filter((key) => !effectKeys.has(key)),
+    notBeforeMs: Object.fromEntries(started.map((key) => [key, due[key]!])),
   };
 }
 

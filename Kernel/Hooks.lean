@@ -4,6 +4,7 @@ public import Kernel.State
 public import Kernel.State.Crossing
 public import Kernel.State.Removal
 public import Kernel.State.Summarized
+public import Kernel.IL.Timer
 
 /-! # Kernel hooks
 
@@ -252,13 +253,47 @@ def Ctx.recordedIssuer (ctx : Ctx) (state : State) (behind : Bool) : Except Fail
     else .ok (some issuer)
 
 /-- The retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), an effect's included
-(`EffectDetail.retries`), under the default failed-job handling the profile environment pins (CIB-CFG-0008), which no
-retry cycle changes (`job.retryCycle`). -/
+(`EffectDetail.retries`), under the default failed-job handling the profile environment pins (CIB-CFG-0008), where no
+retry cycle sets them (`failedRun`). -/
 def defaultJobRetries : Nat := 3
 
 /-- One retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure: what one failed run of a job, a
 Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
 def lowered (retries : Option Nat) : Nat := retries.getD defaultJobRetries - 1
+
+/-- The retry cycle of the job an item on `element` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
+`DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own, a
+Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads the
+profile's `defaultRetryCycle`. `none` is CIB's standard strategy, also for a text outside the subset, which admission
+refuses (`job.retryCycle`). -/
+def retryCycleOf (program : Program) (element : ElementId) : Option Timer.RetryCycle :=
+  let texts := match program.boundary? element with
+    | some (_, boundary) => boundary.envelope.retryCycles
+    | none => match program.element? element with
+      | none => []
+      | some found =>
+        match found.envelope?, found.event?, found.gateway?, found.start? with
+        | some envelope, _, _, _ => (envelope.multiInstance.map MultiInstance.retryCycles).getD envelope.retryCycles
+        | none, some (_, payload), _, _ => payload.envelope.retryCycles
+        | none, none, some (_, payload), _ => payload.envelope.retryCycles
+        | none, none, none, some (_, payload) => payload.envelope.retryCycles
+        | none, none, none, none => []
+  let text := match texts with
+    | text :: _ => if text.isEmpty then program.options.defaultRetryCycle else some text
+    | [] => program.options.defaultRetryCycle
+  text.bind Timer.retryCycle
+
+/-- What a failed run leaves its job, a Timer's or an effect's: the retries left and, under a retry cycle, the due time
+of its next run, as CIB's `DefaultJobRetryCmd` (`DefaultJobRetryCmd.java:94-123`). Without a cycle the job loses one
+retry and keeps its due time (`lowered`). With one, its first failure, where no run failed before (`retries = none`,
+CIB's `isFirstJobExecution`), starts from the cycle's retries, and the next run waits `Timer.retryDue`; `none` when that
+time is past `Timer.maxDeadlineMs`. -/
+def failedRun (cycle : Option Timer.RetryCycle) (retries : Option Nat) (nowMs : Nat) : Option (Nat × Option Nat) :=
+  match cycle with
+  | none => some (lowered retries, none)
+  | some cycle =>
+    let left := retries.getD cycle.retries
+    (Timer.retryDue cycle left nowMs).map fun dueMs => (left - 1, some dueMs)
 
 /-- Whether the order position `a` comes no later than `b` in the closure in progress (DC13): every site that orders
 open items or other positions reads this. -/
@@ -528,8 +563,8 @@ structure Hooks where
   /-- Work: cancel the process of an open incident; `Step.command` checked its generation and that it is cancellable. -/
   cancelIncidentProcess : Ctx → State → Outcome := fun _ => refuse "cancelIncidentProcess"
   /-- Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`Step.jobFailure`) and a
-  retry of its incident raises (`Step.command`). -/
-  setJobRetries : Ctx → OpenItem → Nat → State → Outcome := fun _ _ _ => refuse "setJobRetries"
+  retry of its incident raises (`Step.command`), and the due time a retry cycle moves it to (`failedRun`). -/
+  setJobRetries : Ctx → OpenItem → Nat → Option Nat → State → Outcome := fun _ _ _ _ => refuse "setJobRetries"
   /-- Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. -/
   triggerActivity : Ctx → Header → ActivityPayload → OpenItem → Fired → State → Outcome :=
     fun _ _ _ _ _ => refuse "triggerActivity"

@@ -106,7 +106,9 @@ structure Issuer where
 `issuer` is the issuer of the unit that opened it (`Ctx.recordedIssuer`), as CIB runs a synchronous delegate and its
 continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
 `retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, none before the first
-failure, when the job has `defaultJobRetries` (`Feature.Work.effectResult`). -/
+failure, when the job has `defaultJobRetries` or its retry cycle's (`Feature.Work.effectResult`), and `dueMs` the time
+its next run is due once a retry cycle moved it (`failedRun`), which only the host reads, to start that run no earlier.
+-/
 structure EffectDetail where
   protocol : String
   operation : String
@@ -115,6 +117,7 @@ structure EffectDetail where
   send : Option SendDescriptor := none
   issuer : Option Issuer := none
   retries : Option Nat := none
+  dueMs : Option Nat := none
 
 /-- Whether a process instance or a job is suspended: CIB excludes a suspended execution from Signal broadcast and
 Message correlation and acquires no suspended job (`EventSubscription.xml:144,155,170`,

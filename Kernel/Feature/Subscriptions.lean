@@ -1,7 +1,6 @@
 module
 
 public import Kernel.Hooks
-public import Kernel.IL.Timer
 public import Kernel.Feature.Subscriptions.Conditions
 public import Kernel.Feature.Subscriptions.Delivery
 
@@ -424,22 +423,23 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
     else .error (.semanticFailure .invariant "job-arrival-elsewhere")
 
 /-- `Hooks.setJobRetries`: the job or Timer item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
-(`JobEntity.java:312-330`): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
+(`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's deadline is its job's due
+date): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
 `TimerDetail.failures`), whose cancellation the profile fixes now, as an effect incident's (`Feature.Work.effectResult`);
 a rise above none resolves it, and nothing holds a job's open (`JobDetail.incidentHeld`). A cycle Timer's first failure
 also arms its next occurrence (`followUp`), on the subscription the Timer's element is, a boundary or a start Event. -/
-def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (state : State) : Outcome :=
+def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (dueMs : Option Nat) (state : State) : Outcome :=
   match item.kind.view.job, item.kind.view.timer with
   | some job, _ =>
     let opens := retries == 0 && job.retries != some 0
     .ok (state.rekindItem item.id (.job { job with
-      retries := some retries, incidentHeld := false
+      retries := some retries, dueMs := dueMs.getD job.dueMs, incidentHeld := false
       failures := if opens then job.failures + 1 else job.failures
       cancellable := if opens then ctx.program.options.incidentProcessCancellation else job.cancellable }))
   | none, some timer =>
     let opens := retries == 0 && timer.retries != some 0
     let failed : OpenKind := .timer { timer with
-      retries := some retries
+      deadlineMs := dueMs.getD timer.deadlineMs, retries := some retries
       failures := if opens then timer.failures + 1 else timer.failures
       cancellable := if opens then ctx.program.options.incidentProcessCancellation else timer.cancellable }
     match followUp timer with

@@ -63,6 +63,13 @@ test("a failed run of an effect's job leaves its next run as a new Activity", ()
   assert.equal(next.startEffects[0]!.key, machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 2));
 });
 
+test("an effect's run that a retry cycle moved starts no earlier than its due time; an undue run starts at once", () => {
+  const due = machine.planHost(views.effectFailedRunDue, nothingLive, noScripts, true);
+  const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 1);
+  assert.deepEqual([due.startEffects.map((request) => request.key), due.notBeforeMs], [[key], { [key]: 61_000 }]);
+  assert.deepEqual(machine.planHost(views.effectFailedRun, nothingLive, noScripts, true).notBeforeMs, {});
+});
+
 test("a timer wait arms one durable timer keyed by occurrence and deadline; command and user waits arm nothing", () => {
   const plan = machine.planHost(views.boundedTask, nothingLive, noScripts, true);
   const deadline = views.boundedTask.openWaits[1]!;
@@ -90,7 +97,7 @@ test("a deadline that cancels an effect occurrence withdraws its Activity and it
 
 test("a delivery wait needs no host work", () => {
   const plan = machine.planHost(views.messageOpen, nothingLive, noScripts, true);
-  assert.deepEqual(plan, { armTimers: [], cancelTimers: [], startEffects: [], evaluateScripts: [], cancelEffects: [] });
+  assert.deepEqual(plan, { armTimers: [], cancelTimers: [], startEffects: [], evaluateScripts: [], cancelEffects: [], notBeforeMs: {} });
 });
 
 test("a Script Task's effect is evaluated, with the effect's arguments as its read-only context", () => {

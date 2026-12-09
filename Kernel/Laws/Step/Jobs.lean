@@ -81,13 +81,19 @@ theorem rejected_jobRun {failure : ContinuationFailure} {outcome : Outcome} {fai
 /-- A committed job failure set the retries of the open job or Timer item the firing addresses (`Hooks.setJobRetries`). -/
 theorem jobFailure_ok {hooks : Hooks} {ctx : Ctx} {data : TimerInput} {state after : State}
     (ran : jobFailure hooks ctx data state = .ok after) :
-    ∃ item retries, ((∃ job, itemDetail? ctx state data.occurrence (·.job) = some (item, job)) ∨
+    ∃ item retries dueMs, ((∃ job, itemDetail? ctx state data.occurrence (·.job) = some (item, job)) ∨
       ∃ timer, itemDetail? ctx state data.occurrence (·.timer) = some (item, timer)) ∧
-      hooks.setJobRetries ctx item retries state = .ok after := by
+      hooks.setJobRetries ctx item retries dueMs state = .ok after := by
   unfold jobFailure at ran
   split at ran
-  · exact ⟨_, _, .inl ⟨_, ‹_›⟩, ran⟩
-  · exact ⟨_, _, .inr ⟨_, ‹_›⟩, ran⟩
+  · dsimp only at ran
+    split at ran
+    · cases ran
+    · exact ⟨_, _, _, .inl ⟨_, ‹_›⟩, ran⟩
+  · dsimp only at ran
+    split at ran
+    · cases ran
+    · exact ⟨_, _, _, .inr ⟨_, ‹_›⟩, ran⟩
   · simp at ran
 
 end Kernel.Laws.Step

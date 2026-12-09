@@ -1,0 +1,108 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-retry-cycle-job",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "continuation-job-retry-cycle-job",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/retry-cycle-job.bpmn",
+    "sha256": "ba0f07e4692bf242a1ed3db4e1f6c845973b2cba2f3b882d6cb0752b88ae058b",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Prepare_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-prepare-job-1",
+      "occurrence": {
+        "processInstanceId": "Prepare_1",
+        "elementId": "Prepare",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-prepare-job-early",
+      "occurrence": {
+        "processInstanceId": "Prepare_1",
+        "elementId": "Prepare",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-prepare-job-2",
+      "occurrence": {
+        "processInstanceId": "Prepare_1",
+        "elementId": "Prepare",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 10000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-prepare-job-3",
+      "occurrence": {
+        "processInstanceId": "Prepare_1",
+        "elementId": "Prepare",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 30000
+    },
+    {
+      "kind": "command",
+      "commandId": "retry-prepare-1",
+      "occurrence": {
+        "processInstanceId": "Prepare_1",
+        "elementId": "Prepare",
+        "activation": 1,
+        "role": "job"
+      },
+      "action": {
+        "kind": "retryIncident",
+        "generation": 1
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-prepare-job-4",
+      "occurrence": {
+        "processInstanceId": "Prepare_1",
+        "elementId": "Prepare",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 50000
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/util/ParseUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/DefaultFailedJobParseListener.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/calendar/DurationHelper.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/JobEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/SetJobRetriesCmd.java"
+    ]
+  }
+}

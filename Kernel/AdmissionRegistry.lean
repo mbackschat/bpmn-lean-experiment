@@ -116,7 +116,8 @@ data. -/
 def boundaryData (program : Program) (host : Header) (boundaries : List Boundary) : Option String :=
   boundaries.findSome? fun boundary =>
     subscriptionData program host host.parent boundary.subscription <|>
-      Admission.Work.eventEnvelope "job.asynchronous.boundary" false boundary.envelope
+      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted "job.asynchronous.boundary" false
+        boundary.envelope
 
 /-- An element's own data: its envelope's mappings and its Call's, each at its site, and the outputs it writes in its
 scope, which `counterTarget` checks after `activityLoop` has refused a looping element's own outputs. A looping
@@ -283,7 +284,7 @@ compensation handlers: its Compensation throws and Cancel Ends. -/
 def kindChecks (program : Program) (throws : List Element) : Element → Option String
   | .activity header payload =>
     envelopeData program header payload.envelope ((payload.work.receive?.map (·.dataOutputs)).getD []) <|>
-      Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
+      Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs Admission.Subscriptions.retryCycleAdmitted payload.envelope <|>
       (payload.work.call?.bind fun work =>
         Admission.Data.mappings program.options [(site program (some header.id), copiedMappings work.inputs),
           (site program (some header.id), copiedMappings work.outputs)] <|>
@@ -303,7 +304,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Scopes.boundaryDependency program header payload.envelope
   | .scope header payload =>
     envelopeData program header payload.envelope [] <|>
-      Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
+      Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs Admission.Subscriptions.retryCycleAdmitted payload.envelope <|>
       Admission.Scopes.scope program header payload <|>
       handlerPlacement program header payload.envelope (Admission.Scopes.eventSubProcess? payload).isSome <|>
       processEventSubProcess header payload <|>
@@ -334,10 +335,12 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
             (cancelSite program header) payload.placement record payload.alternativeThrows
         | .linkCatch _ => Admission.Flow.link program header payload
         | .linkThrow _ => Admission.Flow.link program header payload) <|>
-      Admission.Work.eventEnvelope "job.asynchronous.event" (payload.placement == .finish) payload.envelope
+      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted "job.asynchronous.event"
+        (payload.placement == .finish) payload.envelope
   | .gateway _ payload =>
     Admission.Flow.gateway program payload <|>
-      Admission.Work.eventEnvelope "job.asynchronous.gateway" false payload.envelope
+      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted "job.asynchronous.gateway" false
+        payload.envelope
   | .start header payload =>
     Admission.Work.startExtensions program.options
         { processLevel := header.parent.isNone, called := program.inCalledProcess header.id
@@ -347,7 +350,10 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Scopes.subProcessStart program header payload <|> (payload.subscription.bind fun subscription =>
         Admission.Subscriptions.start program.options (subscriptionReading program (some header.id)) header.parent.isSome subscription <|>
           subscriptionData program header (some header.id) subscription) <|>
-      Admission.Work.eventEnvelope "job.asynchronous.start" false payload.envelope <|>
+      -- A process-level start's job is no job the kernel fails (`Population.timerStart`), so no cycle of it is read.
+      Admission.Work.eventEnvelope
+        (if header.parent.isSome then Admission.Subscriptions.retryCycleAdmitted else String.isEmpty)
+        "job.asynchronous.start" false payload.envelope <|>
       Admission.Flow.startFlows program header payload
 
 /-- An element's own check: its origin's (`Admission.Data.origin`), which every kind shares, then its kind's
@@ -563,7 +569,9 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
   | .membership => unlocated (Admission.Scopes.membership program)
   | .options => unlocated (Admission.Profile.options
       { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
-        loopedHandler := loopedHandler program } program.options)
+        loopedHandler := loopedHandler program
+        defaultRetryCycleOutside := !program.options.defaultRetryCycle.all Admission.Subscriptions.retryCycleAdmitted }
+      program.options)
   | .executable => levelRefusals program fun _ marked => AdmissionRegistry.executable marked
   | .declarations => located (program.declarations ++ program.processes.flatMap (·.declarations)) (·.id) Admission.Data.declaration
   | .retainedExtensions => program.retainedExtensions.filterMap fun extension =>

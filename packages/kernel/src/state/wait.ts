@@ -136,7 +136,9 @@ export interface Issuer {
  * is the issuer of the unit that opened it (`ctxRecordedIssuer`), as CIB runs a synchronous delegate and its
  * continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
  * `retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, `null` before the first
- * failure, when the job has `defaultJobRetries` (`effectResult` in `feature/work.ts`).
+ * failure, when the job has `defaultJobRetries` or its retry cycle's (`effectResult` in `feature/work.ts`), and `dueMs`
+ * the time its next run is due once a retry cycle moved it (`failedRun`), which only the host reads, to start that run
+ * no earlier.
  */
 export interface EffectDetail {
   readonly protocol: string;
@@ -146,6 +148,7 @@ export interface EffectDetail {
   readonly send: SendDescriptor | null;
   readonly issuer: Issuer | null;
   readonly retries: number | null;
+  readonly dueMs: number | null;
 }
 
 /**

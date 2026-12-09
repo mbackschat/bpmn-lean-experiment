@@ -67,7 +67,7 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         else if generation != current then stale
         else match item.kind.view.incident, item.kind.view.job, item.kind.view.timer with
           | some detail, _, _ => hooks.retryIncident ctx item detail state
-          | none, some _, _ | none, none, some _ => hooks.setJobRetries ctx item retries state
+          | none, some _, _ | none, none, some _ => hooks.setJobRetries ctx item retries none state
           | none, none, none => .error (.semanticFailure .invariant "incident-without-failure")
       | .cancelIncidentProcess generation => incident fun _ current cancellable =>
         if generation != current then stale

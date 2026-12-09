@@ -91,15 +91,16 @@ def handlerCount (envelope : Envelope) : Option String :=
   if envelope.compensationHandlers.length > 1 then some "compensation.handlerCount" else none
 
 /-- The settings of the jobs an asynchronous continuation creates, on the element and on its loop's instances: CIB's
-`camunda:exclusive` (`BpmnParse.java:4750-4752`) and `camunda:failedJobRetryTimeCycle`
-(`DefaultFailedJobParseListener.java:158-178`). The kernel reads neither, so both are refused while carried (AD3); a
-second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first. -/
-def jobs (envelope : Envelope) : Option String :=
+`camunda:exclusive` (`BpmnParse.java:4750-4752`), which the kernel does not read and so refuses while carried (AD3), and
+`camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`), refused where `admits` does not read it
+(`Admission.Subscriptions.retryCycleAdmitted`, which `Kernel.AdmissionRegistry` passes, as no admission module imports
+another); a second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first. -/
+def jobs (admits : String → Bool) (envelope : Envelope) : Option String :=
   let loopExclusive := (envelope.multiInstance.bind (·.exclusive)).isSome
   let cycles := [envelope.retryCycles, (envelope.multiInstance.map (·.retryCycles)).getD []]
   if cycles.any (·.length > 1) then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome || loopExclusive then some "job.exclusive"
-  else if cycles.any (!·.isEmpty) then some "job.retryCycle"
+  else if cycles.any (·.any (!admits ·)) then some "job.retryCycle"
   else none
 
 /-- The first position of the element whose mark no job stands for (`marks` in `Kernel.State.Crossing`): a
@@ -141,14 +142,15 @@ while carried (AD3): an End's output parameters, which CIB refuses at deployment
 (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable scope
 (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it, and whose
 lifting widens `Ctx.rerunsOutputs` (CIB-LIM-0006) to an intermediate Event with outputs, which CIB admits (`:4829`);
-then the job settings in `jobs`' order; then an asynchronous continuation, refused as `asynchronous` names it for the
-element's position (`job.asynchronous.<position>`). -/
-def eventEnvelope (asynchronous : String) (finish : Bool) (envelope : EventEnvelope) : Option String :=
+then the job settings in `jobs`' order, a retry cycle refused where `admits` does not read it; then an asynchronous
+continuation, refused as `asynchronous` names it for the element's position (`job.asynchronous.<position>`). -/
+def eventEnvelope (admits : String → Bool) (asynchronous : String) (finish : Bool) (envelope : EventEnvelope) :
+    Option String :=
   if finish && !envelope.outputs.isEmpty then some "event.inputOutput.endOutput"
   else if !(envelope.inputs.isEmpty && envelope.outputs.isEmpty) then some "event.inputOutput"
   else if envelope.retryCycles.length > 1 then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome then some "job.exclusive"
-  else if !envelope.retryCycles.isEmpty then some "job.retryCycle"
+  else if envelope.retryCycles.any (!admits ·) then some "job.retryCycle"
   else if envelope.asyncBefore || envelope.asyncAfter then some asynchronous
   else none
 

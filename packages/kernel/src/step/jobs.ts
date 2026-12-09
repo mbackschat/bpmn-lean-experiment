@@ -6,9 +6,9 @@
  */
 import { ContinuationFailure, assertNever, type Program } from "../il/types.js";
 import {
-  EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, failed, type EffectInput, type Outcome, type State, type TimerInput,
+  EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, failed, type EffectInput, type OpenItem, type Outcome, type State, type TimerInput,
 } from "../state.js";
-import { crossed, itemDetailOf, lowered, type Ctx, type Hooks } from "../hooks.js";
+import { crossed, failedRun, itemDetailOf, retryCycleOf, type Ctx, type Hooks } from "../hooks.js";
 
 /**
  * `outcome`, unless it rolls back or fails with a `Model` cause after `state` crossed a transaction boundary: CIB commits
@@ -74,14 +74,20 @@ export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: () 
 }
 
 /**
- * The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): one retry fewer, counted
- * from `defaultJobRetries` before its first failure, so its third failure opens its incident (`jobIncidentOpen`,
- * `timerIncidentOpen`).
+ * The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): the retries and due time
+ * its element's retry cycle gives a failed run (`failedRun`), without one a retry fewer, so its third failure opens its
+ * incident (`jobIncidentOpen`, `timerIncidentOpen`).
  */
 export function jobFailure(hooks: Hooks, ctx: Ctx, data: TimerInput, state: State): Outcome {
+  const fail = (item: OpenItem, retries: number | null): Outcome => {
+    const run = failedRun(retryCycleOf(ctx.program, item.element), retries, state.logicalTimeMs);
+    // dynamic-only(mechanism PLAN:J): the run's due time counts from the input's logical time
+    if (run === null) return failed(FailureTag.Unsupported, "job-retry-due");
+    return hooks.setJobRetries(ctx, item, run[0], run[1], state);
+  };
   const job = itemDetailOf(ctx, state, data.occurrence, (view) => view.job);
-  if (job !== null) return hooks.setJobRetries(ctx, job[0], lowered(job[1].retries), state);
+  if (job !== null) return fail(job[0], job[1].retries);
   const timer = itemDetailOf(ctx, state, data.occurrence, (view) => view.timer);
-  if (timer !== null) return hooks.setJobRetries(ctx, timer[0], lowered(timer[1].retries), state);
+  if (timer !== null) return fail(timer[0], timer[1].retries);
   return failed(FailureTag.Rejected, "unknown-job");
 }
