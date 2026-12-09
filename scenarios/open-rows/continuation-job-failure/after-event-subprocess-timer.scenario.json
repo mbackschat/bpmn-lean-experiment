@@ -1,0 +1,82 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-after-event-subprocess-timer",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "continuation-job-event-subprocess-timer",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/after-event-subprocess-timer.bpmn",
+    "sha256": "2dda082979e92bd5c6453ad5bfc07c66cbe245c747d33799894cc0f9c3cea569",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Review_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-tick-1",
+      "occurrence": {
+        "processInstanceId": "Review_1",
+        "elementId": "Tick",
+        "activation": 1
+      },
+      "logicalTimeMs": 10000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-tick-1-again",
+      "occurrence": {
+        "processInstanceId": "Review_1",
+        "elementId": "Tick",
+        "activation": 1
+      },
+      "logicalTimeMs": 10000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-tick-1-third",
+      "occurrence": {
+        "processInstanceId": "Review_1",
+        "elementId": "Tick",
+        "activation": 1
+      },
+      "logicalTimeMs": 10000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-tick-2",
+      "occurrence": {
+        "processInstanceId": "Review_1",
+        "elementId": "Tick",
+        "activation": 2
+      },
+      "logicalTimeMs": 20000
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.6",
+      "BPMN 2.0.2 §13.5.4",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/TimerEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/JobEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/FailedJobListener.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ExclusiveGatewayActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/RepeatingFailedJobListener.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/TimerStartEventSubprocessJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/TimerDeclarationImpl.java"
+    ]
+  }
+}
