@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { serviceWork } from "./admission-refusal-support.ts";
+import { mapping, serviceWork, simpleBoolean } from "./admission-refusal-support.ts";
 import { decodeProgram, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
 
 type Json = Record<string, unknown>;
@@ -263,4 +263,45 @@ test("an asyncAfter job's incident stands on the ended, marked Activity's job, a
   assert.deepEqual(rows.map(([id, outcome, wait]) => [id, outcome, wait?.["id"], detailOf(wait)?.["kind"]]), [
     ["run-1", "committed", job, "job"], ["run-2", "committed", job, "job"], ["run-3", "committed", job, "incident"],
   ]);
+});
+
+test("an effect result whose continuation fails with a model cause fails the effect under the job-failure reading, as a rollback does", () => {
+  // `Task`'s output parameter writes `nowhere`, which no scope declares, under `UndeclaredWrite.refused`:
+  // `undeclared-write`, a `model` cause, which CIB's job executor treats as any other exception of the job
+  // (`ExecuteJobHelper.java:56-64`).
+  const service = program(["Task", "Choice"], { before: false, after: false }) as Json & { elements: Json[] };
+  const absent = mapping("nowhere", simpleBoolean());
+  const reading = (continuationFailure: string): Json => ({
+    ...service,
+    options: { ...(service["options"] as Json), technicalFailure: "incident", errorPathOutputs: "mapped", continuationFailure, incidentProcessCancellation: true },
+    elements: service.elements.map((element) => {
+      const activity = element["activity"] as Json | undefined;
+      if (activity === undefined) return element;
+      const payload = activity["payload"] as Json;
+      return { activity: { ...activity, payload: { ...payload, work: serviceWork(), envelope: { ...(payload["envelope"] as Json), outputs: [absent] } } } };
+    }),
+  });
+  const effect = { processInstanceId: instance, elementId: "Task", activation: 1 };
+  /** The result command's trace entry and, after it, `Task`'s open wait's detail kind. */
+  const answer = (json: Json, outcome: Json): unknown[] => {
+    const stimuli = [scenario.stimuli[0], { kind: "effectResult", commandId: "result", occurrence: effect, outcome }];
+    const trace = (runScenario(json, { ...scenario, stimuli }) as { trace: Json[] }).trace;
+    const at = trace.findIndex((entry) => entry["commandId"] === "result");
+    const waits = trace[at + 1]?.["kind"] === "state" ? (trace[at + 1]!["openWaits"] as Json[]) : [];
+    return [trace[at]?.["outcome"], trace[at]?.["code"], detailOf(waits.find((wait) => (wait["id"] as Json)["elementId"] === "Task"))?.["kind"]];
+  };
+  const success = { kind: "success", outputs: [] };
+  const business = { kind: "businessFailure", code: "E", message: "e", outputs: [] };
+  assert.deepEqual(answer(reading("incident"), success), ["committed", undefined, "incident"]);
+  assert.deepEqual(answer(reading("incident"), business), ["committed", undefined, "incident"]);
+  assert.deepEqual(answer(reading("rolledBack"), success), ["semanticFailure", "undeclared-write", "effect"]);
+});
+
+test("a job fires only at its due time, as a Timer does: another time is not due, a later wake commits", () => {
+  // The CIB runner executes a job only at its due date (`CibSevenCommandExecutor.java:326`); the kernel refuses the rest.
+  const at = (logicalTimeMs: number, wake?: number): Json =>
+    ({ ...fire("run"), logicalTimeMs, ...(wake === undefined ? {} : { at: wake }) });
+  const outcomes = (stimulus: Json): unknown[] => jobJourney(marked(), [stimulus]).map(([, outcome]) => outcome);
+  assert.deepEqual(outcomes(at(5)), ["rejected"]);
+  assert.deepEqual(outcomes(at(0, 5)), ["committed"]);
 });

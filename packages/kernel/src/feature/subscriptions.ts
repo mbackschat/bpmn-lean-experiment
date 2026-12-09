@@ -820,14 +820,32 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, state: 
 }
 
 /**
+ * Lean's `jobDue`: whether `fired` fires a job due at `dueMs`: at that time, which the clock has reached, as a Timer's
+ * firing must name its deadline (`admitFiring`); CIB's job executor acquires a job only once it is due, and the CIB
+ * runner executes one only at its due date (`CibSevenCommandExecutor.java:326`). A host that wakes later states the later
+ * time as the input's own.
+ */
+function jobDue(fired: Fired, dueMs: number, state: State): boolean {
+  switch (fired.tag) {
+    case FiredTag.Timer:
+      return fired.logicalTimeMs === dueMs && dueMs <= state.logicalTimeMs;
+    case FiredTag.Message:
+    case FiredTag.Signal:
+    case FiredTag.Condition:
+      return false;
+  }
+  return assertNever(fired);
+}
+
+/**
  * `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event, or the item is an
- * asynchronous continuation's job (`fireJob`).
+ * asynchronous continuation's job (`fireJob`), which fires only when due (`jobDue`).
  */
 export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fired: Fired, state: State): Outcome {
   const view = openKindView(item.kind);
   if (retriesExhausted(view)) return failed(FailureTag.Rejected, "job-retries-exhausted");
   const job = view.job;
-  if (job !== null) return fireJob(ctx, item, job, state);
+  if (job !== null) return jobDue(fired, job.dueMs, state) ? fireJob(ctx, item, job, state) : failed(FailureTag.Rejected, "job-not-due");
   const boundary = programBoundary(ctx.program, item.element);
   if (boundary !== null) return fireBoundary(hooks, ctx, boundary[1], item, fired, state);
   const element = programElement(ctx.program, item.element);

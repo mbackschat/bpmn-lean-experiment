@@ -55,13 +55,17 @@ def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (state : State) :
   | none, some (item, timer) => hooks.setJobRetries ctx item (lowered timer.retries) state
   | none, none => .error (.rejected "unknown-job")
 
-/-- A continuation an effect result reaches that cannot go on rolls back; under a profile selecting the job-failure
-reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of CIB-INT-0003) it instead turns the
-effect into a technical failure, the path a real job's retry and incident follow. -/
+/-- A continuation an effect result reaches that cannot go on rolls back, or fails with a `model` cause; under a profile
+selecting the job-failure reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of CIB-INT-0003) it
+instead turns the effect into a technical failure, the path a real job's retry and incident follow, as `jobRun` does:
+CIB's job executor fails the job for any exception of its command (`ExecuteJobHelper.java:56-64`). -/
 def effectContinuation (ctx : Ctx) (data : EffectInput) (run : EffectInput → Outcome) : Outcome :=
   match run data, ctx.program.options.continuationFailure, data.outcome with
-  | .error (.rolledBack _), .incident, .success _ => run { data with outcome := .technicalFailure none }
-  | .error (.rolledBack _), .incident, .businessFailure _ _ _ => run { data with outcome := .technicalFailure none }
+  | .error (.rolledBack _), .incident, .success _ | .error (.semanticFailure .model _), .incident, .success _ =>
+    run { data with outcome := .technicalFailure none }
+  | .error (.rolledBack _), .incident, .businessFailure _ _ _
+    | .error (.semanticFailure .model _), .incident, .businessFailure _ _ _ =>
+    run { data with outcome := .technicalFailure none }
   | result, _, _ => result
 
 end Kernel.Step

@@ -43,13 +43,16 @@ export function deferred(program: Program, state: State, outcome: Outcome): Outc
 }
 
 /**
- * A continuation an effect result reaches that cannot go on rolls back; under a profile selecting the job-failure
- * reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of CIB-INT-0003) it instead turns the effect into
- * a technical failure, the path a real job's retry and incident follow.
+ * A continuation an effect result reaches that cannot go on rolls back, or fails with a `Model` cause; under a profile
+ * selecting the job-failure reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of CIB-INT-0003) it
+ * instead turns the effect into a technical failure, the path a real job's retry and incident follow, as `jobRun` does:
+ * CIB's job executor fails the job for any exception of its command (`ExecuteJobHelper.java:56-64`).
  */
 export function effectContinuation(ctx: Ctx, data: EffectInput, run: (data: EffectInput) => Outcome): Outcome {
   const result = run(data);
-  const retried = !result.ok && result.failure.tag === FailureTag.RolledBack &&
+  const fails = !result.ok && (result.failure.tag === FailureTag.RolledBack ||
+    (result.failure.tag === FailureTag.SemanticFailure && result.failure.cause === SemanticCause.Model));
+  const retried = fails &&
     ctx.program.options.continuationFailure === ContinuationFailure.Incident &&
     (data.outcome.tag === EffectOutcomeTag.Success || data.outcome.tag === EffectOutcomeTag.BusinessFailure);
   return retried ? run({ ...data, outcome: { tag: EffectOutcomeTag.TechnicalFailure, message: null } }) : result;

@@ -458,13 +458,22 @@ Timer whose incident is open is one, and stays a known Timer. -/
 def retriesExhausted (view : WaitView) : Bool :=
   view.job.any (·.retries == some 0) || view.timer.any (·.incidentOpen)
 
+/-- Whether `fired` fires a job due at `dueMs` (`JobDetail.dueMs`): at that time, which the clock has reached, as a Timer's
+firing must name its deadline (`admitFiring`); CIB's job executor acquires a job only once it is due, and the CIB
+runner executes one only at its due date (`CibSevenCommandExecutor.java:326`). A host that wakes later states the later
+time as the input's own (`Step.inputHead`). -/
+def jobDue (fired : Fired) (dueMs : Nat) (state : State) : Bool :=
+  match fired with
+  | .timer at_ => at_ == dueMs && dueMs ≤ state.logicalTimeMs
+  | .message _ | .signal _ | .condition _ => false
+
 /-- `Hooks.trigger`: an item without retries left is refused (`retriesExhausted`); otherwise the item's element is a
 boundary, a catch Event or an Event Sub-Process start Event, or the item is an asynchronous continuation's job
-(`fireJob`). -/
+(`fireJob`), which fires only when due (`jobDue`). -/
 def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : Fired) (state : State) : Outcome :=
   if retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted") else
   match item.kind.view.job with
-  | some job => fireJob ctx item job state
+  | some job => if jobDue fired job.dueMs state then fireJob ctx item job state else .error (.rejected "job-not-due")
   | none =>
   match ctx.program.boundary? item.element with
   | some (_, boundary) => fireBoundary hooks ctx boundary item fired state

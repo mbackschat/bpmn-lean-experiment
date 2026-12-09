@@ -694,6 +694,9 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
   · cases ran
   split at ran
   · rename_i job _
+    split at ran
+    rotate_left
+    · cases ran
     unfold Feature.Subscriptions.fireJob at ran
     dsimp only at ran
     split at ran
