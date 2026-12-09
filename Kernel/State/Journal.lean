@@ -34,7 +34,8 @@ structure StartedFact where
 
 /-- One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state
 ([BPMN 2.0.2 §13.3.2](../../docs/reference/bpmn-2.0.2/README.md), Fig. 13.2): begun, their InputSet unavailable
-(§10.4.2); `State.hold` is its only writer. -/
+(§10.4.2); `State.hold` is its only writer. `activated` names the held occurrences the micro-step moves from Ready to Active,
+their InputSet available at their release; `Step.recordActivation` is its only writer. -/
 structure Transition where
   cause : Cause
   element : Option ElementId
@@ -42,6 +43,7 @@ structure Transition where
   started : List StartedFact := []
   ended : List (OccurrenceKey × Terminal) := []
   ready : List OccurrenceKey := []
+  activated : List OccurrenceKey := []
 
 /-- The `asyncBefore` and `asyncAfter` marks of the occurrence `key`: a Multi-Instance Activity's envelope marks its
 body, and its loop characteristics mark each instance (CIB-EXT-0027, `BpmnParse#parseMultiInstanceLoopCharacteristics`). -/

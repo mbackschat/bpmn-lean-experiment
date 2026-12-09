@@ -232,6 +232,8 @@ inductive Performed (hooks : Hooks) (ctx : Ctx) : Signal → State → State →
   | onCompensationReady {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {state after : State} :
       ScopeStands state scope → hooks.compensationReady ctx scope trigger ordinal state = .ok after →
       Performed hooks ctx (.compensationReady scope trigger ordinal) state after
+  | onRelease {id : OccurrenceId} {state after : State} :
+      releaseHeld hooks ctx id state = .ok after → Performed hooks ctx (.release id) state after
 
 
 /-- What a committed variable, task or incident command ran (`Step.command`). -/

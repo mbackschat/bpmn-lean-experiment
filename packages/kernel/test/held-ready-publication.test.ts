@@ -2,9 +2,9 @@
  * PD2: a held occurrence is published as Ready, not Active. An Activity's start at token arrival is BPMN's Inactive →
  * Ready transition (BPMN 2.0.2 §13.3.2, Fig. 13.2); while its InputSet is unavailable it stays Ready (§10.4.2), so the
  * micro-step that holds it names it in its transition's `ready` list, written only through `hold`, and no transition
- * without a hold carries the field. With no re-evaluation ingress a Ready occurrence ends only by removal, published
- * `cancelled`. The cases cover both `hold` callers: `Work.arriveActivity` (User Tasks, a compensation handler) and
- * `MultiInstance.arriveMultiInstance` (the body). Each host view runs through lean-paired.ts, so Lean answers it too.
+ * without a hold carries the field. A Ready occurrence leaves Ready at its release (`held-release.test.ts`) or by removal,
+ * published `cancelled`. The cases cover the `hold` callers `Work.arriveActivity` (User Tasks, a compensation handler)
+ * and `MultiInstance.arriveMultiInstance` (the body). Each host view runs through lean-paired.ts, so Lean answers it too.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -66,7 +66,7 @@ test("a Multi-Instance body whose collection is unavailable is published Ready u
   assert.deepEqual(readyFacts(journal(program, [])), [[[body], [body]]]);
 });
 
-test("a Ready occurrence is left only by removal, published cancelled", () => {
+test("a Ready occurrence removed with its host before any release is published cancelled", () => {
   // `P` holds `T` and is interrupted by its Timer boundary `D`, which leads to `Late`.
   const program = chain([scope("P", "embedded", {}, { boundaries: [boundary("D", duration("PT30S"))] })], "none", parts({
     elements: [start("PS", null, [], "P"), activity("T", userWork(), { incoming: ["p0"], outgoing: [], inputs: unavailable }, "P"), userTask("Late")],

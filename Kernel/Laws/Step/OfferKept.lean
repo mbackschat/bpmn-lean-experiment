@@ -51,14 +51,11 @@ theorem conclude_reach (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
   obtain ⟨based', ⟨transitions, _⟩, -, ⟨-, ⟨parkedMid, reachMid⟩⟩⟩ := framedMid
   obtain ⟨notified, written, grouped, ⟨notifying, writing, _, rfl⟩⟩ := conclude_ok concluded
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
+  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
+    mid.draft.activated⟩
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
     (by simp [transition]) (by simp [transition])
-  have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
-    (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
-    (⟨journalledBase, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩ : Framed base
-      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } ctx.program
-      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] }) notifying) writing
+  have framedWritten := framing.written journalledBase notifying writing
   obtain ⟨_, -, -, ⟨-, ⟨parkedWritten, reachWritten⟩⟩⟩ := framedWritten
   have parkedKept : ParkedReported { state with issuing := unit, issueNext := 0 }
       { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } :=

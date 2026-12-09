@@ -291,7 +291,8 @@ def transitionJson (transition : Transition) : Json :=
       Json.mkObj [("occurrence", keyJson fact.occurrence), ("sourceType", Json.str fact.sourceType)]).toArray),
     ("ended", Json.arr (transition.ended.map fun (key, terminal) =>
       Json.mkObj [("occurrence", keyJson key), ("terminal", Json.str (terminalName terminal))]).toArray)] ++
-    (if transition.ready.isEmpty then [] else [("ready", Json.arr (transition.ready.map keyJson).toArray)]))
+    (if transition.ready.isEmpty then [] else [("ready", Json.arr (transition.ready.map keyJson).toArray)]) ++
+    (if transition.activated.isEmpty then [] else [("activated", Json.arr (transition.activated.map keyJson).toArray)]))
 
 def waitJson (wait : Host.OpenWait) : Json :=
   let view := wait.view

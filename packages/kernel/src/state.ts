@@ -178,6 +178,8 @@ export enum SignalTag {
   CompensationFailed = "compensationFailed",
   /** The left handler context `context` released readiness work of the run in `scope`, run as a unit of its own (DC30). */
   CompensationReady = "compensationReady",
+  /** Re-evaluate the InputSet of the held occurrence `occurrence`, which a write may have made available (`step/release.ts`). */
+  Release = "release",
 }
 
 export type Signal =
@@ -218,7 +220,8 @@ export type Signal =
       readonly tag: SignalTag.CompensationFailed; readonly handler: ScopeOccurrenceId; readonly code: string;
       readonly message: string | null; readonly origin: Origin;
     }
-  | { readonly tag: SignalTag.CompensationReady; readonly scope: ScopeOccurrenceId; readonly trigger: OccurrenceName; readonly ordinal: number };
+  | { readonly tag: SignalTag.CompensationReady; readonly scope: ScopeOccurrenceId; readonly trigger: OccurrenceName; readonly ordinal: number }
+  | { readonly tag: SignalTag.Release; readonly occurrence: OccurrenceId };
 
 /** `Signal.complete`. */
 export function completeSignal(occurrence: OccurrenceId, leave: Leave, writes: readonly Binding[], rule: WriteRule): Signal {
@@ -236,9 +239,10 @@ export interface Draft {
   readonly ended: readonly (readonly [OccurrenceKey, Terminal])[];
   readonly cancelled: readonly Occurrence[];
   readonly ready: readonly OccurrenceKey[];
+  readonly activated: readonly OccurrenceKey[];
 }
 
-export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready: [] };
+export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready: [], activated: [] };
 
 export interface State {
   readonly instanceId: string;

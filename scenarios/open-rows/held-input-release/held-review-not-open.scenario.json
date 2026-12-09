@@ -1,0 +1,85 @@
+{
+  "kind": "scenario",
+  "id": "held-input-release-held-review-not-open",
+  "profile": "bpmn-2.0.2",
+  "bpmn": {
+    "id": "held-input-release-held-input-release",
+    "relativePath": "scenarios/open-rows/held-input-release/held-input-release.bpmn",
+    "sha256": "b221f21c10c840252a7f2ff48f345adf144608d44e8036e3f9cb491a3a043828",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_held_review_not_open",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Review",
+      "occurrence": {
+        "processInstanceId": "Instance_held_review_not_open",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s03-fire-Wait",
+      "occurrence": {
+        "processInstanceId": "Instance_held_review_not_open",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "logicalTimeMs": 30000
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Prepare",
+      "occurrence": {
+        "processInstanceId": "Instance_held_review_not_open",
+        "elementId": "Prepare",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "DataOutput_Context",
+            "value": {
+              "kind": "string",
+              "value": "ready"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Review",
+      "occurrence": {
+        "processInstanceId": "Instance_held_review_not_open",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.4.2",
+      "BPMN 2.0.2 Clause 13.3.2",
+      "BPMN 2.0.2 Clause 10.5.6"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

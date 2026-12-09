@@ -29,6 +29,8 @@ export interface StartedFact {
 /**
  * One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state (BPMN
  * 2.0.2 §13.3.2, Fig. 13.2): begun, their InputSet unavailable (§10.4.2); `hooks.ts#hold` is its only writer.
+ * `activated` names the held occurrences the micro-step moves from Ready to Active, their InputSet available at their
+ * release; `step/release.ts#recordActivation` is its only writer.
  */
 export interface Transition {
   readonly cause: Cause;
@@ -37,6 +39,7 @@ export interface Transition {
   readonly started: readonly StartedFact[];
   readonly ended: readonly (readonly [OccurrenceKey, Terminal])[];
   readonly ready: readonly OccurrenceKey[];
+  readonly activated: readonly OccurrenceKey[];
 }
 
 /**

@@ -45,13 +45,14 @@ write notification changes nothing, commits `tokenRan`. -/
 theorem tokenStep_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t) {unit : UnitKey}
     (flow : FlowId) {request : BeginRequest} (unreserved : request.reserved = none) (role : ActivationRole)
     (sourceType : String) (kind : OpenKind) {s : State} (unbatched : Unbatched s) (clean : s.draft.cancelled = [])
-    (fresh : s.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed) :
+    (unwritten : s.writes = []) (fresh : s.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed) :
     tokenStep hooks ctx unit flow request role sourceType kind s = .ok (tokenRan unit flow request role sourceType kind s) := by
   obtain ⟨signals, tokens, intents⟩ := unbatched
   refine microStep_of fresh unseeded rfl
     (absorb_quiet (by simp [beginOccurrence_eq unreserved, openItem_eq, putItem_eq, signals]))
     ((conclude_quiet (quiet _) (by simp [beginOccurrence_eq unreserved, openItem_eq, putItem_eq, clean])
-      (by simp [beginOccurrence_eq unreserved, openItem_eq, putItem_eq, signals])).trans ?_)
+      (by simp [beginOccurrence_eq unreserved, openItem_eq, putItem_eq, signals])
+      (by simp [beginOccurrence_eq unreserved, openItem_eq, putItem_eq, unwritten])).trans ?_)
   simp [tokenRan, journalDraft_eq]
 
 /-! ## The signal unit -/
@@ -79,13 +80,15 @@ theorem signalStep_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.w
     (target : ScopeOccurrenceId) (name : String) (value : Value) {x y : Signal}
     (ungroupedX : ∀ t, groupKey? ctx t (signalWork hooks ctx x) = .ok none)
     (ungroupedY : ∀ t, groupKey? ctx t (signalWork hooks ctx y) = .ok none) (flow : FlowId) (scope : ScopeOccurrenceId)
-    {s : State} (unbatched : Unbatched s) (clean : s.draft.cancelled = []) (fresh : s.transitions.contains unit = false)
-    (unseeded : unit ≠ .ofRoot .seed) :
+    {s : State} (unbatched : Unbatched s) (clean : s.draft.cancelled = []) (unheld : s.slots.heldMap = ∅)
+    (fresh : s.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed) :
     signalStep hooks ctx unit target name value x y flow scope s = .ok (signalRan unit target name value x y flow scope s) := by
   obtain ⟨signals, tokens, intents⟩ := unbatched
   refine microStep_of fresh unseeded rfl
     (absorb_unsole (by simp [setVariable_eq, signal_eq, emit_eq, signals]))
     ((conclude_ungrouped quiet (by simp [setVariable_eq, signal_eq, emit_eq, clean])
+      (by rw [queueReleases_eq, releases_unheld (by simp [journalDraft_eq, setVariable_eq, signal_eq, emit_eq, unheld])]
+          simp)
       (by
         intro signal member
         simp only [emit_eq, signal_eq, setVariable_eq, signals, List.nil_append, List.cons_append, List.mem_cons,
@@ -144,7 +147,8 @@ theorem closure_units_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     (kind : OpenKind) (target : ScopeOccurrenceId) (name : String) (value : Value) {x y : Signal}
     (ungroupedX : ∀ t, groupKey? ctx t (signalWork hooks ctx x) = .ok none)
     (ungroupedY : ∀ t, groupKey? ctx t (signalWork hooks ctx y) = .ok none) (flow' : FlowId) (scope : ScopeOccurrenceId)
-    {s : State} (unbatched : Unbatched s) (clean : s.draft = {}) (newU : s.transitions.contains u = false)
+    {s : State} (unbatched : Unbatched s) (clean : s.draft = {}) (unwritten : s.writes = [])
+    (unheld : s.slots.heldMap = ∅) (newU : s.transitions.contains u = false)
     (newV : s.transitions.contains v = false)
     (freshOccurrence : s.occurrenceMap[(⟨request.scope, request.element, .fresh u 0⟩ : OccurrenceId)]? = none)
     (freshItem : s.openItems[(⟨⟨request.scope, request.element, .fresh u 0⟩, .wait, .fresh u 3⟩ : ItemKey)]? = none)
@@ -156,14 +160,17 @@ theorem closure_units_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
         (tokenStep hooks ctx u flow request role sourceType kind { t with reporting := [] }).map
           ({ · with reporting := [] })) := by
   have cancelled : s.draft.cancelled = [] := by simp [clean]
-  rw [tokenStep_ok quiet flow unreserved role sourceType kind unbatched cancelled newU seedU,
-    signalStep_ok quiet target name value ungroupedX ungroupedY flow' scope unbatched cancelled newV seedV]
+  rw [tokenStep_ok quiet flow unreserved role sourceType kind unbatched cancelled unwritten newU seedU,
+    signalStep_ok quiet target name value ungroupedX ungroupedY flow' scope unbatched cancelled unheld newV seedV]
   simp only [Except.bind]
   rw [signalStep_ok (s := { tokenRan u flow request role sourceType kind s with reporting := [] }) quiet target name value
       ungroupedX ungroupedY flow' scope (tokenRan_unbatched ..) (tokenRan_cancelled ..)
+      (by simp [tokenRan, journalDraft_eq, beginOccurrence_eq unreserved, openItem_eq, putItem_eq, queueBatch_grouped_eq,
+        unheld])
       ((tokenRan_contains flow unreserved role sourceType kind s distinct).trans newV) seedV,
     tokenStep_ok (s := { signalRan v target name value x y flow' scope s with reporting := [] }) quiet flow unreserved role
       sourceType kind (signalRan_unbatched ..) (signalRan_cancelled ..)
+      (by simp [signalRan, journalDraft_eq, queueBatch_grouped_eq])
       ((signalRan_contains target name value x y flow' scope s (Ne.symm distinct)).trans newU) seedU]
   simp only [Except.map]
   obtain ⟨signals, tokens, intents⟩ := unbatched
@@ -199,7 +206,8 @@ theorem closure_units_commute_strip {hooks : Hooks} {ctx : Ctx} (quiet : ∀ wri
     (kind : OpenKind) (target : ScopeOccurrenceId) (name : String) (value : Value) {x y : Signal}
     (ungroupedX : ∀ t, groupKey? ctx t (signalWork hooks ctx x) = .ok none)
     (ungroupedY : ∀ t, groupKey? ctx t (signalWork hooks ctx y) = .ok none) (flow' : FlowId) (scope : ScopeOccurrenceId)
-    {s : State} (unbatched : Unbatched s) (clean : s.draft = {}) (newU : s.transitions.contains u = false)
+    {s : State} (unbatched : Unbatched s) (clean : s.draft = {}) (unwritten : s.writes = [])
+    (unheld : s.slots.heldMap = ∅) (newU : s.transitions.contains u = false)
     (newV : s.transitions.contains v = false)
     (freshOccurrence : s.occurrenceMap[(⟨request.scope, request.element, .fresh u 0⟩ : OccurrenceId)]? = none)
     (freshItem : s.openItems[(⟨⟨request.scope, request.element, .fresh u 0⟩, .wait, .fresh u 3⟩ : ItemKey)]? = none)
@@ -211,6 +219,6 @@ theorem closure_units_commute_strip {hooks : Hooks} {ctx : Ctx} (quiet : ∀ wri
         (tokenStep hooks ctx u flow request role sourceType kind { t with reporting := [] }).map
           ({ · with reporting := [] }))).map strip := by
   rw [closure_units_commute quiet distinct seedU seedV flow unreserved role sourceType kind target name value ungroupedX
-    ungroupedY flow' scope unbatched clean newU newV freshOccurrence freshItem unqueued]
+    ungroupedY flow' scope unbatched clean unwritten unheld newU newV freshOccurrence freshItem unqueued]
 
 end Kernel.Proofs.Concurrency

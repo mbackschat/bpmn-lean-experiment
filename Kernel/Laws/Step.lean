@@ -3,6 +3,7 @@ module
 public import Kernel.Step
 public import Kernel.Laws.Hooks
 public import Kernel.Laws.Step.Ran
+public import Kernel.Laws.Step.Release
 public import Kernel.Laws.Step.Commit.Derived
 public import Kernel.Laws.Step.Order
 public import Kernel.Laws.Step.Jobs
@@ -675,7 +676,8 @@ theorem groupsRoots_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : L
     all_goals simp [signalWork] at readied
 
 /-- A committed transition journalled the draft under its unit, emptied the draft and the write log,
-told `Hooks.cancelled` of each cancelled occurrence in order, then `Hooks.written` of the writes, queued the batches
+told `Hooks.cancelled` of each cancelled occurrence in order, then `Hooks.written` of the writes, queued the releases
+they may make (`Offers`), queued the batches
 under its unit, a body's finish and a compensation run's readiness under their group roots (`grouped`, DC30), and reset the issuer to the seed's (DC12). -/
 theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state after : State} (ran : conclude hooks ctx unit cause element owner state = .ok after) :
@@ -683,21 +685,22 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
       state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
         { state with
           transitions := state.transitions.insert unit
-            { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready },
+            { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
+              activated := state.draft.activated },
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
-      hooks.written ctx state.writes notified = .ok written ∧
+      Offers hooks ctx state.writes notified written ∧
       (GroupsRoots written grouped ∧ GroupsQueued written grouped) ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
   rw [journalDraft_eq] at ran
   obtain ⟨notified, folded, ran⟩ := bind_ok ran
-  obtain ⟨written, wrote, ran⟩ := bind_ok ran
+  obtain ⟨offered, wrote, ran⟩ := bind_ok ran
   obtain ⟨groups, keyed, ran⟩ := bind_ok ran
   split at ran
   · cases ran
   rename_i passed
   obtain ⟨unqueued, apart⟩ := groupsFresh_spec (by simpa using passed)
-  refine ⟨notified, written, _, folded, wrote, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
+  refine ⟨notified, _, _, folded, ⟨offered, wrote, rfl⟩, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
     ⟨fun index key found inside => ?_, apart⟩, groupsReadied_of keyed⟩⟩, (Except.ok.inj ran).symm⟩
   · rcases groupKeys_rooted keyed index key found with ⟨_, _, _, rooted⟩ | ⟨_, _, _, rooted⟩
     · exact Laws.State.finishUnit_apart rooted
@@ -709,12 +712,13 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
 (`groupsFresh_repeat`), fails as an invariant failure instead of committing a batch with a signal overwritten. The law
 that no reachable micro-step queues such a batch is issue #196's L2. -/
 theorem conclude_collision {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
-    {owner : ScopeOccurrenceId} {state notified written : State} {groups : List (Option UnitKey)}
+    {owner : ScopeOccurrenceId} {state notified offered : State} {groups : List (Option UnitKey)}
     (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
       (journalDraft unit cause element owner state) = .ok notified)
-    (wrote : hooks.written ctx state.writes notified = .ok written)
-    (keyed : written.batchSignals.mapM (fun signal => groupKey? ctx written (signalWork hooks ctx signal)) = .ok groups)
-    (stale : groupsFresh written groups = false) :
+    (wrote : hooks.written ctx state.writes notified = .ok offered)
+    (keyed : (queueReleases ctx state.writes offered).batchSignals.mapM
+      (fun signal => groupKey? ctx (queueReleases ctx state.writes offered) (signalWork hooks ctx signal)) = .ok groups)
+    (stale : groupsFresh (queueReleases ctx state.writes offered) groups = false) :
     conclude hooks ctx unit cause element owner state = .error (.semanticFailure .invariant "group-key-collision") := by
   simp only [conclude, bind, Except.bind, folded, wrote, keyed, stale, Bool.not_false, ite_true]
 
@@ -748,15 +752,18 @@ theorem absorb_unsole {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
 journalled draft with the batches queued under its unit and the issuer reset (`conclude_ok`, forward). -/
 theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ t, hooks.written ctx state.writes t = .ok t)
-    (clean : state.draft.cancelled = []) (unsignalled : state.batchSignals = []) :
+    (clean : state.draft.cancelled = []) (unsignalled : state.batchSignals = []) (unwritten : state.writes = []) :
     conclude hooks ctx unit cause element owner state = .ok
       { ({ state with
           transitions := state.transitions.insert unit
-            { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready },
+            { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
+              activated := state.draft.activated },
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } : State).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude
-  simp only [journalDraft_eq, clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, quiet, unsignalled,
-    List.mapM_nil, List.getElem?_nil, Option.join_none, groupsFresh_nil, Bool.not_true, Bool.false_eq_true, ite_false]
+  have quiet : ∀ t, hooks.written ctx [] t = .ok t := unwritten ▸ quiet
+  simp only [journalDraft_eq, clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, unwritten, quiet,
+    queueReleases_nil, unsignalled, List.mapM_nil, List.getElem?_nil, Option.join_none, groupsFresh_nil,
+    Bool.not_true, Bool.false_eq_true, ite_false]
 
 /-- A transition that cancelled nothing, under hooks whose write notification changes nothing, whose batch's signals
 take no group root (`groupKey?`: no body's finish and no compensation readiness, DC30), is its journalled draft with
@@ -765,6 +772,8 @@ signals). -/
 theorem conclude_ungrouped {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t)
     (clean : state.draft.cancelled = [])
+    (unreleased : queueReleases ctx state.writes (journalDraft unit cause element owner state) =
+      journalDraft unit cause element owner state)
     (ungrouped : ∀ signal ∈ state.batchSignals,
       groupKey? ctx (journalDraft unit cause element owner state) (signalWork hooks ctx signal) = .ok none) :
     conclude hooks ctx unit cause element owner state =
@@ -788,8 +797,8 @@ theorem conclude_ungrouped {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause :
     | nil => exact groupsFresh_nil t
     | cons _ _ ih => simp only [List.map_cons, groupsFresh_none, ih]
   unfold conclude
-  simp only [clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, quiet, signals, keyed _ ungrouped, fresh,
-    Bool.not_true, Bool.false_eq_true, ite_false]
+  simp only [clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, quiet, unreleased, signals,
+    keyed _ ungrouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false]
   have grouped : (fun (index : Nat) => (state.batchSignals.map fun _ => (none : Option UnitKey))[index]?.join) =
       fun _ => none := by
     funext index
@@ -1132,6 +1141,7 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
     exact .onArmGateway (occurrence_of_fresh fresh (by simp [signalWork])) (scope_of_fresh fresh (by simp [signalWork])) ran
   | raise event origin => exact .onRaise ran
   | begin request => exact .onBegin ran
+  | release id => exact .onRelease ran
   | complete occurrence leave writes rule => exact .onComplete ran
   | write scope writes rule => exact .onWrite (scope_of_present present (by simp [signalWork])) ran
   | remove scope names => exact .onRemove (scope_of_present present (by simp [signalWork])) ran

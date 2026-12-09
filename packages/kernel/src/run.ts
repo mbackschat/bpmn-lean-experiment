@@ -445,6 +445,7 @@ function transitionJson(transition: Transition): JsonValue {
     ended: transition.ended.map(([key, terminal]) => ({ occurrence: keyJson(key), terminal })),
     // Absent when empty, so a run that holds nothing publishes what it published before PD2.
     ...(transition.ready.length === 0 ? {} : { ready: transition.ready.map(keyJson) }),
+    ...(transition.activated.length === 0 ? {} : { activated: transition.activated.map(keyJson) }),
   };
 }
 

@@ -167,7 +167,8 @@ def publicTransition (program : Program) (transition : Transition) : Transition 
     element := transition.element.map program.publicId
     started := transition.started.map fun fact => { fact with occurrence := publicKey program fact.occurrence }
     ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal)
-    ready := transition.ready.map (publicKey program) }
+    ready := transition.ready.map (publicKey program)
+    activated := (transition.activated.filter (program.publishesOccurrences ·.element)).map (publicKey program) }
 
 def publicFailure (program : Program) (failure : InstanceFailure) : InstanceFailure :=
   { failure with

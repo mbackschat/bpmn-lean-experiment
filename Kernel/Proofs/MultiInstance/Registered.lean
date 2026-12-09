@@ -688,6 +688,15 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
   queueRemove _ s scope names holds :=
     have left := (beginsKept_phases T log unit).queueRemove _ s scope names ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).signal holds.2.2 _⟩
+  queueRelease _ s occurrence holds :=
+    have left := (beginsKept_phases T log unit).queueRelease _ s occurrence ⟨holds.1, holds.2.1⟩
+    ⟨left.1, left.2, (framedNumbered_frameAlongside _).signal holds.2.2 _⟩
+  takeHeld _ s id holds :=
+    have left := (beginsKept_phases T log unit).takeHeld _ s id ⟨holds.1, holds.2.1⟩
+    ⟨left.1, left.2, (framedNumbered_frameAlongside _).takeHeld holds.2.2 id⟩
+  recordActivation _ s occurrence holds :=
+    have left := (beginsKept_phases T log unit).recordActivation _ s occurrence ⟨holds.1, holds.2.1⟩
+    ⟨left.1, left.2, (framedNumbered_frameAlongside _).recordActivation holds.2.2 occurrence⟩
   armIssued _ _ host element scope holds := Proofs.Step.phases.armIssued _ _ host element scope holds.1
   armScopeIssued _ _ scope holds := Proofs.Step.phases.armScopeIssued _ _ scope holds.1
   armGatewayIssued _ _ host gateway scope holds := Proofs.Step.phases.armGatewayIssued _ _ host gateway scope holds.1
@@ -785,15 +794,18 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
   obtain ⟨notifying, writing, ⟨groups, queued⟩, made⟩ := rest
   subst made
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
+  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
+    mid.draft.activated⟩
   have journalled : Sided (mid.transitions.insert unit transition) log unit ctx.program
       { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } :=
     ⟨Proofs.Step.phases.journal _ mid unit transition holds.1 (Laws.State.getElem?_of_contains fresh)
       (by simp [transition]) (by simp [transition]), holds.2.1.journal transition,
       framedNumbered_unmoved holds.2.2⟩
-  have kept := (sided_contract _ log unit).written _ _ _ _ (Laws.Step.foldlM_keeps
-    (inv := Sided (mid.transitions.insert unit transition) log unit)
-    (fun _ _ _ kept ran => (sided_contract _ _ _).cancelled _ _ _ _ kept ran) _ _ _ journalled notifying) writing
+  have kept := writing.keeps (P := Sided (mid.transitions.insert unit transition) log unit ctx.program)
+    (fun _ wrote => (sided_contract _ log unit).written _ _ _ _ (Laws.Step.foldlM_keeps
+      (inv := Sided (mid.transitions.insert unit transition) log unit)
+      (fun _ _ _ kept ran => (sided_contract _ _ _).cancelled _ _ _ _ kept ran) _ _ _ journalled notifying) wrote)
+    fun _ _ kept => (sided_bodyPhases _ log unit).queueRelease _ _ _ kept
   have recorded : FramedNumbered (RunBelow (log.record unit)) ctx.program written :=
     ⟨⟨kept.2.2.1.1, fun apart => by
       obtain ⟨settled, issuing, frame⟩ := kept.2.1 apart

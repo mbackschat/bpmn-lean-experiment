@@ -1,0 +1,136 @@
+/**
+ * PLAN:A5: a held occurrence is released when a write may make its InputSet available (BPMN 2.0.2 §10.4.2: an
+ * implementation waits for the sources of its data associations "to become available and then re-evaluate the
+ * InputSets"). A micro-step that writes a name the held occurrence's InputSet reads (`releaseReads`), a deletion
+ * included, queues its release behind the writer's Conditional firings; the release reads the input then, arms the
+ * boundaries then, and journals `activated` when the occurrence leaves Ready, or nothing when its input is still
+ * unavailable. An interruption decided in the same batch withdraws the held entry first (R1), so the occurrence is never
+ * activated. Each run goes through lean-paired.ts, so the Lean kernel answers it too.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { decodeProgram, hostViewJson, valuesOf } from "./lean-paired.ts";
+
+import {
+  activity, append, base, boundary, end, errorTrigger, flow, gateway, juel, mapping, scope, serviceWork, start, userWork,
+  variable, wired, withFlows, withOptions,
+} from "./admission-refusal-support.ts";
+import type { Json } from "./admission-refusal-support.ts";
+import { committedState, driveFrom, instance } from "./compensation-support.ts";
+
+const str = (value: string): Json => ({ kind: "string", value });
+const reads = (...names: string[]): Json[] => names.map((name) => mapping(`in_${name}`, variable(name), "dataAssociation"));
+const key = (elementId: string, activation = 1): Json => ({ processInstanceId: instance, elementId, activation, role: "element" });
+const at = (elementId: string, activation = 1): Json => ({ processInstanceId: instance, elementId, activation });
+
+/** Set `values` through the open User Task `element`, written outward to the instance root. */
+const write = (element: string, values: [string, Json][]): Json => ({
+  kind: "command", occurrence: at(element), action: { kind: "setVariables", values: values.map(([name, value]) => ({ name, value })) },
+});
+const remove = (element: string, ...names: string[]): Json =>
+  ({ kind: "command", occurrence: at(element), action: { kind: "removeVariables", names } });
+
+/**
+ * `S -> P`, a Parallel fork whose `p1` enters `held` and whose `p2` enters `writer`, by default the User Task `W`, each
+ * branch to its own End.
+ */
+function forked(held: Json, extra: Json[] = [], extraFlows: Json[] = [], writer = "W"): Json {
+  const program = base();
+  return wired(withOptions({
+    ...program,
+    elements: [start("S"), gateway("P", "parallel"), held, activity("W", userWork()), end("E1"), end("E2"), ...extra],
+    flows: [flow("f", "S", "P"), flow("p1", "P", idOf(held)), flow("p2", "P", writer), flow("h", idOf(held), "E1"), flow("w", "W", "E2"), ...extraFlows],
+  }, rootWrites));
+}
+
+/** Writes of names no scope declares land at the instance root. */
+const rootWrites = { undeclaredWrite: "atInstanceRoot" };
+
+function idOf(element: Json): string {
+  const body = Object.values(element)[0] as { header: { id: string } };
+  return body.header.id;
+}
+
+/** Start `program` with `variables`, apply `stimuli`, and return the committed state and its published journal. */
+function run(program: Json, variables: Json[], ...stimuli: Json[]) {
+  const decoded = decodeProgram(program);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const state = committedState(driveFrom(program, variables, ...stimuli));
+  const journal = (hostViewJson(decoded.value, state) as { journal: Json[] }).journal;
+  return { state, journal, open: valuesOf(state.openItems).map((item) => item.element).sort(), held: valuesOf(state.slots.held).length };
+}
+
+const activated = (journal: Json[]): Json[] => journal.flatMap((transition) => (transition.activated as Json[] | undefined) ?? []);
+const releases = (journal: Json[]): Json[] =>
+  journal.filter((transition) => JSON.stringify(transition.cause) === JSON.stringify({ kind: "signal", signal: "release" }));
+
+const heldTask = (...names: string[]): Json => activity("T", userWork(), { inputs: reads(...names) });
+
+test("a write of its source releases a held User Task, which opens and is published activated in the release's step", () => {
+  const { open, held, journal } = run(forked(heldTask("missing")), [], write("W", [["missing", str("here")]]));
+  assert.deepEqual(open, ["T", "W"]);
+  assert.equal(held, 0);
+  assert.deepEqual(activated(journal), [key("T")]);
+  assert.equal(releases(journal).length, 1);
+  assert.deepEqual(releases(journal)[0]?.activated, [key("T")]);
+});
+
+test("a write of a name the held occurrence does not read releases nothing", () => {
+  const { open, held, journal } = run(forked(heldTask("missing")), [], write("W", [["other", str("here")]]));
+  assert.deepEqual(open, ["W"]);
+  assert.equal(held, 1);
+  assert.deepEqual(releases(journal), []);
+});
+
+test("a release whose InputSet is still unavailable journals an empty release and keeps the occurrence held", () => {
+  const { open, held, journal } = run(forked(heldTask("a", "b")), [], write("W", [["a", str("here")]]));
+  assert.deepEqual(open, ["W"]);
+  assert.equal(held, 1);
+  const [release] = releases(journal);
+  assert.ok(release !== undefined, JSON.stringify(journal));
+  assert.deepEqual([release.started, release.ended, release.ready, release.activated], [[], [], undefined, undefined]);
+});
+
+test("a deletion of a name the held occurrence reads releases it, an empty release while the name stays unset", () => {
+  const { held, journal } = run(forked(heldTask("a", "b")), [{ name: "a", value: str("set") }], remove("W", "a"));
+  assert.equal(held, 1);
+  assert.equal(releases(journal).length, 1);
+  assert.deepEqual(activated(journal), []);
+});
+
+test("W11: an interrupting Conditional boundary fired by the write that would release a held occurrence inside its host wins", () => {
+  // `R`, interrupted by the Conditional boundary `C` on `flag`, holds `B`, which reads `flag`; its sibling `RW` writes it.
+  const condition = { condition: { payload: { condition: juel({ identifier: { name: "flag" } }), variableName: "flag", variableEvents: [] } } };
+  const region = scope("R", "embedded", {}, { boundaries: [boundary("C", condition)] });
+  const program = wired(withFlows(append(withOptions({ ...base(), elements: [start("S"), region, end("E")], flows: [flow("f", "S", "R"), flow("e", "R", "E")] }, rootWrites),
+    start("RS", null, [], "R"), gateway("RP", "parallel", {}, "R"), activity("B", userWork(), { inputs: reads("flag") }, "R"),
+    activity("RW", userWork(), {}, "R"), end("RE1", "none", "R"), end("RE2", "none", "R"), activity("Late", userWork())),
+  flow("r0", "RS", "RP"), flow("r1", "RP", "B"), flow("r2", "RP", "RW"), flow("r3", "B", "RE1"), flow("r4", "RW", "RE2"),
+  flow("c", "C", "Late"), flow("l", "Late", "E")));
+  const { open, held, journal } = run(program, [], write("RW", [["flag", { kind: "boolean", value: true }]]));
+  assert.deepEqual(open, ["Late"]);
+  assert.equal(held, 0);
+  assert.deepEqual(activated(journal), []);
+  const ended = journal.flatMap((transition) => transition.ended as Json[]);
+  assert.ok(ended.some((fact) => JSON.stringify(fact) === JSON.stringify({ occurrence: key("B"), terminal: "cancelled" })), JSON.stringify(ended));
+});
+
+test("W12: an interrupting Error boundary whose catch writes a held occurrence's source withdraws it before its release", () => {
+  // `R` runs the Service Task `X` beside `B`, which reads `failMessage`; `X`'s Error `FAIL` is caught by `R`'s boundary
+  // `F`, whose catch writes `failMessage` on `R` (`errorCatchVariables: eventScope`).
+  const region = scope("R", "embedded", {}, { boundaries: [boundary("F", errorTrigger({ code: "FAIL", messageVariable: "failMessage" }))] });
+  const program = wired(withFlows(append(withOptions({ ...base(), elements: [start("S"), region, end("E")], flows: [flow("f", "S", "R"), flow("e", "R", "E")] },
+    { ...rootWrites, errorCatchVariables: "eventScope", errorPathOutputs: "mapped" }),
+    start("RS", null, [], "R"), gateway("RP", "parallel", {}, "R"), activity("B", userWork(), { inputs: reads("failMessage") }, "R"),
+    activity("X", serviceWork(), {}, "R"), end("RE1", "none", "R"), end("RE2", "none", "R"), activity("Late", userWork())),
+  flow("r0", "RS", "RP"), flow("r1", "RP", "B"), flow("r2", "RP", "X"), flow("r3", "B", "RE1"), flow("r4", "X", "RE2"),
+  flow("x", "F", "Late"), flow("l", "Late", "E")));
+  const failure = {
+    kind: "effectResult", occurrence: at("X"), outcome: { kind: "businessFailure", code: "FAIL", message: "boom", outputs: [] },
+  };
+  const { open, held, journal } = run(program, [], failure);
+  assert.deepEqual(open, ["Late"]);
+  assert.equal(held, 0);
+  assert.deepEqual(activated(journal), []);
+});
