@@ -23,6 +23,7 @@ import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, i
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
 import type { RegistryLookup, WaitAddress } from "./population-registry.js";
+import { scanReceivers } from "./population-scan.js";
 import {
   consumeTimer, emptyTimerLedger, timerConsumed, timerLedgerEntries, withoutDeployments, type NextOccurrence, type TimerLedger,
 } from "./population-timers.js";
@@ -280,14 +281,18 @@ export const emptyIngress: IngressState<never> = {
 export type Action =
   | { readonly kind: "readIntents"; readonly workflowId: string; readonly commandId: string }
   | { readonly kind: "settleEmit"; readonly workflowId: string; readonly commandId: string }
+  /**
+   * `capped`: the answer is refused past the receivers one command may reach, so its scan may stop once it passes them
+   * (`scanPages`); a cascade's snapshot is not, since its fan-out reaches the first of them in linearized order.
+   */
   | { readonly kind: "scanSignal"; readonly lookup: RegistryLookup; readonly deployments: readonly number[];
-      readonly address: Wire; readonly variables: Wire; readonly emitter: string | null }
+      readonly address: Wire; readonly variables: Wire; readonly emitter: string | null; readonly capped: boolean }
   | { readonly kind: "scanMessage"; readonly lookup: RegistryLookup; readonly publication: Wire }
   | { readonly kind: "readDeployment"; readonly deploymentId: number }
   /** The key shards' records of `ask`; deployments write them, so the read waits for none to be under way. */
   | { readonly kind: "readRegistry"; readonly ask: RegistryAsk }
   | { readonly kind: "scanMessageStarts"; readonly deployments: readonly number[]; readonly message: Wire }
-  | { readonly kind: "scanConditionalStarts"; readonly deployments: readonly number[] }
+  | { readonly kind: "scanConditionalStarts"; readonly deployments: readonly number[]; readonly capped: boolean }
   | { readonly kind: "deliver"; readonly workflowId: string; readonly deliveryId: string; readonly delivery: Wire }
   | { readonly kind: "start"; readonly deploymentId: number; readonly instanceId: string; readonly request: Wire };
 
@@ -855,6 +860,7 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
       return [state, {
         kind: "scanSignal", lookup: { kind: "signal", address: next.address }, deployments: state.currentIds,
         address: port.emissionAddress(next.emission), variables: port.emissionVariables(next.emission), emitter: next.emitter,
+        capped: false,
       }];
     case "reach": {
       const view = next.view;
@@ -932,10 +938,10 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
         if (view?.kind !== "broadcast" || current.command === null) throw new TypeError("not a broadcast");
         return [state, { kind: "scanSignal", lookup: { kind: "signal", address: view.address }, deployments: state.currentIds,
           address: port.emissionAddress(port.broadcastEmission(current.command)),
-          variables: port.emissionVariables(port.broadcastEmission(current.command)), emitter: null }];
+          variables: port.emissionVariables(port.broadcastEmission(current.command)), emitter: null, capped: true }];
       }
       case "conditionsScan":
-        return [state, { kind: "scanConditionalStarts", deployments: phase.deployments }];
+        return [state, { kind: "scanConditionalStarts", deployments: phase.deployments, capped: true }];
       case "timerDeployment": {
         if (view?.kind !== "timerStart") throw new TypeError("not a Timer start");
         return [state, { kind: "readDeployment", deploymentId: view.deploymentId }];
@@ -1066,6 +1072,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     }
     case "broadcastScan": {
       if (given.kind !== "signalScan" || view?.kind !== "broadcast" || current.command === null) break;
+      // Past the cap first: the capped scan stopped there, so no whole-answer check below may read it.
+      if (scanReceivers(given) > capacity) return rejected(port, state, fanOutCapacityCode);
       const reachedRefusing = [...given.chains.filter((chain) => chain.instanceId !== null), ...given.starts]
         .some((reached) => reached.receivers.length > 0 && reached.refusesVariables);
       if (view.hasVariables && reachedRefusing) return rejected(port, state, "broadcast-variables-not-admitted");
@@ -1079,6 +1087,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     }
     case "conditionsScan": {
       if (given.kind !== "conditionalStarts" || current.command === null) break;
+      if (scanReceivers(given) > capacity) return rejected(port, state, fanOutCapacityCode);
       const starts = given.starts.flatMap((deployment) =>
         deployment.startEvents.map((startEvent) => port.startReceiver(deployment.deploymentId, startEvent)));
       if (starts.length === 0) return rejected(port, state, "no-conditional-start");

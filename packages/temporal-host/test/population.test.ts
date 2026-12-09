@@ -201,6 +201,25 @@ test("a broadcast whose first snapshot exceeds the receivers one command may rea
   assert.deepEqual(takeAnswer(answered, ticket)?.[1], { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "rejected", code: population.fanOutCapacityCode }, chain: null });
 });
 
+// Finding 8 of the cold audit: a scan's pages all enter the ingress's Event History, so a scan stops once its receivers
+// pass the cap (`scanPages`), and an answer beyond the cap is refused for the cap before any whole-answer check reads
+// the receivers it no longer holds (owner decision 2026-12-10). Every such outcome is a refusal without commit.
+test("a broadcast scan beyond the receivers one command may reach is refused for the cap before its variables are checked", () => {
+  const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: true };
+  const kernel = port({
+    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
+    emissionAddress: () => null, emissionVariables: () => null, linearize: () => [], broadcastBegin: () => "machine",
+  });
+  const [state, ticket] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
+  assert.ok(ticket !== null);
+  const [scanning, scan] = advance(kernel, state, 0);
+  assert.equal(scan?.kind === "scanSignal" && scan.capped, true, "a broadcast's scan may stop past the cap");
+  const receivers = Array.from({ length: populationCapacity.receivers + 1 }, (_, index) => index);
+  const answered = answerWith(kernel, scanning, { kind: "signalScan", starts: [],
+    chains: [{ workflowId: "w", instanceId: "i", receivers, refusesVariables: true }] } as never);
+  assert.deepEqual(takeAnswer(answered, ticket)?.[1], { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "rejected", code: population.fanOutCapacityCode }, chain: null });
+});
+
 test("a publication two chains refuse answers the least refusal code, not the first registered chain's", () => {
   const view: CommandView = { kind: "publish", commandId: "p", definition: null, executions: true, starts: false, channel: null, name: "M" };
   const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "publish" }), publicationRefusal: () => null,

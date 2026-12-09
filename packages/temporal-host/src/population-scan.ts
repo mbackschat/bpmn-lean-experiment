@@ -105,6 +105,47 @@ export class PageFill {
   }
 }
 
+/**
+ * The receivers a Signal or Conditional start scan's answer holds, as the driver counts them against the cap: each live
+ * chain's and each deployment's. A Message scan has no cap, so it counts none.
+ */
+export function scanReceivers(answer: ScanAnswer): number {
+  switch (answer.kind) {
+    case "signalScan":
+      return answer.chains.reduce((total, chain) => total + (chain.instanceId === null ? 0 : chain.receivers.length), 0) +
+        answer.starts.reduce((total, start) => total + start.receivers.length, 0);
+    case "conditionalStarts":
+      return answer.starts.reduce((total, start) => total + start.startEvents.length, 0);
+    case "messageScan":
+    case "messageStarts":
+      return 0;
+  }
+}
+
+/** A scan's answer and the bytes its pages recorded in the reader's Event History, one Activity result each. */
+export interface ScannedPages {
+  readonly answer: ScanAnswer;
+  readonly recordedBytes: number;
+}
+
+/**
+ * The answer the pages `read` returns join to, read from the first; with a `cap`, the reading stops at the first page
+ * after which the answer holds more receivers than it, since such an answer is refused for the cap whatever the pages
+ * left would add (`answered`), and each page read enters the Event History.
+ */
+export async function scanPages(read: (from: ScanCursor | null) => Promise<ScanPage>, cap: number | null): Promise<ScannedPages> {
+  const pages: ScanAnswer[] = [];
+  let recordedBytes = 0;
+  let from: ScanCursor | null = null;
+  do {
+    const page: ScanPage = await read(from);
+    recordedBytes += canonicalBytes(page);
+    pages.push(unpackScanAnswer(page.answer));
+    from = page.next;
+  } while (from !== null && (cap === null || scanReceivers(joinScanAnswers(pages)) <= cap));
+  return { answer: joinScanAnswers(pages), recordedBytes };
+}
+
 /** The answer `pages` give together, their lists joined in page order. */
 export function joinScanAnswers(pages: readonly ScanAnswer[]): ScanAnswer {
   const [first, ...rest] = pages;

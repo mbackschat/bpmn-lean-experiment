@@ -104,7 +104,7 @@ import {
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { emptyShard, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
-import { joinScanAnswers, unpackScanAnswer, type ScanCursor, type ScanPage } from "./population-scan.js";
+import { scanPages } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
 import {
   deploymentConditionalStartsQuery,
@@ -168,16 +168,13 @@ async function keysRoom(population: string, writes: KeyWrites | null): Promise<s
   return rooms.find((room) => room !== null) ?? null;
 }
 
-/** A scan's answer, its pages joined inside one action, so the driver decides over the whole answer as before. */
+/**
+ * A scan's answer, its pages joined inside one action, so the driver decides over the whole answer as before; a capped
+ * scan stops past the receivers one command may reach, which the driver refuses (`scanPages`).
+ */
 async function scanned(population: string, action: ScanRequest["action"]): Promise<Answer> {
-  const pages: ScanPage[] = [];
-  let from: ScanCursor | null = null;
-  do {
-    const page: ScanPage = await activities.scanPopulation({ population, action, from });
-    pages.push(page);
-    from = page.next;
-  } while (from !== null);
-  return joinScanAnswers(pages.map((page) => unpackScanAnswer(page.answer)));
+  const capped = (action.kind === "scanSignal" || action.kind === "scanConditionalStarts") && action.capped;
+  return (await scanPages((from) => activities.scanPopulation({ population, action, from }), capped ? populationCapacity.receivers : null)).answer;
 }
 
 async function perform(population: PopulationIngressArgs, action: Action): Promise<Answer> {

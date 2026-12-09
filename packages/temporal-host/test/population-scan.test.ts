@@ -75,7 +75,7 @@ test("a Signal scan of every registered chain at the widest identities answers p
   const deployments = populationCapacity.deployments;
   const client = populationClient(chains, deployments);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
-    address: signal, variables: [], emitter: null } as const;
+    address: signal, variables: [], emitter: null, capped: false } as const;
   const run = createPopulationActivities().scanPopulation;
   const pages: import("../src/population-scan.ts").ScanPage[] = [];
   for (let from: import("../src/population-scan.ts").ScanCursor | null = null, first = true; first || from !== null; first = false) {
@@ -93,6 +93,27 @@ test("a Signal scan of every registered chain at the widest identities answers p
   assert.equal(joined.chains.map((entry) => entry.workflowId).sort().join("\n"),
     Array.from({ length: chains }, (_, index) => chainId(index)).sort().join("\n"), "every chain once");
   assert.equal(joined.starts.map((start) => start.deploymentId).join(","), action.deployments.join(","), "every deployment once, in the order named");
+});
+
+// Finding 8 of the cold audit: every page a scan reads is an Activity result in the ingress's Event History, which
+// Temporal ends at 50 MiB (`limit.historySize.error`), and a scan read every chain before its answer was refused past
+// the cap. A capped scan stops once its receivers pass the cap, so it records at most the cap's receivers and one page.
+test("a capped Signal scan stops once its receivers pass the cap, recording at most that many receivers and one page", async () => {
+  const chains = populationCapacity.registrations;
+  const client = populationClient(chains, 0);
+  const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
+    variables: [], emitter: null, capped: true } as const;
+  const run = createPopulationActivities().scanPopulation;
+  const read = (from: import("../src/population-scan.ts").ScanCursor | null): Promise<import("../src/population-scan.ts").ScanPage> =>
+    new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from });
+  const { answer, recordedBytes } = await scan.scanPages(read, populationCapacity.receivers);
+  assert.ok(scan.scanReceivers(answer) > populationCapacity.receivers, "the answer passes the cap");
+  const entry = canonicalBytes({ workflowId: chainId(0), instanceId: identity(0), receivers: scan.packReceivers([receiver(0)]), refusesVariables: false }) + 1;
+  const bound = (populationCapacity.receivers + 1) * entry + scan.scanPageBytes + 3 * scan.scanPageEnvelopeBytes;
+  assert.ok(recordedBytes <= bound, `${String(recordedBytes)} B recorded, at most ${String(bound)}`);
+  const whole = await scan.scanPages(read, null);
+  assert.equal(scan.scanReceivers(whole.answer), chains, "uncapped, the scan reads every chain");
+  assert.ok(whole.recordedBytes > 4 * recordedBytes, `${String(whole.recordedBytes)} B uncapped`);
 });
 
 // A chain's receivers each name its instance identity and their element; in the cheapest wait measured about 414 open
