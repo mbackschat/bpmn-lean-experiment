@@ -217,6 +217,7 @@ function renameTransition(rename: Rename, transition: Transition): Transition {
     started: transition.started.map((fact) => ({ ...fact, owner: renameScope(rename, fact.owner), occurrence: renameKey(rename, fact.occurrence) })),
     ended: transition.ended.map(([key, terminal]) => [renameKey(rename, key), terminal] as const),
     ready: transition.ready.map((key) => renameKey(rename, key)),
+    activated: transition.activated.map((key) => renameKey(rename, key)),
   };
 }
 

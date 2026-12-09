@@ -122,7 +122,7 @@ test("a child issued under a scope occurrence the closure then leaves takes the 
     "`Inner#0` was published below `Sub#0`");
 
   const [issued, inner] = state.enterScope({ ...start, issuing, issueNext: 0 }, "Inner", sub, [], null);
-  const owned = { cause: { tag: journal.CauseTag.Idle, scope: inner }, element: "Inner", owner: inner, started: [], ended: [], ready: [] };
+  const owned = { cause: { tag: journal.CauseTag.Idle, scope: inner }, element: "Inner", owner: inner, started: [], ended: [], ready: [], activated: [] };
   const outcome = compact(BranchSchedule.OrderInvariant, start, log, removal.leaveScope({ ...issued, journal: [owned] }, positionLe(issued), sub));
   assert.ok(outcome.ok, outcome.ok ? undefined : JSON.stringify(outcome));
   const after = outcome.value as State;

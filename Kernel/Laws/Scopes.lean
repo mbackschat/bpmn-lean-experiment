@@ -130,6 +130,8 @@ which is begun. -/
 
 /-- What Scopes' hooks need of the state operations they apply, for an invariant `inv`. -/
 structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
+  /-- Holding an occurrence that stands, whose InputSet is unavailable. -/
+  hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
   /-- The occurrence that owns a standing scope occurrence is begun. -/
   owner : ∀ state scope occurrence, inv state → scope ∈ state.scopes → occurrence ∈ state.occurrences →
     scope.occurrence = some occurrence.id → occurrence.begun = true
@@ -303,11 +305,15 @@ theorem enter_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.prog
     (claimable : ∀ id ∈ entry.inner.toList, Laws.State.Beginnable state occurrence.scope id ∧
       Laws.State.Unclaimed state id)
     (lies : ∀ found ∈ state.occurrences, found.id ∈ entry.inner.toList → found.scope = occurrence.scope)
-    (ran : Feature.Scopes.enter ctx header payload occurrence entry state = .ok after) : inv after := by
+    {unavailable : Outcome} (unavailableKeeps : ∀ after, unavailable = .ok after → inv after)
+    (ran : Feature.Scopes.enter ctx header payload occurrence entry unavailable state = .ok after) : inv after := by
   unfold Feature.Scopes.enter at ran
   simp only [bind, Except.bind] at ran
   split at ran
   · cases ran
+  split at ran
+  rotate_right
+  · exact unavailableKeeps _ ran
   rename_i locals _
   obtain ⟨entered, occurrences, stands, ready⟩ :=
     ops.enter state header.id locals occurrence entry.inner holds member begun named claimable
@@ -412,8 +418,8 @@ theorem arriveScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ct
     fun found inside reserved => (ready found.id reserved).2.2 found inside rfl
   unfold Feature.Scopes.arriveScope at ran
   split at ran
-  · exact enter_keeps ops holds member begun named claimable lies ran
-  · exact enter_keeps ops holds member begun named claimable lies ran
+  · exact enter_keeps ops holds member begun named claimable lies (fun _ held => by cases held; exact ops.hold _ _ holds member) ran
+  · exact enter_keeps ops holds member begun named claimable lies (fun _ held => by cases held; exact ops.hold _ _ holds member) ran
   · split at ran
     · cases ran
     · split at ran
@@ -421,11 +427,12 @@ theorem arriveScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ct
       · rename_i interrupting _
         dsimp only at ran
         cases interrupting
-        · exact enter_keeps ops holds member begun named claimable lies ran
+        · exact enter_keeps ops holds member begun named claimable lies (fun _ refused => by cases refused) ran
         · obtain ⟨wHolds, wMember, wReady, wSub⟩ := withdrawHost_keeps (scope := occurrence.scope) ops holds member begun ready
           obtain ⟨cleared, stays, clearedReady⟩ :=
             ops.clear ctx.positionLe _ occurrence entry.inner wHolds wMember begun wReady
-          refine enter_keeps ops cleared stays begun named clearedReady (fun found inside reserved => ?_) ran
+          refine enter_keeps ops cleared stays begun named clearedReady (fun found inside reserved => ?_)
+            (fun _ refused => by cases refused) ran
           obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) (state.withdrawHost occurrence.scope)
             occurrence.scope (occurrence.id :: entry.inner.toList)
           rw [shape] at inside
@@ -550,7 +557,8 @@ theorem arriveScope_interrupts {ctx : Ctx} {header : Header} {payload : ScopePay
     (ran : Feature.Scopes.arriveScope ctx header payload occurrence entry state = .ok after) :
     ∃ cleared, InterruptingStart interrupting occurrence.scope (occurrence.id :: entry.inner.toList) state cleared ∧
       (interrupting = false → cleared = state) ∧
-      Feature.Scopes.enter ctx header payload occurrence entry cleared = .ok after := by
+      Feature.Scopes.enter ctx header payload occurrence entry (.error (.unsupported "event-subprocess-input-unavailable"))
+        cleared = .ok after := by
   unfold Feature.Scopes.arriveScope at ran
   rw [kind] at ran
   dsimp only at ran
@@ -574,7 +582,8 @@ theorem arriveScope_uninterrupted {ctx : Ctx} {header : Header} {payload : Scope
     {entry : ScopeEntry} {state after : State} {start read : Subscription} {declared : Bool}
     (kind : payload.kind = .eventSubProcess start declared) (started : ctx.eventStart payload = some (read, false))
     (ran : Feature.Scopes.arriveScope ctx header payload occurrence entry state = .ok after) :
-    Feature.Scopes.enter ctx header payload occurrence entry state = .ok after := by
+    Feature.Scopes.enter ctx header payload occurrence entry (.error (.unsupported "event-subprocess-input-unavailable"))
+      state = .ok after := by
   unfold Feature.Scopes.arriveScope at ran
   rw [kind] at ran
   dsimp only at ran

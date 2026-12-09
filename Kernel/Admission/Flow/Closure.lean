@@ -5,8 +5,9 @@ public import Kernel.IL.Footprint
 public import Kernel.IL.Paths
 
 /-! # The closure walk: the work a token, a firing or a raise reaches before it waits, joins or ends, read by the
-order checks of `Kernel.Admission.Flow.Concurrency` and the registry's `closureReach`. It shares the namespace of
-`Kernel.Admission.Flow`, whose structural reading of flows and Scopes it builds on. -/
+order checks of `Kernel.Admission.Flow.Concurrency` and the registry's `closureReach`, and the visits one write may wake
+(`writeWakes`). It shares the namespace of `Kernel.Admission.Flow`, whose structural reading of flows and Scopes it
+builds on. -/
 
 public section
 
@@ -47,13 +48,16 @@ structure Reading where
   /-- Whether an element's run raises an Escalation, after which its thrower goes on unless the catcher interrupts it. -/
   escalates : Element → Bool := fun _ => false
 
-/-- One step of a closure walk: an element a token begins, one that completes, a boundary that fires, or an element a
-raise passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further. -/
+/-- One step of a closure walk: an element a token begins, one that completes, a boundary that fires, an element a raise
+passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further, or the release of a
+held occurrence of an element, which a write may make available and which then begins it as its token's arrival would.
+A release is no entry: its element holds a token while held, which `Concurrency.closedAt` reads. -/
 inductive Visit where
   | enters (element : Element)
   | completes (element : Element)
   | fires (boundary : Boundary)
   | passes (element : Element)
+  | released (element : Element)
 
 /-- A region a closure may remove at once with all the work in it: the interior of `root`, its own occurrence included
 when `inclusive` (an interrupting boundary's host), else only what it holds (an interrupting Event Sub-Process's or a
@@ -254,6 +258,58 @@ def visitSubscription : Visit → Option Subscription
   | .fires boundary => some boundary.subscription
   | .enters element => (element.scope?).bind fun (_, payload) => payload.kind.start?
   | .passes _ => none
+  | .released _ => none
+
+/-- Whether a write of `written` may make true the Conditional subscription `visit` resumes: under
+`ConditionalRetrigger.edge` only a write of a name its condition reads can turn it true (BPMN 2.0.2 Tables 10.89, 10.90);
+under `eachWrite` every write its filters pass fires it while it holds (CIB-EXT-0035). -/
+def mayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Bool :=
+  (visitSubscription visit).any fun subscription => (subscription.trigger.condition?).any fun trigger =>
+    trigger.variableName.all (fun name => written.all || written.names.contains name) &&
+      (program.options.conditionalRetrigger == .eachWrite || (expressionReads trigger.condition).meets written)
+
+/-- Whether a process or a Scope of `program` declares `name`, so that a write may supply it again once deleted. -/
+def redeclared (program : Program) (name : String) : Bool :=
+  program.variables.contains name || program.processes.any (·.variables.contains name) || (program.itemScope? name).isSome
+
+/-- The name a loop of `element` installs in each instance before its work arrives and no later write can supply again:
+its item local under the profile's binding (`MultiInstance.itemUnder`). A command may delete that local, and a later
+write of its name lands at the instance root under `UndeclaredWrite.atInstanceRoot`, or under `refused` at the nearest
+Scope or process declaring it, making it available again; so the item counts only under `refused` where no process or
+Scope declares its name. -/
+def instanceItems (program : Program) (element : Element) : List String :=
+  if program.options.undeclaredWrite = .atInstanceRoot then []
+  else ((((element.envelope?).bind (·.multiInstance)).bind (·.itemUnder program.options.multiInstanceBinding))).toList.filter
+    (!redeclared program ·)
+
+/-- Whether `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: one that
+reads a name no loop around it, or of it, installs in every instance before the instance's work arrives (`instanceItems`). -/
+def holdsInput (program : Program) (element : Element) : Bool :=
+  let provided := (element :: ancestors program program.elements.length element.header.parent).flatMap (instanceItems program)
+  (((element.envelope?.map (·.inputs)).getD []) ++ callInputs element).any fun mapping =>
+    decide (mapping.dialect = .dataAssociation) &&
+      ((sourceReads mapping.source).all || (sourceReads mapping.source).names.any (!provided.contains ·))
+
+/-- Whether an occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2), so
+that a later write may release it: an Activity, embedded Sub-Process or Transaction with a Data Input Association whose
+source may be unavailable (`holdsInput`), or a Multi-Instance body under `MultiInstanceInputFailure.hold` whose count or
+collection reads a name (`heldLoopReads`), since a literal never leaves it unavailable. An Event Sub-Process holds
+nothing. -/
+def mayHold (program : Program) (element : Element) : Bool :=
+  let loop := heldLoopReads program element
+  !((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome && element.envelope?.isSome &&
+    (holdsInput program element || loop.all || !loop.names.isEmpty)
+
+/-- The releases of every element that may hold (`mayHold`). -/
+def releasable (program : Program) : List Visit :=
+  (program.elements.filter (mayHold program)).map Visit.released
+
+/-- What one write of `written` may wake: the Conditional resumptions it may make true (`mayMakeTrue`) and the releases
+of the held occurrences whose availability it may change (`releaseReads`), deletions included. -/
+def writeWakes (program : Program) (written : NameSet) : List Visit :=
+  (conditionalCatches program).filter (mayMakeTrue program written) ++
+    ((program.elements.filter fun element => mayHold program element && (releaseReads program element).meets written).map
+      Visit.released)
 
 /-- Whether a catcher of `element`'s own process level surely takes an Error of `code` (`none`: any code): a boundary
 of it or of an enclosing Activity, or an Event Sub-Process of an enclosing Scope or of the process level, whose trigger
@@ -335,6 +391,7 @@ def anchors (program : Program) : Visit → List ElementId
   | .fires boundary => ((program.boundary? boundary.id).map (·.1.header.id)).toList
   | .enters started => started.header.parent.toList
   | .passes _ => []
+  | .released _ => []
 
 /-- The elements whose open Signal subscriptions a Signal throw of `element` resumes: they are open only once the work
 that opens them began. -/
@@ -471,6 +528,7 @@ def visitKey : Visit → Nat × ElementId
   | .completes element => (1, element.header.id)
   | .fires boundary => (2, boundary.id)
   | .passes element => (3, element.header.id)
+  | .released element => (4, element.header.id)
 
 /-- Walk one closure from `begun`. Every element, boundary and passed host is taken at most once per kind of visit; a
 write arms every Conditional of the program once, since it may resume one in the same closure (CIB-EXT-0035). A visit
@@ -515,6 +573,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
             (add { footprint := { reads := (footprint program element).reads
                                   writes := (footprint program element).writes.union (reading.writes element) }
                    locals := [], withdraws := [] } (reach element.header.id found), [])
+          | .released element => (found, [Visit.enters element])
           | .completes element => (acts element (add (contribution reading program element) (reach element.header.id found)),
               after reading program walk element ++
                 if walk.ascends && reading.nextInstance element then [Visit.enters element] else [])
@@ -540,6 +599,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
           | .completes element => subscriptionNames program false (heldSubscriptions program false element)
           | .fires _ => {}
           | .passes _ => {}
+          | .released _ => {}
         let removed := endedBy program (found.withdraws.take (found.withdraws.length - withdrawn))
         let found := { found with footprint := found.footprint.union { reads := lifetime.union removed } }
         let arms := !armed && (!found.footprint.writes.names.isEmpty || found.footprint.writes.all)

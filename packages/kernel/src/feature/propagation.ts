@@ -77,7 +77,7 @@ import {
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, ctxLastPath, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRerunsOutputs,
-  ctxRunsAsInstance, lastWrites, type Ctx,
+  ctxRunsAsInstance, lastWrites, withdrawHeld, type Ctx,
 } from "../hooks.js";
 import { best, boundariesOf, contextCatcher, levelCandidates } from "./propagation/candidates.js";
 import { throwLeave, throwerRef } from "./propagation/throws.js";
@@ -312,7 +312,7 @@ function leaveOccurrence(
   }
   if (boundary.interrupting) {
     const host = calledRoot(state, occurrence.id) ? parent : occurrence.id;
-    const decided = catchDecided(hooks, ctx, origin, host, writes, hooks.dropRuns(ctx, occurrence.id, state));
+    const decided = catchDecided(hooks, ctx, origin, host, writes, withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id));
     if (!decided.ok) return decided;
     const written = interruptedOutputs(ctx, occurrence, parent, decided.value);
     if (!written.ok) return written;
@@ -454,7 +454,7 @@ function searchScopes(
     state = passed.value;
     if (handled !== null) {
       const [[element, , interrupting], writes] = handled;
-      const dropped = interrupting ? hooks.dropRuns(ctx, occurrence.id, state) : state;
+      const dropped = interrupting ? withdrawHeld(hooks.dropRuns(ctx, occurrence.id, state), occurrence.id) : state;
       const decided = catchDecided(hooks, ctx, origin, occurrence.id, writes, dropped);
       if (!decided.ok) return decided;
       const begun = signal(decided.value, { tag: SignalTag.Begin, request: beginRequest({ element, scope: occurrence.id }) });

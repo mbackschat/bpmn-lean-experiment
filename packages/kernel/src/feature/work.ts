@@ -524,7 +524,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       return evaluateDecision(hooks, ctx, payload, work.payload, occurrence, entered);
     case WorkTag.Call:
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
-      return Call.invoke(ctx, header, payload, work.payload, occurrence, entered);
+      return Call.invoke(ctx, header, payload, work.payload, occurrence, state, entered);
   }
   return assertNever(work);
 }

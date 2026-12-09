@@ -217,6 +217,35 @@ def withdrawOccurrence (state : State) (id : OccurrenceId) : State :=
   let closed := (state.closeOwnItems id).disarm id
   (closed.ownedBy id).foldl (fun state scope => state.withdrawInside scope.id) closed
 
+/-- The held occurrences inside `scope`, its own included: the key range within it (`heldWithin`), each asked whether it
+lies inside by one lookup (`insideHas`), as `itemsInside` reads the items. -/
+def heldInside (state : State) (scope : ScopeOccurrenceId) : List Held :=
+  (state.heldWithin scope).filter fun held => state.insideHas scope held.scope
+
+/-- Drop the held entries `gone`, each cut by key; their occurrences stay. -/
+def dropHeld (state : State) (gone : List Held) : State :=
+  { state with
+      slots := { state.slots with heldMap := gone.foldl (fun cut held => cut.erase held.occurrence) state.slots.heldMap }
+      busyCount := busyUnmark state.busyCount (gone.map (·.scope))
+      reachIn := reachUnmark state.reachIn (gone.flatMap Held.reach)
+      reporting := state.reachReported ((gone.flatMap Held.reach).map (·.1))
+      idled := idleReport state.idled state.issuing (gone.map (·.scope)) }
+
+/-- Drop the held entries inside `scope` (`dropHeld`); the occurrences stay until the scope is cleared. An interruption
+withdraws them beside the items (`withdrawInside`), so that no release queued before its removal finds them held. -/
+def withdrawHeld (state : State) (scope : ScopeOccurrenceId) : State :=
+  state.dropHeld (state.heldInside scope)
+
+/-- Drop the held entry of the occurrence `id`, if any (`dropHeld`), one lookup: its release activates it or holds it
+again (`Kernel.Step.Release`). -/
+def takeHeld (state : State) (id : OccurrenceId) : State :=
+  state.dropHeld ((state.slots.heldMap[id]?).toList.map fun scope => { occurrence := id, scope })
+
+/-- The held entries inside the scope occurrences the occurrence `id` owns, which its cancellation removes, dropped as
+`withdrawOccurrence` closes their items. -/
+def withdrawHeldOf (state : State) (id : OccurrenceId) : State :=
+  (state.ownedBy id).foldl (fun state scope => state.withdrawHeld scope.id) state
+
 /-- Cancel the occurrence `id` wherever it stands: its items and subscriptions go, the scope occurrence it owns is
 left, and it is journalled cancelled. -/
 def cancelOccurrence (state : State) (le : Issue → Issue → Bool) (id : OccurrenceId) : State :=

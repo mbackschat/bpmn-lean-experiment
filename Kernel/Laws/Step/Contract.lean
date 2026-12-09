@@ -59,7 +59,7 @@ def beginsOf (signals : List Signal) : List BeginRequest :=
     | .begin request => some request
     | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
     | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
-    | .compensationFailed _ _ _ _ | .compensationReady _ _ _ => none
+    | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
 
 /-- The requests of the deferred begins of `tokens`, in stack order. -/
 def deferredOf (tokens : List Token) : List BeginRequest :=
@@ -183,7 +183,10 @@ def occursOf (signals : List Signal) : List ElementId :=
     | .compensate _ _ _ _ (some (.occur element _ _)) => some element
     | .compensate _ _ _ _ (some (.complete _ _)) | .compensate _ _ _ _ (some (.group _)) | .compensate _ _ _ _ none
     | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
-    | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ => none
+    | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
+
+/-- A release reserves no element, so a proof outside the Signal owners reads this instead of unfolding `occursOf`. -/
+theorem occursOf_release (occurrence : OccurrenceId) : occursOf [Signal.release occurrence] = [] := rfl
 
 /-- An element is among the queued reservations exactly when an `occur` signal or a compensation that resumes by
 one reserves it. -/
@@ -231,7 +234,7 @@ def placing : Signal → Bool
   | .arm _ _ _ | .armGateway _ _ _ | .occur _ _ _ _ _ | .raise _ _ => true
   | .complete _ (.flows selected) _ _ => !selected.isEmpty
   | .complete _ .outgoing _ _ | .complete _ .raised _ _ | .armScope _ | .begin _ | .write _ _ _
-  | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ => false
+  | .remove _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => false
 
 /-- A completion by no named flow places nothing. -/
 theorem placing_complete {occurrence : OccurrenceId} {leave : Leave} {writes : List (String × Value)} {rule : WriteRule}
@@ -607,6 +610,12 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   queueWrite : ∀ program state scope writes rule, inv program state →
     inv program (state.signal (.write scope writes rule))
   queueRemove : ∀ program state scope names, inv program state → inv program (state.signal (.remove scope names))
+  /-- A micro-step's writes queue the releases they may make (`Step.queueReleases`). -/
+  queueRelease : ∀ program state occurrence, inv program state → inv program (state.signal (.release occurrence))
+  /-- A release takes its occurrence's held entry off (`State.takeHeld`) before the arrival runs again. -/
+  takeHeld : ∀ program state id, inv program state → inv program (state.takeHeld id)
+  /-- A release that proceeds records its occurrence's activation (`Step.recordActivation`). -/
+  recordActivation : ∀ program state occurrence, inv program state → inv program (recordActivation state occurrence)
   armIssued : ∀ program state host element scope, inv program state → Signal.arm host element scope ∈ Laws.State.allSignals state →
     Laws.State.OccurrenceIssued state host ∧ Laws.State.ScopeIssued state scope ∧
       ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope

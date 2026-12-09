@@ -40,7 +40,7 @@ theorem enterStep_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.written c
   obtain ⟨signals, tokens, intents⟩ := unbatched
   refine microStep_of fresh unseeded rfl (absorb_quiet (by rw [enterScope_eq]; simp [signals]))
     ((conclude_quiet (fun t => by rw [enterScope_eq]; simpa [unwritten] using quiet t) (by rw [enterScope_eq]; exact clean)
-      (by rw [enterScope_eq]; simp [signals])).trans ?_)
+      (by rw [enterScope_eq]; simp [signals]) (by rw [enterScope_eq]; exact unwritten)).trans ?_)
   simp [entered, journalDraft_eq, enterScope_eq, queueBatch_grouped_eq, signals, tokens, intents]
 
 theorem entered_unbatched (unit : UnitKey) (cause : Cause) (element : ElementId) (parent : ScopeOccurrenceId) {s : State}

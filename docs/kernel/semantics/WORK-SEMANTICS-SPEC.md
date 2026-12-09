@@ -197,7 +197,6 @@ The deleted implementation admitted each work kind only in exact first-profile t
 | `scope.implicitStart` | a Receive Task or Call begun by a Scope's implicit start | no flow to wait on |
 | dynamic: `effect-technical-failure` | technical failure while `technicalFailure = hostFailure` | no BPMN meaning (§13.3.3) |
 | dynamic: the host's code | an `unsupported` effect result | a value or behavior the portable domain cannot represent |
-| dynamic: `call-input-unavailable`, `call-output-unavailable` | an unavailable Data Association source at a Call | PC-DATA-09 |
 | dynamic: `async-boundary-failure` | a rollback, or a semantic failure of cause `SemanticCause.model`, after an input crossed `asyncBefore`/`asyncAfter` | PC-AUTO-03 |
 
 Rejected commands: `unknown-user-task`, `unknown-effect`, `unknown-incident`, `unknown-occurrence`, `message-channel-mismatch`, `message-correlation-mismatch`, `message-payload-required`, `message-payload-not-accepted`, `incident-process-cancellation-unavailable`, `incident-generation-stale`, `incident-retry-count`, `incident-retry-due`, `error-path-outputs-not-accepted` and the submission codes of the [data semantics](DATA-SEMANTICS-SPEC.md#restrictions).

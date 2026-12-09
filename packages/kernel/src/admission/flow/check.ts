@@ -58,7 +58,8 @@ function canonicalVisit(program: Program, visit: Visit): Visit | null {
   switch (visit.tag) {
     case VisitTag.Enters:
     case VisitTag.Completes:
-    case VisitTag.Passes: {
+    case VisitTag.Passes:
+    case VisitTag.Released: {
       const element = programElement(program, elementHeader(visit.element).id);
       return element === null ? null : { tag: visit.tag, element };
     }
@@ -179,6 +180,8 @@ function walkNext(reading: Reading, program: Program, walk: Walk, visit: Visit):
       return flowTargets(program, visit.boundary.outgoing).map(toEnter);
     case VisitTag.Passes:
       return [];
+    case VisitTag.Released:
+      return [toEnter(visit.element)];
     case VisitTag.Completes: {
       const beside = beyondChecked(reading, program, visit.element);
       if (beside === null) return null;
@@ -214,6 +217,8 @@ function writesIn(reading: Reading, program: Program, walk: Walk, visit: Visit):
       return runWrites(reading, program, visit.element);
     case VisitTag.Enters:
       return !stopsAt(reading, walk, visit.element) && runWrites(reading, program, visit.element);
+    case VisitTag.Released:
+      return false;
   }
   return assertNever(visit);
 }

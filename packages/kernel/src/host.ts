@@ -287,6 +287,7 @@ function publicTransition(
     started: started.map((fact) => ({ ...fact, occurrence: publicKey(program, fact.occurrence) })),
     ended: ended.map(([key, terminal]) => [publicKey(program, key), terminal] as const),
     ready: ready.map((key) => publicKey(program, key)),
+    activated: transition.activated.filter((key) => programPublishesOccurrences(program, key.element)).map((key) => publicKey(program, key)),
   };
 }
 

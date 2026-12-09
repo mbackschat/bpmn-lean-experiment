@@ -365,7 +365,7 @@ def fireBoundary (hooks : SubscriptionsHooks) (ctx : Ctx) (boundary : Boundary) 
       if (state.occurrence? host).isNone then .error (.semanticFailure .invariant "boundary-host-gone")
       else
         .ok (boundary.fire (some host) (some item.id.occurrence) item.scope values
-          ((state.closeItem item.id).withdrawOccurrence host))
+          (((state.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host))
   else
     let (state, reserved) := afterFiring state item
     .ok (boundary.fire none reserved item.scope values state)
@@ -394,7 +394,8 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
     let (state, values) ← admitFiring hooks ctx subscription item fired state
     let (state, inner) :=
       if interrupting then
-        (((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope, some item.id.occurrence)
+        ((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope,
+          some item.id.occurrence)
       else afterFiring state item
     .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner }))
 

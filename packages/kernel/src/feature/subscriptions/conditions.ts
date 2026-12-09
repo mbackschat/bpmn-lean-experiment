@@ -28,7 +28,6 @@ import {
   FiredTag,
   OpenKindTag,
   SignalTag,
-  calledRoot,
   committed,
   failed,
   failedWith,
@@ -50,7 +49,7 @@ import {
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
-  EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inside, itemKeysWithin, subscriptionOf, withdrawHost,
+  EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inSubtree, inside, itemKeysWithin, subscriptionOf, withdrawHost,
   withdrawInside, withdrawOccurrence, type Ctx,
 } from "../../hooks.js";
 
@@ -340,22 +339,6 @@ export function competes(ctx: Ctx, element: ElementId): boolean {
 function passes(condition: ConditionTrigger, write: WriteEvent): boolean {
   return (condition.variableName === null || condition.variableName === write.name) &&
     (condition.variableEvents.length === 0 || condition.variableEvents.includes(write.kind));
-}
-
-/**
- * Whether `scope` lies in `owner`'s subtree, no called instance's root between them: CIB offers a write to the
- * subscriptions under the scope that owns the variable (`VariableListenerInvocationListener.java:75-80`), whatever
- * shadows it there, and a called instance has its own variables.
- */
-function inSubtree(state: State, owner: ScopeOccurrenceId, scope: ScopeOccurrenceId): boolean {
-  let current: ScopeOccurrenceId | null = scope;
-  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
-    if (current === owner) return true;
-    if (calledRoot(state, current)) return false;
-    const at: ScopeOccurrenceId = current;
-    current = scopeOccurrenceParent(scopeOf(state, at));
-  }
-  return false;
 }
 
 /** How deep an item's subscription sits: an Event Sub-Process start on its scope, any other item one level below. */

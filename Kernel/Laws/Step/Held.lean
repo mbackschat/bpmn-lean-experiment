@@ -36,15 +36,22 @@ theorem begin_unheld {program : Program} {state : State} {request : BeginRequest
     fun occurrence member named => ((admitted.2.1 id (by simp [names, reserved])).1.2 occurrence member named).1
 
 /-- **What the hooks must keep and do of held entries**, one obligation per `Hooks` field (KD7): the hook contract of
-`HeldInv`, and of the two arrival hooks that hold, `Hooks.arriveActivity` (an unavailable InputSet, BPMN 2.0.2 §10.4.2)
-and `Hooks.arriveMultiInstance` (an unavailable count or collection), that the only held entry they create is their own
-occurrence's in its scope occurrence, and that they drop none. Apart from `HookContract`, so the registered hooks'
-contract of `WellFormed` stands unchanged; the registered hooks discharge it with the feature bodies (K5b). -/
+`HeldInv`, and of the three arrival hooks that hold, `Hooks.arriveActivity` (an unavailable InputSet, BPMN 2.0.2
+§10.4.2, a Call's included), `Hooks.arriveScope` (a Sub-Process's) and `Hooks.arriveMultiInstance` (an unavailable count
+or collection), that the only held entry they create is their own occurrence's in its scope occurrence, and that they
+drop none. A release that holds again needs no obligation: `Step.releaseHeld` then returns the state it started from.
+Apart from `HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged; the registered hooks
+discharge it with the feature bodies (K5b). -/
 structure HeldHooks (hooks : Hooks) : Prop where
   contract : HookContract hooks HeldInv
   arriveActivity : ∀ ctx header payload occurrence state after, HeldInv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
     hooks.arriveActivity ctx header payload occurrence state = .ok after →
+    after.slots.heldMap = state.slots.heldMap ∨
+      after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
+  arriveScope : ∀ ctx header payload occurrence entry state after, HeldInv ctx.program state →
+    occurrence ∈ state.occurrences → occurrence.begun = true →
+    hooks.arriveScope ctx header payload occurrence entry state = .ok after →
     after.slots.heldMap = state.slots.heldMap ∨
       after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
   arriveMultiInstance : ∀ ctx header envelope loop occurrence state after, HeldInv ctx.program state →
@@ -76,6 +83,17 @@ theorem HeldHooks.arriveActivity_size {hooks : Hooks} (obligations : HeldHooks h
         after.slots.heldMap.size = state.slots.heldMap.size + 1) :=
   arrival_size unheld (obligations.arriveActivity _ _ _ _ _ _ holds member begun ran)
 
+/-- **The held-record creation law at a Scope's arrival**, as at an Activity's. -/
+theorem HeldHooks.arriveScope_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx} {header : Header}
+    {payload : ScopePayload} {occurrence : Occurrence} {entry : ScopeEntry} {state after : State}
+    (holds : HeldInv ctx.program state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (unheld : state.slots.heldMap[occurrence.id]? = none)
+    (ran : hooks.arriveScope ctx header payload occurrence entry state = .ok after) :
+    after.slots.heldMap.size = state.slots.heldMap.size ∨
+      (after.slots.heldMap[occurrence.id]? = some occurrence.scope ∧
+        after.slots.heldMap.size = state.slots.heldMap.size + 1) :=
+  arrival_size unheld (obligations.arriveScope _ _ _ _ _ _ _ holds member begun ran)
+
 /-- **The held-record creation law at a Multi-Instance body's arrival** (K5a), as at an Activity's. -/
 theorem HeldHooks.arriveMultiInstance_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx}
     {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {state after : State}
@@ -101,6 +119,11 @@ theorem bodyPhases_held (phases : BodyPhases WellFormed) : BodyPhases HeldInv wh
     ⟨phases.queueWrite _ _ scope writes rule holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
   queueRemove _ _ scope names holds :=
     ⟨phases.queueRemove _ _ scope names holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
+  queueRelease _ _ occurrence holds :=
+    ⟨phases.queueRelease _ _ occurrence holds.1, by rw [signal_eq]; exact holds.2.same rfl rfl⟩
+  takeHeld _ s id holds := ⟨phases.takeHeld _ _ id holds.1, takeHeld_heldBegun holds.2 id⟩
+  recordActivation _ _ occurrence holds :=
+    ⟨phases.recordActivation _ _ occurrence holds.1, by rw [recordActivation_eq]; exact holds.2.same rfl rfl⟩
   armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
   armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
   armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1

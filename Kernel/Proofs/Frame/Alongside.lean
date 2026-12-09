@@ -382,6 +382,31 @@ theorem FrameAlongside.withdrawInside {rel : State → Prop} {program : Program}
   exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
     (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)) kept
 
+/-- Withdrawing the held entries inside a scope occurrence moves nothing `rel` reads. -/
+theorem FrameAlongside.withdrawHeld {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
+    (kept : rel s) (scope : ScopeOccurrenceId) : rel (s.withdrawHeld scope) := by
+  rw [Laws.State.withdrawHeld_eq]
+  exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
+    (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)) kept
+
+/-- Taking a released occurrence's held entry off moves nothing `rel` reads. -/
+theorem FrameAlongside.takeHeld {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
+    (kept : rel s) (id : OccurrenceId) : rel (s.takeHeld id) := by
+  rw [Laws.State.takeHeld_def, Laws.State.dropHeld_eq]
+  exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
+    (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)) kept
+
+/-- Recording an activation moves nothing `rel` reads. -/
+theorem FrameAlongside.recordActivation {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
+    (kept : rel s) (occurrence : Occurrence) : rel (Step.recordActivation s occurrence) := by
+  rw [Laws.Step.recordActivation_eq]
+  exact side.frame s _ .same kept
+
+/-- Withdrawing the held entries inside the scope occurrences an occurrence owns moves nothing `rel` reads. -/
+theorem FrameAlongside.withdrawHeldOf {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
+    (kept : rel s) (id : OccurrenceId) : rel (s.withdrawHeldOf id) :=
+  Laws.State.withdrawHeldOf_induction rel (fun _ scope kept => side.withdrawHeld kept scope) s id kept
+
 /-- Withdrawing the items inside scope occurrences, one after another, moves nothing `rel` reads. -/
 theorem FrameAlongside.withdrawAll {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) :
     ∀ (scopes : List ScopeOccurrence) (t : State), rel t → rel (scopes.foldl (fun t entry => t.withdrawInside entry.id) t)

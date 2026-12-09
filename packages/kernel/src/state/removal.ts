@@ -14,7 +14,7 @@ import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDr
 import { below, clearedItems, clearedOccurrences, heldWithin, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
-import { compensationsDropReach, featureSlotsClear, parkedReport, type ScopeOccurrenceId } from "./slots.js";
+import { compensationsDropReach, featureSlotsClear, parkedReport, type Held, type ScopeOccurrenceId } from "./slots.js";
 
 /** The closure's order of positions (`ctxPositionLe`), which orders the scope occurrences a removal leaves (DC25). */
 type PositionLe = (left: Issue, right: Issue) => boolean;
@@ -271,6 +271,43 @@ export function withdrawInside(state: State, scope: ScopeOccurrenceId): State {
 export function withdrawOccurrence(state: State, id: OccurrenceId): State {
   const closed = disarm(closeOwnItems(state, id), id);
   return ownedBy(closed, id).reduce((current, scope) => withdrawInside(current, scope.id), closed);
+}
+
+/** Lean's `State.heldInside`: the held occurrences inside `scope`, its own included, read by key range (`heldWithin`). */
+export function heldInside(state: State, scope: ScopeOccurrenceId): Held[] {
+  return heldWithin(state, scope).filter((held) => insideHas(state, scope, held.scope));
+}
+
+/** Lean's `State.dropHeld`: drop the held entries `gone`, each cut by key; the occurrences stay. */
+function dropHeld(state: State, gone: readonly Held[]): State {
+  const scopes = gone.map((held) => held.scope);
+  return {
+    ...state,
+    slots: { ...state.slots, held: gone.reduce((held, entry) => orderedErase(held, entry.occurrence, compareOccurrenceId), state.slots.held) },
+    busyCount: busyUnmark(state.busyCount, scopes),
+    reachIn: reachUnmark(state.reachIn, gone.flatMap(heldReach)),
+    reporting: reachReported(state, () => gone.flatMap(heldReach).map(([at]) => at)),
+    idled: idleReport(state.idled, issuerUnit(state), scopes),
+  };
+}
+
+/**
+ * Lean's `State.withdrawHeld`: drop the held entries inside `scope`; the occurrences stay until the scope is cleared. An
+ * interruption withdraws them beside the items, so no release queued before its removal finds them held.
+ */
+export function withdrawHeld(state: State, scope: ScopeOccurrenceId): State {
+  return dropHeld(state, heldInside(state, scope));
+}
+
+/** Lean's `State.takeHeld`: drop the held entry of the occurrence `id`, if any, which its release activates or holds again. */
+export function takeHeld(state: State, id: OccurrenceId): State {
+  const held = orderedGet(state.slots.held, id, compareOccurrenceId);
+  return dropHeld(state, held === undefined ? [] : [held]);
+}
+
+/** Lean's `State.withdrawHeldOf`: the held entries inside the scope occurrences the occurrence `id` owns, withdrawn. */
+export function withdrawHeldOf(state: State, id: OccurrenceId): State {
+  return ownedBy(state, id).reduce((current, scope) => withdrawHeld(current, scope.id), state);
 }
 
 /**

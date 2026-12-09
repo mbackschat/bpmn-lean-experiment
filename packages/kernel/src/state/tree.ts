@@ -12,6 +12,7 @@ import {
   compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, type ItemKey, ItemRole, type Occurrence, type OccurrenceId,
   occurrenceAnchor, occurrenceIdParts, type OpenItem, type Parked, type Held, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeEncloses,
   scopeOf, scopeParent, type State, type OrderedMap, compareUnitKey, issuerUnit, orderedGet, orderedGetD, parkedPickStep,
+  calledRoot, orderedSize, scopeOccurrenceParent,
 } from "../state.js";
 import { rangeKeys, rangeValues } from "./range.js";
 import { parkedFirst, parkedFirstLive, type ParkedIndex, type ParkedPlace, placeLive } from "./parked-order.js";
@@ -216,4 +217,21 @@ export function clearedOccurrences(state: State, le: (left: Issue, right: Issue)
  */
 export function clearedItems(state: State, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[]): OpenItem[] {
   return itemsWithin(state, scope).filter((item) => insideHas(state, scope, item.scope) && !keep.includes(item.id.occurrence));
+}
+
+/**
+ * Lean's `State.inSubtree`: whether `scope` lies in `owner`'s subtree, no called instance's root between them: CIB offers a write to the
+ * subscriptions under the scope that owns the variable (`VariableListenerInvocationListener.java:75-80`), whatever
+ * shadows it there, and a called instance has its own variables; a held occurrence's release reads the same rule
+ * (`step/release.ts`).
+ */
+export function inSubtree(state: State, owner: ScopeOccurrenceId, scope: ScopeOccurrenceId): boolean {
+  let current: ScopeOccurrenceId | null = scope;
+  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
+    if (current === owner) return true;
+    if (calledRoot(state, current)) return false;
+    const at: ScopeOccurrenceId = current;
+    current = scopeOccurrenceParent(scopeOf(state, at));
+  }
+  return false;
 }

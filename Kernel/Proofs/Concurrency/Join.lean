@@ -59,7 +59,7 @@ theorem arrival_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.written ctx
   refine microStep_of fresh unseeded ran (absorb_quiet (by simp [begun, park_eq, beginOccurrence_eq, signals]))
     ((conclude_quiet (fun t => by simpa [begun, park_eq, beginOccurrence_eq, unwritten] using quiet t)
       (by simp [begun, park_eq, beginOccurrence_eq, clean])
-      (by simp [begun, park_eq, beginOccurrence_eq, signals])).trans ?_)
+      (by simp [begun, park_eq, beginOccurrence_eq, signals]) (by simp [begun, park_eq, beginOccurrence_eq, unwritten])).trans ?_)
   simp [arrived, begun, journalDraft_eq]
 
 theorem arrived_unbatched (unit : UnitKey) (join : ElementId) (scope : ScopeOccurrenceId) (flow : FlowId)

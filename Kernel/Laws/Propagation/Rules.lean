@@ -186,6 +186,8 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   /-- A caught Event Sub-Process's begin, naming no reservation, in a scope occurrence that stands and declares it. -/
   begin : ∀ state element scope, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     Laws.Flow.Anchored inv program state element scope → inv (state.signal (.begin { element, scope }))
+  /-- The held entries inside a scope occurrence an interrupting catch has decided to remove, withdrawn at once. -/
+  withdrawHeld : ∀ state scope, inv state → inv (state.withdrawHeld scope)
   /-- An interrupting boundary's cancellation of its host. -/
   cancel : ∀ state id, inv state → inv (state.signal (.cancel id))
   /-- A caught boundary's fresh occurrence, anchored where it occurs, leaving by flows it lists. -/

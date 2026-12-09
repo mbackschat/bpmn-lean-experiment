@@ -414,7 +414,9 @@ theorem microStep_draft {hooks : Hooks} {keeps : Draft → Prop} (empty : keeps 
       obtain ⟨mid, told, folded⟩ := bind_ok folded
       exact ih mid finish (cancelled _ _ _ _ kept told) folded
   rw [Laws.State.queueBatch_grouped_eq]
-  exact (show keeps written'.draft from written _ _ _ _ (fold _ _ _ empty notifying) writing)
+  exact (show keeps written'.draft from writing.keeps (P := fun t => keeps t.draft)
+    (fun _ wrote => written _ _ _ _ (fold _ _ _ empty notifying) wrote)
+    fun t _ kept => by rw [Laws.State.signal_eq]; exact kept)
 
 /-- A committed micro-step leaves no end fact in the draft when the hooks `Step.conclude` runs once it has journalled the
 draft, `Hooks.cancelled` and `Hooks.written`, add none to a draft without any. -/
@@ -438,5 +440,17 @@ theorem microStep_ready {hooks : Hooks}
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) : after.draft.ready = [] :=
   microStep_draft (keeps := (·.ready = [])) rfl cancelled written ran
+
+/-- A committed micro-step leaves the draft's activations empty when `Hooks.cancelled` and `Hooks.written` record none,
+so the next micro-step's `activated` list (`Laws.Step.recordActivation_activated`) names only the occurrences it releases. -/
+theorem microStep_activated {hooks : Hooks}
+    (cancelled : ∀ ctx occurrence state after, state.draft.activated = [] →
+      hooks.cancelled ctx occurrence state = .ok after → after.draft.activated = [])
+    (written : ∀ ctx writes state after, state.draft.activated = [] → hooks.written ctx writes state = .ok after →
+      after.draft.activated = [])
+    {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
+    {body : State → Outcome} {state after : State} (ran : microStep hooks ctx unit cause element owner body state = .ok after) :
+    after.draft.activated = [] :=
+  microStep_draft (keeps := (·.activated = [])) rfl cancelled written ran
 
 end Kernel.Laws.Step

@@ -39,6 +39,7 @@ open Kernel.Admission.Flow (chainOf holdsId callersOf callerClosure originsOf an
   | .completes element => .completes element
   | .fires boundary => .fires boundary
   | .passes element => .passes element
+  | .released element => .released element
 
 /-- The law's reading of an admission walk: it stops, ascends and ascends into exactly where the walk does. -/
 @[expose] def lawWalk (walk : Kernel.Admission.Flow.Walk) : Laws.Flow.Walk where
@@ -51,6 +52,7 @@ open Kernel.Admission.Flow (chainOf holdsId callersOf callerClosure originsOf an
   | .enters element => element ∈ program.elements
   | .completes element => element ∈ program.elements
   | .passes element => element ∈ program.elements
+  | .released element => element ∈ program.elements
   | .fires boundary => ∃ host ∈ program.elements, ∃ envelope, host.envelope? = some envelope ∧ boundary ∈ envelope.boundaries
 
 /-- Admission's well-formed IL: every element and boundary of the program is the one its identifier looks up. -/
@@ -103,6 +105,8 @@ theorem visitKey_completes (element : Element) : visitKey (.completes element) =
 theorem visitKey_fires (boundary : Boundary) : visitKey (.fires boundary) = (2, boundary.id) := by
   simp only [Kernel.Admission.Flow.visitKey]
 theorem visitKey_passes (element : Element) : visitKey (.passes element) = (3, element.header.id) := by
+  simp only [Kernel.Admission.Flow.visitKey]
+theorem visitKey_released (element : Element) : visitKey (.released element) = (4, element.header.id) := by
   simp only [Kernel.Admission.Flow.visitKey]
 
 /-! ## Enclosing Scopes -/
@@ -727,6 +731,7 @@ theorem reaches_seated {program : Program} {unit : Laws.Flow.WorkUnit}
     · exact entering_seated earlier entered
     · exact after_seated earlier after
   | fires _ _ targets => exact targets_seated targets
+  | released _ earlier => exact earlier
   | arms _ _ _ caught => exact programCatching_seated caught
 
 /-! ## Fuel the order checks read

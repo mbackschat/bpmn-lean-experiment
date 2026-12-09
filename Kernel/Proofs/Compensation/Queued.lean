@@ -289,6 +289,11 @@ theorem bodyPhases_readied (phases : Laws.Step.BodyPhases WellFormed) : Laws.Ste
     ⟨phases.untoken _ _ unit issuer holds.1, by rw [Laws.State.takeToken_eq]; exact holds.2.same⟩
   queueWrite _ _ scope writes rule holds := ⟨phases.queueWrite _ _ scope writes rule holds.1, holds.2.signal _⟩
   queueRemove _ _ scope names holds := ⟨phases.queueRemove _ _ scope names holds.1, holds.2.signal _⟩
+  queueRelease _ _ occurrence holds := ⟨phases.queueRelease _ _ occurrence holds.1, holds.2.signal _⟩
+  takeHeld _ _ id holds :=
+    ⟨phases.takeHeld _ _ id holds.1, by rw [Laws.State.takeHeld_def, Laws.State.dropHeld_eq]; exact holds.2.same⟩
+  recordActivation _ _ occurrence holds :=
+    ⟨phases.recordActivation _ _ occurrence holds.1, by rw [Laws.Step.recordActivation_eq]; exact holds.2.same⟩
   armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
   armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
   armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1

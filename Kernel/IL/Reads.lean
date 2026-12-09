@@ -1,0 +1,160 @@
+module
+
+public import Kernel.IL.Types
+
+/-! # What an element reads
+
+The names an expression, a mapping list or an element reads, over-approximated where the text cannot show it: a JUEL or
+foreign expression reads every name, a Multi-Instance definition reads every name when its element begins, and so does a
+Script Task, whose effect opens with every visible variable; and a branch's footprint, the names it reads and writes.
+`Kernel.IL.Footprint` builds element footprints from these reads, and `Kernel.Step.Release` releases a held occurrence
+on a write of a name its InputSet's availability reads (`releaseReads`), which is narrower than what it reads as it
+begins (`beginReads`).
+-/
+
+public section
+
+namespace Kernel
+
+/-- A set of variable names, or every name. -/
+structure NameSet where
+  names : List String := []
+  all : Bool := false
+
+def NameSet.union (left right : NameSet) : NameSet := { names := left.names ++ right.names, all := left.all || right.all }
+
+def NameSet.meets (left right : NameSet) : Bool :=
+  (left.all && (right.all || !right.names.isEmpty)) || (right.all && !left.names.isEmpty) ||
+    left.names.any right.names.contains
+
+/-- What a branch reads and writes within one closure. -/
+structure Footprint where
+  reads : NameSet := {}
+  writes : NameSet := {}
+
+def Footprint.union (left right : Footprint) : Footprint :=
+  { reads := left.reads.union right.reads, writes := left.writes.union right.writes }
+
+/-- Whether one branch's writes meet the other's reads or writes, in either direction. -/
+def Footprint.races (left right : Footprint) : Bool :=
+  left.writes.meets (right.reads.union right.writes) || right.writes.meets left.reads
+
+/-- The names an expression reads. A JUEL or foreign text counts as reading every name: a JUEL method or the
+`execution` object can read a variable no identifier names. -/
+def expressionReads : Expression → NameSet
+  | .literal _ => {}
+  | .variable name => { names := [name] }
+  | .simpleBoolean (.literal _) => {}
+  | .simpleBoolean (.isPresent name) => { names := [name] }
+  | .simpleBoolean (.isNull name) => { names := [name] }
+  | .simpleBoolean (.stringEquals name _) => { names := [name] }
+  | .juel _ => { all := true }
+  | .foreign _ _ => { all := true }
+  | .unread _ => { all := true }
+  | .script _ _ => { all := true }
+
+/-- What a structured value's node reads: a leaf's expression, a map's keys, and every name for a `camunda:script` node,
+which may read any variable; a container's children are nodes of their own. -/
+def parameterNodeReads : ParameterNode → NameSet
+  | .value body => expressionReads body
+  | .list _ => {}
+  | .map entries => entries.foldl (fun found entry => found.union (expressionReads entry.keyValue)) {}
+  | .script _ => { all := true }
+  | .several _ => {}
+
+/-- What a mapping's source reads: an expression's reads (`expressionReads`), and a structured value's, its leaves and
+its map keys (`parameterNodeReads`). -/
+def sourceReads : MappingSource → NameSet
+  | .expression body => expressionReads body
+  | .structured nodes => nodes.foldl (fun found node => found.union (parameterNodeReads node)) {}
+
+def mappingReads (mappings : List Mapping) : NameSet :=
+  mappings.foldl (fun found mapping => found.union (sourceReads mapping.source)) {}
+
+/-- The variable inputs of the decision table a Business Rule Task's work names, or `none` where a name cannot be told:
+a decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
+Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
+`decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation. -/
+def decisionInputs (program : Program) (work : RuleWork) : Option (List String) := do
+  let key ← work.decision.literal?
+  let decision ← program.decision? key
+  match decision.logic with
+  | .table table =>
+    let names := table.inputs.filterMap fun input => match input.expression with
+      | .variable name => some name
+      | .foreign _ => none
+    if names.length == table.inputs.length then some names else none
+  | .foreign _ => none
+
+/-- What `element`'s work reads beside its mappings (`Work.reader?`): every name for a Script Task, whose effect opens
+with every visible variable (`Kernel.Feature.Work.scriptSnapshot`), and a Business Rule Task's decision table's
+variable inputs (`decisionInputs`, `Kernel.Feature.Decision.readInput`). -/
+def workReads (program : Program) (element : Element) : NameSet :=
+  match element.activity?.bind fun (_, payload) => payload.work.reader? with
+  | some (.inl _) => { all := true }
+  | some (.inr work) => ((decisionInputs program work).map fun names => { names }).getD { all := true }
+  | none => {}
+
+/-- What `element` reads when it begins: its input mappings, every name for a Multi-Instance definition, whose count,
+collection and condition it evaluates then or later in the closure, and what its work reads (`workReads`), which a
+Script Task's effect and a Business Rule Task's decision read as it begins. -/
+def beginReads (program : Program) (element : Element) : NameSet :=
+  ((element.envelope?.map fun envelope =>
+    (mappingReads envelope.inputs).union { all := envelope.multiInstance.isSome }).getD {}).union (workReads program element)
+
+/-- The value copies a Call maps into its called instance, none for other work: the extraction admission, `releaseReads`
+and the laws share; `Feature.Work.Call.invoke` maps the same set, `copiedMappings work.inputs`. -/
+def callInputs (element : Element) : List Mapping :=
+  ((element.activity?.bind fun (_, payload) => payload.work.call?).map fun work => copiedMappings work.inputs).getD []
+
+/-- What the sources of `mappings`' Data Associations read: the only mappings whose failed source leaves an InputSet
+unavailable (`Ctx.evaluateMappingsWith`), where an input parameter's rolls the command back and a `callVariable` copy
+reads null. -/
+def associationReads (mappings : List Mapping) : NameSet :=
+  mappingReads (mappings.filter fun mapping => decide (mapping.dialect = .dataAssociation))
+
+/-- The expression a loop's collection is read from under `binding`: the Data Association reading the reader folds into
+the count, or the variable `loopDataInputRef` names (CIB-INT-0014, `BpmnParse#parseMultiInstanceLoopCharacteristics`),
+which a loop given by `camunda:collection` does not have. -/
+def MultiInstance.collectionUnder (loop : MultiInstance) (binding : MultiInstanceBinding) (items : Expression) :
+    Expression :=
+  match binding, loop.loopDataInputRef with
+  | .loopReferences, some name => .variable name
+  | .loopReferences, none => items
+  | .dataAssociations, _ => items
+
+/-- The local each instance of a loop holds its item in under `binding`: the Data Input the item's association feeds,
+or the `inputDataItem`'s `name`, none when it has no name, else `camunda:elementVariable`, which admission admits only
+without an `inputDataItem` (CIB-INT-0014, `BpmnParse.java:1863-1873`). -/
+def MultiInstance.itemUnder (loop : MultiInstance) (binding : MultiInstanceBinding) : Option String :=
+  match binding with
+  | .dataAssociations => loop.inputDataItem
+  | .loopReferences => loop.inputDataItemName <|> loop.elementVariable
+
+/-- What a Multi-Instance body reads as its entry reads the count or the collection (`Feature.MultiInstance.entryRead`);
+nothing for a loop with both or neither, whose entry is `unsupported` whatever the variables hold. -/
+def loopEntryReads (binding : MultiInstanceBinding) (loop : MultiInstance) : NameSet :=
+  match loop.count with
+  | .collection items => expressionReads (loop.collectionUnder binding items)
+  | .cardinality count => expressionReads count
+  | .countAndCollection _ _ => {}
+  | .absent => {}
+
+/-- What a Multi-Instance body of `element` reads on entry where an unavailable read holds it
+(`MultiInstanceInputFailure.hold`); nothing under `rollback`, where it never holds, or without a loop. -/
+def heldLoopReads (program : Program) (element : Element) : NameSet :=
+  if program.options.multiInstanceInputFailure = .hold then
+    (((element.envelope?).bind (·.multiInstance)).map (loopEntryReads program.options.multiInstanceBinding)).getD {}
+  else {}
+
+/-- The names a held occurrence of `element`'s InputSet availability reads when it is evaluated again at its release
+(`Kernel.Step.Release`), exactly those whose value can turn an unavailable read available: the sources of its Data
+Input Associations, its envelope's (`Feature.Work.arriveActivity`, `Feature.Scopes.enter`) and a Call's copies
+(`Feature.Work.Call.invoke`), and for a Multi-Instance body under `hold` its count or collection (`heldLoopReads`). No
+input parameter, whose failure rolls back rather than holds, no work's own reads (a Script Task's snapshot, a decision's
+inputs) and no completion condition is among them, though `beginReads` counts them for the walk. -/
+def releaseReads (program : Program) (element : Element) : NameSet :=
+  (associationReads (((element.envelope?.map (·.inputs)).getD []) ++ callInputs element)).union
+    (heldLoopReads program element)
+
+end Kernel

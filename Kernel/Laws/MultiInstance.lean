@@ -6,6 +6,7 @@ public import Kernel.Laws.MultiInstance.Opening
 public import Kernel.Feature.MultiInstance
 import Kernel.Laws.IL.Types.Options
 import all Kernel.Feature.MultiInstance
+import Kernel.Laws.IL
 
 /-! # Laws of Multi-Instance Activities
 
@@ -856,12 +857,7 @@ theorem itemName_ne {ctx : Ctx} {loop : MultiInstance} {name : String} (data : l
     (named : loop.inputDataItemName ≠ some name) (element : loop.elementVariable ≠ some name) :
     Feature.MultiInstance.itemName ctx loop ≠ some name := by
   unfold Feature.MultiInstance.itemName
-  split
-  · exact data
-  · intro same
-    cases found : loop.inputDataItemName with
-    | none => rw [found] at same; exact element same
-    | some other => rw [found] at same; exact named (found.trans same)
+  exact Laws.IL.itemUnder_ne data named element
 
 /-- The record `MultiInstance.runOf?` finds is one of the state's. -/
 theorem found_mem {state : State} {body : OccurrenceId} {run : MultiInstanceRun}

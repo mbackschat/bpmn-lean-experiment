@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_HeldInputRelease"
+  targetNamespace="urn:bpmn-lean:scenarios:held-input-release:held-input-release">
+  <bpmn:itemDefinition id="ItemDefinition_String" itemKind="Information" structureRef="xsd:string" isCollection="false" />
+  <bpmn:process id="Process_HeldInputRelease" isExecutable="true">
+    <bpmn:property id="Property_ReviewContext" itemSubjectRef="ItemDefinition_String" />
+    <bpmn:startEvent id="Start">
+      <bpmn:outgoing>Flow_Start_Fork</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:parallelGateway id="Fork">
+      <bpmn:incoming>Flow_Start_Fork</bpmn:incoming>
+      <bpmn:outgoing>Flow_Fork_Review</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Fork_Wait</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:sequenceFlow id="Flow_Fork_Review" sourceRef="Fork" targetRef="Review" />
+    <bpmn:userTask id="Review" name="Review with context">
+      <bpmn:incoming>Flow_Fork_Review</bpmn:incoming>
+      <bpmn:outgoing>Flow_Review_Reviewed</bpmn:outgoing>
+      <bpmn:ioSpecification id="IoSpecification_Review">
+        <bpmn:dataInput id="DataInput_ReviewContext" name="Review context" itemSubjectRef="ItemDefinition_String" />
+        <bpmn:inputSet id="InputSet_Review">
+          <bpmn:dataInputRefs>DataInput_ReviewContext</bpmn:dataInputRefs>
+        </bpmn:inputSet>
+        <bpmn:outputSet id="OutputSet_Review" />
+      </bpmn:ioSpecification>
+      <bpmn:dataInputAssociation id="DataInputAssociation_ReviewContext">
+        <bpmn:sourceRef>Property_ReviewContext</bpmn:sourceRef>
+        <bpmn:targetRef>DataInput_ReviewContext</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Deadline" attachedToRef="Review">
+      <bpmn:outgoing>Flow_Deadline_Escalate</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="Deadline_Timer">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1M</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="Flow_Deadline_Escalate" sourceRef="Deadline" targetRef="Escalate" />
+    <bpmn:userTask id="Escalate" name="Escalate the review">
+      <bpmn:incoming>Flow_Deadline_Escalate</bpmn:incoming>
+      <bpmn:outgoing>Flow_Escalate_Escalated</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Escalate_Escalated" sourceRef="Escalate" targetRef="Escalated" />
+    <bpmn:endEvent id="Escalated">
+      <bpmn:incoming>Flow_Escalate_Escalated</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_Review_Reviewed" sourceRef="Review" targetRef="Reviewed" />
+    <bpmn:endEvent id="Reviewed">
+      <bpmn:incoming>Flow_Review_Reviewed</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_Fork_Wait" sourceRef="Fork" targetRef="Wait" />
+    <bpmn:intermediateCatchEvent id="Wait">
+      <bpmn:incoming>Flow_Fork_Wait</bpmn:incoming>
+      <bpmn:outgoing>Flow_Wait_Prepare</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="Wait_Timer">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT30S</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="Flow_Wait_Prepare" sourceRef="Wait" targetRef="Prepare" />
+    <bpmn:userTask id="Prepare" name="Prepare the context">
+      <bpmn:incoming>Flow_Wait_Prepare</bpmn:incoming>
+      <bpmn:outgoing>Flow_Prepare_Prepared</bpmn:outgoing>
+      <bpmn:ioSpecification id="IoSpecification_Prepare">
+        <bpmn:dataOutput id="DataOutput_Context" name="Context" itemSubjectRef="ItemDefinition_String" />
+        <bpmn:inputSet id="InputSet_Prepare" />
+        <bpmn:outputSet id="OutputSet_Prepare">
+          <bpmn:dataOutputRefs>DataOutput_Context</bpmn:dataOutputRefs>
+        </bpmn:outputSet>
+      </bpmn:ioSpecification>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Context">
+        <bpmn:sourceRef>DataOutput_Context</bpmn:sourceRef>
+        <bpmn:targetRef>Property_ReviewContext</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Prepare_Prepared" sourceRef="Prepare" targetRef="Prepared" />
+    <bpmn:endEvent id="Prepared">
+      <bpmn:incoming>Flow_Prepare_Prepared</bpmn:incoming>
+    </bpmn:endEvent>
+  </bpmn:process>
+</bpmn:definitions>

@@ -279,8 +279,8 @@ def writeTags (program : Program) (writer : Element) : Tag → Prop
   | .continuation => Writes program writer
   | .child id => Writes program writer ∧ ∃ header payload subscription, writer.scope? = some (header, payload) ∧
       payload.kind.start? = some subscription ∧ id = header.id
-  | .resumed visit occurrence => ProgramCatching program Conditional visit ∧
-      MayMakeTrue program (Written program writer) visit ∧ (occurrence = 0 ∨ ∃ holder, Holder program visit holder)
+  | .resumed visit occurrence => WriteWakes program (Written program writer) visit ∧
+      ¬ ClosedRelease program writer visit ∧ (occurrence = 0 ∨ ∃ holder, Holder program visit holder)
   | _ => False
 
 noncomputable def writeArms (program : Program) (writer : Element) (cross : Visit → Visit → Option ElementId) :
@@ -292,23 +292,27 @@ noncomputable def writeArms (program : Program) (writer : Element) (cross : Visi
   | _, _ => Account.none
 
 /-- A resumption whose first visit removes the writer, two the input ranks in one contest or that one write does not
-make true together, and the writer's continuation beside its own entry, which one token runs. -/
+make true together, two that can never be pending together (`PendingApart`), and the writer's
+continuation beside its own entry, which one token runs. -/
 def writeOrdered (program : Program) (writer : Element) : Tag → Tag → Prop
   | .resumed visit _, .continuation => Preempts program visit writer
   | .resumed visit _, .child _ => Preempts program visit writer
-  | .resumed visit _, .resumed other _ => visit ≠ other ∧ ¬ Together program visit other
+  | .resumed visit _, .resumed other _ =>
+    visit ≠ other ∧ (¬ Together program visit other ∨ PendingApart program visit other)
   | .continuation, .child _ => True
   | _, _ => False
 
-/-- Two Conditional resumptions of one write or arming, as a `Concurrent .writes` pair under the element holding the
-first: a second occurrence of one subscription, or two together, closed when a block holds them apart. -/
+/-- Two wakes of one write, as a `Concurrent .writes` pair under the element holding the first: a second occurrence of
+one, or two together, closed when a block holds them apart. -/
 theorem conditional_writes {program : Program} {cross : Visit → Visit → Option ElementId} (crossing : Crossing program cross)
     {visit other : Visit} {n m : Nat} (distinct : Tag.resumed visit n ≠ Tag.resumed other m)
-    (catching : ProgramCatching program Conditional visit) (catching' : ProgramCatching program Conditional other)
+    {written written' : NameSet} (catching : WriteWakes program written visit)
+    (catching' : WriteWakes program written' other)
     (first : n = 0 ∨ ∃ holder, Holder program visit holder) (second : m = 0 ∨ ∃ holder, Holder program other holder)
-    (together : ¬ (visit ≠ other ∧ ¬ Together program visit other)) :
+    (together : ¬ (visit ≠ other ∧ (¬ Together program visit other ∨ PendingApart program visit other))) :
     Concurrent program .writes (conditionalArm program cross visit other) (conditionalArm program cross other visit) := by
-  obtain ⟨holder, held, catches⟩ := catching
+  obtain ⟨holder, held, catches⟩ := catching.owned
+  have catching' : Wakeable program other := ⟨written', catching'⟩
   simp only [conditionalArm]
   by_cases same : visit = other
   · subst same
@@ -318,10 +322,11 @@ theorem conditional_writes {program : Program} {cross : Visit → Visit → Opti
     exact .writes held (.itself catches holds)
   · simp only [same, Ne.symm same, ↓reduceIte]
     rw [crossing.comm other visit]
-    have both : Together program visit other := Classical.byContradiction fun no => together ⟨same, no⟩
+    have both : Together program visit other := Classical.byContradiction fun no => together ⟨same, .inl no⟩
+    have kept : ¬ PendingApart program visit other := fun held => together ⟨same, .inr held⟩
     cases joined : cross visit other with
-    | some join => exact .writes held (.rivalsClosed catches catching' both (crossing.closed visit other join joined))
-    | none => exact .writes held (.rivals catches catching' both (crossing.open_ visit other joined))
+    | some join => exact .writes held (.rivalsClosed catches catching' both kept (crossing.closed visit other join joined))
+    | none => exact .writes held (.rivals catches catching' both kept (crossing.open_ visit other joined))
 
 /-- **The write's pairing lemma**: the writer's continuation, or an Event Sub-Process writer's entered children, against
 each resumption its write may make true and whose first visit does not remove it, and two such resumptions, are
@@ -363,11 +368,10 @@ noncomputable def writeFan (program : Program) (writer : Element) (cross : Visit
     | .child _, .index _, _, tt, _, _ | .resumed _ _, .flow _, _, tt, _, _ | .resumed _ _, .index _, _, tt, _, _ =>
       exact tt.elim
 
-def firedTags (program : Program) (boundary : Boundary) : Tag → Prop
+def firedTags (program : Program) (writer : Element) (boundary : Boundary) : Tag → Prop
   | .continuation => catchWrites boundary.subscription ≠ []
-  | .resumed visit occurrence => ProgramCatching program Conditional visit ∧
-      MayMakeTrue program { names := catchWrites boundary.subscription } visit ∧
-      (occurrence = 0 ∨ ∃ holder, Holder program visit holder)
+  | .resumed visit occurrence => WriteWakes program { names := catchWrites boundary.subscription } visit ∧
+      ¬ ClosedRelease program writer visit ∧ (occurrence = 0 ∨ ∃ holder, Holder program visit holder)
   | _ => False
 
 noncomputable def firedArms (program : Program) (boundary : Boundary) (cross : Visit → Visit → Option ElementId) :
@@ -378,7 +382,8 @@ noncomputable def firedArms (program : Program) (boundary : Boundary) (cross : V
   | _, _ => Account.none
 
 def firedOrdered (program : Program) : Tag → Tag → Prop
-  | .resumed visit _, .resumed other _ => visit ≠ other ∧ ¬ Together program visit other
+  | .resumed visit _, .resumed other _ =>
+    visit ≠ other ∧ (¬ Together program visit other ∨ PendingApart program visit other)
   | _, _ => False
 
 /-- **A writing boundary's pairing lemma**: the path its firing starts against each resumption its catch's writes may
@@ -388,7 +393,7 @@ noncomputable def firedFan (program : Program) (writer : Element) (envelope : En
     (enveloped : writer.envelope? = some envelope) (attached : boundary ∈ envelope.boundaries)
     (crossing : Crossing program cross) : FanOut program where
   mechanism := .writes
-  tags := firedTags program boundary
+  tags := firedTags program writer boundary
   arm := firedArms program boundary cross
   ordered := firedOrdered program
   pairs s t distinct ts tt os _ := by
@@ -552,10 +557,12 @@ noncomputable def rejoinFan (program : Program) (beside : Option ElementId) : Fa
           · exact .inr (.rejoined other' own inclusive' (.inr parallel) (Ne.symm ids))
           · exact absurd (Option.some.inj (near.symm.trans near')) ids
     | .resumed (.enters _) _, _, ts, _, _ | .resumed (.fires _) _, _, ts, _, _ | .resumed (.passes _) _, _, ts, _, _
+    | .resumed (.released _) _, _, ts, _, _
     | .flow _, _, ts, _, _ | .child _, _, ts, _, _ | .index _, _, ts, _, _ | .continuation, _, ts, _, _ => exact ts.elim
     | .resumed (.completes _) _, .resumed (.enters _) _, _, tt, _
     | .resumed (.completes _) _, .resumed (.fires _) _, _, tt, _
     | .resumed (.completes _) _, .resumed (.passes _) _, _, tt, _
+    | .resumed (.completes _) _, .resumed (.released _) _, _, tt, _
     | .resumed (.completes _) _, .flow _, _, tt, _ | .resumed (.completes _) _, .child _, _, tt, _
     | .resumed (.completes _) _, .index _, _, tt, _ | .resumed (.completes _) _, .continuation, _, tt, _ => exact tt.elim
 

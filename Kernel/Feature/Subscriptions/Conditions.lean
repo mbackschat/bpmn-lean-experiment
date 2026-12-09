@@ -199,23 +199,6 @@ def passes (trigger : ConditionTrigger) (write : WriteEvent) : Bool :=
   trigger.variableName.all (· == write.name) &&
     (trigger.variableEvents.isEmpty || trigger.variableEvents.contains write.kind.name)
 
-/-- Whether `current` climbs to `owner` by parent links within `fuel` steps, no called instance's root on the way
-(`inSubtree`'s walk). -/
-def climbsTo (state : State) (owner : ScopeOccurrenceId) : Nat → ScopeOccurrenceId → Bool
-  | 0, _ => false
-  | fuel + 1, current =>
-    if current == owner then true
-    else if state.calledRoot current then false
-    else match (state.scopeOf? current).bind (·.parent) with
-      | some parent => climbsTo state owner fuel parent
-      | none => false
-
-/-- Whether `scope` lies in `owner`'s subtree, no called instance's root between them: CIB offers a write to the
-subscriptions under the scope that owns the variable (`VariableListenerInvocationListener.java:75-80`), whatever
-shadows it there, and a called instance has its own variables. -/
-def inSubtree (state : State) (owner scope : ScopeOccurrenceId) : Bool :=
-  climbsTo state owner (state.scopeMap.size + 1) scope
-
 /-- How deep an item's subscription sits: an Event Sub-Process start on its scope, any other item one level below. -/
 def depth (state : State) (item : OpenItem) : Nat :=
   let rec go (fuel : Nat) (current : ScopeOccurrenceId) (levels : Nat) : Nat :=
@@ -228,7 +211,7 @@ def depth (state : State) (item : OpenItem) : Nat :=
 (`homeScope`) lies in the subtree of the scope occurrence that owns the variable (`inSubtree`). -/
 def offer (ctx : Ctx) (state : State) (write : WriteEvent) (item : OpenItem) : Option (OpenItem × ConditionTrigger) :=
   (itemCondition? ctx item).bind fun trigger =>
-    if passes trigger write && inSubtree state write.scope (homeScope state item) then some (item, trigger) else none
+    if passes trigger write && state.inSubtree write.scope (homeScope state item) then some (item, trigger) else none
 
 /-- The keys of the open items of each element whose Conditional trigger passes `write`, keyed within the write's scope
 occurrence: one key range of the element index (DC21) per such element. -/

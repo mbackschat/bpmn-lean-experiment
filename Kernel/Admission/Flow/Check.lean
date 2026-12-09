@@ -24,6 +24,7 @@ def canonicalVisit (program : Program) : Visit → Option Visit
   | .completes element => (program.element? element.header.id).map Visit.completes
   | .fires boundary => (program.boundary? boundary.id).map fun (_, found) => Visit.fires found
   | .passes element => (program.element? element.header.id).map Visit.passes
+  | .released element => (program.element? element.header.id).map Visit.released
 
 /-- The elements declared in `level` and the Scopes it holds, when that list is closed: every element of `level` and
 every child of a declared Scope is declared. -/
@@ -95,6 +96,7 @@ walk stops there, completes. -/
 def walkNext (reading : Reading) (program : Program) (walk : Walk) : Visit → Option (List Visit)
   | .fires boundary => some ((flowTargets program boundary.outgoing).map Visit.enters)
   | .passes _ => some []
+  | .released element => some [Visit.enters element]
   | .completes element => (beyondChecked reading program element).map fun beside =>
       onwardVisits reading program walk element ++ beside ++
         if walk.ascends && reading.nextInstance element then [Visit.enters element] else []
@@ -110,6 +112,7 @@ def writesIn (reading : Reading) (program : Program) (walk : Walk) : Visit → B
   | .passes element => runWrites reading program element
   | .completes element => runWrites reading program element
   | .enters element => !(walk.stop element && !runsThrough reading element) && runWrites reading program element
+  | .released _ => false
 where
   runWrites (reading : Reading) (program : Program) (element : Element) : Bool :=
     let written := (contribution reading program element).footprint.writes

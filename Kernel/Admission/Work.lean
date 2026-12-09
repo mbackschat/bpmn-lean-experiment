@@ -445,8 +445,8 @@ def service (options : ProfileOptions) (work : ServiceWork) : Option String :=
 /-- A looping Call's input Data Associations: the reader reads the loop's item association as the Call's own input from
 the `inputDataItem`, while each instance holds the item under the Data Input that association feeds (BPMN 2.0.2
 Table 10.29, §10.3.6), and it reads the collection's association as a second input, so the called instance would not
-receive the item (`call-input-unavailable`). A forward-compatible restriction; CIB performs no Data Association
-(CIB-LIM-0013). -/
+receive the item and the Call would wait held for an input no write supplies. A forward-compatible restriction; CIB
+performs no Data Association (CIB-LIM-0013). -/
 def loopedCallInputs (envelope : Envelope) (work : CallWork) : Option String :=
   if envelope.multiInstance.isSome && (copiedMappings work.inputs).any (·.dialect == .dataAssociation) then
     some "work.call.multiInstanceDataInput"

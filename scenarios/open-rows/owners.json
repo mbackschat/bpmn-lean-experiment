@@ -291,6 +291,9 @@
   "gateway-composition-matrix": [
     "PC-CF-08"
   ],
+  "held-input-release": [
+    "PC-DATA-09"
+  ],
   "human-task-description": [
     "PC-HUM-02"
   ],

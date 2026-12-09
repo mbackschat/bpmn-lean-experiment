@@ -18,16 +18,6 @@ public section
 
 namespace Kernel.Feature.Work.Call
 
-/-- Evaluate a Call's copy list against `variables`, each value copy by its dialect (`Ctx.evaluateMappings`); its
-`variables="all"` entries are refused at admission (`work.call.propagateAll`). A Data Association's unavailable source
-makes the set unavailable, which the state cannot hold at a Call yet, so the step is refused as `unsupported` with
-`unavailable` (dynamic-only, since whether a source variable is set depends on the run). -/
-def copy (ctx : Ctx) (unavailable : String) (context : EvalContext) (copies : List VariableCopy) :
-    Except Failure (List (String × Value)) := do
-  match ← ctx.evaluateMappings context (copiedMappings copies) with
-  | some bindings => .ok bindings
-  | none => .error (.unsupported unavailable) -- dynamic-only(via copy): whether a source is set is the run's data
-
 /-- The called process the Call on `header`'s element names, the one its selector admits at its caller's deployment
 (`Program.calledProcessFor`, `Program.callerDeployment`). An expression-named called element, a call of the root process
 and a selector admitting no process or several are refused at admission (`work.call.calledElementExpression`,
@@ -47,16 +37,19 @@ starts (`Signal.armScope`, as `Scopes.enter` arms a Sub-Process), and begin its 
 identifier embeds its caller's and the Call's activation (`State.calledInstanceId`), so a deep enough chain of Calls
 outgrows `Bounds.instanceIdentityBytes` (OD14) and is refused before anything is evaluated, by the identifier its
 activation's provisional number gives (`Ctx.nameText`, measured by `Ctx.nameFits`): exact under
-`declarationDepthFirst`; under `orderInvariant` the commit refuses what a higher number adds (`Step.boundIdentities`). -/
+`declarationDepthFirst`; under `orderInvariant` the commit refuses what a higher number adds (`Step.boundIdentities`). A
+Data Association whose source is unavailable makes the Call's InputSet unavailable (BPMN 2.0.2 §10.4.2), so the Call is
+held as the state `arrived` its arrival began from, before anything changes: the called instance is created at its
+release (§13.3.4). -/
 def invoke (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : CallWork) (occurrence : Occurrence)
-    (state : State) : Outcome := do
+    (arrived state : State) : Outcome := do
   let called := (state.instanceOf occurrence.scope).calledBy (ctx.program.publicId occurrence.element) occurrence.activation
   if !ctx.nameFits state called ctx.program.options.bounds.instanceIdentityBytes then
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): an identifier grows with its chain of Calls
   let process ← calledProcess ctx header work
   let children := ctx.program.processChildren process
-  -- dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
-  let inputs ← copy ctx "call-input-unavailable" (state.evalContext ctx.program occurrence.scope) work.inputs
+  let some inputs ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs)
+    | .ok (arrived.hold occurrence)
   let businessKey ← ctx.evaluateBusinessKey (state.evalContext ctx.program occurrence.scope) "call-business-key-type"
     work.businessKeys.getLast?
   match children.findSome? fun child => child.start?.bind fun (start, payload) =>
@@ -72,8 +65,7 @@ def invoke (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : Cal
 /-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. -/
 def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
     (owner : Occurrence) (state : State) : Outcome := do
-  -- dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
-  let outputs ← copy ctx "call-output-unavailable" (state.evalContext ctx.program root.id) work.outputs
+  let outputs ← ctx.requireMappings (state.evalContext ctx.program root.id) (copiedMappings work.outputs)
   .ok (state.signal (.complete owner.id .outgoing outputs .outward))
 
 /-- What `PropagationHooks.callOutputs` writes when a raised Error or Escalation reaches the called root `root`: its

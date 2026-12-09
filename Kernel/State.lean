@@ -93,6 +93,9 @@ inductive Signal where
   the handler that waits for two or more others at `ordinal` in the run's joins (`CompensationRun.joins`), or at the
   joins' length the run's end, each a unit of its own. -/
   | compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat)
+  /-- Re-evaluate the InputSet of the held occurrence `occurrence`, which a write may have made available
+  (`Kernel.Step.Release`). -/
+  | release (occurrence : OccurrenceId)
 
 /-! ## The occurrence journal -/
 
@@ -103,6 +106,7 @@ structure Draft where
   ended : List (OccurrenceKey × Terminal) := []
   cancelled : List Occurrence := []
   ready : List OccurrenceKey := []
+  activated : List OccurrenceKey := []
 
 /-- The reference index's shape (`State.refs`): an occurrence's identity under its public key, which no two
 occurrences share (`Laws.State.Distinct.keys`). -/

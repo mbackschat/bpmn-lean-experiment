@@ -1,9 +1,12 @@
 /**
  * The closure walk, transcribed from `Kernel/Admission/Flow/Closure.lean`: the work a token, a firing or a raise reaches
  * before it waits, joins or ends, read by the order checks of `admission/flow/concurrency.ts` and the registry's
- * `closureReach`. It builds on `admission/flow.ts`'s structural reading of flows and Scopes.
+ * `closureReach`, and the visits one write may wake (`writeWakes`). It builds on `admission/flow.ts`'s structural reading
+ * of flows and Scopes.
  */
 import {
+  ConditionalRetrigger,
+  MappingDialect,
   assertNever,
   elementActivity,
   elementIsCompensationActivity,
@@ -24,6 +27,7 @@ import {
   programProcessChildren,
   programElement,
   programInCalledProcess,
+  programItemScope,
   programProcessOf,
   programSiblings,
   programTarget,
@@ -31,6 +35,7 @@ import {
   throwView,
   triggerCondition,
   triggerView,
+  UndeclaredWrite,
   UnhandledError,
   workCall,
   type Boundary,
@@ -43,7 +48,11 @@ import {
   type Program,
   type Subscription,
 } from "../../il/types.js";
-import { beginReads, conditionNames, footprint, joined, noNames, union, type Footprint, type NameSet } from "../../il/footprint.js";
+import { conditionNames, footprint, joined, type Footprint } from "../../il/footprint.js";
+import {
+  beginReads, callInputs, expressionReads, heldLoopReads, mappingReads, meets, multiInstanceItemUnder, noNames, releaseReads, sourceReads,
+  union, type NameSet,
+} from "../../il/reads.js";
 import { onward, programEnteredChildren } from "../../il/paths.js";
 import { flowTargets, leaving, routing } from "../flow.js";
 
@@ -80,21 +89,25 @@ export type Reading = Readonly<{
 }>;
 
 /**
- * One step of a closure walk: an element a token begins, one that completes, a boundary that fires, or an element a
- * raise passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further.
+ * One step of a closure walk: an element a token begins, one that completes, a boundary that fires, an element a raise
+ * passes, which writes its outputs (`interruptedOutputs`, a Call's raised outputs) and goes no further, or the release of
+ * a held occurrence of an element, which a write may make available and which then begins it as its token's arrival
+ * would. A release is no entry: its element holds a token while held, which `closedAt` reads.
  */
-export enum VisitTag { Enters = "enters", Completes = "completes", Fires = "fires", Passes = "passes" }
+export enum VisitTag { Enters = "enters", Completes = "completes", Fires = "fires", Passes = "passes", Released = "released" }
 
 export type Visit =
   | { readonly tag: VisitTag.Enters; readonly element: Element }
   | { readonly tag: VisitTag.Completes; readonly element: Element }
   | { readonly tag: VisitTag.Fires; readonly boundary: Boundary }
-  | { readonly tag: VisitTag.Passes; readonly element: Element };
+  | { readonly tag: VisitTag.Passes; readonly element: Element }
+  | { readonly tag: VisitTag.Released; readonly element: Element };
 
 export const toEnter = (element: Element): Visit => ({ tag: VisitTag.Enters, element });
 export const toComplete = (element: Element): Visit => ({ tag: VisitTag.Completes, element });
 const toFire = (attached: Boundary): Visit => ({ tag: VisitTag.Fires, boundary: attached });
 export const toPass = (element: Element): Visit => ({ tag: VisitTag.Passes, element });
+export const toRelease = (element: Element): Visit => ({ tag: VisitTag.Released, element });
 
 /**
  * A region a closure may remove at once with all the work in it: the interior of `root`, its own occurrence included
@@ -379,9 +392,83 @@ export function visitSubscription(visit: Visit): Subscription | null {
     case VisitTag.Enters:
       return eventSubProcessStart(visit.element);
     case VisitTag.Passes:
+    case VisitTag.Released:
       return null;
   }
   return assertNever(visit);
+}
+
+/**
+ * Whether a write of `written` may make true the Conditional subscription `visit` resumes: under
+ * `ConditionalRetrigger.Edge` only a write of a name its condition reads can turn it true (BPMN 2.0.2 Tables 10.89,
+ * 10.90); under `EachWrite` every write its filters pass fires it while it holds (CIB-EXT-0035).
+ */
+export function mayMakeTrue(program: Program, written: NameSet, visit: Visit): boolean {
+  const subscription = visitSubscription(visit);
+  const trigger = subscription === null ? null : triggerCondition(subscription.trigger);
+  return trigger !== null && (trigger.variableName === null || written.all || written.names.includes(trigger.variableName)) &&
+    (program.options.conditionalRetrigger === ConditionalRetrigger.EachWrite || meets(expressionReads(trigger.condition), written));
+}
+
+/**
+ * The name a loop of `element` installs in each instance before its work arrives and no later write can supply again: its
+ * item local under the profile's binding (`multiInstanceItemUnder`). A command may delete that local, and a later write of
+ * its name lands at the instance root under `UndeclaredWrite.AtInstanceRoot`, or under `refused` at the nearest Scope or
+ * process declaring it, making it available again; so the item counts only under `refused` where no process or Scope
+ * declares its name.
+ */
+export function instanceItems(program: Program, element: Element): string[] {
+  if (program.options.undeclaredWrite === UndeclaredWrite.AtInstanceRoot) return [];
+  const loop = elementEnvelope(element)?.multiInstance ?? null;
+  const item = loop === null ? null : multiInstanceItemUnder(loop, program.options.multiInstanceBinding);
+  return item === null || redeclared(program, item) ? [] : [item];
+}
+
+/** Whether a process or a Scope of `program` declares `name`, so that a write may supply it again once deleted. */
+function redeclared(program: Program, name: string): boolean {
+  return program.variables.includes(name) || program.processes.some((process) => process.variables.includes(name))
+    || programItemScope(program, name) !== null;
+}
+
+/**
+ * Whether `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: one that
+ * reads a name no loop around it, or of it, installs in every instance before the instance's work arrives (`instanceItems`).
+ */
+export function holdsInput(program: Program, element: Element): boolean {
+  const provided = [element, ...ancestors(program, elementHeader(element).parent)].flatMap((scope) => instanceItems(program, scope));
+  return [...(elementEnvelope(element)?.inputs ?? []), ...callInputs(element)].some((mapping) => {
+    const reads = sourceReads(mapping.source);
+    return mapping.dialect === MappingDialect.DataAssociation && (reads.all || reads.names.some((name) => !provided.includes(name)));
+  });
+}
+
+/**
+ * Whether an occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2), so
+ * that a later write may release it: an Activity, embedded Sub-Process or Transaction with a Data Input Association
+ * whose source may be unavailable (`holdsInput`), or a Multi-Instance body under `MultiInstanceInputFailure.Hold` whose
+ * count or collection reads a name (`heldLoopReads`), since a literal never leaves it unavailable. An Event Sub-Process
+ * holds nothing.
+ */
+export function mayHold(program: Program, element: Element): boolean {
+  const envelope = elementEnvelope(element);
+  const scope = elementScope(element);
+  if (envelope === null || (scope !== null && scopeKindStart(scope[1].kind) !== null)) return false;
+  const loop = heldLoopReads(program, element);
+  return holdsInput(program, element) || loop.all || loop.names.length > 0;
+}
+
+/** The releases of every element that may hold (`mayHold`). */
+export function releasable(program: Program): Visit[] {
+  return program.elements.filter((element) => mayHold(program, element)).map(toRelease);
+}
+
+/**
+ * What one write of `written` may wake: the Conditional resumptions it may make true (`mayMakeTrue`) and the releases of
+ * the held occurrences whose availability it may change (`releaseReads`), deletions included.
+ */
+export function writeWakes(program: Program, written: NameSet): Visit[] {
+  return [...conditionalCatches(program).filter((visit) => mayMakeTrue(program, written, visit)),
+    ...releasable(program).filter((visit) => visit.tag === VisitTag.Released && meets(releaseReads(program, visit.element), written))];
 }
 
 /**
@@ -463,6 +550,8 @@ export function visitKey(visit: Visit): string {
       return `2:${visit.boundary.id}`;
     case VisitTag.Passes:
       return `3:${elementHeader(visit.element).id}`;
+    case VisitTag.Released:
+      return `4:${elementHeader(visit.element).id}`;
   }
   return assertNever(visit);
 }
@@ -511,6 +600,7 @@ export function anchors(program: Program, visit: Visit): ElementId[] {
       return parent === null ? [] : [parent];
     }
     case VisitTag.Passes:
+    case VisitTag.Released:
       return [];
   }
   return assertNever(visit);
@@ -767,6 +857,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
         return subscriptionNames(program, false, heldSubscriptions(program, false, visit.element));
       case VisitTag.Fires:
       case VisitTag.Passes:
+      case VisitTag.Released:
         return noNames;
     }
     return assertNever(visit);
@@ -791,6 +882,8 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
         acts(visit.element);
         return [...after(reading, program, walk, visit.element),
           ...(walk.ascends && reading.nextInstance(visit.element) ? [toEnter(visit.element)] : [])];
+      case VisitTag.Released:
+        return [toEnter(visit.element)];
       case VisitTag.Enters: {
         const element = visit.element;
         reached.unshift(elementHeader(element).id);

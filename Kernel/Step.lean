@@ -11,6 +11,7 @@ public import Kernel.Step.Offer
 public import Kernel.Step.OfferQueue
 public import Kernel.Step.Finish
 public import Kernel.Step.Context
+public import Kernel.Step.Release
 
 /-! # Step
 
@@ -57,6 +58,7 @@ def signalName : Signal → String
   | .compensate _ _ _ _ _ => "compensate"
   | .compensationFailed _ _ _ _ => "compensationFailed"
   | .compensationReady _ _ _ => "compensationReady"
+  | .release _ => "release"
 
 /-- The loop characteristics of a body occurrence, read from any element's envelope. -/
 def bodyLoop? (element : Element) (occurrence : Occurrence) : Option (Envelope × MultiInstance) :=
@@ -202,6 +204,7 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
   | .compensationReady scope trigger ordinal =>
     { requires := [scope], ready := some (scope, trigger, ordinal)
       run := hooks.compensationReady ctx scope trigger ordinal }
+  | .release occurrence => { run := releaseHeld hooks ctx occurrence }
 
 /-- Run a queued signal, refused when what it names is gone (`SignalWork.perform`). -/
 def dispatchSignal (hooks : Hooks) (ctx : Ctx) (signal : Signal) (state : State) : Outcome :=
@@ -220,14 +223,16 @@ def absorb (hooks : Hooks) (ctx : Ctx) (before : Nat) (state : State) : Outcome 
   | _ => .ok state
 
 /-- Turn the draft into the transition of the unit `unit` (`journalDraft`), tell the features what the micro-step
-removed and wrote, and queue the micro-step's batches under `unit` (`State.queueBatch`), a body's finish and a
+removed and wrote, queue the releases its writes make (`queueReleases`, behind the Conditional firings they offered), and
+queue the micro-step's batches under `unit` (`State.queueBatch`), a body's finish and a
 compensation run's readiness under their group roots (`groupKey?`), each fresh (`groupsFresh`). `microStep` refused a unit key the closure already ran before its body, and nothing the body
 or the absorbed completion runs writes a transition, so the journalled key is new (DC4). -/
 def conclude (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (element : Option ElementId)
     (owner : ScopeOccurrenceId) (state : State) : Outcome := do
   let journalled := journalDraft unit cause element owner state
   let journalled ← state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) journalled
-  let written ← hooks.written ctx state.writes journalled
+  let offered ← hooks.written ctx state.writes journalled
+  let written := queueReleases ctx state.writes offered
   let groups ← written.batchSignals.mapM fun signal => groupKey? ctx written (signalWork hooks ctx signal)
   if !groupsFresh written groups then .error (.semanticFailure .invariant "group-key-collision") else
   .ok { written.queueBatch unit (fun index => groups[index]?.join) with issuing := .ofRoot .seed, issueNext := 0 }

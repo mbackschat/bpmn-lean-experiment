@@ -24,7 +24,8 @@ namespace Kernel.Step
 def journalDraft (unit : UnitKey) (cause : Cause) (element : Option ElementId) (owner : ScopeOccurrenceId) (state : State) :
     State :=
   let transition : Transition :=
-    { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready }
+    { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready
+      activated := state.draft.activated }
   { state with
       transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}
       writes := [] }

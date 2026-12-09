@@ -47,6 +47,7 @@ def Queueable (program : Program) (s : State) : Signal → Prop
   | .fire _ _ => True
   | .compensationFailed _ _ _ _ => True
   | .compensationReady _ _ _ => True
+  | .release _ => True
 
 /-- A compensation that may end as it asks resumes where an issued scope occurrence holds it. -/
 theorem resumeIssued_of {s : State} {scope : ScopeOccurrenceId} {resume : Option Resume}
@@ -90,6 +91,11 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
 theorem queueWrite_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (scope : ScopeOccurrenceId)
     (writes : List (String × Value)) (rule : WriteRule) :
     Laws.State.WellFormed program (state.signal (.write scope writes rule)) :=
+  queue_wellFormed formed trivial
+
+/-- A micro-step's writes queue a release (`Laws.Step.Phases.queueRelease`). -/
+theorem queueRelease_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (occurrence : OccurrenceId) :
+    Laws.State.WellFormed program (state.signal (.release occurrence)) :=
   queue_wellFormed formed trivial
 
 /-- A variable command queues its removal (`Laws.Step.Phases.queueRemove`). -/

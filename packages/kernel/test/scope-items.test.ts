@@ -98,9 +98,10 @@ test("an unset item holds an Activity a token began, even where a nearer frame b
   assert.deepEqual(valuesOf(state.slots.held).length, 1);
 });
 
-test("an unset item read by a Scope's input fails the entry as mapping-source-unavailable", () => {
-  const outcome = run(nested({ inputs: [association("x", "P")] }, {}, {}), [begin]);
-  assert.deepEqual(outcome, { ok: false, failure: { tag: "semanticFailure", code: "mapping-source-unavailable", cause: "model" } });
+test("an unset item read by a Scope's input holds the Scope before it enters", () => {
+  const state = committed(run(nested({ inputs: [association("x", "P")] }, {}, {}), [begin]));
+  assert.deepEqual(open(state), []);
+  assert.deepEqual(valuesOf(state.slots.held).length, 1);
 });
 
 test("an interrupting Event Sub-Process of the declaring Scope reads the item its occurrence held", () => {

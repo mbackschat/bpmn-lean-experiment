@@ -56,6 +56,7 @@ import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./ste
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 import { issuerContext } from "./step/context.js";
+import { queueReleases, releaseHeld } from "./step/release.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
 export function signalName(next: Signal): string {
@@ -265,6 +266,8 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
     case SignalTag.CompensationReady:
       return { ...other((state) => hooks.compensationReady(ctx, next.scope, next.trigger, next.ordinal, state), [], [],
         [next.scope]), ready: [next.scope, next.trigger, next.ordinal] };
+    case SignalTag.Release:
+      return other((state) => releaseHeld(hooks, ctx, next.occurrence, state));
   }
   return assertNever(next);
 }
@@ -296,16 +299,17 @@ function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: 
     if (!notified.ok) return notified;
     current = notified.value;
   }
-  const written = hooks.written(ctx, state.writes, current);
-  if (!written.ok) return written;
+  const offered = hooks.written(ctx, state.writes, current);
+  if (!offered.ok) return offered;
+  const written = queueReleases(ctx, state.writes, offered.value);
   const groups: (UnitKey | null)[] = [];
-  for (const next of written.value.batchSignals) {
-    const key = groupKey(ctx, written.value, signalRun(hooks, ctx, next));
+  for (const next of written.batchSignals) {
+    const key = groupKey(ctx, written, signalRun(hooks, ctx, next));
     if (!key.ok) return key;
     groups.push(key.value);
   }
-  if (!groupsFresh(written.value, groups)) return semanticFailure(SemanticCause.Invariant, "group-key-collision");
-  return committed({ ...queueBatch(written.value, unit, (index) => groups[index] ?? null), issuing: null, issueNext: 0 });
+  if (!groupsFresh(written, groups)) return semanticFailure(SemanticCause.Invariant, "group-key-collision");
+  return committed({ ...queueBatch(written, unit, (index) => groups[index] ?? null), issuing: null, issueNext: 0 });
 }
 
 /**

@@ -245,6 +245,7 @@ def arriveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   let handler := ctx.scopeRole state occurrence.scope == .compensationHandler
   let some inputs ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
     | .ok (state.hold occurrence)
+  let arrived := state
   let state := enterLocal header inputs occurrence state
   -- An instance of a Multi-Instance body, the only occurrence of a looping Activity this hook sees, follows the token
   -- its body began on; admission refuses a looping compensation handler (`compensation.handlerMultiInstance`).
@@ -280,7 +281,7 @@ def arriveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   | .rule work => evaluateDecision hooks ctx payload work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")
-    else Call.invoke ctx header payload work occurrence state
+    else Call.invoke ctx header payload work occurrence arrived state
 
 /-- One Multi-Instance instance submits exactly its output data item, written locally to the instance. -/
 def instanceOutput (loop : MultiInstance) (values : List (String × Value)) : Except Failure Unit :=

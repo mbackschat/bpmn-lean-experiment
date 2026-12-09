@@ -114,14 +114,11 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   obtain ⟨based', ⟨transitions, _⟩, queuedMid, ⟨idleMid, -⟩⟩ := framedMid
   obtain ⟨notified, written, grouped, ⟨notifying, writing, _, rfl⟩⟩ := conclude_ok concluded
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
+  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
+    mid.draft.activated⟩
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
     (by simp only [transition]) (by simp only [transition])
-  have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
-    (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
-    (⟨journalledBase, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩ : Framed base
-      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } ctx.program
-      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] }) notifying) writing
+  have framedWritten := framing.written journalledBase notifying writing
   obtain ⟨_, ⟨writtenTransitions, _⟩, queuedWritten, ⟨idleWritten, -⟩⟩ := framedWritten
   obtain ⟨queuedTransitions, _⟩ := framing.queueBatch written unit grouped
   have queued : (written.queueBatch unit grouped).queuedTokens = written.batchTokens.zipIdx.foldl
@@ -188,14 +185,11 @@ theorem conclude_parked (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   obtain ⟨based', ⟨transitions, _⟩, -, ⟨-, ⟨parkedMid, -⟩⟩⟩ := framedMid
   obtain ⟨notified, written, grouped, ⟨notifying, writing, _, rfl⟩⟩ := conclude_ok concluded
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
+  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
+    mid.draft.activated⟩
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
     (by simp only [transition]) (by simp only [transition])
-  have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
-    (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
-    (⟨journalledBase, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩ : Framed base
-      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } ctx.program
-      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] }) notifying) writing
+  have framedWritten := framing.written journalledBase notifying writing
   obtain ⟨_, -, -, ⟨-, ⟨parkedWritten, -⟩⟩⟩ := framedWritten
   obtain ⟨_, grows, local_⟩ := framing.queueParked _ _ unit grouped
     ((parkedMid.kept rfl (.same rfl rfl)).trans parkedWritten)

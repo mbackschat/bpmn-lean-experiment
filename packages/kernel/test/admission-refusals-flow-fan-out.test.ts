@@ -230,7 +230,7 @@ const sharedHandler = (shared: boolean, writes = true) => {
 /** A root Parallel fork into `first` and the User Task `B`, each to its own End. */
 const forkBeside = (first: Json[], firstFlows: Json[], into: string) => model(
   [start("S"), gateway("F", "parallel"), ...first, activity("B", userWork()), end("BE")],
-  [flow("f1", "S", "F"), flow("fa", "F", into), flow("fb", "F", "B"), flow("b", "B", "BE"), ...firstFlows]);
+  [flow("f1", "S", "F"), flow("fa", "F", into), flow("fb", "F", "B"), flow("b", "B", "EB"), ...firstFlows]);
 
 /**
  * The called process `Q`, `QS → QA → QE`: the Sub-Process `QA` ends at an Error End `E`, and with `caughtInside` its own
@@ -275,6 +275,116 @@ const entryCondition = (writes: boolean, interrupting = false) => {
     start("RS", null, [], "R"), ...inside, end("RE", "none", "R"), ...caught, end("NE"), end("E")],
   [flow("f1", "S", "R"), flow("rs", "RS", "W"), flow("w", "W", "RE"), flow("r", "R", "E"), flow("n", "N", "NW"),
     flow("nw", "NW", "NE"), ...insideInner, ...caughtInner]);
+};
+
+/**
+ * Issue #211's witness: a fork into the User Task `UA`, whose non-interrupting Conditional boundary `N` on `a` writes
+ * `outcome`, and the User Task `UX` before the User Task `UB`, whose boundary `M` on `b` writes `outcome` when
+ * `writes`, else waits at the User Task `MW`. `UB` opens only after `UX` completes, so no split branch walks both paths;
+ * one variable command writing `a` and `b` is one write signal, which fires both though their reads do not meet.
+ */
+const disjointConditions = (writes: boolean) => {
+  const [first, firstInner] = writer("NW", "outcome", "first");
+  const [second, secondInner] = writes ? writer("MW", "outcome", "second") : [[activity("MW", userWork())], []];
+  return model([start("S"), gateway("P", "parallel"),
+    activity("UA", userWork(), { boundaries: [boundary("N", whenPresent("a"), { interrupting: false })] }), end("EA"),
+    ...first, end("NE"), activity("UX", userWork()),
+    activity("UB", userWork(), { boundaries: [boundary("M", whenPresent("b"), { interrupting: false })] }), end("EB"),
+    ...second, end("ME")],
+  [flow("f1", "S", "P"), flow("pa", "P", "UA"), flow("px", "P", "UX"), flow("ua", "UA", "EA"), flow("xb", "UX", "UB"),
+    flow("ub", "UB", "EB"), flow("n", "N", "NW"), flow("nw", "NW", "NE"), flow("m", "M", "MW"), flow("mw", "MW", "ME"),
+    ...firstInner, ...secondInner]);
+};
+
+/**
+ * A5's W9: a fork into the User Task `A`, then `G`, a writer of `x`, and `W`, a writer of `outcome`, or `other` when not
+ * `shared`; and the Sub-Process `B`, whose Data Input Association reads `x` and which writes `outcome`. `B` holds until
+ * `G` writes `x`, and that write's release runs `B`'s path beside `G`'s continuation.
+ */
+const releaseBesideWriter = (shared: boolean) => {
+  const [supplied, suppliedInner] = writer("G", "x", "set");
+  const [next, nextInner] = writer("W", shared ? "outcome" : "other", "writer");
+  const [released, releasedInner] = writer("B", "outcome", "released", null,
+    { inputs: [mapping("input", variable("x"), "dataAssociation")] });
+  return model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, ...next, end("E"),
+    ...released, end("EB")],
+  [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "G"), flow("g", "G", "W"), flow("w", "W", "E"),
+    flow("fb", "F", "B"), flow("b", "B", "EB"), ...suppliedInner, ...nextInner, ...releasedInner]);
+};
+
+/**
+ * The Sub-Process `H1`, whose Data Input Association reads `y` and which writes `x`, and `H2`, whose Data Input
+ * Association reads `x`: one after the other in one solitary level when not `parallel`, where the level's one token
+ * held at either leaves the other unheld, or forked beside each other.
+ */
+const heldTogether = (parallel: boolean) => {
+  const [first, firstInner] = writer("H1", "x", "set", null, { inputs: [mapping("input", variable("y"), "dataAssociation")] });
+  const [second, secondInner] = writer("H2", "outcome", "released", null,
+    { inputs: [mapping("input", variable("x"), "dataAssociation")] });
+  return parallel
+    ? model([start("S"), gateway("F", "parallel"), ...first, end("E1"), ...second, end("E2")],
+      [flow("f1", "S", "F"), flow("f2", "F", "H1"), flow("h1", "H1", "E1"), flow("f3", "F", "H2"), flow("h2", "H2", "E2"),
+        ...firstInner, ...secondInner])
+    : model([start("S"), ...first, ...second, end("E")],
+      [flow("f1", "S", "H1"), flow("h1", "H1", "H2"), flow("h2", "H2", "E"), ...firstInner, ...secondInner]);
+};
+
+/**
+ * A fork into the User Task `A`, then `G`, a writer of `items`, then `W`, a writer of `outcome` when `writes`, else the
+ * End; and the parallel Multi-Instance Sub-Process `B` over `items`, which holds while `items` is unset
+ * (`MultiInstanceInputFailure.hold`) and goes on to `BW`, a writer of `outcome`. `G`'s write of the collection may
+ * release `B`, whose release continues past its body's completion (A5 decision 12).
+ */
+const releasedBody = (writes: boolean) => {
+  const [supplied, suppliedInner] = writer("G", "items", "set");
+  const [next, nextInner] = writes ? writer("W", "outcome", "writer") : [[], []];
+  const [after, afterInner] = writer("BW", "outcome", "released");
+  return model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, ...next, end("E"),
+    scope("B", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }), start("BS", null, [], "B"),
+    end("BE", "none", "B"), ...after, end("EB")],
+  [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "G"), ...(writes ? [flow("g", "G", "W"), flow("w", "W", "E")]
+    : [flow("g", "G", "E")]), flow("fb", "F", "B"), flow("bs", "BS", "BE"), flow("b", "B", "BW"), flow("bw", "BW", "EB"),
+  ...suppliedInner, ...nextInner, ...afterInner]);
+};
+
+/**
+ * A fork into the User Task `A`, then `G`, a writer of `x`; and the parallel Multi-Instance Sub-Process `M`, whose
+ * instances each wait at the User Task `U` and then hold the Sub-Process `B`, whose Data Input Association reads `x` and
+ * which writes `outcome` when `writes`. One write of `x` releases `B` in every instance (A5 decision 14); the loop
+ * rolls back on an unavailable collection, so `M` itself never holds.
+ */
+const releasedTwice = (writes: boolean) => (program: Json): Json => {
+  const [supplied, suppliedInner] = writer("G", "x", "set");
+  const inputs = { inputs: [mapping("input", variable("x"), "dataAssociation")] };
+  const held: [Json[], Json[]] = writes ? writer("B", "outcome", "released", "M", inputs)
+    : [[scope("B", "embedded", {}, inputs, "M"), start("BS", null, [], "B"), end("BE", "none", "B")], [flow("Bs", "BS", "BE")]];
+  return withOptions(model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, end("E"),
+    scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }), start("MS", null, [], "M"),
+    activity("U", userWork(), {}, "M"), ...held[0], end("ME", "none", "M"), end("EM")],
+  [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "G"), flow("g", "G", "E"), flow("fm", "F", "M"),
+    flow("ms", "MS", "U"), flow("u", "U", "B"), flow("b", "B", "ME"), flow("m", "M", "EM"), ...suppliedInner, ...held[1]])(program),
+  { multiInstanceInputFailure: "rollback" });
+};
+
+/**
+ * A fork into the User Task `A`, then `G`, a writer of `x`, then `W`, a writer of `outcome`, or `other` when not
+ * `shared`; and the User Task subject `C`, whose handler `HC`, a Sub-Process with a Data Input Association reading `x`,
+ * holds when the Compensation throw `X` begins it, and `XW`, a writer of `outcome` once `X` resumes. `G`'s write
+ * releases `HC`, whose completion resumes `X` (A5 decision 12).
+ */
+const releasedHandler = (shared: boolean) => {
+  const [supplied, suppliedInner] = writer("G", "x", "set");
+  const [next, nextInner] = writer("W", shared ? "outcome" : "other", "writer");
+  const [undo, undoInner] = writer("HC", "undone", "yes", null,
+    { forCompensation: true, incoming: [], outgoing: [], inputs: [mapping("input", variable("x"), "dataAssociation")] });
+  const [resumed, resumedInner] = writer("XW", "outcome", "resumed");
+  return model([start("S"), gateway("F", "parallel"), activity("A", userWork()), ...supplied, ...next, end("E"),
+    activity("C", userWork(), { compensationHandlers: ["HC"],
+      boundaries: [boundary("CC", compensationTrigger, { interrupting: false })] }), ...undo,
+    throwing("X", compensateAll), ...resumed, end("EC")],
+  [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "G"), flow("g", "G", "W"), flow("w", "W", "E"),
+    flow("fc", "F", "C"), flow("c", "C", "X"), flow("x", "X", "XW"), flow("xw", "XW", "EC"),
+    ...suppliedInner, ...nextInner, ...undoInner, ...resumedInner]);
 };
 
 /**
@@ -339,6 +449,90 @@ const rejoinedBeside = (name: string) => {
     flow("u2", "U2", "J2"), flow("u3", "U3", "G"), flow("g1", "G", "J1", simpleBoolean()),
     flow("g2", "G", "J2", simpleBoolean()), flow("j1", "J1", "W1"), flow("w1", "W1", "E1"), flow("j2", "J2", "W2"),
     flow("w2", "W2", "E2"), ...firstInner, ...secondInner]);
+};
+
+/**
+ * The review witnesses of A5's pairing (F1-F3): each control can never wake its two units together, each mutation can.
+ * `S → P`, a fork into the parallel Multi-Instance Sub-Process `M` over `items`, held while `items` is unset, and the
+ * User Task `U2`, then `G`, a writer of `name`, then `W`, a writer of `name` too. A held body's release reads only its
+ * collection, so a write of another name wakes nothing of `M`'s (F1).
+ */
+const bodyBesideWriters = (name: string) => {
+  const [first, firstInner] = writer("G", name, "1");
+  const [next, nextInner] = writer("W", name, "2");
+  return model([start("S"), gateway("P", "parallel"), scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }),
+    start("MS", null, [], "M"), activity("U", userWork(), {}, "M"), end("ME", "none", "M"), end("E1"),
+    activity("U2", userWork()), ...first, ...next, end("E2")],
+  [flow("f", "S", "P"), flow("pm", "P", "M"), flow("pu", "P", "U2"), flow("m1", "MS", "U"), flow("m2", "U", "ME"),
+    flow("e1", "M", "E1"), flow("u2", "U2", "G"), flow("g", "G", "W"), flow("w", "W", "E2"), ...firstInner, ...nextInner]);
+};
+
+/**
+ * The Conditional catches `C1` on `a` and `C2` on `b`, each followed by a writer of `outcome`: one after the other in
+ * one solitary level when not `parallel`, whose one token waits at one of them at a time, or forked beside each other,
+ * where one command writing `a` and `b` fires both (F2).
+ */
+const conditionalsInLine = (parallel: boolean) => {
+  const [first, firstInner] = writer("W1", "outcome", "one");
+  const [second, secondInner] = writer("W2", "outcome", "two");
+  const parts = [catchEvent("C1", whenPresent("a")), ...first, catchEvent("C2", whenPresent("b")), ...second];
+  return parallel
+    ? model([start("S"), gateway("F", "parallel"), ...parts, end("E1"), end("E2")],
+      [flow("f1", "S", "F"), flow("f2", "F", "C1"), flow("f3", "F", "C2"), flow("c1", "C1", "W1"), flow("w1", "W1", "E1"),
+        flow("c2", "C2", "W2"), flow("w2", "W2", "E2"), ...firstInner, ...secondInner])
+    : model([start("S"), ...parts, end("E")],
+      [flow("f1", "S", "C1"), flow("c1", "C1", "W1"), flow("w1", "W1", "C2"), flow("c2", "C2", "W2"), flow("w2", "W2", "E"),
+        ...firstInner, ...secondInner]);
+};
+
+/**
+ * The User Tasks `T1` and `T2`, each with an interrupting Conditional boundary, `B1` on `a` and `B2` on `b`, whose paths
+ * write `outcome`: one after the other when not `parallel`, so only one host stands at a time, or forked (F2).
+ */
+const boundariesInLine = (parallel: boolean) => {
+  const [first, firstInner] = writer("W1", "outcome", "one");
+  const [second, secondInner] = writer("W2", "outcome", "two");
+  const parts = [activity("T1", userWork(), { boundaries: [boundary("B1", whenPresent("a"))] }), ...first, end("E1"),
+    activity("T2", userWork(), { boundaries: [boundary("B2", whenPresent("b"))] }), ...second, end("E2")];
+  const inner = [flow("b1", "B1", "W1"), flow("w1", "W1", "E1"), flow("b2", "B2", "W2"), flow("w2", "W2", "E2"), ...firstInner, ...secondInner];
+  return parallel
+    ? model([start("S"), gateway("F", "parallel"), ...parts, end("T1E"), end("E")],
+      [flow("f1", "S", "F"), flow("f2", "F", "T1"), flow("f3", "F", "T2"), flow("t1", "T1", "T1E"), flow("t2", "T2", "E"), ...inner])
+    : model([start("S"), ...parts, end("E")], [flow("f1", "S", "T1"), flow("t1", "T1", "T2"), flow("t2", "T2", "E"), ...inner]);
+};
+
+/**
+ * The User Task `H`, whose Data Input Association reads `x`, and the Conditional catch `C` on `go`, then `W`, a writer
+ * of `x`: `H` before `C` in one solitary level when not `parallel`, so `C` waits only once `H` is released, or forked,
+ * where one command writing `go` and `x` releases `H` beside `C`'s path writing the `x` `H` reads (F3 (a)).
+ */
+const heldBeforeConditional = (parallel: boolean) => {
+  const [written, inner] = writer("W", "x", "v");
+  const held = activity("H", userWork(), { inputs: [mapping("input", variable("x"), "dataAssociation")] });
+  return parallel
+    ? model([start("S"), gateway("F", "parallel"), held, end("HE"), catchEvent("C", whenPresent("go")), ...written, end("E")],
+      [flow("f1", "S", "F"), flow("fh", "F", "H"), flow("h", "H", "HE"), flow("fc", "F", "C"), flow("c", "C", "W"),
+        flow("w", "W", "E"), ...inner])
+    : model([start("S"), held, catchEvent("C", whenPresent("go")), ...written, end("E")],
+      [flow("f1", "S", "H"), flow("h", "H", "C"), flow("c", "C", "W"), flow("w", "W", "E"), ...inner]);
+};
+
+/**
+ * The User Task `H`, whose Data Input Association reads `x`, and the non-interrupting Conditional boundary `N` on `y`,
+ * whose path `W` writes `x`: on `H` itself when `own`, armed only at `H`'s release, or on the User Task `K` forked
+ * beside `H`, where one command writing `x` and `y` releases `H` beside `N`'s path writing the `x` `H` reads (F3 (b)).
+ */
+const boundaryOfHeld = (own: boolean) => {
+  const [written, inner] = writer("W", "x", "v");
+  const watched = { boundaries: [boundary("N", whenPresent("y"), { interrupting: false })] };
+  const reads = { inputs: [mapping("input", variable("x"), "dataAssociation")] };
+  return own
+    ? model([start("S"), activity("H", userWork(), { ...reads, ...watched }), ...written, end("EW"), end("E")],
+      [flow("f1", "S", "H"), flow("h", "H", "E"), flow("n", "N", "W"), flow("w", "W", "EW"), ...inner])
+    : model([start("S"), gateway("F", "parallel"), activity("H", userWork(), reads), end("HE"), activity("K", userWork(), watched),
+      end("E"), ...written, end("EW")],
+    [flow("f1", "S", "F"), flow("fh", "F", "H"), flow("h", "H", "HE"), flow("fk", "F", "K"), flow("k", "K", "E"),
+      flow("n", "N", "W"), flow("w", "W", "EW"), ...inner]);
 };
 
 const rows: Row[] = [
@@ -449,6 +643,72 @@ const rows: Row[] = [
     description: "two children a Scope without a start Event begins together, writing the same name",
     mutate: implicitPair("outcome"),
     control: implicitPair("other"),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "two Conditional boundaries on disjoint names one variable command fires together, writing the same name (#211)",
+    mutate: disjointConditions(true),
+    control: disjointConditions(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a write's continuation beside the path of a held Sub-Process the write releases, writing the same name (W9)",
+    mutate: releaseBesideWriter(true),
+    control: releaseBesideWriter(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a write's continuation beside a parallel Multi-Instance body its write of the collection may release (F1)",
+    mutate: bodyBesideWriters("items"),
+    control: bodyBesideWriters("other"),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "two Conditional catches forked beside each other writing the same name, which one level runs in sequence apart (F2)",
+    mutate: conditionalsInLine(true),
+    control: conditionalsInLine(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "the interrupting Conditional boundaries of two forked User Tasks writing the same name, which sequential hosts keep apart (F2)",
+    mutate: boundariesInLine(true),
+    control: boundariesInLine(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a held task's release beside a forked Conditional path writing its source, which a sequence keeps apart (F3)",
+    mutate: heldBeforeConditional(true),
+    control: heldBeforeConditional(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a held task's release beside a sibling's Conditional boundary writing its source, which its own boundary never is (F3)",
+    mutate: boundaryOfHeld(false),
+    control: boundaryOfHeld(true),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a write's continuation beside a released Multi-Instance body's continuation, writing the same name",
+    mutate: releasedBody(true),
+    control: releasedBody(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "two held occurrences forked beside each other, one releasing the other, which one level runs in sequence apart",
+    mutate: heldTogether(true),
+    control: heldTogether(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a write's continuation beside a released compensation handler's thrower resuming, writing the same name",
+    mutate: releasedHandler(true),
+    control: releasedHandler(false),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "a held Sub-Process one write releases in two parallel Multi-Instance instances, writing the same name",
+    mutate: releasedTwice(true),
+    control: releasedTwice(false),
   },
   {
     code: "flow.concurrentWrite",
@@ -611,4 +871,24 @@ test("flow fan-out: a Script Task reads every name, so a branch beside it that w
   };
   assert.equal(refusalOf(shape("orderInvariant")(base())), "flow.concurrentWrite");
   assert.equal(refusalOf(shape("declarationDepthFirst")(base())), null);
+});
+
+// Audit B1 of the A5 correction: under `UndeclaredWrite.refused` a command may delete a loop instance's item, and a
+// later write of its name lands at the nearest Scope or process declaring it, so a Data Input Association reading the
+// item holds and is released only where such a declaration exists; without one the item never returns.
+test("flow fan-out: a loop item a process also declares may be deleted and written again, so its reader's release races", () => {
+  const shape = (declared: boolean) => (program: Json): Json => {
+    const [held, inner] = writer("B", "outcome", "released", "M", { inputs: [mapping("in_b", variable("item"), "dataAssociation")] });
+    const shaped = model([start("S"), scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null, mode: "sequential" }) }), end("E"),
+      start("MS", null, [], "M"), gateway("F", "parallel", {}, "M"), activity("U", userWork(), {}, "M"), ...held,
+      activity("Y", userWork(), {}, "M"), catchEvent("C", whenPresent("go"), [], "M"),
+      activity("K", userWork(), { inputs: [mapping("seen", variable("outcome"))] }, "M"),
+      activity("X", userWork(), {}, "M"), gateway("J", "parallel", {}, "M"), end("ME", "none", "M")],
+    [flow("s", "S", "M"), flow("me", "M", "E"), flow("m0", "MS", "F"), flow("fu", "F", "U"), flow("ub", "U", "B"), flow("bj", "B", "J"),
+      flow("fy", "F", "Y"), flow("yc", "Y", "C"), flow("ck", "C", "K"), flow("kj", "K", "J"), flow("fx", "F", "X"), flow("xj", "X", "J"),
+      flow("jm", "J", "ME"), ...inner])(program);
+    return { ...shaped, variables: declared ? ["go", "item", "outcome"] : ["go", "outcome"] };
+  };
+  assert.equal(refusalOf(shape(false)(base())), null);
+  assert.equal(refusalOf(shape(true)(base())), "flow.concurrentWrite");
 });

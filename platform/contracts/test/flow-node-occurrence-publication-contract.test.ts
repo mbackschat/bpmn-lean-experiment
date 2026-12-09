@@ -212,9 +212,9 @@ test("keeps each step's revision inside its batch and in increasing order", () =
 });
 
 test("requires every step to begin or end an occurrence and every fact to be exact", () => {
-  rejectPage(singleStepPage([], []), /must start, end or make Ready at least one occurrence/u);
-  rejectPage(singleStepPage("none", []), /must start, end or make Ready at least one occurrence/u);
-  rejectPage(singleStepPage([], new Array<unknown>(1)), /must start, end or make Ready at least one occurrence/u);
+  rejectPage(singleStepPage([], []), /must start, end, make Ready or activate at least one occurrence/u);
+  rejectPage(singleStepPage("none", []), /must start, end, make Ready or activate at least one occurrence/u);
+  rejectPage(singleStepPage([], new Array<unknown>(1)), /must start, end, make Ready or activate at least one occurrence/u);
 
   const rejectedStarts: Array<[unknown, RegExp]> = [
     [{ ...start(startEvent), owner: 0 }, /public fields/u],
@@ -330,6 +330,36 @@ test("decodes a held occurrence's Ready list and refuses an empty, repeated, end
   ]), /makes an occurrence Ready again/u);
 });
 
+test("decodes a released occurrence's activated list and refuses an empty, repeated, ended, same-step Ready, never Ready or inexact one", () => {
+  const activatedOnly = pageWithTransitions([{ revision: 1, started: [], ended: [], activated: [reviewTask] }]);
+  assert.deepEqual(decodePage(activatedOnly), activatedOnly, "a step that only releases an occurrence held earlier is a step");
+  const heldThenReleased = pageWithTransitions([
+    { revision: 1, started: [start(reviewTask)], ended: [], ready: [reviewTask] },
+    { revision: 2, started: [], ended: [], activated: [reviewTask] },
+  ]);
+  assert.deepEqual(decodePage(heldThenReleased), heldThenReleased);
+
+  const withActivated = (activated: unknown) => pageWithTransitions([{ revision: 1, started: [], ended: [], activated }]);
+  rejectPage(withActivated([]), /activated must be a nonempty dense array/u);
+  rejectPage(withActivated(null), /activated must be a nonempty dense array/u);
+  rejectPage(withActivated([reviewTask, reviewTask]), /activates an occurrence again/u);
+  rejectPage(withActivated([{ ...reviewTask, owner: 0 }]), /public fields/u);
+  rejectPage(pageWithTransitions([
+    { revision: 1, started: [start(reviewTask)], ended: [end(reviewTask, "cancelled")] },
+    { revision: 2, started: [], ended: [], activated: [reviewTask] },
+  ]), /activates an occurrence that ended/u);
+  rejectPage(pageWithTransitions([
+    { revision: 1, started: [start(reviewTask)], ended: [], ready: [reviewTask], activated: [reviewTask] },
+  ]), /activates an occurrence in the step that makes it Ready/u);
+  rejectPage(pageWithTransitions([
+    { revision: 1, started: [start(reviewTask)], ended: [] },
+    { revision: 2, started: [], ended: [], activated: [reviewTask] },
+  ]), /activates an occurrence the page started without making it Ready/u);
+  rejectPage(pageWithTransitions([
+    { revision: 1, started: [start(reviewTask)], ended: [], activated: [reviewTask] },
+  ]), /activates an occurrence the page started without making it Ready/u);
+});
+
 test("binds the page to the requested cursor and batch limit", () => {
   const page = positiveCursorPage();
   assert.deepEqual(decodePage(page, { afterRevision: 3, limit: 2 }), page);
@@ -415,7 +445,11 @@ test("keeps role, terminal and member names synchronized with the producer schem
   const [first, second] = startOccurrenceBatch.transitions;
   assert.deepEqual(keys(schema.flowNodeOccurrencePage), Object.keys(occurrencePage()).toSorted());
   assert.deepEqual(keys(schema.flowNodeOccurrenceBatch), Object.keys(startOccurrenceBatch).toSorted());
-  assert.deepEqual(keys(schema.flowNodeOccurrenceTransition), Object.keys(heldOccurrenceBatch.transitions[1]).toSorted());
+  const released = { revision: 2, started: [], ended: [], activated: [reviewTask] };
+  assert.deepEqual(
+    keys(schema.flowNodeOccurrenceTransition),
+    [...new Set([...Object.keys(heldOccurrenceBatch.transitions[1]), ...Object.keys(released)])].toSorted(),
+  );
   assert.deepEqual(keys(schema.flowNodeOccurrenceStart), Object.keys(first.started[0]).toSorted());
   assert.deepEqual(keys(schema.flowNodeOccurrenceEnd), Object.keys(second.ended[0]).toSorted());
   assert.deepEqual(keys(schema.occurrenceKey), Object.keys(startEvent).toSorted());

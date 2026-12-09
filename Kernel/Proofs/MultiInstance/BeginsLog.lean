@@ -335,16 +335,20 @@ theorem logged_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cau
   subst made
   obtain ⟨before, issuing, frame⟩ := holds.2 apart
   have unrun : mid.transitions.contains unit = false := by rw [before.transitions]; exact fresh
-  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
+  let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
+    mid.draft.activated⟩
   have journalled := And.intro
     (formed.journal _ mid unit transition holds.1 (Laws.State.getElem?_of_contains unrun) (by simp [transition])
       (by simp [transition]))
     (holds.2.journal transition)
-  have kept := (contract (mid.transitions.insert unit transition) log unit).written _ _ _ _
-    (Laws.Step.foldlM_keeps
-      (inv := fun program s => WellFormed program s ∧
-        BeginsKept program (mid.transitions.insert unit transition) log unit s)
-      (fun _ _ _ kept ran => (contract _ _ _).cancelled _ _ _ _ kept ran) _ _ _ journalled notifying) writing
+  have kept := writing.keeps (P := fun s => WellFormed ctx.program s ∧
+      BeginsKept ctx.program (mid.transitions.insert unit transition) log unit s)
+    (fun _ wrote => (contract (mid.transitions.insert unit transition) log unit).written _ _ _ _
+      (Laws.Step.foldlM_keeps
+        (inv := fun program s => WellFormed program s ∧
+          BeginsKept program (mid.transitions.insert unit transition) log unit s)
+        (fun _ _ _ kept ran => (contract _ _ _).cancelled _ _ _ _ kept ran) _ _ _ journalled notifying) wrote)
+    fun _ _ kept => ⟨formed.queueRelease _ _ _ kept.1, kept.2.signal _ fun _ _ inside => by simp [Laws.Step.occursOf_release] at inside⟩
   obtain ⟨settled, writtenIssuing, writtenFrame⟩ := kept.2 apart
   have bounded := (order apart).bounded
   have units : ∀ fact ∈ blockFacts (mid.transitions.insert unit transition) ++ written.draft.started, ∀ u i,

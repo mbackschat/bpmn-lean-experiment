@@ -1,12 +1,11 @@
 module
 
-public import Kernel.IL.Types
+public import Kernel.IL.Reads
 
 /-! # Read and write footprints
 
-What an expression, a mapping list or an element reads and writes, over-approximated where the text cannot show it: a
-JUEL or foreign expression reads every name, a Multi-Instance definition reads every name when its element begins, and
-so does a Script Task, whose effect opens with every visible variable.
+What an element reads and writes, over-approximated where the text cannot show it, from what it reads
+(`Kernel.IL.Reads`).
 `Kernel.Admission.Flow` compares branch footprints for `BranchSchedule.orderInvariant`, and `writes` is the one account of
 what an element writes, which that closure walk and `Kernel.Feature.Compensation`'s data dependency both read. The
 mechanisms whose units those comparisons pair (`QueuingMechanism`) are listed here once, for admission's checks and
@@ -16,43 +15,6 @@ mechanisms whose units those comparisons pair (`QueuingMechanism`) are listed he
 public section
 
 namespace Kernel
-
-/-- A set of variable names, or every name. -/
-structure NameSet where
-  names : List String := []
-  all : Bool := false
-
-def NameSet.union (left right : NameSet) : NameSet := { names := left.names ++ right.names, all := left.all || right.all }
-
-def NameSet.meets (left right : NameSet) : Bool :=
-  (left.all && (right.all || !right.names.isEmpty)) || (right.all && !left.names.isEmpty) ||
-    left.names.any right.names.contains
-
-/-- What a branch reads and writes within one closure. -/
-structure Footprint where
-  reads : NameSet := {}
-  writes : NameSet := {}
-
-def Footprint.union (left right : Footprint) : Footprint :=
-  { reads := left.reads.union right.reads, writes := left.writes.union right.writes }
-
-/-- Whether one branch's writes meet the other's reads or writes, in either direction. -/
-def Footprint.races (left right : Footprint) : Bool :=
-  left.writes.meets (right.reads.union right.writes) || right.writes.meets left.reads
-
-/-- The names an expression reads. A JUEL or foreign text counts as reading every name: a JUEL method or the
-`execution` object can read a variable no identifier names. -/
-def expressionReads : Expression → NameSet
-  | .literal _ => {}
-  | .variable name => { names := [name] }
-  | .simpleBoolean (.literal _) => {}
-  | .simpleBoolean (.isPresent name) => { names := [name] }
-  | .simpleBoolean (.isNull name) => { names := [name] }
-  | .simpleBoolean (.stringEquals name _) => { names := [name] }
-  | .juel _ => { all := true }
-  | .foreign _ _ => { all := true }
-  | .unread _ => { all := true }
-  | .script _ _ => { all := true }
 
 /-- The names through which a write may turn a condition from true to false: none for `isPresent`, since no write of a
 closure removes a name (only a variable command does, `Kernel.Step.Inputs`) and an explicit null counts as present. -/
@@ -78,55 +40,6 @@ def conditionNames (retrigger : ConditionalRetrigger) (opening : Bool) (trigger 
   | .eachWrite, false => filtered
   | .edge, true => if unfiltered then falsifiable trigger.condition else expressionReads trigger.condition
   | .edge, false => expressionReads trigger.condition
-
-/-- What a structured value's node reads: a leaf's expression, a map's keys, and every name for a `camunda:script` node,
-which may read any variable; a container's children are nodes of their own. -/
-def parameterNodeReads : ParameterNode → NameSet
-  | .value body => expressionReads body
-  | .list _ => {}
-  | .map entries => entries.foldl (fun found entry => found.union (expressionReads entry.keyValue)) {}
-  | .script _ => { all := true }
-  | .several _ => {}
-
-/-- What a mapping's source reads: an expression's reads (`expressionReads`), and a structured value's, its leaves and
-its map keys (`parameterNodeReads`). -/
-def sourceReads : MappingSource → NameSet
-  | .expression body => expressionReads body
-  | .structured nodes => nodes.foldl (fun found node => found.union (parameterNodeReads node)) {}
-
-def mappingReads (mappings : List Mapping) : NameSet :=
-  mappings.foldl (fun found mapping => found.union (sourceReads mapping.source)) {}
-
-/-- The variable inputs of the decision table a Business Rule Task's work names, or `none` where a name cannot be told:
-a decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
-Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
-`decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation. -/
-def decisionInputs (program : Program) (work : RuleWork) : Option (List String) := do
-  let key ← work.decision.literal?
-  let decision ← program.decision? key
-  match decision.logic with
-  | .table table =>
-    let names := table.inputs.filterMap fun input => match input.expression with
-      | .variable name => some name
-      | .foreign _ => none
-    if names.length == table.inputs.length then some names else none
-  | .foreign _ => none
-
-/-- What `element`'s work reads beside its mappings (`Work.reader?`): every name for a Script Task, whose effect opens
-with every visible variable (`Kernel.Feature.Work.scriptSnapshot`), and a Business Rule Task's decision table's
-variable inputs (`decisionInputs`, `Kernel.Feature.Decision.readInput`). -/
-def workReads (program : Program) (element : Element) : NameSet :=
-  match element.activity?.bind fun (_, payload) => payload.work.reader? with
-  | some (.inl _) => { all := true }
-  | some (.inr work) => ((decisionInputs program work).map fun names => { names }).getD { all := true }
-  | none => {}
-
-/-- What `element` reads when it begins: its input mappings, every name for a Multi-Instance definition, whose count,
-collection and condition it evaluates then or later in the closure, and what its work reads (`workReads`), which a
-Script Task's effect and a Business Rule Task's decision read as it begins. -/
-def beginReads (program : Program) (element : Element) : NameSet :=
-  ((element.envelope?.map fun envelope =>
-    (mappingReads envelope.inputs).union { all := envelope.multiInstance.isSome }).getD {}).union (workReads program element)
 
 /-- Whether an Event Sub-Process writes every name when its start begins it: a delivery's own variables are input
 data, unknown at admission, which the begin writes outward from the new occurrence (`Step.writeStart`) under
@@ -222,7 +135,8 @@ inductive QueuingMechanism where
   | signalled
   /-- An Escalation throw's continuation beside its non-interrupting catchers (§10.5.1). -/
   | escalated
-  /-- The Conditional firings one write offers (Tables 10.89, 10.90). -/
+  /-- What one write wakes: the Conditional firings it offers (Tables 10.89, 10.90) and the releases of the held
+  occurrences whose InputSet it may make available (§10.4.2). -/
   | writes
   /-- The handler runs one Compensation throw or Cancel End begins (§13.5.5). -/
   | compensating

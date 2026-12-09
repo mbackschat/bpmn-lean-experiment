@@ -108,7 +108,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
-  messageTriggerChannel, ctxPositionLe, disarm, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  messageTriggerChannel, ctxPositionLe, disarm, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
 } from "../hooks.js";
 import { ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, successor } from "../il/timer.js";
 import { armed, conditionOf, evaluateItem, fireAll, predicateHolds, resolveContests } from "./subscriptions/conditions.js";
@@ -675,7 +675,7 @@ function fireBoundary(hooks: SubscriptionsHooks, ctx: Ctx, boundary: Boundary, i
   if (boundary.interrupting) {
     if (item.attachedTo === null) return semanticFailure(SemanticCause.Invariant, "boundary-without-host");
     if (occurrenceOf(current, item.attachedTo) === null) return semanticFailure(SemanticCause.Invariant, "boundary-host-gone");
-    const withdrawn = withdrawOccurrence(closeItem(current, item.id), item.attachedTo);
+    const withdrawn = withdrawHeldOf(withdrawOccurrence(closeItem(current, item.id), item.attachedTo), item.attachedTo);
     return committed(boundaryFire(boundary, item.attachedTo, item.id.occurrence, item.scope, values, withdrawn));
   }
   const [after, reserved] = afterFiring(current, item);
@@ -712,7 +712,7 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
   const [after, inner] = interrupting
-    ? [withdrawInside(withdrawHost(closeItem(current, item.id), item.scope), item.scope), item.id.occurrence] as const
+    ? [withdrawHeld(withdrawInside(withdrawHost(closeItem(current, item.id), item.scope), item.scope), item.scope), item.id.occurrence] as const
     : afterFiring(current, item);
   return committed(signal(after, {
     tag: SignalTag.Begin,

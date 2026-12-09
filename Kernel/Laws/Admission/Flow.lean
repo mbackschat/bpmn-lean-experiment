@@ -38,21 +38,25 @@ theorem canonicalVisit_of_key {program : Program} (canonical : Canonical program
     (same : visitKey member = visitKey (ofLaw visit)) : canonicalVisit program member = some (ofLaw visit) := by
   cases visit with
   | enters element =>
-    cases member <;> simp only [visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, ofLaw,
+    cases member <;> simp only [visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, visitKey_released, ofLaw,
       Prod.mk.injEq] at same <;> try omega
     simp only [Kernel.Admission.Flow.canonicalVisit, same.2, canonical.element element seated, Option.map_some, ofLaw]
   | completes element =>
-    cases member <;> simp only [visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, ofLaw,
+    cases member <;> simp only [visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, visitKey_released, ofLaw,
       Prod.mk.injEq] at same <;> try omega
     simp only [Kernel.Admission.Flow.canonicalVisit, same.2, canonical.element element seated, Option.map_some, ofLaw]
   | passes element =>
-    cases member <;> simp only [visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, ofLaw,
+    cases member <;> simp only [visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, visitKey_released, ofLaw,
+      Prod.mk.injEq] at same <;> try omega
+    simp only [Kernel.Admission.Flow.canonicalVisit, same.2, canonical.element element seated, Option.map_some, ofLaw]
+  | released element =>
+    cases member <;> simp only [visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, visitKey_released, ofLaw,
       Prod.mk.injEq] at same <;> try omega
     simp only [Kernel.Admission.Flow.canonicalVisit, same.2, canonical.element element seated, Option.map_some, ofLaw]
   | fires boundary =>
     obtain ⟨host, inHost, envelope, ⟨has, inside⟩⟩ := seated
     obtain ⟨found, located⟩ := canonical.boundary host inHost envelope has boundary inside
-    cases member <;> simp only [visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, ofLaw,
+    cases member <;> simp only [visitKey_enters, visitKey_completes, visitKey_fires, visitKey_passes, visitKey_released, ofLaw,
       Prod.mk.injEq] at same <;> try omega
     simp only [Kernel.Admission.Flow.canonicalVisit, same.2, located, Option.map_some, ofLaw]
 
@@ -374,6 +378,7 @@ theorem writes_sound {reading : Reading} {program : Program} (faithful : Faithfu
     | completes element =>
       simp only [ofLaw, Kernel.Admission.Flow.writesIn]
       exact runs element run
+    | released _ => exact run.elim
     | enters element =>
       rcases run with ⟨_, made⟩ | ⟨going, made⟩
       · subst made
@@ -456,6 +461,11 @@ theorem walkChecked_sound {reading : Reading} {program : Program} (canonical : C
       rcases after with onward | beyond
       · exact List.mem_append_left _ (List.mem_append_right _ (onward_sound faithful onward))
       · exact List.mem_append_right _ (beyond_sound canonical faithful seated besideMade beyond)
+  | @released element earlier reachedEarlier =>
+    obtain ⟨following, located, every⟩ := next (visit := .released element) (seatedOf earlier) reachedEarlier
+    simp only [ofLaw, Kernel.Admission.Flow.walkNext, Option.some.injEq] at located
+    subst located
+    exact every _ (List.mem_singleton.mpr rfl)
   | @fires boundary flow target earlier outgoing targets reachedEarlier =>
     obtain ⟨following, located, every⟩ := next (seatedOf earlier) reachedEarlier
     simp only [ofLaw, Kernel.Admission.Flow.walkNext, Option.some.injEq] at located

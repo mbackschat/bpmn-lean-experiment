@@ -51,11 +51,14 @@ test("validates the strict request, page, and five closed result arms", async ()
   const [first] = validPage.batches;
   const held = (ready: unknown) =>
     ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [{ occurrence, sourceType: "userTask" }], ended: [], ready }] }] });
+  const released = (activated: unknown) =>
+    ({ ...validPage, batches: [{ ...first, transitions: [{ revision: 1, started: [], ended: [], activated }] }] });
   for (const document of [
     { afterRevision: 0 },
     { afterRevision: Number.MAX_SAFE_INTEGER, limit: 100 },
     validPage,
     held([occurrence]),
+    released([occurrence]),
     { kind: "available", page: validPage },
     { kind: "notFound" },
     { kind: "unavailable" },
@@ -68,6 +71,9 @@ test("validates the strict request, page, and five closed result arms", async ()
     // PD2's Ready list has one representation: absent when a step holds nothing, never empty.
     held([]),
     held([{ ...occurrence, owner: 0 }]),
+    // A5's activated list likewise: absent when a step releases nothing.
+    released([]),
+    released([{ ...occurrence, owner: 0 }]),
     { afterRevision: 0, limit: 0 },
     { afterRevision: 0, limit: 101 },
     { ...validPage, privateAnchor: "forbidden" },

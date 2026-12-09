@@ -82,7 +82,8 @@ export interface EndedView {
 
 /**
  * One micro-step's occurrence facts (`Kernel.Run.transitionJson`); `ready`, absent when empty, names the occurrences the
- * micro-step leaves in BPMN's Ready state (held, PD2).
+ * micro-step leaves in BPMN's Ready state (held, PD2), and `activated`, absent when empty, those it moves from Ready to
+ * Active (released, BPMN 2.0.2 §10.4.2).
  */
 export interface TransitionView {
   readonly cause: CauseView;
@@ -90,6 +91,7 @@ export interface TransitionView {
   readonly started: readonly StartedView[];
   readonly ended: readonly EndedView[];
   readonly ready?: readonly OccurrenceKey[];
+  readonly activated?: readonly OccurrenceKey[];
 }
 
 /** One open wait's address (`Kernel.Run.addressJson`): its Message channel and literal name, or its Signal address. */

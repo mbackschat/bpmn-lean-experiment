@@ -107,6 +107,23 @@ theorem initial_wellFormed (program : Program) (instanceId : String) (variables 
   queue_wellFormed (Laws.State.initial_wellFormed instanceId variables businessKey)
     (Laws.State.initial_rootIssued instanceId variables businessKey)
 
+/-- A draft's activations are read by no clause. -/
+theorem draftActivated_wellFormed {state : State} (formed : Laws.State.WellFormed program state)
+    (activated : List OccurrenceKey) :
+    Laws.State.WellFormed program { state with draft := { state.draft with activated } } :=
+  formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
+      instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
+      tokens := .refl _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl,
+      issueNext := rfl } rfl formed.startedOnce
+    (formed.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+
+/-- Recording an activation (`Step.recordActivation`) changes only the draft's activations. -/
+theorem recordActivation_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (occurrence : Occurrence) :
+    Laws.State.WellFormed program (Step.recordActivation state occurrence) := by
+  rw [Laws.Step.recordActivation_eq]
+  exact draftActivated_wellFormed formed _
+
 /-- The phases a micro-step's body runs keep `Laws.State.WellFormed` (`Laws.Step.BodyPhases`), from what `Laws.State`
 shows each state operation keeps. -/
 theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
@@ -118,10 +135,12 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     untoken := fun _ _ unit _ formed => Laws.State.untoken_wellFormed formed unit
     queueWrite := fun _ _ scope writes rule formed => queueWrite_wellFormed formed scope writes rule
     queueRemove := fun _ _ scope names formed => queueRemove_wellFormed formed scope names
+    queueRelease := fun _ _ occurrence formed => queueRelease_wellFormed formed occurrence
+    takeHeld := fun _ _ id formed => Laws.State.takeHeld_wellFormed formed id
+    recordActivation := fun _ _ occurrence formed => recordActivation_wellFormed formed occurrence
     armIssued := fun _ _ host element scope formed queued => formed.queue.arm host element scope queued
     armScopeIssued := fun _ _ scope formed queued => formed.queue.armScope scope queued
-    armGatewayIssued := fun _ _ occurrence gateway scope formed queued =>
-      formed.queue.armGateway occurrence gateway scope queued
+    armGatewayIssued := fun _ _ occurrence gateway scope formed => formed.queue.armGateway occurrence gateway scope
     endRecorded := fun _ _ status failure formed queued => formed.queue.ends status failure queued
     admittedSignal := fun _ _ _ _ formed found => Laws.State.admitted_signal formed found
     admittedToken := fun _ _ _ _ formed taken => by
@@ -149,8 +168,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
       · exact fresh.fresh formed.issuer (mem stands) below
     unowned := fun _ _ request role sourceType formed stands admitted =>
       Laws.State.begin_unowned formed request role sourceType (mem stands) admitted.2.1
-    parkedBegun := fun _ _ waiting _ formed parked member named =>
-      (formed.settled.parked waiting parked).2.1 _ member named
+    parkedBegun := fun _ _ waiting _ formed parked => (formed.settled.parked waiting parked).2.1 _
     endInstance := fun _ le _ _ _ formed recorded => by
       rw [Laws.Step.endInstance_eq]
       exact Laws.State.endInstance_wellFormed formed recorded
@@ -158,8 +176,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
       ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 roled bodied admitted.2.2.2,
         Laws.State.begin_entry formed request role sourceType (mem stands) admitted.1 admitted.2.1
           admitted.2.2.1⟩
-    reserve := fun _ _ element scope formed stands _ _ =>
-      Laws.State.reserve_wellFormed formed element scope (mem stands)
+    reserve := fun _ _ element scope formed stands _ _ => Laws.State.reserve_wellFormed formed element scope (mem stands)
     cancel := fun _ le _ id formed _ => Laws.State.cancel_wellFormed formed id
     issuer := fun _ _ formed => formed.issuer }
 
@@ -433,6 +450,7 @@ theorem startsOps : Laws.Starts.StartsOps (Laws.State.WellFormed program) where
 
 /-- Scopes' operations record (`Laws.Scopes.ScopesOps`) of `WellFormed`. -/
 theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program) where
+  hold _ _ formed member := hold_wellFormed formed member
   owner _ _ _ formed member owned link := owner_begun formed member owned link
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   disarm _ host formed := Laws.State.disarm_wellFormed formed host
@@ -520,6 +538,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     obtain ⟨entry, inside, named⟩ := stands
     exact bareBegin_wellFormed formed (by simp [Laws.State.names]) (List.mem_map.mpr ⟨entry, inside, named⟩) .flow
   cancel _ _ formed := queue_wellFormed formed trivial
+  withdrawHeld _ scope formed := Laws.State.withdrawHeld_wellFormed formed scope
   occur _ _ _ _ _ _ formed _ _ := queue_wellFormed formed trivial
   write _ _ _ _ formed := queue_wellFormed formed trivial
   failCompensation _ _ _ _ _ formed := queue_wellFormed formed trivial
@@ -598,6 +617,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
   interruptComplete _ _ host leave writes formed member _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawOccurrence_fired closed fired host
+    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeldOf_fired withdrawn kept host
     exact fired_complete (queue_wellFormed (signal := .cancel host) withdrawn trivial) (kept.signal (fun _ same => by simp at same)
       (fun _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same) leave
       writes .outward
@@ -615,6 +635,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       · exact ⟨closed, fired⟩
       · exact ⟨Laws.State.disarm_wellFormed closed host, Laws.State.disarm_fired fired host⟩
     obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawInside_fired hosted.1 hosted.2 item.scope
+    obtain ⟨withdrawn, kept⟩ := Laws.State.withdrawHeld_fired withdrawn kept item.scope
     exact fired_begin withdrawn kept start element writes
   closeBegin _ _ element writes formed member start _ :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member

@@ -172,12 +172,15 @@ def Handler (element : Element) : Prop :=
 
 /-! ## Visits, catchers and regions -/
 
-/-- One visit of a walk: an element a token begins, one that completes, a boundary that fires, a host a raise passes. -/
+/-- One visit of a walk: an element a token begins, one that completes, a boundary that fires, a host a raise passes, or
+the release of a held occurrence of an element, which then begins it. A release is no entry: its element holds a token
+while held (`ClosedAt`). -/
 inductive Visit where
   | enters (element : Element)
   | completes (element : Element)
   | fires (boundary : Boundary)
   | passes (element : Element)
+  | released (element : Element)
 
 /-- The visits a subscription `picks` takes on `element` resume with: its catch completes, its boundary fires, an Event
 Sub-Process it starts begins. -/
@@ -199,6 +202,7 @@ def visitSubscription : Visit → Option Subscription
   | .fires boundary => some boundary.subscription
   | .enters element => (element.scope?).bind (·.2.kind.start?)
   | .passes _ => none
+  | .released _ => none
 
 /-- `host` is on the way a raise from `element` takes: `element` itself when it is an Activity or Scope, and every
 element enclosing it. -/
@@ -338,6 +342,7 @@ def Anchors (program : Program) : Visit → ElementId → Prop
   | .fires boundary, id => ∃ host record, program.boundary? boundary.id = some (host, record) ∧ id = host.header.id
   | .enters started, id => started.header.parent = some id
   | .passes _, _ => False
+  | .released _, _ => False
 
 /-- An element whose open Signal subscription a Signal throw of `element` resumes. -/
 def Resumed (program : Program) (element : Element) (id : ElementId) : Prop :=
@@ -427,6 +432,7 @@ End's parent, and the whole instance for a run whose Error no catcher takes. -/
 def VisitWithdraws (program : Program) (walk : Walk) : Visit → Region → Prop
   | .fires boundary, region => Interruption program boundary region
   | .passes _, _ => False
+  | .released _, _ => False
   | .completes element, region => Unhandled program element region
   | .enters element, region => Removal element region ∨ (¬ Stops walk element ∧ Unhandled program element region)
 
@@ -490,6 +496,7 @@ def VisitRun (program : Program) (walk : Walk) : Visit → Footprint → Prop
   | .fires boundary, found => found = { writes := { names := catchWrites boundary.subscription } }
   | .passes element, found => found = runFootprint program element
   | .completes element, found => found = runFootprint program element
+  | .released _, _ => False
   | .enters element, found => (Stops walk element ∧ found = { reads := beginReads program element }) ∨
       (¬ Stops walk element ∧ found = runFootprint program element)
 
@@ -506,7 +513,8 @@ structure WorkUnit where
 /-- The visits a unit reaches in one closure, the closure walk's rules stated declaratively: a completion goes on and
 makes what it makes beside (`After`), and under `ascends` a looping element's instance begins the next; an entered
 element makes its entry visits (`Entering`) and, unless it stops there, completes at once; a fired boundary enters its
-targets; and once anything is written, every Conditional of the program may resume (CIB-EXT-0035). -/
+targets; a release begins its element; and once anything is written, every Conditional of the program may resume
+(CIB-EXT-0035). -/
 inductive Reaches (program : Program) (unit : WorkUnit) : Visit → Prop where
   | start {visit : Visit} : unit.start visit → Reaches program unit visit
   | completes {element : Element} {visit : Visit} : Reaches program unit (.completes element) →
@@ -518,6 +526,7 @@ inductive Reaches (program : Program) (unit : WorkUnit) : Visit → Prop where
       Reaches program unit visit
   | fires {boundary : Boundary} {flow : FlowId} {target : Element} : Reaches program unit (.fires boundary) →
       flow ∈ boundary.outgoing → Targets program flow target → Reaches program unit (.enters target)
+  | released {element : Element} : Reaches program unit (.released element) → Reaches program unit (.enters element)
   | arms {written visit : Visit} {found : Footprint} : Reaches program unit written →
       VisitFootprint program unit.walk written found → (found.writes.names ≠ [] ∨ found.writes.all = true) →
       ProgramCatching program Conditional visit → Reaches program unit visit

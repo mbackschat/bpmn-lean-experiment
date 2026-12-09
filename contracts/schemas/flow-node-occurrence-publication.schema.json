@@ -195,7 +195,15 @@
           }
         },
         "ready": {
-          "description": "The occurrences this micro-step leaves in BPMN's Ready state (BPMN 2.0.2 §13.3.2, Fig. 13.2): begun, their InputSet unavailable (§10.4.2), so no work is offered. Absent when the micro-step holds none. A started occurrence not named Ready and not ended is Active; a Ready one ends only by removal, as cancelled.",
+          "description": "The occurrences this micro-step leaves in BPMN's Ready state (BPMN 2.0.2 §13.3.2, Fig. 13.2): begun, their InputSet unavailable (§10.4.2), so no work is offered. Absent when the micro-step holds none. A started occurrence not ended is Active unless it was made Ready and not yet activated; a Ready one otherwise ends only by removal, as cancelled.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/occurrenceKey"
+          }
+        },
+        "activated": {
+          "description": "The occurrences this micro-step moves from Ready to Active (BPMN 2.0.2 §13.3.2, Fig. 13.2): a write made their InputSet available (§10.4.2). Absent when the micro-step releases none.",
           "type": "array",
           "minItems": 1,
           "items": {

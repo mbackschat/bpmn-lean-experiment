@@ -165,7 +165,8 @@ def renameTransition (transition : Transition) : Transition :=
                     started := transition.started.map fun fact =>
                       { fact with owner := renameScope r fact.owner, occurrence := renameKey r fact.occurrence }
                     ended := transition.ended.map fun (key, terminal) => (renameKey r key, terminal)
-                    ready := transition.ready.map (renameKey r) }
+                    ready := transition.ready.map (renameKey r)
+                    activated := transition.activated.map (renameKey r) }
 
 /-- The entries of the families the commit may move, as it finds them (`touchedFound`), the parked arrivals looked up
 at the arrivals the renaming may move (`touchedArrivals`). -/

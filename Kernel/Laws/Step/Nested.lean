@@ -89,6 +89,12 @@ theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedIn
     signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
   queueRemove _ _ scope names holds := ⟨phases.queueRemove _ _ scope names holds.1,
     signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
+  queueRelease _ _ occurrence holds := ⟨phases.queueRelease _ _ occurrence holds.1,
+    signal_nests holds.2 (fun _ made => by cases made) fun _ _ _ _ _ made => by cases made⟩
+  takeHeld _ _ id holds :=
+    ⟨phases.takeHeld _ _ id holds.1, by rw [takeHeld_def, dropHeld_eq]; exact holds.2.same rfl rfl rfl rfl⟩
+  recordActivation _ _ occurrence holds :=
+    ⟨phases.recordActivation _ _ occurrence holds.1, by rw [recordActivation_eq]; exact holds.2.same rfl rfl rfl rfl⟩
   armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
   armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
   armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1

@@ -55,6 +55,7 @@ def AnchorOf (program : Program) (visit : Visit) (anchor : Element) : Prop :=
   | .fires boundary => ∃ record, program.boundary? boundary.id = some (anchor, record)
   | .enters started => anchor = started
   | .passes _ => False
+  | .released held => anchor = held
 
 /-- An element telling apart two open occurrences of the subscription `visit` resumes: the Scope its anchor lies in,
 or at a called process's level a Call of it; none for a solitary anchor. -/
@@ -78,6 +79,7 @@ def FirstWithdrawal (program : Program) : Visit → Region → Prop
   | .enters element, region => Removal element region
   | .completes _, _ => False
   | .passes _, _ => False
+  | .released _, _ => False
 
 /-- A resumption's first visit removes `element` with the level its token goes on in: the removal reaches `element`
 and is no interruption of `element` itself, whose outflow lies outside it. -/
@@ -94,9 +96,63 @@ def MayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Prop :
     (∀ name, trigger.variableName = some name → written.all = true ∨ name ∈ written.names) ∧
     (program.options.conditionalRetrigger = .eachWrite ∨ (expressionReads trigger.condition).meets written = true)
 
-def conditionReads (visit : Visit) : NameSet :=
-  ((visitSubscription visit).bind fun subscription =>
-    subscription.trigger.condition?.map (expressionReads ·.condition)).getD {}
+/-- A loop of `scope` installs `name` in each instance before the instance's work arrives: its item local under the
+profile's binding (`MultiInstance.itemUnder`), which no later write can supply again once a command deletes it: writes
+are `UndeclaredWrite.refused`, which lands a write of an undeclared name nowhere, and neither a process nor a Scope
+declares `name`, where such a write would land. -/
+def LoopItem (program : Program) (scope : Element) (name : String) : Prop :=
+  program.options.undeclaredWrite ≠ .atInstanceRoot ∧ ∃ loop, (scope.envelope?).bind (·.multiInstance) = some loop ∧
+    loop.itemUnder program.options.multiInstanceBinding = some name ∧ name ∉ program.variables ∧
+    (∀ process ∈ program.processes, name ∉ process.variables) ∧ program.itemScope? name = none
+
+/-- `element` has a Data Input Association, its envelope's or a Call's (`callInputs`), whose source may be unavailable:
+it reads every name, or a name no loop of it or around it installs (`LoopItem`). -/
+def Associated (program : Program) (element : Element) : Prop :=
+  ∃ mapping, (mapping ∈ (element.envelope?.map (·.inputs)).getD [] ∨ mapping ∈ callInputs element) ∧
+    mapping.dialect = .dataAssociation ∧ ((sourceReads mapping.source).all = true ∨
+      ∃ name ∈ (sourceReads mapping.source).names, ∀ scope, (scope = element ∨ Ancestor program element scope) →
+        ¬ LoopItem program scope name)
+
+/-- An occurrence of `element` may wait in the Ready state for an unavailable InputSet (BPMN 2.0.2 §10.4.2): an Activity,
+embedded Sub-Process or Transaction with a Data Input Association whose source may be unavailable (`Associated`), or a
+Multi-Instance body under `MultiInstanceInputFailure.hold` whose count or collection reads a name (`heldLoopReads`);
+never an Event Sub-Process. -/
+def MayHold (program : Program) (element : Element) : Prop :=
+  ¬ EventSubProcess element ∧ element.envelope?.isSome = true ∧
+    (Associated program element ∨ (heldLoopReads program element).all = true ∨ (heldLoopReads program element).names ≠ [])
+
+/-- The names whose write may release a held occurrence of `element`, those its InputSet's availability reads: the
+sources of its Data Input Associations, its envelope's and a Call's copies, and a held Multi-Instance body's count or
+collection (`heldLoopReads`); never an input parameter's source, its work's own reads or a completion condition. -/
+def ReleaseReads (program : Program) (element : Element) : NameSet :=
+  (mappingReads ((((element.envelope?.map (·.inputs)).getD []) ++ callInputs element).filter
+      fun mapping => decide (mapping.dialect = .dataAssociation))).union
+    (heldLoopReads program element)
+
+/-- What one write of `written` may wake: a Conditional resumption it may make true, or the release of a held
+occurrence whose availability it may change, deletions included (A5 R2, R4). -/
+inductive WriteWakes (program : Program) (written : NameSet) : Visit → Prop where
+  | conditional {visit : Visit} : ProgramCatching program Conditional visit → MayMakeTrue program written visit →
+      WriteWakes program written visit
+  | release {element : Element} : element ∈ program.elements → MayHold program element →
+      (ReleaseReads program element).meets written = true → WriteWakes program written (.released element)
+
+/-- The wakes `holder` holds: its Conditional resumptions and the release of its own held occurrence. -/
+inductive Owns (program : Program) (holder : Element) : Visit → Prop where
+  | conditional {visit : Visit} : Catching Conditional holder visit → Owns program holder visit
+  | release : MayHold program holder → Owns program holder (.released holder)
+
+/-- A wake some element of the program holds. -/
+def ProgramOwns (program : Program) (visit : Visit) : Prop := ∃ holder ∈ program.elements, Owns program holder visit
+
+/-- A visit some write may wake. -/
+def Wakeable (program : Program) (visit : Visit) : Prop := ∃ written, WriteWakes program written visit
+
+theorem WriteWakes.owned {program : Program} {written : NameSet} {visit : Visit}
+    (wakes : WriteWakes program written visit) : ProgramOwns program visit := by
+  cases wakes with
+  | conditional catching _ => obtain ⟨holder, member, catches⟩ := catching; exact ⟨holder, member, .conditional catches⟩
+  | release member holds _ => exact ⟨_, member, .release holds⟩
 
 /-- An interrupting Event Sub-Process's entry withdraws the boundary the other resumption fires, so that boundary never
 fires after it (BPMN 2.0.2 §13.5.4, §10.5.6; CIB-INT-0044): the boundary's host is the Sub-Process the Event
@@ -121,10 +177,10 @@ def Contested (program : Program) (left right : Visit) : Prop :=
   ∃ id gateway, Anchors program left id ∧ Anchors program right id ∧ program.element? id = some gateway ∧
     WaitsGateway gateway
 
-/-- Two Conditional resumptions one write may make true together, in distinct contests. -/
+/-- Two wakes one write may cause together, in distinct contests: one write signal may write several names, a variable
+command's or a completion's outputs, so no read filter applies (#211). -/
 def Together (program : Program) (left right : Visit) : Prop :=
-  left ≠ right ∧ ¬ Contested program left right ∧
-    (program.options.conditionalRetrigger = .eachWrite ∨ (conditionReads left).meets (conditionReads right) = true)
+  left ≠ right ∧ ¬ Contested program left right
 
 /-- One step of a Sequence Flow path from an element, by its onward flows, or from a boundary Event. -/
 def StepsOn (program : Program) (source : ElementId) (flow : FlowId) : Prop :=
@@ -558,6 +614,7 @@ def NonInterrupting : Visit → Prop
   | .enters element => ¬ Interrupts element
   | .completes _ => False
   | .passes _ => False
+  | .released _ => False
 
 /-- What a writer's run writes. -/
 def Written (program : Program) (writer : Element) : NameSet := (runFootprint program writer).writes
@@ -567,37 +624,75 @@ def boundaryPath (program : Program) (boundary : Boundary) : WorkUnit :=
   { walk := continuationWalk,
     start := fun visit => ∃ flow target, flow ∈ boundary.outgoing ∧ Targets program flow target ∧ visit = .enters target }
 
-/-- The units a write's Conditional firings start together (`Kernel.Feature.Subscriptions.offerWrites`): the writer's
-continuation against each resumption its write may make true and whose first visit does not remove it, an Event
-Sub-Process's entered children against the same, a writing boundary's path against the resumptions its write may make
-true, and the Conditional resumptions the writer holds against every other one a write may make true with them in
-another contest, two anchored in distinct regions of a block stopping at its join (`pathTo`), and against a second open
-occurrence of themselves. -/
+
+
+/-- A release whose element cannot hold while `writer` runs, so no wake of the writer's write: its anchor's solitary
+level holds its one token elsewhere (`ClosedAt`), or the writer runs inside the element's one occurrence, which holds no
+looping instance apart from its body. -/
+def ClosedRelease (program : Program) (writer : Element) (visit : Visit) : Prop :=
+  ∃ element, visit = .released element ∧ (ClosedAt program writer visit ∨
+    (Solitary program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated program element) ∧
+      Ancestor program writer element))
+
+/-- At most one occurrence of `element` stands at a time, and while it is held nothing in it or on it is open: no two of
+its occurrences are open at once (`RunsTwice`), and it holds no looping instance apart from its body, whose boundaries
+are armed while an instance is held. -/
+def HoldsAlone (program : Program) (element : Element) : Prop :=
+  ¬ RunsTwice program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated program element)
+
+/-- The release of a held element that holds alone (`HoldsAlone`) beside a wake hanging at it or inside it: a held
+occurrence has armed no boundary and entered no interior, which its release does (BPMN 2.0.2 §10.4.2). -/
+def ReleasedAround (program : Program) (visit other : Visit) : Prop :=
+  ∃ held anchor, visit = .released held ∧ HoldsAlone program held ∧ AnchorOf program other anchor ∧
+    (anchor.header.id = held.header.id ∨ Ancestor program anchor held)
+
+/-- Two wakes that can never be pending together, so that no write wakes both, whatever names it writes: either's
+anchor, which holds its level's token while it is pending, closes the other (`ClosedAt`), an Event Sub-Process start
+holding no token; or one is a release beside a wake at or inside its held element (`ReleasedAround`). -/
+def PendingApart (program : Program) (left right : Visit) : Prop :=
+  (∃ anchor, (∀ element, left ≠ .enters element) ∧ AnchorOf program left anchor ∧ ClosedAt program anchor right) ∨
+  (∃ anchor, (∀ element, right ≠ .enters element) ∧ AnchorOf program right anchor ∧ ClosedAt program anchor left) ∨
+  ReleasedAround program left right ∨ ReleasedAround program right left
+
+theorem PendingApart.symm {program : Program} {left right : Visit} (apart : PendingApart program left right) :
+    PendingApart program right left := by
+  rcases apart with closes | closes | around | around
+  · exact .inr (.inl closes)
+  · exact .inl closes
+  · exact .inr (.inr (.inr around))
+  · exact .inr (.inr (.inl around))
+
+/-- The units one write wakes together (`Kernel.Feature.Subscriptions.offerWrites` and the releases queued after its
+firings): the writer's continuation against each wake its write may cause (`WriteWakes`) whose first visit does not
+remove it and that is no release closed at the writer, an Event Sub-Process's entered children against the same, a
+writing boundary's path against the wakes its write may cause, and the wakes the writer holds (`Owns`) against every
+other wake some write may cause in another contest that may be pending beside it (`PendingApart`), two anchored in
+distinct regions of a block stopping at its join (`pathTo`), and against a second open occurrence of themselves. -/
 inductive WritePair (program : Program) (writer : Element) : Account → Account → Prop where
   | continuation {visit : Visit} :
       ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
-      ProgramCatching program Conditional visit → MayMakeTrue program (Written program writer) visit →
+      WriteWakes program (Written program writer) visit → ¬ ClosedRelease program writer visit →
       ¬ Preempts program visit writer →
       WritePair program writer ((continuationOf program writer).account program) ((pathFrom (· = visit)).account program)
   | inside {visit : Visit} {header : Header} {payload : ScopePayload} {subscription : Subscription} :
       ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
-      ProgramCatching program Conditional visit → MayMakeTrue program (Written program writer) visit →
+      WriteWakes program (Written program writer) visit → ¬ ClosedRelease program writer visit →
       ¬ Preempts program visit writer → writer.scope? = some (header, payload) →
       payload.kind.start? = some subscription →
       WritePair program writer ((enteredFrom program header.id branchWalk).account program)
         ((pathFrom (· = visit)).account program)
   | fired {envelope : Envelope} {boundary : Boundary} {visit : Visit} : writer.envelope? = some envelope →
       boundary ∈ envelope.boundaries → catchWrites boundary.subscription ≠ [] →
-      ProgramCatching program Conditional visit →
-      MayMakeTrue program { names := catchWrites boundary.subscription } visit →
+      WriteWakes program { names := catchWrites boundary.subscription } visit → ¬ ClosedRelease program writer visit →
       WritePair program writer ((boundaryPath program boundary).account program) ((pathFrom (· = visit)).account program)
-  | itself {visit : Visit} {holder : ElementId} : Catching Conditional writer visit → Holder program visit holder →
+  | itself {visit : Visit} {holder : ElementId} : Owns program writer visit → Holder program visit holder →
       WritePair program writer (itselfAt program visit) (itselfAt program visit)
-  | rivals {visit other : Visit} : Catching Conditional writer visit → ProgramCatching program Conditional other →
-      Together program visit other → (∀ join, ¬ CrossRegion program visit other join) →
+  | rivals {visit other : Visit} : Owns program writer visit → Wakeable program other →
+      Together program visit other → ¬ PendingApart program visit other → (∀ join, ¬ CrossRegion program visit other join) →
       WritePair program writer ((pathFrom (· = visit)).account program) ((pathFrom (· = other)).account program)
-  | rivalsClosed {visit other : Visit} {join : ElementId} : Catching Conditional writer visit →
-      ProgramCatching program Conditional other → Together program visit other → CrossRegion program visit other join →
+  | rivalsClosed {visit other : Visit} {join : ElementId} : Owns program writer visit →
+      Wakeable program other → Together program visit other → ¬ PendingApart program visit other →
+      CrossRegion program visit other join →
       WritePair program writer ((pathTo join (· = visit)).account program) ((pathTo join (· = other)).account program)
 
 /-- The Conditional resumptions the arming on entering `element` evaluates together
@@ -703,9 +798,9 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
   | escalated {thrower : Element} : thrower ∈ program.elements → Escalates thrower →
       Concurrent program .escalated ((continuationOf program thrower).account program)
         ((pathFrom fun visit => Catcher program thrower visit ∧ NonInterrupting visit).account program)
-  /-- The Conditional firings one write offers, in evaluation order (Tables 10.89, 10.90; CIB-EXT-0035), a contest's
-  members ranked by the input (CIB-LIM-0053); `flow.concurrentWrite` and `flow.concurrentInterference`
-  (`Kernel.Admission.Flow.Concurrency.writeFanOut`). -/
+  /-- What one write wakes: the Conditional firings it offers, in evaluation order (Tables 10.89, 10.90; CIB-EXT-0035),
+  a contest's members ranked by the input (CIB-LIM-0053), and the releases of held occurrences queued after them
+  (§10.4.2); `flow.concurrentWrite` and `flow.concurrentInterference` (`Kernel.Admission.Flow.Concurrency.writeFanOut`). -/
   | writes {writer : Element} {left right : Account} : writer ∈ program.elements → WritePair program writer left right →
       Concurrent program .writes left right
   /-- The handler runs one Compensation throw or Cancel End begins together, in declaration order, unless their
@@ -805,7 +900,7 @@ theorem fires_withdraws_nothing {program : Program} {boundary : Boundary} {other
 /-- Withdrawal makes two Conditional resumptions one contest, which the input ranks rather than `Together` holds. -/
 theorem withdrawn_contested {program : Program} {left right : Visit} (withdraws : WithdrawsBoundary program left right) :
     Contested program left right ∧ ¬ Together program left right :=
-  ⟨.inr (.inr (.inl withdraws)), fun together => together.2.1 (.inr (.inr (.inl withdraws)))⟩
+  ⟨.inr (.inr (.inl withdraws)), fun together => together.2 (.inr (.inr (.inl withdraws)))⟩
 
 theorem shared_handler_not_apart {program : Program} {thrower handler : Element} {first second : ElementId}
     (member : thrower ∈ program.elements) (compensates : Compensates thrower) (handles : HandlersOf program thrower handler)
