@@ -159,6 +159,11 @@ export class MemoryPopulation<P, S, M> {
     return step.value;
   }
 
+  /** The commands and hand-offs queued, in flight or waiting, as the ingress's `populationBacklog` Query counts them. */
+  backlog(): number {
+    return this.ingress.queue.length + (this.ingress.current === null ? 0 : 1) + this.waiting.length;
+  }
+
   /** The answer a deployment request received, which its shard records; `null` for a request never registered. */
   requested(deploymentRequestId: string): DeploymentAnswer | null {
     return shardRequest(this.shards[this.spread(deploymentRequestId)]!, deploymentRequestId)?.answer ?? null;

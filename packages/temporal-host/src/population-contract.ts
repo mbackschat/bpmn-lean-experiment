@@ -36,12 +36,15 @@ export interface PopulationScope {
 
 /**
  * `config` is the configuration of the chains the ingress starts; `rolloverEvents` overrides the history length at which
- * it continues as new, so a test can force a rollover; `carried` is its state across Continue-As-New.
+ * it continues as new, so a test can force a rollover; `continuationBytes` lowers the bound its argument stays within,
+ * so a test fills the ingress with few inputs, since nothing it holds at rest grows with its inputs' identifiers;
+ * `carried` is its state across Continue-As-New.
  */
 export interface PopulationIngressArgs {
   readonly population: string;
   readonly config: HostConfig;
   readonly rolloverEvents: number | null;
+  readonly continuationBytes: number | null;
   readonly carried: IngressState<Wire> | null;
 }
 

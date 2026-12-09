@@ -75,4 +75,6 @@ export interface PopulationHost {
   command(kind: string, command: JsonValue & { readonly commandId: string }): Promise<CommandAnswer | PopulationRefusal>;
   /** A command's recorded answer; `unknown` when never submitted, no longer in the ledger, or before the first call. */
   result(commandId: string): Promise<PopulationResult>;
+  /** How many commands and hand-offs the ingress has queued, in flight or waiting for room. */
+  backlog(): Promise<number>;
 }

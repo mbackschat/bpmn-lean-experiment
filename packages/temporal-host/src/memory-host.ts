@@ -38,6 +38,7 @@ import type {
   PopulationScope,
   RegisteredDeployment,
 } from "./population-contract.js";
+import { continuationBound } from "./population-carry.js";
 import { MemoryPopulation, type PopulationChain, type PopulationChains } from "./population-memory.js";
 import { populationPort } from "./population-port.js";
 import {
@@ -78,6 +79,8 @@ export interface MemoryProcessHostOptions {
   readonly taskQueue: string;
   /** Workflow time in epoch milliseconds, stamped on inputs under durable scheduling. */
   readonly now?: () => number;
+  /** Lowers every population ingress's continuation bound, as `PopulationIngressArgs.continuationBytes` does, for tests. */
+  readonly populationContinuationBytes?: number;
 }
 
 /** A `ProcessHost` whose test can also deliver what the Workflow itself would: a due timer or an effect's result. */
@@ -103,6 +106,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     private readonly populationPort: PopulationPort<P, S, M>,
     private readonly taskQueue: string,
     private readonly now: () => number,
+    private readonly populationContinuationBytes: number | null,
   ) {}
 
   async start(request: StartRequest): Promise<CommandResult> {
@@ -200,6 +204,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const held = ingress();
         return held === null ? { kind: "unknown" } : populationResult(held, commandId) as unknown as PopulationResult;
       },
+      backlog: async () => this.#populations.get(name)?.driver.backlog() ?? 0,
     };
   }
 
@@ -277,7 +282,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const made = {
       config: JSON.parse(canonicalJson(config)) as HostConfig,
       driver: new MemoryPopulation(this.populationPort, this.port.hostView, populationCapacity.receivers, this.#store(name, config),
-        { population: name, config, rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes },
+        {
+          population: name, config, rolloverEvents: null, continuationBytes: continuationBound(this.populationContinuationBytes),
+          queryBytes: chainCapacity.queryBytes,
+        },
         (instanceId) => processInstanceWorkflowId(name, instanceId)),
       programs: new Map<number, JsonValue>(),
     };
@@ -374,7 +382,7 @@ function effectResultBytes(stimulus: JsonValue): number {
 }
 
 export function createMemoryProcessHost(options: MemoryProcessHostOptions): MemoryProcessHost {
-  return new MemoryHost(kernelPort, populationPort, options.taskQueue, options.now ?? Date.now);
+  return new MemoryHost(kernelPort, populationPort, options.taskQueue, options.now ?? Date.now, options.populationContinuationBytes ?? null);
 }
 
 /**

@@ -30,7 +30,8 @@ const workflowId = "W";
 /** The state pad's variable count: each holds at most 15,000 characters, and a fixed count keeps one byte per character. */
 const padVariableCount = 4;
 
-const fresh = () => createMemoryProcessHost({ taskQueue: "capacity", now: () => 5_000 });
+const fresh = (populationContinuationBytes?: number) =>
+  createMemoryProcessHost({ taskQueue: "capacity", now: () => 5_000, ...populationContinuationBytes === undefined ? {} : { populationContinuationBytes } });
 
 /** Every stimulus through the host's route for it, the first as the start; each must commit. */
 async function drive(host: MemoryProcessHost, program: JsonValue, config: HostConfig, inputs: readonly JsonValue[]): Promise<void> {
@@ -305,16 +306,9 @@ test("a population refuses a deployment program or a command past its byte bound
 // #138: the ingress defers a hand-off it cannot hold, and the emitter carries it, so the overflow lands on the emitter's
 // own continuation row before its next Signal throw commits, never on the ingress after publication.
 test("an emitter whose deferred hand-offs fill its continuation row has its next Signal throw refused before commit; they are delivered once room appears", async () => {
-  const chains = { emitter: workflowId, receiver: "R" };
-  const setup = async (fill: number) => {
-    const host = fresh();
-    const filled = await fx.handoffPopulation(host, host.population("P", external), external, chains, fill);
-    return { host, filled };
-  };
-  // 15,000 bytes below the line no 20 KB hand-off fits, and a smaller version of a filling deployment frees enough for one.
-  const fill = await fx.handoffLine(async (candidate) => (await setup(candidate)).filled) - 15_000;
+  const bound = await handoffBound("emitter");
   const holding = async (count: number) => {
-    const { host } = await setup(fill);
+    const { host } = await handoffSetup("emitter", bound);
     for (let activation = 1; activation <= count; activation += 1) {
       assert.equal((await host.command(workflowId, fx.emitterCompletion(activation, 20_000))).outcome, "committed");
     }
@@ -348,16 +342,37 @@ test("an emitter whose deferred hand-offs fill its continuation row has its next
     "the settled hand-offs left the emitter's row");
 });
 
-/** The hand-off witness's population under emitter program `emitter`, filled 15,000 bytes below its line. */
+/** The hand-off witness's population under emitter program `emitter`, its ingress's continuation bound lowered to `bound`. */
+async function handoffSetup(emitter: "emitter" | "watcher" | "ticker", bound: number) {
+  const host = fresh(bound);
+  const population = host.population("P", external);
+  const set = await fx.handoffPopulation(host, population, external, { emitter: workflowId, receiver: "R" }, emitter);
+  return { host, population, set };
+}
+
+/** The emitter's first 20 KB hand-off: a completion, or for the ticker, a host arrival. */
+function handOff(host: MemoryProcessHost, emitter: "emitter" | "watcher" | "ticker") {
+  return emitter === "ticker" ? host.arrive(workflowId, fx.tickerFiring(1, 20_000)) : host.command(workflowId, fx.emitterCompletion(1, 20_000));
+}
+
+/**
+ * `handoffGap` bytes below the lowest continuation bound at which `emitter`'s first 20 KB hand-off is accepted: under it
+ * that hand-off waits until the freeable deployments free room.
+ */
+async function handoffBound(emitter: "emitter" | "watcher" | "ticker"): Promise<number> {
+  return await fx.handoffBound(async (candidate) => {
+    const { host, population, set } = await handoffSetup(emitter, candidate);
+    if (!set) return false;
+    await handOff(host, emitter);
+    return await population.backlog() === 0;
+  }) - fx.handoffGap;
+}
+
+/** The hand-off witness's population under emitter program `emitter`, below its hand-off's bound (`handoffBound`). */
 async function handoffHost(emitter: "watcher" | "ticker") {
-  const chains = { emitter: workflowId, receiver: "R" };
-  const setup = async (fill: number) => {
-    const host = fresh();
-    const population = host.population("P", external);
-    const filled = await fx.handoffPopulation(host, population, external, chains, fill, emitter);
-    return { host, population, filled };
-  };
-  return setup(await fx.handoffLine(async (fill) => (await setup(fill)).filled) - 15_000);
+  const setup = await handoffSetup(emitter, await handoffBound(emitter));
+  assert.ok(setup.set, "the witness is set up below the bound");
+  return setup;
 }
 
 test("behind a deferred hand-off a population command is refused as waiting on the drain, and an input that throws no Signal still commits", async () => {

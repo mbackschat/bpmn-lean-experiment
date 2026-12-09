@@ -4,7 +4,7 @@
  * its in-flight fan-out machine in wire form, its waiting handlers released, and the ledger eviction that keeps it
  * within the bound. The driver (`population.ts`) measures the state at rest; only a Continue-As-New encodes the machine.
  */
-import { CapacityBound, canonicalBytes, capacityCode, objectBytes } from "./capacity.js";
+import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, objectBytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import type { IngressState, Phase, Queued } from "./population.js";
 import type { PopulationPort, Wire } from "./port.js";
@@ -56,6 +56,19 @@ export interface IngressFrame {
 }
 
 /**
+ * The continuation bound under `lowered`, the test-only override of `PopulationIngressArgs.continuationBytes`, which
+ * may only lower `chainCapacity.continuationBytes`.
+ */
+export function continuationBound(lowered: number | null): number {
+  return lowered === null ? chainCapacity.continuationBytes : Math.min(lowered, chainCapacity.continuationBytes);
+}
+
+/** The override the ingress's argument carries for `frame`'s bound: `null` unless a test lowered it. */
+export function loweredContinuation(frame: IngressFrame): number | null {
+  return frame.continuationBytes < chainCapacity.continuationBytes ? frame.continuationBytes : null;
+}
+
+/**
  * The most an item settling can grow the resting ingress: its ledger entry less the identifiers its queue entry already
  * carried (a command's identifier and digest, an emit's chain and input). A command's entry is its `populationResult`
  * answer, which the Query bound holds, inside `{"kind":"command","commandId":…,"digest":…,"answer":…}` instead of
@@ -84,6 +97,7 @@ function argumentBytes(frame: IngressFrame, carriedBytes: number): number {
     population: canonicalBytes(frame.population),
     config: canonicalBytes(frame.config),
     rolloverEvents: canonicalBytes(frame.rolloverEvents),
+    continuationBytes: canonicalBytes(loweredContinuation(frame)),
     carried: carriedBytes,
   });
 }

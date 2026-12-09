@@ -85,8 +85,10 @@ import {
 import {
   IngressCapacityExceeded,
   carriedState,
+  continuationBound,
   fittedIngress,
   ingressContinuationCode,
+  loweredContinuation,
   releaseHandlers,
   resumedState,
   rollingAdmits,
@@ -203,7 +205,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   let state: IngressState<M> = args.carried === null ? emptyIngress : resumedState(port, args.carried);
   const frame = {
     population: args.population, config: args.config, rolloverEvents: args.rolloverEvents,
-    continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes,
+    continuationBytes: continuationBound(args.continuationBytes), queryBytes: chainCapacity.queryBytes,
   };
   let rolling = false;
   /**
@@ -398,7 +400,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const fitted = fittedIngress(port, frame, releaseHandlers(state));
       if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
       // The released handlers' commands answer through the ledger, which `populationResult` reads.
-      return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({ ...args, carried: carriedState(port, fitted) });
+      return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
+        ...args, continuationBytes: loweredContinuation(frame), carried: carriedState(port, fitted),
+      });
     }
     const [next, action] = closed(() => advance(port, frame, state, Date.now()));
     state = next;
