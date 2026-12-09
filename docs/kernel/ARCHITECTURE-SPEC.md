@@ -224,18 +224,10 @@ The ingress calls these kernel exports, each a Lean function in `Kernel.Populati
 
 Every guard is a fast source or graph scan with no data file that feature work edits; a justification comment at the exception site is the only allowed exception mark. A guard either fails or reports; reports print as CI output and never block. A new guard is added only for a defect class seen twice or for a structural class. Each item names the [cause](#why-delivery-slowed) it prevents. The guards live in [`scripts/kernel-guards*.ts`](../../scripts/kernel-guards.test.ts) and the Lean environment scans beside them.
 
-Dispatch owners per guarded type:
+Dispatch owners per guarded type: the `owners` table of [the dispatch guard](../../scripts/kernel-dispatch.lean) lists each guarded type with the modules that may match it, and its `unowned` list the types no catch-all may cover though no owner is named; the TypeScript guard reads the same table. In outline, `Kernel.Step` owns the step's own kinds and each `Kernel.Feature.<F>` its feature's kinds. Beyond the table:
 
 | Guarded type | Owner |
 |---|---|
-| element kind, input kind, open-item kind | `Kernel.Step` (`Kernel.Publish` for open-item kind) |
-| trigger | `Kernel.Feature.Subscriptions` |
-| work kind | `Kernel.Feature.Work` |
-| gateway kind | `Kernel.Feature.Flow` |
-| scope kind | `Kernel.Feature.Scopes` |
-| throw kind | `Kernel.Feature.Propagation` |
-| Multi-Instance mode | `Kernel.Feature.MultiInstance` |
-| JUEL node, binary and unary operator, call target, listed method | `Kernel.Feature.Data` (its `Juel` evaluator) |
 | any of them, in proofs | `Kernel.Proofs.Step`; and each owner's own `Laws` module for the owner's types (`Laws.F` beside `Kernel.Feature.F`, `Laws.Step` beside `Kernel.Step`); a `Laws` module's compiler-generated equation, unfolding and splitter lemmas of a body it sees are not its matches, while a hand-written match there, in `Laws.IL`, `Laws.State` and `Laws.Hooks` included, is |
 | a type an `Admission.<F>` module may match, in its laws | that module's `Kernel.Laws.Admission.<F>`, which sees its body (KD4) |
 | any of them, at a boundary | one module per package: the host's input mapper, the CIB runner's trigger mapper, the platform's presentation module shared by the history, start and work views |
