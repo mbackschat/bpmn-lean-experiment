@@ -10,7 +10,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { runScenario } from "./lean-paired.ts";
+import { admit, decodeProgram, runScenario, step, stimulusFromJson, variablesOf } from "./lean-paired.ts";
+
+import {
+  activity, append, base, callWork, definitionRef, end, flow, loop, mapping, scope, start as startEvent, task, text, userWork, variable,
+  wired, withFlows, withOptions,
+} from "./admission-refusal-support.ts";
 
 type Json = Record<string, unknown>;
 
@@ -107,4 +112,32 @@ test("under the standards counters no counter is held", () => {
   assert.deepEqual(scopes(program("parallel", { ...cib, evaluator: "simpleBoolean", multiInstanceCounters: "none",
     multiInstanceInputFailure: "hold", multiInstanceCount: "integer" }), [start])[0],
   ["multiInstanceInstance:1 item=a", "multiInstanceInstance:2 item=b", "multiInstanceInstance:3 item=c"]);
+});
+
+test("a Call's input copying a counter by source hands the called instance a Java Integer", () => {
+  // `camunda:in source` copies the counter's typed value into the called instance (CIB-INT-0018: the class travels with
+  // a copied counter); only a top-level JUEL result is written of unknown class.
+  const looped = task(scope("T", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }))(base());
+  const calling = activity("C", callWork({ calledElement: text("Q"), inputs: [
+    mapping("seenCounter", variable("loopCounter"), "callVariable"), mapping("seenCount", variable("nrOfInstances"), "callVariable"),
+  ] }), {}, "T");
+  const program = withOptions({
+    ...withFlows(append(looped, startEvent("TS", null, [], "T"), calling, end("TE", "none", "T"), startEvent("QS"), activity("QU", userWork()), end("QE")),
+      flow("t0", "TS", "C"), flow("t1", "C", "TE"), flow("q0", "QS", "QU"), flow("q1", "QU", "QE")),
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QU", "QE"], variables: [], executable: true, declarations: [] }],
+  }, cib);
+  const decoded = decodeProgram(wired(program));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.equal(admit(decoded.value), null);
+  const stimulus = stimulusFromJson({ ...start, variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] });
+  assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+  const outcome = step(decoded.value, null, stimulus.value[1]);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  const copied = variablesOf(outcome.value.variables).flatMap(([, entries]) =>
+    entries.filter(([name]) => name === "seenCounter" || name === "seenCount"));
+  const key = ([name, value]: readonly [string, unknown]): string => `${name}${JSON.stringify(value)}`;
+  assert.deepEqual(copied.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)), [
+    ["seenCounter", { tag: "int", value: 0, carrier: "integer" }], ["seenCounter", { tag: "int", value: 1, carrier: "integer" }],
+    ["seenCount", { tag: "int", value: 2, carrier: "integer" }], ["seenCount", { tag: "int", value: 2, carrier: "integer" }],
+  ]);
 });
