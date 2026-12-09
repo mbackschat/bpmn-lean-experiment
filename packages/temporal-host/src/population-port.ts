@@ -28,7 +28,6 @@ import {
   channelToJson,
   conditionalStartVerdict,
   criteriaRefusal,
-  currentSummary,
   definitionCapabilities,
   deploymentSummary,
   elementActivity,
@@ -51,6 +50,9 @@ import {
   publicationFormRefusal,
   reachOccurrence,
   refusesSignalVariables,
+  compactRegistryCurrentIds,
+  compactRegistryWith,
+  emptyCompactRegistry,
   registerSummary,
   resolutionJson,
   rootStarts,
@@ -67,6 +69,7 @@ import {
   type Command,
   type DefinitionSelector,
   type DeploymentSummary,
+  type CompactRegistry,
   type Emission,
   type FanOutEntry,
   type FanOutMachine,
@@ -336,24 +339,21 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   },
   deploymentSummary: (program) => toWire(deploymentSummary(program)),
   identifierBytes,
+  emptyRegistry: toWire(emptyCompactRegistry),
   registerSummary: (registry, deploymentId, candidate, atMs) => {
-    const summaries = registry.map((wire) => decode<DeploymentSummary>(wire));
+    const compact = decode<CompactRegistry>(registry);
     const summary = decode<DeploymentSummary>(candidate);
-    const registered = registerSummary(summaries, deploymentId, summary);
+    const registered = registerSummary(compact, deploymentId, summary);
     if (!registered.ok) return { refused: registered.error };
     const { versions } = registered.value;
-    return { summary: toWire({ ...summary, deploymentId, versions, deployedAtMs: atMs }), key: summary.key, versions };
+    const summarized: DeploymentSummary = { ...summary, deploymentId, versions, deployedAtMs: atMs };
+    return { summary: toWire(summarized), key: summary.key, versions, registry: toWire(compactRegistryWith(compact, summarized)) };
   },
-  currentDeployments: (registry) => {
-    const summaries = registry.map((wire) => decode<DeploymentSummary>(wire));
-    const keys = [...new Set(summaries.map((summary) => summary.key))];
-    return summaries.filter((summary) => keys.some((key) => currentSummary(summaries, key)?.deploymentId === summary.deploymentId))
-      .map((summary) => summary.deploymentId);
-  },
+  currentDeployments: (registry) => compactRegistryCurrentIds(decode<CompactRegistry>(registry)),
   publicationRefusal: (registry, command) => {
     const issued = decode<Command>(command);
     if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    const readings = registry.map((wire) => decode<DeploymentSummary>(wire).messageCorrelation);
+    const readings = decode<CompactRegistry>(registry).readings;
     return criteriaRefusalParts(publicationFormRefusal(issued.publication)
       ?? criteriaRefusal(readings, issued.publication.mode === PublishMode.StartOnly, issued.publication.criteria));
   },
@@ -362,8 +362,9 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
     return criteriaRefusalParts(startCriteriaRefusal(decode<DeploymentSummary>(summary).messageCorrelation, issued.publication.criteria));
   },
-  timerStartCheck: (registry, deploymentId, startEvent, dueMs, atMs, consumed) =>
-    timerStartCheck(registry.map((wire) => decode<DeploymentSummary>(wire)), deploymentId, startEvent, dueMs, atMs, consumed),
+  timerStartCheck: (registry, deployment, startEvent, dueMs, atMs, consumed) =>
+    timerStartCheck(decode<CompactRegistry>(registry), deployment === null ? null : decode<DeploymentSummary>(deployment), startEvent, dueMs, atMs,
+      consumed),
   startedInstanceId,
   timerInstanceId,
   emissionStartedId: (emission, commandId, deploymentId, startEvent) =>

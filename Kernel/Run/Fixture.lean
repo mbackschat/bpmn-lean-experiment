@@ -175,7 +175,7 @@ def conditionalVerdictAnswer (hooks : Hooks) (program : Program) (input : Json) 
     | .ok holds => pure (Json.mkObj [("holds", Json.bool holds)])
     | .error failure => do pure (Json.mkObj (failureFields (← failure.recorded)))
 
-/-- `timerStartCheck` over each program's summary registered as `registry` states it (`{deploymentId, versions,
+/-- `timerStartCheck` over the compact registry of each program's summary registered as `registry` states it (`{deploymentId, versions,
 deployedAtMs}`, in program order), for each of `checks` (`{deploymentId, startEvent, dueMs, atMs, consumed}`). -/
 def timerChecks (programs : List Program) (input : Json) : Except String Json := do
   let entries ← input.getObjValAs? (Array Json) "registry"
@@ -185,8 +185,9 @@ def timerChecks (programs : List Program) (input : Json) : Except String Json :=
       deploymentId := ← entry.getObjValAs? Nat "deploymentId", versions := ← entry.getObjValAs? (List (String × Nat)) "versions"
       deployedAtMs := ← entry.getObjValAs? Nat "deployedAtMs" }
   let answers ← (← input.getObjValAs? (Array Json) "checks").toList.mapM fun check => do
-    pure (nullable (Population.timerStartCheck registry (← check.getObjValAs? Nat "deploymentId")
-      (← check.getObjValAs? String "startEvent") (← check.getObjValAs? Nat "dueMs") (← check.getObjValAs? Nat "atMs")
+    let deploymentId ← check.getObjValAs? Nat "deploymentId"
+    pure (nullable (Population.timerStartCheck (Population.CompactRegistry.of registry)
+      (registry.find? (·.deploymentId == deploymentId)) (← check.getObjValAs? String "startEvent") (← check.getObjValAs? Nat "dueMs") (← check.getObjValAs? Nat "atMs")
       (← check.getObjValAs? Bool "consumed")) Json.str)
   pure (Json.arr answers.toArray)
 

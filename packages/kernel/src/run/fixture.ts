@@ -24,7 +24,7 @@ import {
 } from "../population/signals.js";
 import { messageReceivers, messageStartCandidates } from "../population/messages.js";
 import { conditionalStartVerdict } from "../population/conditions.js";
-import { deploymentSummary, type DeploymentSummary } from "../population/deploy.js";
+import { compactRegistryOf, deploymentSummary, type DeploymentSummary } from "../population/deploy.js";
 import { timerStartCheck } from "../population/timers.js";
 import {
   decoded, fanOutEntryJson, failureFields, harnessRecorded, natural, publicationFromJson, receiverFromJson, receiverJson,
@@ -252,7 +252,7 @@ export function conditionalVerdictAnswer(hooks: Hooks, program: Program, input: 
 }
 
 /**
- * `timerStartCheck` over each program's summary registered as `registry` states it (`{deploymentId, versions,
+ * `timerStartCheck` over the compact registry of each program's summary registered as `registry` states it (`{deploymentId, versions,
  * deployedAtMs}`, in program order), for each of `checks` (`{deploymentId, startEvent, dueMs, atMs, consumed}`).
  */
 export function timerChecks(programs: readonly Program[], input: unknown): JsonValue {
@@ -269,7 +269,9 @@ export function timerChecks(programs: readonly Program[], input: unknown): JsonV
   return arrayField(input, "checks", where).map((check) => {
     const consumed = field(check, "consumed", where);
     if (typeof consumed !== "boolean") throw new Error(`${where}: consumed: Bool expected`);
-    return timerStartCheck(registry, natural(check, "deploymentId", where), requiredString(check, "startEvent", where),
+    const deploymentId = natural(check, "deploymentId", where);
+    return timerStartCheck(compactRegistryOf(registry), registry.find((summary) => summary.deploymentId === deploymentId) ?? null,
+      requiredString(check, "startEvent", where),
       natural(check, "dueMs", where), natural(check, "atMs", where), consumed);
   });
 }

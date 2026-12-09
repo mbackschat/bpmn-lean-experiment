@@ -304,22 +304,30 @@ export interface PopulationPort<P, S, M> {
   readonly deploymentSummary: (program: P) => Wire;
   /** The canonical bytes of the program's longest element identifier, which bounds any element or start event it names. */
   readonly identifierBytes: (program: P) => number;
-  /** The registered summary and its versions, or the kernel's refusal (`deployment.messageStartName`). */
-  readonly registerSummary: (registry: readonly Wire[], deploymentId: number, candidate: Wire, atMs: number) =>
-    { readonly summary: Wire; readonly key: string; readonly versions: readonly (readonly [string, number])[] } | { readonly refused: string };
-  readonly currentDeployments: (registry: readonly Wire[]) => readonly number[];
+  /** The compact registry of no deployment (`Kernel.Population.CompactRegistry`). */
+  readonly emptyRegistry: Wire;
+  /**
+   * The registered summary and its versions, or the kernel's refusal (`deployment.messageStartName`), over the compact
+   * registry of the deployments registered before it; `registry` is that registry with the summary registered.
+   */
+  readonly registerSummary: (registry: Wire, deploymentId: number, candidate: Wire, atMs: number) =>
+    { readonly summary: Wire; readonly key: string; readonly versions: readonly (readonly [string, number])[]; readonly registry: Wire } |
+    { readonly refused: string };
+  /** The current deployments' ordinals, in deploy order. */
+  readonly currentDeployments: (registry: Wire) => readonly number[];
   /**
    * A publication's refusal when `publicationFormRefusal` refuses its form, or else `criteriaRefusal` its criteria under
-   * the reading of any deployment in `registry`, decided once for the command before any receiver or start is sought
+   * the reading of any registered deployment, decided once for the command before any receiver or start is sought
    * (`Kernel.Population.Messages.publish`), else `null`: the receiver scan reads refused criteria as no match.
    */
-  readonly publicationRefusal: (registry: readonly Wire[], command: Wire) => ResolutionParts | null;
+  readonly publicationRefusal: (registry: Wire, command: Wire) => ResolutionParts | null;
   /**
    * A publication's refusal when `startCriteriaRefusal` refuses its criteria under the reading of `summary`, the
    * deployment of its sole start candidate, decided where it falls through to that start, else `null`.
    */
   readonly startRefusal: (summary: Wire, command: Wire) => ResolutionParts | null;
-  readonly timerStartCheck: (registry: readonly Wire[], deploymentId: number, startEvent: string, dueMs: number, atMs: number,
+  /** The kernel's verdict on a Timer start firing `deployment`'s `startEvent`, the deployment `null` when not registered. */
+  readonly timerStartCheck: (registry: Wire, deployment: Wire | null, startEvent: string, dueMs: number, atMs: number,
     consumed: boolean) => string | null;
   readonly startedInstanceId: (commandId: string, deploymentId: number, startEvent: string) => string;
   readonly timerInstanceId: (deploymentId: number, startEvent: string, dueMs: number) => string;

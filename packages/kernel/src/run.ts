@@ -80,7 +80,7 @@ import {
 import { ResolvedTag, cron, periodMs, type Resolved } from "./il/timer.js";
 import { runStimuli as runInstances } from "./population.js";
 import { onTimeRefusal, timerOccurrences } from "./population/timers.js";
-import { deploymentSummary, registerSummary, type DeploymentSummary } from "./population/deploy.js";
+import { compactRegistryWith, deploymentSummary, emptyCompactRegistry, registerSummary, type CompactRegistry } from "./population/deploy.js";
 import { signalStartReceivers } from "./population/signals.js";
 import { EvaluationTag } from "./hooks.js";
 import { hooks } from "./registry.js";
@@ -668,12 +668,12 @@ function committedState(program: Program, stimuli: readonly unknown[]): State {
 }
 
 /**
- * Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, over the summaries
- * registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the refusal.
+ * Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, in the compact registry
+ * of the summaries registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the refusal.
  */
 function registrations(programs: readonly Program[], deploymentIds: readonly unknown[]): JsonValue {
   if (programs.length !== deploymentIds.length) throw new Error("fixture-deployment-count");
-  const registry: DeploymentSummary[] = [];
+  let registry: CompactRegistry = emptyCompactRegistry;
   return programs.map((program, index): JsonValue => {
     const deploymentId = deploymentIds[index];
     if (typeof deploymentId !== "number" || !Number.isSafeInteger(deploymentId) || deploymentId < 0) {
@@ -683,7 +683,7 @@ function registrations(programs: readonly Program[], deploymentIds: readonly unk
     const registered = registerSummary(registry, deploymentId, candidate);
     if (!registered.ok) return { ordinal: candidate.deploymentId, refused: registered.error };
     const { versions } = registered.value;
-    registry.push({ ...candidate, deploymentId: registered.value.deploymentId, versions });
+    registry = compactRegistryWith(registry, { ...candidate, deploymentId: registered.value.deploymentId, versions });
     return { ordinal: candidate.deploymentId, deploymentId: registered.value.deploymentId, versions: versions.map(([key, version]) => [key, version]) };
   });
 }

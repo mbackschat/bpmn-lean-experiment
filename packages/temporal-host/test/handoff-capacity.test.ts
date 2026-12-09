@@ -209,7 +209,7 @@ test("three repeats of a command whose answer filled the Query bound settle in o
 // inputs during the start. A refusal then answered the first, registered verdict and left the ordinal free, so the next
 // request would take it and find the started Workflow holding this program.
 test("a deployment the ingress no longer takes once its Workflow started is refused and still consumes its ordinal", () => {
-  const registry = port({ registerSummary: (_registry: readonly Wire[], _id: number, summary: Wire) => ({ summary, key: "k", versions: [] }) });
+  const registry = port({ emptyRegistry: null, registerSummary: (_registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: null }) });
   const candidate = { summary: "s".repeat(1_000), identifierBytes: 1 };
   const base = restingAt(admissible - 5_000);
   const [first, deployed] = population.registerDeployment(registry, frame, base, "late", "d", candidate, 0);

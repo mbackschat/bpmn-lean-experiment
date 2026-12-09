@@ -113,26 +113,67 @@ def Deployment.summary (deployment : Deployment) : DeploymentSummary :=
   { deploymentSummary deployment.program with
     deploymentId := deployment.deploymentId, versions := deployment.versions, deployedAtMs := deployment.deployedAtMs }
 
-/-- The current summary of `key`: its last registered deployment. -/
-def currentSummary (registry : List DeploymentSummary) (key : String) : Option DeploymentSummary :=
-  (registry.filter (·.key == key)).getLast?
+/-- The compact registry (HD2): what a host keeps of its registered deployments in place of their summaries, which grow
+with every redeploy. Registering a deployment reads each key's count and the current deployments' Message start names,
+a Timer start reads its key's current deployment, and a publication's criteria read every reading registered;
+`Kernel.Laws.Population.Deploy` proves each equal to its reading of the summaries in registration order. -/
+structure CompactRegistry where
+  /-- Each key with the number of registered deployments containing it, in the order the keys were first registered. -/
+  counts : List (String × Nat) := []
+  /-- The current deployment of each root key, its last registered one, in registration order. -/
+  current : List DeploymentSummary := []
+  /-- The Message correlation reading of every registered deployment, each once, in the order first registered. -/
+  readings : List MessageCorrelation := []
+
+namespace CompactRegistry
+
+/-- The number of registered deployments containing `key`. -/
+def count (registry : CompactRegistry) (key : String) : Nat :=
+  ((registry.counts.find? (·.1 == key)).map (·.2)).getD 0
+
+/-- The current deployment of `key`: its last registered deployment; redeploying a key supersedes its earlier versions'
+start subscriptions (`BpmnDeployer.java:232-292`). -/
+def current? (registry : CompactRegistry) (key : String) : Option DeploymentSummary :=
+  registry.current.find? (·.key == key)
+
+/-- The current deployments' ordinals, in deploy order. -/
+def currentIds (registry : CompactRegistry) : List Nat :=
+  registry.current.map (·.deploymentId)
+
+/-- `counts` with one more deployment containing each of `keys`: a held key counts once more, however often `keys`
+lists it, and a new key starts at one. -/
+def bump (counts : List (String × Nat)) (keys : List String) : List (String × Nat) :=
+  counts.map (fun (held, count) => (held, if keys.contains held then count + 1 else count)) ++
+    (keys.eraseDups.filter fun key => !counts.any (·.1 == key)).map (·, 1)
+
+/-- The registry once `summary` is registered after every deployment it holds. -/
+def withSummary (registry : CompactRegistry) (summary : DeploymentSummary) : CompactRegistry :=
+  { counts := bump registry.counts (summary.versions.map (·.1))
+    current := registry.current.filter (·.key != summary.key) ++ [summary]
+    readings := if registry.readings.contains summary.messageCorrelation then registry.readings
+      else registry.readings ++ [summary.messageCorrelation] }
+
+/-- The registry of `summaries`, registered in order. -/
+def of (summaries : List DeploymentSummary) : CompactRegistry :=
+  summaries.foldl withSummary {}
+
+end CompactRegistry
 
 /-- The version each key of `candidate` takes: 1 + the number of registered deployments containing that key. -/
-def summaryVersions (registry : List DeploymentSummary) (candidate : DeploymentSummary) : List (String × Nat) :=
-  candidate.keys.map fun key => (key, 1 + (registry.filter fun earlier => earlier.versions.any (·.1 == key)).length)
+def summaryVersions (registry : CompactRegistry) (candidate : DeploymentSummary) : List (String × Nat) :=
+  candidate.keys.map fun key => (key, 1 + registry.count key)
 
 /-- Under `MessageNames.addresses` a root Message start name is unique across the current deployments of other keys:
 CIB refuses deploying one another key's current deployment already subscribes (`BpmnDeployer.java:328-363`,
 CIB-LIM-0028). -/
-def summaryClash (registry : List DeploymentSummary) (candidate : DeploymentSummary) : Option String :=
-  let others := (registry.map (·.key)).eraseDups.filter (· != candidate.key)
-  let taken := others.flatMap fun key => ((currentSummary registry key).map (·.messageStartNames)).getD []
+def summaryClash (registry : CompactRegistry) (candidate : DeploymentSummary) : Option String :=
+  let taken := (registry.current.filter (·.key != candidate.key)).flatMap (·.messageStartNames)
   if candidate.namesAddress && candidate.messageStartNames.any taken.contains then some "deployment.messageStartName"
   else none
 
-/-- Register `candidate` as `deploymentId` over the summaries of the registered deployments: its versions, or the
-refusal of a Message start name another key's current deployment subscribes. -/
-def registerSummary (registry : List DeploymentSummary) (deploymentId : Nat) (candidate : DeploymentSummary) :
+/-- Register `candidate` as `deploymentId` in `registry`: its versions, or the refusal of a Message start name another
+key's current deployment subscribes. -/
+def registerSummary (registry : CompactRegistry) (deploymentId : Nat) (candidate : DeploymentSummary) :
     Except String (Nat × List (String × Nat)) :=
   match summaryClash registry candidate with
   | some code => .error code
@@ -149,7 +190,7 @@ def deploy (admission : Program → Option String) (registry : List Deployment) 
     DeploymentResult × Option Deployment :=
   let refusal (code : String) : DeploymentResult × Option Deployment :=
     ({ deploymentId, definitionRef, versions := [], outcome := .refused code }, none)
-  let summaries := registry.map (·.summary)
+  let summaries := CompactRegistry.of (registry.map (·.summary))
   let candidate := deploymentSummary { program with identity := { program.identity with deployment := some deploymentId } }
   let versions := summaryVersions summaries candidate
   let unreachable (process : CalledProcess) : Bool :=

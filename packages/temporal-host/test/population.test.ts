@@ -54,9 +54,12 @@ function answerOf(answered: { readonly answer: JsonValue } | { readonly refused:
   return answered.answer;
 }
 
-/** A port that answers only the questions `answers` names, so a rule that asks anything else fails loudly. */
+/**
+ * A port that answers only the questions `answers` names, so a rule that asks anything else fails loudly; the empty
+ * compact registry is a constant, not a question.
+ */
 function port(answers: Partial<PopulationPort<never, never, Wire>>): PopulationPort<never, never, Wire> {
-  return new Proxy(answers, {
+  return new Proxy({ emptyRegistry: null, ...answers }, {
     get: (target, name: string) => {
       const answer = (target as Record<string, unknown>)[name];
       if (answer === undefined) throw new TypeError(`unexpected kernel question ${name}`);
@@ -159,7 +162,7 @@ test("a registration that would leave no room for an answer under the continuati
 
 test("a deployment request answers once, conflicts with other content, and supersedes its key's consumed Timer starts", () => {
   const kernel = port({
-    registerSummary: (_registry, deploymentId, candidate) => ({ summary: candidate, key: String(candidate), versions: [[String(candidate), deploymentId]] }),
+    registerSummary: (_registry, deploymentId, candidate) => ({ summary: candidate, key: String(candidate), versions: [[String(candidate), deploymentId]], registry: null }),
   });
   let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [{ deploymentId: 1, startEvent: "T", dueMs: 60_000 }] };
   const [first, deployed] = registerDeployment(kernel, state, "r1", "d1", { summary: "Orders", identifierBytes: 8 }, 0);

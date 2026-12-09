@@ -462,17 +462,17 @@ def committedState (program : Program) (stimuli : List Json) : Except String Sta
   | some state => pure state
   | none => throw "fixture-without-instance"
 
-/-- Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, over the summaries
-registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the refusal. -/
+/-- Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, in the compact registry
+of the summaries registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the refusal. -/
 def registrations (programs : List Program) (deploymentIds : List Nat) : Except String Json := do
   unless programs.length == deploymentIds.length do throw "fixture-deployment-count"
-  let (_, answers) := (programs.zip deploymentIds).foldl (init := (([] : List Population.DeploymentSummary), ([] : List Json)))
+  let (_, answers) := (programs.zip deploymentIds).foldl (init := (({} : Population.CompactRegistry), ([] : List Json)))
     fun (registry, answers) (program, deploymentId) =>
       let candidate := Population.deploymentSummary program
       let ordinal := ("ordinal", toJson candidate.deploymentId)
       match Population.registerSummary registry deploymentId candidate with
       | .ok (registered, versions) =>
-        (registry ++ [{ candidate with deploymentId := registered, versions }],
+        (registry.withSummary { candidate with deploymentId := registered, versions },
           answers ++ [Json.mkObj [ordinal, ("deploymentId", toJson registered), ("versions", toJson versions)]])
       | .error code => (registry, answers ++ [Json.mkObj [ordinal, ("refused", Json.str code)]])
   pure (Json.arr answers.toArray)

@@ -17,7 +17,9 @@ import {
   type TimerStart,
   type DeploymentSummary,
   type Resolved,
-  currentSummary,
+  type CompactRegistry,
+  compactRegistryCurrent,
+  compactRegistryOf,
   deploymentSummaryOf,
   dueInstants,
   occurs,
@@ -67,26 +69,25 @@ export function onTimeRefusal(program: Program, named: ElementId | null, dueMs: 
 }
 
 /**
- * Whether the occurrence `dueMs` of the root Timer start `startEvent` of `deploymentId` may fire at `atMs`, over the
- * registered deployments' summaries; `consumed` is whether it already started an instance. The deployment must be
- * registered (`definition-not-deployed`), `startEvent` one of its root Timer starts (`no-start-event`), the occurrence
- * due (`timerFiring`), the deployment still current for its key, as CIB deletes every Timer-start job of a key it
- * redeploys (`timer-start-superseded`, `BpmnDeployer.java:251-258`), and the occurrence unconsumed
- * (`timer-start-occurrence-consumed`).
+ * Whether the occurrence `dueMs` of the root Timer start `startEvent` of `deployment`, the registered deployment the
+ * firing names as the host found it, may fire at `atMs` over the compact registry of every registered deployment;
+ * `consumed` is whether it already started an instance. The deployment must be registered (`definition-not-deployed`),
+ * `startEvent` one of its root Timer starts (`no-start-event`), the occurrence due (`timerFiring`), the deployment
+ * still current for its key, as CIB deletes every Timer-start job of a key it redeploys (`timer-start-superseded`,
+ * `BpmnDeployer.java:251-258`), and the occurrence unconsumed (`timer-start-occurrence-consumed`).
  */
 export function timerStartCheck(
-  registry: readonly DeploymentSummary[],
-  deploymentId: number,
+  registry: CompactRegistry,
+  deployment: DeploymentSummary | null,
   startEvent: string,
   dueMs: number,
   atMs: number,
   consumed: boolean,
 ): string | null {
-  const deployment = registry.find((candidate) => candidate.deploymentId === deploymentId);
-  if (deployment === undefined) return "definition-not-deployed";
+  if (deployment === null) return "definition-not-deployed";
   const reached = deployment.timerStarts.find(([publicStart]) => publicStart === startEvent);
   if (reached === undefined) return "no-start-event";
-  const superseded = currentSummary(registry, deployment.key)?.deploymentId !== deploymentId;
+  const superseded = compactRegistryCurrent(registry, deployment.key)?.deploymentId !== deployment.deploymentId;
   return timerFiring(deployment.deployedAtMs, dueMs, atMs, reached[1]) ??
     (superseded ? "timer-start-superseded" : null) ?? (consumed ? "timer-start-occurrence-consumed" : null);
 }
@@ -107,7 +108,9 @@ export function timerStart(
     ({ ok: true, value: [instances, consumed, { tag: ResolutionTag.Rejected, code }] });
   const spent = consumed.some((occurrence) => occurrence.deploymentId === fired.deploymentId &&
     occurrence.startEvent === fired.startEvent && occurrence.dueMs === fired.dueMs);
-  const refusal = timerStartCheck(registry.map(deploymentSummaryOf), fired.deploymentId, fired.startEvent, fired.dueMs, atMs, spent);
+  const summaries = registry.map(deploymentSummaryOf);
+  const named = summaries.find((summary) => summary.deploymentId === fired.deploymentId) ?? null;
+  const refusal = timerStartCheck(compactRegistryOf(summaries), named, fired.startEvent, fired.dueMs, atMs, spent);
   if (refusal !== null) return refuse(refusal);
   const deployment = registry.find((candidate) => candidate.deploymentId === fired.deploymentId);
   if (deployment === undefined) return { ok: false, error: "timer-start-without-deployment" };

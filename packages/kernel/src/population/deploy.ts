@@ -221,14 +221,69 @@ export function deploymentSummaryOf(deployment: Deployment): DeploymentSummary {
   };
 }
 
-/** The current summary of `key`: its last registered deployment. */
-export function currentSummary(registry: readonly DeploymentSummary[], key: string): DeploymentSummary | null {
-  return registry.filter((summary) => summary.key === key).at(-1) ?? null;
+/**
+ * The compact registry (HD2): what a host keeps of its registered deployments in place of their summaries, which grow
+ * with every redeploy. Registering a deployment reads each key's count and the current deployments' Message start
+ * names, a Timer start reads its key's current deployment, and a publication's criteria read every reading registered;
+ * `Kernel.Laws.Population.Deploy` proves each equal to its reading of the summaries in registration order.
+ */
+export interface CompactRegistry {
+  /** Each key with the number of registered deployments containing it, in the order the keys were first registered. */
+  readonly counts: readonly (readonly [string, number])[];
+  /** The current deployment of each root key, its last registered one, in registration order. */
+  readonly current: readonly DeploymentSummary[];
+  /** The Message correlation reading of every registered deployment, each once, in the order first registered. */
+  readonly readings: readonly MessageCorrelation[];
+}
+
+export const emptyCompactRegistry: CompactRegistry = { counts: [], current: [], readings: [] };
+
+/** The number of registered deployments containing `key`. */
+export function compactRegistryCount(registry: CompactRegistry, key: string): number {
+  return registry.counts.find(([held]) => held === key)?.[1] ?? 0;
+}
+
+/**
+ * The current deployment of `key`: its last registered deployment; redeploying a key supersedes its earlier versions'
+ * start subscriptions (`BpmnDeployer.java:232-292`).
+ */
+export function compactRegistryCurrent(registry: CompactRegistry, key: string): DeploymentSummary | null {
+  return registry.current.find((summary) => summary.key === key) ?? null;
+}
+
+/** The current deployments' ordinals, in deploy order. */
+export function compactRegistryCurrentIds(registry: CompactRegistry): readonly number[] {
+  return registry.current.map((summary) => summary.deploymentId);
+}
+
+/**
+ * `counts` with one more deployment containing each of `keys`: a held key counts once more, however often `keys` lists
+ * it, and a new key starts at one.
+ */
+function bump(counts: readonly (readonly [string, number])[], keys: readonly string[]): readonly (readonly [string, number])[] {
+  return [
+    ...counts.map(([held, count]) => [held, keys.includes(held) ? count + 1 : count] as const),
+    ...[...new Set(keys)].filter((key) => !counts.some(([held]) => held === key)).map((key) => [key, 1] as const),
+  ];
+}
+
+/** The registry once `summary` is registered after every deployment it holds. */
+export function compactRegistryWith(registry: CompactRegistry, summary: DeploymentSummary): CompactRegistry {
+  return {
+    counts: bump(registry.counts, summary.versions.map(([key]) => key)),
+    current: [...registry.current.filter((held) => held.key !== summary.key), summary],
+    readings: registry.readings.includes(summary.messageCorrelation) ? registry.readings : [...registry.readings, summary.messageCorrelation],
+  };
+}
+
+/** The registry of `summaries`, registered in order. */
+export function compactRegistryOf(summaries: readonly DeploymentSummary[]): CompactRegistry {
+  return summaries.reduce(compactRegistryWith, emptyCompactRegistry);
 }
 
 /** The version each key of `candidate` takes: 1 + the number of registered deployments containing that key. */
-function summaryVersions(registry: readonly DeploymentSummary[], candidate: DeploymentSummary): readonly (readonly [string, number])[] {
-  return candidate.keys.map((key) => [key, 1 + registry.filter((earlier) => earlier.versions.some(([known]) => known === key)).length] as const);
+function summaryVersions(registry: CompactRegistry, candidate: DeploymentSummary): readonly (readonly [string, number])[] {
+  return candidate.keys.map((key) => [key, 1 + compactRegistryCount(registry, key)] as const);
 }
 
 /**
@@ -236,18 +291,17 @@ function summaryVersions(registry: readonly DeploymentSummary[], candidate: Depl
  * refuses deploying one another key's current deployment already subscribes (`BpmnDeployer.java:328-363`,
  * CIB-LIM-0028).
  */
-function summaryClash(registry: readonly DeploymentSummary[], candidate: DeploymentSummary): string | null {
-  const others = [...new Set(registry.map((summary) => summary.key))].filter((key) => key !== candidate.key);
-  const taken = others.flatMap((key) => currentSummary(registry, key)?.messageStartNames ?? []);
+function summaryClash(registry: CompactRegistry, candidate: DeploymentSummary): string | null {
+  const taken = registry.current.filter((summary) => summary.key !== candidate.key).flatMap((summary) => summary.messageStartNames);
   return candidate.namesAddress && candidate.messageStartNames.some((name) => taken.includes(name)) ? "deployment.messageStartName" : null;
 }
 
 /**
- * Register `candidate` as `deploymentId` over the summaries of the registered deployments: its versions, or the refusal
- * of a Message start name another key's current deployment subscribes.
+ * Register `candidate` as `deploymentId` in `registry`: its versions, or the refusal of a Message start name another
+ * key's current deployment subscribes.
  */
 export function registerSummary(
-  registry: readonly DeploymentSummary[],
+  registry: CompactRegistry,
   deploymentId: number,
   candidate: DeploymentSummary,
 ): Refusable<{ readonly deploymentId: number; readonly versions: readonly (readonly [string, number])[] }> {
@@ -275,7 +329,7 @@ export function deploy(
 ): readonly [DeploymentResult, Deployment | null] {
   const refusal = (code: string): readonly [DeploymentResult, Deployment | null] =>
     [{ deploymentId, definitionRef, versions: [], outcome: { tag: DeploymentOutcomeTag.Refused, code } }, null];
-  const summaries = registry.map(deploymentSummaryOf);
+  const summaries = compactRegistryOf(registry.map(deploymentSummaryOf));
   const candidate = deploymentSummary({ ...program, identity: { ...program.identity, deployment: deploymentId } });
   const versions = summaryVersions(summaries, candidate);
   const unreachable = (process: CalledProcess): boolean => {

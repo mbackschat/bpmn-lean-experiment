@@ -62,8 +62,9 @@ import {
 export {
   cascadeInstanceId,
   current,
+  compactRegistryCurrent,
+  compactRegistryOf,
   currentDeployments,
-  currentSummary,
   deploymentSummaryOf,
   dueInstants,
   occurs,
@@ -74,6 +75,7 @@ export {
   timerStarts,
   type Broadcast,
   type DeploymentSummary,
+  type CompactRegistry,
   type ConditionEvaluation,
   type Deployment,
   type FanOutEntry,

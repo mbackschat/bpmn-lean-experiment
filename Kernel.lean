@@ -100,6 +100,7 @@ public import Kernel.Laws.MultiInstance.Opening
 public import Kernel.Laws.MultiInstance.Rules
 public import Kernel.Laws.MultiInstance.Witnesses
 public import Kernel.Laws.Population
+public import Kernel.Laws.Population.Deploy
 public import Kernel.Laws.Population.Timers
 public import Kernel.Laws.Propagation
 public import Kernel.Laws.Propagation.Candidates

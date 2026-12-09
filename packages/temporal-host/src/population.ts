@@ -163,6 +163,8 @@ export interface IngressState<M> {
   /** The ordinal of the last deployment, refused ones included. */
   readonly deployments: number;
   readonly registry: readonly RegistryEntry[];
+  /** The kernel's compact registry of the registered deployments (`PopulationPort.registerSummary`), `null` before the first. */
+  readonly compact: Wire | null;
   readonly registrations: readonly ChainRegistration[];
   readonly ledger: readonly Settled[];
   readonly queue: readonly Queued[];
@@ -177,7 +179,7 @@ export interface IngressState<M> {
 }
 
 export const emptyIngress: IngressState<never> = {
-  ordinal: 0, deployments: 0, registry: [], registrations: [], ledger: [], queue: [], timers: [], tickets: 0, answers: [], current: null,
+  ordinal: 0, deployments: 0, registry: [], compact: null, registrations: [], ledger: [], queue: [], timers: [], tickets: 0, answers: [], current: null,
 };
 
 /** What the driver needs answered: a read from or an input to one chain, a scan, or a start. */
@@ -224,8 +226,8 @@ export type Answer =
 
 // Registry and registrations.
 
-function summaries<M>(state: IngressState<M>): Wire[] {
-  return state.registry.flatMap((entry) => entry.summary === null ? [] : [entry.summary]);
+function compactOf<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): Wire {
+  return state.compact ?? port.emptyRegistry;
 }
 
 function registeredEntry<M>(state: IngressState<M>, deploymentId: number): RegistryEntry | undefined {
@@ -269,7 +271,7 @@ export function startedDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame:
 function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, deploymentRequestId: string, digest: string,
   candidate: DeploymentCandidate, atMs: number): readonly [IngressState<M>, DeploymentAnswer] {
   const deploymentId = state.deployments + 1;
-  const outcome = "refused" in candidate ? candidate : port.registerSummary(summaries(state), deploymentId, candidate.summary, atMs);
+  const outcome = "refused" in candidate ? candidate : port.registerSummary(compactOf(port, state), deploymentId, candidate.summary, atMs);
   const base = { deploymentRequestId, digest, deploymentId };
   if ("refused" in outcome) {
     const answer = { refused: outcome.refused };
@@ -281,6 +283,7 @@ function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressSt
     ...state,
     deployments: deploymentId,
     registry: [...state.registry, { ...base, answer, key: outcome.key, summary: outcome.summary, identifierBytes: "refused" in candidate ? 0 : candidate.identifierBytes }],
+    compact: outcome.registry,
     timers: state.timers.filter((timer) => !superseded.has(timer.deploymentId)),
   }, answer];
 }
@@ -464,7 +467,7 @@ function rejected<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
 
 /** The deployments a selector names: one, none (`definition-not-deployed`) or, without one, every current deployment. */
 function scope<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, selector: SelectorView | null): readonly number[] | null {
-  const current = port.currentDeployments(summaries(state));
+  const current = port.currentDeployments(compactOf(port, state));
   if (selector === null) return current;
   if ("deploymentId" in selector) return registeredEntry(state, selector.deploymentId) === undefined ? null : [selector.deploymentId];
   const named = current.filter((deploymentId) => registeredEntry(state, deploymentId)?.key === selector.processKey);
@@ -491,7 +494,7 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
   }
   switch (view.kind) {
     case "publish": {
-      const refusal = port.publicationRefusal(summaries(state), command);
+      const refusal = port.publicationRefusal(compactOf(port, state), command);
       if (refusal !== null) return resolve(port, started, refusal);
       if (scope(port, state, view.definition) === null) return rejected(port, started, "definition-not-deployed");
       return withPhase(started, view.executions ? { kind: "messageScan" } : { kind: "messageStarts" });
@@ -506,7 +509,8 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
     case "timerStart": {
       const consumed = state.timers.some((timer) => timer.deploymentId === view.deploymentId && timer.startEvent === view.startEvent &&
         timer.dueMs === view.dueMs);
-      const refusal = port.timerStartCheck(summaries(state), view.deploymentId, view.startEvent, view.dueMs, atMs, consumed);
+      const refusal = port.timerStartCheck(compactOf(port, state), registeredEntry(state, view.deploymentId)?.summary ?? null,
+        view.startEvent, view.dueMs, atMs, consumed);
       if (refusal !== null) return rejected(port, started, refusal);
       if (state.timers.length >= populationCapacity.timerOccurrences) return rejected(port, started, timerLedgerCapacityCode);
       const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, dueMs: view.dueMs };
@@ -569,7 +573,7 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
     }
     case "snapshot":
       return [state, {
-        kind: "scanSignal", chains: signalChains(state, next.address), deployments: port.currentDeployments(summaries(state)),
+        kind: "scanSignal", chains: signalChains(state, next.address), deployments: port.currentDeployments(compactOf(port, state)),
         address: port.emissionAddress(next.emission), variables: port.emissionVariables(next.emission), emitter: next.emitter,
       }];
     case "reach": {
@@ -645,7 +649,7 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
           delivery: port.messageDelivery(current.command, phase.target, phase.channel) }];
       case "broadcastScan": {
         if (view?.kind !== "broadcast" || current.command === null) throw new TypeError("not a broadcast");
-        return [state, { kind: "scanSignal", chains: signalChains(state, view.address), deployments: port.currentDeployments(summaries(state)),
+        return [state, { kind: "scanSignal", chains: signalChains(state, view.address), deployments: port.currentDeployments(compactOf(port, state)),
           address: port.emissionAddress(port.broadcastEmission(current.command)),
           variables: port.emissionVariables(port.broadcastEmission(current.command)), emitter: null }];
       }
