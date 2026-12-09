@@ -16,6 +16,7 @@ import java.util.function.Function;
 import org.bpmnlean.cibseven.ScenarioProtocol.DefinitionRef;
 import org.cibseven.bpm.engine.ProcessEngine;
 import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParse;
+import org.cibseven.bpm.engine.impl.jobexecutor.MessageJobDeclaration;
 import org.cibseven.bpm.engine.repository.ProcessDefinition;
 import org.cibseven.bpm.engine.runtime.ActivityInstance;
 import org.cibseven.bpm.engine.runtime.Job;
@@ -544,6 +545,51 @@ final class CibSevenOccurrences {
         earlier++;
       }
     }
+    return earlier + 1;
+  }
+
+  /**
+   * The activation of an asynchronous continuation's job on its element's job counter (`ActivationRole.job`): the
+   * kernel reserves one per job it opens, `asyncBefore` and `asyncAfter` alike (`Kernel/Feature/Flow.lean` `openJob`),
+   * in the order CIB inserts them, which the numeric order of their ids follows ({@link #pendingActivation}). The rank
+   * counts every continuation job of the element observed so far, run or removed included, so it fails rather than
+   * guess when a begun `asyncBefore` occurrence has no observed job. A job created and removed inside one command is
+   * never observed (history level audit keeps no job log), so it takes no activation where the kernel reserved one.
+   */
+  long jobActivation(Instance instance, String elementId, Job job) {
+    var management = engine.getManagementService();
+    var definitions =
+        management.createJobDefinitionQuery().processDefinitionId(job.getProcessDefinitionId())
+            .activityIdIn(elementId).list().stream()
+            .filter(definition -> MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
+                || MessageJobDeclaration.ASYNC_AFTER.equals(definition.getJobConfiguration()))
+            .toList();
+    var arrivals =
+        observedJobs.computeIfAbsent(key(instance.engineId(), "job", elementId), ignored -> new LinkedHashSet<>());
+    for (var definition : definitions) {
+      for (var current : management.createJobQuery().processInstanceId(instance.engineId())
+          .jobDefinitionId(definition.getId()).list()) {
+        arrivals.add(current.getId());
+      }
+    }
+    // Every arrival at an `asyncBefore` element passes its job, so its begun occurrences cannot outnumber its removed jobs.
+    var before = definitions.stream()
+        .filter(definition -> MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration()))
+        .findFirst();
+    if (before.isPresent()) {
+      var pending = definitions.stream()
+          .mapToLong(definition -> management.createJobQuery().processInstanceId(instance.engineId())
+              .jobDefinitionId(definition.getId()).count())
+          .sum();
+      var begun = engine.getHistoryService().createHistoricActivityInstanceQuery()
+          .processInstanceId(instance.engineId()).activityId(elementId).count();
+      if (begun > arrivals.size() - pending) {
+        throw new IllegalStateException(
+            "Continuation jobs of " + elementId + " cannot be numbered: a begun occurrence has no observed job");
+      }
+    }
+    var own = sequence(elementId, job.getId());
+    var earlier = arrivals.stream().filter(id -> sequence(elementId, id) < own).count();
     return earlier + 1;
   }
 

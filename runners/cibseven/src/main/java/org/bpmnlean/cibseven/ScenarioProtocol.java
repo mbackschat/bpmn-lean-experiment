@@ -191,13 +191,44 @@ public final class ScenarioProtocol {
     }
   }
 
-  public record OccurrenceId(String processInstanceId, String elementId, long activation) {
+  /** The counter an occurrence is numbered on; absent on the wire for the element's own counter. */
+  public enum ActivationRole implements ScenarioWireValue {
+    MULTI_INSTANCE_BODY("multiInstanceBody"),
+    JOB("job");
+
+    private final String wireValue;
+
+    ActivationRole(String wireValue) {
+      this.wireValue = wireValue;
+    }
+
+    @Override
+    @JsonValue
+    public String wireValue() {
+      return wireValue;
+    }
+
+    @JsonCreator
+    public static ActivationRole fromWireValue(String value) {
+      return ScenarioWireValue.parse(ActivationRole.class, value);
+    }
+  }
+
+  public record OccurrenceId(
+      String processInstanceId,
+      String elementId,
+      long activation,
+      @JsonInclude(JsonInclude.Include.NON_NULL) ActivationRole role) {
     public OccurrenceId {
       Objects.requireNonNull(processInstanceId, "processInstanceId");
       Objects.requireNonNull(elementId, "elementId");
       if (activation < 1 || activation > MAX_SAFE_WIRE_INTEGER) {
         throw new IllegalArgumentException("activation must be a positive safe wire integer");
       }
+    }
+
+    public OccurrenceId(String processInstanceId, String elementId, long activation) {
+      this(processInstanceId, elementId, activation, null);
     }
   }
 
@@ -782,7 +813,8 @@ public final class ScenarioProtocol {
     @JsonSubTypes.Type(value = ConditionalDetail.class, name = "conditional"),
     @JsonSubTypes.Type(value = TimerDetail.class, name = "timer"),
     @JsonSubTypes.Type(value = EffectDetail.class, name = "effect"),
-    @JsonSubTypes.Type(value = IncidentDetail.class, name = "incident")
+    @JsonSubTypes.Type(value = IncidentDetail.class, name = "incident"),
+    @JsonSubTypes.Type(value = JobDetail.class, name = "job")
   })
   public sealed interface WaitDetail
       permits UserTaskDetail,
@@ -791,7 +823,8 @@ public final class ScenarioProtocol {
           ConditionalDetail,
           TimerDetail,
           EffectDetail,
-          IncidentDetail {
+          IncidentDetail,
+          JobDetail {
     InputKind input();
 
     /** The `kind` wire name, the last key of the canonical wait order. */
@@ -943,13 +976,27 @@ public final class ScenarioProtocol {
     }
   }
 
-  public record IncidentDetail(Effect effect, long generation, boolean cancellable)
+  /** The failed job an incident replaces: only its due time is observed. */
+  public record IncidentJobSubject(long dueMs) {}
+
+  /** An incident names its subject by exactly one member: the failed effect or the failed job. */
+  public record IncidentDetail(
+      @JsonInclude(JsonInclude.Include.NON_NULL) Effect effect,
+      @JsonInclude(JsonInclude.Include.NON_NULL) IncidentJobSubject job,
+      long generation,
+      boolean cancellable)
       implements WaitDetail {
     public IncidentDetail {
-      Objects.requireNonNull(effect, "effect");
+      if ((effect == null) == (job == null)) {
+        throw new IllegalArgumentException("an incident names exactly one subject");
+      }
       if (generation < 1) {
         throw new IllegalArgumentException("incident generation must be positive");
       }
+    }
+
+    public IncidentDetail(Effect effect, long generation, boolean cancellable) {
+      this(effect, null, generation, cancellable);
     }
 
     @Override
@@ -960,6 +1007,25 @@ public final class ScenarioProtocol {
     @Override
     public String kindName() {
       return "incident";
+    }
+  }
+
+  /** An asynchronous continuation's job, run by a `timerFire`; only its due time is observed. */
+  public record JobDetail(long dueMs) implements WaitDetail {
+    public JobDetail {
+      if (dueMs < 0 || dueMs > MAX_SAFE_WIRE_INTEGER) {
+        throw new IllegalArgumentException("dueMs must be a non-negative safe wire integer");
+      }
+    }
+
+    @Override
+    public InputKind input() {
+      return InputKind.TIMER_FIRE;
+    }
+
+    @Override
+    public String kindName() {
+      return "job";
     }
   }
 

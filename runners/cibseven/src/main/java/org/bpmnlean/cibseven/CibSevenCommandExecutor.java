@@ -21,6 +21,7 @@ import org.bpmnlean.cibseven.ScenarioProtocol.Deliver;
 import org.bpmnlean.cibseven.ScenarioProtocol.EffectDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.EffectResult;
 import org.bpmnlean.cibseven.ScenarioProtocol.IncidentDetail;
+import org.bpmnlean.cibseven.ScenarioProtocol.JobDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageDelivery;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.RemoveVariables;
@@ -268,6 +269,9 @@ final class CibSevenCommandExecutor {
   Execution timerFire(String engineRootId, String stableRootId, TimerFire fire) {
     var wait = open(engineRootId, stableRootId, fire.occurrence());
     var nowMs = ClockUtil.getCurrentTime().getTime() - logicalEpoch.getTime();
+    if (wait != null && wait.openWait().detail() instanceof JobDetail jobDetail) {
+      return runContinuation(wait, jobDetail, fire, nowMs);
+    }
     if (wait == null
         || !(wait.openWait().detail() instanceof TimerDetail detail)
         || detail.deadlineMs() != fire.logicalTimeMs()
@@ -289,6 +293,36 @@ final class CibSevenCommandExecutor {
     CibSevenAuthentication.executeJob(engine, job.jobId());
     var successors = timerJobs(job).stream().filter(id -> !before.contains(id)).toList();
     projector.occurrences().timerFired(job.engineInstanceId(), job.elementId(), job.jobId(), successors);
+    return Execution.of(COMMITTED);
+  }
+
+  /**
+   * Runs an asynchronous continuation's job once, as CIB's job executor would (CIB-EXT-0026): a run that fails rolls
+   * its work back and lowers the job's retries in a command of its own (`FailedJobListener`,
+   * `DefaultJobRetryCmd.java:82-91`), opening the failed-job incident at zero; the input itself commits.
+   */
+  private Execution runContinuation(ProjectedWait wait, JobDetail detail, TimerFire fire, long nowMs) {
+    if (!(wait.handle() instanceof JobHandle job)
+        || detail.dueMs() != fire.logicalTimeMs()
+        || fire.firedAtMs() < fire.logicalTimeMs()
+        || fire.firedAtMs() < nowMs) {
+      return Execution.of(REJECTED);
+    }
+    if (!incidentsEnabled) {
+      throw new IllegalStateException("A continuation job's run needs the scenario's options.incidents");
+    }
+    ClockUtil.setCurrentTime(new Date(logicalEpoch.getTime() + fire.firedAtMs()));
+    var management = engine.getManagementService();
+    var before = management.createJobQuery().jobId(job.jobId()).singleResult().getRetries();
+    try {
+      CibSevenAuthentication.executeJob(engine, job.jobId());
+    } catch (RuntimeException failure) {
+      CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+      var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
+      if (failed == null || failed.getRetries() != before - 1) {
+        throw new IllegalStateException("CIB did not decrement the failed continuation job", failure);
+      }
+    }
     return Execution.of(COMMITTED);
   }
 

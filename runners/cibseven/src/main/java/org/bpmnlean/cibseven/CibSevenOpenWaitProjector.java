@@ -26,7 +26,10 @@ import org.bpmnlean.cibseven.ScenarioProtocol.DirectMessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.Effect;
 import org.bpmnlean.cibseven.ScenarioProtocol.EffectDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.FormField;
+import org.bpmnlean.cibseven.ScenarioProtocol.ActivationRole;
 import org.bpmnlean.cibseven.ScenarioProtocol.IncidentDetail;
+import org.bpmnlean.cibseven.ScenarioProtocol.IncidentJobSubject;
+import org.bpmnlean.cibseven.ScenarioProtocol.JobDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.OccurrenceId;
@@ -39,6 +42,7 @@ import org.bpmnlean.cibseven.ScenarioProtocol.UnspecifiedMessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.UserTaskDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.VariableBinding;
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.impl.jobexecutor.MessageJobDeclaration;
 import org.cibseven.bpm.engine.impl.persistence.entity.TimerEntity;
 import org.cibseven.bpm.engine.runtime.EventSubscription;
 import org.cibseven.bpm.engine.runtime.Job;
@@ -72,7 +76,8 @@ final class CibSevenOpenWaitProjector {
   private static final Comparator<OccurrenceId> OCCURRENCE_ORDER =
       Comparator.comparing(OccurrenceId::processInstanceId, WireStrings::compare)
           .thenComparing(OccurrenceId::elementId, WireStrings::compare)
-          .thenComparingLong(OccurrenceId::activation);
+          .thenComparingLong(OccurrenceId::activation)
+          .thenComparingInt(id -> id.role() == null ? -1 : id.role().ordinal());
 
   /** The canonical wait order of `canonical-result.schema.json`. */
   static final Comparator<ProjectedWait> WAIT_ORDER =
@@ -384,6 +389,11 @@ final class CibSevenOpenWaitProjector {
             remaining(recurrence(timer.getRepeat()), occurrences.chainFirings(instance.engineId(), job.getId()));
         projection.waits().add(
             wait(instance, elementId, activation, new TimerDetail(deadlineMs, recurrence), handle));
+      } else if (MessageJobDeclaration.ASYNC_AFTER.equals(definition.getJobConfiguration())
+          || (MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
+              && !(instance.model().getModelElementById(elementId) instanceof ServiceTask)
+              && !(instance.model().getModelElementById(elementId) instanceof SendTask))) {
+        projectContinuation(instance, occurrences, projection, job, elementId, executable, handle);
       } else if (instance.model().getModelElementById(elementId) instanceof ServiceTask task) {
         projectEffect(instance, occurrences, projection, job,
             new DelegatedTask(
@@ -400,6 +410,52 @@ final class CibSevenOpenWaitProjector {
         throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId);
       }
     }
+  }
+
+  /**
+   * An asynchronous continuation's job that stands no effect: the kernel's job wait (`ActivationRole.job`), numbered on
+   * its element's job counter, due when CIB created it (`JobManager.java:77`; CIB gives it no due date,
+   * `JobDeclaration.java:233`), and an incident with the job as subject once its retries are spent.
+   */
+  private void projectContinuation(
+      Instance instance,
+      CibSevenOccurrences occurrences,
+      Projection projection,
+      Job job,
+      String elementId,
+      boolean executable,
+      JobHandle handle) {
+    var activation = occurrences.jobActivation(instance, elementId, job);
+    var due = job.getDuedate() != null ? job.getDuedate() : job.getCreateTime();
+    var dueMs = due.getTime() - logicalEpoch.getTime();
+    var incidents =
+        engine.getRuntimeService().createIncidentQuery().processInstanceId(instance.engineId()).list().stream()
+            .filter(incident -> job.getId().equals(incident.getConfiguration()))
+            .toList();
+    if (incidents.size() > 1) {
+      throw new IllegalStateException("Job " + job.getId() + " has more than one incident");
+    }
+    var seen = incidentsByJob.computeIfAbsent(job.getId(), ignored -> new LinkedHashSet<>());
+    incidents.forEach(incident -> seen.add(incident.getId()));
+    FailedJobIncident raw = null;
+    if (incidents.isEmpty()) {
+      projection.waits().add(wait(instance, elementId, activation, ActivationRole.JOB, new JobDetail(dueMs), handle));
+    } else {
+      var incident = incidents.getFirst();
+      raw =
+          new FailedJobIncident(
+              incident.getId(), incident.getIncidentType(), incident.getConfiguration(),
+              incident.getProcessInstanceId(), incident.getActivityId(), incident.getCauseIncidentId(),
+              incident.getRootCauseIncidentId());
+      projection.waits().add(
+          wait(
+              instance, elementId, activation, ActivationRole.JOB,
+              new IncidentDetail(null, new IncidentJobSubject(dueMs), seen.size(), incidentsCancellable), handle));
+    }
+    projection.incidents().add(
+        new IncidentJob(
+            job.getId(), job.getRetries(), executable, job.getDuedate() != null, job.getProcessInstanceId(),
+            elementId, raw));
   }
 
   private void projectEffect(
@@ -462,8 +518,19 @@ final class CibSevenOpenWaitProjector {
 
   private static ProjectedWait wait(
       Instance instance, String elementId, long activation, ScenarioProtocol.WaitDetail detail, Handle handle) {
+    return wait(instance, elementId, activation, null, detail, handle);
+  }
+
+  private static ProjectedWait wait(
+      Instance instance,
+      String elementId,
+      long activation,
+      ActivationRole role,
+      ScenarioProtocol.WaitDetail detail,
+      Handle handle) {
     return new ProjectedWait(
-        new OpenWait(new OccurrenceId(instance.stableId(), elementId, activation), instance.definition(), detail),
+        new OpenWait(
+            new OccurrenceId(instance.stableId(), elementId, activation, role), instance.definition(), detail),
         handle);
   }
 
