@@ -87,8 +87,8 @@ const kernelTargets: ReadonlySet<DifferentialTarget> = new Set([DifferentialTarg
 
 /**
  * What two targets both observe beyond the shared canonical result: the kernel-only fields when both are kernels; and,
- * when one is retained CIB evidence, the CIB observation boundary: no effect wait arguments (CIB-OP-0013) and a root
- * List of Strings in the legacy `stringList` kind (CIB-OP-0015).
+ * when one is retained CIB evidence, the CIB observation boundary: no effect wait arguments (CIB-OP-0013), a root
+ * List of Strings in the legacy `stringList` kind (CIB-OP-0015), and no Integer class (`classless`).
  */
 type Observed = Readonly<{ kernelFields: boolean; cibEvidence: boolean }>;
 
@@ -117,7 +117,8 @@ function compareOpenWaits(left: unknown, right: unknown): number {
  */
 function comparable(observation: unknown, observed: Observed): unknown {
   if (!isJsonRecord(observation)) return observation;
-  const { code, scopes, broadcasts, ...rest } = observation;
+  const { code, scopes, broadcasts, ...rest } = (observed.cibEvidence ? classless(observation) : observation) as
+    Readonly<Record<string, unknown>>;
   const kept: Readonly<Record<string, unknown>> = observed.kernelFields
     ? {
       ...rest, ...(code === undefined ? {} : { code }), ...(scopes === undefined ? {} : { scopes }),
@@ -130,6 +131,21 @@ function comparable(observation: unknown, observed: Observed): unknown {
   return Array.isArray(waits)
     ? { ...rooted, openWaits: waits.map((wait) => comparableWait(wait, observed)).sort(compareOpenWaits) }
     : rooted;
+}
+
+/**
+ * A value tree without the Java class of any Integer or typed null, at every depth. The CIB runner hands a classless
+ * Integer over as `Long` and observes every stored Integer without its class (CIB-CFG-0009), so retained evidence never
+ * carries a class and the kernel's, which an input names, is no CIB fact; kernels and Temporal compare it. No other
+ * canonical member is named `carrier`: a Map key or a variable name is a `name` value, never a member.
+ */
+function classless(json: unknown): unknown {
+  if (Array.isArray(json)) return json.map(classless);
+  if (!isJsonRecord(json)) return json;
+  const valueKind = json["kind"] === "integer" || json["kind"] === "null";
+  return Object.fromEntries(Object.entries(json)
+    .filter(([member]) => !(valueKind && member === "carrier"))
+    .map(([member, value]) => [member, classless(value)]));
 }
 
 /** One observation as retained CIB Seven evidence observes it, the comparable form against such evidence. */

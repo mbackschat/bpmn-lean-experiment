@@ -23,7 +23,7 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `variables[].value.value` | `engine-observed` | Exact host String, Boolean, integer or String-list members when the value is not null (`ScenarioVariableValueProjection.requireHostStringList` for a list) |
 | `variables[].value.coefficient` | `not-claimed` | Portable Decimal part; `ScenarioVariableValueProjection.project` selects no Decimal arm |
 | `variables[].value.bits` | `not-claimed` | a Double or a Date, which the value domain rejects until A3 admits them |
-| `variables[].value.carrier` | `not-claimed` | an Integer's Java class, which the kernel writes only for an input that names one; `ScenarioVariableValueProjection.project` names none, and no CIB-run scenario names one, since the runner's strict reader refuses it (CIB-CFG-0009) |
+| `variables[].value.carrier` | `not-claimed` | an Integer's Java class, which the kernel writes only for an input that names one; the runner hands such an Integer over as that class (`ScenarioVariableValueProjection.toEngineValue`, CIB-CFG-0009), but `ScenarioVariableValueProjection.project` names none, so retained evidence carries none and the comparator drops the kernel's at the CIB boundary (`classless` in `comparator.ts`) |
 | `variables[].value.epochMs` | `not-claimed` | a Double or a Date, which the value domain rejects until A3 admits them |
 | `variables[].value.scale` | `not-claimed` | Portable Decimal part; `ScenarioVariableValueProjection.project` selects no Decimal arm |
 | `variables[].value.type` | `not-claimed` | a typed null, which the value domain rejects until Product 2's forms deliver one |
@@ -86,7 +86,7 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.inputs[].value.value` | `engine-observed` | Exact host value of the execution's local variable, absent for null |
 | `openWaits[].detail.inputs[].value.coefficient` | `not-claimed` | Portable Decimal part; `ScenarioVariableValueProjection.project` selects no Decimal arm |
 | `openWaits[].detail.inputs[].value.bits` | `not-claimed` | a Double or a Date, which the value domain rejects until A3 admits them |
-| `openWaits[].detail.inputs[].value.carrier` | `not-claimed` | an Integer's Java class, which the kernel writes only for an input that names one; `ScenarioVariableValueProjection.project` names none, and no CIB-run scenario names one, since the runner's strict reader refuses it (CIB-CFG-0009) |
+| `openWaits[].detail.inputs[].value.carrier` | `not-claimed` | an Integer's Java class, which the kernel writes only for an input that names one; the runner hands such an Integer over as that class (`ScenarioVariableValueProjection.toEngineValue`, CIB-CFG-0009), but `ScenarioVariableValueProjection.project` names none, so retained evidence carries none and the comparator drops the kernel's at the CIB boundary (`classless` in `comparator.ts`) |
 | `openWaits[].detail.inputs[].value.epochMs` | `not-claimed` | a Double or a Date, which the value domain rejects until A3 admits them |
 | `openWaits[].detail.inputs[].value.scale` | `not-claimed` | Portable Decimal part; `ScenarioVariableValueProjection.project` selects no Decimal arm |
 | `openWaits[].detail.inputs[].value.type` | `not-claimed` | a typed null, which the value domain rejects until Product 2's forms deliver one |

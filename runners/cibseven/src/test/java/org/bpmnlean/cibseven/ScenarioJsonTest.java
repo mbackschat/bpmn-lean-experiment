@@ -142,6 +142,99 @@ public class ScenarioJsonTest {
     assertEquals(new StringValue(accented), start.variables().getFirst().value());
   }
 
+  private static Object engineValueOf(String value) throws JsonProcessingException {
+    var start = (ScenarioProtocol.Start) ScenarioJson.read(scenarioWithInitialValue(value)).stimuli().getFirst();
+    return ScenarioVariableValueProjection.toEngineValue(start.variables().getFirst().value());
+  }
+
+  /**
+   * An Integer reaches the engine as the Java class its `carrier` names, which Java `equals` observes (CIB-CFG-0009),
+   * and as `Long` when it names none, the class every retained witness was run with.
+   */
+  @Test
+  public void handsAnIntegerOverAsItsNamedClassAndLongWhenItNamesNone() throws Exception {
+    assertEquals(Long.valueOf(3), engineValueOf("{\"kind\":\"integer\",\"value\":3}"));
+    assertEquals(Long.valueOf(3), engineValueOf("{\"kind\":\"integer\",\"value\":3,\"carrier\":\"long\"}"));
+    assertEquals(Integer.valueOf(3), engineValueOf("{\"kind\":\"integer\",\"value\":3,\"carrier\":\"integer\"}"));
+    assertEquals(Short.valueOf((short) 3), engineValueOf("{\"kind\":\"integer\",\"value\":3,\"carrier\":\"short\"}"));
+    assertEquals(
+        List.of(Integer.valueOf(3), Long.valueOf(3)),
+        engineValueOf("{\"kind\":\"list\",\"value\":[{\"kind\":\"integer\",\"value\":3,\"carrier\":\"integer\"},"
+            + "{\"kind\":\"integer\",\"value\":3}]}"));
+    assertEquals(Long.valueOf(9_007_199_254_740_991L),
+        engineValueOf("{\"kind\":\"integer\",\"value\":9007199254740991,\"carrier\":\"long\"}"));
+    assertEquals(Integer.valueOf(Integer.MAX_VALUE),
+        engineValueOf("{\"kind\":\"integer\",\"value\":2147483647,\"carrier\":\"integer\"}"));
+    assertEquals(Short.valueOf(Short.MAX_VALUE), engineValueOf("{\"kind\":\"integer\",\"value\":32767,\"carrier\":\"short\"}"));
+  }
+
+  /**
+   * The kernel's `intClassInRange` bounds an Integer to its class, and the runner refuses the same values, an unknown
+   * class and every typed null, which the kernel admits as no input either.
+   */
+  @Test
+  public void refusesAnIntegerOutsideItsClassAnUnknownClassAndATypedNull() {
+    for (var value : List.of(
+        "{\"kind\":\"integer\",\"value\":2147483648,\"carrier\":\"integer\"}",
+        "{\"kind\":\"integer\",\"value\":32768,\"carrier\":\"short\"}",
+        "{\"kind\":\"list\",\"value\":[{\"kind\":\"integer\",\"value\":32768,\"carrier\":\"short\"}]}",
+        "{\"kind\":\"integer\",\"value\":3,\"carrier\":\"byte\"}",
+        "{\"kind\":\"integer\",\"value\":3,\"carrier\":null}",
+        "{\"kind\":\"null\",\"type\":\"integer\"}",
+        "{\"kind\":\"null\",\"type\":\"integer\",\"carrier\":\"long\"}",
+        "{\"kind\":\"null\",\"type\":\"string\"}")) {
+      assertThrows(value, JsonProcessingException.class, () -> ScenarioJson.read(scenarioWithInitialValue(value)));
+    }
+  }
+
+  /** A named class survives the scenario codec; an absent one stays absent rather than written as null. */
+  @Test
+  public void roundTripsAnIntegerClassAndWritesNoneWhenAbsent() throws Exception {
+    var classed = ScenarioJson.read(scenarioWithInitialValue("{\"kind\":\"integer\",\"value\":3,\"carrier\":\"short\"}"));
+    var written = ScenarioJson.writeScenario(classed);
+    assertEquals(classed, ScenarioJson.read(written));
+    assertEquals(true, written.contains("\"carrier\":\"short\""));
+    var classless = ScenarioJson.read(scenarioWithInitialValue("{\"kind\":\"integer\",\"value\":3}"));
+    assertEquals(false, ScenarioJson.writeScenario(classless).contains("carrier"));
+  }
+
+  /** The observation names no class: the engine's `Integer`, `Long` and `Short` all project to a classless Integer. */
+  @Test
+  public void observesAStoredIntegerWithoutItsClass() throws Exception {
+    for (Object stored : List.of(Integer.valueOf(3), Long.valueOf(3), Short.valueOf((short) 3))) {
+      var binding = ScenarioVariableValueProjection.project(new CibStateQueryEvidence.ProcessVariableSnapshot("n", stored));
+      assertEquals(ScenarioJson.read(scenarioWithInitialValue("{\"kind\":\"integer\",\"value\":3}")).stimuli().getFirst(),
+          ScenarioJson.read(scenarioWithInitialValue(new ObjectMapper().writeValueAsString(binding.value()))).stimuli().getFirst());
+      assertEquals(false, new ObjectMapper().writeValueAsString(binding).contains("carrier"));
+    }
+  }
+
+  /**
+   * A binding's byte ceiling measures the wire form a class is part of: at the largest padding a classless List holding
+   * an Integer still fits, the same List naming the Integer's class exceeds 20,480 bytes.
+   */
+  @Test
+  public void countsAnIntegerClassInTheBindingByteCeiling() throws Exception {
+    var filler = ("{\"kind\":\"string\",\"value\":\"" + "a".repeat(1000) + "\"},").repeat(19);
+    java.util.function.IntFunction<String> list = (padding) -> "{\"kind\":\"list\",\"value\":[" + filler
+        + "{\"kind\":\"string\",\"value\":\"" + "b".repeat(padding) + "\"},";
+    int fits = -1;
+    for (int padding = 0; padding <= 1024; padding++) {
+      try {
+        ScenarioJson.read(scenarioWithInitialValue(list.apply(padding) + "{\"kind\":\"integer\",\"value\":3}]}"));
+        fits = padding;
+      } catch (JsonProcessingException refused) {
+        break;
+      }
+    }
+    assertEquals(true, fits > 20 && fits < 1024);
+    // `"carrier":"integer",` is 20 bytes, so the classed List fits exactly 20 bytes of padding lower.
+    ScenarioJson.read(scenarioWithInitialValue(
+        list.apply(fits - 20) + "{\"carrier\":\"integer\",\"kind\":\"integer\",\"value\":3}]}"));
+    var classed = list.apply(fits) + "{\"carrier\":\"integer\",\"kind\":\"integer\",\"value\":3}]}";
+    assertThrows(JsonProcessingException.class, () -> ScenarioJson.read(scenarioWithInitialValue(classed)));
+  }
+
   /** Codec truth for this runner: every wait detail kind and every channel arm survives write and read. */
   @Test
   public void roundTripsEveryOpenWaitKind() throws Exception {

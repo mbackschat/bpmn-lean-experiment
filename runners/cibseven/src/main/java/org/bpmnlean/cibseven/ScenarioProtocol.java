@@ -7,6 +7,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.JsonValue;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.Objects;
 
@@ -582,9 +583,64 @@ public final class ScenarioProtocol {
     }
   }
 
-  public record IntegerValue(long value) implements VariableValue {
+  /**
+   * An Integer and the Java class its `carrier` names, which the engine stores and Java `equals` observes; null when it
+   * names none, which the engine receives as `Long` (CIB-CFG-0009). An observed Integer names none.
+   */
+  public record IntegerValue(long value, @JsonInclude(JsonInclude.Include.NON_NULL) IntegerCarrier carrier)
+      implements VariableValue {
     public IntegerValue {
-      ScenarioVariableValueProjection.requireInteger(value);
+      ScenarioVariableValueProjection.requireInteger(value, carrier);
+    }
+
+    public IntegerValue(long value) {
+      this(value, null);
+    }
+
+    /**
+     * The wire form, read as a tree member so that an explicit null class is refused as the kernel's `intClassOf`
+     * refuses it, while an absent one stays the one spelling of none.
+     */
+    @JsonCreator
+    static IntegerValue fromWire(@JsonProperty("value") long value, @JsonProperty("carrier") JsonNode carrier) {
+      if (carrier == null) {
+        return new IntegerValue(value, null);
+      }
+      if (!carrier.isTextual()) {
+        throw new IllegalArgumentException("integer carrier must be absent or a class name");
+      }
+      return new IntegerValue(value, IntegerCarrier.fromWireValue(carrier.textValue()));
+    }
+  }
+
+  /** The scenario schema's `integerCarrier`: the Java class of an Integer, each bounding its value to its range. */
+  public enum IntegerCarrier implements ScenarioWireValue {
+    INTEGER("integer", Integer.MAX_VALUE),
+    LONG("long", Long.MAX_VALUE),
+    SHORT("short", Short.MAX_VALUE);
+
+    private final String wireValue;
+    private final long maximum;
+
+    IntegerCarrier(String wireValue, long maximum) {
+      this.wireValue = wireValue;
+      this.maximum = maximum;
+    }
+
+    /** The largest value of the class; the wire's Integers are nonnegative, so the minimum is never reached. */
+    long maximum() {
+      return maximum;
+    }
+
+    @Override
+    @JsonValue
+    public String wireValue() {
+      return wireValue;
+    }
+
+    @JsonCreator
+    public static IntegerCarrier fromWireValue(String value) {
+      return ScenarioWireValue.parse(IntegerCarrier.class, value);
     }
   }
 

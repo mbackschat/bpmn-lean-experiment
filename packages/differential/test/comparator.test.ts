@@ -216,6 +216,35 @@ test("compares a root list of Strings as the runner's stringList only against re
     ComparisonKind.Disagreement);
 });
 
+test("compares an Integer's class between kernels and Temporal only, never against retained CIB evidence", () => {
+  const classed = (carrier: string | null) => {
+    const integer = { kind: "integer", value: 3, ...(carrier === null ? {} : { carrier }) };
+    const map = { kind: "map", value: [{ name: "n", value: { kind: "list", value: [integer] } }] };
+    return {
+      outcome: { kind: "semantic", outcome: "completed" },
+      trace: [
+        { kind: "deployment", outcome: "committed" },
+        { kind: "state", instanceId: "Instance_1", status: "running", logicalTimeMs: 0,
+          variables: [{ name: "n", value: integer }, { name: "order", value: map }],
+          openWaits: [{ ...wait("Task_A", "userTask"),
+            detail: { kind: "userTask", candidateUsers: [], candidateGroups: [], inputs: [{ name: "v", value: map }] } }] },
+      ],
+    };
+  };
+  // The runner hands a classless Integer over as `Long` and observes every stored Integer without its class (CIB-CFG-0009).
+  for (const carrier of ["integer", "long", "short"]) {
+    assert.equal(compareTargetResults(evidence(classed(null)), [kernel(classed(carrier))]).kind, ComparisonKind.Agreement, carrier);
+    assert.equal(compareTargetResults(kernel(classed(carrier)), [evidence(classed(null))]).kind, ComparisonKind.Agreement, carrier);
+  }
+  assert.equal(compareTargetResults(evidence(classed(null)), [kernel(classed("long"))]).kind, ComparisonKind.Agreement);
+  for (const [left, right, target] of [["integer", "long", DifferentialTarget.KernelTs], ["long", null, DifferentialTarget.Temporal]] as const) {
+    const difference = requireDisagreement(compareTargetResults(kernel(classed(left)), [{ target, result: classed(right) }]));
+    assert.match(disagreementLocation(difference), /\.carrier$/u);
+    assert.deepEqual([difference.kind, "expected" in difference ? difference.expected : null, "actual" in difference ? difference.actual : null],
+      [DisagreementKind.ObservationValue, left, right ?? undefined]);
+  }
+});
+
 const deployed = { kind: "deployment", outcome: "committed" };
 const state = (status: string, variables: ReadonlyArray<unknown>, openWaits: ReadonlyArray<unknown>) =>
   ({ kind: "state", instanceId: "Instance_1", status, logicalTimeMs: 0, variables, openWaits });
