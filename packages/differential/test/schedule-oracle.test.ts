@@ -2,7 +2,8 @@
  * The schedule oracle's fast lane: admission's `flow.concurrentWrite` and `flow.concurrentInterference` refusals under
  * `BranchSchedule.orderInvariant` against every queue order of the closures they judge (`schedule-oracle.ts`), read
  * through the gate policy (`schedule-oracle-gate.ts`). Fixed rows pin the A5 review's five witness pairs, issue #211's
- * pair, the B1 loop-item twin, and the two over-refusal classes R1 and R2 the spike found after the A5 correction; a seeded row shows
+ * pair, the B1 loop-item twin, the two over-refusal classes R1 and R2 the spike found after the A5 correction, and the
+ * documented Signal-resumption bound the first hosted hunt drew (seed 1008); a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
  * hold no admitted race. The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
@@ -12,7 +13,8 @@ import { test } from "node:test";
 import { admit } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, boundary, catchEvent, end, flow, gateway, loop, mapping, model, scope, start, userWork, variable, wired, withOptions, writer,
+  activity, base, boundary, catchEvent, end, flow, gateway, loop, mapping, model, scope, signal, signalThrow, start, throwing, userWork, variable, wired,
+  withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
   bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, loopItemRedeclared,
@@ -107,12 +109,22 @@ const anchorsAcrossJoin: Model = (program) => {
     flow("j", "J", "H"), flow("h", "H", "E"), ...inner])(program);
 };
 
-for (const [name, shape, entry] of [
+/** The hunt's seed-1008 shape: `S → F`, `F → K1 → W(a) → E1` and `F → K2 → X → E2`, `K1` and `K2` Signal catches, `X` a Signal throw. */
+const signalPathWrites: Model = (program) => {
+  const [written, inner] = writer("W", "a", "W");
+  return model([start("S"), gateway("F", "parallel"), catchEvent("K1", signal()), ...written, end("E1"), catchEvent("K2", signal()),
+    throwing("X", signalThrow), end("E2")],
+  [flow("s", "S", "F"), flow("f1", "F", "K1"), flow("k1", "K1", "W"), flow("w", "W", "E1"), flow("f2", "F", "K2"), flow("k2", "K2", "X"),
+    flow("x", "X", "E2"), ...inner])(program);
+};
+
+for (const [name, shape, entry, owner] of [
   ["R1, a Conditional catch before a host with a non-interrupting Conditional boundary", sequenceBeforeNonInterrupting,
-    "R1: a non-interrupting Conditional boundary's host held or in sequence with another wake"],
-  ["R2, a Conditional path and a held task a Parallel join orders", anchorsAcrossJoin, "R2: two wake anchors ordered through a Parallel join"],
+    "R1: a non-interrupting Conditional boundary's host held or in sequence with another wake", "PLAN:A5b"],
+  ["R2, a Conditional path and a held task a Parallel join orders", anchorsAcrossJoin, "R2: two wake anchors ordered through a Parallel join", "PLAN:A5b"],
+  ["a Signal catch whose path writes beside another Signal catch", signalPathWrites, "Signal subscription as a resumption", "FLOW-SEMANTICS-SPEC"],
 ] as const) {
-  test(`schedule oracle: ${name}, is refused though no order races, and the allowlist names it (PLAN:A5b)`, () => {
+  test(`schedule oracle: ${name}, is refused though no order races, and the allowlist names it (${owner})`, () => {
     const { code, verdict, classified } = judged(declared(shape), fixedBounds);
     assert.equal(code, "flow.concurrentWrite");
     assert.equal(verdict.tier, RaceTier.None, verdict.racing ?? "");

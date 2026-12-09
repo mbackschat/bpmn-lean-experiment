@@ -60,6 +60,8 @@ export type Facts = Readonly<{
   heldBodies: readonly string[];
   /** The converging Parallel Gateways: two or more incoming flows. */
   joins: readonly string[];
+  /** The Signal catch Events and Signal boundaries: a catch's own id, a boundary's id. */
+  signalCatches: readonly string[];
 }>;
 
 const elementOf = (json: Json): Element => {
@@ -70,6 +72,8 @@ const elementOf = (json: Json): Element => {
 /** The condition of a Conditional trigger, or `undefined` for another trigger. */
 const conditionOf = (subscription: Json | null | undefined): Json | undefined =>
   ((subscription?.trigger as Json | undefined)?.condition as Json | undefined)?.payload as Json | undefined;
+/** Whether a subscription waits for a Signal. */
+const catchesSignal = (subscription: Json | null | undefined): boolean => (subscription?.trigger as Json | undefined)?.signal !== undefined;
 /** A condition no value separates: it tests presence alone, so every write of its names makes it true alike. */
 const presenceOnly = (condition: Json): boolean => !JSON.stringify(condition).includes("\"stringEquals\"");
 
@@ -82,15 +86,18 @@ export function factsOf(json: Json): Facts {
   const writers = new Map<string, readonly string[]>();
   const heldReaders = new Set<string>();
   const heldBodies: string[] = [];
+  const signalCatches: string[] = [];
   for (const element of elements) {
     const envelope = element.payload.envelope as Json | undefined;
     const caught = conditionOf(((element.payload.role as Json | undefined)?.catch as Json | undefined)?.subscription as Json | undefined);
+    if (catchesSignal(((element.payload.role as Json | undefined)?.catch as Json | undefined)?.subscription as Json | undefined)) signalCatches.push(element.id);
     if (caught !== undefined) {
       conditionals.push({ at: element.id, anchor: element.id, boundary: false, interrupting: true, names: namesRead(caught), presenceOnly: presenceOnly(caught) });
     }
     if (envelope === undefined) continue;
     for (const attached of (envelope.boundaries as Json[] | undefined) ?? []) {
       hosts.set(attached.id as string, element.id);
+      if (catchesSignal(attached.subscription as Json)) signalCatches.push(attached.id as string);
       const condition = conditionOf(attached.subscription as Json);
       if (condition === undefined) continue;
       conditionals.push({
@@ -106,7 +113,7 @@ export function factsOf(json: Json): Facts {
   }
   const joins = elements.filter((element) => element.tag === "gateway" && element.payload.kind === "parallel"
     && flows.filter(([, target]) => target === element.id).length > 1).map((element) => element.id);
-  return { elements, flows, hosts, conditionals, writers, heldReaders, heldBodies, joins };
+  return { elements, flows, hosts, conditionals, writers, heldReaders, heldBodies, joins, signalCatches };
 }
 
 /** The elements a token leaving `from` may reach along Sequence Flows, through boundaries to their flows. */
@@ -168,6 +175,11 @@ export const allowlist: readonly AllowlistEntry[] = [
       const path = downstream(facts, entry.at);
       return [...path].some((id) => facts.writers.has(id)) && [...facts.writers.keys()].some((id) => !path.has(id));
     }),
+  },
+  {
+    name: "Signal subscription as a resumption",
+    citation: "FLOW-SEMANTICS-SPEC `orderInvariant` restriction: admission counts every Signal subscription as a resumption whatever a closure throws, so a Signal catch whose path writes conflicts with every other unit",
+    matches: (facts) => facts.signalCatches.some((at) => [...downstream(facts, at)].some((id) => facts.writers.has(id))),
   },
   {
     name: "held body release",
