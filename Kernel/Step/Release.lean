@@ -29,7 +29,7 @@ def triggers (program : Program) (element : ElementId) (name : String) : Bool :=
 held at or below a write's scope occurrence with no called instance's root between (`State.inSubtree`), whose element
 reads the written name (`triggers`). A held Multi-Instance body is never released: its arrival's contract reads the
 body's start as the draft's newest (`Laws.Step.HookContract.arriveMultiInstance`), which a release cannot give
-(PLAN:A5). -/
+(PLAN:A5b). -/
 def releases (ctx : Ctx) (writes : List WriteEvent) (state : State) : List Occurrence :=
   let held := (writes.flatMap fun write =>
     ((state.heldWithin write.scope).filter fun held =>

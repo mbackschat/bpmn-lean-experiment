@@ -141,7 +141,7 @@ export function arriveScope(ctx: Ctx, header: Header, payload: ScopePayload, occ
       const keep = entry.inner === null ? [occurrence.id] : [occurrence.id, entry.inner];
       const cleared = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
       return enter(ctx, header, payload, occurrence, entry,
-        // dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
+        // dynamic-only(mechanism PLAN:A5b): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
         () => failed(FailureTag.Unsupported, "event-subprocess-input-unavailable"), cleared);
     }
   }

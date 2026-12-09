@@ -23,7 +23,7 @@ function triggers(program: Program, element: ElementId, name: string): boolean {
 /**
  * Lean's `Step.releases`: the held occurrences the writes may release, each once, by position (DC25). A held
  * Multi-Instance body is never released: its arrival's contract reads the body's start as the draft's newest, which a
- * release cannot give (PLAN:A5).
+ * release cannot give (PLAN:A5b).
  */
 export function releases(ctx: Ctx, writes: readonly WriteEvent[], state: State): readonly Occurrence[] {
   const found: OccurrenceId[] = [];

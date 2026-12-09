@@ -86,7 +86,7 @@ def arriveScope (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurren
               (occurrence.id :: entry.inner.toList)
           else state
         enter ctx header payload occurrence entry
-          -- dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
+          -- dynamic-only(mechanism PLAN:A5b): whether a source is set is the run's data; an Event Sub-Process cannot wait in Ready
           (.error (.unsupported "event-subprocess-input-unavailable")) cleared
 
 /-- An idle Scope's outputs read its own variables, then the parent's chain they are written into
