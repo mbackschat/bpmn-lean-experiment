@@ -872,3 +872,23 @@ test("flow fan-out: a Script Task reads every name, so a branch beside it that w
   assert.equal(refusalOf(shape("orderInvariant")(base())), "flow.concurrentWrite");
   assert.equal(refusalOf(shape("declarationDepthFirst")(base())), null);
 });
+
+// Audit B1 of the A5 correction: under `UndeclaredWrite.refused` a command may delete a loop instance's item, and a
+// later write of its name lands at the nearest Scope or process declaring it, so a Data Input Association reading the
+// item holds and is released only where such a declaration exists; without one the item never returns.
+test("flow fan-out: a loop item a process also declares may be deleted and written again, so its reader's release races", () => {
+  const shape = (declared: boolean) => (program: Json): Json => {
+    const [held, inner] = writer("B", "outcome", "released", "M", { inputs: [mapping("in_b", variable("item"), "dataAssociation")] });
+    const shaped = model([start("S"), scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null, mode: "sequential" }) }), end("E"),
+      start("MS", null, [], "M"), gateway("F", "parallel", {}, "M"), activity("U", userWork(), {}, "M"), ...held,
+      activity("Y", userWork(), {}, "M"), catchEvent("C", whenPresent("go"), [], "M"),
+      activity("K", userWork(), { inputs: [mapping("seen", variable("outcome"))] }, "M"),
+      activity("X", userWork(), {}, "M"), gateway("J", "parallel", {}, "M"), end("ME", "none", "M")],
+    [flow("s", "S", "M"), flow("me", "M", "E"), flow("m0", "MS", "F"), flow("fu", "F", "U"), flow("ub", "U", "B"), flow("bj", "B", "J"),
+      flow("fy", "F", "Y"), flow("yc", "Y", "C"), flow("ck", "C", "K"), flow("kj", "K", "J"), flow("fx", "F", "X"), flow("xj", "X", "J"),
+      flow("jm", "J", "ME"), ...inner])(program);
+    return { ...shaped, variables: declared ? ["go", "item", "outcome"] : ["go", "outcome"] };
+  };
+  assert.equal(refusalOf(shape(false)(base())), null);
+  assert.equal(refusalOf(shape(true)(base())), "flow.concurrentWrite");
+});

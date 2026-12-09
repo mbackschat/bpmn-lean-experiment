@@ -268,12 +268,19 @@ def mayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Bool :
     trigger.variableName.all (fun name => written.all || written.names.contains name) &&
       (program.options.conditionalRetrigger == .eachWrite || (expressionReads trigger.condition).meets written)
 
-/-- The name a loop of `element` installs in each instance before its work arrives, its item local under the profile's
-binding (`MultiInstance.itemUnder`), and none under `UndeclaredWrite.atInstanceRoot`, where a command may delete that
-local and a later write of its name, landing at the instance root, may make it available again. -/
+/-- Whether a process or a Scope of `program` declares `name`, so that a write may supply it again once deleted. -/
+def redeclared (program : Program) (name : String) : Bool :=
+  program.variables.contains name || program.processes.any (·.variables.contains name) || (program.itemScope? name).isSome
+
+/-- The name a loop of `element` installs in each instance before its work arrives and no later write can supply again:
+its item local under the profile's binding (`MultiInstance.itemUnder`). A command may delete that local, and a later
+write of its name lands at the instance root under `UndeclaredWrite.atInstanceRoot`, or under `refused` at the nearest
+Scope or process declaring it, making it available again; so the item counts only under `refused` where no process or
+Scope declares its name. -/
 def instanceItems (program : Program) (element : Element) : List String :=
   if program.options.undeclaredWrite = .atInstanceRoot then []
-  else ((((element.envelope?).bind (·.multiInstance)).bind (·.itemUnder program.options.multiInstanceBinding))).toList
+  else ((((element.envelope?).bind (·.multiInstance)).bind (·.itemUnder program.options.multiInstanceBinding))).toList.filter
+    (!redeclared program ·)
 
 /-- Whether `element` has a Data Input Association, its envelope's or a Call's, whose source may be unavailable: one that
 reads a name no loop around it, or of it, installs in every instance before the instance's work arrives (`instanceItems`). -/

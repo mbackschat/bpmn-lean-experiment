@@ -27,6 +27,7 @@ import {
   programProcessChildren,
   programElement,
   programInCalledProcess,
+  programItemScope,
   programProcessOf,
   programSiblings,
   programTarget,
@@ -410,15 +411,23 @@ export function mayMakeTrue(program: Program, written: NameSet, visit: Visit): b
 }
 
 /**
- * The name a loop of `element` installs in each instance before its work arrives, its item local under the profile's
- * binding (`multiInstanceItemUnder`), and none under `UndeclaredWrite.AtInstanceRoot`, where a command may delete that
- * local and a later write of its name, landing at the instance root, may make it available again.
+ * The name a loop of `element` installs in each instance before its work arrives and no later write can supply again: its
+ * item local under the profile's binding (`multiInstanceItemUnder`). A command may delete that local, and a later write of
+ * its name lands at the instance root under `UndeclaredWrite.AtInstanceRoot`, or under `refused` at the nearest Scope or
+ * process declaring it, making it available again; so the item counts only under `refused` where no process or Scope
+ * declares its name.
  */
 export function instanceItems(program: Program, element: Element): string[] {
   if (program.options.undeclaredWrite === UndeclaredWrite.AtInstanceRoot) return [];
   const loop = elementEnvelope(element)?.multiInstance ?? null;
   const item = loop === null ? null : multiInstanceItemUnder(loop, program.options.multiInstanceBinding);
-  return item === null ? [] : [item];
+  return item === null || redeclared(program, item) ? [] : [item];
+}
+
+/** Whether a process or a Scope of `program` declares `name`, so that a write may supply it again once deleted. */
+function redeclared(program: Program, name: string): boolean {
+  return program.variables.includes(name) || program.processes.some((process) => process.variables.includes(name))
+    || programItemScope(program, name) !== null;
 }
 
 /**

@@ -97,12 +97,13 @@ def MayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Prop :
     (program.options.conditionalRetrigger = .eachWrite ∨ (expressionReads trigger.condition).meets written = true)
 
 /-- A loop of `scope` installs `name` in each instance before the instance's work arrives: its item local under the
-profile's binding (`MultiInstance.itemUnder`), unless a write of an undeclared name lands at the instance root
-(`UndeclaredWrite.atInstanceRoot`), where a command may delete the local and a later write make the name available
-again. -/
+profile's binding (`MultiInstance.itemUnder`), which no later write can supply again once a command deletes it: writes
+are `UndeclaredWrite.refused`, which lands a write of an undeclared name nowhere, and neither a process nor a Scope
+declares `name`, where such a write would land. -/
 def LoopItem (program : Program) (scope : Element) (name : String) : Prop :=
   program.options.undeclaredWrite ≠ .atInstanceRoot ∧ ∃ loop, (scope.envelope?).bind (·.multiInstance) = some loop ∧
-    loop.itemUnder program.options.multiInstanceBinding = some name
+    loop.itemUnder program.options.multiInstanceBinding = some name ∧ name ∉ program.variables ∧
+    (∀ process ∈ program.processes, name ∉ process.variables) ∧ program.itemScope? name = none
 
 /-- `element` has a Data Input Association, its envelope's or a Call's (`callInputs`), whose source may be unavailable:
 it reads every name, or a name no loop of it or around it installs (`LoopItem`). -/
