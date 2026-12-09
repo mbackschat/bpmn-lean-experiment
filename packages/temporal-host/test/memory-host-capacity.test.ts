@@ -305,14 +305,14 @@ test("a population refuses a deployment program or a command past its byte bound
 // #138: the ingress defers a hand-off it cannot hold, and the emitter carries it, so the overflow lands on the emitter's
 // own continuation row before its next Signal throw commits, never on the ingress after publication.
 test("an emitter whose deferred hand-offs fill its continuation row has its next Signal throw refused before commit; they are delivered once room appears", async () => {
-  const chains = { emitter: workflowId, receiver: "R", filler: "F" };
-  const setup = async (digest: number) => {
+  const chains = { emitter: workflowId, receiver: "R" };
+  const setup = async (fill: number) => {
     const host = fresh();
-    const filled = await fx.handoffPopulation(host, host.population("P", external), external, chains, digest);
+    const filled = await fx.handoffPopulation(host, host.population("P", external), external, chains, fill);
     return { host, filled };
   };
-  // 15,000 bytes below the line no 20 KB hand-off fits, and closing the filler's wait frees enough for one.
-  const fill = await fx.handoffLine(async (digest) => (await setup(digest)).filled) - 15_000;
+  // 15,000 bytes below the line no 20 KB hand-off fits, and a smaller version of a filling deployment frees enough for one.
+  const fill = await fx.handoffLine(async (candidate) => (await setup(candidate)).filled) - 15_000;
   const holding = async (count: number) => {
     const { host } = await setup(fill);
     for (let activation = 1; activation <= count; activation += 1) {
@@ -342,7 +342,7 @@ test("an emitter whose deferred hand-offs fill its continuation row has its next
   assert.deepEqual(await over.command(workflowId, fx.emitterCompletion(last, knob + 1)),
     { outcome: "rejected", code: "host.capacity.continuation", revision: null });
   assert.equal(firstDisagreement(await observed(over), unchanged), null, "no commit, publication, effect or Timer");
-  assert.equal((await over.deliver("F", fx.fillerDelivery)).outcome, "committed");
+  await fx.freeHandoffRoom(over.population("P", external));
   assert.ok((await over.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Hold"), "the first hand-off reached the receiver");
   assert.equal((await over.command(workflowId, fx.emitterCompletion(last, knob + 1))).outcome, "committed",
     "the settled hand-offs left the emitter's row");
@@ -350,14 +350,14 @@ test("an emitter whose deferred hand-offs fill its continuation row has its next
 
 /** The hand-off witness's population under emitter program `emitter`, filled 15,000 bytes below its line. */
 async function handoffHost(emitter: "watcher" | "ticker") {
-  const chains = { emitter: workflowId, receiver: "R", filler: "F" };
-  const setup = async (digest: number) => {
+  const chains = { emitter: workflowId, receiver: "R" };
+  const setup = async (fill: number) => {
     const host = fresh();
     const population = host.population("P", external);
-    const filled = await fx.handoffPopulation(host, population, external, chains, digest, emitter);
+    const filled = await fx.handoffPopulation(host, population, external, chains, fill, emitter);
     return { host, population, filled };
   };
-  return setup(await fx.handoffLine(async (digest) => (await setup(digest)).filled) - 15_000);
+  return setup(await fx.handoffLine(async (fill) => (await setup(fill)).filled) - 15_000);
 }
 
 test("behind a deferred hand-off a population command is refused as waiting on the drain, and an input that throws no Signal still commits", async () => {
@@ -367,7 +367,7 @@ test("behind a deferred hand-off a population command is refused as waiting on t
     { refused: "host.population.handOffsWaiting" });
   assert.equal((await host.deliver(workflowId, fx.watchDelivery)).outcome, "committed", "the watcher's Message closes its wait");
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Catch"), "no hand-off was delivered");
-  assert.equal((await host.deliver("F", fx.fillerDelivery)).outcome, "committed");
+  await fx.freeHandoffRoom(population);
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Hold"), "the hand-off reached the receiver");
 });
 

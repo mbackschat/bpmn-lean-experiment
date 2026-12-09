@@ -307,7 +307,6 @@ export interface HandoffPrograms {
   readonly thrower: JsonValue;
   readonly receiver: JsonValue;
   readonly collector: JsonValue;
-  readonly filler: JsonValue;
 }
 
 /**
@@ -315,8 +314,7 @@ export interface HandoffPrograms {
  * loops back to it; *Watcher* throws *go* once *Task* completes while a parallel branch waits for the Message *watch* at
  * *Watch*; *Ticker* throws *go* each time its Timer *Tick* fires and loops back to it; *Thrower* throws *go* as it starts
  * and then holds its User Task *Held*; *Receiver* waits for *go*; *Collector* waits for *go* again each time it catches it,
- * so its *Catch* activation counts the Signals it received; *Filler* is the intermediate Message catch scenario, whose open Message wait holds
- * room at the ingress until a direct delivery closes it.
+ * so its *Catch* activation counts the Signals it received.
  */
 export function handoffPrograms(): Promise<HandoffPrograms> {
   handoffRead ??= readHandoffPrograms();
@@ -366,48 +364,43 @@ async function readHandoffPrograms(): Promise<HandoffPrograms> {
     <sequenceFlow id="f1" sourceRef="Start" targetRef="Merge" /><sequenceFlow id="f2" sourceRef="Merge" targetRef="Catch" />
     <sequenceFlow id="f3" sourceRef="Catch" targetRef="Merge" />
   </process>`)),
-    filler: withIdentityBound(await scenarioProgram("scenarios/intermediate-catch-message/process.bpmn"), 8_192),
   };
-}
-
-/**
- * `program` with instance identities of up to `bytes` UTF-8 bytes (`Bounds.instanceIdentityBytes`, OD14), which a
- * population holds a chain to: the filler's long identity is what makes its registration hold room.
- */
-function withIdentityBound(program: JsonValue, bytes: number): JsonValue {
-  const wire = program as { options: { bounds: Readonly<Record<string, JsonValue>> } };
-  return { ...wire, options: { ...wire.options, bounds: { ...wire.options.bounds, instanceIdentityBytes: bytes } } } as JsonValue;
 }
 
 /** The Workflow IDs of the hand-off witness's chains. */
 export interface HandoffChains {
   readonly emitter: string;
   readonly receiver: string;
-  readonly filler: string;
 }
 
-/** The filler's instance identity, within its program's raised bound: its registration holds about 10 KB at the ingress. */
-export const fillerInstanceId = `Filler_${"f".repeat(5_000)}`;
+/**
+ * The characters of the Message start name one filling deployment holds, which its current summary holds at the
+ * ingress byte for byte: two such deployments fill the room an admission may take, each program within the program bound.
+ */
+const fillChunk = 150_000;
+/** The room a smaller version of the first filling deployment frees: one 20 KB hand-off fits 15,000 bytes below the line with it, two do not. */
+const freedBytes = 10_000;
 
-/** The Message delivery that closes the filler's wait, which removes its registration. */
-export const fillerDelivery: JsonValue = {
-  kind: "deliver", commandId: "free-room",
-  occurrence: { processInstanceId: fillerInstanceId, elementId: "MessageCatch_ApprovalRequest", activation: 1 },
-  trigger: { kind: "message", channel: { kind: "operationMessage", interfaceId: "Interface_ProcessMessages",
-    interfaceOperationId: "Operation_ReceiveApprovalRequest", messageId: "Message_ApprovalRequest" } },
-};
+/** A process `Fill_<index>` started by Message `fill-<index>-` followed by `characters` characters. */
+const fillProgram = (index: number, characters: number): Promise<JsonValue> =>
+  cibProgram(handoffDocument(`<process id="Fill_${String(index)}" isExecutable="true">
+    <startEvent id="Start"><messageEventDefinition messageRef="Message_Fill" /></startEvent><endEvent id="End" />
+    <sequenceFlow id="f1" sourceRef="Start" targetRef="End" />
+  </process>`, `
+  <message id="Message_Fill" name="fill-${String(index)}-${"m".repeat(characters)}" />`));
 
 /**
- * Deploys the hand-off witness's programs to `population`, starts the receiver (from program `receiver`), the filler and
- * the emitter (`instanceId`, from program `emitter`) there, and registers one more deployment whose digest of `digest`
- * characters fills the ingress. Answers that filling deployment's answer.
+ * Deploys the hand-off witness's programs to `population`, starts the receiver (from program `receiver`) and the emitter
+ * (`instanceId`, from program `emitter`) there, and registers the filling deployments, whose current summaries hold
+ * `fill` characters of Message start names at the ingress (`fillChunk` each). Answers the last filling deployment's
+ * answer, or the first refusal.
  */
 export async function handoffPopulation(host: ProcessHost, population: PopulationHost, config: HostConfig, chains: HandoffChains,
-  digest: number, emitter: keyof Omit<HandoffPrograms, "receiver" | "collector" | "filler"> = "emitter",
+  fill: number, emitter: keyof Omit<HandoffPrograms, "receiver" | "collector"> = "emitter",
   receiver: "receiver" | "collector" = "receiver"): Promise<DeploymentAnswer> {
   const programs = await handoffPrograms();
   const deployments: number[] = [];
-  for (const [request, program] of [["emitter", programs[emitter]], ["receiver", programs[receiver]], ["filler", programs.filler]] as const) {
+  for (const [request, program] of [["emitter", programs[emitter]], ["receiver", programs[receiver]]] as const) {
     const answer = await population.registerDeployment({ deploymentRequestId: request, digest: request, program });
     assert.ok("deploymentId" in answer, `${request}: ${JSON.stringify(answer)}`);
     deployments.push(answer.deploymentId);
@@ -419,13 +412,29 @@ export async function handoffPopulation(host: ProcessHost, population: Populatio
     assert.equal((await host.hostView(workflowId)).halt, null, `${workflowId} registered`);
   };
   await start(chains.receiver, programs[receiver], deployments[1]!, "Receiver_1");
-  await start(chains.filler, programs.filler, deployments[2]!, fillerInstanceId);
   await start(chains.emitter, programs[emitter], deployments[0]!, instanceId);
-  return population.registerDeployment({ deploymentRequestId: "fill", digest: "d".repeat(digest), program: programs.filler });
+  let answer: DeploymentAnswer | null = null;
+  for (let index = 0, rest = fill; answer === null || ("deploymentId" in answer && rest > 0); index += 1) {
+    const characters = Math.min(fillChunk, rest);
+    rest -= characters;
+    answer = await population.registerDeployment({ deploymentRequestId: `fill-${String(index)}`, digest: `fill-${String(characters)}`,
+      program: await fillProgram(index, characters) });
+  }
+  return answer;
 }
 
-/** The longest filling digest the ingress still admits after `setup`: one character more is one carried byte more. */
-export async function handoffLine(setup: (digest: number) => Promise<DeploymentAnswer>): Promise<number> {
+/**
+ * Frees `freedBytes` of the room the filling deployments hold: a new version of the first, whose shorter Message start
+ * name its current summary holds instead.
+ */
+export async function freeHandoffRoom(population: PopulationHost): Promise<void> {
+  const answer = await population.registerDeployment({ deploymentRequestId: "fill-smaller", digest: "fill-smaller",
+    program: await fillProgram(0, fillChunk - freedBytes) });
+  assert.ok("deploymentId" in answer, `the smaller version: ${JSON.stringify(answer)}`);
+}
+
+/** The longest fill the ingress still admits after `setup`: one character more is one carried byte more. */
+export async function handoffLine(setup: (fill: number) => Promise<DeploymentAnswer>): Promise<number> {
   let low = 0;
   let high = 300_000;
   assert.ok("deploymentId" in await setup(low) && !("deploymentId" in await setup(high)));

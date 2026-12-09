@@ -39,8 +39,12 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   registerPopulation: { population: "p", registration: {} } as never,
   emitPopulation: { population: "p", reference: {}, handedBack: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", commandIds: ["command"] } },
-  startDeployment: { population: "p", deploymentId: 1, program: {} },
+  startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" } as never,
+  registerInShard: { population: "p", registration: { workflowId: "chain" }, admitsNew: true } as never,
+  readDeploymentRequest: { population: "p", deploymentRequestId: "request", record: null },
+  recordDeploymentRequest: { population: "p", record: { deploymentRequestId: "request", digest: "d", answer: { refused: "x" } } },
+  readDeployment: { population: "p", deploymentId: 1 },
 };
 
 /** The test's oracle bound on "settles": an Activity that ignores cancellation never does. */

@@ -69,3 +69,15 @@ export function deliveryUpdateId(deliveryId: string): string {
 export function emitUpdateId(reference: EmitReference, handedBack: string | null): string {
   return `emit:${sha256(canonicalJson([reference.workflowId, reference.commandId, handedBack]))}`;
 }
+
+/**
+ * The registry shard a chain's registration or a deployment request's record lives in, spread by the digest of its
+ * key, the chain's Workflow ID or the request identifier, so no address gathers its chains in one shard (HD2).
+ */
+export function registryShardOf(key: string, shards: number): number {
+  return Number.parseInt(sha256(canonicalJson(["registryShard", key])).slice(0, 8), 16) % shards;
+}
+
+export function registryShardWorkflowId(population: string, shard: number): string {
+  return `bpmn-registry-sha256:${sha256(canonicalJson(["populationRegistry", population, shard]))}`;
+}

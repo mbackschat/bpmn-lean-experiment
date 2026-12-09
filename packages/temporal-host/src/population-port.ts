@@ -50,6 +50,7 @@ import {
   publicationFormRefusal,
   reachOccurrence,
   refusesSignalVariables,
+  compactRegistryCurrent,
   compactRegistryCurrentIds,
   compactRegistryWith,
   emptyCompactRegistry,
@@ -352,6 +353,11 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     return { summary: toWire(summarized), key: summary.key, versions, registry: toWire(compactRegistryWith(compact, summarized)) };
   },
   currentDeployments: (registry) => compactRegistryCurrentIds(decode<CompactRegistry>(registry)),
+  currentSummary: (registry, deploymentId) => {
+    const summary = decode<CompactRegistry>(registry).current.find((held) => held.deploymentId === deploymentId);
+    return summary === undefined ? null : toWire(summary);
+  },
+  currentOf: (registry, key) => compactRegistryCurrent(decode<CompactRegistry>(registry), key)?.deploymentId ?? null,
   publicationRefusal: (registry, command) => {
     const issued = decode<Command>(command);
     if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");

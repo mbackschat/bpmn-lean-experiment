@@ -56,15 +56,13 @@ export function entryBytes<P, S, M>(port: PopulationPort<P, S, M>, entry: Wire):
 }
 
 /**
- * The largest stop entry a later receiver may need: its instance identity within a registered program's bound, which
- * every registration, population start and Call keeps (OD14), and its element or start event one of a registered
- * program's (`RegistryEntry.identifierBytes`). A fan-out cannot see every registration a sharded registry holds, so the
- * reserve reads the bound, never the identities registered.
+ * The largest stop entry a later receiver may need: its instance identity within the population's identity bound,
+ * which every registration, population start and Call keeps (OD14), and its element or start event one of a registered
+ * program's (`IngressState.identifierBytes`). A fan-out cannot see the registrations the shards hold, so the reserve
+ * reads the bound, never the identities registered.
  */
 export function stopRoom<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): number {
-  const identities = state.registry.reduce((longest, entry) => Math.max(longest, entry.identityBytes), 0);
-  const identifiers = state.registry.reduce((longest, entry) => Math.max(longest, entry.identifierBytes), 0);
-  return port.stopEntryBytes(identityCanonicalBytes(identities), identifiers);
+  return port.stopEntryBytes(identityCanonicalBytes(state.identityBytes), state.identifierBytes);
 }
 
 /**

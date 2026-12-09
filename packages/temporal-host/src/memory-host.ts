@@ -42,7 +42,6 @@ import { MemoryPopulation, type PopulationChain, type PopulationChains } from ".
 import { populationPort } from "./population-port.js";
 import {
   configurationConflict,
-  deploymentOf,
   populationCapacity,
   populationResult,
   registeredDeploymentIds,
@@ -178,8 +177,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         return answer;
       },
       deployment: async (deploymentRequestId): Promise<DeploymentAnswer | null> => {
-        const held = ingress();
-        return held === null ? null : deploymentOf(held, deploymentRequestId);
+        return this.#populations.get(name)?.driver.requested(deploymentRequestId) ?? null;
       },
       deployments: async (): Promise<readonly RegisteredDeployment[]> => {
         const held = this.#populations.get(name);

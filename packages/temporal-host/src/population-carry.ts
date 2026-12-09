@@ -8,6 +8,7 @@ import { CapacityBound, canonicalBytes, capacityCode, objectBytes } from "./capa
 import type { HostConfig } from "./host-contract.js";
 import type { IngressState, Phase, Queued } from "./population.js";
 import type { PopulationPort, Wire } from "./port.js";
+import { registryCapacity } from "./population-registry.js";
 
 /** The code of a registration, deployment, command or Timer start the ingress could no longer carry across Continue-As-New. */
 export const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
@@ -110,8 +111,15 @@ export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>,
 export function restingIngressBytes<M>(frame: IngressFrame, state: IngressState<M>): number {
   const released = releaseHandlers(state);
   const queue = released.current === null ? released.queue : [released.current.item, ...released.queue];
-  return argumentBytes(frame, canonicalBytes({ ...released, queue, current: null }));
+  return argumentBytes(frame, canonicalBytes({ ...released, queue, current: null, registered: registeredAtMost }));
 }
+
+/**
+ * The shards' counts at their widest, which the at-rest measure counts instead of the held ones: a shard's count changes
+ * without an admission (`withRegistered`), so its room is held from the start.
+ */
+const registeredAtMost = Array.from({ length: registryCapacity.shards },
+  () => ({ count: registryCapacity.registrations, version: Number.MAX_SAFE_INTEGER }));
 
 /** `state` carried whole, its item in flight included, with the ledger yielding as in `fittedAtRest`; `null` if impossible. */
 export function fittedIngress<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>): IngressState<M> | null {

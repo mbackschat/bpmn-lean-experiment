@@ -317,6 +317,10 @@ export interface PopulationPort<P, S, M> {
     { readonly refused: string };
   /** The current deployments' ordinals, in deploy order. */
   readonly currentDeployments: (registry: Wire) => readonly number[];
+  /** The registered summary of `deploymentId` when it is current for its key, else `null`. */
+  readonly currentSummary: (registry: Wire, deploymentId: number) => Wire | null;
+  /** The ordinal of the deployment current for `key`, `null` when none registered it. */
+  readonly currentOf: (registry: Wire, key: string) => number | null;
   /**
    * A publication's refusal when `publicationFormRefusal` refuses its form, or else `criteriaRefusal` its criteria under
    * the reading of any registered deployment, decided once for the command before any receiver or start is sought

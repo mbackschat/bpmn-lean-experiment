@@ -64,15 +64,14 @@ function inFlight(state: IngressState, entries: JsonValue): IngressState {
   const [item, ...queue] = state.queue;
   assert.ok(item !== undefined && item.kind === "emit");
   return { ...state, queue,
-    current: { item, ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0 } };
+    current: { item, ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0, summaries: [] } };
 }
 
 const settled = (state: IngressState) => population.answer(silent, frame, state, { kind: "settled" }, 1_000);
 
-/** An ingress at rest of exactly `bytes`, held by one registration. */
+/** An ingress at rest of exactly `bytes`, held by its compact registry, which only a deployment changes. */
 function restingAt(bytes: number): IngressState {
-  const held = (pad: number): IngressState => ({ ...population.emptyIngress,
-    registrations: [{ workflowId: `W${"x".repeat(pad)}`, processInstanceId: "I", deploymentId: 1, revision: 1, addresses: [] }] });
+  const held = (pad: number): IngressState => ({ ...population.emptyIngress, compact: "x".repeat(pad) });
   const state = held(bytes - ingressBytes(held(0)));
   assert.equal(ingressBytes(state), bytes);
   return state;
@@ -166,7 +165,7 @@ test("while the ingress rolls over, an admission is refused once the whole carry
   const machinePort = port({ machineWire: (machine: Wire) => machine });
   const window: IngressState = { ...population.emptyIngress, tickets: 1, current: { item, ordinal: 0, atMs: 0, command: null, view: null,
     phase: { kind: "fanOut", machine: "m".repeat(300_000), budget: 1, finish: { kind: "emit" },
-      answer: { growth: 0, entries: 0, listBytes: 0 }, spent: false }, routes: [], reached: 0 } };
+      answer: { growth: 0, entries: 0, listBytes: 0 }, spent: false }, routes: [], reached: 0, summaries: [] } };
   assert.notEqual(carry.fittedIngress(machinePort, frame, window), null, "the carry fits as the rollover begins");
   const command = { kind: "broadcast", payload: "p".repeat(50_000) };
   const fill = (admits: (candidate: IngressState) => boolean) => {
@@ -210,11 +209,14 @@ test("three repeats of a command whose answer filled the Query bound settle in o
 // inputs during the start. A refusal then answered the first, registered verdict and left the ordinal free, so the next
 // request would take it and find the started Workflow holding this program.
 test("a deployment the ingress no longer takes once its Workflow started is refused and still consumes its ordinal", () => {
-  const registry = port({ emptyRegistry: null, registerSummary: (_registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: null }) });
+  const registry = port({ emptyRegistry: null, currentOf: () => null,
+    // The compact registry holds the summary, as the kernel's does.
+    registerSummary: (registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: `${String(registry)}${String(summary)}` }) });
   const candidate = { summary: "s".repeat(1_000), identifierBytes: 1, identityBytes: 1 };
   const base = restingAt(admissible - 5_000);
-  const [first, deployed] = population.registerDeployment(registry, frame, base, "late", "d", candidate, 0);
-  assert.ok(first !== base && "deploymentId" in deployed, "the first evaluation registers it");
+  const first = population.registerDeployment(registry, frame, base, "late", "d", candidate, 0);
+  const deployed = first.answer;
+  assert.ok(first.state !== base && "deploymentId" in deployed, "the first evaluation registers it");
   // During the start, emits take the room the deployment needs.
   let filled = base;
   for (let index = 0; ; index += 1) {
@@ -223,15 +225,16 @@ test("a deployment the ingress no longer takes once its Workflow started is refu
     filled = offered.state;
   }
   const admits = () => true;
-  const [settled, answer] = population.startedDeployment(registry, frame, filled, "late", "d", candidate, 0, deployed.deploymentId, admits);
-  assert.deepEqual(answer, { refused: carry.ingressContinuationCode });
-  assert.equal(settled.deployments, deployed.deploymentId, "the started Workflow's ordinal is consumed");
-  assert.equal(population.deploymentOf(settled, "late"), null, "nothing was registered");
-  const [, next] = population.registerDeployment(registry, frame, { ...settled, queue: [] }, "next", "n", candidate, 0);
+  const settled = population.startedDeployment(registry, frame, filled, "late", "d", candidate, 0, deployed.deploymentId, admits);
+  assert.deepEqual(settled.answer, { refused: carry.ingressContinuationCode });
+  assert.equal(settled.state.deployments, deployed.deploymentId, "the started Workflow's ordinal is consumed");
+  assert.deepEqual([settled.record, settled.summary], [null, null], "nothing was registered or recorded");
+  assert.deepEqual(population.registeredDeploymentIds(settled.state), [], "the consumed ordinal names no deployment");
+  const next = population.registerDeployment(registry, frame, { ...settled.state, queue: [] }, "next", "n", candidate, 0).answer;
   assert.ok("deploymentId" in next && next.deploymentId === deployed.deploymentId + 1, "the next request takes a fresh ordinal");
   const rolling = population.startedDeployment(registry, frame, base, "late", "d", candidate, 0, deployed.deploymentId, () => false);
-  assert.deepEqual(rolling[1], { refused: carry.ingressContinuationCode }, "one the rolling Run could not carry is refused alike");
-  assert.equal(rolling[0].deployments, deployed.deploymentId);
+  assert.deepEqual(rolling.answer, { refused: carry.ingressContinuationCode }, "one the rolling Run could not carry is refused alike");
+  assert.equal(rolling.state.deployments, deployed.deploymentId);
   const taken = population.startedDeployment(registry, frame, base, "late", "d", candidate, 0, deployed.deploymentId, admits);
-  assert.deepEqual(taken, [first, deployed], "one that still fits is registered as first answered");
+  assert.deepEqual(taken, first, "one that still fits is registered as first answered");
 });

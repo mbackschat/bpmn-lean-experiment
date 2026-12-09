@@ -1,12 +1,12 @@
 /**
  * The Workflow bundle's entry: Temporal registers every exported function as a Workflow type, so this module exports
  * exactly the process Workflow, under `protocol.workflowType`, the population ingress, under
- * `populationIngressWorkflowType`, the deployment Workflow, under `deploymentWorkflowType`, and a Timer start's firing
- * Workflow, under `timerFiringWorkflowType`.
+ * `populationIngressWorkflowType`, the deployment Workflow, under `deploymentWorkflowType`, a registry shard, under
+ * `registryShardWorkflowType`, and a Timer start's firing Workflow, under `timerFiringWorkflowType`.
  */
 import { kernelPort } from "./kernel-port.js";
-import type { CommandAnswer, DeploymentArgs, PopulationIngressArgs, TimerFiringArgs } from "./population-contract.js";
-import { createRunDeployment, createRunPopulationIngress } from "./population-ingress.js";
+import type { CommandAnswer, DeploymentArgs, PopulationIngressArgs, RegistryShardArgs, TimerFiringArgs } from "./population-contract.js";
+import { createRunDeployment, createRunPopulationIngress, createRunRegistryShard } from "./population-ingress.js";
 import { populationPort } from "./population-port.js";
 import type { ProcessResult, RunProcessArgs } from "./protocol.js";
 import { fireTimerStart } from "./timer-firing.js";
@@ -15,6 +15,7 @@ import { createRunProcess } from "./workflow-host.js";
 const run = createRunProcess(kernelPort, populationPort);
 const populationIngress = createRunPopulationIngress(kernelPort, populationPort);
 const deployment = createRunDeployment(kernelPort, populationPort);
+const registryShard = createRunRegistryShard();
 
 export async function runPopulationIngress(args: PopulationIngressArgs): Promise<void> {
   return populationIngress(args);
@@ -22,6 +23,10 @@ export async function runPopulationIngress(args: PopulationIngressArgs): Promise
 
 export async function runDeployment(args: DeploymentArgs): Promise<void> {
   return deployment(args);
+}
+
+export async function runRegistryShard(args: RegistryShardArgs): Promise<void> {
+  return registryShard(args);
 }
 
 export async function runTimerStartFiring(args: TimerFiringArgs): Promise<CommandAnswer> {

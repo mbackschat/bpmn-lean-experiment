@@ -14,11 +14,14 @@ import type {
   IngressState,
 } from "./population.js";
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { DeploymentRequestRecord, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
 export const populationIngressWorkflowType = "runPopulationIngress";
 /** The Workflow type that holds one registered deployment's program and answers Queries over it. */
 export const deploymentWorkflowType = "runDeployment";
+/** The Workflow type of one registry shard of a population (`population-registry.ts`). */
+export const registryShardWorkflowType = "runRegistryShard";
 /** The Workflow type a Timer start's Schedule action starts: it fires one occurrence through the population. */
 export const timerFiringWorkflowType = "runTimerStartFiring";
 
@@ -39,11 +42,21 @@ export interface PopulationIngressArgs {
   readonly carried: IngressState<Wire> | null;
 }
 
+/** `summary` is the deployment's registered summary, which a retired deployment's readers fetch from it. */
 export interface DeploymentArgs {
   readonly population: string;
   readonly deploymentId: number;
   readonly program: JsonValue;
+  readonly summary: Wire;
 }
+
+/** One registry shard's argument; `carried` its state across Continue-As-New. */
+export interface RegistryShardArgs {
+  readonly population: string;
+  readonly shard: number;
+  readonly carried: RegistryShardState | null;
+}
+
 
 /** A registered deployment: its deploy ordinal and the program it was registered with. */
 export interface RegisteredDeployment {
@@ -185,6 +198,42 @@ export interface StartDeploymentRequest {
   readonly population: string;
   readonly deploymentId: number;
   readonly program: JsonValue;
+  readonly summary: Wire;
+}
+
+/** A registration a shard applies: `admitsNew` whether the population's count takes a new chain. */
+export interface ShardRegistrationRequest {
+  readonly population: string;
+  readonly registration: ChainRegistration;
+  readonly admitsNew: boolean;
+}
+
+/** A shard's answer to a registration, beside the shard the registration's Workflow ID spreads to. */
+export interface RegisteredInShard extends ShardRegistered {
+  readonly shard: number;
+}
+
+/** A deployment request's record in its shard and the refusal a new record would meet there (`shardRequestRoom`). */
+export interface DeploymentRequestLookup {
+  readonly known: DeploymentRequestRecord | null;
+  readonly room: string | null;
+}
+
+/** `record` is the record a new request would leave, whose room the shard reports, `null` for none. */
+export interface DeploymentRequestRead {
+  readonly population: string;
+  readonly deploymentRequestId: string;
+  readonly record: DeploymentRequestRecord | null;
+}
+
+export interface DeploymentRequestWrite {
+  readonly population: string;
+  readonly record: DeploymentRequestRecord;
+}
+
+export interface DeploymentRead {
+  readonly population: string;
+  readonly deploymentId: number;
 }
 
 /**
@@ -217,6 +266,13 @@ export interface PopulationActivities {
   /** Hands a chain's deferred emits back; a chain that no longer exists needs no wake. */
   readonly wakePopulationEmit: (request: WakeRequest) => Promise<void>;
   readonly startDeployment: (request: StartDeploymentRequest) => Promise<void>;
+  /** Applies a chain's registration in its registry shard, starting the shard if none runs. */
+  readonly registerInShard: (request: ShardRegistrationRequest) => Promise<RegisteredInShard>;
+  /** A deployment request's record and room in its shard. */
+  readonly readDeploymentRequest: (request: DeploymentRequestRead) => Promise<DeploymentRequestLookup>;
+  readonly recordDeploymentRequest: (request: DeploymentRequestWrite) => Promise<void>;
+  /** A deployment's registered summary, `null` when its Workflow holds none. */
+  readonly readDeployment: (request: DeploymentRead) => Promise<Wire | null>;
   /** Submits a firing's `timerStart` and returns the population's answer to it. */
   readonly fireTimerStart: (request: TimerFiringRequest) => Promise<CommandAnswer>;
 }

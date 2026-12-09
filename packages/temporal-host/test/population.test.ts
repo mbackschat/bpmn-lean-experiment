@@ -38,8 +38,6 @@ type IngressState = import("../src/population.ts").IngressState<Wire>;
 const advance = (kernel: PopulationPort<never, never, Wire>, state: IngressState, atMs: number) => population.advance(kernel, frame, state, atMs);
 const answerWith = (kernel: PopulationPort<never, never, Wire>, state: IngressState, given: import("../src/population.ts").Answer) =>
   population.answer(kernel, frame, state, given, populationCapacity.receivers);
-const register = (state: IngressState, registration: import("../src/population.ts").ChainRegistration) =>
-  population.register(frame, state, registration);
 const registerDeployment = (kernel: PopulationPort<never, never, Wire>, state: IngressState, ...rest: [string, string,
   import("../src/population.ts").DeploymentCandidate, number]) => population.registerDeployment(kernel, frame, state, ...rest);
 /** A command accepted for the queue, as `[state, ticket]`, or `[state, null]` when the ingress refused it. */
@@ -123,69 +121,46 @@ test("a full queue refuses a command before acceptance, and an emit is not count
     "a repeated emit is one hand-off");
 });
 
-test("a new chain beyond the registration count is refused, whatever it would carry", () => {
-  const address = { occurrence: occurrence(0), signal: { name: "S" } };
-  // Held directly: at this count the registrations alone exceed the continuation bound, so registering them one by one
-  // stops at that bound first (`host.capacity.continuation`), and the count is checked before any measure.
-  const registrations = Array.from({ length: populationCapacity.registrations }, (_, index) =>
-    ({ workflowId: `W${String(index)}`, processInstanceId: `I${String(index)}`, deploymentId: 1, revision: 1, addresses: [address] }));
-  const state: IngressState = { ...emptyIngress, registrations };
-  assert.equal(register(state, { workflowId: "Wnew", processInstanceId: "Inew", deploymentId: 1, revision: 1, addresses: [address] })[1],
-    population.registrationCapacityCode);
-});
-
-test("a registration that would leave no room for an answer under the continuation bound is refused; one exactly at it is held", () => {
-  const address = { occurrence: occurrence(0), signal: { name: "S" } };
-  const registration = (index: number, workflowId = `W${String(index)}`) =>
-    ({ workflowId, processInstanceId: `I${String(index)}`, deploymentId: 1, revision: 1, addresses: [address] });
-  const bytes = (state: IngressState) => carry.restingIngressBytes(frame, state);
-  // What an admission may fill: the continuation bound less the room the answer in flight may take.
-  const bound = chainCapacity.continuationBytes - carry.answerReserve(frame);
-  const deployed: IngressState = { ...emptyIngress, registry: [{ deploymentRequestId: "r", digest: "d", deploymentId: 1,
-    answer: { deploymentId: 1, versions: [], deployedAtMs: 0 }, key: "k", summary: "s", identifierBytes: 8, identityBytes: 4_096 }] };
-  const entry = bytes({ ...deployed, registrations: [registration(0)] }) - bytes(deployed);
-  // Longer ordinals widen later entries by up to eight bytes.
-  const count = Math.floor((bound - bytes(deployed)) / (entry + 9)) - 1;
-  const base: IngressState = { ...deployed, registrations: Array.from({ length: count }, (_, index) => registration(index)) };
-  const unpadded = bytes({ ...base, registrations: [...base.registrations, registration(count, "W")] });
-  const fits = registration(count, `W${"x".repeat(bound - unpadded)}`);
-  const [held, refusal] = register(base, fits);
-  assert.equal(refusal, null);
-  assert.equal(bytes(held), bound, "exact fit");
-  const [unchanged, over] = register(base, { ...fits, workflowId: `${fits.workflowId}x` });
-  assert.ok(unchanged === base, "a refused registration leaves the ingress as it was");
-  assert.equal(over, carry.ingressContinuationCode);
-  assert.equal(register(held, { ...fits, revision: 2 })[1], null, "a held chain keeps its addresses at a later revision");
-  const [cleared] = register(held, { ...fits, revision: 2, addresses: [] });
-  assert.equal(cleared.registrations.length, count);
-  const [stale] = register(cleared, { ...registration(1), revision: 0, addresses: [] });
-  assert.equal(stale, cleared, "an earlier revision never overwrites a later one");
-});
-
 test("a deployment request answers once, conflicts with other content, and supersedes its key's consumed Timer starts", () => {
+  // A compact registry of [key, deploymentId] pairs, the last of a key its current deployment.
+  const held = (registry: Wire) => (registry ?? []) as [string, number][];
   const kernel = port({
-    registerSummary: (_registry, deploymentId, candidate) => ({ summary: candidate, key: String(candidate), versions: [[String(candidate), deploymentId]], registry: null }),
+    registerSummary: (registry, deploymentId, candidate) => ({ summary: candidate, key: String(candidate),
+      versions: [[String(candidate), deploymentId]], registry: [...held(registry), [String(candidate), deploymentId]] }),
+    currentOf: (registry, key) => held(registry).findLast(([heldKey]) => heldKey === key)?.[1] ?? null,
   });
+  const orders = { summary: "Orders", identifierBytes: 8, identityBytes: 8 };
   let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [{ deploymentId: 1, startEvent: "T", watermark: 60_000, above: [] }] };
-  const [first, deployed] = registerDeployment(kernel, state, "r1", "d1", { summary: "Orders", identifierBytes: 8, identityBytes: 8 }, 0);
+  // As the ingress registers a request: its shard's record, if any, answers it; otherwise the ingress decides.
+  let records: import("../src/population-registry.ts").DeploymentRequestRecord[] = [];
+  const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population.ts").DeploymentCandidate, atMs: number) => {
+    const known = records.find((record) => record.deploymentRequestId === deploymentRequestId) ?? null;
+    const registered = population.requestAnswered(state, digest, registerDeployment(kernel, state, deploymentRequestId, digest, candidate, atMs), known, null);
+    state = registered.state;
+    if (registered.record !== null) records = [...records, registered.record];
+    return registered.answer;
+  };
+  const deployed = deploy("r1", "d1", orders, 0);
   assert.deepEqual(deployed, { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 });
-  assert.deepEqual(registerDeployment(kernel, first, "r1", "d1", { summary: "Orders", identifierBytes: 8, identityBytes: 8 }, 5)[1], deployed);
-  assert.deepEqual(registerDeployment(kernel, first, "r1", "other", { summary: "Orders", identifierBytes: 8, identityBytes: 8 }, 5)[1], { refused: population.deploymentRequestConflictCode });
-  const [refused, refusal] = registerDeployment(kernel, first, "r2", "d2", { refused: "deployment.messageStartName" }, 5);
+  const first = state;
+  assert.deepEqual(deploy("r1", "d1", orders, 5), deployed);
+  assert.deepEqual(deploy("r1", "other", orders, 5), { refused: population.deploymentRequestConflictCode });
+  assert.equal(state, first, "a repeated request changes nothing");
+  const refusal = deploy("r2", "d2", { refused: "deployment.messageStartName" }, 5);
   assert.deepEqual(refusal, { refused: "deployment.messageStartName" });
-  state = refused;
   assert.equal(state.deployments, 2, "a refused deployment takes its ordinal");
+  assert.deepEqual(population.registeredDeploymentIds(state), [1]);
   assert.equal(state.timers.length, 1);
-  const [redeployed, again] = registerDeployment(kernel, state, "r3", "d3", { summary: "Orders", identifierBytes: 8, identityBytes: 8 }, 10);
-  assert.deepEqual(again, { deploymentId: 3, versions: [["Orders", 3]], deployedAtMs: 10 });
-  assert.deepEqual(population.deploymentOf(redeployed, "r2"), refusal);
-  assert.equal(population.deploymentOf(redeployed, "never"), null);
-  assert.deepEqual(redeployed.timers, [], "a superseded deployment's occurrences can never decide a verdict again");
+  assert.deepEqual(deploy("r3", "d3", orders, 10), { deploymentId: 3, versions: [["Orders", 3]], deployedAtMs: 10 });
+  assert.deepEqual(deploy("r2", "d2", { refused: "deployment.messageStartName" }, 15), refusal, "a refused request answers alike");
+  assert.deepEqual(records.map((record) => record.deploymentRequestId), ["r1", "r2", "r3"]);
+  assert.deepEqual(state.timers, [], "a superseded deployment's occurrences can never decide a verdict again");
 });
 
 test("a Timer start firing that would add an entry past the ledger's capacity is refused", () => {
   const view: CommandView = { kind: "timerStart", commandId: "fire", deploymentId: 1, startEvent: "T", dueMs: 60_000 };
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null });
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null, currentSummary: () => "summary",
+    nextTimerOccurrence: () => null });
   // One start's watermark and the occurrences consumed past it fill the ledger; the firing would list one more.
   const timers = [{ deploymentId: 1, startEvent: "T", watermark: null,
     above: Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1) }];
@@ -309,7 +284,8 @@ test("a chain a population delivery steps keeps the registration that delivery m
     chains.set("I", { deploymentId: 1, program, state });
     memory.committed("I", 1, program, state, stimulus.commandId);
   }
-  const addresses = () => memory.ingress.registrations.find((registration) => registration.workflowId === "I")?.addresses.length;
+  const addresses = () => memory.shards.flatMap((shard) => shard.registrations)
+    .find((registration) => registration.workflowId === "I")?.addresses.length;
   assert.equal(addresses(), 1, "the correlated catch waits alone");
   const answer = answerOf(memory.command("p", "publish", {
     kind: "publish", commandId: "p", address: { channel }, variables: [], mode: "executionsOnly",

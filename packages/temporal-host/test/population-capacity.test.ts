@@ -136,10 +136,10 @@ test("a chain registering an identity past its deployment's bound is refused wit
   };
   startAs("x".repeat(bound));
   assert.equal(memory.halts.get("x".repeat(bound)), undefined);
-  assert.equal(memory.ingress.registrations.length, 1);
+  assert.equal(population.registeredChains(memory.ingress), 1);
   startAs("é".repeat(Math.ceil((bound + 1) / 2)));
   assert.equal(memory.halts.get("é".repeat(Math.ceil((bound + 1) / 2))), population.instanceIdentityBoundCode);
-  assert.equal(memory.ingress.registrations.length, 1, "the refused chain holds no registration");
+  assert.equal(population.registeredChains(memory.ingress), 1, "the refused chain holds no registration");
 });
 
 test("the fan-out's stop reserve is the entry of an identity at the deployments' bound, however short the registered ones", async () => {
@@ -150,4 +150,26 @@ test("the fan-out's stop reserve is the entry of an identity at the deployments'
   // Escaping makes a control character six bytes of canonical JSON: the most UTF-8 bytes of identity can take.
   const reserve = binding.populationPort.stopEntryBytes(6 * identityBound(signalled) + 2, identifiers);
   assert.equal(answer.stopRoom(binding.populationPort, memory.ingress), reserve);
+});
+
+/** A process `id` that starts and ends at once. */
+const plainXml = (id: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:process id="${id}" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`;
+
+// The ingress holds each key's current summary, not one per deployment, so versions of a few keys reach the count; the
+// retired versions' summaries live in their deployment Workflows.
+test("the 4,097th deployment of a population is refused with the deployment count's code, whatever room is left", async () => {
+  const memory = hourlyPopulation(frame.continuationBytes);
+  const programs = [await program(plainXml("Orders")), await program(plainXml("Invoices"))];
+  for (let index = 0; index < populationCapacity.deployments; index += 1) {
+    const answer = memory.deploy(`r${String(index)}`, "d", programs[index % 2]!, index);
+    assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer)}`);
+  }
+  assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
+  assert.deepEqual(memory.deploy("over", "d", programs[0]!, populationCapacity.deployments), { refused: population.deploymentCapacityCode });
+  assert.deepEqual(memory.requested("r0"), { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 }, "the first request answers again");
 });

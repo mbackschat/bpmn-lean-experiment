@@ -13,11 +13,13 @@ import type { CommandResult } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
 import type { EffectResult, JsonValue, MessageScan, ReachOutcome, Wire } from "./port.js";
+import type { DeploymentRequestRecord, LookupPage, RegistryLookup, ShardRegistered } from "./population-registry.js";
 import type {
   ChainRegistration,
   ChainSignalAnswer,
   DeploymentAnswer,
   DeploymentRequest,
+  DeploymentRequestLookup,
   EmitReference,
   EmitVerdict,
   EmitWake,
@@ -26,6 +28,7 @@ import type {
   PopulationCommandRequest,
   PopulationDelivery,
   PopulationStartAnswer,
+  ShardRegistrationRequest,
   SignalQuestion,
 } from "./population-contract.js";
 
@@ -78,14 +81,24 @@ export const populationCommandUpdate = defineUpdate<PopulationCommandOutcome, [P
 export const populationEmitUpdate = defineUpdate<EmitVerdict, [EmitReference]>("emit");
 /** A command's recorded answer, `{kind: "pending"}` while queued or in flight, `{kind: "unknown"}` otherwise. */
 export const populationResultQuery = defineQuery<JsonValue, [commandId: string]>("populationResult");
-/** The answer a deployment request received, `null` for a request never registered. */
-export const populationDeploymentQuery = defineQuery<DeploymentAnswer | null, [deploymentRequestId: string]>("deployment");
 /** The deploy ordinals of the registered deployments, in deploy order. */
 export const populationDeploymentsQuery = defineQuery<readonly number[]>("deployments");
 /** How many commands and hand-offs the ingress has queued or in flight. */
 export const populationBacklogQuery = defineQuery<number>("populationBacklog");
 
 export const deploymentProgramQuery = defineQuery<JsonValue>("program");
+/** The deployment's registered summary (`DeploymentArgs.summary`). */
+export const deploymentSummaryQuery = defineQuery<Wire>("summary");
+
+/** A chain's registration in its registry shard. */
+export const registryRegisterUpdate = defineUpdate<ShardRegistered, [Omit<ShardRegistrationRequest, "population">]>("registryRegister");
+/** A deployment request's record; a record of the request already held is kept. */
+export const registryRecordUpdate = defineUpdate<void, [DeploymentRequestRecord]>("registryRecord");
+/** One page of the chains a lookup finds in the shard, from registration `from` on. */
+export const registryLookupQuery = defineQuery<LookupPage, [lookup: RegistryLookup, from: number]>("registryLookup");
+/** A deployment request's record and the room a new `record` would find (`shardRequestRoom`). */
+export const registryRequestQuery =
+  defineQuery<DeploymentRequestLookup, [deploymentRequestId: string, record: DeploymentRequestRecord | null]>("registryRequest");
 export const deploymentSignalStartsQuery =
   defineQuery<Readonly<{ receivers: readonly Wire[]; refusesVariables: boolean }>, [address: Wire, variables: Wire]>("startReceivers");
 export const deploymentMessageStartsQuery = defineQuery<readonly (readonly [string, Wire])[], [message: Wire]>("messageStartCandidates");

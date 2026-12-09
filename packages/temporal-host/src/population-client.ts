@@ -19,6 +19,8 @@ import {
   populationCommandDigest,
   populationCommandUpdateId,
   populationIngressWorkflowId,
+  registryShardOf,
+  registryShardWorkflowId,
 } from "./population-address.js";
 import {
   populationIngressWorkflowType,
@@ -31,15 +33,16 @@ import {
   type RegisteredDeployment,
 } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
+import { registryCapacity } from "./population-registry.js";
 import type { PopulationHost } from "./process-port.js";
 import {
   deploymentProgramQuery,
   populationBacklogQuery,
   populationCommandUpdate,
-  populationDeploymentQuery,
   populationDeploymentsQuery,
   populationResultQuery,
   registerDeploymentUpdate,
+  registryRequestQuery,
   rejectionType,
 } from "./protocol.js";
 
@@ -78,10 +81,16 @@ export class PopulationClient implements PopulationHost {
     }));
   }
 
-  /** The answer a deployment request received, `null` when it was never registered or no ingress runs. */
+  /**
+   * The answer a deployment request received, which its registry shard records, `null` when it was never registered or
+   * its shard never started.
+   */
   async deployment(deploymentRequestId: string): Promise<DeploymentAnswer | null> {
     try {
-      return await this.ingress().query(populationDeploymentQuery, deploymentRequestId);
+      const shard = registryShardOf(deploymentRequestId, registryCapacity.shards);
+      const read = await this.client.workflow.getHandle(registryShardWorkflowId(this.population, shard))
+        .query(registryRequestQuery, deploymentRequestId, null);
+      return read.known?.answer ?? null;
     } catch (error) {
       if (error instanceof WorkflowNotFoundError) return null;
       throw error;

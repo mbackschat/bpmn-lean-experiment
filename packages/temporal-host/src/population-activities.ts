@@ -20,17 +20,22 @@ import {
   emitUpdateId,
   populationIngressWorkflowId,
   processInstanceWorkflowId,
+  registryShardOf,
+  registryShardWorkflowId,
 } from "./population-address.js";
 import { PopulationClient } from "./population-client.js";
 import {
   deploymentWorkflowType,
+  registryShardWorkflowType,
   type Answer,
   type DeploymentArgs,
   type HeldIntents,
   type PopulationActivities,
   type PopulationIngressArgs,
+  type RegistryShardArgs,
   type ScanRequest,
 } from "./population-contract.js";
+import { emptyShard, lookupAll, registryCapacity, shardRequestRoom, type RegistryLookup } from "./population-registry.js";
 import { readPages } from "./capacity.js";
 import { drainingCodes } from "./population.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
@@ -39,6 +44,7 @@ import {
   deploymentMessageStartsQuery,
   deploymentProgramQuery,
   deploymentSignalStartsQuery,
+  deploymentSummaryQuery,
   emitSettledUpdate,
   emitWakeUpdate,
   pendingIntentsQuery,
@@ -49,6 +55,10 @@ import {
   populationSignalQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
+  registryLookupQuery,
+  registryRecordUpdate,
+  registryRegisterUpdate,
+  registryRequestQuery,
 } from "./protocol.js";
 
 type Ingress = (args: PopulationIngressArgs) => Promise<void>;
@@ -79,6 +89,29 @@ function ingress(client: Client, population: string) {
 }
 
 type ScanAction = ScanRequest["action"];
+type RegistryShard = (args: RegistryShardArgs) => Promise<void>;
+
+function shardHandle(client: Client, population: string, shard: number) {
+  return client.workflow.getHandle<RegistryShard>(registryShardWorkflowId(population, shard));
+}
+
+/** The registry shard `key` spreads to, started if none runs, for an Update. */
+function shardStart(client: Client, population: string, key: string, taskQueue: string): WithStartWorkflowOperation<RegistryShard> {
+  const shard = registryShardOf(key, registryCapacity.shards);
+  return new WithStartWorkflowOperation<RegistryShard>(registryShardWorkflowType, {
+    workflowId: registryShardWorkflowId(population, shard), taskQueue, workflowIdConflictPolicy: "USE_EXISTING",
+    args: [{ population, shard, carried: null }],
+  });
+}
+
+/** Every chain `lookup` finds across the registry shards, a page at a time; a shard that never started holds none. */
+async function lookupChains(client: Client, population: string, lookup: RegistryLookup): Promise<readonly string[]> {
+  const shards = await Promise.all(Array.from({ length: registryCapacity.shards }, async (_, shard) => {
+    const handle = shardHandle(client, population, shard);
+    return await unlessGone(() => lookupAll((from) => handle.query(registryLookupQuery, lookup, from))) ?? [];
+  }));
+  return shards.flat();
+}
 
 async function scan(client: Client, population: string, action: ScanAction): Promise<Answer> {
   const chain = (workflowId: string) => client.workflow.getHandle(workflowId);
@@ -87,7 +120,7 @@ async function scan(client: Client, population: string, action: ScanAction): Pro
     case "scanSignal": {
       const question = { address: action.address, emitter: action.emitter };
       const [chains, starts] = await Promise.all([
-        Promise.all(action.chains.map(async (workflowId) => {
+        Promise.all((await lookupChains(client, population, action.lookup)).map(async (workflowId) => {
           const answered = await unlessGone(() => chain(workflowId).query(populationSignalQuery, question));
           return answered === null
             ? { workflowId, instanceId: null, receivers: [], refusesVariables: false }
@@ -102,7 +135,7 @@ async function scan(client: Client, population: string, action: ScanAction): Pro
       return { kind: "signalScan", chains, starts };
     }
     case "scanMessage": {
-      const chains = await Promise.all(action.chains.map(async (workflowId) => {
+      const chains = await Promise.all((await lookupChains(client, population, action.lookup)).map(async (workflowId) => {
         const scan = await unlessGone(() => chain(workflowId).query(populationMessageQuery, action.publication));
         return { workflowId, scan: scan ?? { kind: "receivers", receivers: [] } as const };
       }));
@@ -110,14 +143,20 @@ async function scan(client: Client, population: string, action: ScanAction): Pro
     }
     case "scanMessageStarts": {
       const starts = await Promise.all(action.deployments.map(async (deploymentId) => {
-        const candidates = await deployment(deploymentId).query(deploymentMessageStartsQuery, action.message);
-        return { deploymentId, candidates };
+        const [candidates, summary] = await Promise.all([
+          deployment(deploymentId).query(deploymentMessageStartsQuery, action.message), deployment(deploymentId).query(deploymentSummaryQuery),
+        ]);
+        return { deploymentId, summary, candidates };
       }));
       return { kind: "messageStarts", starts };
     }
     case "scanConditionalStarts": {
-      const starts = await Promise.all(action.deployments.map(async (deploymentId) =>
-        ({ deploymentId, startEvents: await deployment(deploymentId).query(deploymentConditionalStartsQuery) })));
+      const starts = await Promise.all(action.deployments.map(async (deploymentId) => {
+        const [startEvents, summary] = await Promise.all([
+          deployment(deploymentId).query(deploymentConditionalStartsQuery), deployment(deploymentId).query(deploymentSummaryQuery),
+        ]);
+        return { deploymentId, summary, startEvents };
+      }));
       return { kind: "conditionalStarts", starts };
     }
   }
@@ -163,6 +202,10 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     wakePopulationEmit: settling(activities.wakePopulationEmit),
     startDeployment: settling(activities.startDeployment),
     fireTimerStart: settling(activities.fireTimerStart),
+    registerInShard: settling(activities.registerInShard),
+    readDeploymentRequest: settling(activities.readDeploymentRequest),
+    recordDeploymentRequest: settling(activities.recordDeploymentRequest),
+    readDeployment: settling(activities.readDeployment),
   };
 }
 
@@ -226,7 +269,7 @@ export function createPopulationActivities(): PopulationActivities {
     startDeployment: async (request) => {
       const { client, info } = Context.current();
       const args: DeploymentArgs = {
-        population: request.population, deploymentId: request.deploymentId, program: request.program,
+        population: request.population, deploymentId: request.deploymentId, program: request.program, summary: request.summary,
       };
       try {
         await client.workflow.start<(args: DeploymentArgs) => Promise<void>>(deploymentWorkflowType, {
@@ -237,6 +280,29 @@ export function createPopulationActivities(): PopulationActivities {
         if (!(error instanceof WorkflowExecutionAlreadyStartedError)) throw error;
       }
     },
+    registerInShard: async (request) => {
+      const { client, info } = Context.current();
+      const outcome = await client.workflow.executeUpdateWithStart(registryRegisterUpdate, {
+        args: [{ registration: request.registration, admitsNew: request.admitsNew }],
+        startWorkflowOperation: shardStart(client, request.population, request.registration.workflowId, info.taskQueue),
+      });
+      return { ...outcome, shard: registryShardOf(request.registration.workflowId, registryCapacity.shards) };
+    },
+    readDeploymentRequest: async (request) => {
+      const { client } = Context.current();
+      const shard = registryShardOf(request.deploymentRequestId, registryCapacity.shards);
+      const read = await unlessGone(() => shardHandle(client, request.population, shard)
+        .query(registryRequestQuery, request.deploymentRequestId, request.record));
+      return read ?? { known: null, room: request.record === null ? null : shardRequestRoom(emptyShard, request.record) };
+    },
+    recordDeploymentRequest: async (request) => {
+      const { client, info } = Context.current();
+      await client.workflow.executeUpdateWithStart(registryRecordUpdate, {
+        args: [request.record], startWorkflowOperation: shardStart(client, request.population, request.record.deploymentRequestId, info.taskQueue),
+      });
+    },
+    readDeployment: async (request) => unlessGone(() => Context.current().client.workflow
+      .getHandle(deploymentWorkflowId(request.population, request.deploymentId)).query(deploymentSummaryQuery)),
     fireTimerStart: async (request) => {
       const { client, info } = Context.current();
       const population = new PopulationClient(client, info.taskQueue, request.population, request.config);

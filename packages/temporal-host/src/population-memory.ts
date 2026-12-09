@@ -5,26 +5,36 @@
  * The chains live in the caller's store (`PopulationChains`), so a host that keeps its own chains shares them.
  *
  * Every receiver steps at the time the caller runs the driver at, the host's choice of receiver time
- * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)).
+ * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). Its registry shards and
+ * deployment summaries are held here as the shard and deployment Workflows hold them.
  */
 import {
   admitWaiting,
+  admitsNewRegistration,
   advance,
   answer,
   deploymentCandidate,
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
-  register,
   registerDeployment,
+  registrationCapacityCode,
+  registrationRefusal,
+  requestAnswered,
   sameEmit,
   takeAnswer,
+  withRegistered,
   type Action,
   type Answer,
   type DeploymentAnswer,
   type EmitReference,
   type IngressState,
 } from "./population.js";
+import { registryShardOf } from "./population-address.js";
+import {
+  emptyShard, registryCapacity, shardLookupAll, shardRecord, shardRegister, shardRequest, shardRequestRoom,
+  type RegistryLookup, type RegistryShardState,
+} from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
 import type { UnsettledEmit } from "./population-contract.js";
 import type { HostView, JsonValue, PopulationPort, ReachOutcome, Wire } from "./port.js";
@@ -63,9 +73,16 @@ export function heldChains<P, S>(chains: Map<string, PopulationChain<P, S>>): Po
 /** The kernel status name of a running instance (`Kernel.Publish.statusName`). */
 const running = "running";
 
+/** The registry shard a key spreads to: by its digest, as the Activities spread it (`registryShardOf`). */
+export type RegistrySpread = (key: string) => number;
+
 export class MemoryPopulation<P, S, M> {
   ingress: IngressState<M> = emptyIngress;
   readonly programs = new Map<number, P>();
+  /** Each deployment's registered summary, as its deployment Workflow holds it. */
+  private readonly summaries = new Map<number, Wire>();
+  /** The registry shards, as their Workflows hold them. */
+  readonly shards: RegistryShardState[] = Array.from({ length: registryCapacity.shards }, () => emptyShard);
   /** Each chain's registration revision, which orders its registrations as a chain's publication revision does. */
   private readonly revisions = new Map<string, number>();
   /** Each population start's outcome by its chain, which a repeated start of the identity answers again. */
@@ -87,16 +104,36 @@ export class MemoryPopulation<P, S, M> {
     private readonly frame: IngressFrame,
     /** The Workflow ID of the chain a population start makes for an instance identity. */
     private readonly startedWorkflowId: (instanceId: string) => string = (instanceId) => instanceId,
+    private readonly spread: RegistrySpread = (key) => registryShardOf(key, registryCapacity.shards),
   ) {}
 
-  /** Register a deployment of `program`, or one admission refused with `refused`. */
+  /**
+   * Register a deployment of `program`, or one admission refused with `refused`, as the ingress's serialized handler
+   * does: its request's shard answers a repeated request and holds the record.
+   */
   deploy(deploymentRequestId: string, digest: string, program: P | { readonly refused: string }, atMs: number): DeploymentAnswer {
     const candidate = typeof program === "object" && program !== null && "refused" in program
       ? program : deploymentCandidate(this.port, program as P);
-    const [ingress, deployed] = registerDeployment(this.port, this.frame, this.ingress, deploymentRequestId, digest, candidate, atMs);
-    this.ingress = ingress;
-    if ("deploymentId" in deployed && !("refused" in candidate)) this.programs.set(deployed.deploymentId, program as P);
+    const evaluated = registerDeployment(this.port, this.frame, this.ingress, deploymentRequestId, digest, candidate, atMs);
+    const shard = this.spread(deploymentRequestId);
+    const held = this.shards[shard]!;
+    const registered = requestAnswered(this.ingress, digest, evaluated, shardRequest(held, deploymentRequestId),
+      evaluated.record === null ? null : shardRequestRoom(held, evaluated.record));
+    this.ingress = registered.state;
+    if (registered.record !== null) this.shards[shard] = shardRecord(held, registered.record);
+    const { answer: deployed, summary } = registered;
+    if ("deploymentId" in deployed && summary !== null) {
+      this.programs.set(deployed.deploymentId, program as P);
+      this.summaries.set(deployed.deploymentId, summary);
+    }
+    // A new version that supersedes a larger summary frees room, which the deferred emits take, as on Temporal.
+    if (this.waiting.length > 0) this.run(atMs);
     return deployed;
+  }
+
+  /** The answer a deployment request received, which its shard records; `null` for a request never registered. */
+  requested(deploymentRequestId: string): DeploymentAnswer | null {
+    return shardRequest(this.shards[this.spread(deploymentRequestId)]!, deploymentRequestId)?.answer ?? null;
   }
 
   /**
@@ -174,9 +211,36 @@ export class MemoryPopulation<P, S, M> {
     const view = this.hostView(program, state);
     const addresses = view.status === running ? view.addresses ?? [] : [];
     const registration = { workflowId, processInstanceId: this.port.instanceIdOf(state), deploymentId, revision, addresses };
-    const [ingress, refused] = register(this.frame, this.ingress, registration);
-    this.ingress = refused === null ? ingress : register(this.frame, this.ingress, { ...registration, addresses: [] })[0];
-    if (refused !== null) this.halts.set(workflowId, refused);
+    const refused = this.register(registration);
+    // As on Temporal, a refused chain halts after that commit and keeps no wait the population could reach.
+    if (refused !== null) {
+      this.register({ ...registration, addresses: [] });
+      this.halts.set(workflowId, refused);
+    }
+  }
+
+  /** A chain's registration as the ingress's handler applies it in the chain's shard; its refusal, if any. */
+  private register(registration: Parameters<typeof registrationRefusal>[1]): string | null {
+    const refused = registrationRefusal(this.ingress, registration);
+    if (refused !== null) return refused;
+    const shard = this.spread(registration.workflowId);
+    const frame = { population: this.frame.population, shard };
+    const [next, outcome] = shardRegister(frame, this.shards[shard]!, registration, admitsNewRegistration(this.ingress, 0),
+      registrationCapacityCode);
+    this.shards[shard] = next;
+    this.ingress = withRegistered(this.ingress, shard, outcome);
+    return outcome.refused;
+  }
+
+  /** Every chain `lookup` finds across the shards, in shard order, as the scan Activity reads them. */
+  private lookup(lookup: RegistryLookup): readonly string[] {
+    return this.shards.flatMap((shard) => shardLookupAll(shard, lookup));
+  }
+
+  private summary(deploymentId: number): Wire {
+    const summary = this.summaries.get(deploymentId);
+    if (summary === undefined) throw new TypeError(`deployment ${String(deploymentId)} holds no summary`);
+    return summary;
   }
 
   private deployment(deploymentId: number): P {
@@ -213,7 +277,7 @@ export class MemoryPopulation<P, S, M> {
       case "scanSignal":
         return {
           kind: "signalScan",
-          chains: action.chains.map((workflowId) => {
+          chains: this.lookup(action.lookup).map((workflowId) => {
             const chain = this.chains.get(workflowId);
             return chain === undefined
               ? { workflowId, instanceId: null, receivers: [], refusesVariables: false }
@@ -233,7 +297,7 @@ export class MemoryPopulation<P, S, M> {
       case "scanMessage":
         return {
           kind: "messageScan",
-          chains: action.chains.flatMap((workflowId) => {
+          chains: this.lookup(action.lookup).flatMap((workflowId) => {
             const chain = this.chains.get(workflowId);
             return chain === undefined ? [] : [{ workflowId, scan: port.messageReceivers(chain.program, chain.state, action.publication) }];
           }),
@@ -241,14 +305,18 @@ export class MemoryPopulation<P, S, M> {
       case "scanMessageStarts":
         return {
           kind: "messageStarts",
-          starts: action.deployments.map((deploymentId) =>
-            ({ deploymentId, candidates: port.messageStartCandidates(this.deployment(deploymentId), action.message) })),
+          starts: action.deployments.map((deploymentId) => ({
+            deploymentId, summary: this.summary(deploymentId), candidates: port.messageStartCandidates(this.deployment(deploymentId), action.message),
+          })),
         };
       case "scanConditionalStarts":
         return {
           kind: "conditionalStarts",
-          starts: action.deployments.map((deploymentId) => ({ deploymentId, startEvents: port.conditionalStarts(this.deployment(deploymentId)) })),
+          starts: action.deployments.map((deploymentId) =>
+            ({ deploymentId, summary: this.summary(deploymentId), startEvents: port.conditionalStarts(this.deployment(deploymentId)) })),
         };
+      case "readDeployment":
+        return { kind: "deployment", summary: this.summaries.get(action.deploymentId) ?? null };
       case "deliver": {
         const chain = this.chains.get(action.workflowId);
         if (chain === undefined) return { kind: "reached", outcome: { kind: "gone" } };
