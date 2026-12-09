@@ -156,6 +156,9 @@
   "conditional-start-population": [
     "PC-CONDITION-02"
   ],
+  "continuation-job-failure": [
+    "PC-AUTO-03"
+  ],
   "cycle-compositions": [
     "PC-CF-06"
   ],
