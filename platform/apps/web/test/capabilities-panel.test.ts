@@ -102,10 +102,9 @@ test("discloses every kernel restriction row and every hosted-engine restriction
   for (const { code, restriction, limit, issue } of hostRestrictions) {
     const row = rowWith(html, `data-host-restriction-code="${code}"`);
     assert.notEqual(row, null, `missing host restriction ${code}`);
-    // Every byte limit in the capacity table is a whole number of KiB.
-    const limitText = limit === null ? "No numeric limit" : limit.unit === HostLimitUnit.Bytes
-      ? `${String(limit.value / 1_024)} KiB`
-      : limit.value.toLocaleString("en-US");
+    const limitText = limit === null ? "No numeric limit" : limit.unit === HostLimitUnit.Count
+      ? limit.value.toLocaleString("en-US")
+      : limit.value % 1_024 === 0 ? `${String(limit.value / 1_024)} KiB` : `${limit.value.toLocaleString("en-US")} bytes`;
     for (const text of [code, restriction, limitText, `#${String(issue)}`]) {
       assert.ok(row?.includes(escapedText(text)), `${code} must render ${JSON.stringify(text)}`);
     }

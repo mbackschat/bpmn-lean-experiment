@@ -259,7 +259,8 @@ function limitLabel(limit: HostLimit | null): string {
   if (limit === null) return "No numeric limit";
   switch (limit.unit) {
     case HostLimitUnit.Bytes:
-      return `${String(limit.value / 1_024)} KiB`;
+      // A column-width limit such as 255 bytes is no whole number of KiB.
+      return limit.value % 1_024 === 0 ? `${String(limit.value / 1_024)} KiB` : `${limit.value.toLocaleString("en-US")} bytes`;
     case HostLimitUnit.Count:
       return limit.value.toLocaleString("en-US");
   }
