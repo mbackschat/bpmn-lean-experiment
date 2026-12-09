@@ -411,11 +411,21 @@ export const rows: readonly Row[] = [
     control: { xml: model(`<bpmn:task id="T" startQuantity="1"/>`) },
   },
   {
+    // CIB reads a potential owner's assignment as candidates and a human performer's as the assignee
+    // (`BpmnParse.java:2890-2938`); the IL has no field for either (CIB-LIM-0101).
     code: "reader.unknownProperty",
     description: "a User Task with a potential owner, a resource role the IL cannot carry",
     evidence: "resources",
     refused: { xml: model(`<bpmn:userTask id="T"><bpmn:potentialOwner id="O"/></bpmn:userTask>`) },
     control: { xml: model(`<bpmn:userTask id="T"/>`) },
+  },
+  {
+    code: "reader.unknownProperty",
+    description: "a User Task with a human performer whose assignment CIB reads as the task's assignee",
+    evidence: "resources",
+    refused: { xml: model(`<bpmn:userTask id="T"><bpmn:humanPerformer id="H"><bpmn:resourceAssignmentExpression id="A">
+      <bpmn:formalExpression>ann</bpmn:formalExpression></bpmn:resourceAssignmentExpression></bpmn:humanPerformer></bpmn:userTask>`) },
+    control: { xml: model(`<bpmn:userTask id="T" camunda:assignee="ann"/>`) },
   },
   {
     // BPMN 2.0.2 Table 10.55; a limited Data Store without a capacity states no bound and is inert (CIB-AGR-0041).

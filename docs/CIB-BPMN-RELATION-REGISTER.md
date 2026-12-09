@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 46 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 92 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 93 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2242,6 +2242,16 @@ A Message catch Event, a Receive Task, a Send Task and a Message throw Event may
 **Evidence:** Pinned `engine/src/main/java` holds no read of `operationRef` or `inMessageRef` (searched 2026-12-09). `operationOf` in `packages/bpmn-source/src/kernel-reader/events.ts` reads the four positions; the reader's retained rows, an Operation whose input is another Message and whose output is the named one at each position beside a control at each position, and the `reader.unknownProperty` row of a definition without an identifier, are in `packages/bpmn-source/test/kernel-reader-refusals.test.ts`; `Operation.inMessageRef` is a consumed row of `kernel-reader/classification.ts`. Of the 1,046 census models (2026-12-09) only [operation-controls](../scenarios/open-rows/message-name-addressing/operation-controls.bpmn) has the form (`Catch_OpOther` names `Message_Subject` beside `Operation_Other`, whose input is `Message_Elsewhere`): the standards profile now refuses it, and the cibseven profiles admit it as before, where its retained `operation-*` schedules agree with CIB under CIB-LIM-0023.
 
 **Boundary:** An element naming both a Message and an Operation; on an Event Definition without an identifier the reader refuses the Operation (`reader.unknownProperty`), as no admission refusal could name it. One naming the Operation alone carries it without a Message, for admission to judge. A Service Task's Operation and the typing of an Operation's Messages are CIB-LIM-0097's and CIB-LIM-0066's.
+
+### CIB-LIM-0101 — the kernel refuses a User Task's resource roles, which CIB reads as its assignee and candidates
+
+**Status:** Known limitation within reviewed scope; a deployment-outcome difference under every profile, not an over-claim; selected by no profile: the reader refuses the roles under every profile, as `reader.unknownProperty` (`Activity.resources`)
+
+BPMN 2.0.2 lets an Activity name the resources that perform it (`resources`, Table 10.3, `BPMN-2.0.2.md:4580`), each a ResourceRole naming a Resource or a `resourceAssignmentExpression` (Table 10.5, `:4652-4653`); a User Task's Human Performer and Potential Owners are such roles, the latter "persons who can claim and work on it" (§10.3.3, `:4973-4983`). BPMN defines neither the expression's language nor how its value names people. CIB Seven `2.2.0` reads a User Task's one `humanPerformer` formal expression as its assignee expression and each `potentialOwner` formal expression as a comma-separated list of candidate users (`user(…)`) and groups (`group(…)` or a bare entry), and ignores every other role. The IL carries a User Task's assignment through CIB's attributes alone (`UserWork`; [CIB-EXT-0011](#cib-ext-0011-one-literal-candidate-group-on-a-user-task)) and has no field for a resource role, so the reader refuses it: a deployment CIB accepts is refused and no admitted model differs in behavior. Admitting the roles needs an interpretation of the expression and of CIB's prefixes, which revisits this entry.
+
+**Evidence:** Pinned `BpmnParse.java:2838-2839` (`parseUserTask` calls both), `:2890-2938` (`parseHumanPerformer` refuses a second performer; `parseHumanPerformerResourceAssignment` and `parsePotentialOwnerResourceAssignment` set the assignee and candidate expressions); the reader's two `reader.unknownProperty` rows, a potential owner and a human performer with an assignment, are in `packages/bpmn-source/test/kernel-reader-refusals.test.ts`. No census model carries a resource role (1,046 files, 2026-12-09) (**H**: CIB deploys both roles and assigns the task from them, read from the parser, not probed).
+
+**Boundary:** Every resource role of an Activity or Process, `performer` and a plain ResourceRole included, which CIB ignores. A User Task's `camunda:assignee`, `candidateUsers` and `candidateGroups` are CIB-EXT-0011's and its User Task entries'.
 
 ## Extension register
 
