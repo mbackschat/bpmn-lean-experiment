@@ -194,6 +194,23 @@ function timerExclusive(ctx: ReadContext, definition: ElementRecord): boolean | 
   return exclusive === null ? null : exclusive === "true";
 }
 
+/**
+ * The code of the Error or Escalation `declaration` an Event names, as the IL carries it, `null` for none. Whether an
+ * empty code is a code or none BPMN 2.0.2 leaves open: Tables 8.41 and 8.42 and the CMOF declare the code a mandatory
+ * `string`, `Semantic.xsd` an optional attribute, and the text gives a meaning only to "no errorCode" and to a code an
+ * Error "matches". A profile selecting `EmptyCodeReading` reads it as pinned CIB parses it, an Error's as the code `""`
+ * (`BpmnParse.java:510-513`) and an Escalation's as none (`:547-549`); any other refuses it as unreadable source.
+ */
+function declaredCode(ctx: ReadContext, declaration: ElementRecord): string | null {
+  const attribute = declaration.$type === "bpmn:Error" ? "errorCode" : "escalationCode";
+  const code = text(declaration, attribute);
+  if (code !== "") return code;
+  if (!ctx.readsEmptyCodes) {
+    throw new ReadRefusal(ReadRefusalCode.SourceEmptyCode, optionalId(declaration), `${String(declaration.$type)}.${attribute}`);
+  }
+  return declaration.$type === "bpmn:Escalation" ? null : code;
+}
+
 function readTrigger(ctx: ReadContext, event: ElementRecord, definition: ElementRecord): KernelJson {
   const kind = kindOf(definition);
   switch (kind) {
@@ -212,7 +229,7 @@ function readTrigger(ctx: ReadContext, event: ElementRecord, definition: Element
     case EventDefinitionKind.Error: {
       const error = reference(definition, "errorRef", "bpmn:Error");
       return ctor("error", { payload: {
-        code: error === null ? null : text(error, "errorCode"),
+        code: error === null ? null : declaredCode(ctx, error),
         codeVariable: ctx.attribute(definition, "errorCodeVariable"),
         messageVariable: ctx.attribute(definition, "errorMessageVariable"),
       } });
@@ -220,7 +237,7 @@ function readTrigger(ctx: ReadContext, event: ElementRecord, definition: Element
     case EventDefinitionKind.Escalation: {
       const escalation = reference(definition, "escalationRef", "bpmn:Escalation");
       return ctor("escalation", { payload: {
-        code: escalation === null ? null : text(escalation, "escalationCode"),
+        code: escalation === null ? null : declaredCode(ctx, escalation),
         codeVariable: ctx.attribute(definition, "escalationCodeVariable"),
       } });
     }
@@ -333,13 +350,13 @@ function readThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRe
       const error = reference(definition, "errorRef", "bpmn:Error");
       const message = error === null ? null : ctx.attribute(error, "errorMessage");
       return ctor("error", { payload: {
-        code: error === null ? null : text(error, "errorCode"),
+        code: error === null ? null : declaredCode(ctx, error),
         message: message === null ? null : valueSource(message),
       } });
     }
     case EventDefinitionKind.Escalation: {
       const escalation = reference(definition, "escalationRef", "bpmn:Escalation");
-      return ctor("escalation", { payload: { code: escalation === null ? null : text(escalation, "escalationCode") } });
+      return ctor("escalation", { payload: { code: escalation === null ? null : declaredCode(ctx, escalation) } });
     }
     case EventDefinitionKind.Compensate:
       return ctor("compensation", { payload: {

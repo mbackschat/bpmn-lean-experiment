@@ -2,8 +2,9 @@
  * Emits the kernel IL ([architecture](../../../../docs/kernel/ARCHITECTURE-SPEC.md#il)) directly from the parsed BPMN,
  * one module per mechanism. The reader chooses no semantics: it refuses only what it cannot read faithfully (parse,
  * preservation, unknown or unrepresentable source), and every semantic refusal belongs to `Kernel.Admission`. A profile
- * decides only what counts as readable source: the parser warnings a relation proves safe (`ParserWarningException`)
- * and whether the Activiti namespace reads as Camunda's (`ActivitiAlias`); the reader never reads a profile identifier.
+ * decides only what counts as readable source: the parser warnings a relation proves safe (`ParserWarningException`),
+ * whether the Activiti namespace reads as Camunda's (`ActivitiAlias`) and whether an empty Error or Escalation code
+ * reads as pinned CIB parses it (`EmptyCodeReading`); the reader never reads a profile identifier.
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
@@ -12,6 +13,7 @@ import { flowCondition, processDeclarations } from "./data.js";
 import { isEventDefinition, readEvent } from "./events.js";
 import { readGateway } from "./flow.js";
 import {
+  EmptyCodeReading,
   FlowElementKind,
   ReadRefusal,
   ReadRefusalCode,
@@ -88,7 +90,7 @@ function selectRootProcess(definitions: ElementRecord, processes: ReadonlyArray<
 
 function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<typeof parseKernelSource>>, scan: Scan,
   processes: ReadonlyArray<ElementRecord>, namespaces: ReadonlySet<string | undefined>,
-  deploymentFacts: DeploymentFactJson[],
+  deploymentFacts: DeploymentFactJson[], readsEmptyCodes: boolean,
 ): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string>; standardReadBy: (element: ElementRecord) => ReadonlySet<string> } {
   const compensation = indexCompensation(scan.nodes, scan.containers);
   // Flows keep document order, never the identifiers', so every `outgoing` list is declaration order: CIB's branch
@@ -116,6 +118,7 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
     noteDeploymentFact: (kind, element) => {
       if (!deploymentFacts.some((fact) => fact.kind === kind && fact.element === element)) deploymentFacts.push({ kind, element });
     },
+    readsEmptyCodes,
   };
 }
 
@@ -315,7 +318,7 @@ async function readDecisionResources(source: KernelSource): Promise<KernelJson[]
 
 /**
  * Reads one BPMN source to the kernel IL; `options` are copied into the Program, and their relations select here only
- * what counts as readable source (the parser-warning exceptions and the extension namespaces).
+ * what counts as readable source (the parser-warning exceptions, the extension namespaces and the empty codes).
  */
 export async function readKernelProgram(source: KernelSource, options: KernelProfileOptions = defaultKernelProfileOptions): Promise<KernelRead> {
   try {
@@ -329,7 +332,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     for (const process of processes) scanContainer(scan, process, null);
     const deploymentFacts: DeploymentFactJson[] = [];
     const extensionNamespaces = extensionNamespacesOf(options.relations);
-    const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts);
+    const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts,
+      options.relations.includes(EmptyCodeReading));
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
     processDeploymentFacts(ctx, processes);
     const targetNamespace = targetNamespaceOf(parsed.definitions);

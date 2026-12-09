@@ -125,6 +125,10 @@ def unlistedThrow : UnlistedThrow → String
   | .condition => "throw.condition"
   | .link => "throw.link"
 
+/-- The refusal of a thrown Error whose code is empty under `DeploymentErrors.cibDeployment` (CIB-LIM-0121). -/
+def emptyCode (options : ProfileOptions) (code : Option String) : Option String :=
+  if code == some "" && options.deploymentErrors == .cibDeployment then some "deployment.throw.error.emptyCode" else none
+
 /-- `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
 §10.3.5, §10.5.5 Cancel Event; `BpmnParse#parseEndEvents` refuses it elsewhere), whose Cancel boundary directs the flow
 after the cancellation (§10.3.5); CIB deploys one without the boundary and rolls back the command that reaches it
@@ -132,13 +136,15 @@ after the cancellation (§10.3.5); CIB deploys one without the boundary and roll
 def throwReading (options : ProfileOptions) (site : ThrowSite) (cancelSite : CancelSite) : Throw → Thrown
   | .none => {}
   -- A thrown Error or Escalation without a code, which BPMN 2.0.2 requires of an executable Process's throw (Tables 8.41,
-  -- 8.42): the reader carries none when the reference or its code is absent.
+  -- 8.42): the reader carries none when the reference or its code is absent, and for an empty Escalation code, which
+  -- CIB-INT-0097 reads as none. CIB refuses deploying an Error End whose code is empty, which CIB-INT-0097 reads as the
+  -- code `""` (`BpmnParse.java:3146-3152`, CIB-LIM-0121).
   | .error record =>
     { raises := true, errorCode := some record.code, endOnly := some "throw.intermediate.error"
       refusal := if record.code.isNone then some "throw.error.withoutCode" else match record.message with
         | some (.expression _) => some "throw.error.message"
-        | some (.literal _) => none
-        | none => none }
+        | some (.literal _) => emptyCode options record.code
+        | none => emptyCode options record.code }
   | .escalation record =>
     { raises := true, escalates := true, refusal := if record.code.isNone then some "throw.escalation.withoutCode" else none }
   | .terminate => { endOnly := some "throw.intermediate.terminate" }

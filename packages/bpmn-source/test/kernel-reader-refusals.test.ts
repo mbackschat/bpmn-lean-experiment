@@ -497,6 +497,21 @@ export const rows: readonly Row[] = [
       `${operation}<bpmn:message id="N"/>`) },
   },
   {
+    // Whether an empty code is a code or none BPMN 2.0.2 leaves open (Tables 8.41, 8.42); CIB-INT-0097 reads it.
+    code: "source.emptyCode",
+    description: "an empty Error code an Error End names, under a profile not reading empty codes",
+    evidence: "bpmn:Error.errorCode",
+    refused: { xml: model(`<bpmn:endEvent id="E"><bpmn:errorEventDefinition errorRef="Err"/></bpmn:endEvent>`, `<bpmn:error id="Err" errorCode=""/>`) },
+    control: { xml: model(`<bpmn:endEvent id="E"><bpmn:errorEventDefinition errorRef="Err"/></bpmn:endEvent>`, `<bpmn:error id="Err" errorCode="e"/>`) },
+  },
+  {
+    code: "source.emptyCode",
+    description: "an empty Escalation code a catch names, under a profile not reading empty codes",
+    evidence: "bpmn:Escalation.escalationCode",
+    refused: { xml: catching(`<bpmn:escalationEventDefinition escalationRef="Esc"/>`, `<bpmn:escalation id="Esc" escalationCode=""/>`) },
+    control: { xml: catching(`<bpmn:escalationEventDefinition escalationRef="Esc"/>`, `<bpmn:escalation id="Esc"/>`) },
+  },
+  {
     code: "source.extensionAlias",
     description: "an assignee in both the Camunda and the Activiti namespace, of which CIB reads only the Camunda one",
     refused: { xml: activitiModel(`<bpmn:userTask id="T" camunda:assignee="ann" activiti:assignee="bob"/>`), relations: [activitiAlias] },

@@ -290,6 +290,13 @@ export const rows: readonly Row[] = [
     control: throwing(errorThrow(null)),
   },
   {
+    // CIB-LIM-0121: CIB refuses deploying an Error End whose Error's code is empty (`BpmnParse.java:3146-3152`).
+    code: "deployment.throw.error.emptyCode",
+    description: "an End Event throwing an Error whose code is empty, under CIB's deployment errors",
+    mutate: (program) => throwing({ error: { payload: { code: "", message: null } } })(withOptions(program, { deploymentErrors: "cibDeployment" })),
+    control: throwing({ error: { payload: { code: "", message: null } } }),
+  },
+  {
     code: "throw.escalation.withoutCode",
     description: "an End Event throwing an Escalation with no escalation reference",
     mutate: throwing({ escalation: { payload: { code: null } } }),

@@ -25,6 +25,8 @@ export enum ReadRefusalCode {
   SourceGatewayDirection = "source.gatewayDirection",
   /** An InputSet or OutputSet structure other than one set holding every required Data Input or Output. */
   SourceDataSets = "source.dataSets",
+  /** An Error's or Escalation's empty code an Event names, under a profile not selecting `EmptyCodeReading` (`events.ts`). */
+  SourceEmptyCode = "source.emptyCode",
   ParserFailure = "parser.failure",
   ParserWarning = "parser.warning",
   UnknownElement = "reader.unknownElement",
@@ -245,6 +247,8 @@ export type ReadContext = Readonly<{
   readStandard: (element: ElementRecord, property: string) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
   noteDeploymentFact: (kind: DeploymentForm, element: string | null) => void;
+  /** Whether the profile selects `EmptyCodeReading`, which reads an empty Error or Escalation code. */
+  readsEmptyCodes: boolean;
 }>;
 
 /**
@@ -254,6 +258,8 @@ export type ReadContext = Readonly<{
 const activitiNamespace = "http://activiti.org/bpmn";
 /** The relation that reads the Activiti namespace as Camunda's; a profile not selecting it leaves `activiti:` foreign. */
 export const ActivitiAlias = "CIB-EXT-0051";
+/** The relation that reads an Error's or Escalation's empty code as pinned CIB parses it; without it one is refused. */
+export const EmptyCodeReading = "CIB-INT-0097";
 
 /** The namespaces whose attributes and extension elements read as CIB's: Camunda's, and Activiti's under `ActivitiAlias`. */
 export function extensionNamespacesOf(relations: readonly string[]): ReadonlySet<string | undefined> {

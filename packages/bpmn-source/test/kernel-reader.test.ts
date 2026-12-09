@@ -837,6 +837,20 @@ test("error and escalation variables are read from their event definitions", asy
   assert.equal(escalation?.interrupting, false);
 });
 
+test("under CIB-INT-0097 an empty Escalation code is carried as none and an empty Error code as itself, as CIB parses them", async () => {
+  const p = await program(model(`<bpmn:task id="T"/><bpmn:boundaryEvent id="B" attachedToRef="T">
+      <bpmn:errorEventDefinition errorRef="Err"/></bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="C" attachedToRef="T" cancelActivity="false"><bpmn:escalationEventDefinition escalationRef="Esc"/></bpmn:boundaryEvent>
+    <bpmn:endEvent id="EE"><bpmn:errorEventDefinition errorRef="Err"/></bpmn:endEvent>
+    <bpmn:endEvent id="XE"><bpmn:escalationEventDefinition escalationRef="Esc"/></bpmn:endEvent>`,
+  `<bpmn:error id="Err" errorCode=""/><bpmn:escalation id="Esc" escalationCode=""/><bpmn:error id="Unnamed" errorCode=""/>`), ["CIB-INT-0097"]);
+  const [error, escalation] = element(p, "T").activity.payload.envelope.boundaries as Json[];
+  assert.equal(error?.subscription.trigger.error.payload.code, "");
+  assert.equal(escalation?.subscription.trigger.escalation.payload.code, null);
+  assert.equal(element(p, "EE").event.payload.role.throw.record.error.payload.code, "");
+  assert.equal(element(p, "XE").event.payload.role.throw.record.escalation.payload.code, null);
+});
+
 test("semantic choices are emitted in full shape and left to Kernel.Admission", async () => {
   const eventSubProcess = await program(model(`<bpmn:startEvent id="S"/><bpmn:subProcess id="ESP" triggeredByEvent="true">
     <bpmn:startEvent id="ES"><bpmn:messageEventDefinition messageRef="M"/></bpmn:startEvent><bpmn:endEvent id="EE"/>
