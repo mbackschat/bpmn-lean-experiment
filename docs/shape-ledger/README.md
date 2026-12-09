@@ -74,7 +74,7 @@ A reason citing `DECISIONS-S` or `DECISIONS-J` cites the root's stage S or J dec
 |---|---|
 | S1 | `Value.int` carries its Java class (`IntClass`: unknown, integer, long, short) and a null its type; landed (`0d1845471`, `1c2573802`), S1-F1's classed CIB ingress landed (`779d3f928`, `da0e6547f`) |
 | S2 | `OccurrenceRef.role : ActivationRole`, so a Multi-Instance body's job and incident are addressable; landed (`73825f354`) |
-| S3 | the job shape: one job per outgoing flow after an `asyncAfter` Activity completed, a job subject, the failure, the deferred begin's payload, the effect retry due time, CIB's job defaults as profile data; open |
+| S3 | the job shape: one job per outgoing flow after an `asyncAfter` Activity completed, a job subject, the failure, the job's resumption through an existing entry point (no stored begin request: [commit invariant](../kernel/ARCHITECTURE-SPEC.md#runtime-state-and-step)), the effect retry due time, CIB's job defaults as profile data; open |
 | S5 | `CommandAction.raiseError` and `raiseEscalation` on a User Task, refused until H3; landed (`5e28cc46e`) |
 | S6 | variable commands address an instance or an occurrence (`CommandSubject`) and may be local; a local write without a scope is refused for good (CIB-LIM-0099); landed (`5e28cc46e`) |
 | S7 | a delivery's and a publication's local and triggered-scope variables, refused until H2/H3; landed (`ce58011dc`) |
