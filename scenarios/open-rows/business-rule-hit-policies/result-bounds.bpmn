@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ResultBounds" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:result-bounds">
+  <process id="Process_ResultBounds" name="One mapping of thirty-three matches, selected by the start variable policy" isExecutable="true">
+    <startEvent id="ApplicantReceived" name="Applicant received" />
+    <exclusiveGateway id="Select" name="Select mapping" gatewayDirection="Diverging" default="Flow_NoPolicy" />
+    <businessRuleTask id="CollectEntries" name="collectEntries" camunda:decisionRef="manyMatches"
+                      camunda:mapDecisionResult="collectEntries" camunda:resultVariable="result" />
+    <businessRuleTask id="ResultList" name="resultList" camunda:decisionRef="manyMatches"
+                      camunda:mapDecisionResult="resultList" camunda:resultVariable="result" />
+    <exclusiveGateway id="Merge" name="Merge" gatewayDirection="Converging" />
+    <userTask id="Inspect" name="Inspect result" />
+    <endEvent id="ApplicantClosed" name="Applicant closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="ApplicantReceived" targetRef="Select" />
+    <sequenceFlow id="Flow_ToCollectEntries" sourceRef="Select" targetRef="CollectEntries">
+      <conditionExpression xsi:type="tFormalExpression">${policy == 'collect-entries'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_CollectEntriesDone" sourceRef="CollectEntries" targetRef="Merge" />
+    <sequenceFlow id="Flow_ToResultList" sourceRef="Select" targetRef="ResultList">
+      <conditionExpression xsi:type="tFormalExpression">${policy == 'result-list'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_ResultListDone" sourceRef="ResultList" targetRef="Merge" />
+    <sequenceFlow id="Flow_NoPolicy" sourceRef="Select" targetRef="Merge" />
+    <sequenceFlow id="Flow_Merged" sourceRef="Merge" targetRef="Inspect" />
+    <sequenceFlow id="Flow_Inspected" sourceRef="Inspect" targetRef="ApplicantClosed" />
+  </process>
+</definitions>

@@ -759,6 +759,7 @@ export const mvpBpmnRestrictions: ReadonlyArray<MvpBpmnRestriction> = Object.fre
   refusal("work.call.tenant", "A Call's tenant, or a carried definition bound to a tenant.", "WORK-SEMANTICS-SPEC; CIB-LIM-0033"),
   refusal("work.handlerKeyName", "A declared name equal to a bound delegate token.", "WORK-SEMANTICS-SPEC; CIB-LIM-0017"),
   refusal("work.receive.instantiate", "A Receive Task with instantiate=\"true\", which pinned CIB never reads.", "FLOW-SEMANTICS-SPEC; CIB-LIM-0008"),
+  refusal("decision.negativeInteger", "A decision output under integer whose literal is a negative number, or text that converts to one: the written Integer would lie outside the value domain until A3 admits negative Integers.", "DECISION-SEMANTICS-SPEC; CIB-LIM-0140"),
   refusal("work.rule.decisionMissing", "A decisionRef that no carried resource declares.", "DECISION-SEMANTICS-SPEC"),
   refusal("work.script.language", "A scriptFormat other than javascript, ecmascript or js, ignoring ASCII case, the absent one included.", "SCRIPT-SEMANTICS-SPEC"),
   refusal("work.send", "A Send Task that is not exactly the configured-service form: a delegate expression with no messageRef, operationRef, output parameter or result variable.", "WORK-SEMANTICS-SPEC; CIB-EXT-0023"),

@@ -223,7 +223,7 @@ def mapResult (mapping : DecisionResultMapping) (results : List (List (String ×
 
 /-- The writes a Business Rule Task's decision makes: `(resultVariable, mapped value)`, or none without a result
 variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`).
--/
+The mapped value lies in the value domain as every variable value does; CIB stores one of any size (CIB-LIM-0140). -/
 def runDecision (program : Program) (work : RuleWork) (variables : List (String × Value)) :
     Except Failure (List (String × Value)) := do
   let some key := work.decision.literal? | .error (.unsupported "work-rule-decision-expression")
@@ -232,6 +232,10 @@ def runDecision (program : Program) (work : RuleWork) (variables : List (String 
   let results ← tableResults table variables
   match work.resultVariable with
   | none => .ok []
-  | some name => .ok [(name, ← mapResult work.resultMapping results)]
+  | some name =>
+    let mapped ← mapResult work.resultMapping results
+    if inValueDomain program.options.bounds mapped then .ok [(name, mapped)]
+    -- dynamic-only(capacity CIB-LIM-0140): how many rules match, and so the mapped result's size, depends on the run's data.
+    else .error (.unsupported "decision-result-outside-domain")
 
 end Kernel.Feature.Decision

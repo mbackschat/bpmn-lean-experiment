@@ -88,7 +88,8 @@ A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate at
   - `null` is allowed under every `typeRef`.
 - Each output entry is a non-blank literal:
   - a string, `true`, `false` or `null`;
-  - an integer number literal within Java `int`, and only when the output's `typeRef` is `integer` or `string`.
+  - an integer number literal within Java `int`, and only when the output's `typeRef` is `integer` or `string`;
+  - under `integer`, no negative number and no text that converts to one, and under `string` or no `typeRef`, no String over `Bounds.textBytes`, since the written value would lie outside the value domain (CIB-LIM-0140).
 
 Untyped inputs, untyped number outputs, decimal outputs, blank outputs and nameless outputs are refused. Their CIB results (identity conversion, `Long` or `Double` values, entries missing from the map, a `null` key) have no witness, and refusing them settles mismatched-kind tests statically.
 
@@ -152,6 +153,7 @@ So `not("a")` matches a null input, and `not(< 5)` does not. The witnesses fix b
   - `collectEntries` gives a `list` of values;
   - `resultList` gives a `list` of `map`s.
 - Entry order is not part of the comparison, because CIB's maps are unordered; the kernel writes a `map` in the Data domain's key order.
+- The written value lies in the [value domain](DATA-SEMANTICS-SPEC.md#values) under the program's bounds, as every variable value does. One beyond it, such as a `collectEntries` or `resultList` list of more matching rules than `Bounds.containerMembers`, is `unsupported` (`decision-result-outside-domain`), where CIB stores it ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)).
 - With a result variable, the value is written by the nearest-owner rule from the task's own scope, so a task-local input of that name holds it and ends with the task ([mappings](#mappings-on-a-decision-task)). Without a result variable nothing is written, because `decisionResult` is transient.
 - How the differential projects CIB's Java collections onto these kinds is the [witness README](../../../scenarios/open-rows/business-rule-hit-policies/README.md)'s observation boundary.
 
@@ -302,10 +304,12 @@ structure DecisionResource where
 | `decision.feel` | an entry outside the grammar, or with an element-level language |
 | `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef` |
 | `decision.number` | a number literal outside the portable domain; a decimal output; a number output without a `typeRef`, or under `boolean` |
+| `decision.negativeInteger` | a negative number output, or an output text that converts to a negative number, under `integer`, until A3 admits negative Integers ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)) |
+| `decision.textTooLong` | a String output over `Bounds.textBytes` under `string` or without a `typeRef` (CIB-LIM-0140) |
 | `decision.blankOutput` | a blank output entry |
 | `decision.schema` | a violation of the DMN 1.3 XSD's required attributes or cardinalities within the declared types |
 | dynamic `decision-failed` | item 8 |
-| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-kind`, `decision-input-kind` (item 7) |
+| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-kind`, `decision-input-kind` (item 7); `decision-result-outside-domain` (item 6, CIB-LIM-0140) |
 
 `activity.inputMappings`, `activity.outputMappings` and `activity.multiInstanceBody` keep refusing those envelope fields.
 

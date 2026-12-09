@@ -48,6 +48,7 @@ import {
   type TypeRef,
   type UnaryTest,
 } from "../il/types/decision.js";
+import { inValueDomain } from "../hooks.js";
 import { FailureTag, committed, failed, type Binding, type Result } from "../state.js";
 
 type Entries = readonly Binding[];
@@ -552,6 +553,7 @@ function mapResult(mapping: DecisionResultMapping, results: readonly Entries[]):
 /**
  * The writes a Business Rule Task's decision makes: `(resultVariable, mapped value)`, or none without a result
  * variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`).
+ * The mapped value lies in the value domain as every variable value does; CIB stores one of any size (CIB-LIM-0140).
  */
 export function runDecision(program: Program, work: RuleWork, variables: Entries): Result<Entries> {
   if (work.decision.tag !== ValueSourceTag.Literal) return failed(FailureTag.Unsupported, "work-rule-decision-expression");
@@ -562,5 +564,9 @@ export function runDecision(program: Program, work: RuleWork, variables: Entries
   if (!results.ok) return results;
   if (work.resultVariable === null) return committed([]);
   const mapped = mapResult(work.resultMapping, results.value);
-  return mapped.ok ? committed([[work.resultVariable, mapped.value]]) : mapped;
+  if (!mapped.ok) return mapped;
+  return inValueDomain(program.options.bounds, mapped.value)
+    ? committed([[work.resultVariable, mapped.value]])
+    // dynamic-only(capacity CIB-LIM-0140): how many rules match, and so the mapped result's size, depends on the run's data.
+    : failed(FailureTag.Unsupported, "decision-result-outside-domain");
 }

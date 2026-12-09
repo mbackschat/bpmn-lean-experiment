@@ -11,6 +11,8 @@ Every scenario binds the DMN resource [decisions.dmn](decisions.dmn) by its exac
 - [unknown-decision.bpmn](unknown-decision.bpmn): one Business Rule Task whose `decisionRef` `noSuchDecision` no bound resource declares.
 - [forms.bpmn](forms.bpmn): one Business Rule Task per table of [forms.dmn](forms.dmn), selected by `policy` as in `hit-policies.bpmn`; the schedules on it bind `forms.dmn` instead of `decisions.dmn`.
 - [value-outputs.bpmn](value-outputs.bpmn): one Business Rule Task per table of [value-outputs.dmn](value-outputs.dmn), selected by `policy` as in `hit-policies.bpmn` and mapped `singleEntry` to `result`; the schedules on it bind `value-outputs.dmn` instead of `decisions.dmn`.
+- [result-bounds.bpmn](result-bounds.bpmn): two Business Rule Tasks over the table `manyMatches` of [result-bounds.dmn](result-bounds.dmn), mapped `collectEntries` and `resultList` to `result` and selected by `policy` (`collect-entries`, `result-list`); the schedules on it bind `result-bounds.dmn`.
+- [negative-output.bpmn](negative-output.bpmn): one Business Rule Task over the table `minusOne` of [negative-output.dmn](negative-output.dmn), mapped `singleEntry` to `result`, then *Inspect result*; the schedule on it binds `negative-output.dmn`.
 
 Every number below is a numeric String that the decision's `integer` type reference converts.
 
@@ -52,6 +54,13 @@ The tables of [value-outputs.dmn](value-outputs.dmn) witness output values of ea
 | `anyInteger` | ANY | `score` | `< 50` → Integer `points` `1`; `[40..70]` → `1` |
 | `anyNull` | ANY | `score` | `< 50` → String `note` `null`; `[40..70]` → `null` |
 | `untyped` | UNIQUE | `score` | `< 50` → `label` `"seen"`, an output with no `typeRef` |
+
+[result-bounds.dmn](result-bounds.dmn) and [negative-output.dmn](negative-output.dmn) witness a result outside the kernel's value domain ([CIB-LIM-0140](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)); each reads the Integer `score`.
+
+| Table | Hit policy | Input | Rules (test → output) |
+|---|---|---|---|
+| `manyMatches` | COLLECT | `score` | 33 rules `-` → Integer `n` `1` to `33` |
+| `minusOne` | UNIQUE | `score` | `-` → Integer `points` `-1` |
 
 ## Schedules
 
@@ -113,6 +122,9 @@ Every schedule starts the process; the two on `decision-contexts.bpmn` that reac
 | [any-integer-outputs](any-integer-outputs.scenario.json) | `anyInteger` `singleEntry`, `score = "45"` | ANY over Integer outputs that agree. Predicted CIB answer: ANY accepts two matching rules that give the same Integer, and `result` is `1`. |
 | [any-null-outputs](any-null-outputs.scenario.json) | `anyNull` `singleEntry`, `score = "45"` | ANY over null outputs that agree. Predicted CIB answer: ANY accepts two matching rules that both give null, and `result` is null. |
 | [untyped-output](untyped-output.scenario.json) | `untyped` `singleEntry`, `score = "45"` | An output column with no `typeRef`. Predicted CIB answer: `result` is `"seen"`, the output literal as CIB holds an untyped text. |
+| [collect-beyond-members-entries](collect-beyond-members-entries.scenario.json) | `manyMatches` `collectEntries`, `score = "1"` | 33 matching rules mapped to a list one member longer than the kernel's `containerMembers` of 32. Predicted CIB answer: `result` is the list of the 33 Integers, which the kernel answers `unsupported` (`decision-result-outside-domain`). |
+| [collect-beyond-members-list](collect-beyond-members-list.scenario.json) | `manyMatches` `resultList`, `score = "1"` | The same mapped to a list of 33 entry maps. Predicted CIB answer: `result` is that list; the kernel answers `unsupported`. |
+| [negative-integer-output](negative-integer-output.scenario.json) | `minusOne` `singleEntry`, `score = "1"` | A negative output under `integer`. Predicted CIB answer: `result` is the Integer `-1`; the kernel refuses the deployment (`decision.negativeInteger`) until A3 admits negative Integers. |
 
 ## Observation boundary
 

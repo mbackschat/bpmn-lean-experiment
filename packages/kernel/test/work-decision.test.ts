@@ -161,6 +161,18 @@ test("string conversion: Booleans and integers as their text, a number output li
   assert.deepEqual(run(branch, { value: { kind: "decimal", coefficient: "75", scale: 1 } }), unsupported("decision-conversion-kind"));
 });
 
+/** `count` rules that all match, each writing its index under `grade`, under COLLECT. */
+const matchingRules = (count: number) => oneOutput([input("score")],
+  Array.from({ length: count }, (_, index) => rule(`r${index}`, [any], [lit.num(index)])), "collect", "integer");
+
+test("a mapped result outside the value domain is unsupported, one more matching rule than containerMembers", () => {
+  for (const resultMapping of ["collectEntries", "resultList"]) {
+    assert.deepEqual(run(matchingRules(33), { score: s("1") }, { resultMapping }), unsupported("decision-result-outside-domain"));
+    const within = rootValue(run(matchingRules(32), { score: s("1") }, { resultMapping }), "grade") as { tag: string; items: unknown[] };
+    assert.equal(within.items.length, 32);
+  }
+});
+
 test("a dash and an empty entry both match", () => {
   const logic = oneOutput([input("score"), input("channel", "string")], [rule("r1", [any, any], [lit.str("both")])]);
   assert.deepEqual(rootValue(run(logic, { channel: s("web"), score: s("1") }), "grade"), str("both"));

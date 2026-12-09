@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 106 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 107 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2393,6 +2393,16 @@ CIB stands every `asyncBefore` and `asyncAfter` mark as a job (CIB-EXT-0027). Th
 
 **Boundary:** A Multi-Instance body's or instance's mark that no effect's wait stands for, an Event's or Gateway's, an Event Sub-Process's, an element begun without a flow (an implicit start or a compensation handler) and an `asyncAfter` with no outgoing flow. A Script or Business Rule Task's `asyncBefore` is refused as `Unsupported asynchronous continuation at <activity>` for the runner reading no script or decision continuation yet.
 
+### CIB-LIM-0140 — a decision result outside the value domain is refused or `unsupported`
+
+**Status:** Profile limitation under CIB-EXT-0032; a forward-compatible restriction, not a deviation
+
+CIB Seven `2.2.0` stores whatever a Business Rule Task's mapper returns (`DecisionEvaluationUtil.java:79-87`): a negative `Integer` (`IntegerDataTypeTransformer.java:32-39`), a String of any length (`StringDataTypeTransformer.java:32-35`), and a `collectEntries` or `resultList` List of every matching rule (`CollectEntriesDecisionResultMapper.java:38-53`, `DmnDecisionResultImpl.java:76-85`), stored through Java serialization (CIB-CFG-0009). The kernel writes a decision's result only inside the [value domain](kernel/semantics/DATA-SEMANTICS-SPEC.md#values), as every variable value lies there. What a literal decides is refused at admission: under `integer`, a negative number output or an output text that converts to a negative number (`decision.negativeInteger`), since a negative Integer lies outside the domain until A3 admits it; and a String output over `Bounds.textBytes` written as text, under `string` or without a `typeRef` (`decision.textTooLong`). What the run decides is `unsupported` (`decision-result-outside-domain`, dynamic-only): a mapped result whose List or Map holds more than `Bounds.containerMembers` members, more than `Bounds.valueNodes` nodes or more than `Bounds.canonicalBytes` canonical bytes, or a Map key over `Bounds.textBytes`, as a built parameter value is (CIB-LIM-0084) and a JUEL result (CIB-LIM-0010).
+
+**Evidence:** The cited pinned source; `Feature.Decision.runDecision` and `Admission.Work.Decision.outputEntry`; `packages/kernel/test/work-decision.test.ts` ("a mapped result outside the value domain is unsupported") and the `decision.negativeInteger` and `decision.textTooLong` rows of `packages/kernel/test/admission-refusals-decision.test.ts`. The answer-free [business-rule-hit-policies](../scenarios/open-rows/business-rule-hit-policies/README.md) witnesses `collect-beyond-members-entries` and `collect-beyond-members-list` (33 matching rules under COLLECT, one over the default `containerMembers` of 32) and `negative-integer-output` await the hosted evidence batch.
+
+**Boundary:** The value a decision task writes to its `resultVariable`. A3 lifts `decision.negativeInteger` when it admits negative Integers. A result inside the domain is written as CIB writes it (CIB-EXT-0032).
+
 ## Extension register
 
 ### CIB-LIM-0098 — CIB refuses a form field whose label or default JUEL does not parse, or whose date pattern `SimpleDateFormat` rejects
@@ -2808,7 +2818,7 @@ BPMN 2.0.2 leaves a Business Rule Task's rule engine open (§10.3.3). CIB Seven 
 
 **Evidence:** Pinned `BpmnParse.java` and the DMN engine sources the decision semantics cite; the witnesses of [business-rule-hit-policies](../scenarios/open-rows/business-rule-hit-policies/README.md), its `form-*` witnesses included, whose CIB evidence the next retake records.
 
-**Boundary:** Decision tables within the decision semantics' subset, with no Error catcher coded with a Java class (`CIB-EXT-0029`). The decision reference binds at program assembly (CIB-LIM-0015), not at each evaluation as in CIB. Inputs and outputs only as `camunda:inputOutput` parameters; a Data Association on a decision task is refused (`work.rule.dataAssociation`), since CIB runs none and no item of the decision semantics gives a DataOutput a source.
+**Boundary:** Decision tables within the decision semantics' subset, with no Error catcher coded with a Java class (`CIB-EXT-0029`). A result outside the value domain is refused or `unsupported` (CIB-LIM-0140). The decision reference binds at program assembly (CIB-LIM-0015), not at each evaluation as in CIB. Inputs and outputs only as `camunda:inputOutput` parameters; a Data Association on a decision task is refused (`work.rule.dataAssociation`), since CIB runs none and no item of the decision semantics gives a DataOutput a source.
 
 ### CIB-EXT-0033 — a Multi-Instance cardinality counts parsed text and an integral Decimal
 

@@ -8,8 +8,8 @@
  * entries in the FEEL unary-test subset whose kinds agree with their `typeRef`s. A refusal carries a stable code.
  */
 import {
-  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, programDecision, withinJavaInt, type Envelope,
-  type Program, type RuleWork,
+  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, parseJavaInt, programDecision, utf8ByteSize,
+  withinJavaInt, type Bounds, type Envelope, type Program, type RuleWork,
 } from "../../il/types.js";
 import {
   DecisionLogicTag,
@@ -126,11 +126,15 @@ function inputEntry(ref: TypeRef, entry: InputEntry): string | null {
   return assertNever(entry);
 }
 
-/** A number output is an `int`, and only under `integer` or `string` (item 3). */
+/**
+ * A number output is an `int`, and only under `integer` or `string` (item 3); under `integer` it is not negative, since
+ * a negative Integer lies outside the value domain until A3 (CIB-LIM-0140), a forward-compatible restriction.
+ */
 function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): string | null {
   if (scale !== 0 || !withinJavaInt(coefficient) || ref === null) return "decision.number";
   switch (ref.tag) {
     case TypeRefTag.Integer:
+      return coefficient < 0n ? "decision.negativeInteger" : null;
     case TypeRefTag.String:
       return null;
     case TypeRefTag.Boolean:
@@ -146,28 +150,50 @@ function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): 
  * An output entry is a non-blank literal; a number is an `int` and only under `integer` or `string`, since CIB holds an
  * untyped number as a `Long` or `Double` and `boolean` refuses every number (item 3).
  */
-function outputEntry(ref: TypeRef | null, entry: OutputEntry): string | null {
+function outputEntry(bounds: Bounds, ref: TypeRef | null, entry: OutputEntry): string | null {
   switch (entry.tag) {
     case OutputEntryTag.Blank:
       return "decision.blankOutput";
     case OutputEntryTag.Foreign:
       return "decision.feel";
     case OutputEntryTag.Literal:
-      return literalOutput(ref, entry.value);
+      return literalOutput(bounds, ref, entry.value);
   }
   return assertNever(entry);
 }
 
-function literalOutput(ref: TypeRef | null, literal: FeelLiteral): string | null {
+function literalOutput(bounds: Bounds, ref: TypeRef | null, literal: FeelLiteral): string | null {
   switch (literal.tag) {
     case FeelLiteralTag.Number:
       return numberOutput(ref, literal.coefficient, literal.scale);
+    case FeelLiteralTag.String:
+      return textOutput(bounds, ref, literal.value);
     case FeelLiteralTag.Null:
     case FeelLiteralTag.Bool:
-    case FeelLiteralTag.String:
       return null;
   }
   return assertNever(literal);
+}
+
+/**
+ * A literal whose written value its text decides lies in the value domain (CIB-LIM-0140): a String written as text is at
+ * most `textBytes` long, and a text `integer` converts is not negative.
+ */
+function textOutput(bounds: Bounds, ref: TypeRef | null, text: string): string | null {
+  if (ref === null) return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
+  switch (ref.tag) {
+    case TypeRefTag.String:
+      return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
+    case TypeRefTag.Integer: {
+      const parsed = parseJavaInt(text);
+      return parsed !== null && parsed < 0n ? "decision.negativeInteger" : null;
+    }
+    case TypeRefTag.Boolean:
+    case TypeRefTag.Double:
+    case TypeRefTag.Foreign:
+      return null;
+  }
+  return assertNever(ref);
 }
 
 function input(entry: DecisionInput): string | null {
@@ -194,12 +220,12 @@ function declaredOutputs(declared: readonly DecisionOutput[]): string | null {
  * CIB refuses a rule whose entries do not match the table's inputs and outputs one to one at deployment
  * (`DefaultDmnTransform`), as the DMN 1.3 XSD's cardinalities do within the declared types.
  */
-function rule(table: DecisionTable, entry: DecisionRule): string | null {
+function rule(bounds: Bounds, table: DecisionTable, entry: DecisionRule): string | null {
   if (entry.inputs.length !== table.inputs.length || entry.outputs.length !== table.outputs.length) return "decision.schema";
   return firstOf(table.inputs.map((declared, index) => [declared, entry.inputs[index]!] as const),
     ([declared, test]) => (declared.typeRef === null ? null : inputEntry(declared.typeRef, test))) ??
     firstOf(table.outputs.map((declared, index) => [declared, entry.outputs[index]!] as const),
-      ([declared, value]) => outputEntry(declared.typeRef, value));
+      ([declared, value]) => outputEntry(bounds, declared.typeRef, value));
 }
 
 /** PRIORITY and OUTPUT ORDER have no CIB handler and an aggregator is not selected (`DefaultHitPolicyHandlerRegistry.java:34-42`). */
@@ -219,29 +245,29 @@ function hitPolicy(table: DecisionTable): string | null {
   return assertNever(table.hitPolicy);
 }
 
-function decision(entry: Decision): string | null {
+function decision(bounds: Bounds, entry: Decision): string | null {
   if (entry.requires.length > 0) return "decision.requirements";
   switch (entry.logic.tag) {
     case DecisionLogicTag.Foreign:
       return "decision.logic";
     case DecisionLogicTag.Table: {
       const table = entry.logic.value;
-      return hitPolicy(table) ?? firstOf(table.inputs, input) ?? declaredOutputs(table.outputs) ?? firstOf(table.rules, (each) => rule(table, each));
+      return hitPolicy(table) ?? firstOf(table.inputs, input) ?? declaredOutputs(table.outputs) ?? firstOf(table.rules, (each) => rule(bounds, table, each));
     }
   }
   return assertNever(entry.logic);
 }
 
-function resource(entry: DecisionResource): string | null {
+function resource(bounds: Bounds, entry: DecisionResource): string | null {
   if (entry.namespace !== dmn13) return "decision.namespace";
   if (entry.expressionLanguage !== null && entry.expressionLanguage !== feel13) return "decision.expressionLanguage";
-  return firstOf(entry.decisions, decision);
+  return firstOf(entry.decisions, (each) => decision(bounds, each));
 }
 
 /** Every resource the program carries, whole, and decision ids unique across them. */
 export function resources(program: Program): string | null {
   const ids = program.decisionResources.flatMap((entry) => entry.decisions).map((entry) => entry.id);
-  return firstOf(program.decisionResources, resource) ?? (new Set(ids).size !== ids.length ? "decision.duplicateId" : null);
+  return firstOf(program.decisionResources, (each) => resource(program.options.bounds, each)) ?? (new Set(ids).size !== ids.length ? "decision.duplicateId" : null);
 }
 
 /**
