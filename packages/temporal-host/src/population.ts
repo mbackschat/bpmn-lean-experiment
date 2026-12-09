@@ -237,10 +237,12 @@ export interface ChainSignals {
   readonly refusesVariables: boolean;
 }
 
+/** A deployment's Signal start receivers, with its registered summary when it has any, which a start reads. */
 export interface DeploymentSignals {
   readonly deploymentId: number;
   readonly receivers: readonly Wire[];
   readonly refusesVariables: boolean;
+  readonly summary: Wire | null;
 }
 
 /**
@@ -275,16 +277,15 @@ function isRegistered<M>(state: IngressState<M>, deploymentId: number): boolean 
 }
 
 /**
- * The registered summary of `deploymentId`: a current deployment's from the compact registry, a retired one's from the
- * summaries the item in flight read, `null` when neither holds it.
+ * The registered summary of `deploymentId` the item in flight read from its deployment Workflow, `null` when it read
+ * none: the compact registry keeps only each current deployment's entry.
  */
-function summaryOf<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, deploymentId: number): Wire | null {
-  return port.currentSummary(compactOf(port, state), deploymentId) ??
-    state.current?.summaries.find(([held]) => held === deploymentId)?.[1] ?? null;
+function summaryOf<M>(state: IngressState<M>, deploymentId: number): Wire | null {
+  return state.current?.summaries.find(([held]) => held === deploymentId)?.[1] ?? null;
 }
 
-function requireSummary<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, deploymentId: number): Wire {
-  const summary = summaryOf(port, state, deploymentId);
+function requireSummary<M>(state: IngressState<M>, deploymentId: number): Wire {
+  const summary = summaryOf(state, deploymentId);
   if (summary === null) throw new TypeError(`deployment ${String(deploymentId)} is not registered`);
   return summary;
 }
@@ -535,15 +536,17 @@ function identityFailure<P, S, M>(port: PopulationPort<P, S, M>, state: IngressS
   return utf8Bytes(instanceId) > state.identityBytes ? port.capacityFailure(instanceIdentityBoundCode) : null;
 }
 
-/**
- * `state` with the summaries of the retired deployments among `read` kept for the item in flight; a current one's the
- * compact registry holds.
- */
-function withSummaries<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, read: readonly (readonly [number, Wire])[]): IngressState<M> {
+/** `state` with the summaries among `read` the item in flight does not hold yet, kept for it. */
+function withSummaries<M>(state: IngressState<M>, read: readonly (readonly [number, Wire | null])[]): IngressState<M> {
   const current = inFlight(state);
-  const retired = read.filter(([deploymentId]) => port.currentSummary(compactOf(port, state), deploymentId) === null &&
-    !current.summaries.some(([held]) => held === deploymentId));
-  return retired.length === 0 ? state : { ...state, current: { ...current, summaries: [...current.summaries, ...retired] } };
+  const added = read.flatMap(([deploymentId, summary]) =>
+    summary === null || current.summaries.some(([held]) => held === deploymentId) ? [] : [[deploymentId, summary] as const]);
+  return added.length === 0 ? state : { ...state, current: { ...current, summaries: [...current.summaries, ...added] } };
+}
+
+/** `state` with the summaries a Signal scan read for the deployments whose starts it reaches. */
+function withSignalSummaries<M>(state: IngressState<M>, answer: Extract<Answer, { kind: "signalScan" }>): IngressState<M> {
+  return withSummaries(state, answer.starts.map((start) => [start.deploymentId, start.summary] as const));
 }
 
 function inFlight<M>(state: IngressState<M>): InFlight<M> {
@@ -618,12 +621,9 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
       if (deployments === null) return rejected(port, started, "definition-not-deployed");
       return withPhase(started, { kind: "conditionsScan", deployments });
     }
-    case "timerStart": {
-      // A retired deployment's summary is in its Workflow: the check reads it first (`timerDeployment`).
-      const summary = port.currentSummary(compactOf(port, state), view.deploymentId);
-      if (summary === null && isRegistered(state, view.deploymentId)) return withPhase(started, { kind: "timerDeployment" });
-      return timerChecked(port, frame, started, summary);
-    }
+    case "timerStart":
+      // A registered deployment's summary is in its Workflow: the check reads it first (`timerDeployment`).
+      return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, frame, started, null);
   }
 }
 
@@ -656,7 +656,7 @@ function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFram
 
 /** The Timer start ledger once `occurrence` is consumed, its start's due instants read from its deployment's summary. */
 function consumedLedger<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, occurrence: ConsumedTimer): TimerLedger {
-  const summary = summaryOf(port, state, occurrence.deploymentId);
+  const summary = summaryOf(state, occurrence.deploymentId);
   const next: NextOccurrence = (afterMs) => summary === null ? null : port.nextTimerOccurrence(summary, occurrence.startEvent, afterMs);
   return consumeTimer(state.timers, occurrence.deploymentId, occurrence.startEvent, occurrence.dueMs, next);
 }
@@ -719,7 +719,7 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
       const instanceId = next.emission === null
         ? port.startedInstanceId(commandIdOfFlight(current), view.deploymentId, view.startEvent)
         : port.emissionStartedId(next.emission, commandIdOfFlight(current), view.deploymentId, view.startEvent);
-      const summary = requireSummary(port, state, view.deploymentId);
+      const summary = requireSummary(state, view.deploymentId);
       // A start past the identity bound is never made: its failure is recorded as the start's would be.
       const refusedIdentity = identityFailure(port, state, instanceId);
       const entry = refusedIdentity === null
@@ -887,7 +887,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       if (refusedIdentity !== null) {
         return resolve(port, state, { kind: "fanOut", entries: [port.failedEntry(port.startReceiver(only.deploymentId, only.startEvent), refusedIdentity)] });
       }
-      return withPhase(withSummaries(port, state, [[only.deploymentId, summary]]), { kind: "rootStart", deploymentId: only.deploymentId,
+      return withPhase(withSummaries(state, [[only.deploymentId, summary]]), { kind: "rootStart", deploymentId: only.deploymentId,
         startEvent: only.startEvent, instanceId, request: port.messageStart(current.command, instanceId, only.startEvent, only.channel), consumes: null });
     }
     case "messageDeliver": {
@@ -920,7 +920,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       if (snapshot.length > capacity) return rejected(port, state, fanOutCapacityCode);
       const fanning = fanningOut(port, current, machine, capacity, { kind: "fanOut", prefix: [] });
       if (!stoppable(port, state, fanning, limit)) return rejected(port, state, fanOutCapacityCode);
-      return withPhase(state, fanning, { routes });
+      return withPhase(withSignalSummaries(state, given), fanning, { routes });
     }
     case "conditionsScan": {
       if (given.kind !== "conditionalStarts" || current.command === null) break;
@@ -932,16 +932,16 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       if (starts.length > capacity) return rejected(port, state, fanOutCapacityCode);
       const fanning = fanningOut(port, current, machine, capacity, { kind: "fanOut", prefix: [] });
       if (!stoppable(port, state, fanning, limit)) return rejected(port, state, fanOutCapacityCode);
-      return withPhase(withSummaries(port, state, given.starts.map((start) => [start.deploymentId, start.summary] as const)), fanning);
+      return withPhase(withSummaries(state, given.starts.map((start) => [start.deploymentId, start.summary] as const)), fanning);
     }
     case "timerDeployment": {
       if (given.kind !== "deployment" || view?.kind !== "timerStart") break;
-      const read = given.summary === null ? state : withSummaries(port, state, [[view.deploymentId, given.summary]]);
+      const read = withSummaries(state, [[view.deploymentId, given.summary]]);
       return timerChecked(port, frame, read, given.summary);
     }
     case "rootStart": {
       if (given.kind !== "reached") break;
-      const summary = requireSummary(port, state, phase.deploymentId);
+      const summary = requireSummary(state, phase.deploymentId);
       const receiver = port.startReceiver(phase.deploymentId, phase.startEvent);
       const outcome = given.outcome;
       if (outcome.kind !== "committed") {
@@ -960,7 +960,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       const next = port.fanOutNext(phase.machine);
       if (next.kind === "snapshot" && given.kind === "signalScan") {
         const [snapshot, routes] = signalSnapshot(port, current, given);
-        return withPhase(state, { ...phase, machine: port.fanOutSnapshot(phase.machine, snapshot) }, { routes });
+        return withPhase(withSignalSummaries(state, given), { ...phase, machine: port.fanOutSnapshot(phase.machine, snapshot) }, { routes });
       }
       if (next.kind !== "reach" || given.kind !== "reached") break;
       const outcome = given.outcome;
@@ -989,7 +989,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
         break;
       }
       if (outcome.kind === "passed") return withPhase(state, { ...phase, machine: port.fanOutPass(phase.machine) }, { reached });
-      const summary = requireSummary(port, state, next.view.deploymentId);
+      const summary = requireSummary(state, next.view.deploymentId);
       const instanceId = next.emission === null
         ? port.startedInstanceId(commandIdOfFlight(current), next.view.deploymentId, next.view.startEvent)
         : port.emissionStartedId(next.emission, commandIdOfFlight(current), next.view.deploymentId, next.view.startEvent);

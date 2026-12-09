@@ -159,8 +159,7 @@ test("a deployment request answers once, conflicts with other content, and super
 
 test("a Timer start firing that would add an entry past the ledger's capacity is refused", () => {
   const view: CommandView = { kind: "timerStart", commandId: "fire", deploymentId: 1, startEvent: "T", dueMs: 60_000 };
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null, currentSummary: () => "summary",
-    nextTimerOccurrence: () => null });
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null });
   // One start's watermark and the occurrences consumed past it fill the ledger; the firing would list one more.
   const timers = [{ deploymentId: 1, startEvent: "T", watermark: null,
     above: Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1) }];

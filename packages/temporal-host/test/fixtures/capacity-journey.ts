@@ -374,7 +374,7 @@ export interface HandoffChains {
 }
 
 /**
- * The characters of the Message start name one filling deployment holds, which its current summary holds at the
+ * The characters of the Message start name one filling deployment holds, which its current entry holds at the
  * ingress byte for byte: two such deployments fill the room an admission may take, each program within the program bound.
  */
 const fillChunk = 150_000;
@@ -391,7 +391,7 @@ const fillProgram = (index: number, characters: number): Promise<JsonValue> =>
 
 /**
  * Deploys the hand-off witness's programs to `population`, starts the receiver (from program `receiver`) and the emitter
- * (`instanceId`, from program `emitter`) there, and registers the filling deployments, whose current summaries hold
+ * (`instanceId`, from program `emitter`) there, and registers the filling deployments, whose current entries hold
  * `fill` characters of Message start names at the ingress (`fillChunk` each). Answers the last filling deployment's
  * answer, or the first refusal.
  */
@@ -425,7 +425,7 @@ export async function handoffPopulation(host: ProcessHost, population: Populatio
 
 /**
  * Frees `freedBytes` of the room the filling deployments hold: a new version of the first, whose shorter Message start
- * name its current summary holds instead.
+ * name its current entry holds instead.
  */
 export async function freeHandoffRoom(population: PopulationHost): Promise<void> {
   const answer = await population.registerDeployment({ deploymentRequestId: "fill-smaller", digest: "fill-smaller",

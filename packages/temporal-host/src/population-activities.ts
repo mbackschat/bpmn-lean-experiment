@@ -129,7 +129,9 @@ async function scan(client: Client, population: string, action: ScanAction): Pro
         Promise.all(action.deployments.map(async (deploymentId) => {
           const answered = await deployment(deploymentId)
             .query(deploymentSignalStartsQuery, action.address, action.variables);
-          return { deploymentId, ...answered };
+          // Only a deployment whose starts the Signal reaches is read for the summary a start reads.
+          const summary = answered.receivers.length === 0 ? null : await deployment(deploymentId).query(deploymentSummaryQuery);
+          return { deploymentId, ...answered, summary };
         })),
       ]);
       return { kind: "signalScan", chains, starts };

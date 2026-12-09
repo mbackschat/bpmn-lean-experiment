@@ -57,12 +57,15 @@ theorem of_append (summaries : List DeploymentSummary) (summary : DeploymentSumm
     CompactRegistry.of (summaries ++ [summary]) = (CompactRegistry.of summaries).withSummary summary := by
   simp [CompactRegistry.of, List.foldl_append]
 
-/-- The compact registry's current deployments are the latest summaries of their keys. -/
-theorem of_current (summaries : List DeploymentSummary) : (CompactRegistry.of summaries).current = Latest summaries := by
+/-- The compact registry's current deployments are the entries of the latest summaries of their keys. -/
+theorem of_current (summaries : List DeploymentSummary) :
+    (CompactRegistry.of summaries).current = (Latest summaries).map (·.entry) := by
   induction summaries using snoc_induction with
   | nil => rfl
   | snoc summaries summary ih =>
-    rw [of_append, latest_append, ← ih]
+    rw [of_append, latest_append, List.map_append]
+    show (CompactRegistry.of summaries).current.filter (·.key != summary.key) ++ [summary.entry] = _
+    rw [ih, List.filter_map]
     rfl
 
 theorem find?_latest (summaries : List DeploymentSummary) (key : String) :
@@ -88,10 +91,12 @@ theorem find?_latest (summaries : List DeploymentSummary) (key : String) :
       simp only [List.find?_append, kept, ih, dropped, List.append_nil]
       cases (summaries.filter (·.key == key)).getLast? <;> simp [same]
 
-/-- A key's current deployment in the compact registry is its last registered summary. -/
+/-- A key's current deployment in the compact registry is the entry of its last registered summary. -/
 theorem of_current? (summaries : List DeploymentSummary) (key : String) :
-    (CompactRegistry.of summaries).current? key = (summaries.filter (·.key == key)).getLast? := by
-  simp only [CompactRegistry.current?, of_current, find?_latest]
+    (CompactRegistry.of summaries).current? key = ((summaries.filter (·.key == key)).getLast?).map (·.entry) := by
+  simp only [CompactRegistry.current?, of_current, List.find?_map]
+  rw [← find?_latest]
+  rfl
 
 theorem count_pairs (known : List String) (key : String) :
     (((known.map (·, 1)).find? (·.1 == key)).map (·.2)).getD 0 = if key ∈ known then 1 else 0 := by

@@ -222,8 +222,24 @@ export function deploymentSummaryOf(deployment: Deployment): DeploymentSummary {
 }
 
 /**
+ * What the compact registry keeps of a current deployment: its ordinal, its root key and its root Message start names,
+ * which registering another deployment and checking a Timer start read; the rest of its summary stays with the host's
+ * copy of the deployment.
+ */
+export interface CurrentEntry {
+  readonly deploymentId: number;
+  readonly key: string;
+  readonly messageStartNames: readonly string[];
+}
+
+/** A summary's current entry. */
+export function currentEntry(summary: DeploymentSummary): CurrentEntry {
+  return { deploymentId: summary.deploymentId, key: summary.key, messageStartNames: summary.messageStartNames };
+}
+
+/**
  * The compact registry (HD2): what a host keeps of its registered deployments in place of their summaries, which grow
- * with every redeploy. Registering a deployment reads each key's count and the current deployments' Message start
+ * with every redeploy and with every key. Registering a deployment reads each key's count and the current deployments' Message start
  * names, a Timer start reads its key's current deployment, and a publication's criteria read every reading registered;
  * `Kernel.Laws.Population.Deploy` proves each equal to its reading of the summaries in registration order.
  */
@@ -231,7 +247,7 @@ export interface CompactRegistry {
   /** Each key with the number of registered deployments containing it, in the order the keys were first registered. */
   readonly counts: readonly (readonly [string, number])[];
   /** The current deployment of each root key, its last registered one, in registration order. */
-  readonly current: readonly DeploymentSummary[];
+  readonly current: readonly CurrentEntry[];
   /** The Message correlation reading of every registered deployment, each once, in the order first registered. */
   readonly readings: readonly MessageCorrelation[];
 }
@@ -247,7 +263,7 @@ export function compactRegistryCount(registry: CompactRegistry, key: string): nu
  * The current deployment of `key`: its last registered deployment; redeploying a key supersedes its earlier versions'
  * start subscriptions (`BpmnDeployer.java:232-292`).
  */
-export function compactRegistryCurrent(registry: CompactRegistry, key: string): DeploymentSummary | null {
+export function compactRegistryCurrent(registry: CompactRegistry, key: string): CurrentEntry | null {
   return registry.current.find((summary) => summary.key === key) ?? null;
 }
 
@@ -271,7 +287,7 @@ function bump(counts: readonly (readonly [string, number])[], keys: readonly str
 export function compactRegistryWith(registry: CompactRegistry, summary: DeploymentSummary): CompactRegistry {
   return {
     counts: bump(registry.counts, summary.versions.map(([key]) => key)),
-    current: [...registry.current.filter((held) => held.key !== summary.key), summary],
+    current: [...registry.current.filter((held) => held.key !== summary.key), currentEntry(summary)],
     readings: registry.readings.includes(summary.messageCorrelation) ? registry.readings : [...registry.readings, summary.messageCorrelation],
   };
 }

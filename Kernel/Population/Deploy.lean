@@ -113,15 +113,27 @@ def Deployment.summary (deployment : Deployment) : DeploymentSummary :=
   { deploymentSummary deployment.program with
     deploymentId := deployment.deploymentId, versions := deployment.versions, deployedAtMs := deployment.deployedAtMs }
 
+/-- What the compact registry keeps of a current deployment: its ordinal, its root key and its root Message start
+names, which registering another deployment and checking a Timer start read; the rest of its summary stays with the host's
+copy of the deployment. -/
+structure CurrentEntry where
+  deploymentId : Nat
+  key : String
+  messageStartNames : List String
+
+/-- A summary's current entry. -/
+def DeploymentSummary.entry (summary : DeploymentSummary) : CurrentEntry :=
+  { deploymentId := summary.deploymentId, key := summary.key, messageStartNames := summary.messageStartNames }
+
 /-- The compact registry (HD2): what a host keeps of its registered deployments in place of their summaries, which grow
-with every redeploy. Registering a deployment reads each key's count and the current deployments' Message start names,
-a Timer start reads its key's current deployment, and a publication's criteria read every reading registered;
-`Kernel.Laws.Population.Deploy` proves each equal to its reading of the summaries in registration order. -/
+with every redeploy and with every key. Registering a deployment reads each key's count and the current deployments'
+Message start names, a Timer start reads its key's current deployment, and a publication's criteria read every reading
+registered; `Kernel.Laws.Population.Deploy` proves each equal to its reading of the summaries in registration order. -/
 structure CompactRegistry where
   /-- Each key with the number of registered deployments containing it, in the order the keys were first registered. -/
   counts : List (String × Nat) := []
   /-- The current deployment of each root key, its last registered one, in registration order. -/
-  current : List DeploymentSummary := []
+  current : List CurrentEntry := []
   /-- The Message correlation reading of every registered deployment, each once, in the order first registered. -/
   readings : List MessageCorrelation := []
 
@@ -133,7 +145,7 @@ def count (registry : CompactRegistry) (key : String) : Nat :=
 
 /-- The current deployment of `key`: its last registered deployment; redeploying a key supersedes its earlier versions'
 start subscriptions (`BpmnDeployer.java:232-292`). -/
-def current? (registry : CompactRegistry) (key : String) : Option DeploymentSummary :=
+def current? (registry : CompactRegistry) (key : String) : Option CurrentEntry :=
   registry.current.find? (·.key == key)
 
 /-- The current deployments' ordinals, in deploy order. -/
@@ -149,7 +161,7 @@ def bump (counts : List (String × Nat)) (keys : List String) : List (String × 
 /-- The registry once `summary` is registered after every deployment it holds. -/
 def withSummary (registry : CompactRegistry) (summary : DeploymentSummary) : CompactRegistry :=
   { counts := bump registry.counts (summary.versions.map (·.1))
-    current := registry.current.filter (·.key != summary.key) ++ [summary]
+    current := registry.current.filter (·.key != summary.key) ++ [summary.entry]
     readings := if registry.readings.contains summary.messageCorrelation then registry.readings
       else registry.readings ++ [summary.messageCorrelation] }
 

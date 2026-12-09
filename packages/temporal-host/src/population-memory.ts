@@ -126,7 +126,7 @@ export class MemoryPopulation<P, S, M> {
       this.programs.set(deployed.deploymentId, program as P);
       this.summaries.set(deployed.deploymentId, summary);
     }
-    // A new version that supersedes a larger summary frees room, which the deferred emits take, as on Temporal.
+    // A new version that supersedes a larger current entry frees room, which the deferred emits take, as on Temporal.
     if (this.waiting.length > 0) this.run(atMs);
     return deployed;
   }
@@ -288,9 +288,10 @@ export class MemoryPopulation<P, S, M> {
           }),
           starts: action.deployments.map((deploymentId) => {
             const program = this.deployment(deploymentId);
+            const receivers = port.signalStartReceivers(program, deploymentId, action.address, action.variables);
             return {
-              deploymentId, refusesVariables: port.refusesSignalVariables(program),
-              receivers: port.signalStartReceivers(program, deploymentId, action.address, action.variables),
+              deploymentId, refusesVariables: port.refusesSignalVariables(program), receivers,
+              summary: receivers.length === 0 ? null : this.summary(deploymentId),
             };
           }),
         };

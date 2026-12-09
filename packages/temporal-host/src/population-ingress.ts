@@ -226,7 +226,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         registered = startedDeployment(port, frame, state, request.deploymentRequestId, request.digest, candidate, atMs, deploymentId, admits);
       }
       state = registered.state;
-      // A new version that supersedes a larger summary frees room.
+      // A new version that supersedes a larger current entry frees room.
       admitNow();
       // The answer is recorded once the ingress holds it, so a repeated request never finds a record the ingress refused.
       if (registered.record !== null) await activities.recordDeploymentRequest({ population: args.population, record: registered.record });
