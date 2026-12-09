@@ -41,9 +41,11 @@ test("schedule oracle (hosted): generated shapes from rotating seeds hold no adm
       if (performance.now() >= deadline) break;
       const code = admit(programOf(shape.json));
       if (code !== null && !checkedCodes.includes(code)) continue;
-      const verdict = checkModel(shape.json, generatedBounds);
+      // The deadline stops a shape mid-enumeration, so the hunt overruns its budget by at most one order's run.
+      const verdict = checkModel(shape.json, { ...generatedBounds, deadline });
       const { action, allowlisted } = classify(shape.json, code, verdict);
       checked += 1;
+      if (verdict.truncated && performance.now() >= deadline) t.diagnostic(`deadline, seed ${String(seed)}: stopped ${shape.tag} mid-enumeration`);
       const key = action === Action.Allowlisted ? `${action}: ${allowlisted.join(", ")}` : action;
       tally.set(key, (tally.get(key) ?? 0) + 1);
       if (action === Action.Fail) failures.push(`seed ${String(seed)}: ${shape.tag}: ${verdict.tier} race on ${verdict.racing ?? ""}`);

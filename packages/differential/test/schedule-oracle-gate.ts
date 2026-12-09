@@ -202,8 +202,8 @@ export const allowlist: readonly AllowlistEntry[] = [
     }),
   },
   {
-    name: "truncated by the order cap",
-    citation: "the oracle's order bounds: orders past them are unseen, so finding no race is no evidence",
+    name: "truncated by the order bounds",
+    citation: "the oracle's order bounds and deadline: orders past them are unseen, so finding no race is no evidence",
     matches: (_facts, verdict) => verdict.truncated,
   },
 ];

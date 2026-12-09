@@ -112,8 +112,11 @@ function runOnce(program: Program, inputs: ReadonlyArray<readonly [Input, TimerF
   return keys;
 }
 
-/** Every order of `stimuli`'s closures, up to `cap` runs (see the module comment). */
-export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: number): OrderVerdict {
+/**
+ * Every order of `stimuli`'s closures, up to `cap` runs and until `deadline` (a `performance.now()` time), either bound
+ * marking the verdict truncated (see the module comment).
+ */
+export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: number, deadline = Infinity): OrderVerdict {
   const inputs = stimuli.map(inputOf);
   let prefix: number[] = [];
   const exact = new Map<string, number[]>();
@@ -145,7 +148,7 @@ export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: 
     let point = counts.length - 1;
     while (point >= 0 && taken[point] === counts[point]! - 1) point -= 1;
     if (point < 0) return verdict(false);
-    if (orders >= cap) return verdict(true);
+    if (orders >= cap || performance.now() >= deadline) return verdict(true);
     prefix = [...taken.slice(0, point), taken[point]! + 1];
   }
 
@@ -294,6 +297,8 @@ export type Bounds = Readonly<{
   cap: number;
   /** Orders per model, over every sequence. */
   total: number;
+  /** The `performance.now()` time the model's exploration stops at, mid-enumeration, marking it truncated; none when absent. */
+  deadline?: number;
 }>;
 
 export type ModelVerdict = Readonly<{
@@ -317,9 +322,10 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
   let sequences = 0;
   let orders = 0;
   let truncated = false;
+  const deadline = bounds.deadline ?? Infinity;
   const visit = (sequence: readonly Stimulus[]): boolean => {
-    if (orders >= bounds.total) { truncated = true; return false; }
-    const result = everyOrder(program, sequence, Math.min(bounds.cap, bounds.total - orders));
+    if (orders >= bounds.total || performance.now() >= deadline) { truncated = true; return false; }
+    const result = everyOrder(program, sequence, Math.min(bounds.cap, bounds.total - orders), deadline);
     sequences += 1;
     orders += result.orders;
     truncated ||= result.truncated;

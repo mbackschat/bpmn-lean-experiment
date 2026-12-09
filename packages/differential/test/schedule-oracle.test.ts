@@ -182,6 +182,15 @@ for (const [name, shape, entry, owner] of [
   });
 }
 
+test("schedule oracle: a deadline stops a model's exploration mid-enumeration and marks it truncated", () => {
+  // B1's twin explores for about two minutes before its race (2026-12-09); one order's run is milliseconds.
+  const started = performance.now();
+  const verdict = checkModel(wired(loopItemRedeclared(true)(base())), { depth: 4, cap: 5040, total: 400_000, deadline: started + 200 });
+  const elapsed = performance.now() - started;
+  assert.equal(verdict.truncated, true);
+  assert.ok(elapsed < 2_000, `the exploration overran its deadline by ${String(Math.round(elapsed - 200))} ms`);
+});
+
 /**
  * F7, the A5 review's loop-item probe: a parallel Multi-Instance body's writer, held on the instance's `item`, beside a
  * Conditional on `item` leading to a writer of the same name, under `undeclaredWrite = atInstanceRoot`, where a deleted
