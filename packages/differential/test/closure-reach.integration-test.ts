@@ -1,9 +1,9 @@
 /**
  * The closure law of `flow.concurrentWrite` (issue #99) over every discovered admitted scenario: admission's closure
  * walk (`closureReach`, the walk `admission/flow/closure.ts` refuses racing branches with, ascending out of Scopes and called
- * processes) reaches every occurrence one committed input begins in the instance, and counts every name the closure
- * writes once the input's own installation is done. A closure the walk under-counts would let a standards-profile model
- * whose result depends on branch order be admitted.
+ * processes) reaches every occurrence one committed input begins, in the instance and in the called instances its Calls
+ * start (issue #219), and counts every name the closure writes once the input's own installation is done. A closure the
+ * walk under-counts would let a standards-profile model whose result depends on branch order be admitted.
  *
  * The run is the oracle: each committed input of each scenario is stepped with the kernel's hooks, `written` observed,
  * and the walk begun where the input lands: the elements the first transition begins, the occurrence the input
@@ -123,7 +123,7 @@ test("admission's closure walk reaches every occurrence and counts every write o
       for (const transition of journal) {
         for (const fact of transition.started) {
           const id = fact.occurrence.element;
-          if (fact.occurrence.processInstanceId === state.instanceId && !reach.reached.includes(id)) {
+          if (!reach.reached.includes(id)) {
             violations.push(`${where}: begins ${id} unreached`);
           }
         }

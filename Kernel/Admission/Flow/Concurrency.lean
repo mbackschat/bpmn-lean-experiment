@@ -203,12 +203,12 @@ def wakeClosure (reading : Reading) (program : Program) (join : Option ElementId
   checkedWalk reading program (stoppingAt join) wakes
 
 /-- Whether `own` acts on work `other` begins or completes, so their order decides what is left: it removes a region
-holding an element `other` begins, resumes a Signal subscription `other` opens, or compensates an Activity `other`
-completes. A removal that ends a Conditional subscription against `other`'s write is a race, not this
-(`closureWalk`). -/
+holding an element `other` begins outside the called instances its own Calls start (`exposed`), resumes a Signal
+subscription `other` opens, or compensates an Activity `other` completes. A removal that ends a Conditional subscription
+against `other`'s write is a race, not this (`closureWalk`). -/
 def interferes (program : Program) (own other : Closure) : Bool :=
   own.withdraws.any (fun withdrawal =>
-      other.begun.any (mayRemove program withdrawal)) ||
+      other.exposed.any (mayRemove program withdrawal)) ||
     own.resumes.any other.begun.contains || own.compensates.any other.completed.contains
 
 /-- What two closures that may run in either order would answer differently: a name one writes and the other reads or
@@ -548,17 +548,13 @@ begins: a Scope's entered children, a Call's called none starts, the start Event
 def armedOn (program : Program) (element : Element) : List Visit × List Element :=
   let boundaries := (((element.envelope?.map (·.boundaries)).getD []).filter (conditional ·.subscription)).map Visit.fires
   let starts (level : List Element) : List Visit := (startingSubProcesses level conditional).map Visit.enters
-  let called : List Element := ((element.activity?.bind fun (_, payload) => payload.work.call?).map fun work =>
-    (program.calledProcessFor program.options.calledElementResolution (program.callerDeployment element.header)
-      work).flatMap program.processChildren).getD []
   match element.scope? with
   | some (header, _) => (boundaries ++ starts (program.children (some header.id)), program.enteredChildren header.id)
   | none =>
     if element.start?.isSome && element.header.parent.isNone && !program.inCalledProcess element.header.id then
       (starts (program.siblings element.header), [element])
     else
-      (boundaries ++ starts called,
-        called.filter fun child => child.start?.any fun (_, payload) => payload.subscription.isNone)
+      (boundaries ++ starts (calledLevel program element), calledStarts program element)
 
 /-- Under `BranchSchedule.orderInvariant`, the Conditional items one arming finds true may not conflict with the work the
 entry that armed them begins (`armedOn`), nor with each other: `Kernel.Feature.Subscriptions.subscribeAll` queues their
@@ -683,7 +679,8 @@ structure InstanceClosure where
   completes : Bool
 
 /-- A Sub-Process instance runs from its `enteredChildren` through every join, as every unit's walk does; a task
-instance is its work, which completes at once unless it awaits a stimulus. `completes` over-approximates: a token reaching an element that neither waits nor continues, ignoring that a sibling branch of a
+instance is its work, a Call's with what its entry begins in its called instance (`calledEntry`), which completes at
+once unless it awaits a stimulus. `completes` over-approximates: a token reaching an element that neither waits nor continues, ignoring that a sibling branch of a
 Parallel split may wait, which flows a condition selects and whether a nested Call waits. -/
 def instanceClosure (reading : Reading) (program : Program) (element : Element) : InstanceClosure :=
   let walk := checkedWalk reading program { stop := awaitsStimulus, ascends := false }
@@ -706,9 +703,10 @@ def instanceClosure (reading : Reading) (program : Program) (element : Element) 
   | none =>
     if awaitsStimulus element then { races := false, completes := false }
     else
-      -- The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included.
+      -- The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included; a
+      -- Call instance's entry begins its called instance beside it (`calledEntry`).
       let run := contribution reading program element
-      let beside := walk (beyond reading program element true)
+      let beside := walk (calledEntry program element ++ beyond reading program element true)
       { races := !beside.checked || run.footprint.races run.footprint ||
           meetsSibling { beside with withdraws := run.withdraws ++ beside.withdraws }
         completes := true }

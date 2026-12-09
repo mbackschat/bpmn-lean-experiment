@@ -52,6 +52,9 @@ import {
   anchors,
   ancestors,
   beyond,
+  calledEntry,
+  calledLevel,
+  calledStarts,
   callers,
   callersOf,
   catching,
@@ -349,11 +352,12 @@ const wakeClosure = (reading: Reading, program: Program, join: ElementId | null,
 
 /**
  * Whether `own` acts on work `other` begins or completes, so their order decides what is left: it removes a region
- * holding an element `other` begins, resumes a Signal subscription `other` opens, or compensates an Activity `other`
- * completes. A removal that ends a Conditional subscription against `other`'s write is a race, not this (`closureWalk`).
+ * holding an element `other` begins outside the called instances its own Calls start (`exposed`), resumes a Signal
+ * subscription `other` opens, or compensates an Activity `other` completes. A removal that ends a Conditional
+ * subscription against `other`'s write is a race, not this (`closureWalk`).
  */
 function interferes(program: Program, own: Closure, other: Closure): boolean {
-  return own.withdraws.some((withdrawal) => other.begun.some((id) => mayRemove(program, withdrawal, id))) ||
+  return own.withdraws.some((withdrawal) => other.exposed.some((id) => mayRemove(program, withdrawal, id))) ||
     own.resumes.some((id) => other.begun.includes(id)) || own.compensates.some((id) => other.completed.includes(id));
 }
 
@@ -816,20 +820,13 @@ function armedOn(program: Program, element: Element): readonly [Visit[], readonl
   const boundaries = (elementEnvelope(element)?.boundaries ?? []).filter((attached) => conditional(attached.subscription))
     .map((attached): Visit => ({ tag: VisitTag.Fires, boundary: attached }));
   const starts = (level: readonly Element[]): Visit[] => startingSubProcesses(level, conditional).map(toEnter);
-  const activity = elementActivity(element);
-  const work = activity === null ? null : workCall(activity[1].work);
-  const called = work === null ? [] : programCalledProcessFor(program, program.options.calledElementResolution,
-    programCallerDeployment(program, elementHeader(element)), work).flatMap((process) => programProcessChildren(program, process));
   const scope = elementScope(element);
   if (scope !== null) return [[...boundaries, ...starts(programChildren(program, scope[0].id))], programEnteredChildren(program, scope[0].id)];
   const header = elementHeader(element);
   if (elementStart(element) !== null && header.parent === null && !programInCalledProcess(program, header.id)) {
     return [starts(programSiblings(program, header)), [element]];
   }
-  return [[...boundaries, ...starts(called)], called.filter((child) => {
-    const start = elementStart(child);
-    return start !== null && start[1].subscription === null;
-  })];
+  return [[...boundaries, ...starts(calledLevel(program, element))], calledStarts(program, element)];
 }
 
 /**
@@ -1169,7 +1166,8 @@ export type InstanceClosure = Readonly<{ races: boolean; completes: boolean }>;
 
 /**
  * A Sub-Process instance runs from its `enteredChildren` through every join, as every unit's walk does; a task instance
- * is its work, which completes at once unless it awaits a stimulus. `completes` over-approximates: a token reaching an
+ * is its work, a Call's with what its entry begins in its called instance (`calledEntry`), which completes at once unless
+ * it awaits a stimulus. `completes` over-approximates: a token reaching an
  * element that neither waits nor continues, ignoring that a sibling branch of a Parallel split may wait, which flows a
  * condition selects and whether a nested Call waits.
  */
@@ -1196,9 +1194,10 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
     return { races: conflicts(closure) || (woken !== null && conflicts(woken)), completes: ends(closure) || (woken !== null && ends(woken)) };
   }
   if (awaitsStimulus(element)) return { races: false, completes: false };
-  // The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included.
+  // The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included; a
+  // Call instance's entry begins its called instance beside it (`calledEntry`).
   const run = contribution(reading, program, element);
-  const beside = walk(beyond(reading, program, element, true));
+  const beside = walk([...calledEntry(program, element), ...beyond(reading, program, element, true)]);
   return {
     races: !beside.checked || races(run.footprint, run.footprint) ||
       meetsSibling({ ...beside, withdraws: [...run.withdraws, ...beside.withdraws] }),

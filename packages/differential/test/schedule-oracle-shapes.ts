@@ -9,7 +9,7 @@
  * Sub-Process throwing an Escalation its non-interrupting boundary catches before writing, a Multi-Instance Sub-Process
  * (parallel or sequential) around a writer, an Exclusive choice and an Inclusive split with its join over conditions on
  * the written names, a Sub-Process whose Exclusive choice may end in an Error its interrupting boundary catches before
- * writing, and a Call Activity whose called process waits at a User Task and whose output writes.
+ * writing, and a Call Activity whose called process waits at a User Task or a Signal catch and whose output writes.
  * Conditions test presence or equality with `cmd`, a value no modeled writer writes, so an equality separates the
  * command's write from a writer's. Every name the shape reads or writes is declared at the process (`declaringAll`).
  */
@@ -158,13 +158,14 @@ function generator(seed: number): () => Shape {
         };
       }
       case 13: {
-        const id = fresh("A"); const m = name();
+        const id = fresh("A"); const m = name(); const waits = rand(2) === 0;
         const key = `${id}P`;
         const call = activity(id, callWork({ calledElement: text(key), outputs: [mapping(m, literalValue({ kind: "string", value: id }))] }));
+        const body = waits ? activity(`${id}u`, userWork()) : catchEvent(`${id}u`, signal());
         return {
-          elements: [call, start(`${id}s`), activity(`${id}u`, userWork()), end(`${id}e`)],
+          elements: [call, start(`${id}s`), body, end(`${id}e`)],
           flows: [flow(`${id}f1`, `${id}s`, `${id}u`), flow(`${id}f2`, `${id}u`, `${id}e`)],
-          entry: id, exit: id, nodes: 1, tag: `Call{U}->W(${m})`,
+          entry: id, exit: id, nodes: 1, tag: `Call{${waits ? "U" : "SigCatch"}}->W(${m})`,
           processes: [{ definition: definitionRef(key), children: [`${id}s`, `${id}u`, `${id}e`], variables: [], executable: true, declarations: [] }],
         };
       }

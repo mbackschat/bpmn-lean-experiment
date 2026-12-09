@@ -37,7 +37,7 @@ export {
 export {
   admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, type AdmissionRefusal, type AdmissionReport,
 } from "./admission-registry.js";
-export { VisitTag, conditionalCatches, type Closure, type Visit } from "./admission/flow/closure.js";
+export { VisitTag, conditionalCatches, type Closure, type Taken, type Visit } from "./admission/flow/closure.js";
 export { hooks } from "./registry.js";
 export { integerBound } from "./hooks.js";
 export { defaultBounds, type Bounds } from "./il/types/options.js";

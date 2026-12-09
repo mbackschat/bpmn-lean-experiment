@@ -412,12 +412,12 @@ closure of a run is held to by the closure law (`packages/differential/test/clos
 def closureReach (program : Program) (begun : List Admission.Flow.Visit) : Admission.Flow.Closure :=
   Admission.Flow.closureWalk (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
 
-/-- Whether `visits`, an answer of `closureReach`'s walk from `begun`, passes the walk checker
+/-- Whether `taken`, an answer of `closureReach`'s walk from `begun`, passes the walk checker
 (`Admission.Flow.walkChecked`), with which KD4's corpus guard
 (`packages/differential/test/walk-checker-corpus.integration-test.ts`) holds the search to the law. -/
-def closureChecked (program : Program) (begun visits : List Admission.Flow.Visit) : Bool :=
+def closureChecked (program : Program) (begun : List Admission.Flow.Visit) (taken : List Admission.Flow.Taken) : Bool :=
   Admission.Flow.walkChecked (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
-    visits
+    taken
 
 /-- Whether a looping element's instances race one another where they begin: the closure is
 `Admission.Flow`'s, the loop's mode and condition `Admission.MultiInstance`'s. -/

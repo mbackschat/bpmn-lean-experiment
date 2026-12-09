@@ -59,6 +59,12 @@ inductive Visit where
   | passes (element : Element)
   | released (element : Element)
 
+/-- A visit with the called instances it lies in: the Calls of its walk that started them, innermost first, by
+identifier, none for a visit outside every instance a Call of its walk started (issue #219). Such an instance's
+Errors and Escalations reach only those Calls' catchers, and its end completes only the innermost (`catchersAlong`,
+`onwardAlong`), as the run resolves them by the instance's own caller. -/
+abbrev Taken := Visit × List ElementId
+
 /-- A region a closure may remove at once with all the work in it: the interior of `root`, its own occurrence included
 when `inclusive` (an interrupting boundary's host), else only what it holds (an interrupting Event Sub-Process's or a
 Terminate End's Scope); `root = none` is the process level of `source`, the element whose run removes it. -/
@@ -74,8 +80,10 @@ structure Withdrawal where
 reached (walked through, stopped at or fired), and the names written into scope occurrences of their own; and what it
 may do to other work in the instance (`interferes`): the elements it begins and completes, the regions it may remove,
 the elements whose open Signal subscriptions (`resumes`) or compensation records (`compensates`) it may act on, and
-the resumptions of the Signal subscriptions it leaves open (`wakes`). `visits` are the visits the walk took, each once;
-`checked` is whether `Kernel.Admission.Flow.walkChecked` accepted them as closed under the walk's rules, which the
+the resumptions of the Signal subscriptions it leaves open (`wakes`). `taken` are the visits the walk took, each with
+the called instances it lies in (`Taken`); `exposed` are the elements it begins outside every called instance a Call of
+the walk started, where another unit's removal may reach them, which `checkedWalk` reads off the checked `taken`;
+`checked` is whether `Kernel.Admission.Flow.walkChecked` accepted `taken` as closed under the walk's rules, which the
 search alone never sets. -/
 structure Closure where
   footprint : Footprint := {}
@@ -83,12 +91,13 @@ structure Closure where
   reached : List ElementId := []
   locals : List String := []
   begun : List ElementId := []
+  exposed : List ElementId := []
   completed : List ElementId := []
   withdraws : List Withdrawal := []
   resumes : List ElementId := []
   compensates : List ElementId := []
   wakes : List Visit := []
-  visits : List Visit := []
+  taken : List Taken := []
   checked : Bool := false
 
 /-- The elements enclosing `element`, innermost first. -/
@@ -136,6 +145,15 @@ level, and from a called process's level a Call's catchers in its caller. Any ra
 def catchers (reading : Reading) (program : Program) (element : Element) : Nat → List Visit
   | 0 => []
   | fuel + 1 =>
+    let top := ((((if element.envelope?.isSome then [element] else []) ++
+      ancestors program program.elements.length element.header.parent).getLast?).getD element)
+    let caller := ((program.processOf top.header).map fun process =>
+      (callers program process).flatMap fun call => Visit.passes call :: catchers reading program call fuel).getD []
+    levelCatchers reading program element ++ caller
+where
+  /-- The catchers of `element`'s own process level: a catching boundary of it or of an enclosing Activity, which also
+  passes its host, and a catching Event Sub-Process of an enclosing Scope or of the process level. -/
+  levelCatchers (reading : Reading) (program : Program) (element : Element) : List Visit :=
     let chain := (if element.envelope?.isSome then [element] else []) ++
       ancestors program program.elements.length element.header.parent
     let atHost (host : Element) : List Visit :=
@@ -144,10 +162,19 @@ def catchers (reading : Reading) (program : Program) (element : Element) : Nat �
         ((host.scope?).map fun (header, _) =>
           (startingSubProcesses (program.children (some header.id)) reading.catchesRaise).map Visit.enters).getD []
     let top := (chain.getLast?).getD element
-    let level := (startingSubProcesses (program.siblings top.header) reading.catchesRaise).map Visit.enters
-    let caller := ((program.processOf top.header).map fun process =>
-      (callers program process).flatMap fun call => Visit.passes call :: catchers reading program call fuel).getD []
-    chain.flatMap atHost ++ level ++ caller
+    chain.flatMap atHost ++ (startingSubProcesses (program.siblings top.header) reading.catchesRaise).map Visit.enters
+
+/-- Where a raise from `element`, lying in the called instances `chain` names (`Taken`), may be caught: its own level's
+catchers, then the innermost instance's Call, which the raise passes, and that Call's catchers along the rest of the
+chain, never another Call of the same process, as the run hands an instance's Error or Escalation only to its own
+caller; outside every such instance, every catcher `catchers` finds. -/
+def catchersAlong (reading : Reading) (program : Program) (element : Element) : List ElementId → List Taken
+  | [] => (catchers reading program element (program.elements.length + 1)).map (·, [])
+  | id :: rest =>
+    (catchers.levelCatchers reading program element).map (·, id :: rest) ++
+      match program.element? id with
+      | some call => (Visit.passes call, rest) :: catchersAlong reading program call rest
+      | none => []
 
 /-- Whether an element is a compensation handler: a Compensation Activity (`Element.isCompensationActivity`) or a
 Compensation Event Sub-Process. -/
@@ -192,16 +219,27 @@ every trigger that may begin it and that trigger's continuation; and every Signa
 instance (CIB-OP-0019). -/
 def beyond (reading : Reading) (program : Program) (element : Element) (completes : Bool) : List Visit :=
   let raised := if reading.raises element then catchers reading program element (program.elements.length + 1) else []
-  let compensated := if reading.compensates element then (handlersOf reading program element).map Visit.enters else []
-  let continued := if completes && handler reading element then
-      (program.elements.filter fun thrower => reading.compensates thrower &&
-        (handlersOf reading program thrower).any (·.header.id == element.header.id)).flatMap fun thrower =>
-        (handlersOf reading program thrower).map Visit.enters ++ [Visit.completes thrower]
-    else []
-  let signals := if ((element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).signal.isSome) then
-      program.elements.flatMap (catching signalled)
-    else []
-  raised ++ compensated ++ continued ++ signals
+  raised ++ besides reading program element completes
+where
+  /-- What `beyond` makes besides the catchers of a raise. -/
+  besides (reading : Reading) (program : Program) (element : Element) (completes : Bool) : List Visit :=
+    let compensated := if reading.compensates element then (handlersOf reading program element).map Visit.enters else []
+    let continued := if completes && handler reading element then
+        (program.elements.filter fun thrower => reading.compensates thrower &&
+          (handlersOf reading program thrower).any (·.header.id == element.header.id)).flatMap fun thrower =>
+          (handlersOf reading program thrower).map Visit.enters ++ [Visit.completes thrower]
+      else []
+    let signals := if ((element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).signal.isSome) then
+        program.elements.flatMap (catching signalled)
+      else []
+    compensated ++ continued ++ signals
+
+/-- `beyond` from a visit lying in the called instances `chain` names (`Taken`): a raise's catchers along the chain
+(`catchersAlong`); the handlers, fellow handlers and Signal resumptions, which may lie anywhere, outside every such
+instance. -/
+def beyondAlong (reading : Reading) (program : Program) (element : Element) (chain : List ElementId) : List Taken :=
+  (if reading.raises element then catchersAlong reading program element chain else []) ++
+    (beyond.besides reading program element true).map (·, [])
 
 /-- The elements `element`'s outgoing flows and throwing Link lead to. -/
 def continuing (program : Program) (element : Element) : List Element :=
@@ -229,13 +267,58 @@ def onwardVisits (reading : Reading) (program : Program) (walk : Walk) (element 
     else []
   next ++ ascent
 
+/-- `onwardVisits` from a visit lying in the called instances `chain` names (`Taken`): inside the innermost, a token
+ending at its process level completes only the Call that started it (`Kernel.Feature.Work.Call`), the rest of the chain
+its own; outside them, every Call of its process. -/
+def onwardAlong (reading : Reading) (program : Program) (walk : Walk) (element : Element) (chain : List ElementId) :
+    List Taken :=
+  match chain with
+  | [] => (onwardVisits reading program walk element).map (·, [])
+  | id :: rest =>
+    let next := (continuing program element).map fun target => (Visit.enters target, id :: rest)
+    let ascent := if walk.ascends && next.isEmpty && !handler reading element then
+        match element.header.parent with
+        | some parent => if walk.ascendsInto parent then
+            ((program.element? parent).map fun scope => (Visit.completes scope, id :: rest)).toList else []
+        | none => if walk.ascendsInto id then ((program.element? id).map fun call => (Visit.completes call, rest)).toList
+            else []
+      else []
+    next ++ ascent
+
 /-- The visits after `element` completes: its own way on (`onwardVisits`) and what it makes beside it (`beyond`). -/
 def after (reading : Reading) (program : Program) (walk : Walk) (element : Element) : List Visit :=
   onwardVisits reading program walk element ++ beyond reading program element true
 
-/-- The visits beginning `element` makes: a Scope's entered children and, as before it completes, its flows; a loop
-that may run no instance completes at once; a Conditional boundary, an Event Sub-Process Conditional start and an
-Event-Based Gateway's Conditional arm may fire on entry. -/
+/-- The level a Call's entry opens: the children of the called processes its selector binds at its caller's
+deployment. -/
+def calledLevel (program : Program) (element : Element) : List Element :=
+  ((element.activity?.bind fun (_, payload) => payload.work.call?).map fun work =>
+    (program.calledProcessFor program.options.calledElementResolution (program.callerDeployment element.header)
+      work).flatMap program.processChildren).getD []
+
+/-- The none starts of the level a Call's entry opens. The entry begins only the first of the bound process's
+(`Kernel.Feature.Work.Call.invoke`); every one is taken, since the selector may bind any process of the level. -/
+def calledStarts (program : Program) (element : Element) : List Element :=
+  (calledLevel program element).filter fun child => child.start?.any fun (_, payload) => payload.subscription.isNone
+
+/-- The chain of the called instance a Call `id` starts from a visit lying in the instances `chain` names (`Taken`):
+`id` innermost. A Call already on the chain starts a recursive instance, which is taken outside every instance, where
+its catchers, ends and exposure are the caller-blind ones that hold of any instance (`catchers`, `onwardVisits`), so
+that the walk stays finite. -/
+def calledChain (id : ElementId) (chain : List ElementId) : List ElementId :=
+  if chain.contains id then [] else id :: chain
+
+/-- What a Call's entry begins in the called instance it starts, in the same closure, as a Scope's entry begins its
+interior (`entering`): the none starts of the level it opens and the Conditional Event Sub-Process starts that may fire
+as it arms them (issue #219). -/
+def calledEntry (program : Program) (element : Element) : List Visit :=
+  (calledStarts program element).map Visit.enters ++
+    (startingSubProcesses (calledLevel program element) conditional).map Visit.enters
+
+/-- The visits beginning `element` makes in its own process: a Scope's entered children and, as before it completes,
+its flows; a loop that may run no instance completes at once; a Conditional boundary, an Event Sub-Process Conditional
+start and an Event-Based Gateway's Conditional arm may fire on entry. A Call's entry into its called instance is
+`calledEntry`. -/
 def entering (reading : Reading) (program : Program) (element : Element) : List Visit :=
   let conditions := ((element.envelope?.map (·.boundaries)).getD []).filter (conditional ·.subscription) |>.map Visit.fires
   let arms := if (element.gateway?.any fun (_, payload) => (routing payload).waits) then
@@ -363,6 +446,23 @@ def contribution (reading : Reading) (program : Program) (element : Element) : C
     locals := reading.locals element
     withdraws := unhandled reading program element }
 
+/-- Whether an Error `element`'s run may raise, lying in the called instances `chain` names (`Taken`), is one no catcher
+of its own process level surely takes, nor one of the level of any Call along the chain, its instances' own callers
+(`catchersAlong`); past the chain, as `escapes`. -/
+def escapesAlong (reading : Reading) (program : Program) (element : Element) (chain : List ElementId) : Bool :=
+  (raisedCodes reading program (program.processes.length + 1) [] element).any fun code =>
+    !caughtWithin reading program element code &&
+      chain.all fun id => (program.element? id).all fun call => !caughtWithin reading program call code
+
+/-- `contribution` from a visit lying in the called instances `chain` names (`Taken`): the whole instance only when an
+Error escapes along the chain (`escapesAlong`). -/
+def contributionAlong (reading : Reading) (program : Program) (element : Element) (chain : List ElementId) :
+    Contribution :=
+  { contribution reading program element with
+    withdraws := if program.options.unhandledError == .failsInstance && escapesAlong reading program element chain then
+        [{ source := element.header.id, root := none, inclusive := false, everything := true }]
+      else [] }
+
 /-- Whether `element` is a Terminate End, which ends everything in the Scope or process level it sits in. -/
 def terminates (element : Element) : Bool :=
   (element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).terminates
@@ -381,7 +481,7 @@ def interruption (program : Program) (boundary : Boundary) : List Withdrawal :=
   else []
 
 /-- The element a resumed Signal subscription waits on: a catch and the Event-Based Gateway it is an arm of, a
-boundary's host, an Event Sub-Process's Scope. -/
+boundary's host, an Event Sub-Process's Scope or, at a called process's level, the Calls whose entry opens it. -/
 def anchors (program : Program) : Visit → List ElementId
   | .completes caught =>
     caught.header.id :: (program.flows.filter (·.target == caught.header.id)).filterMap fun flow =>
@@ -389,7 +489,10 @@ def anchors (program : Program) : Visit → List ElementId
         some flow.source
       else none
   | .fires boundary => ((program.boundary? boundary.id).map (·.1.header.id)).toList
-  | .enters started => started.header.parent.toList
+  | .enters started =>
+    match started.header.parent with
+    | some parent => [parent]
+    | none => ((program.processOf started.header).map fun process => (callers program process).map (·.header.id)).getD []
   | .passes _ => []
   | .released _ => []
 
@@ -414,7 +517,8 @@ def compensated (reading : Reading) (program : Program) (element : Element) : Li
   if reading.compensates element then (handlersOf reading program element).flatMap (subjectsOf program) else []
 
 /-- The resumptions of the Signal subscriptions beginning `element` opens and leaves waiting: its catch and its
-boundaries when it `stops` there, an Event-Based Gateway's Signal arms, and a Scope's Signal Event Sub-Process starts. -/
+boundaries when it `stops` there, an Event-Based Gateway's Signal arms, and the Signal Event Sub-Process starts of a
+Scope's interior or of the level a Call's entry opens. -/
 def opened (program : Program) (element : Element) (stops : Bool) : List Visit :=
   let caught := if stops && (element.event?.bind (·.2.catch?)).any signalled then [Visit.completes element] else []
   let attached := if stops then
@@ -426,7 +530,7 @@ def opened (program : Program) (element : Element) (stops : Bool) : List Visit :
     else []
   let started := ((element.scope?).map fun (header, _) =>
     (startingSubProcesses (program.children (some header.id)) signalled).map Visit.enters).getD []
-  caught ++ attached ++ arms ++ started
+  caught ++ attached ++ arms ++ started ++ (startingSubProcesses (calledLevel program element) signalled).map Visit.enters
 
 /-- The Scopes enclosing `element`, innermost first, when that list is closed: the parent of `element` and of every
 member is a member or no element of the program. -/
@@ -497,12 +601,9 @@ def heldSubscriptions (program : Program) (opening : Bool) (element : Element) :
   let caught := (element.event?.bind (·.2.catch?)).toList
   let starts (level : List Element) : List Subscription :=
     level.filterMap fun child => (child.scope?).bind fun (_, payload) => payload.kind.start?
-  let called := ((element.activity?.bind fun (_, payload) => payload.work.call?).map fun work =>
-    (program.calledProcessFor program.options.calledElementResolution (program.callerDeployment element.header)
-      work).flatMap program.processChildren).getD []
   let inner := match element.scope? with
     | some (header, _) => starts (program.children (some header.id))
-    | none => starts called ++
+    | none => starts (calledLevel program element) ++
       if opening && element.start?.isSome && element.header.parent.isNone && !program.inCalledProcess element.header.id then
         starts (program.siblings element.header)
       else []
@@ -530,29 +631,34 @@ def visitKey : Visit → Nat × ElementId
   | .passes element => (3, element.header.id)
   | .released element => (4, element.header.id)
 
-/-- Walk one closure from `begun`. Every element, boundary and passed host is taken at most once per kind of visit; a
-write arms every Conditional of the program once, since it may resume one in the same closure (CIB-EXT-0035). A visit
-that opens or ends a Conditional subscription, by beginning or completing the element that holds it (`heldSubscriptions`) or by
-removing its carrier (`endedBy`), reads the names through which a write ordered against it changes what it fires
-(`conditionNames`), so `Footprint.races` refuses a concurrent unit's write either side of a subscription's lifetime
-(CIB-OP-0016). Subscriptions one arming may find true together, a contest the input's ranking settles where writes after
-the opening fire one at a time, are read in full: the Conditional arms of an Event-Based Gateway and an interrupting
-boundary or Event Sub-Process start may fire on entry (`entering`), so their completion or removal reads every name a
-write may make them true through. -/
+/-- Walk one closure from `begun`. Every element, boundary and passed host is taken at most once per kind of visit and
+called instance (`Taken`); a write arms every Conditional of the program once, since it may resume one in the same
+closure (CIB-EXT-0035). A visit that opens or ends a Conditional subscription, by beginning or completing the element
+that holds it (`heldSubscriptions`) or by removing its carrier (`endedBy`), reads the names through which a write
+ordered against it changes what it fires (`conditionNames`), so `Footprint.races` refuses a concurrent unit's write
+either side of a subscription's lifetime (CIB-OP-0016). Subscriptions one arming may find true together, a contest the
+input's ranking settles where writes after the opening fire one at a time, are read in full: the Conditional arms of an
+Event-Based Gateway and an interrupting boundary or Event Sub-Process start may fire on entry (`entering`), so their
+completion or removal reads every name a write may make them true through.
+
+A Call's entry begins the called instance it starts (`calledEntry`, issue #219), whose visits carry that Call innermost
+on their chain, as everything does that they lead to inside the instance: its Errors and Escalations reach only the
+catchers of its own callers along the chain (`catchersAlong`, `escapesAlong`), and its end completes only the Call that
+started it (`onwardAlong`); a recursive instance is taken outside every instance (`calledChain`). The instance is new,
+so another unit's removal reaches its work only by removing that Call, which `exposed` holds. Handlers, Signal
+resumptions and the Conditionals a write arms may lie anywhere and are taken outside every instance. -/
 def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) : Closure :=
-  let key := visitKey
-  let rec go (fuel : Nat) (frontier : List Visit) (seen : List (Nat × ElementId)) (found : Closure) (armed : Bool) :
-      Closure :=
+  let rec go (fuel : Nat) (frontier : List Taken) (seen : List ((Nat × ElementId) × List ElementId)) (found : Closure)
+      (armed : Bool) : Closure :=
     match fuel, frontier with
     | _, [] => found
-    -- The fuel bounds every visit and every visit's successors, so it is never exhausted; running out answers what was
-    -- found.
+    -- Running out of fuel answers what was found, which the walk checker then rejects (`walkChecked`).
     | 0, _ :: _ => found
-    | fuel + 1, visit :: rest =>
-      if seen.contains (key visit) then go fuel rest seen found armed
+    | fuel + 1, (visit, chain) :: rest =>
+      if seen.contains (visitKey visit, chain) then go fuel rest seen found armed
       else
-        let seen := key visit :: seen
-        let found := { found with visits := visit :: found.visits }
+        let seen := (visitKey visit, chain) :: seen
+        let found := { found with taken := (visit, chain) :: found.taken }
         let withdrawn := found.withdraws.length
         let stopsAt (element : Element) : Bool := walk.stop element && !runsThrough reading element
         let reach (id : ElementId) (found : Closure) : Closure := { found with reached := id :: found.reached }
@@ -563,33 +669,39 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
           { found with completed := element.header.id :: found.completed,
                        resumes := resumed program element ++ found.resumes,
                        compensates := compensated reading program element ++ found.compensates }
-        let (found, next) : Closure × List Visit := match visit with
+        let entry (element : Element) : List Taken :=
+          (entering reading program element).map (·, chain) ++
+            (calledEntry program element).map (·, calledChain element.header.id chain)
+        let following (element : Element) : List Taken :=
+          onwardAlong reading program walk element chain ++ beyondAlong reading program element chain
+        let (found, next) : Closure × List Taken := match visit with
           | .fires boundary =>
             ({ add { footprint := { writes := { names := reading.fires boundary } }, locals := [], withdraws := [] }
                 (reach boundary.id found) with
                 withdraws := interruption program boundary ++ found.withdraws },
-              (flowTargets program boundary.outgoing).map Visit.enters)
+              (flowTargets program boundary.outgoing).map (Visit.enters ·, chain))
           | .passes element =>
             (add { footprint := { reads := (footprint program element).reads
                                   writes := (footprint program element).writes.union (reading.writes element) }
                    locals := [], withdraws := [] } (reach element.header.id found), [])
-          | .released element => (found, [Visit.enters element])
-          | .completes element => (acts element (add (contribution reading program element) (reach element.header.id found)),
-              after reading program walk element ++
-                if walk.ascends && reading.nextInstance element then [Visit.enters element] else [])
+          | .released element => (found, [(Visit.enters element, chain)])
+          | .completes element =>
+            (acts element (add (contributionAlong reading program element chain) (reach element.header.id found)),
+              following element ++
+                if walk.ascends && reading.nextInstance element then [(Visit.enters element, chain)] else [])
           | .enters element =>
             let stops := stopsAt element
             let found := { reach element.header.id found with
               begun := element.header.id :: found.begun, withdraws := removal reading element ++ found.withdraws
               wakes := found.wakes ++ opened program element stops }
             if stops then
-              ({ found with footprint := found.footprint.union { reads := beginReads program element } },
-                entering reading program element)
+              ({ found with footprint := found.footprint.union { reads := beginReads program element } }, entry element)
             else
               let onward := continuing program element ++
                 ((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []
-              ({ acts element (add (contribution reading program element) found) with ends := found.ends || onward.isEmpty },
-                entering reading program element ++ after reading program walk element)
+              ({ acts element (add (contributionAlong reading program element chain) found) with
+                  ends := found.ends || onward.isEmpty },
+                entry element ++ following element)
         -- Opening or ending a Conditional subscription, by beginning or completing its carrier or by removing it, reads
         -- its condition's names (`conditionNames`), so a concurrent unit's write in either order is a race.
         let lifetime : NameSet := match visit with
@@ -603,10 +715,11 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
         let removed := endedBy program (found.withdraws.take (found.withdraws.length - withdrawn))
         let found := { found with footprint := found.footprint.union { reads := lifetime.union removed } }
         let arms := !armed && (!found.footprint.writes.names.isEmpty || found.footprint.writes.all)
-        let next := if arms then next ++ conditionalCatches program else next
+        let next := if arms then next ++ (conditionalCatches program).map (·, []) else next
         go fuel (rest ++ next) seen found (armed || arms)
   let boundaries := program.elements.foldl (fun count element => count + ((element.envelope?.map (·.boundaries.length)).getD 0)) 0
-  let size := program.elements.length + program.flows.length + boundaries + 1
-  go (4 * size * size) begun [] {} false
+  let calls := (program.elements.filter fun element => (element.activity?.bind fun (_, payload) => payload.work.call?).isSome).length
+  let size := (program.elements.length + program.flows.length + boundaries + 1) * (calls + 1)
+  go (8 * size * size) (begun.map (·, [])) [] {} false
 
 end Kernel.Admission.Flow

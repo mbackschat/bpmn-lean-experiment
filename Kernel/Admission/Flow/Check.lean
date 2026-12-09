@@ -6,9 +6,9 @@ public import Kernel.Admission.Flow.Closure
 
 `closureWalk` is an untrusted search: its fuel, and the fuel of the searches it calls (`ancestors`, `declaredIn`,
 `catchers`), answer what was found when it runs out. `walkChecked` accepts the visits the search took only when they
-hold every visit the walk began with and every visit one of them leads to by the rules of `Kernel.Laws.Flow.Reaches`,
-each looked up by its identifier, so a search cut short fails the check and admission refuses
-(`Kernel.Laws.Admission.Flow` proves the check sound by induction on `Reaches`, with no fuel or termination argument).
+hold every visit the walk began with and every visit one of them leads to by the rules of `Kernel.Laws.Flow.Walked`,
+each looked up by its identifier and the called instances it lies in (`Taken`), so a search cut short fails the check and admission refuses
+(`Kernel.Laws.Admission.Flow` proves the check sound by induction on `Walked`, with no fuel or termination argument).
 Where a rule recurses, through the Scopes enclosing an element, the elements declared under a level, or the Calls a
 raise passes outward from a called process, the checker takes a candidate list from a search and checks it closed under
 the rule's one step, refusing when it is not.
@@ -69,9 +69,9 @@ def catchersChecked (reading : Reading) (program : Program) (element : Element) 
         ((localCatchers reading program origin).getD []) ++ (callersOf program origin).map Visit.passes)
     else none
 
-/-- The visits `element`'s completion makes beside its own way (`beyond`), from checked catchers and handlers. -/
-def beyondChecked (reading : Reading) (program : Program) (element : Element) : Option (List Visit) :=
-  let raised := if reading.raises element then catchersChecked reading program element else some []
+/-- What `element`'s completion makes beside its own way besides the catchers of a raise (`beyond.besides`), from checked
+handlers. -/
+def besidesChecked (reading : Reading) (program : Program) (element : Element) : Option (List Visit) :=
   let compensated := if reading.compensates element then
       (handlersChecked reading program element).map (·.map Visit.enters)
     else some []
@@ -86,24 +86,46 @@ def beyondChecked (reading : Reading) (program : Program) (element : Element) : 
   let signals := if ((element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).signal.isSome) then
       program.elements.flatMap (catching signalled)
     else []
-  raised.bind fun raised => compensated.bind fun compensated => continued.map fun continued =>
-    raised ++ compensated ++ continued ++ signals
+  compensated.bind fun compensated => continued.map fun continued => compensated ++ continued ++ signals
 
-/-- The visits one visit leads to by the walk's rules, `none` where a recursive part fails its closure check: a fired
-boundary enters its targets, a completion goes on (`onwardVisits`), makes what it makes beside (`beyondChecked`) and,
-ascending, may begin its loop's next instance; an entered element makes its entry visits (`entering`) and, unless the
-walk stops there, completes. -/
-def walkNext (reading : Reading) (program : Program) (walk : Walk) : Visit → Option (List Visit)
-  | .fires boundary => some ((flowTargets program boundary.outgoing).map Visit.enters)
+/-- Where a raise from `element`, lying in the called instances `chain` names, may be caught (`catchersAlong`), from
+checked catchers: its own level's, then the innermost instance's Call, passed, and that Call's along the rest. -/
+def catchersAlongChecked (reading : Reading) (program : Program) (element : Element) :
+    List ElementId → Option (List Taken)
+  | [] => (catchersChecked reading program element).map (·.map (·, []))
+  | id :: rest => (localCatchers reading program element).bind fun own =>
+    let inner := own.map (·, id :: rest)
+    match program.element? id with
+    | some call => (catchersAlongChecked reading program call rest).map fun outer =>
+        inner ++ (Visit.passes call, rest) :: outer
+    | none => some inner
+
+/-- The visits `element`'s completion makes beside its own way from a visit lying in the called instances `chain` names
+(`beyondAlong`), from checked catchers and handlers. -/
+def beyondAlongChecked (reading : Reading) (program : Program) (element : Element) (chain : List ElementId) :
+    Option (List Taken) :=
+  let raised := if reading.raises element then catchersAlongChecked reading program element chain else some []
+  raised.bind fun raised => (besidesChecked reading program element).map fun others => raised ++ others.map (·, [])
+
+/-- The visits one visit, lying in the called instances `chain` names, leads to by the walk's rules, `none` where a
+recursive part fails its closure check: a fired boundary enters its targets, a completion goes on (`onwardAlong`), makes
+what it makes beside (`beyondAlongChecked`) and, ascending, may begin its loop's next instance; an entered element makes
+its entry visits (`entering`), a Call's into the called instance it starts (`calledEntry`), and, unless the walk stops
+there, completes. -/
+def walkNext (reading : Reading) (program : Program) (walk : Walk) (chain : List ElementId) :
+    Visit → Option (List Taken)
+  | .fires boundary => some ((flowTargets program boundary.outgoing).map (Visit.enters ·, chain))
   | .passes _ => some []
-  | .released element => some [Visit.enters element]
-  | .completes element => (beyondChecked reading program element).map fun beside =>
-      onwardVisits reading program walk element ++ beside ++
-        if walk.ascends && reading.nextInstance element then [Visit.enters element] else []
+  | .released element => some [(Visit.enters element, chain)]
+  | .completes element => (beyondAlongChecked reading program element chain).map fun beside =>
+      onwardAlong reading program walk element chain ++ beside ++
+        if walk.ascends && reading.nextInstance element then [(Visit.enters element, chain)] else []
   | .enters element =>
-    if walk.stop element && !runsThrough reading element then some (entering reading program element)
-    else (beyondChecked reading program element).map fun beside =>
-      entering reading program element ++ onwardVisits reading program walk element ++ beside
+    let entry := (entering reading program element).map (·, chain) ++
+      (calledEntry program element).map (·, calledChain element.header.id chain)
+    if walk.stop element && !runsThrough reading element then some entry
+    else (beyondAlongChecked reading program element chain).map fun beside =>
+      entry ++ onwardAlong reading program walk element chain ++ beside
 
 /-- Whether a visit writes a name, which arms every Conditional of the program in its closure: a boundary's catch writes,
 an element's run (`contribution`), and an entered element only when the walk does not stop there. -/
@@ -118,20 +140,32 @@ where
     let written := (contribution reading program element).footprint.writes
     !written.names.isEmpty || written.all
 
-/-- Whether `visits`, a search's answer for the walk from `begun`, is closed under the walk's rules: it holds `begun` and
-everything a member leads to (`walkNext`), each by its identifier (`visitKey`), every member is the program's own
-(`canonicalVisit`), and once a member writes, every Conditional catch, boundary and Event Sub-Process start of the program. -/
-def walkChecked (reading : Reading) (program : Program) (walk : Walk) (begun visits : List Visit) : Bool :=
-  let member (visit : Visit) : Bool := visits.any (visitKey · == visitKey visit)
-  begun.all member &&
-    visits.all (fun visit => ((canonicalVisit program visit).bind (walkNext reading program walk)).any (·.all member)) &&
-    (!(visits.any fun visit => (canonicalVisit program visit).any (writesIn reading program walk)) ||
-      (conditionalCatches program).all member)
+/-- Whether `taken`, a search's answer for the walk from `begun`, is closed under the walk's rules: it holds `begun`
+outside every called instance and everything a member leads to (`walkNext`), each by its identifier (`visitKey`) and
+its chain, every member is the program's own (`canonicalVisit`), and once a member writes, every Conditional catch,
+boundary and Event Sub-Process start of the program, outside every called instance. -/
+def walkChecked (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) (taken : List Taken) : Bool :=
+  let member (visit : Taken) : Bool := taken.any fun found => visitKey found.1 == visitKey visit.1 && found.2 == visit.2
+  begun.all (fun visit => member (visit, [])) &&
+    taken.all (fun visit => ((canonicalVisit program visit.1).bind (walkNext reading program walk visit.2)).any
+      (·.all member)) &&
+    (!(taken.any fun visit => (canonicalVisit program visit.1).any (writesIn reading program walk)) ||
+      (conditionalCatches program).all fun visit => member (visit, []))
+
+/-- The element an entry visit begins, `none` for any other visit. -/
+def entered : Visit → Option ElementId
+  | .enters element => some element.header.id
+  | .completes _ => none
+  | .fires _ => none
+  | .passes _ => none
+  | .released _ => none
 
 /-- The closure walk from `begun`, its answer checked (`walkChecked`): a closure whose `checked` is false is one the
-search may have cut short, which admission's order checks refuse. -/
+search may have cut short, which admission's order checks refuse. Its `exposed` are the elements its checked answer
+begins outside every called instance a Call of the walk started (`Kernel.Laws.Flow.Shared`). -/
 def checkedWalk (reading : Reading) (program : Program) (walk : Walk) (begun : List Visit) : Closure :=
   let found := closureWalk reading program walk begun
-  { found with checked := walkChecked reading program walk begun found.visits }
+  { found with checked := walkChecked reading program walk begun found.taken
+               exposed := found.taken.filterMap fun visit => if visit.2.isEmpty then entered visit.1 else none }
 
 end Kernel.Admission.Flow

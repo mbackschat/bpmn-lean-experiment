@@ -118,6 +118,28 @@ test("schedule oracle: a name the model installs, removed and written again, rel
   assert.match(verdict.racing ?? "", /remove\([^)]*x[^)]*\)/);
 });
 
+/**
+ * A fork into `A`, a Call whose called process `Q` waits at `QW`, and `X`, a Signal throw: `QW` is a User Task, or a
+ * Signal catch the throw resumes when the Call's branch runs first and misses when it runs second.
+ */
+const callBesideSignalThrow = (catches: boolean): Model => (program) => ({
+  ...model([start("S"), gateway("F", "parallel"), activity("A", callWork({ calledElement: literalText("Q") })), end("E1"), throwing("X", signalThrow),
+    end("E2"), start("QS"), catches ? catchEvent("QW", signal()) : activity("QW", userWork()), end("QE")],
+  [flow("s", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "E1"), flow("fx", "F", "X"), flow("x", "X", "E2"), flow("q1", "QS", "QW"),
+    flow("q2", "QW", "QE")])(program),
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QW", "QE"], variables: [], executable: true, declarations: [] }],
+});
+
+test("schedule oracle: a Call whose called process waits at a Signal catch beside a Signal throw: admission refuses the twin it races in", () => {
+  const admitted = judged(declared(callBesideSignalThrow(false)), fixedBounds);
+  assert.equal(admitted.code, null);
+  assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  const twin = judged(declared(callBesideSignalThrow(true)), fixedBounds);
+  assert.equal(twin.verdict.tier, RaceTier.Data);
+  assert.equal(twin.classified.action, Action.Agree, `admission admits a model whose orders race: ${twin.verdict.racing ?? ""}`);
+  assert.equal(twin.code, "flow.concurrentInterference");
+});
+
 // B1's twin races only after four commands, one a removal, which the adaptive search reaches at depth 4 in about two
 // minutes and its control's whole depth 4 in about three (2026-12-09), so these rows run the review's sequence and
 // `removedBeforeRelease` above pins the adaptive removal on the mechanism's smallest form.

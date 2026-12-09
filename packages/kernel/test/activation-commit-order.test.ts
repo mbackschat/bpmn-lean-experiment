@@ -131,6 +131,8 @@ test("one resolved slot's activations under a standing and a pending name are nu
  * (KD1's structural key, P09), not by the identifiers their activations would give them if no unit yet to run issued
  * another (`Ctx.provisional`): the Calls `B` and `AA` call instances waiting at a Signal catch, and the throw `X` fires
  * both. By name `AA`'s instance comes first; by identifier `B`'s, whose `call:1:I:1:B:1` sorts before `call:1:I:2:AA:1`.
+ * Admission refuses the model, since the throw may run before either instance subscribes (issue #219); the order is the
+ * step's, which runs a refused model as any other.
  */
 test("under orderInvariant a throw fires its receivers in called instances by their names", () => {
   const json = model([
@@ -146,7 +148,7 @@ test("under orderInvariant a throw fires its receivers in called instances by th
     variables: [], executable: true, declarations: [] }] }, { branchSchedule: "orderInvariant" });
   const decoded = decodeProgram(wired(program));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  assert.equal(admit(decoded.value), null);
+  assert.equal(admit(decoded.value), "flow.concurrentInterference");
   const begun = started(decoded.value).journal.flatMap((transition) => transition.started)
     .filter((fact) => fact.occurrence.element === "CU").map((fact) => fact.occurrence.processInstanceId);
   assert.deepEqual(begun, ["call:1:I:2:AA:1", "call:1:I:1:B:1"]);

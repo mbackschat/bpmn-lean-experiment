@@ -647,12 +647,12 @@ export function closureReach(program: Program, begun: readonly FlowClosure.Visit
 }
 
 /**
- * Whether `visits`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
- * `walkChecked`), with which KD4's corpus guard
- * (`packages/differential/test/walk-checker-corpus.integration-test.ts`) holds the search to the law.
+ * Whether `taken`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
+ * `walkChecked`), with which KD4's corpus guard (`packages/differential/test/walk-checker-corpus.integration-test.ts`)
+ * holds the search to the law.
  */
-export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], visits: readonly FlowClosure.Visit[]): boolean {
-  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, visits);
+export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], taken: readonly FlowClosure.Taken[]): boolean {
+  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, taken);
 }
 
 /**

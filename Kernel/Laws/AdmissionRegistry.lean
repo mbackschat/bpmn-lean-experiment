@@ -21,7 +21,8 @@ set is caught here, whatever profile, if any, produced it.
 
 KD4's bridges meet here: the closure walk's `reading` states what the law states of every guarded type it reads, each
 field by its owner's bridge (`faithful`), and an admitted program's identifiers are its own (`canonical_of_admit`), so
-the walk checker is sound on every admitted program with no other premise (`checkedWalk_sound_admitted`).
+the walk checker is sound on every admitted program with no other premise (`checkedWalk_sound_admitted`,
+`checkedWalk_exposed_sound_admitted`).
 -/
 
 public section
@@ -133,9 +134,23 @@ theorem checkedWalk_sound_admitted {program : Program} (admitted : AdmissionRegi
     (started : ∀ visit, unit.start visit → Laws.Admission.Flow.Seated program visit ∧
       ∃ first ∈ begun, Admission.Flow.visitKey first = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit))
     {visit : Laws.Flow.Visit} (reached : Laws.Flow.Reaches program unit visit) :
-    ∃ member ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).visits,
-      Admission.Flow.visitKey member = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit) :=
+    ∃ member ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).taken,
+      Admission.Flow.visitKey member.1 = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit) :=
   Laws.Admission.Flow.checkedWalk_sound (canonical_of_admit admitted) (faithful program) checked walked started reached
+
+/-- **KD4 on admitted programs, exposure.** The closure walk's `exposed`, when the checker accepts its answer, holds
+every element the law's account exposes (`Laws.Flow.Account.exposed`), on every program admission admits
+(`Kernel.Laws.Admission.Flow.checkedWalk_exposed_sound`). -/
+theorem checkedWalk_exposed_sound_admitted {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {walk : Admission.Flow.Walk} {begun : List Admission.Flow.Visit}
+    (checked : (Admission.Flow.checkedWalk (reading program) program walk begun).checked = true)
+    {unit : Laws.Flow.WorkUnit} (walked : unit.walk = Laws.Admission.Flow.lawWalk walk)
+    (started : ∀ visit, unit.start visit → Laws.Admission.Flow.Seated program visit ∧
+      ∃ first ∈ begun, Admission.Flow.visitKey first = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit))
+    {id : ElementId} (exposed : (unit.account program).exposed id) :
+    id ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).exposed :=
+  Laws.Admission.Flow.checkedWalk_exposed_sound (canonical_of_admit admitted) (faithful program) checked walked started
+    exposed
 
 /-- The order checks' bare `ancestors` search is settled on an admitted program: at the element count, the fuel they give
 it, it answers what it answers at any larger fuel. -/
