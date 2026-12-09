@@ -129,7 +129,8 @@ test("a failing Timer fails its job, whose third failure opens the Timer's incid
     ["fire-1", "committed", [["timer", "timerFire"]]],
     ["fire-2", "committed", [["timer", "timerFire"]]],
     ["fire-3", "committed", [["incident", "command"]]],
-    ["fire-4", "rejected unknown-timer", [["incident", "command"]]],
+    // CIB-LIM-0133: the Timer exists, so its firing is refused as a held job's is, never as an unknown Timer.
+    ["fire-4", "rejected job-retries-exhausted", [["incident", "command"]]],
   ]);
   assert.deepEqual(rows[0]![2][0], { id: timer, definition: null, input: "timerFire", detail: { kind: "timer", deadlineMs: 2000, recurrence: null } });
   assert.deepEqual(rows[2]![2][0], {

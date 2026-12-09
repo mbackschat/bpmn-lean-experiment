@@ -78,6 +78,8 @@ import {
   occurrenceOf,
   openItemKey,
   openKindView,
+  timerIncidentOpen,
+  type WaitView,
   openSubscription,
   ownScope,
   optionalChannelEquals,
@@ -739,6 +741,15 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
 }
 
 /**
+ * Lean's `retriesExhausted`: whether the item is a job, an asynchronous continuation's or a Timer's, without retries left.
+ * CIB's job executor acquires no such job (`Job.xml:193,367`), though `executeJob` would run one, so its firing is
+ * refused (CIB-LIM-0133); a Timer whose incident is open is one, and stays a known Timer.
+ */
+function retriesExhausted(view: WaitView): boolean {
+  return view.job?.retries === 0 || (view.timer !== null && timerIncidentOpen(view.timer));
+}
+
+/**
  * Lean's `fireJob`: an asynchronous continuation's job ran (PLAN:J design D): its item closes and its anchor, a reservation
  * on the element's job counter, completes, whose facts the published journal drops (`publicJournal`). An `After` job's
  * anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
@@ -747,8 +758,6 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
  * end at it, is an invariant failure.
  */
 function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcome {
-  // CIB acquires no job without retries (`Job.xml:193,367`), though `executeJob` would run one (CIB-LIM, R3).
-  if (job.retries === 0) return failed(FailureTag.Rejected, "job-retries-exhausted");
   const element = programElement(ctx.program, item.element);
   const phase = job.phase;
   switch (phase.tag) {
@@ -815,7 +824,9 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, state: 
  * asynchronous continuation's job (`fireJob`).
  */
 export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fired: Fired, state: State): Outcome {
-  const job = openKindView(item.kind).job;
+  const view = openKindView(item.kind);
+  if (retriesExhausted(view)) return failed(FailureTag.Rejected, "job-retries-exhausted");
+  const job = view.job;
   if (job !== null) return fireJob(ctx, item, job, state);
   const boundary = programBoundary(ctx.program, item.element);
   if (boundary !== null) return fireBoundary(hooks, ctx, boundary[1], item, fired, state);

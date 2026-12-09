@@ -607,8 +607,9 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
     case InputTag.TimerFire: {
       const data = input.payload;
       const fired = onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
+        // A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
         const item = itemOf(ctx, state, data.occurrence, (view) => view.deadlineMs) ??
-          itemOf(ctx, state, data.occurrence, (view) => view.job);
+          itemOf(ctx, state, data.occurrence, (view) => view.job) ?? itemOf(ctx, state, data.occurrence, (view) => view.timer);
         return item === null
           ? failed(FailureTag.Rejected, "unknown-timer")
           : fireItem(hooks, ctx, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);

@@ -604,8 +604,10 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
     let (item, fired) ← hooks.delivered ctx data state
     fireItem hooks ctx item fired state
   | .timerFire data =>
+    -- A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
     let fired := onRunning hooks ctx input before fun state =>
-      match item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job) with
+      match (item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job)) <|>
+          item? ctx state data.occurrence (·.timer) with
       | none => .error (.rejected "unknown-timer")
       | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
     jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)

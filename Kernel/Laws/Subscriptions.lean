@@ -268,12 +268,18 @@ theorem setJobRetries_timer {ctx : Ctx} {item : OpenItem} {timer : TimerDetail} 
         cases ran
         exact ⟨_, _, rfl, rfl, rfl, rfl, by simp [Laws.State.timerIncidentOpen_eq], rfl, .inr ⟨_, following, rfl⟩⟩
 
-/-- A firing of a job without retries is rejected and runs nothing (R3). -/
-theorem fireJob_withoutRetries {ctx : Ctx} {item : OpenItem} {job : JobDetail} {state : State}
-    (none_left : job.retries = some 0) :
-    Feature.Subscriptions.fireJob ctx item job state = .error (.rejected "job-retries-exhausted") := by
-  unfold Feature.Subscriptions.fireJob
+/-- A firing of a job or a Timer without retries is rejected and runs nothing (R3, CIB-LIM-0133). -/
+theorem trigger_withoutRetries {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {item : OpenItem}
+    {fired : Fired} {state : State} (none_left : Feature.Subscriptions.retriesExhausted item.kind.view = true) :
+    Feature.Subscriptions.trigger hooks ctx item fired state = .error (.rejected "job-retries-exhausted") := by
+  unfold Feature.Subscriptions.trigger
   simp [none_left]
+
+/-- A Timer whose incident is open is out of retries, as a job without retries is. -/
+theorem retriesExhausted_timer {detail : TimerDetail} (open_ : detail.incidentOpen = true) :
+    Feature.Subscriptions.retriesExhausted (OpenKind.timer detail).view = true := by
+  unfold Feature.Subscriptions.retriesExhausted
+  simp [(Laws.State.timer_incident_unfired open_).2.2, open_]
 
 /-- An item's evaluation at arming keeps `inv`. -/
 theorem armed_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {subscription : Subscription}
@@ -685,11 +691,11 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
     (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) : inv after := by
   unfold Feature.Subscriptions.trigger at ran
   split at ran
+  · cases ran
+  split at ran
   · rename_i job _
     unfold Feature.Subscriptions.fireJob at ran
     dsimp only at ran
-    split at ran
-    · cases ran
     split at ran
     · rename_i flow _
       split at ran

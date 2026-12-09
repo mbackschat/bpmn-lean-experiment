@@ -88,6 +88,20 @@ theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} 
       | some item => hooks.effectResult ctx item data.outcome state := by
   unfold deliverEffectResult; rfl
 
+/-- An item one of a Timer firing's three lookups finds is open. -/
+theorem item?_orElse3_mem {α β γ : Type} {ctx : Ctx} {state : State} {occurrence : OccurrenceRef}
+    {first : WaitView → Option α} {second : WaitView → Option β} {third : WaitView → Option γ} {item : OpenItem}
+    (found : ((item? ctx state occurrence first <|> item? ctx state occurrence second) <|>
+      item? ctx state occurrence third) = some item) : item ∈ itemList state.openItems := by
+  cases taken : (item? ctx state occurrence first <|> item? ctx state occurrence second) with
+  | some _ =>
+    rw [taken] at found
+    cases found
+    exact Laws.Hooks.item?_orElse_mem taken
+  | none =>
+    rw [taken] at found
+    exact Laws.Hooks.item?_mem found
+
 /-- The clock fails only by rejecting the input's time. -/
 theorem advanceClock_error {at? : Option Nat} {state : State} {failure : Failure}
     (ran : advanceClock at? state = .error failure) : ∃ code, failure = .rejected code := by
@@ -193,15 +207,15 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
   · rename_i data
     dsimp only at ran
     have fires : RunsTransition hooks (inputCtx hooks program (.timerFire data)) fun state =>
-        match item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.deadlineMs) <|>
-            item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.job) with
+        match (item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.deadlineMs) <|>
+            item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.job)) <|> item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.timer) with
         | none => .error (.rejected "unknown-timer")
         | some item => fireItem hooks (inputCtx hooks program (.timerFire data)) item (.timer data.logicalTimeMs) state :=
       .inr (.inr (.inr fun state after transition => by
         dsimp only at transition
         split at transition
         · simp at transition
-        · exact ⟨_, _, .inl (Laws.Hooks.item?_orElse_mem ‹_›), transition⟩))
+        · exact ⟨_, _, .inl (item?_orElse3_mem ‹_›), transition⟩))
     rcases jobRun_ok ran with ran | ran
     · exact .inr ⟨_, _, fires, ran⟩
     · exact .inr ⟨_, _, .inr (.inr (.inl ⟨_, rfl⟩)), ran⟩
@@ -296,8 +310,8 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     | activate => simp [subject, items]
   · rw [step_eq]
     have fired : ∃ code, onRunning hooks (inputCtx hooks program (.timerFire data)) (.timerFire data) (some state)
-        (fun state => match item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.deadlineMs) <|>
-            item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.job) with
+        (fun state => match (item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.deadlineMs) <|>
+            item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.job)) <|> item? (inputCtx hooks program (.timerFire data)) state data.occurrence (·.timer) with
           | none => .error (.rejected "unknown-timer")
           | some item => fireItem hooks (inputCtx hooks program (.timerFire data)) item (.timer data.logicalTimeMs) state) =
         .error (.rejected code) := by

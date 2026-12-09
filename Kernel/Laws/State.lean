@@ -785,10 +785,11 @@ theorem incidentOpen_eq (job : JobDetail) : job.incidentOpen = (job.retries == s
 theorem timerIncidentOpen_eq (timer : TimerDetail) : timer.incidentOpen = (timer.retries == some 0) := by
   simp only [TimerDetail.incidentOpen]
 
-/-- A Timer whose incident is open names no due time, so no firing admits it (`Feature.Subscriptions.admitFiring`), and
-an incident command closes it, as CIB acquires no job without retries (R3). -/
+/-- A Timer whose incident is open names no due time, publishes an incident command and stays a Timer, so a firing that
+names it is refused as out of retries (`Feature.Subscriptions.retriesExhausted`), as CIB acquires no such job (R3). -/
 theorem timer_incident_unfired {detail : TimerDetail} (open_ : detail.incidentOpen = true) :
-    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.input = some .command := by
+    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.input = some .command ∧
+      (OpenKind.timer detail).view.timer = some detail := by
   simp [OpenKind.view, open_]
 
 /-- An asynchronous continuation's job awaits its job input. -/

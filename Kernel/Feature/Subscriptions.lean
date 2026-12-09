@@ -412,8 +412,6 @@ afresh where the job stood, arriving by the flow the arrival came by. A flow the
 does not end at it, is an invariant failure. -/
 def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Outcome :=
   let element := ctx.program.element? item.element
-  -- CIB acquires no job without retries (`Job.xml:193,367`), though `executeJob` would run one (CIB-LIM, R3).
-  if job.retries == some 0 then .error (.rejected "job-retries-exhausted") else
   match job.phase with
   | .after flow =>
     if element.any (·.outgoing.contains flow) then
@@ -454,9 +452,17 @@ def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (state : State) 
           item.id failed)
   | none, none => .error (.semanticFailure .invariant "job-retries-without-job")
 
-/-- `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event, or the item is
-an asynchronous continuation's job (`fireJob`). -/
+/-- Whether the item is a job, an asynchronous continuation's or a Timer's, without retries left. CIB's job executor
+acquires no such job (`Job.xml:193,367`), though `executeJob` would run one, so its firing is refused (CIB-LIM-0133); a
+Timer whose incident is open is one, and stays a known Timer. -/
+def retriesExhausted (view : WaitView) : Bool :=
+  view.job.any (·.retries == some 0) || view.timer.any (·.incidentOpen)
+
+/-- `Hooks.trigger`: an item without retries left is refused (`retriesExhausted`); otherwise the item's element is a
+boundary, a catch Event or an Event Sub-Process start Event, or the item is an asynchronous continuation's job
+(`fireJob`). -/
 def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : Fired) (state : State) : Outcome :=
+  if retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted") else
   match item.kind.view.job with
   | some job => fireJob ctx item job state
   | none =>
