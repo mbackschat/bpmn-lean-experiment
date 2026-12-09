@@ -1,0 +1,318 @@
+/**
+ * The schedule oracle: admission's `flow.concurrentWrite` and `flow.concurrentInterference` refusals under
+ * `BranchSchedule.orderInvariant` claim to refuse exactly the models where two queue orders of one closure commit
+ * different results. The oracle checks that claim by running a program, past the admission gate (`runStepScheduled`),
+ * under every order K3's choice relation offers (`ScheduleTag.Choose`), and comparing what each order commits.
+ *
+ * Orders are enumerated by prefix replay: a run records the option count and the pick at every choice point with more
+ * than one option, and the next run replays the picks up to the last point that has an option left, takes that option
+ * and then the first option everywhere after it. A command sequence's runs stop at `cap` orders, and the verdict says
+ * so, since a race beyond the cap is unseen.
+ *
+ * Two orders' observations differ in a race tier, the highest that separates them:
+ * - `data`: an input's outcome, or the committed status, failure, variables, scopes' variables or open waits;
+ * - `journal`: the rest of the host view, the journal compared as a multiset (K3's `scheduleDisagreement`);
+ * - `listOrder`: only the order of some list, such as the population's broadcast intents ([#216]).
+ *
+ * The verdict is relative to K3's choice relation, the commands tried and the values they write: it falsifies a refusal
+ * or an admission, never proves one. Commands adapt to the model (`commandsFor`): start variants, each open User Task's
+ * completion, and `setVariables` of every name the model reads and of each alone, aimed at the first open wait, to a
+ * bounded depth; each value is the literal an equality condition on its name compares with, so a condition that a
+ * modeled writer's value makes false and the command's makes true separates the orders that write last, which a
+ * presence condition (`isPresent`) never does.
+ *
+ * [#216]: https://github.com/mbackschat/bpmn-lean-experiment/issues/216
+ */
+import { decodeProgram, firingStimulusFromJson, hostView, hostViewJson, observationJson } from "@bpmn-lean/kernel";
+import type { Outcome, Program, State } from "@bpmn-lean/kernel";
+import { runStepScheduled, ScheduleTag, type Schedule } from "@bpmn-lean/kernel/testing";
+
+type Json = Record<string, unknown>;
+export type Stimulus = Json;
+
+/** The race tiers, lowest first; a verdict carries the highest any two orders differ in. */
+export const RaceTier = Object.freeze({ None: "none", ListOrder: "listOrder", Journal: "journal", Data: "data" });
+export type RaceTier = typeof RaceTier[keyof typeof RaceTier];
+const tierRank: Readonly<Record<RaceTier, number>> = { [RaceTier.None]: 0, [RaceTier.ListOrder]: 1, [RaceTier.Journal]: 2, [RaceTier.Data]: 3 };
+export const higherTier = (a: RaceTier, b: RaceTier): RaceTier => (tierRank[a] >= tierRank[b] ? a : b);
+
+/** One input's observation, as the three keys the tiers compare: exact, every list as a multiset, and its data alone. */
+type Keys = Readonly<{ exact: string; bag: string; data: string }>;
+
+/** `value` with every list sorted by its entries' text, so two values equal as keys differ at most in list order. */
+function bagOf(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(bagOf).map((entry) => JSON.stringify(entry)).sort();
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, bagOf(inner)]));
+  }
+  return value;
+}
+
+function keysOf(program: Program, outcome: Outcome): Keys {
+  if (!outcome.ok) {
+    const text = JSON.stringify({ failed: outcome.failure });
+    return { exact: text, bag: text, data: text };
+  }
+  const view = hostViewJson(hostView(program, outcome.value)) as Json;
+  const observed = observationJson(program, outcome.value);
+  const { journal, openWaits, status, failure, ...rest } = view;
+  const data = observed.ok
+    ? { status, failure, openWaits, variables: (observed.value as Json).variables, scopes: (observed.value as Json).scopes }
+    : { status, failure, openWaits, observationFailed: observed.failure };
+  const journalBag = (journal as unknown[]).map((entry) => JSON.stringify(entry)).sort();
+  const whole = { data, rest, journal: journalBag };
+  return { exact: JSON.stringify(whole), bag: JSON.stringify(bagOf(whole)), data: JSON.stringify(bagOf(data)) };
+}
+
+/** A program decoded from its wire form; a decode failure is a defect of the model, thrown. */
+export function programOf(json: Json): Program {
+  const decoded = decodeProgram(json);
+  if (!decoded.ok) throw new Error(`the model does not decode: ${decoded.refusal}`);
+  return decoded.value;
+}
+
+/** The runs of one command sequence under one schedule: each input's keys, and the state after the last committed one. */
+function runOnce(program: Program, stimuli: readonly Stimulus[], choice: Schedule): Readonly<{ keys: Keys[]; state: State | null }> {
+  let state: State | null = null;
+  const keys: Keys[] = [];
+  for (const [index, raw] of stimuli.entries()) {
+    const parsed = firingStimulusFromJson({ commandId: `c${String(index)}`, ...raw });
+    if (!parsed.ok) throw new Error(`stimulus ${String(index)}: ${parsed.refusal}`);
+    const [, input, firing] = parsed.value;
+    const outcome = runStepScheduled(program, state, input, firing, choice);
+    keys.push(keysOf(program, outcome));
+    if (!outcome.ok) return { keys, state };
+    state = outcome.value;
+  }
+  return { keys, state };
+}
+
+export type OrderVerdict = Readonly<{
+  tier: RaceTier;
+  orders: number;
+  truncated: boolean;
+  /** The pick sequences of two orders that differ in `tier`, or `null` when none do. */
+  witness: readonly [readonly number[], readonly number[]] | null;
+}>;
+
+/** Every order of `stimuli`'s closures, up to `cap` runs (see the module comment). */
+export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: number): OrderVerdict {
+  let prefix: number[] = [];
+  const exact = new Map<string, number[]>();
+  const bags = new Set<string>();
+  const datas = new Set<string>();
+  let firstData: number[] | null = null;
+  let firstBag: number[] | null = null;
+  let orders = 0;
+  for (;;) {
+    const counts: number[] = [];
+    const taken: number[] = [];
+    const pick = (options: number): number => {
+      if (options <= 1) return 0;
+      const picked = counts.length < prefix.length ? prefix[counts.length]! : 0;
+      counts.push(options);
+      taken.push(picked);
+      return picked;
+    };
+    const { keys } = runOnce(program, stimuli, { tag: ScheduleTag.Choose, pick });
+    orders += 1;
+    const exactKey = keys.map((key) => key.exact).join("\n");
+    const bagKey = keys.map((key) => key.bag).join("\n");
+    const dataKey = keys.map((key) => key.data).join("\n");
+    if (!exact.has(exactKey)) exact.set(exactKey, taken);
+    if (bags.size > 0 && !bags.has(bagKey)) firstBag ??= taken;
+    if (datas.size > 0 && !datas.has(dataKey)) firstData ??= taken;
+    bags.add(bagKey);
+    datas.add(dataKey);
+    let point = counts.length - 1;
+    while (point >= 0 && taken[point] === counts[point]! - 1) point -= 1;
+    if (point < 0) return verdict(false);
+    if (orders >= cap) return verdict(true);
+    prefix = [...taken.slice(0, point), taken[point]! + 1];
+  }
+
+  function verdict(truncated: boolean): OrderVerdict {
+    const [first, second] = [...exact.values()];
+    const tier = datas.size > 1 ? RaceTier.Data : bags.size > 1 ? RaceTier.Journal : exact.size > 1 ? RaceTier.ListOrder : RaceTier.None;
+    const other = tier === RaceTier.Data ? firstData : tier === RaceTier.Journal ? firstBag : second ?? null;
+    return { tier, orders, truncated, witness: tier === RaceTier.None || other === null ? null : [first!, other] };
+  }
+}
+
+// Commands.
+
+/** The names a model reads and writes, its collections, and the literal each equality condition compares a name with. */
+export type Vocabulary = Readonly<{ reads: readonly string[]; writes: readonly string[]; collections: readonly string[]; equals: ReadonlyMap<string, string> }>;
+
+/** The variable names an expression, a value source or any part of a model reads: `isPresent`, `isNull`, `stringEquals`, `variable`. */
+export function namesRead(value: unknown): string[] {
+  const found = new Set<string>();
+  const walk = (inner: unknown): void => {
+    if (Array.isArray(inner)) { for (const item of inner) walk(item); return; }
+    if (inner === null || typeof inner !== "object") return;
+    for (const [field, nested] of Object.entries(inner as Json)) {
+      const named = nested !== null && typeof nested === "object" ? (nested as Json).name : undefined;
+      if (["isPresent", "isNull", "stringEquals", "variable"].includes(field) && typeof named === "string") found.add(named);
+      walk(nested);
+    }
+  };
+  walk(value);
+  return [...found].sort();
+}
+
+/** Read off the wire form: `namesRead`, output targets as writes, collections, and each equality's first literal. */
+export function vocabularyOf(json: unknown): Vocabulary {
+  const writes = new Set<string>();
+  const collections = new Set<string>();
+  const equals = new Map<string, string>();
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) { for (const item of value) walk(item); return; }
+    if (value === null || typeof value !== "object") return;
+    for (const [field, inner] of Object.entries(value as Json)) {
+      const object = inner !== null && typeof inner === "object" ? inner as Json : null;
+      if (field === "stringEquals" && typeof object?.name === "string" && typeof object.value === "string" && !equals.has(object.name)) {
+        equals.set(object.name, object.value);
+      }
+      const collected = ((object?.items as Json | undefined)?.variable as Json | undefined)?.name;
+      if (field === "collection" && typeof collected === "string") collections.add(collected);
+      if (field === "outputs" && Array.isArray(inner)) {
+        for (const entry of inner) if (typeof (entry as Json).target === "string") writes.add((entry as Json).target as string);
+      }
+      walk(inner);
+    }
+  };
+  walk(json);
+  return { reads: namesRead(json), writes: [...writes].sort(), collections: [...collections].sort(), equals };
+}
+
+/** `json` with every name it reads or writes declared at the process, so a write needs no undeclared-write option. */
+export function declaringAll(json: Json): Json {
+  const vocabulary = vocabularyOf(json);
+  return { ...json, variables: [...new Set([...vocabulary.reads, ...vocabulary.writes])].sort() };
+}
+
+const text = (value: string): Json => ({ kind: "string", value });
+/** The command value of `name`: a two-item list for a collection, else the literal an equality on it compares with. */
+const valueOf = (vocabulary: Vocabulary, name: string): Json =>
+  vocabulary.collections.includes(name) ? { kind: "list", value: [text("cmd1"), text("cmd2")] } : text(vocabulary.equals.get(name) ?? "cmd");
+const bindings = (vocabulary: Vocabulary, names: readonly string[]): Json[] => names.map((name) => ({ name, value: valueOf(vocabulary, name) }));
+/** Every read name together, then each alone. */
+const nameSets = (reads: readonly string[]): string[][] =>
+  [...(reads.length > 0 ? [[...reads]] : []), ...(reads.length > 1 ? reads.map((name) => [name]) : [])];
+
+/** The state the kernel's own order commits after `stimuli`, or `null` when an input does not commit. */
+function defaultState(program: Program, stimuli: readonly Stimulus[]): State | null {
+  let state: State | null = null;
+  for (const [index, raw] of stimuli.entries()) {
+    const parsed = firingStimulusFromJson({ commandId: `c${String(index)}`, ...raw });
+    if (!parsed.ok) throw new Error(`stimulus ${String(index)}: ${parsed.refusal}`);
+    const outcome = runStepScheduled(program, state, parsed.value[1], parsed.value[2], { tag: ScheduleTag.Default });
+    if (!outcome.ok) return null;
+    state = outcome.value;
+  }
+  return state;
+}
+
+/** The start variants: no variables, every read name, and each read name alone. */
+export function startsFor(vocabulary: Vocabulary): Stimulus[] {
+  return [[], ...nameSets(vocabulary.reads)].map((names) => ({ kind: "start", instanceId: "I", variables: bindings(vocabulary, names) }));
+}
+
+/**
+ * The commands to try after `prefix`, at the state the kernel's own order commits: each open User Task's completion,
+ * bare and with every read name, and `setVariables` of every read name and of each alone, aimed at the first open wait,
+ * or without one at the first element whose first activation takes it; a command the kernel's own order does not commit
+ * is left out.
+ */
+export function commandsFor(program: Program, json: Json, vocabulary: Vocabulary, prefix: readonly Stimulus[]): Stimulus[] {
+  const state = defaultState(program, prefix);
+  if (state === null) return [];
+  const view = hostViewJson(hostView(program, state)) as { status: string; openWaits: Array<{ id: Json; userTask?: unknown }> };
+  if (view.status !== "running") return [];
+  const commits = (command: Stimulus): boolean => defaultState(program, [...prefix, command]) !== null;
+  const out: Stimulus[] = [];
+  for (const wait of view.openWaits) {
+    if (wait.userTask === undefined) continue;
+    out.push({ kind: "command", occurrence: wait.id, action: { kind: "completeUserTask", values: [] } });
+    const submit = { kind: "command", occurrence: wait.id, action: { kind: "completeUserTask", values: bindings(vocabulary, vocabulary.reads) } };
+    if (vocabulary.reads.length > 0 && commits(submit)) out.push(submit);
+  }
+  const targets = view.openWaits.length > 0 ? [view.openWaits[0]!.id]
+    : ((json.elements as Json[] | undefined) ?? []).map((element) =>
+      ({ processInstanceId: "I", elementId: ((Object.values(element)[0] as Json).header as Json).id, activation: 1 }));
+  for (const names of nameSets(vocabulary.reads)) {
+    const write = targets.map((occurrence) => ({ kind: "command", occurrence, action: { kind: "setVariables", values: bindings(vocabulary, names) } }))
+      .find(commits);
+    if (write !== undefined) out.push(write);
+  }
+  return out;
+}
+
+export type Bounds = Readonly<{
+  /** Commands after the start. */
+  depth: number;
+  /** Orders per command sequence. */
+  cap: number;
+  /** Orders per model, over every sequence. */
+  total: number;
+}>;
+
+export type ModelVerdict = Readonly<{
+  tier: RaceTier;
+  sequences: number;
+  orders: number;
+  truncated: boolean;
+  /** The first sequence whose orders differ in `tier`, described with two orders' picks that differ so, or `null`. */
+  racing: string | null;
+}>;
+
+/**
+ * Every command sequence of `json` (wired and decoded as given) up to `bounds.depth` commands after a start, each run
+ * under every order; `scripted` sequences run besides the adaptive ones. Exploration stops at the first data race.
+ */
+export function checkModel(json: Json, bounds: Bounds, scripted: readonly (readonly Stimulus[])[] = []): ModelVerdict {
+  const program = programOf(json);
+  const vocabulary = vocabularyOf(json);
+  let tier: RaceTier = RaceTier.None;
+  let racing: string | null = null;
+  let sequences = 0;
+  let orders = 0;
+  let truncated = false;
+  const visit = (sequence: readonly Stimulus[]): boolean => {
+    if (orders >= bounds.total) { truncated = true; return false; }
+    const result = everyOrder(program, sequence, Math.min(bounds.cap, bounds.total - orders));
+    sequences += 1;
+    orders += result.orders;
+    truncated ||= result.truncated;
+    if (higherTier(tier, result.tier) !== tier) {
+      tier = result.tier;
+      racing = `${describe(sequence)}, picks ${result.witness?.map((picks) => `[${picks.join(",")}]`).join(" against ") ?? ""}`;
+    }
+    return tier !== RaceTier.Data;
+  };
+  for (const sequence of scripted) if (!visit(sequence)) return { tier, sequences, orders, truncated, racing };
+  let frontier: Stimulus[][] = startsFor(vocabulary).map((start) => [start]);
+  for (let level = 0; level <= bounds.depth && frontier.length > 0; level += 1) {
+    const next: Stimulus[][] = [];
+    for (const sequence of frontier) {
+      if (!visit(sequence)) return { tier, sequences, orders, truncated, racing };
+      if (level < bounds.depth) for (const command of commandsFor(program, json, vocabulary, sequence)) next.push([...sequence, command]);
+    }
+    frontier = next;
+  }
+  return { tier, sequences, orders, truncated, racing };
+}
+
+/** A command sequence in one line: `start(a,b) ; set(a)@C ; complete(U with a)`. */
+export function describe(sequence: readonly Stimulus[]): string {
+  const names = (values: unknown): string => ((values as Json[] | undefined) ?? []).map((entry) => entry.name as string).join(",");
+  return sequence.map((stimulus) => {
+    if (stimulus.kind === "start") return `start(${names(stimulus.variables)})`;
+    const action = stimulus.action as Json;
+    const at = (stimulus.occurrence as Json).elementId as string;
+    if (action.kind === "setVariables") return `set(${names(action.values)})@${at}`;
+    if (action.kind === "removeVariables") return `remove(${((action.names as string[] | undefined) ?? []).join(",")})@${at}`;
+    const values = names(action.values);
+    return `${String(action.kind)}(${at}${values === "" ? "" : ` with ${values}`})`;
+  }).join(" ; ");
+}
