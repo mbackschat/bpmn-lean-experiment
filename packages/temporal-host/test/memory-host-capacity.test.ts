@@ -360,11 +360,11 @@ async function handoffHost(emitter: "watcher" | "ticker") {
   return setup(await fx.handoffLine(async (digest) => (await setup(digest)).filled) - 15_000);
 }
 
-test("behind a deferred hand-off a population command is refused, and an input that throws no Signal still commits", async () => {
+test("behind a deferred hand-off a population command is refused as waiting on the drain, and an input that throws no Signal still commits", async () => {
   const { host, population } = await handoffHost("watcher");
   assert.equal((await host.command(workflowId, fx.emitterCompletion(1, 20_000))).outcome, "committed");
   assert.deepEqual(await population.command("broadcast", { kind: "broadcast", commandId: "b", address: { kind: "named", name: "go" }, variables: [] } as never),
-    { refused: "host.capacity.continuation" });
+    { refused: "host.population.handOffsWaiting" });
   assert.equal((await host.deliver(workflowId, fx.watchDelivery)).outcome, "committed", "the watcher's Message closes its wait");
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Catch"), "no hand-off was delivered");
   assert.equal((await host.deliver("F", fx.fillerDelivery)).outcome, "committed");

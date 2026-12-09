@@ -87,7 +87,7 @@ test("an emit is accepted when it leaves exactly the answer reserve free, and on
   assert.equal(accepted(population.enqueueEmit(frame, fits, reference("x".repeat(pad)), [])), fits, "a repeated emit is one hand-off");
 });
 
-test("behind a deferred hand-off every later emit waits and every later command is refused, so none takes its room", () => {
+test("behind a deferred hand-off every later emit waits and every later command is refused until it drains, so none takes its room", () => {
   const base = restingAt(admissible - 5_000);
   const waiting = [reference("x".repeat(6_000))];
   assert.deepEqual(population.enqueueEmit(frame, base, waiting[0]!, []), { deferred: true });
@@ -95,7 +95,8 @@ test("behind a deferred hand-off every later emit waits and every later command 
   assert.deepEqual(population.enqueueEmit(frame, base, reference("small"), waiting), { deferred: true });
   assert.deepEqual(population.enqueueEmit(frame, base, waiting[0]!, waiting), { deferred: true }, "a waiting emit offered again keeps waiting");
   assert.ok("ticket" in population.enqueueCommand(frame, base, "c", "broadcast", {}, "d", []), "the command alone would fit");
-  assert.deepEqual(population.enqueueCommand(frame, base, "c", "broadcast", {}, "d", waiting), { refused: carry.ingressContinuationCode });
+  // The wait ends as the hand-offs drain, so its refusal has its own code, which a caller may retry (#142).
+  assert.deepEqual(population.enqueueCommand(frame, base, "c", "broadcast", {}, "d", waiting), { refused: population.handOffsWaitingCode });
 });
 
 test("waiting hand-offs are admitted in arrival order as room frees, the first that does not fit holding back the rest", () => {

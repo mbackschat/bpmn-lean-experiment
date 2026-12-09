@@ -29,7 +29,7 @@ export {
   type RegisteredDeployment,
   type TimerFiringArgs,
 } from "./population-contract.js";
-export { configurationConflictCode, deploymentRequestConflictCode, queueFullCode } from "./population.js";
+export { configurationConflictCode, deploymentRequestConflictCode, handOffsWaitingCode, queueFullCode } from "./population.js";
 export { processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";
 export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime } from "./host-runtime.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";

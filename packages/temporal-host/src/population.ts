@@ -37,6 +37,13 @@ export const populationCapacity = {
 } as const;
 
 export const queueFullCode = "host.population.queueFull";
+/**
+ * A command refused while emitted hand-offs wait for room the next drain frees: unlike `host.capacity.continuation`,
+ * which every retry meets again, it ends as the hand-offs are taken (#142).
+ */
+export const handOffsWaitingCode = "host.population.handOffsWaiting";
+/** The refusals before acceptance that a drain ends, so a caller retries them as it retries transport. */
+export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode]);
 export const registrationCapacityCode = "host.population.registrationCapacity";
 export const deploymentCapacityCode = "host.population.deploymentCapacity";
 export const fanOutCapacityCode = "host.population.fanOutCapacity";
@@ -318,13 +325,14 @@ export type Enqueued<M> = { readonly state: IngressState<M>; readonly ticket: nu
 /**
  * Accept a command for the queue, or refuse it before acceptance: a command beyond the stimulus bound, a full queue,
  * or one the ingress could no longer carry across Continue-As-New. While emitted hand-offs wait (`waiting`, see
- * `enqueueEmit`) every command is refused that way: the room that frees is theirs first, in arrival order.
+ * `enqueueEmit`) every command is refused with `handOffsWaitingCode`: the room that frees is theirs first, in arrival
+ * order.
  */
 export function enqueueCommand<M>(frame: IngressFrame, state: IngressState<M>, commandId: string, commandKind: string, command: JsonValue,
   digest: string, waiting: readonly EmitReference[]): Enqueued<M> {
   const refusal = commandRefusal(state, command);
   if (refusal !== null) return { refused: refusal };
-  if (waiting.length > 0) return { refused: ingressContinuationCode };
+  if (waiting.length > 0) return { refused: handOffsWaitingCode };
   const ticket = state.tickets + 1;
   const fitted = admittedAtRest(frame,
     { ...state, tickets: ticket, queue: [...state.queue, { kind: "command", ticket, commandId, commandKind, command, digest }] });

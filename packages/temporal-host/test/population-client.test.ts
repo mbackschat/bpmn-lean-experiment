@@ -47,11 +47,14 @@ test("any other failure of the Update propagates, never as a refusal", async () 
     (error: unknown) => error === otherFailure);
 });
 
-test("a Timer firing retries a full queue's refusal and fails for good on any other", async () => {
+test("a Timer firing retries the refusals a drain ends, a full queue and waiting hand-offs, and fails for good on any other", async () => {
   const firing = { population: "P", config, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" };
   const fire = (code: string) => new MockActivityEnvironment(undefined, { client: failingClient(rejected(code)) })
     .run(createPopulationActivities().fireTimerStart, firing);
-  for (const [code, nonRetryable] of [["host.population.queueFull", false], ["host.population.configurationConflict", true]] as const) {
+  for (const [code, nonRetryable] of [
+    ["host.population.queueFull", false], ["host.population.handOffsWaiting", false], ["host.population.configurationConflict", true],
+    ["host.capacity.continuation", true],
+  ] as const) {
     await assert.rejects(fire(code), (error: unknown) => {
       assert.ok(error instanceof ApplicationFailure, `${code}: ${String(error)}`);
       assert.deepEqual([error.message, error.type, error.nonRetryable], [code, "PopulationRefused", nonRetryable]);

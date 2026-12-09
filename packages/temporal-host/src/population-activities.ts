@@ -32,7 +32,7 @@ import {
   type ScanRequest,
 } from "./population-contract.js";
 import { readPages } from "./capacity.js";
-import { queueFullCode } from "./population.js";
+import { drainingCodes } from "./population.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
 import {
   deploymentConditionalStartsQuery,
@@ -244,9 +244,10 @@ export function createPopulationActivities(): PopulationActivities {
         commandId: request.commandId, deploymentId: request.deploymentId, startEvent: request.startEvent, dueMs: request.dueMs,
       });
       if (!("refused" in answer)) return answer;
-      // A full queue drains, so its refusal is retried; any other refusal before acceptance answers every retry alike.
+      // A full queue and waiting hand-offs drain, so their refusals are retried; any other refusal before acceptance
+      // answers every retry alike.
       throw ApplicationFailure.create({
-        message: answer.refused, type: "PopulationRefused", nonRetryable: answer.refused !== queueFullCode,
+        message: answer.refused, type: "PopulationRefused", nonRetryable: !drainingCodes.has(answer.refused),
       });
     },
   });
