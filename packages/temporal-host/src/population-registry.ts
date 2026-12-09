@@ -34,8 +34,13 @@ const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
 /** A wait's address without its occurrence, which a lookup never reads. */
 export type ShardAddress = Omit<WaitAddressView, "occurrence">;
 
-/** A chain's registration as its shard holds it: its addresses, deduplicated, at its publication `revision`. */
+/**
+ * A chain's registration as its shard holds it: its addresses, deduplicated, at its publication `revision`. `sequence`
+ * is the shard's count of new chains when the chain first registered; a lookup pages by it, so a chain's later
+ * registration, which keeps it, or another chain's removal between two pages moves no chain past a page's edge.
+ */
 export interface ShardRegistration {
+  readonly sequence: number;
   readonly workflowId: string;
   readonly deploymentId: number;
   readonly revision: number;
@@ -52,7 +57,8 @@ export interface DeploymentRequestRecord {
 /**
  * `registrationBytes` and `requestBytes` are what each list's entries add to the shard's carried argument, kept as entries
  * change so none is measured twice; together they keep the argument within the continuation bound (`shardRoom`).
- * `version` counts the changes to `registrations`, so the ingress tells a later count from an earlier one.
+ * `version` counts the changes to `registrations`, so the ingress tells a later count from an earlier one. `sequence`
+ * counts the new chains, the next one's `ShardRegistration.sequence`; `registrations` stay in that order.
  */
 export interface RegistryShardState {
   readonly registrations: readonly ShardRegistration[];
@@ -60,6 +66,7 @@ export interface RegistryShardState {
   readonly registrationBytes: number;
   readonly requestBytes: number;
   readonly version: number;
+  readonly sequence: number;
 }
 
 /** The Continue-As-New argument a shard carries beside its state. */
@@ -68,7 +75,7 @@ export interface RegistryShardFrame {
   readonly shard: number;
 }
 
-export const emptyShard: RegistryShardState = { registrations: [], requests: [], registrationBytes: 0, requestBytes: 0, version: 0 };
+export const emptyShard: RegistryShardState = { registrations: [], requests: [], registrationBytes: 0, requestBytes: 0, version: 0, sequence: 0 };
 
 /**
  * What the registrations of a shard of `frame` may add to its argument: the continuation bound less the empty
@@ -77,7 +84,7 @@ export const emptyShard: RegistryShardState = { registrations: [], requests: [],
 export function shardRoom(frame: RegistryShardFrame): number {
   const most = Number.MAX_SAFE_INTEGER;
   return chainCapacity.continuationBytes - registryCapacity.requestBytes -
-    canonicalBytes({ ...frame, carried: { ...emptyShard, registrationBytes: most, requestBytes: most, version: most } });
+    canonicalBytes({ ...frame, carried: { ...emptyShard, registrationBytes: most, requestBytes: most, version: most, sequence: most } });
 }
 
 /**
@@ -114,18 +121,21 @@ export function shardRegister(frame: RegistryShardFrame, state: RegistryShardSta
   }
   if (held === undefined && !admitsNew) return as(state, refusedNew);
   if (held === undefined && state.registrations.length >= registryCapacity.registrations) return as(state, registryShardFullCode);
-  const entry = slimRegistration(registration);
+  const entry = slimRegistration(registration, held?.sequence ?? state.sequence);
   // The same registration again, as a retried Update brings it, changes nothing.
   if (held !== undefined && canonicalJson(held) === canonicalJson(entry)) return as(state);
   const bytes = without + entryBytes(entry, others.length);
   if (bytes > shardRoom(frame)) return as(state, ingressContinuationCode);
-  return as({ ...state, registrations: [...others, entry], registrationBytes: bytes, version: state.version + 1 });
+  // A held chain keeps its place, so a lookup paging by sequence reaches it once.
+  const registrations = held === undefined ? [...state.registrations, entry] : state.registrations.map((other, index) => index === at ? entry : other);
+  return as({ ...state, registrations, registrationBytes: bytes, version: state.version + 1,
+    sequence: held === undefined ? state.sequence + 1 : state.sequence });
 }
 
-function slimRegistration(registration: ChainRegistration): ShardRegistration {
+function slimRegistration(registration: ChainRegistration, sequence: number): ShardRegistration {
   const keyed = new Map<string, ShardAddress>();
   for (const { occurrence: _occurrence, ...address } of registration.addresses) keyed.set(canonicalJson(address), address);
-  return { workflowId: registration.workflowId, deploymentId: registration.deploymentId, revision: registration.revision,
+  return { sequence, workflowId: registration.workflowId, deploymentId: registration.deploymentId, revision: registration.revision,
     addresses: [...keyed.values()] };
 }
 
@@ -137,7 +147,10 @@ export type RegistryLookup =
   | { readonly kind: "signal"; readonly address: JsonValue }
   | { readonly kind: "message"; readonly name: string | null; readonly channel: JsonValue; readonly deployments: readonly number[] | null };
 
-/** One page of a lookup: the matching chains from entry `from` on, and the entry the next page starts at, if any. */
+/**
+ * One page of a lookup: the matching chains from sequence `from` on, and the sequence the next page starts at, if any.
+ * A chain that registers between two pages is found by the next if it is new, or if it was not yet reached.
+ */
 export interface LookupPage {
   readonly chains: readonly string[];
   readonly next: number | null;
@@ -158,14 +171,13 @@ function matcher(lookup: RegistryLookup): (entry: ShardRegistration) => boolean 
   }
 }
 
-/** The page of chains `lookup` finds from registration `from` on, at most `registryCapacity.pageEntries`. */
+/** The page of chains `lookup` finds from sequence `from` on, at most `registryCapacity.pageEntries`. */
 export function shardLookup(state: RegistryShardState, lookup: RegistryLookup, from: number): LookupPage {
   const matches = matcher(lookup);
   const chains: string[] = [];
-  for (let index = from; index < state.registrations.length; index += 1) {
-    const entry = state.registrations[index]!;
-    if (!matches(entry)) continue;
-    if (chains.length === registryCapacity.pageEntries) return { chains, next: index };
+  for (const entry of state.registrations) {
+    if (entry.sequence < from || !matches(entry)) continue;
+    if (chains.length === registryCapacity.pageEntries) return { chains, next: entry.sequence };
     chains.push(entry.workflowId);
   }
   return { chains, next: null };

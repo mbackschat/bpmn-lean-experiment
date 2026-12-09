@@ -134,6 +134,30 @@ test("a lookup answers a page at a time, in registration order, every match once
     Array.from({ length: 600 }, (_, index) => index).filter((index) => index % 2 === 0 && index % 3 === 0).map(chain));
 });
 
+// The ingress reads a lookup a page at a time, one Query each, and a chain's Update may land between two of them: paging
+// by list position missed the chain the removal or re-registration shifted onto the first page's end and repeated the
+// re-registered one, so a Signal missed a receiver and a Message could turn ambiguous.
+test("a lookup paged across a re-registration and a removal finds every chain still waiting once", () => {
+  const wait = (index: number, revision: number, waiting = true) => ({ workflowId: chain(index), processInstanceId: chain(index), deploymentId: 1,
+    revision, addresses: waiting ? [signalWait(chain(index))] : [] });
+  let state = registry.emptyShard;
+  for (let index = 0; index < 300; index += 1) [state] = registry.shardRegister(shardFrame, state, wait(index, 1), true, registrationCapacityCode);
+  const lookup = { kind: "signal", address: { name: "S" } } as const;
+  const first = registry.shardLookup(state, lookup, 0);
+  assert.ok(first.next !== null);
+  // Between the two page Queries: chain 0 registers again, still waiting, and chain 1 stops waiting.
+  [state] = registry.shardRegister(shardFrame, state, wait(0, 2), true, registrationCapacityCode);
+  [state] = registry.shardRegister(shardFrame, state, wait(1, 2, false), true, registrationCapacityCode);
+  const second = registry.shardLookup(state, lookup, first.next);
+  assert.equal(second.next, null);
+  const found = [...first.chains, ...second.chains];
+  assert.equal(new Set(found).size, found.length, "no chain twice");
+  assert.deepEqual([...new Set(found)].sort(), Array.from({ length: 300 }, (_, index) => chain(index)).sort(),
+    "every chain the first page did not reach, the second finds");
+  assert.deepEqual(registry.shardLookupAll(state, lookup), Array.from({ length: 299 }, (_, index) => chain(index === 0 ? 0 : index + 1)),
+    "a re-registered chain keeps its place");
+});
+
 test("a shard records a request's answer once and refuses a record it has no room for", () => {
   const record = (index: number) => ({ deploymentRequestId: `r${String(index)}`, digest: "d", answer: { refused: "x" } });
   let state = registry.emptyShard;
