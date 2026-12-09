@@ -18,6 +18,7 @@ The earlier [expression-cardinality-and-collections](../expression-cardinality-a
 | [sequential-active-count](sequential-active-count.bpmn), [parallel-active-count](parallel-active-count.bpmn) | sequential, parallel | collection as in collection-variable; completion `${nrOfActiveInstances == active && nrOfInstances == total}` |
 | [completion-reads-result-parallel](completion-reads-result-parallel.bpmn), [completion-reads-result-sequential](completion-reads-result-sequential.bpmn) | parallel, sequential | collection as in collection-variable; completion `${delivered}`, a value of the instance's own effect result |
 | [completion-counter-equals](completion-counter-equals.bpmn) | parallel | collection as in collection-variable; completion `${loopCounter.equals(0)}`, an `Integer` counter against a `Long` literal |
+| [completion-counter-class](completion-counter-class.bpmn) | parallel | collection as in collection-variable; completion `${seen.contains(nrOfCompletedInstances)}`, an `Integer` counter looked up in a List whose Integers name their class |
 | [cardinality-plain-literal](cardinality-plain-literal.bpmn) | parallel | `loopCardinality` with the literal body `3` |
 | [cardinality-cdata-wrapped](cardinality-cdata-wrapped.bpmn) | parallel | `loopCardinality` whose CDATA `${count}` is wrapped in single spaces outside the section |
 | [cardinality-whitespace-only](cardinality-whitespace-only.bpmn) | parallel | `loopCardinality` whose body is three spaces |
@@ -63,6 +64,8 @@ The earlier [expression-cardinality-and-collections](../expression-cardinality-a
 | [completion-reads-result-parallel](completion-reads-result-parallel.scenario.json) | completion-reads-result-parallel | result 1 with `delivered = false`, result 2 with `delivered = true`, then body 3's result is sent | PC-DATA-08, PC-MI-09 |
 | [completion-reads-result-sequential](completion-reads-result-sequential.scenario.json) | completion-reads-result-sequential | the same schedule in sequential mode | PC-DATA-08, PC-MI-09 |
 | [completion-counter-equals](completion-counter-equals.scenario.json) | completion-counter-equals | two items; result 1, then result 2 | PC-DATA-08, PC-MI-09 |
+| [completion-counter-class-integer](completion-counter-class-integer.scenario.json) | completion-counter-class | three items; `seen = [1]`, its Integer of class `integer` (`carrier`); result 1 | PC-DATA-08, PC-MI-09 |
+| [completion-counter-class-long](completion-counter-class-long.scenario.json) | completion-counter-class | the same with the class `long`, the class the CIB runner hands a classless Integer over as | PC-DATA-08, PC-MI-09 |
 | [count-plain-literal](count-plain-literal.scenario.json) | cardinality-plain-literal | three results, then the close task | PC-DATA-08, PC-MI-07 |
 | [count-cdata-wrapped](count-cdata-wrapped.scenario.json) | cardinality-cdata-wrapped | `count = 2`; the start only | PC-DATA-08, PC-DATA-09 |
 | [count-whitespace-only](count-whitespace-only.scenario.json) | cardinality-whitespace-only | the start only | PC-DATA-08, PC-DATA-09 |
