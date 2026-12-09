@@ -152,7 +152,8 @@ export type RegistryLookup =
  * A chain that registers between two pages is found by the next if it is new, or if it was not yet reached.
  */
 export interface LookupPage {
-  readonly chains: readonly string[];
+  /** Each chain with its sequence, from which a reader that stops inside the page resumes. */
+  readonly chains: readonly (readonly [workflowId: string, sequence: number])[];
   readonly next: number | null;
 }
 
@@ -174,11 +175,11 @@ function matcher(lookup: RegistryLookup): (entry: ShardRegistration) => boolean 
 /** The page of chains `lookup` finds from sequence `from` on, at most `registryCapacity.pageEntries`. */
 export function shardLookup(state: RegistryShardState, lookup: RegistryLookup, from: number): LookupPage {
   const matches = matcher(lookup);
-  const chains: string[] = [];
+  const chains: (readonly [string, number])[] = [];
   for (const entry of state.registrations) {
     if (entry.sequence < from || !matches(entry)) continue;
     if (chains.length === registryCapacity.pageEntries) return { chains, next: entry.sequence };
-    chains.push(entry.workflowId);
+    chains.push([entry.workflowId, entry.sequence]);
   }
   return { chains, next: null };
 }
@@ -188,18 +189,7 @@ export function shardLookupAll(state: RegistryShardState, lookup: RegistryLookup
   const chains: string[] = [];
   for (let from: number | null = 0; from !== null;) {
     const read = shardLookup(state, lookup, from);
-    chains.push(...read.chains);
-    from = read.next;
-  }
-  return chains;
-}
-
-/** Every chain a shard Workflow's lookup finds, read a page at a time by `page`. */
-export async function lookupAll(page: (from: number) => Promise<LookupPage>): Promise<readonly string[]> {
-  const chains: string[] = [];
-  for (let from: number | null = 0; from !== null;) {
-    const read: LookupPage = await page(from);
-    chains.push(...read.chains);
+    chains.push(...read.chains.map(([workflowId]) => workflowId));
     from = read.next;
   }
   return chains;

@@ -31,7 +31,7 @@ function unansweredClient(): Client {
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
-  scanPopulation: { population: "p", action: { kind: "scanConditionalStarts", deployments: [1] } } as never,
+  scanPopulation: { population: "p", action: { kind: "scanConditionalStarts", deployments: [1] }, from: null } as never,
   deliverPopulation: { workflowId: "chain", deliveryId: "delivery", delivery: {} } as never,
   startPopulation: { population: "p", config: {}, deploymentId: 1, instanceId: "instance", request: {} } as never,
   readPopulationIntents: { workflowId: "chain", commandId: "command" },

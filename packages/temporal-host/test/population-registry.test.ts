@@ -150,7 +150,7 @@ test("a lookup paged across a re-registration and a removal finds every chain st
   [state] = registry.shardRegister(shardFrame, state, wait(1, 2, false), true, registrationCapacityCode);
   const second = registry.shardLookup(state, lookup, first.next);
   assert.equal(second.next, null);
-  const found = [...first.chains, ...second.chains];
+  const found = [...first.chains, ...second.chains].map(([workflowId]) => workflowId);
   assert.equal(new Set(found).size, found.length, "no chain twice");
   assert.deepEqual([...new Set(found)].sort(), Array.from({ length: 300 }, (_, index) => chain(index)).sort(),
     "every chain the first page did not reach, the second finds");

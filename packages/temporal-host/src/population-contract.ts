@@ -16,6 +16,7 @@ import type {
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { DeploymentRequestRecord, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
+import type { ScanCursor, ScanPage } from "./population-scan.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
 export const populationIngressWorkflowType = "runPopulationIngress";
@@ -149,9 +150,11 @@ export interface PopulationStartArgs {
   readonly request: Wire;
 }
 
+/** A scan's page from `from` on, the first when `null` (`population-scan.ts`). */
 export interface ScanRequest {
   readonly population: string;
   readonly action: Extract<Action, { readonly kind: "scanSignal" | "scanMessage" | "scanMessageStarts" | "scanConditionalStarts" }>;
+  readonly from: ScanCursor | null;
 }
 
 export interface DeliverRequest {
@@ -279,7 +282,7 @@ export interface KeyShardWrite {
 }
 
 export interface PopulationActivities {
-  readonly scanPopulation: (request: ScanRequest) => Promise<Answer>;
+  readonly scanPopulation: (request: ScanRequest) => Promise<ScanPage>;
   readonly deliverPopulation: (request: DeliverRequest) => Promise<ReachOutcome | { readonly kind: "gone" }>;
   readonly startPopulation: (request: PopulationStartRequest) => Promise<PopulationStartAnswer>;
   readonly readPopulationIntents: (request: IntentsRequest) => Promise<HeldIntents | null>;

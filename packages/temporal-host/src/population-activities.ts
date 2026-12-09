@@ -30,7 +30,6 @@ import {
   deploymentWorkflowType,
   keyShardWorkflowType,
   registryShardWorkflowType,
-  type Answer,
   type DeploymentArgs,
   type HeldIntents,
   type KeyShardArgs,
@@ -40,7 +39,8 @@ import {
   type ScanRequest,
 } from "./population-contract.js";
 import { emptyKeyShard, keyShardRoom, noRecords } from "./population-keys.js";
-import { emptyShard, lookupAll, registryCapacity, shardRequestRoom, type RegistryLookup } from "./population-registry.js";
+import { emptyShard, registryCapacity, shardRequestRoom, type RegistryLookup } from "./population-registry.js";
+import { PageFill, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { readPages } from "./capacity.js";
 import { drainingCodes } from "./population.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
@@ -117,62 +117,93 @@ function shardStart(client: Client, population: string, key: string, taskQueue: 
   });
 }
 
-/** Every chain `lookup` finds across the registry shards, a page at a time; a shard that never started holds none. */
-async function lookupChains(client: Client, population: string, lookup: RegistryLookup): Promise<readonly string[]> {
-  const shards = await Promise.all(Array.from({ length: registryCapacity.shards }, async (_, shard) => {
+/**
+ * The answers `read` gives for the chains `lookup` finds from `at` on, in registry order, while `fill` takes them, and
+ * the cursor of the first chain the page has no room for, `null` when every chain joined. A chain answering `null`
+ * reaches nothing and stays out of the page, as the driver reads only the chains a scan reaches; a shard that never
+ * started holds no chain.
+ */
+async function chainPage<E>(client: Client, population: string, lookup: RegistryLookup, at: ScanCursor, fill: PageFill,
+  read: (workflowId: string) => Promise<E | null>): Promise<readonly [readonly E[], ScanCursor | null]> {
+  const entries: E[] = [];
+  for (let shard = at.shard; shard < registryCapacity.shards; shard += 1) {
     const handle = shardHandle(client, population, shard);
-    return await unlessGone(() => lookupAll((from) => handle.query(registryLookupQuery, lookup, from))) ?? [];
-  }));
-  return shards.flat();
+    for (let from: number | null = shard === at.shard ? at.sequence : 0; from !== null;) {
+      const sequence: number = from;
+      const page = await unlessGone(() => handle.query(registryLookupQuery, lookup, sequence));
+      if (page === null) break;
+      const answers = await Promise.all(page.chains.map(([workflowId]) => read(workflowId)));
+      for (const [index, answer] of answers.entries()) {
+        if (answer === null) continue;
+        if (!fill.take(answer)) return [entries, { shard, sequence: page.chains[index]![1], deployment: 0 }];
+        entries.push(answer);
+      }
+      from = page.next;
+    }
+  }
+  return [entries, null];
 }
 
-async function scan(client: Client, population: string, action: ScanAction): Promise<Answer> {
+/** The answers `read` gives for the named deployments from index `from` on, as `chainPage` takes chains'. */
+async function deploymentPage<E>(deployments: readonly number[], from: number, fill: PageFill,
+  read: (deploymentId: number) => Promise<E>): Promise<readonly [readonly E[], ScanCursor | null]> {
+  const entries: E[] = [];
+  for (let start = from; start < deployments.length; start += registryCapacity.pageEntries) {
+    const answers = await Promise.all(deployments.slice(start, start + registryCapacity.pageEntries).map(read));
+    for (const [index, answer] of answers.entries()) {
+      if (!fill.take(answer)) return [entries, { shard: registryCapacity.shards, sequence: 0, deployment: start + index }];
+      entries.push(answer);
+    }
+  }
+  return [entries, null];
+}
+
+/** The page of `action`'s answer from `from` on, the first page when `null`: the chains first, then the deployments. */
+async function scan(client: Client, population: string, action: ScanAction, from: ScanCursor | null): Promise<ScanPage> {
+  const at = from ?? { shard: 0, sequence: 0, deployment: 0 };
+  const fill = new PageFill();
   const chain = (workflowId: string) => client.workflow.getHandle(workflowId);
   const deployment = (deploymentId: number) => client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
   switch (action.kind) {
     case "scanSignal": {
       const question = { address: action.address, emitter: action.emitter };
-      const [chains, starts] = await Promise.all([
-        Promise.all((await lookupChains(client, population, action.lookup)).map(async (workflowId) => {
-          const answered = await unlessGone(() => chain(workflowId).query(populationSignalQuery, question));
-          return answered === null
-            ? { workflowId, instanceId: null, receivers: [], refusesVariables: false }
-            : { workflowId, ...answered };
-        })),
-        Promise.all(action.deployments.map(async (deploymentId) => {
-          const answered = await deployment(deploymentId)
-            .query(deploymentSignalStartsQuery, action.address, action.variables);
-          // Only a deployment whose starts the Signal reaches is read for the summary a start reads.
-          const summary = answered.receivers.length === 0 ? null : await deployment(deploymentId).query(deploymentSummaryQuery);
-          return { deploymentId, ...answered, summary };
-        })),
-      ]);
-      return { kind: "signalScan", chains, starts };
+      const [chains, rest] = await chainPage(client, population, action.lookup, at, fill, async (workflowId) => {
+        const answered = await unlessGone(() => chain(workflowId).query(populationSignalQuery, question));
+        return answered === null || answered.instanceId === null || answered.receivers.length === 0 ? null : { workflowId, ...answered };
+      });
+      if (rest !== null) return { answer: { kind: "signalScan", chains, starts: [] }, next: rest };
+      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill, async (deploymentId) => {
+        const answered = await deployment(deploymentId).query(deploymentSignalStartsQuery, action.address, action.variables);
+        // Only a deployment whose starts the Signal reaches is read for the summary a start reads.
+        const summary = answered.receivers.length === 0 ? null : await deployment(deploymentId).query(deploymentSummaryQuery);
+        return { deploymentId, ...answered, summary };
+      });
+      return { answer: { kind: "signalScan", chains, starts }, next };
     }
     case "scanMessage": {
-      const chains = await Promise.all((await lookupChains(client, population, action.lookup)).map(async (workflowId) => {
-        const scan = await unlessGone(() => chain(workflowId).query(populationMessageQuery, action.publication));
-        return { workflowId, scan: scan ?? { kind: "receivers", receivers: [] } as const };
-      }));
-      return { kind: "messageScan", chains };
+      const [chains, next] = await chainPage(client, population, action.lookup, at, fill, async (workflowId) => {
+        const scanned = await unlessGone(() => chain(workflowId).query(populationMessageQuery, action.publication));
+        return scanned === null || (scanned.kind === "receivers" && scanned.receivers.length === 0) ? null : { workflowId, scan: scanned };
+      });
+      return { answer: { kind: "messageScan", chains }, next };
     }
     case "scanMessageStarts": {
-      const starts = await Promise.all(action.deployments.map(async (deploymentId) => {
+      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill, async (deploymentId) => {
         const [candidates, summary] = await Promise.all([
           deployment(deploymentId).query(deploymentMessageStartsQuery, action.message), deployment(deploymentId).query(deploymentSummaryQuery),
         ]);
         return { deploymentId, summary, candidates };
-      }));
-      return { kind: "messageStarts", starts };
+      });
+      return { answer: { kind: "messageStarts", starts }, next };
     }
     case "scanConditionalStarts": {
-      const starts = await Promise.all(action.deployments.map(async (deploymentId) => {
+      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill, async (deploymentId) => {
         const [startEvents, summary] = await Promise.all([
           deployment(deploymentId).query(deploymentConditionalStartsQuery), deployment(deploymentId).query(deploymentSummaryQuery),
         ]);
         return { deploymentId, summary, startEvents };
-      }));
-      return { kind: "conditionalStarts", starts };
+      });
+      return { answer: { kind: "conditionalStarts", starts }, next };
     }
   }
 }
@@ -229,7 +260,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
 
 export function createPopulationActivities(): PopulationActivities {
   return settlingOnCancellation({
-    scanPopulation: async (request) => scan(Context.current().client, request.population, request.action),
+    scanPopulation: async (request) => scan(Context.current().client, request.population, request.action, request.from),
     deliverPopulation: async (request) => {
       const { client } = Context.current();
       const delivery = { deliveryId: request.deliveryId, delivery: request.delivery };

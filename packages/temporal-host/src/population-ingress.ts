@@ -56,6 +56,7 @@ import type {
   PopulationActivities,
   PopulationIngressArgs,
   RegistryShardArgs,
+  ScanRequest,
 } from "./population-contract.js";
 import {
   admitWaiting,
@@ -99,6 +100,7 @@ import {
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { emptyShard, shardLookup, shardRecord, shardRegister, shardRequest, shardRequestRoom } from "./population-registry.js";
+import { joinScanAnswers, type ScanCursor, type ScanPage } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
 import {
   deploymentConditionalStartsQuery,
@@ -163,6 +165,18 @@ async function keysRoom(population: string, writes: KeyWrites | null): Promise<s
   return rooms.find((room) => room !== null) ?? null;
 }
 
+/** A scan's answer, its pages joined inside one action, so the driver decides over the whole answer as before. */
+async function scanned(population: string, action: ScanRequest["action"]): Promise<Answer> {
+  const pages: ScanPage[] = [];
+  let from: ScanCursor | null = null;
+  do {
+    const page: ScanPage = await activities.scanPopulation({ population, action, from });
+    pages.push(page);
+    from = page.next;
+  } while (from !== null);
+  return joinScanAnswers(pages.map((page) => page.answer));
+}
+
 async function perform(population: PopulationIngressArgs, action: Action): Promise<Answer> {
   switch (action.kind) {
     case "readIntents": {
@@ -176,7 +190,7 @@ async function perform(population: PopulationIngressArgs, action: Action): Promi
     case "scanMessage":
     case "scanMessageStarts":
     case "scanConditionalStarts":
-      return activities.scanPopulation({ population: population.population, action });
+      return scanned(population.population, action);
     case "readDeployment":
       return { kind: "deployment", summary: await activities.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
     case "readRegistry":
