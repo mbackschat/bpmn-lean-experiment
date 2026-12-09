@@ -406,6 +406,27 @@ test("an echo cascade up to the receivers one command may reach settles without 
   assert.equal(counts.machineWire, 0, "the memory population never continues as new, so it never encodes the machine");
 });
 
+// Only an input that is no population input emits (population ingress, Process Workflow row): a delivery's or a
+// population start's intents return in its answer and the fan-out cascades them. The echoes would otherwise go on as
+// emits without end, so the step budget fails such a driver rather than hanging it. The positive control offers the
+// same state as the chain's own input, which the observation must see as an emit.
+test("a population delivery's thrown Signals return in its answer and cascade, never offered as an emit", async () => {
+  let held: Map<string, PopulationChain<Program, State>> | null = null;
+  const { kernel } = countingPort(200);
+  const { memory, broadcast } = await echoPopulation(kernel, 6, (chains) => {
+    held = chains;
+    return heldChains(chains);
+  });
+  const answer = broadcast();
+  assert.ok(answer.resolution.entries.filter((entry) => entry.kind === "delivered").length > 2,
+    "the echoes the deliveries threw reached receivers beyond the two the broadcast found");
+  for (const workflowId of ["Echo_A", "Echo_B"]) assert.deepEqual(memory.held(workflowId), [], `${workflowId} offered no emit`);
+  assert.ok(memory.ingress.ledger.every((entry) => entry.kind === "command"), "the ingress settled no emit");
+  const echoA = held!.get("Echo_A")!;
+  memory.committed("Echo_A", echoA.deploymentId, echoA.program, echoA.state, "own-input");
+  assert.equal(memory.held("Echo_A").length, 1, "the same state as the chain's own input is offered as an emit");
+});
+
 /** A chain store that refuses every candidate after the first `commits`, as a capacity bound of the host would. */
 function refusingAfter(commits: number) {
   return (chains: Map<string, PopulationChain<Program, State>>) => {
