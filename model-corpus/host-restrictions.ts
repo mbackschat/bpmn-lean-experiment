@@ -39,6 +39,7 @@ const restriction = (code: string, text: string, limit: HostLimit | null, issue:
 
 export const hostRestrictions: ReadonlyArray<HostRestriction> = Object.freeze([
   restriction("host.capacity.program", "A deployment or start whose compiled process program exceeds the limit; nothing starts.", bytes("programBytes", 192 * KiB), capacityIssue),
+  restriction("host.capacity.elementIdentifier", "A deployment or start whose process has an element identifier longer than the limit, counted in UTF-8 bytes; nothing starts.", bytes("elementIdentifierBytes", 255), capacityIssue),
   restriction("host.capacity.start", "A start whose input data exceeds the limit; nothing starts.", bytes("startBytes", 64 * KiB), capacityIssue),
   restriction("host.capacity.stimulus", "An input to a running instance, such as a task completion or a Message, whose data exceeds the limit; it is refused before it is applied.", bytes("stimulusBytes", 64 * KiB), capacityIssue),
   restriction("host.capacity.state", "A step that would leave the instance's committed state, its variables and open work, larger than the limit; the step commits nothing.", bytes("stateBytes", 256 * KiB), capacityIssue),

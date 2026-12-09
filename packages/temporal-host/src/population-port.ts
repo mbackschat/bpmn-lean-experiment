@@ -92,7 +92,7 @@ import {
   type Value,
 } from "@bpmn-lean/kernel";
 
-import { canonicalBytes } from "./capacity.js";
+import { canonicalBytes, utf8Bytes } from "./capacity.js";
 import { assertNever } from "./host-machine.js";
 import { hostRecorded } from "./kernel-port.js";
 import { fanOutCapacityCode } from "./population.js";
@@ -101,18 +101,21 @@ import type {
 } from "./port.js";
 import { fromWire, toWire } from "./wire-codec.js";
 
-/**
- * The canonical bytes of the program's longest element identifier: every element's own and authored identifier and
- * every boundary's, which are all an occurrence or a start can name.
- */
-function identifierBytes(program: Program): number {
-  let longest = 0;
+/** Every element's own and authored identifier and every boundary's, which are all an occurrence or a start can name. */
+function* elementIdentifiers(program: Program): Generator<string> {
   for (const element of program.elements) {
     const header = elementHeader(element);
     const envelope = elementActivity(element)?.[1].envelope ?? elementScope(element)?.[1].envelope ?? null;
-    const identifiers = [header.id, header.origin.sourceId, ...(envelope?.boundaries ?? []).flatMap((boundary) => [boundary.id, boundary.sourceId])];
-    for (const identifier of identifiers) longest = Math.max(longest, canonicalBytes(identifier));
+    yield header.id;
+    yield header.origin.sourceId;
+    for (const boundary of envelope?.boundaries ?? []) yield* [boundary.id, boundary.sourceId];
   }
+}
+
+/** The longest of the program's element identifiers by `measure`. */
+function longestIdentifier(program: Program, measure: (identifier: string) => number): number {
+  let longest = 0;
+  for (const identifier of elementIdentifiers(program)) longest = Math.max(longest, measure(identifier));
   return longest;
 }
 
@@ -340,7 +343,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     return { view: commandView(command), command: toWire(command) };
   },
   deploymentSummary: (program) => toWire(deploymentSummary(program)),
-  identifierBytes,
+  identifierBytes: (program) => longestIdentifier(program, canonicalBytes),
+  elementIdentifierBytes: (program) => longestIdentifier(program, utf8Bytes),
   identityBytes: (program) => program.options.bounds.instanceIdentityBytes,
   emptyRegistry: toWire(emptyCompactRegistry),
   registerSummary: (registry, deploymentId, candidate, atMs) => {

@@ -267,7 +267,7 @@ ${Array.from({ length: keys - 1 }, (_, index) => `  <bpmn:process id="${id}${Str
 </bpmn:definitions>`;
 
 // The records a deployment leaves grow with its process keys and its root Message start names, so each count has a
-// bound of its own (CIB-LIM-0140); a request past one takes no ordinal and records nothing.
+// bound of its own (CIB-LIM-0141); a request past one takes no ordinal and records nothing.
 test("a deployment of more process keys or root Message starts than its bound is refused with that bound's code", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   const { deploymentKeys, deploymentMessageStarts } = populationCapacity;
@@ -299,7 +299,7 @@ test("a deployment that would make a Message start name's subscribers pass their
 
 // One arithmetic sizes the key shards: a deployment at every bound leaves 16 key records of 255-byte keys, the root's
 // listing 4 names of 255 bytes, 4 name records and its request's record of a 255-byte identifier, a 64-byte digest and
-// 16 versions (CIB-LIM-0140). Their spread over the shards is statistical, so the witness's identifiers are as a caller's.
+// 16 versions (CIB-LIM-0141). Their spread over the shards is statistical, so the witness's identifiers are as a caller's.
 test("4,096 deployments at every key, name and identifier bound reach the deployment count's code, never a key shard's", async () => {
   const keyHole = "K".repeat(populationCapacity.processKeyBytes - 2);
   const nameHole = "N".repeat(populationCapacity.messageStartNameBytes - 1);

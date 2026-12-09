@@ -54,14 +54,14 @@ export const populationCapacity = {
    * The distinct process keys (its root and every other process of its definitions) and root Message start names one
    * deployment holds at most, each the least power of two at or above twice the most one model of the corpus, the
    * retained scenarios and the external sources the corpus reads holds, and at least 4: 5 keys and 2 names among 3,849
-   * definitions (measured 2026-12-09, CIB-LIM-0140). They size the key shards (`keyShardCapacity.shards`).
+   * definitions (measured 2026-12-09, CIB-LIM-0141). They size the key shards (`keyShardCapacity.shards`).
    */
   deploymentKeys: 16,
   deploymentMessageStarts: 4,
   /**
    * The keys whose current deployment subscribes one root Message start name at most. Where names address (the cibseven
    * profiles, CIB-LIM-0028) a second key's subscription is refused anyway, so a name lists one key; where they do not, this
-   * bounds a name record (CIB-LIM-0140).
+   * bounds a name record (CIB-LIM-0141).
    */
   messageStartSubscribers: 64,
 } as const;
@@ -83,7 +83,7 @@ export const deploymentRequestIdBoundCode = "host.population.deploymentRequestId
 export const deploymentDigestBoundCode = "host.population.deploymentDigestBound";
 export const processKeyBoundCode = "host.population.processKeyBound";
 export const messageStartNameBoundCode = "host.population.messageStartNameBound";
-/** A deployment with more process keys or root Message start names than `populationCapacity` admits (CIB-LIM-0140). */
+/** A deployment with more process keys or root Message start names than `populationCapacity` admits (CIB-LIM-0141). */
 export const deploymentKeysBoundCode = "host.population.deploymentKeysBound";
 export const deploymentMessageStartsBoundCode = "host.population.deploymentMessageStartsBound";
 /** A deployment that would make a root Message start name's subscribers pass `populationCapacity.messageStartSubscribers`. */

@@ -314,6 +314,8 @@ export interface PopulationPort<P, S, M> {
   readonly deploymentSummary: (program: P) => Wire;
   /** The canonical bytes of the program's longest element identifier, which bounds any element or start event it names. */
   readonly identifierBytes: (program: P) => number;
+  /** The UTF-8 bytes of the program's longest element identifier, which a deployment or start is refused past. */
+  readonly elementIdentifierBytes: (program: P) => number;
   /** The UTF-8 bytes an instance identity of the program may take at most (`Bounds.instanceIdentityBytes`, OD14). */
   readonly identityBytes: (program: P) => number;
   /**

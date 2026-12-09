@@ -304,10 +304,14 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
       if (canonicalBytes(request.program) > chainCapacity.programBytes) throw rejection(capacityCode(CapacityBound.Program));
+      let program: P;
       try {
-        kernel.decodeProgram(request.program);
+        program = kernel.decodeProgram(request.program);
       } catch (error) {
         throw rejection(`malformed-program: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (port.elementIdentifierBytes(program) > chainCapacity.elementIdentifierBytes) {
+        throw rejection(capacityCode(CapacityBound.ElementIdentifier));
       }
     },
   });

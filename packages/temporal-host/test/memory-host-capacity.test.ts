@@ -303,6 +303,36 @@ test("a population refuses a deployment program or a command past its byte bound
     { refused: "host.capacity.stimulus" });
 });
 
+/** A process whose user task's identifier has `bytes` bytes; the reader takes only ASCII identifiers. */
+const identifiedProgram = (bytes: number) => {
+  const id = `T${"x".repeat(bytes - 1)}`;
+  return fx.cibProgram(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="${id}"/><bpmn:userTask id="${id}"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="${id}" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`));
+};
+
+// Every receiver of a population answer names its element, so the longest identifier bounds those answers.
+test("a deployment or start whose element identifier passes its byte bound is refused with its own code", async () => {
+  const fits = await identifiedProgram(chainCapacity.elementIdentifierBytes);
+  const over = await identifiedProgram(chainCapacity.elementIdentifierBytes + 1);
+  const start = { kind: "start", commandId: "s", instanceId: fx.instanceId, variables: [] };
+  assert.equal((await fresh().start({ workflowId, program: fits, config: external, start })).outcome, "committed");
+  const refused = fresh();
+  assert.deepEqual(await refused.start({ workflowId, program: over, config: external, start }),
+    { outcome: "rejected", code: "host.capacity.elementIdentifier", revision: null });
+  assert.equal(await refused.observation(workflowId), null);
+  const population = fresh().population("P", external);
+  assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "over", digest: "over", program: over }),
+    { refused: "host.capacity.elementIdentifier" });
+  assert.equal(await population.deployment("over"), null, "the refusal recorded nothing");
+  const deployed = await population.registerDeployment({ deploymentRequestId: "fits", digest: "fits", program: fits });
+  assert.ok("deploymentId" in deployed && deployed.deploymentId === 1, "the refusal took no ordinal");
+});
+
 // #138: the ingress defers a hand-off it cannot hold, and the emitter carries it, so the overflow lands on the emitter's
 // own continuation row before its next Signal throw commits, never on the ingress after publication.
 test("an emitter whose deferred hand-offs fill its continuation row has its next Signal throw refused before commit; they are delivered once room appears", async () => {

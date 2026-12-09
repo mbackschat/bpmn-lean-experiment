@@ -126,6 +126,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const refusal = this.port.admit(program);
     if (refusal !== null) return { outcome: "unsupported", code: refusal, revision: null };
     const oversized = chain.programBytes > chainCapacity.programBytes ? CapacityBound.Program
+      : this.populationPort.elementIdentifierBytes(program) > chainCapacity.elementIdentifierBytes ? CapacityBound.ElementIdentifier
       : canonicalBytes(request.start) > chainCapacity.startBytes ? CapacityBound.Start : null;
     if (oversized !== null) return { outcome: "rejected", code: capacityCode(oversized), revision: null };
     const started = this.#apply(request.workflowId, chain, request.start, Route.Start);
@@ -174,6 +175,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         if ("refused" in held) return held;
         if (canonicalBytes(request.program) > chainCapacity.programBytes) return { refused: capacityCode(CapacityBound.Program) };
         const program = this.port.decodeProgram(request.program);
+        if (this.populationPort.elementIdentifierBytes(program) > chainCapacity.elementIdentifierBytes) {
+          return { refused: capacityCode(CapacityBound.ElementIdentifier) };
+        }
         const refusal = this.port.admit(program);
         const answer = held.driver.deploy(request.deploymentRequestId, request.digest,
           refusal === null ? program : { refused: refusal }, this.now());

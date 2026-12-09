@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 108 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 109 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2403,7 +2403,7 @@ CIB Seven `2.2.0` stores whatever a Business Rule Task's mapper returns (`Decisi
 
 **Boundary:** The value a decision task writes to its `resultVariable`. A3 lifts `decision.negativeInteger` when it admits negative Integers. A result inside the domain is written as CIB writes it (CIB-EXT-0032).
 
-### CIB-LIM-0140 — a population refuses a deployment of more than 16 process keys or 4 root Message start names, or past 64 keys subscribing one name
+### CIB-LIM-0141 — a population refuses a deployment of more than 16 process keys or 4 root Message start names, or past 64 keys subscribing one name
 
 **Status:** Host limitation under every profile; refused `host.population.deploymentKeysBound`, `host.population.deploymentMessageStartsBound` and `host.population.messageStartSubscribersBound` before the deployment takes an ordinal; a forward-compatible restriction, widened only by data; not a deviation
 
@@ -2412,6 +2412,16 @@ BPMN 2.0.2 bounds neither the processes of one definitions document nor the Mess
 **Evidence:** Pinned `BpmnDeployer.java:328-363`; `packages/temporal-host/test/population-capacity.test.ts`, "a deployment of more process keys or root Message starts than its bound is refused with that bound's code", "a deployment that would make a Message start name's subscribers pass their bound is refused with that bound's code" and "4,096 deployments at every key, name and identifier bound reach the deployment count's code, never a key shard's"; the measurement is a scratch count over the named sources (**H**, 2026-12-09).
 
 **Boundary:** Deployments to a Temporal-hosted population; a called process's Message starts are never a population's start addresses and are not counted.
+
+### CIB-LIM-0142 — a deployment or start whose element identifier passes 255 bytes is refused
+
+**Status:** Host limitation under every profile; refused `host.capacity.elementIdentifier` before a deployment takes an ordinal and before a start commits; a forward-compatible restriction, widened only by data; not a deviation
+
+BPMN 2.0.2 types an element's `id` as `xsd:ID` and bounds its length nowhere. CIB Seven `2.2.0` persists an activity's identifier in varchar(255) columns, `ACT_RU_EXECUTION.ACT_ID_` among them (`engine/src/main/resources/org/cibseven/bpm/engine/db/create/activiti.postgres.create.engine.sql:91`; `ACT_RU_EVENT_SUBSCR.ACTIVITY_ID_` at `:253`, `ACT_RU_EXT_TASK.ACT_ID_` at `:337`), so it cannot hold an execution at a longer identifier. Every receiver of a population answer names its element, so the Temporal host bounds the program's longest element identifier, its own, authored and boundary identifiers alike, at 255 UTF-8 bytes (`chainCapacity.elementIdentifierBytes`). The project's reader takes only ASCII identifiers, so the bytes are the characters CIB's columns count.
+
+**Evidence:** The cited pinned schema; `packages/temporal-host/test/memory-host-capacity.test.ts`, "a deployment or start whose element identifier passes its byte bound is refused with its own code" (**H**, 2026-12-09).
+
+**Boundary:** Programs deployed to a Temporal-hosted population or started as a single instance.
 
 ## Extension register
 
