@@ -40,9 +40,12 @@ export class PageFill {
   private entries = 0;
   private bytes = 0;
 
-  /** Whether `entry` joins the page within `scanPageBytes`, or as its first entry; a joining entry is counted. */
+  /**
+   * Whether `entry` joins the page within `scanPageBytes`, or as its first entry; a joining entry is counted with the
+   * comma that separates it from the one before.
+   */
   take(entry: unknown): boolean {
-    const bytes = canonicalBytes(entry);
+    const bytes = canonicalBytes(entry) + (this.entries > 0 ? 1 : 0);
     if (this.entries > 0 && this.bytes + bytes > scanPageBytes) return false;
     this.entries += 1;
     this.bytes += bytes;

@@ -94,3 +94,12 @@ test("a Signal scan of every registered chain at the widest identities answers p
     Array.from({ length: chains }, (_, index) => chainId(index)).sort().join("\n"), "every chain once");
   assert.equal(joined.starts.map((start) => start.deploymentId).join(","), action.deployments.join(","), "every deployment once, in the order named");
 });
+
+test("a page counts each entry with the comma before it, so entries filling the bound exactly leave the last for the next page", () => {
+  // Two strings of half the bound each: their canonical bytes sum to it exactly, the page's list one comma more.
+  const half = "x".repeat(scan.scanPageBytes / 2 - 2);
+  assert.equal(canonicalBytes(half) * 2, scan.scanPageBytes);
+  const fill = new scan.PageFill();
+  assert.ok(fill.take(half));
+  assert.equal(fill.take(half), false);
+});
