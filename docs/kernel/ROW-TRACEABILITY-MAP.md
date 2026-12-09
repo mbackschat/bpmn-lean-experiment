@@ -768,7 +768,7 @@ Register entries, landed in the [relation register](../CIB-BPMN-RELATION-REGISTE
 - E6, CIB-INT-0010: "At one catching scope an Event Sub-Process precedes a boundary and an exact code precedes a catch-all."
 - E7, CIB-INT-0009: "On the final Multi-Instance completion a sequential Activity tests exhaustion first and a parallel Activity evaluates the condition first (`SequentialMultiInstanceActivityBehavior:53`, `ParallelMultiInstanceActivityBehavior:96`)."
 - E8, CIB-OP-0012: "A CIB-generated called instance identifier maps to the project-derived `call:` identity."
-- E9, CIB-EXT-0026, if selected: "A failure in a continuation reached by an effect result fails the job and raises an incident instead of rolling back" (the boundary of CIB-INT-0003).
+- E9, CIB-EXT-0026, selected by the cibseven profiles on 2026-12-09: "A failure in a continuation reached by an effect result fails the job and raises an incident instead of rolling back" (the boundary of CIB-INT-0003).
 
 ## Called instances and identity
 
