@@ -47,6 +47,8 @@ class Table {
 }
 
 const int = (value: number): Value => ({ kind: "integer", value });
+/** An Integer whose input names its Java class. */
+const classed = (value: number, carrier: string): Value => ({ kind: "integer", value, carrier });
 const str = (value: string): Value => ({ kind: "string", value });
 const bool = (value: boolean): Value => ({ kind: "boolean", value });
 const nil: Value = { kind: "null" };
@@ -66,6 +68,8 @@ const context: [string, Value][] = [
   ["nothing", nil], ["flag", bool(true)], ["price", decimal(15n, 1)], ["numbers", list(int(3), int(5))],
   ["texts", list(str("x"), str("y"))], ["order", map(["id", str("A-1")], ["lines", list(map(["sku", str("S")]))])],
   ["emoji", str("a\u{1F600}b")], ["big", int(9007199254740991)],
+  ["longs", list(classed(3, "long"), classed(5, "long"))], ["ints", list(classed(3, "integer"))], ["shorts", list(classed(3, "short"))],
+  ["mixed", list(classed(3, "long"), int(5))], ["longMap", map(["k", classed(3, "long")])],
 ];
 
 const rows: readonly Row[] = [
@@ -150,9 +154,21 @@ const rows: readonly Row[] = [
   { name: "List contains of a String", build: (t) => t.call(t.id("texts"), "contains", t.str("y")), expect: { value: bool(true) } },
   { name: "List contains of an unequal Integer", build: (t) => t.call(t.id("numbers"), "contains", t.int("4")), expect: { value: bool(false) } },
   { name: "List get out of range fails", build: (t) => t.call(t.id("texts"), "get", t.int("2")), expect: { failure: "juel.error" } },
-  // Every Java `equals` the evaluator makes has a context value on one side, whose Integers have no class.
+  // Every Java `equals` the evaluator makes has a context value on one side; these Integers' inputs name no class.
   { name: "List indexOf of an unequal Integer", build: (t) => t.bin("lt", t.call(t.id("numbers"), "indexOf", t.int("4")), t.int("0")), expect: { value: bool(true) } },
   { name: "List indexOf of an equal Long literal", build: (t) => t.call(t.id("numbers"), "indexOf", t.int("3")), expect: { unsupported: "juel.integerCarrier" } },
+  // An Integer whose input named its class decides `equals` against a known class (CIB-LIM-0010's retained witnesses).
+  { name: "List contains of an Integer-class value among Longs", build: (t) => t.call(t.id("longs"), "contains", t.call(t.id("word"), "length")), expect: { value: bool(false) } },
+  { name: "List indexOf of an equal Long literal among Longs", build: (t) => t.call(t.id("longs"), "indexOf", t.int("3")), expect: { value: int(0) } },
+  { name: "List equals a List of Longs", build: (t) => t.call(t.id("longs"), "equals", t.id("longs")), expect: { value: bool(true) } },
+  { name: "Lists of Longs compare equal", build: (t) => t.bin("eq", t.id("longs"), t.id("longs")), expect: { value: bool(true) } },
+  { name: "Map containsValue of an equal Long literal", build: (t) => t.call(t.id("longMap"), "containsValue", t.int("3")), expect: { value: bool(true) } },
+  { name: "Map equals a Map of Longs", build: (t) => t.call(t.id("longMap"), "equals", t.id("longMap")), expect: { value: bool(true) } },
+  { name: "List contains of a Long literal among Integers", build: (t) => t.call(t.id("ints"), "contains", t.int("3")), expect: { value: bool(false) } },
+  { name: "List indexOf of an Integer-class value among Integers", build: (t) => t.call(t.id("ints"), "indexOf", t.call(t.id("word"), "length")), expect: { value: int(0) } },
+  { name: "List contains of a Long literal among Shorts", build: (t) => t.call(t.id("shorts"), "contains", t.int("3")), expect: { value: bool(false) } },
+  { name: "an equal Integer of unknown class leaves contains undecided", build: (t) => t.call(t.id("mixed"), "contains", t.int("5")), expect: { unsupported: "juel.integerCarrier" } },
+  { name: "a List of Longs against one of unknown class stays undecided", build: (t) => t.call(t.id("longs"), "equals", t.id("numbers")), expect: { unsupported: "juel.integerCarrier" } },
   { name: "List equals an equal List of Strings", build: (t) => t.call(t.id("texts"), "equals", t.id("texts")), expect: { value: bool(true) } },
   { name: "List equals a List of Integers of unknown class", build: (t) => t.call(t.id("numbers"), "equals", t.id("numbers")), expect: { unsupported: "juel.integerCarrier" } },
   { name: "Map equals a List", build: (t) => t.call(t.id("order"), "equals", t.id("texts")), expect: { value: bool(false) } },

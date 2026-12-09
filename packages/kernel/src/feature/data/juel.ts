@@ -322,10 +322,10 @@ function equal(left: JVal, right: JVal): Eval<boolean> {
 }
 
 /**
- * Java `equals` of an evaluated value against a context value, three-valued: `null` when it depends on an Integer's
- * class, which a context value does not record, or on a Double or a Date, which no admitted run holds until A3. Every
- * comparison the evaluator makes has a context value on one side, an item or entry of a collection or the collection
- * itself, whose `equals` Java keeps symmetric; so two equal Integers always leave the answer to their classes.
+ * Java `equals` of an evaluated value against a context value, three-valued: `null` when it depends on the class of an
+ * Integer one side does not record, or on a Double or a Date, which no admitted run holds until A3. Every comparison
+ * the evaluator makes has a context value on one side, an item or entry of a collection or the collection itself, whose
+ * `equals` Java keeps symmetric; so two equal Integers leave the answer to their classes.
  */
 function javaEquals(left: JVal, value: Value): boolean | null {
   const converted = fromValue(value);
@@ -337,7 +337,9 @@ function javaEquals(left: JVal, value: Value): boolean | null {
   };
   switch (left.tag) {
     case JValTag.Int:
-      return !sameKind(left, right) ? false : left.value !== right.value ? false : null;
+      if (!sameKind(left, right) || left.value !== right.value) return false;
+      // `Integer`, `Long` and `Short.equals` (`integersEqual` in Lean): equal values of two known classes.
+      return left.carrier === IntClass.Unknown || right.carrier === IntClass.Unknown ? null : left.carrier === right.carrier;
     case JValTag.Decimal:
       return sameKind(left, right) && left.coefficient === right.coefficient && left.scale === right.scale;
     case JValTag.List: {
@@ -390,7 +392,7 @@ function negateInt(value: bigint, carrier: IntClass): JVal {
 }
 
 function decided(answer: boolean | null): Eval<boolean> {
-  // dynamic-only(capacity CIB-LIM-0010): an Integer's Java class is not recorded in a value.
+  // dynamic-only(capacity CIB-LIM-0010): an Integer's Java class is not recorded on one side of an `equals`.
   return answer === null ? unsupported("juel.integerCarrier") : ok(answer);
 }
 

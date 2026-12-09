@@ -116,15 +116,24 @@ def allEqual (answers : List (Option Bool)) : Option Bool :=
 def anyEqual (answers : List (Option Bool)) : Option Bool :=
   if answers.contains (some true) then some true else if answers.contains none then none else some false
 
-/-- Java `equals` of an evaluated value against a context value, three-valued: `none` when it depends on an Integer's
-class, which a context value does not record, or on a Double or a Date, which no admitted run holds until A3. Every
-comparison the evaluator makes has a context value on one side, an item or entry of a collection or the collection
-itself, whose `equals` Java keeps symmetric; so two equal Integers always leave the answer to their classes. -/
+/-- Java `equals` of two Integers (`Integer`, `Long` and `Short.equals`): unequal values are unequal; equal values are
+equal when both classes are known and the same, unequal when both are known and differ, and otherwise unknown. -/
+def integersEqual (a : Int) (classA : IntClass) (b : Int) (classB : IntClass) : Option Bool :=
+  if a != b then some false
+  else
+    match classA, classB with
+    | .unknown, _ | _, .unknown => none
+    | _, _ => some (classA == classB)
+
+/-- Java `equals` of an evaluated value against a context value, three-valued: `none` when it depends on the class of
+an Integer one side does not record, or on a Double or a Date, which no admitted run holds until A3. Every comparison
+the evaluator makes has a context value on one side, an item or entry of a collection or the collection itself, whose
+`equals` Java keeps symmetric; so two equal Integers leave the answer to their classes. -/
 def javaEquals (left : JVal) (right : Value) : Option Bool :=
   match left with
-  | .int a _ =>
+  | .int a classA =>
     match right with
-    | .int b _ => if a != b then some false else none
+    | .int b classB => integersEqual a classA b classB
     | .double _ | .date _ => none
     | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
   | .decimal a scaleA =>
@@ -150,12 +159,12 @@ def javaEquals (left : JVal) (right : Value) : Option Bool :=
     | .double _ | .date _ => none
     | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => some false
 where
-  /-- Two context values, both of unknown class at every depth. -/
+  /-- Two context values, each Integer of the class its source recorded. -/
   valueEquals : Value → Value → Option Bool
     | .double _, _ | .date _, _ => none
-    | .int a _, right =>
+    | .int a classA, right =>
       match right with
-      | .int b _ => if a != b then some false else none
+      | .int b classB => integersEqual a classA b classB
       | .double _ | .date _ => none
       | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => some false
     | .decimal a scaleA, right =>
@@ -220,7 +229,7 @@ where
 def decided (answer : Option Bool) : Eval Bool :=
   match answer with
   | some value => .ok value
-  -- dynamic-only(capacity CIB-LIM-0010): an Integer's Java class is not recorded in a value.
+  -- dynamic-only(capacity CIB-LIM-0010): an Integer's Java class is not recorded on one side of an `equals`.
   | none => limit "juel.integerCarrier"
 
 /-- `BooleanOperations.eq`. -/
