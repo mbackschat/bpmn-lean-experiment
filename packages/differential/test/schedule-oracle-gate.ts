@@ -59,7 +59,11 @@ type Element = Readonly<{ tag: string; id: string; payload: Json }>;
  * A Conditional subscription: a catch Event's (`at` is the catch), an Event Sub-Process start's (`at` is the start,
  * `anchor` its Event Sub-Process), or a boundary's (`at` is the boundary, `anchor` its host).
  */
-type Conditional = Readonly<{ at: string; anchor: string; boundary: boolean; interrupting: boolean; names: readonly string[]; presenceOnly: boolean }>;
+type Conditional = Readonly<{
+  at: string; anchor: string; boundary: boolean; interrupting: boolean; names: readonly string[]; presenceOnly: boolean;
+  /** Each name an equality of the condition compares, with the literal it compares it with. */
+  compared: ReadonlyArray<readonly [string, string]>;
+}>;
 
 /** The facts the allowlist predicates read. */
 export type Facts = Readonly<{
@@ -81,9 +85,48 @@ export type Facts = Readonly<{
   heldBodies: ReadonlyArray<Readonly<{ id: string; names: readonly string[] }>>;
   /** The converging Parallel Gateways: two or more incoming flows. */
   joins: readonly string[];
+  /** The converging Inclusive Gateways. */
+  inclusiveJoins: readonly string[];
+  /** Each name a writer writes, with the literals written into it, `null` for a value no literal states. */
+  writtenValues: ReadonlyMap<string, ReadonlySet<string | null>>;
+  /** The Call Activities whose called process waits: it holds a User Task or a catch Event. */
+  waitingCalls: ReadonlySet<string>;
+  /** Each element's enclosing Scope, `null` at a process level. */
+  parents: ReadonlyMap<string, string | null>;
   /** The Signal catch Events, Event Sub-Process starts and boundaries: a catch's or a start's own id, a boundary's id. */
   signalCatches: readonly string[];
 }>;
+
+/** The equalities of a condition: each name it compares and the literal it compares it with. */
+function comparedIn(condition: Json): Array<readonly [string, string]> {
+  const found: Array<readonly [string, string]> = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) { for (const item of value) walk(item); return; }
+    if (value === null || typeof value !== "object") return;
+    for (const [field, inner] of Object.entries(value as Json)) {
+      const object = inner !== null && typeof inner === "object" ? inner as Json : null;
+      if (field === "stringEquals" && typeof object?.name === "string" && typeof object.value === "string") found.push([object.name, object.value]);
+      walk(inner);
+    }
+  };
+  walk(condition);
+  return found;
+}
+
+/** The string literal an output mapping writes, or `null` for any other source. */
+const literalOf = (mapping: Json): string | null => {
+  const literal = ((((mapping.source as Json | undefined)?.expression as Json | undefined)?.body as Json | undefined)?.literal as Json | undefined)?.value as Json | undefined;
+  return literal?.kind === "string" && typeof literal.value === "string" ? literal.value : null;
+};
+
+/** Whether a Call's `work` calls a process of `json` that holds a User Task or a catch Event. */
+function calledWaits(json: Json, work: Json): boolean {
+  const called = (((work.call as Json).payload as Json).calledElement as Json | undefined)?.literal as Json | undefined;
+  const process = ((json.processes as Json[] | undefined) ?? []).find((entry) => (entry.definition as Json).key === called?.value);
+  const children = new Set((process?.children as string[] | undefined) ?? []);
+  return (json.elements as Json[]).map(elementOf).some((element) => children.has(element.id)
+    && ((element.payload.work as Json | undefined)?.user !== undefined || (element.payload.role as Json | undefined)?.catch !== undefined));
+}
 
 /** The id of the Scope `id` lies in, or `null` at a process level. */
 const parentOf = (json: Json, id: string): string | null => {
@@ -116,6 +159,14 @@ export function factsOf(json: Json): Facts {
   const heldReaders = new Set<string>();
   const heldBodies: Array<Readonly<{ id: string; names: readonly string[] }>> = [];
   const signalCatches: string[] = [];
+  const writtenValues = new Map<string, Set<string | null>>();
+  const waitingCalls = new Set<string>();
+  const wrote = (mapping: Json): void => {
+    const name = mapping.target as string;
+    const values = writtenValues.get(name) ?? new Set<string | null>();
+    values.add(literalOf(mapping));
+    writtenValues.set(name, values);
+  };
   for (const element of elements) {
     const envelope = element.payload.envelope as Json | undefined;
     // A catch Event's subscription, or an Event Sub-Process start's, whose anchor is its Event Sub-Process.
@@ -128,16 +179,18 @@ export function factsOf(json: Json): Facts {
     if (caught !== undefined) {
       conditionals.push({
         at: element.id, anchor, boundary: false, interrupting: handler === undefined ? true : handler.interrupting as boolean,
-        names: namesRead(caught), presenceOnly: presenceOnly(caught),
+        names: namesRead(caught), presenceOnly: presenceOnly(caught), compared: comparedIn(caught),
       });
     }
     // A Call's outputs are copies, each wrapping its mapping.
     const called = (((element.payload.work as Json | undefined)?.call as Json | undefined)?.payload as Json | undefined)?.outputs as Json[] | undefined;
-    const copied = (called ?? []).flatMap((entry) => {
-      const target = ((entry.copy as Json | undefined)?.mapping as Json | undefined)?.target;
-      return typeof target === "string" ? [target] : [];
+    const copiedMappings = (called ?? []).flatMap((entry) => {
+      const mapping = (entry.copy as Json | undefined)?.mapping as Json | undefined;
+      return typeof mapping?.target === "string" ? [mapping] : [];
     });
-    if (copied.length > 0) writers.set(element.id, copied);
+    if (copiedMappings.length > 0) writers.set(element.id, copiedMappings.map((mapping) => mapping.target as string));
+    for (const mapping of copiedMappings) wrote(mapping);
+    if (called !== undefined && calledWaits(json, element.payload.work as Json)) waitingCalls.add(element.id);
     if (envelope === undefined) continue;
     for (const attached of (envelope.boundaries as Json[] | undefined) ?? []) {
       hosts.set(attached.id as string, element.id);
@@ -146,18 +199,24 @@ export function factsOf(json: Json): Facts {
       if (condition === undefined) continue;
       conditionals.push({
         at: attached.id as string, anchor: element.id, boundary: true, interrupting: attached.interrupting as boolean,
-        names: namesRead(condition), presenceOnly: presenceOnly(condition),
+        names: namesRead(condition), presenceOnly: presenceOnly(condition), compared: comparedIn(condition),
       });
     }
     const outputs = ((envelope.outputs as Json[] | undefined) ?? []).map((entry) => entry.target as string);
     if (outputs.length > 0) writers.set(element.id, [...(writers.get(element.id) ?? []), ...outputs]);
+    for (const mapping of (envelope.outputs as Json[] | undefined) ?? []) wrote(mapping);
     if (JSON.stringify(envelope.inputs ?? []).includes("\"dataAssociation\"")) heldReaders.add(element.id);
     const loop = envelope.multiInstance as Json | null | undefined;
     if (holds && loop != null && namesRead(loop.count).length > 0) heldBodies.push({ id: element.id, names: namesRead(loop.count) });
   }
-  const joins = elements.filter((element) => element.tag === "gateway" && element.payload.kind === "parallel"
+  const converging = (kind: (payload: Json) => boolean): string[] => elements.filter((element) => element.tag === "gateway" && kind(element.payload)
     && flows.filter(([, target]) => target === element.id).length > 1).map((element) => element.id);
-  return { elements, flows, flowsById, conditionedFlowSources, hosts, conditionals, writers, heldReaders, heldBodies, joins, signalCatches };
+  const joins = converging((payload) => payload.kind === "parallel");
+  const inclusiveJoins = converging((payload) => (payload.kind as Json | undefined)?.inclusive !== undefined);
+  return {
+    elements, flows, flowsById, conditionedFlowSources, hosts, conditionals, writers, heldReaders, heldBodies, joins, inclusiveJoins, writtenValues,
+    waitingCalls, signalCatches, parents: new Map(elements.map((element) => [element.id, parentOf(json, element.id)])),
+  };
 }
 
 /** The elements a token leaving `from` may reach along Sequence Flows, through boundaries to their flows. */
@@ -189,7 +248,7 @@ const ordered = (facts: Facts, a: string, b: string): boolean => downstream(fact
 const inert = (facts: Facts, id: string): boolean => {
   const element = facts.elements.find((entry) => entry.id === id);
   if (element === undefined) return false;
-  if (element.tag === "event") return element.payload.placement === "finish" && JSON.stringify((element.payload.role as Json).throw) === "{\"record\":\"none\"}";
+  if (element.tag === "event") return element.payload.placement === "finish" && ((element.payload.role as Json).throw as Json | undefined)?.record === "none";
   if (element.tag === "gateway") return !facts.conditionedFlowSources.has(id);
   const envelope = element.payload.envelope as Json | undefined;
   return element.tag === "activity" && ((element.payload.work as Json | undefined)?.user !== undefined) && envelope !== undefined
@@ -234,7 +293,8 @@ export type AllowlistEntry = Readonly<{
 /**
  * The named over-refusal classes. A refused model no order races is allowlisted only when every one of its located
  * refusals matches an entry, so a refusal no entry explains is reported even beside one an entry does. "work after a
- * join" and "held body release" match only a refusal located at their construct's site; the other predicates are
+ * join", "Call output while the called instance waits" and "held body release" match only a refusal located at their
+ * construct's site; the other predicates are
  * structural over the whole model and err broad: each names the shape a documented conservative reading of admission
  * refuses, never the refused models one seed happened to draw, so a model one matches may also be refused for a reason
  * no entry names. A split's refusal names one branch of its conflicting pair, so a site there is the split and cannot
@@ -243,19 +303,24 @@ export type AllowlistEntry = Readonly<{
 export const allowlist: readonly AllowlistEntry[] = [
   {
     name: "work after a join",
-    citation: "#162 (admitting it is #163): every unit runs to its next wait through every Parallel join, so the work after a join two units reach races itself (FLOW-SEMANTICS-SPEC, `flow.concurrentWrite`)",
+    citation: "#162 (admitting it is #163): every unit runs to its next wait through every Parallel and Inclusive join, so the work after a join two units reach races itself, after the join of an Inclusive split's branches too (FLOW-SEMANTICS-SPEC `orderInvariant` restriction)",
     // The refusal's units start where the join lies ahead of them, or the join itself refused.
     matches: (facts, _verdict, refusal) => {
       const locus = locusOf(facts, refusal);
-      return locus !== null && facts.joins.some((join) => (locus === join || downstream(facts, locus).has(join))
+      return locus !== null && [...facts.joins, ...facts.inclusiveJoins].some((join) => (locus === join || downstream(facts, locus).has(join))
         && [...downstream(facts, join)].some((id) => !inert(facts, id)));
     },
   },
   {
     name: "value-blind Conditional",
-    citation: "FLOW-SEMANTICS-SPEC `flow.concurrentWrite` row and restriction: a Conditional counts as made true by any write of a name it reads, whatever the values, though a presence condition fires alike in every order",
-    matches: (facts) => facts.conditionals.some((entry) => entry.presenceOnly
-      && entry.names.some((name) => [...facts.writers.values()].some((names) => names.includes(name)))),
+    citation: "FLOW-SEMANTICS-SPEC `flow.concurrentWrite` row and restriction: a Conditional counts as made true by any write of a name it reads, whatever the values, though a presence condition fires alike in every order and an equality no modeled writer's literal meets fires on no modeled write",
+    // A modeled writer of a name the condition reads, which fires a presence condition alike in every order, or writes
+    // only literals other than every one the condition compares that name with.
+    matches: (facts) => facts.conditionals.some((entry) => entry.names.some((name) => {
+      const written = facts.writtenValues.get(name);
+      return written !== undefined && (entry.presenceOnly || [...written].every((value) => value !== null
+        && entry.compared.every(([compared, literal]) => compared !== name || literal !== value)));
+    })),
   },
   {
     name: "name-blind Conditional arming",
@@ -269,6 +334,17 @@ export const allowlist: readonly AllowlistEntry[] = [
     name: "Signal subscription as a resumption",
     citation: "FLOW-SEMANTICS-SPEC `orderInvariant` restriction: admission counts every Signal subscription as a resumption whatever a closure throws, so a Signal catch whose path writes conflicts with every other unit",
     matches: (facts) => facts.signalCatches.some((at) => [...downstream(facts, at)].some((id) => facts.writers.has(id))),
+  },
+  {
+    name: "Call output while the called instance waits",
+    citation: "FLOW-SEMANTICS-SPEC `orderInvariant` restriction: admission counts a Call's output mappings as written in the closure that begins the Call even when the called instance waits",
+    // A unit's token that ends its Scope goes on through the Scope's completion, so it reaches what follows the Scope.
+    matches: (facts, _verdict, refusal) => {
+      const locus = locusOf(facts, refusal);
+      const starts: string[] = [];
+      for (let at = locus; at !== null; at = facts.parents.get(at) ?? null) starts.push(at);
+      return [...facts.waitingCalls].some((call) => starts.some((from) => from === call || downstream(facts, from).has(call)));
+    },
   },
   {
     name: "held body release",

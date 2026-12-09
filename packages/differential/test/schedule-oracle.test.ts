@@ -4,8 +4,9 @@
  * through the gate policy (`schedule-oracle-gate.ts`). Fixed rows pin the A5 review's five witness pairs, issue #211's
  * pair, two races only the adaptive Signal broadcast and removal reach, the B1 loop-item twin, the two over-refusal
  * classes R1 and R2 the spike found after the A5 correction, the documented Signal-resumption bound the first hosted
- * hunt drew (seed 1008), and two refusals the narrowed entries "work after a join" and "held body release" must not
- * explain; a seeded row shows
+ * hunt drew (seed 1008), the documented bounds the widened generator's hunts drew (a Call's output while its called
+ * instance waits, the work after an Inclusive join, a value-blind equality), and two refusals the narrowed entries "work
+ * after a join" and "held body release" must not explain; a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
  * hold no admitted race. The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
@@ -13,7 +14,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, end, flow, gateway, literalValue, loop, mapping, model, scope, signal, signalThrow, start,
+  activity, base, boundary, callWork, catchEvent, definitionRef, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
+  signalThrow, start,
   text as literalText, throwing, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
@@ -166,21 +168,6 @@ const signalPathWrites: Model = (program) => {
     flow("x", "X", "E2"), ...inner])(program);
 };
 
-for (const [name, shape, entry, owner] of [
-  ["R1, a Conditional catch before a host with a non-interrupting Conditional boundary", sequenceBeforeNonInterrupting,
-    "R1: a non-interrupting Conditional boundary's host held or in sequence with another wake", "PLAN:A5b"],
-  ["R2, a Conditional path and a held task a Parallel join orders", anchorsAcrossJoin, "R2: two wake anchors ordered through a Parallel join", "PLAN:A5b"],
-  ["a Signal catch whose path writes beside another Signal catch", signalPathWrites, "Signal subscription as a resumption", "FLOW-SEMANTICS-SPEC"],
-] as const) {
-  test(`schedule oracle: ${name}, is refused though no order races, and the allowlist names it (${owner})`, () => {
-    const { code, verdict, classified } = judged(declared(shape), fixedBounds);
-    assert.equal(code, "flow.concurrentWrite");
-    assert.equal(verdict.tier, RaceTier.None, verdict.racing ?? "");
-    assert.equal(classified.action, Action.Allowlisted);
-    assert.ok(classified.allowlisted.includes(entry), JSON.stringify(classified));
-  });
-}
-
 /**
  * A Call's output counted as written while its called process waits at a User Task (FLOW-SEMANTICS-SPEC
  * `orderInvariant` restriction), beside a held reader of the name it writes: the fork `F` into `H`, a User Task whose Data
@@ -218,6 +205,49 @@ for (const [name, shape, depth, entry] of [
     assert.equal(verdict.tier, RaceTier.None, verdict.racing ?? "");
     assert.equal(verdict.truncated, false);
     assert.ok(!classified.allowlisted.includes(entry), JSON.stringify(classified));
+  });
+}
+
+/**
+ * The hunt's seed-2 shape: an Inclusive split `O` whose branch on `b` present writes `b`, whose branch on `b` present
+ * waits at a User Task, and whose default flow goes straight to the Inclusive join `J`, then `WA`, a writer of `a`.
+ */
+const workAfterInclusiveJoin: Model = (program) => {
+  const [first, firstInner] = writer("WB", "b", "WB");
+  const [after, afterInner] = writer("WA", "a", "WA");
+  const present = { simpleBoolean: { body: { isPresent: { name: "b" } } } };
+  return model([start("S"), gateway("O", { inclusive: { candidates: ["c1", "c2"], default: "d" } }), ...first, activity("U", userWork()),
+    gateway("J", { inclusive: { candidates: [], default: null } }), ...after, end("E")],
+  [flow("s", "S", "O"), flow("c1", "O", "WB", present), flow("c2", "O", "U", present), flow("d", "O", "J"), flow("wb", "WB", "J"), flow("u", "U", "J"),
+    flow("j", "J", "WA"), flow("wa", "WA", "E"), ...firstInner, ...afterInner])(program);
+};
+
+/** The hunts' value-blind equality: `S → U → E` and a non-interrupting Event Sub-Process on `b = cmd` whose body writes `b`. */
+const equalityHandlerWrites: Model = (program) => {
+  const [written, inner] = writer("VW", "b", "VW", "V");
+  const equals = { condition: { payload: { condition: { simpleBoolean: { body: { stringEquals: { name: "b", value: "cmd" } } } }, variableName: null, variableEvents: [] } } };
+  return model([start("S"), activity("U", userWork()), end("E"), scope("V", eventSubProcess(equals, false)), start("VS", equals, [], "V"), ...written,
+    end("VE", "none", "V")],
+  [flow("s", "S", "U"), flow("u", "U", "E"), flow("v1", "VS", "VW"), flow("v2", "VW", "VE"), ...inner])(program);
+};
+
+for (const [name, shape, entry, owner] of [
+  ["R1, a Conditional catch before a host with a non-interrupting Conditional boundary", sequenceBeforeNonInterrupting,
+    "R1: a non-interrupting Conditional boundary's host held or in sequence with another wake", "PLAN:A5b"],
+  ["R2, a Conditional path and a held task a Parallel join orders", anchorsAcrossJoin, "R2: two wake anchors ordered through a Parallel join", "PLAN:A5b"],
+  ["a Signal catch whose path writes beside another Signal catch", signalPathWrites, "Signal subscription as a resumption", "FLOW-SEMANTICS-SPEC"],
+  ["a Call writing the name a held task beside it reads while its called process waits", callOutputBesideHeld([], [], true),
+    "Call output while the called instance waits", "FLOW-SEMANTICS-SPEC"],
+  ["a writer after the Inclusive join of a conditioned writer and a User Task", workAfterInclusiveJoin, "work after a join", "#162"],
+  ["a non-interrupting Event Sub-Process on an equality its own body's literal never meets", equalityHandlerWrites, "value-blind Conditional",
+    "FLOW-SEMANTICS-SPEC"],
+] as const) {
+  test(`schedule oracle: ${name}, is refused though no order races, and the allowlist names it (${owner})`, () => {
+    const { code, verdict, classified } = judged(declared(shape), fixedBounds);
+    assert.equal(code, "flow.concurrentWrite");
+    assert.equal(verdict.tier, RaceTier.None, verdict.racing ?? "");
+    assert.equal(classified.action, Action.Allowlisted);
+    assert.ok(classified.allowlisted.includes(entry), JSON.stringify(classified));
   });
 }
 
