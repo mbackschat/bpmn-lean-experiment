@@ -1878,6 +1878,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/multi-instance-instance-sites/parallel-counter-class.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-instance-sites/sequential-counter-same-value.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0020"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/multi-instance-mutable-collection/sequential-collection-removed.cibseven-evidence.json",
     "firstDifference": "trace[5].outcome",
     "owners": [
