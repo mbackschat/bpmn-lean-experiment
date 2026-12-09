@@ -130,9 +130,11 @@ export type Settled =
   | { readonly kind: "command"; readonly commandId: string; readonly digest: string; readonly answer: CommandAnswer }
   | { readonly kind: "emit"; readonly workflowId: string; readonly commandId: string; readonly entries: JsonValue };
 
+/** The occurrence a Timer start firing consumes once its instance starts: `start` is `startEvent`'s ledger position. */
 export interface ConsumedTimer {
   readonly deploymentId: number;
   readonly startEvent: string;
+  readonly start: number;
   readonly dueMs: number;
 }
 
@@ -673,12 +675,15 @@ function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFram
   const current = inFlight(state);
   const view = current.view;
   if (view?.kind !== "timerStart") throw new TypeError("not a Timer start");
-  const consumed = timerConsumed(state.timers, view.deploymentId, view.startEvent, view.dueMs);
+  // Without a summary or a start of that name the kernel refuses before it reads consumption (`timerStartCheck`).
+  const start = summary === null ? null : port.timerStartIndex(summary, view.startEvent);
+  const consumed = start !== null && timerConsumed(state.timers, view.deploymentId, start, view.dueMs);
   // Over its key's record the check answers as over the whole registry (`Kernel.Laws.Population.timerStartCheck_agrees`).
   const registry = port.projectedRegistry(readingsOf(port, state), records);
   const refusal = port.timerStartCheck(registry, summary, view.startEvent, view.dueMs, current.atMs, consumed);
   if (refusal !== null) return rejected(port, state, refusal);
-  const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, dueMs: view.dueMs };
+  if (start === null) throw new TypeError("the kernel let a Timer start fire that its deployment does not hold");
+  const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, start, dueMs: view.dueMs };
   const timers = consumedLedger(port, state, consumes);
   if (timerLedgerEntries(timers) > populationCapacity.timerOccurrences) return rejected(port, state, timerLedgerCapacityCode);
   if (admittedAtRest(frame, { ...state, timers }) === null) return rejected(port, state, ingressContinuationCode);
@@ -698,7 +703,7 @@ function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFram
 function consumedLedger<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, occurrence: ConsumedTimer): TimerLedger {
   const summary = summaryOf(state, occurrence.deploymentId);
   const next: NextOccurrence = (afterMs) => summary === null ? null : port.nextTimerOccurrence(summary, occurrence.startEvent, afterMs);
-  return consumeTimer(state.timers, occurrence.deploymentId, occurrence.startEvent, occurrence.dueMs, next);
+  return consumeTimer(state.timers, occurrence.deploymentId, occurrence.start, occurrence.dueMs, next);
 }
 
 function messageLookup(view: Extract<CommandView, { kind: "publish" }>, deployments: readonly number[] | null): RegistryLookup {

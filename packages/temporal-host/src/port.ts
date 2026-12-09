@@ -370,6 +370,11 @@ export interface PopulationPort<P, S, M> {
    * when `afterMs` is `null`, or `null` when it has none (`timerOccurrences`).
    */
   readonly nextTimerOccurrence: (summary: Wire, startEvent: string, afterMs: number | null) => number | null;
+  /**
+   * The position of the root Timer start `startEvent` among the registered deployment `summary`'s Timer starts, the one
+   * the kernel's check resolves (`timerStartCheck`), or `null` when it has none; the Timer start ledger names a start by it.
+   */
+  readonly timerStartIndex: (summary: Wire, startEvent: string) => number | null;
   readonly emissionStartedId: (emission: Wire, commandId: string, deploymentId: number, startEvent: string) => string;
   readonly linearize: (waiting: readonly (readonly [string, readonly Wire[]])[], starts: readonly (readonly [number, readonly Wire[]])[]) => readonly Wire[];
   readonly receiverView: (receiver: Wire) => ReceiverView;

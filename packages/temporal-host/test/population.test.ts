@@ -138,7 +138,7 @@ test("a deployment request answers once, conflicts with other content, and super
   });
   let keys = keys0;
   const orders = { summary: "Orders", identifierBytes: 8, identityBytes: 8 };
-  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [{ deploymentId: 1, startEvent: "T", watermark: 60_000, above: [] }] };
+  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [[1, 0, 60_000, []]] };
   // As the ingress registers a request: its shard's record, if any, answers it; otherwise the ingress decides.
   let records: import("../src/population-registry.ts").DeploymentRequestRecord[] = [];
   const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population.ts").DeploymentCandidate, atMs: number) => {
@@ -170,13 +170,17 @@ test("a deployment request answers once, conflicts with other content, and super
 
 test("a Timer start firing that would add an entry past the ledger's capacity is refused", () => {
   const view: CommandView = { kind: "timerStart", commandId: "fire", deploymentId: 1, startEvent: "T", dueMs: 60_000 };
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null, projectedRegistry: () => null });
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null, projectedRegistry: () => null,
+    summaryKey: () => "K", timerStartIndex: () => 0, nextTimerOccurrence: () => null });
   // One start's watermark and the occurrences consumed past it fill the ledger; the firing would list one more.
-  const timers = [{ deploymentId: 1, startEvent: "T", watermark: null,
-    above: Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1) }];
-  const [state, ticket] = enqueueCommand({ ...emptyIngress, timers }, "fire", "timerStart", {}, "d");
+  const timers: import("../src/population-timers.ts").TimerLedger = [[1, 0, null, Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1)]];
+  const [state, ticket] = enqueueCommand({ ...emptyIngress, deployments: 1, currentIds: [1], timers }, "fire", "timerStart", {}, "d");
   assert.ok(ticket !== null);
-  const [settled, action] = advance(kernel, state, 60_000);
+  const [reading, read] = advance(kernel, state, 60_000);
+  assert.equal(read?.kind, "readDeployment");
+  const [keyed, keyRead] = advance(kernel, answerWith(kernel, reading, { kind: "deployment", summary: "S" }), 60_000);
+  assert.equal(keyRead?.kind, "readRegistry");
+  const [settled, action] = advance(kernel, answerWith(kernel, keyed, { kind: "registry", records: noRecords }), 60_000);
   assert.equal(action, null);
   assert.deepEqual(takeAnswer(settled, ticket)?.[1],
     { commandId: "fire", ordinal: 1, atMs: 60_000, resolution: { kind: "rejected", code: population.timerLedgerCapacityCode }, chain: null });

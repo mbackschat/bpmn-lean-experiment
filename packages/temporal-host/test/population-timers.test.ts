@@ -36,23 +36,23 @@ function shuffled<T>(items: readonly T[], seed: number): T[] {
 
 test("the watermark ledger answers consumed exactly for the occurrences consumed, in any order, over 300 seeded trials", () => {
   for (let seed = 1; seed <= 300; seed += 1) {
-    const starts = ["A", "B"];
+    const starts = [0, 1];
     const instants = Array.from({ length: 40 }, (_, index) => (index + 1) * 3_600_000);
     // A trial consumes a random subset of two starts' occurrences of two deployments, in a random order.
-    const fired = shuffled(starts.flatMap((startEvent) => [1, 2].flatMap((deploymentId) =>
-      shuffled(instants, seed * 7 + deploymentId).slice(0, 10 + (seed % 25)).map((dueMs) => ({ deploymentId, startEvent, dueMs })))), seed);
+    const fired = shuffled(starts.flatMap((start) => [1, 2].flatMap((deploymentId) =>
+      shuffled(instants, seed * 7 + deploymentId).slice(0, 10 + (seed % 25)).map((dueMs) => ({ deploymentId, start, dueMs })))), seed);
     let held = ledger.emptyTimerLedger;
     const kernelSet: typeof fired = [];
     for (const occurrence of fired) {
-      assert.equal(ledger.timerConsumed(held, occurrence.deploymentId, occurrence.startEvent, occurrence.dueMs), false, `seed ${String(seed)}`);
-      held = ledger.consumeTimer(held, occurrence.deploymentId, occurrence.startEvent, occurrence.dueMs, hourly);
+      assert.equal(ledger.timerConsumed(held, occurrence.deploymentId, occurrence.start, occurrence.dueMs), false, `seed ${String(seed)}`);
+      held = ledger.consumeTimer(held, occurrence.deploymentId, occurrence.start, occurrence.dueMs, hourly);
       kernelSet.push(occurrence);
       for (const deploymentId of [1, 2]) {
-        for (const startEvent of starts) {
+        for (const start of starts) {
           for (const dueMs of instants) {
-            const kernel = kernelSet.some((spent) => spent.deploymentId === deploymentId && spent.startEvent === startEvent && spent.dueMs === dueMs);
-            assert.equal(ledger.timerConsumed(held, deploymentId, startEvent, dueMs), kernel,
-              `seed ${String(seed)}: ${String(deploymentId)} ${startEvent} ${String(dueMs)}`);
+            const kernel = kernelSet.some((spent) => spent.deploymentId === deploymentId && spent.start === start && spent.dueMs === dueMs);
+            assert.equal(ledger.timerConsumed(held, deploymentId, start, dueMs), kernel,
+              `seed ${String(seed)}: ${String(deploymentId)} ${String(start)} ${String(dueMs)}`);
           }
         }
       }
@@ -62,34 +62,34 @@ test("the watermark ledger answers consumed exactly for the occurrences consumed
 
 test("an hourly start fired in order 5,000 times keeps one ledger entry and answers each firing consumed again", () => {
   let held = ledger.emptyTimerLedger;
-  for (let index = 1; index <= 5_000; index += 1) held = ledger.consumeTimer(held, 1, "T", index * 3_600_000, hourly);
+  for (let index = 1; index <= 5_000; index += 1) held = ledger.consumeTimer(held, 1, 0, index * 3_600_000, hourly);
   assert.equal(ledger.timerLedgerEntries(held), 1);
-  for (const index of [1, 2_500, 5_000]) assert.equal(ledger.timerConsumed(held, 1, "T", index * 3_600_000), true);
-  assert.equal(ledger.timerConsumed(held, 1, "T", 5_001 * 3_600_000), false);
+  for (const index of [1, 2_500, 5_000]) assert.equal(ledger.timerConsumed(held, 1, 0, index * 3_600_000), true);
+  assert.equal(ledger.timerConsumed(held, 1, 0, 5_001 * 3_600_000), false);
 });
 
 test("a late occurrence closes the gap it left, and the prefix absorbs every occurrence consumed past it", () => {
   let held = ledger.emptyTimerLedger;
-  for (const index of [1, 3, 4, 6]) held = ledger.consumeTimer(held, 1, "T", index * 3_600_000, hourly);
+  for (const index of [1, 3, 4, 6]) held = ledger.consumeTimer(held, 1, 0, index * 3_600_000, hourly);
   assert.equal(ledger.timerLedgerEntries(held), 4, "the prefix and three occurrences past it");
-  held = ledger.consumeTimer(held, 1, "T", 2 * 3_600_000, hourly);
+  held = ledger.consumeTimer(held, 1, 0, 2 * 3_600_000, hourly);
   assert.equal(ledger.timerLedgerEntries(held), 2, "the prefix absorbed 2, 3 and 4; 6 waits for 5");
-  held = ledger.consumeTimer(held, 1, "T", 5 * 3_600_000, hourly);
+  held = ledger.consumeTimer(held, 1, 0, 5 * 3_600_000, hourly);
   assert.equal(ledger.timerLedgerEntries(held), 1);
 });
 
 test("a bounded cycle's last occurrence ends its prefix, and nothing past it is ever consumed", () => {
   let held = ledger.emptyTimerLedger;
-  for (const index of [1, 2, 3]) held = ledger.consumeTimer(held, 1, "T", index * 3_600_000, bounded(3));
+  for (const index of [1, 2, 3]) held = ledger.consumeTimer(held, 1, 0, index * 3_600_000, bounded(3));
   assert.equal(ledger.timerLedgerEntries(held), 1);
-  assert.equal(ledger.timerConsumed(held, 1, "T", 3 * 3_600_000), true);
+  assert.equal(ledger.timerConsumed(held, 1, 0, 3 * 3_600_000), true);
 });
 
 test("the entries a consumption would add count before it commits, and a superseded deployment's starts leave the ledger", () => {
   let held = ledger.emptyTimerLedger;
-  held = ledger.consumeTimer(held, 1, "T", 2 * 3_600_000, hourly);
-  held = ledger.consumeTimer(held, 2, "T", 3_600_000, hourly);
+  held = ledger.consumeTimer(held, 1, 0, 2 * 3_600_000, hourly);
+  held = ledger.consumeTimer(held, 2, 0, 3_600_000, hourly);
   assert.equal(ledger.timerLedgerEntries(held), 3, "deployment 1: an empty prefix and 2; deployment 2: its prefix");
-  assert.equal(ledger.timerLedgerEntries(ledger.consumeTimer(held, 1, "T", 3_600_000, hourly)), 2);
+  assert.equal(ledger.timerLedgerEntries(ledger.consumeTimer(held, 1, 0, 3_600_000, hourly)), 2);
   assert.equal(ledger.timerLedgerEntries(ledger.withoutDeployments(held, new Set([1]))), 1);
 });

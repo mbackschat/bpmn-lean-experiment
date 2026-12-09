@@ -393,6 +393,10 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   timerInstanceId,
   nextTimerOccurrence: (summary, startEvent, afterMs) =>
     timerOccurrences(decode<DeploymentSummary>(summary), startEvent, afterMs === null ? 0 : afterMs + 1, 1)?.[0] ?? null,
+  timerStartIndex: (summary, startEvent) => {
+    const index = decode<DeploymentSummary>(summary).timerStarts.findIndex(([id]) => id === startEvent);
+    return index < 0 ? null : index;
+  },
   emissionStartedId: (emission, commandId, deploymentId, startEvent) =>
     emissionStartedId(decode<Emission>(emission), commandId, deploymentId, startEvent),
   linearize: (waiting, starts) => linearizeReceivers(

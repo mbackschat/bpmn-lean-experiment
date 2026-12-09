@@ -9,7 +9,7 @@ import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source"
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import type { PopulationChain } from "../src/population-memory.ts";
-import type { JsonValue } from "../src/port.ts";
+import type { JsonValue, Wire } from "../src/port.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
 const binding = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
@@ -78,7 +78,7 @@ test("a firing that would list a 4,097th ledger entry is refused with the ledger
   memory.deploy("d", "digest", await program(hourlyXml), 0);
   // Occurrences 3 to 4,096 were consumed while 1 and 2 were not: the start's entry and 4,094 listed occurrences.
   const above = Array.from({ length: 4_094 }, (_, index) => (index + 3) * hourMs);
-  memory.ingress = { ...memory.ingress, timers: [{ deploymentId: 1, startEvent: "EveryHour", watermark: null, above }] };
+  memory.ingress = { ...memory.ingress, timers: [[1, 0, null, above]] };
   assert.ok(started(fire(memory, 2, 4_100 * hourMs)), "the 4,096th entry is held");
   assert.equal(timerLedger.timerLedgerEntries(memory.ingress.timers), populationCapacity.timerOccurrences);
   assert.deepEqual(fire(memory, 4_098, 4_100 * hourMs), { kind: "rejected", code: population.timerLedgerCapacityCode });
@@ -179,10 +179,10 @@ test("the 4,097th deployment of a population is refused with the deployment coun
  * The process of a distinct key of `length` characters for each index (`plainXml`), read once and keyed by
  * substitution: reading thousands of models would cost the witness more than the ingress does.
  */
-async function keyedPrograms(length: number): Promise<(index: number) => Program> {
+async function keyedPrograms(length: number, xml = plainXml): Promise<(index: number) => Program> {
   const placeholder = "K".repeat(length);
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(plainXml(placeholder)), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml(placeholder)), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const wire = JSON.stringify(read.program);
@@ -214,6 +214,60 @@ test("4,096 deployments of distinct 36- and 255-character keys reach the deploym
     resting.push(carry.restingIngressBytes(frame, memory.ingress));
   }
   assert.equal(resting[0], resting[1], "the ingress at rest is the same whatever the keys' length");
+});
+
+/** A process of key `id` an hourly cycle starts at a start event of 255 characters, the longest the witness names. */
+const longStart = `S${"t".repeat(254)}`;
+const hourlyKeyedXml = (id: string) => hourlyXml.replace('id="Hourly"', `id="${id}"`).replaceAll("EveryHour", longStart);
+
+// The ledger's entries are numbers, never the start's identifier, so 4,096 starts of 255-character identifiers fill the
+// ledger's count long before the continuation bound; when entries held the identifier, the 798th firing was refused with
+// the continuation code. Every 256th deployment's start fires through the driver and the others' entries are planted as
+// those firings leave them, since each firing measures the whole ingress and 4,096 of them took 90 s (2026-12-09).
+test("4,096 Timer ledger entries of 255-character start identifiers reach the ledger's code, never the continuation bound", async () => {
+  const keyed = await keyedPrograms(36, hourlyKeyedXml);
+  const memory = hourlyPopulation(frame.continuationBytes);
+  const fire = (deploymentId: number, dueMs: number) => {
+    const firing = { commandId: `fire-${String(deploymentId)}-${String(dueMs)}`, deploymentId, startEvent: longStart, dueMs };
+    return resolutionOf(memory.command(firing.commandId, "timerStart", firing, firing.commandId, dueMs));
+  };
+  for (let index = 0; index < populationCapacity.deployments; index += 1) {
+    // Every deployment at 0, so each cycle's occurrences fall on the hours.
+    const answer = memory.deploy(`r${String(index)}`, "d", keyed(index), 0);
+    assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer)}`);
+    if (index % 256 === 0) {
+      assert.ok(started(fire(answer.deploymentId, hourMs)), `firing ${String(answer.deploymentId)}`);
+      assert.deepEqual(memory.ingress.timers.at(-1), [answer.deploymentId, 0, hourMs, []], "a fired start's entry holds numbers only");
+    } else {
+      memory.ingress = { ...memory.ingress, timers: [...memory.ingress.timers, [answer.deploymentId, 0, hourMs, []]] };
+    }
+  }
+  assert.equal(timerLedger.timerLedgerEntries(memory.ingress.timers), populationCapacity.timerOccurrences);
+  assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
+  // The third occurrence before the second would list a 4,097th entry.
+  assert.deepEqual(fire(1, 3 * hourMs), { kind: "rejected", code: population.timerLedgerCapacityCode });
+});
+
+// What the ingress holds at rest between commands is numbers and counts its capacity rows bound, so no input within the
+// declared bounds fills it: only queued commands and emits, which settle, take the room an admission measures. Each
+// figure is its widest: ordinals, tickets and instants at the largest safe integer, a start's position below 100,000,
+// since a program within the program bound holds fewer start events, and every ledger entry a start of its own.
+test("the ingress's widest state at rest between commands leaves room for an admission beside the answer reserve", () => {
+  const widest = Number.MAX_SAFE_INTEGER;
+  const deployments = populationCapacity.deployments;
+  const ordinals = Array.from({ length: deployments }, (_, index) => deployments - index);
+  const state = {
+    ...population.emptyIngress, ordinal: widest, deployments, refused: ordinals.slice(0, deployments / 2), currentIds: ordinals.slice(deployments / 2),
+    readings: binding.populationPort.readingsOf({ counts: [], current: [], readings: ["modeledKey", "apiCriteria"] }),
+    identityBytes: widest, identifierBytes: widest, tickets: widest,
+    timers: Array.from({ length: populationCapacity.timerOccurrences }, (): readonly [number, number, number, readonly number[]] =>
+      [deployments, 99_999, widest, []]),
+  } as import("../src/population.ts").IngressState<Wire>;
+  const resting = carry.restingIngressBytes(frame, state);
+  const room = frame.continuationBytes - carry.answerReserve(frame) - resting;
+  // The widest state, measured 2026-12-09: 155,703 bytes at rest, leaving 106,418 for queued items.
+  assert.ok(room > 64 * 1_024, `${String(room)} bytes of room beside ${String(resting)} at rest`);
+  assert.ok(carry.admittedAtRest(frame, state) !== null);
 });
 
 test("a key shard whose records would pass its room refuses the deployment with its own code before it takes an ordinal", async () => {
