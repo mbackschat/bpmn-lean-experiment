@@ -232,28 +232,6 @@ export function workIsService(work: Work): boolean {
   return assertNever(work);
 }
 
-/**
- * Lean's `Work.standsAsJob`: whether an asynchronous continuation on the work stands as a job of its own (PLAN:J design D):
- * none that opens a host effect or runs a script, whose `asyncBefore` the effect's own wait stands for (CIB-EXT-0001,
- * CIB-EXT-0038).
- */
-export function workStandsAsJob(work: Work): boolean {
-  switch (work.tag) {
-    case WorkTag.None:
-    case WorkTag.Manual:
-    case WorkTag.User:
-    case WorkTag.Receive:
-    case WorkTag.Rule:
-    case WorkTag.Call:
-      return true;
-    case WorkTag.Service:
-    case WorkTag.Send:
-    case WorkTag.Script:
-      return false;
-  }
-  return assertNever(work);
-}
-
 /** Whether the work opens a User Task. */
 export function workIsUser(work: Work): boolean {
   switch (work.tag) {
@@ -305,4 +283,14 @@ export function workReceive(work: Work): ReceiveWork | null {
       return null;
   }
   return assertNever(work);
+}
+
+/**
+ * Lean's `Work.standsAsJob`: whether an asynchronous continuation on the work stands as a job of its own (PLAN:J design D):
+ * none that opens a host effect or runs a script, whose `asyncBefore` the effect's own wait stands for (CIB-EXT-0001,
+ * CIB-EXT-0038). Read from the work's existing classifications, so it adds no dispatch site (guard 18); a Send Task counts
+ * as standing, as admission refuses it (`work.send`) and its arrival is unsupported wherever it begins.
+ */
+export function workStandsAsJob(work: Work): boolean {
+  return !workIsService(work) && (workReader(work)?.script ?? null) === null;
 }

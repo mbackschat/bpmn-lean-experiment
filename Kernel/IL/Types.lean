@@ -705,12 +705,6 @@ def Trigger.isCompensation (trigger : Trigger) : Bool := (triggerView trigger).c
 /-- The unlisted form of a trigger, if it is one. -/
 def Trigger.unlisted? (trigger : Trigger) : Option UnlistedTrigger := (triggerView trigger).unlisted
 
-/-- The transaction of a Transaction Sub-Process scope, if it is one. -/
-def ScopeKind.transactionScope? : ScopeKind → Option TransactionScope
-  | .transaction payload => some payload
-  | .embedded => none
-  | .eventSubProcess _ _ => none
-
 /-- The start subscription of an Event Sub-Process scope, if it is one. -/
 def ScopeKind.start? : ScopeKind → Option Subscription
   | .eventSubProcess start _ => some start
@@ -728,19 +722,20 @@ def Element.beginsImplicitly (element : Element) : Bool :=
   element.incoming.isEmpty && element.start?.isNone && !element.isCompensationActivity && !eventSubProcess
 
 /-- Whether the element's asynchronous continuations stand as jobs of their own (PLAN:J design D): an Activity whose work
-does (`Work.standsAsJob`) or an embedded Sub-Process, neither looping (DC8 keeps a looping one's marks refused). -/
+does (`Work.standsAsJob`) or a Sub-Process other than an Event Sub-Process, neither looping. A Transaction Sub-Process's
+marks parse as an embedded one's (`BpmnParse.java:3881,3905`). -/
 def Element.jobStanding (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.work.standsAsJob && payload.envelope.multiInstance.isNone) ||
-    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.kind.transactionScope?.isNone &&
-      payload.envelope.multiInstance.isNone
+    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isNone
 
 /-- Whether an arrival at the element waits for its `asyncBefore` job (`Element.jobStanding`), and whether its completion
-leaves by its `asyncAfter` jobs: any non-looping Activity's or embedded Sub-Process's, an effect's completion included. -/
+leaves by its `asyncAfter` jobs: any non-looping Activity's or Sub-Process's other than an Event Sub-Process's, an
+effect's completion included. -/
 def Element.jobBefore (element : Element) : Bool := element.jobStanding && element.envelope?.any (·.asyncBefore)
 def Element.jobAfter (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.envelope.multiInstance.isNone && payload.envelope.asyncAfter) ||
-    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.kind.transactionScope?.isNone &&
-      payload.envelope.multiInstance.isNone && payload.envelope.asyncAfter
+    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isNone &&
+      payload.envelope.asyncAfter
 
 /-- Whether `element` waits for an input before it completes, so a token that reaches it stops in its closure: a User,
 Service or Receive Task, a Script or Business Rule Task whose result an external worker delivers, or a catching Event.

@@ -883,16 +883,18 @@ export function elementBeginsImplicitly(element: Element): boolean {
   return elementIncoming(element).length === 0 && elementStart(element) === null && !elementIsCompensationActivity(element) && !eventSubProcess;
 }
 
-/** Whether the element is an embedded Sub-Process without a loop, the one scope kind whose marks stand as jobs. */
+/**
+ * Whether the element is a Sub-Process other than an Event Sub-Process, without a loop: the scopes whose marks stand as
+ * jobs. A Transaction Sub-Process's marks parse as an embedded one's (`BpmnParse.java:3881,3905`).
+ */
 function embeddedUnlooped(element: Element): ScopePayload | null {
   const scope = elementScope(element);
-  return scope !== null && scopeKindStart(scope[1].kind) === null && scopeKindTransactionScope(scope[1].kind) === null &&
-    scope[1].envelope.multiInstance === null ? scope[1] : null;
+  return scope !== null && scopeKindStart(scope[1].kind) === null && scope[1].envelope.multiInstance === null ? scope[1] : null;
 }
 
 /**
  * Lean's `Element.jobStanding`: whether the element's asynchronous continuations stand as jobs of their own (PLAN:J design
- * D): an Activity whose work does (`workStandsAsJob`) or an embedded Sub-Process, neither looping (DC8).
+ * D): an Activity whose work does (`workStandsAsJob`) or a Sub-Process other than an Event Sub-Process, neither looping.
  */
 export function elementJobStanding(element: Element): boolean {
   const activity = elementActivity(element);
@@ -907,7 +909,7 @@ export function elementJobBefore(element: Element): boolean {
 
 /**
  * Lean's `Element.jobAfter`: whether its completion leaves by its `asyncAfter` jobs, any non-looping Activity's or
- * embedded Sub-Process's, an effect's completion included.
+ * Sub-Process's other than an Event Sub-Process's, an effect's completion included.
  */
 export function elementJobAfter(element: Element): boolean {
   const activity = elementActivity(element);
@@ -962,15 +964,6 @@ export function triggerCondition(trigger: Trigger): ConditionTrigger | null { re
 export function triggerUnlisted(trigger: Trigger): UnlistedTrigger | null { return triggerView(trigger).unlisted; }
 /** Whether a trigger is a Compensation Event's. */
 export function triggerIsCompensation(trigger: Trigger): boolean { return triggerView(trigger).compensation; }
-
-/** Lean's `ScopeKind.transactionScope?`: the transaction of a Transaction Sub-Process scope, if it is one. */
-export function scopeKindTransactionScope(kind: ScopeKind): TransactionScope | null {
-  switch (kind.tag) {
-    case ScopeKindTag.Transaction: return kind.payload;
-    case ScopeKindTag.Embedded: case ScopeKindTag.EventSubProcess: return null;
-  }
-  return assertNever(kind);
-}
 
 /** The start subscription of an Event Sub-Process scope, if it is one. */
 export function scopeKindStart(kind: ScopeKind): Subscription | null {
