@@ -19,6 +19,7 @@ import { declaredDefault } from "./schema.js";
 import { assertNever, bpmnNamespace } from "./wire.js";
 
 interface PropertyDescriptor {
+  readonly type?: string;
   readonly isReference?: boolean;
   readonly isVirtual?: boolean;
 }
@@ -119,6 +120,7 @@ function applyClass(
       // As for extension content, an element without an identifier cannot be named by admission's refusal.
       const id = optionalId(element);
       if (id === null) throw new ReadRefusal(ReadRefusalCode.UnknownProperty, id, where);
+      requireDeclaredTargets(element, property, id);
       retained.push({
         name: { namespace: bpmnNamespace, localName: property },
         elementType: String(element.$type),
@@ -129,6 +131,21 @@ function applyClass(
     }
   }
   assertNever(row);
+}
+
+/**
+ * A retained reference names elements of the type BPMN 2.0.2 declares for it, as a reference a reading carries does
+ * (`model.ts` `reference`): no reading checks it, and an inert table would otherwise pass a model the metamodel rejects.
+ */
+function requireDeclaredTargets(element: ElementRecord, property: string, id: string): void {
+  const declared = descriptorOf(element).propertiesByName[property];
+  if (declared?.isReference !== true) return;
+  const value = element[property];
+  for (const target of asElementArray(value) ?? [asElement(value)]) {
+    if (target === undefined || !descriptorOf(target).allTypes.some((type) => type.name === declared.type)) {
+      throw new ReadRefusal(ReadRefusalCode.SourceReference, id, `${String(element.$type)}.${property} names no ${String(declared.type)}`);
+    }
+  }
 }
 
 const sequenceFlows = (container: ElementRecord | undefined): ReadonlyArray<ElementRecord> =>

@@ -389,7 +389,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["MultiInstanceLoopCharacteristics.noneBehaviorEventRef", consumed],
   ["MultiInstanceLoopCharacteristics.oneBehaviorEventRef", consumed],
   ["MultiInstanceLoopCharacteristics.outputDataItem", consumed],
-  ["Operation.errorRef", refused],
+  ["Operation.errorRef", retained],
   ["Operation.extensionElements", consumed],
   ["Operation.id", consumed],
   ["Operation.implementationRef", refused],

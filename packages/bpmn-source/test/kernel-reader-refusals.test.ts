@@ -497,6 +497,15 @@ export const rows: readonly Row[] = [
       `${operation}<bpmn:message id="N"/>`) },
   },
   {
+    // A retained reference is checked as a read one is: Table 8.66 types an Operation's errors as Errors (CIB-LIM-0120).
+    code: "source.reference",
+    description: "an Operation's error naming a Message",
+    evidence: "bpmn:Operation.errorRef names no bpmn:Error",
+    refused: { xml: model("", operation.replace("</bpmn:inMessageRef>", "</bpmn:inMessageRef><bpmn:errorRef>M</bpmn:errorRef>")) },
+    control: { xml: model("", operation.replace("</bpmn:inMessageRef>", "</bpmn:inMessageRef><bpmn:errorRef>Err</bpmn:errorRef>") +
+      `<bpmn:error id="Err" errorCode="e"/>`) },
+  },
+  {
     // Whether an empty code is a code or none BPMN 2.0.2 leaves open (Tables 8.41, 8.42); CIB-INT-0097 reads it.
     code: "source.emptyCode",
     description: "an empty Error code an Error End names, under a profile not reading empty codes",
@@ -605,6 +614,13 @@ const retainedRows: ReadonlyArray<Readonly<{ description: string; source: Case; 
     description: "nothing of a Service Task whose BPMN implementation and Operation select its effect",
     source: { xml: model(`<bpmn:serviceTask id="T" implementation="urn:x" operationRef="O"/>`, operation) },
     retained: [],
+  },
+  {
+    // BPMN 2.0.2 Table 8.66: the Errors an Operation may return, which the IL has no field for (CIB-LIM-0120).
+    description: "an Operation's declaration of the Errors it may return",
+    source: { xml: model("", operation.replace("</bpmn:inMessageRef>", "</bpmn:inMessageRef><bpmn:errorRef>Err</bpmn:errorRef>") +
+      `<bpmn:error id="Err" errorCode="e"/>`) },
+    retained: [{ name: { namespace: bpmnUri, localName: "errorRef" }, elementType: "bpmn:Operation", element: "O", form: "attribute" }],
   },
   {
     description: "an Activiti extension element under a profile not selecting CIB-EXT-0051, retained whole",

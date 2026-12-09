@@ -4,7 +4,8 @@
  * `implementation` names a technology the kernel has no binding for: a profile selecting CIB-LIM-0097 holds it inert, as
  * CIB does, and any other refuses it (`extension.retained`). Each form has a control that differs from it only in the
  * property and is admitted under every profile. A task's `operationRef` beside the CIB implementation
- * that keys it is held alike, so its verdict is its control's under CIB-LIM-0097.
+ * that keys it is held alike, so its verdict is its control's under CIB-LIM-0097. The Errors an Operation declares are
+ * held inert under CIB-LIM-0120 and refused elsewhere.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -73,5 +74,17 @@ test("a keyed task's Operation is inert under CIB-LIM-0097, its control's verdic
     const verdict = await admission(keyedTask(`operationRef="O"`), profile);
     if (selects(profile, "CIB-LIM-0097")) assert.deepEqual(verdict, control, profile);
     else assert.equal(verdict.status, "rejected", profile);
+  }
+});
+
+/** An Interface whose Operation `O` declares `errors`, beside the Error `Err`. */
+const operationRoots = (errors: string): string => `<bpmn:message id="M"/><bpmn:error id="Err" errorCode="e"/>
+<bpmn:interface id="If" name="If"><bpmn:operation id="O" name="O"><bpmn:inMessageRef>M</bpmn:inMessageRef>${errors}</bpmn:operation></bpmn:interface>`;
+
+test("an Operation's Errors are inert under CIB-LIM-0120 and refused under every other profile, and its control is admitted", async () => {
+  for (const profile of profiles) {
+    assert.deepEqual(await admission(document("", operationRoots(`<bpmn:errorRef>Err</bpmn:errorRef>`)), profile),
+      selects(profile, "CIB-LIM-0120") ? { status: "accepted" } : { status: "rejected", refusal: "extension.retained" }, profile);
+    assert.deepEqual(await admission(document("", operationRoots("")), profile), { status: "accepted" }, profile);
   }
 });

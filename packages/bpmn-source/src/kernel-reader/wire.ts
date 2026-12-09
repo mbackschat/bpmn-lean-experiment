@@ -314,6 +314,8 @@ function inertExtensions(selects: (id: string) => boolean): InertExtensionJson[]
     // Message (CIB-LIM-0100), which pinned CIB reads on no element (no read of either in `engine/src/main/java`).
     ...(selects("CIB-LIM-0097") ? [inertEntry("attribute", bpmnNamespace, "implementation", []),
       inertEntry("attribute", bpmnNamespace, "operationRef", [])] : []),
+    // The Errors an Operation may return, which pinned CIB reads nowhere: it parses no Interface (`BpmnParse.java:364-377`).
+    ...(selects("CIB-LIM-0120") ? [inertEntry("attribute", bpmnNamespace, "errorRef", [])] : []),
   ];
 }
 

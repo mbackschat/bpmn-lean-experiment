@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 94 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 95 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2262,6 +2262,16 @@ BPMN 2.0.2 lets an Activity name the resources that perform it (`resources`, Tab
 **Evidence:** Pinned `BpmnParse.java:2838-2839` (`parseUserTask` calls both), `:2890-2938` (`parseHumanPerformer` refuses a second performer; `parseHumanPerformerResourceAssignment` and `parsePotentialOwnerResourceAssignment` set the assignee and candidate expressions); the reader's two `reader.unknownProperty` rows, a potential owner and a human performer with an assignment, are in `packages/bpmn-source/test/kernel-reader-refusals.test.ts`. No census model carries a resource role (1,046 files, 2026-12-09) (**H**: CIB deploys both roles and assigns the task from them, read from the parser, not probed).
 
 **Boundary:** Every resource role of an Activity or Process, `performer` and a plain ResourceRole included, which CIB ignores. A User Task's `camunda:assignee`, `candidateUsers` and `candidateGroups` are CIB-EXT-0011's and its User Task entries'.
+
+### CIB-LIM-0120 — CIB ignores the Errors an Operation declares
+
+**Status:** Known CIB limitation within reviewed scope; selected by the [`cibseven-2.2.0`](../profiles/cibseven-2.2.0/profile.json) and [`cibseven-2.2.0-scope-chain`](../profiles/cibseven-2.2.0-scope-chain/profile.json) profiles, which hold `errorRef` inert through their inert table; the standards profile refuses it (`extension.retained`); not a deviation
+
+An Operation "can also define zero or more errors that are returned when operation fails" (§8.5.3, `BPMN-2.0.2.md:3376`), its `errorRef` naming each Error it may return (Table 8.66, `:3385`), and a Service Task treats a fault its service returns as an interrupting error (§13.3.3, `:12360-12362`). The list declares which Errors the effect may raise; the IL has no field for it, so the reader carries it to admission as a retained item (`PropertyClassTag.Retained`, AD6), which the standards profile refuses, and checks first that each reference names an Error (`source.reference`, as a reading checks a reference it carries). CIB Seven `2.2.0` parses no Interface (`parseRootElement`, `BpmnParse.java:364-377`; no read of an `errorRef` element in `engine/src/main/java`, searched 2026-12-09), so a delegate raises any Error whatever an Operation declares; a profile selecting this relation takes that reading through the inert table entry `errorRef` with an empty `readOn`.
+
+**Evidence:** The pinned lines above. `packages/bpmn-source/test/kernel-reader-refusals.test.ts` retains an Operation's `errorRef` and refuses one naming a Message (`source.reference`); `packages/differential/test/ignored-standard-properties-profiles.test.ts` holds it admitted under the cibseven profiles and refused under `bpmn-2.0.2`, beside a control without it admitted under every profile. No model of the 1,046-model census declares an Operation's Errors (2026-12-09). The betsy constraint model `bpmn_constraints/REF/REF_17.bpmn`, whose `errorRef` names a Message, was refused before as `reader.unknownProperty` and is now refused as `source.reference` under every profile (scratch, 2026-12-09).
+
+**Boundary:** An Operation's `errorRef`, whether or not an element names the Operation. On an Operation without an identifier the reader refuses it (`reader.unknownProperty`), as no admission refusal could name it. An Operation's and an Interface's `implementationRef` stay refused (`reader.unknownProperty`); the typing of its Messages is CIB-LIM-0066's.
 
 ### CIB-LIM-0121 — CIB refuses deploying an Error End whose Error has an empty code
 
