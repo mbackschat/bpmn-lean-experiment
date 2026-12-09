@@ -42,6 +42,7 @@ import {
   ReceiverTag,
   ResolutionTag,
   StimulusTag,
+  WithdrawalOutcomeTag,
   type Command,
   type DefinitionSelector,
   type DeploymentRef,
@@ -52,6 +53,7 @@ import {
   type Resolution,
   type Result as PopulationResult,
   type Stimulus,
+  type WithdrawalResult,
 } from "../population.js";
 import { arrayField, field, referenceJson, requiredString, stimulusOf, type ScenarioStimulus } from "./wire.js";
 /** A scenario's BPMN resource (`{id, sha256, sourceOverlay}`) under the scenario's profile. */
@@ -290,6 +292,10 @@ export function stimuliOfPopulation(declared: readonly Declared[], sources: read
       stimuli.push(instanceStimulus(declared, scripts, json, at, where));
       return;
     }
+    if (kind === "withdraw") {
+      stimuli.push({ tag: StimulusTag.Withdraw, deploymentId: natural(json, "deploymentId", where), atMs: clock });
+      return;
+    }
     const command = populationCommandFromJson(kind, json, where);
     if (command === null) harnessRefusal(where, "population-unsupported-step", kind);
     stimuli.push({ tag: StimulusTag.Command, command, atMs: clock, digest: digests[index] ?? "" });
@@ -400,6 +406,15 @@ function deploymentResultJson(deployment: DeploymentResult): JsonValue {
   };
 }
 
+function withdrawalJson(withdrawal: WithdrawalResult): JsonValue {
+  const outcome = withdrawal.outcome;
+  return {
+    deploymentId: withdrawal.deploymentId,
+    at: withdrawal.atMs,
+    outcome: outcome.tag === WithdrawalOutcomeTag.Withdrawn ? { kind: "withdrawn" } : { kind: outcome.tag, code: outcome.code },
+  };
+}
+
 /**
  * The result document; `observe` renders an instance's state as the canonical result's state observation, whose
  * failure is the document's.
@@ -421,9 +436,11 @@ export function populationResultJson(
   const inputCascades = population.inputCascades.length === 0 ? {} : {
     inputCascades: population.inputCascades.map(([commandId, entries]) => ({ commandId, entries: entries.map(fanOutEntryJson) })),
   };
+  const withdrawals = population.withdrawals.length === 0 ? {} : { withdrawals: population.withdrawals.map(withdrawalJson) };
   return committed({
     ...inputFailures,
     ...inputCascades,
+    ...withdrawals,
     kind: "enginePopulationResult",
     scenarioId,
     deployments: population.deployments.map(deploymentResultJson),

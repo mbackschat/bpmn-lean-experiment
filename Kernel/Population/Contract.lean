@@ -168,6 +168,17 @@ structure DeploymentResult where
   versions : List (String × Nat)
   outcome : DeploymentOutcome
 
+/-- What a withdrawal answers: the deployment withdrawn, or why it is refused. -/
+inductive WithdrawalOutcome where
+  | withdrawn
+  | rejected (code : String)
+  | unsupported (code : String)
+
+structure WithdrawalResult where
+  deploymentId : Nat
+  atMs : Nat
+  outcome : WithdrawalOutcome
+
 structure Instance where
   deployment : Deployment
   state : State
@@ -181,6 +192,12 @@ inductive Stimulus where
   | deployRefused (definitionRef : String) (ref : DeploymentRef) (code : String) (atMs : Nat)
   | input (instanceId : String) (definitionRef : String) (commandId : String) (input : Input)
   | command (command : Command) (atMs : Nat) (digest : String)
+  /-- The withdrawal of the registered deployment `deploymentId` at `atMs`, CIB's deletion of a deployment
+  (`RepositoryService#deleteDeployment`): the registry then restores the previous deployment of each key it was current
+  for, with its Message, Signal and Conditional starts, a restored Timer start counting from `atMs`, and numbers later
+  versions by the highest remaining one (`AbstractDefinitionDeployer.java:322-328`). Refused until P2
+  (`Population.apply`). -/
+  | withdraw (deploymentId : Nat) (atMs : Nat)
 
 structure Result where
   deployments : List DeploymentResult
@@ -191,6 +208,8 @@ structure Result where
   inputFailures : List (String × RecordedFailure)
   /-- The committed instance inputs whose intents reached a receiver, with the fan-out of those intents. -/
   inputCascades : List (String × List FanOutEntry)
+  /-- Every withdrawal in scenario order. -/
+  withdrawals : List WithdrawalResult := []
 
 /-- The identity of the instance a command starts at `startEvent` of a deployment
 (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): each part prefixed by its UTF-8 byte

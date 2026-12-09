@@ -55,6 +55,9 @@
             "$ref": "#/$defs/deploy"
           },
           {
+            "$ref": "#/$defs/withdraw"
+          },
+          {
             "$ref": "#/$defs/publish"
           },
           {
@@ -116,6 +119,27 @@
         },
         "definitionRef": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
+        },
+        "at": {
+          "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
+        }
+      }
+    },
+    "withdraw": {
+      "description": "Withdraws the registered deployment deploymentId at the step's logical time, CIB's deletion of a deployment: the registry would restore the previous deployment of each key it was current for. Refused until P2 as unsupported deployment-withdrawal, and rejected as deployment-not-registered for a deployment no deploy registered.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "deploymentId"
+      ],
+      "properties": {
+        "kind": {
+          "const": "withdraw"
+        },
+        "deploymentId": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
         },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",

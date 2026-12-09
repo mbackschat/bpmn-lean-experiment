@@ -46,6 +46,7 @@ export {
   ResolutionTag,
   startedInstanceId,
   StimulusTag,
+  WithdrawalOutcomeTag,
   type Broadcast,
   type Command,
   type ConditionEvaluation,
@@ -66,6 +67,8 @@ export {
   type Stimulus,
   type TimerOccurrence,
   type TimerStart,
+  type WithdrawalOutcome,
+  type WithdrawalResult,
 } from "./contract.js";
 
 /**

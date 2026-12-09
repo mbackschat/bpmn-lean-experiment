@@ -247,6 +247,24 @@ export interface DeploymentResult {
   readonly outcome: DeploymentOutcome;
 }
 
+export enum WithdrawalOutcomeTag {
+  Withdrawn = "withdrawn",
+  Rejected = "rejected",
+  Unsupported = "unsupported",
+}
+
+/** What a withdrawal answers: the deployment withdrawn, or why it is refused. */
+export type WithdrawalOutcome =
+  | { readonly tag: WithdrawalOutcomeTag.Withdrawn }
+  | { readonly tag: WithdrawalOutcomeTag.Rejected; readonly code: string }
+  | { readonly tag: WithdrawalOutcomeTag.Unsupported; readonly code: string };
+
+export interface WithdrawalResult {
+  readonly deploymentId: number;
+  readonly atMs: number;
+  readonly outcome: WithdrawalOutcome;
+}
+
 export interface Instance {
   readonly deployment: Deployment;
   readonly state: State;
@@ -257,6 +275,7 @@ export enum StimulusTag {
   DeployRefused = "deployRefused",
   Input = "input",
   Command = "command",
+  Withdraw = "withdraw",
 }
 
 /**
@@ -286,7 +305,14 @@ export type Stimulus =
       readonly commandId: string;
       readonly input: Input;
     }
-  | { readonly tag: StimulusTag.Command; readonly command: Command; readonly atMs: number; readonly digest: string };
+  | { readonly tag: StimulusTag.Command; readonly command: Command; readonly atMs: number; readonly digest: string }
+  /**
+   * The withdrawal of the registered deployment `deploymentId` at `atMs`, CIB's deletion of a deployment
+   * (`RepositoryService#deleteDeployment`): the registry then restores the previous deployment of each key it was current
+   * for, with its Message, Signal and Conditional starts, a restored Timer start counting from `atMs`, and numbers later
+   * versions by the highest remaining one (`AbstractDefinitionDeployer.java:322-328`). Refused until P2 (`population.ts`).
+   */
+  | { readonly tag: StimulusTag.Withdraw; readonly deploymentId: number; readonly atMs: number };
 
 export interface Result {
   readonly deployments: readonly DeploymentResult[];
@@ -297,6 +323,8 @@ export interface Result {
   readonly inputFailures: readonly (readonly [string, RecordedFailure])[];
   /** The committed instance inputs whose intents reached a receiver, with the fan-out of those intents. */
   readonly inputCascades: readonly (readonly [string, readonly FanOutEntry[]])[];
+  /** Every withdrawal in scenario order. */
+  readonly withdrawals: readonly WithdrawalResult[];
 }
 
 /**

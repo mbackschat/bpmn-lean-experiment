@@ -752,6 +752,7 @@ theorem apply_held (keeps : StepsKeep hooks good) {admission : Program → Optio
   cases stimulus with
   | deploy => simp only [apply] at ran; cases ran; exact held
   | deployRefused => simp only [apply] at ran; cases ran; exact held
+  | withdraw => simp only [apply] at ran; cases ran; exact held
   | input instanceId definitionRef commandId input =>
     simp only [apply] at ran
     split at ran

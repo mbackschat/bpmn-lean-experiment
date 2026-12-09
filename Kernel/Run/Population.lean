@@ -233,6 +233,7 @@ def stimuliOfPopulation (declared : List Declared) (sources : List DeploymentSou
       let (known, stimulus) ← instanceStimulus declared scripts json stepAt
       scripts := known
       stimuli := stimuli ++ [stimulus]
+    | "withdraw" => stimuli := stimuli ++ [.withdraw (← json.getObjValAs? Nat "deploymentId") clock]
     | kind =>
       match ← populationCommandFromJson json kind with
       | some command => stimuli := stimuli ++ [.command command clock (digests.getD index "")]
@@ -288,6 +289,13 @@ def deploymentResultJson (deployment : Population.DeploymentResult) : Json :=
       Json.mkObj [("key", Json.str key), ("version", toJson version)]).toArray),
     ("outcome", outcome)]
 
+def withdrawalJson (withdrawal : Population.WithdrawalResult) : Json :=
+  let outcome := match withdrawal.outcome with
+    | .withdrawn => Json.mkObj [("kind", "withdrawn")]
+    | .rejected code => Json.mkObj [("kind", "rejected"), ("code", Json.str code)]
+    | .unsupported code => Json.mkObj [("kind", "unsupported"), ("code", Json.str code)]
+  Json.mkObj [("deploymentId", toJson withdrawal.deploymentId), ("at", toJson withdrawal.atMs), ("outcome", outcome)]
+
 /-- The result document; `observe` renders an instance's state as the canonical result's state observation, whose
 failure is the document's. -/
 def populationResultJson (observe : Program → State → Except Failure Json) (scenarioId : String)
@@ -305,6 +313,8 @@ def populationResultJson (observe : Program → State → Except Failure Json) (
   let inputCascades := if result.inputCascades.isEmpty then [] else
     [("inputCascades", Json.arr (result.inputCascades.map fun (commandId, entries) =>
       Json.mkObj [("commandId", Json.str commandId), ("entries", Json.arr (entries.map fanOutEntryJson).toArray)]).toArray)]
-  .ok (Json.mkObj (inputFailures ++ inputCascades ++ fields))
+  let withdrawals := if result.withdrawals.isEmpty then [] else
+    [("withdrawals", Json.arr (result.withdrawals.map withdrawalJson).toArray)]
+  .ok (Json.mkObj (inputFailures ++ inputCascades ++ withdrawals ++ fields))
 
 end Kernel.Run
