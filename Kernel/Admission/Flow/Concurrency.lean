@@ -587,12 +587,38 @@ def armingFanOut (reading : Reading) (program : Program) (element : Element) : O
     else (paths.filter fun (visit, _) => !clears visit).findSome? fun (_, path) => conflict program path entry) <|>
     rivals paths
 
+/-- Whether at most one occurrence of `element` stands at a time and, while it is held, nothing in it or on it is open:
+no two of its occurrences may be open at once (`runsTwice`), and it holds no looping instance apart from its body, whose
+own boundaries are armed while an instance is held. A held occurrence has entered no interior and armed no boundary,
+which its release does. -/
+def holdsAlone (reading : Reading) (program : Program) (element : Element) : Bool :=
+  !runsTwice reading program (program.elements.length + 1) element &&
+    !(((element.envelope?).bind (·.multiInstance)).isSome && holdsInput program element)
+
+/-- Whether `element` is `anchor` or encloses it. -/
+def atOrAround (program : Program) (element anchor : Element) : Bool :=
+  anchor.header.id == element.header.id ||
+    (ancestors program program.elements.length anchor.header.parent).any (·.header.id == element.header.id)
+
 /-- Whether no release of `element` can happen while `writer` runs inside it: its level is entered once at a time
 (`solitary`) and it holds no looping instance apart from its body, so its one occurrence that could hold runs the
 writer instead. -/
 def holdsWriter (reading : Reading) (program : Program) (writer element : Element) : Bool :=
   solitary reading program element && !(((element.envelope?).bind (·.multiInstance)).isSome && holdsInput program element) &&
     (ancestors program program.elements.length writer.header.parent).any (·.header.id == element.header.id)
+
+/-- Whether the wakes `left` and `right` can never be pending together, so that no write wakes both, whatever names it
+writes: either's anchor, the element holding its level's token while it is pending, closes the other (`closedAt`), an
+Event Sub-Process start holding no token; or one is the release of a held element that `holdsAlone` and the other hangs
+at or inside that element (`atOrAround`), whose boundaries and interior open only at the release (BPMN 2.0.2 §10.4.2,
+§13.2.2). Symmetric by construction. -/
+def pendingApart (reading : Reading) (program : Program) (left right : Visit) : Bool :=
+  let closes (visit other : Visit) : Bool := !(visit matches .enters _) &&
+    (anchorOf program visit).any fun anchor => closedAt reading program anchor other
+  let around (visit other : Visit) : Bool := match visit with
+    | .released held => holdsAlone reading program held && (anchorOf program other).any (atOrAround program held)
+    | _ => false
+  closes left right || closes right left || around left right || around right left
 
 /-- Under `BranchSchedule.orderInvariant`, a write's Conditional firings may not conflict with the writer's continuation
 nor with each other: `Kernel.Feature.Subscriptions.offerWrites` queues the firings of the items one write makes true
@@ -604,13 +630,13 @@ held against them too. The Conditional resumptions `element` holds are held agai
 reads: one write signal may write several names, a variable command's or a completion's outputs, and fire every
 Conditional reading any of them in one batch (#211); unless they are one contest (`contested`), whose order the
 input's ranking states, two anchored in distinct regions of a block stopping at the join closing it (`joinBetween`,
-#163), and against themselves when open twice at once (`againstItself`). Every walk arms every
+#163), and against themselves when open twice at once (`againstItself`); never two that cannot be pending together
+(`pendingApart`), which no write wakes both. Every walk arms every
 Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path conflict: a
 conservative bound. The releases one write queues after its firings run the same way (A5): each wake a write may cause
 (`writeWakes`) is held against the writer's continuation, unless it is the release of an element that cannot hold while
 the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element` against a second
-occurrence of itself and every other wake, except one a held `element` keeps from waiting: it holds its solitary level's
-one token (`closedAt`). A released occurrence begins as its arrival would, so its path follows what follows that
+occurrence of itself and every other wake `pendingApart` does not exclude. A released occurrence begins as its arrival would, so its path follows what follows that
 arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's resumption (`beyond`). -/
 def writeFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   let resumed (written : NameSet) : List (Visit × Closure) :=
@@ -637,11 +663,10 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
   let together (left right : Visit) : Bool := visitKey left != visitKey right && !contested reading program left right
   let owned := catching conditional element ++ if mayHold program element then [Visit.released element] else []
   let wakes := conditionalCatches program ++ releasable program
-  let apart (visit other : Visit) : Bool := (visit matches .released _) && closedAt reading program element other
   let rivals := owned.findSome? fun visit =>
     let wake := pathOf reading program [visit]
     againstItself reading program visit <|>
-      (wakes.filter fun other => together visit other && !apart visit other).findSome? fun other =>
+      (wakes.filter fun other => together visit other && !pendingApart reading program visit other).findSome? fun other =>
         match joinBetween program visit other with
         | some join => conflict program (checkedWalk reading program (stoppingAt join) [visit])
             (checkedWalk reading program (stoppingAt join) [other])

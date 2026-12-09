@@ -866,6 +866,23 @@ function armingFanOut(reading: Reading, program: Program, element: Element): str
 }
 
 /**
+ * Whether at most one occurrence of `element` stands at a time and, while it is held, nothing in it or on it is open: no
+ * two of its occurrences may be open at once (`runsTwice`), and it holds no looping instance apart from its body, whose
+ * own boundaries are armed while an instance is held. A held occurrence has entered no interior and armed no boundary,
+ * which its release does.
+ */
+function holdsAlone(reading: Reading, program: Program, element: Element): boolean {
+  return !runsTwice(reading, program, program.elements.length + 1, element) &&
+    !(elementEnvelope(element)?.multiInstance != null && holdsInput(program, element));
+}
+
+/** Whether `element` is `anchor` or encloses it. */
+function atOrAround(program: Program, element: Element, anchor: Element): boolean {
+  const id = elementHeader(element).id;
+  return elementHeader(anchor).id === id || ancestors(program, elementHeader(anchor).parent).some((scope) => elementHeader(scope).id === id);
+}
+
+/**
  * Whether no release of `element` can happen while `writer` runs inside it: its level is entered once at a time
  * (`solitary`) and it holds no looping instance apart from its body, so its one occurrence that could hold runs the
  * writer instead.
@@ -874,6 +891,26 @@ function holdsWriter(reading: Reading, program: Program, writer: Element, elemen
   const id = elementHeader(element).id;
   return solitary(reading, program, element) && !(elementEnvelope(element)?.multiInstance != null && holdsInput(program, element)) &&
     ancestors(program, elementHeader(writer).parent).some((scope) => elementHeader(scope).id === id);
+}
+
+/**
+ * Whether the wakes `left` and `right` can never be pending together, so that no write wakes both, whatever names it
+ * writes: either's anchor, the element holding its level's token while it is pending, closes the other (`closedAt`), an
+ * Event Sub-Process start holding no token; or one is the release of a held element that `holdsAlone` and the other
+ * hangs at or inside that element (`atOrAround`), whose boundaries and interior open only at the release (BPMN 2.0.2
+ * §10.4.2, §13.2.2). Symmetric by construction.
+ */
+function pendingApart(reading: Reading, program: Program, left: Visit, right: Visit): boolean {
+  const closes = (visit: Visit, other: Visit): boolean => {
+    const anchor = visit.tag === VisitTag.Enters ? null : anchorOf(program, visit);
+    return anchor !== null && closedAt(reading, program, anchor, other);
+  };
+  const around = (visit: Visit, other: Visit): boolean => {
+    if (visit.tag !== VisitTag.Released || !holdsAlone(reading, program, visit.element)) return false;
+    const anchor = anchorOf(program, other);
+    return anchor !== null && atOrAround(program, visit.element, anchor);
+  };
+  return closes(left, right) || closes(right, left) || around(left, right) || around(right, left);
 }
 
 /**
@@ -887,13 +924,13 @@ function holdsWriter(reading: Reading, program: Program, writer: Element, elemen
  * whatever their reads: one write signal may write several names, a variable command's or a completion's outputs, and
  * fire every Conditional reading any of them in one batch (#211); unless they are one contest (`contested`), whose
  * order the input's ranking states, two anchored in distinct regions of a block stopping at the join closing it
- * (`joinBetween`, #163), and against themselves when open twice at once (`againstItself`). Every walk arms
+ * (`joinBetween`, #163), and against themselves when open twice at once (`againstItself`); never two that cannot be
+ * pending together (`pendingApart`), which no write wakes both. Every walk arms
  * every Conditional once its unit writes (`closureWalk`), so two writing units beside a writing Conditional path
  * conflict: a conservative bound. The releases one write queues after its firings run the same way (A5): each wake a
  * write may cause (`writeWakes`) is held against the writer's continuation, unless it is the release of an element that
  * cannot hold while the writer runs (`closedAt`, `holdsWriter`), and the release of a held occurrence of `element`
- * against a second occurrence of itself and every other wake, except one a held `element` keeps from waiting: it holds
- * its solitary level's one token (`closedAt`). A released occurrence begins as its arrival would, so its path
+ * against a second occurrence of itself and every other wake `pendingApart` does not exclude. A released occurrence begins as its arrival would, so its path
  * follows what follows that arrival: a Multi-Instance body's completion, a handler's run's advance and its thrower's
  * resumption (`beyond`).
  */
@@ -921,12 +958,11 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
   const together = (left: Visit) => (right: Visit): boolean =>
     visitKey(left) !== visitKey(right) && !contested(reading, program, left, right);
   const owned = [...catching(conditional, element), ...(mayHold(program, element) ? [toRelease(element)] : [])];
-  const apart = (visit: Visit, other: Visit): boolean => visit.tag === VisitTag.Released && closedAt(reading, program, element, other);
   const wakes = [...conditionalCatches(program), ...releasable(program)];
   const rivals = (): string | null => firstOf(owned, (visit) => {
     const wake = pathOf(reading, program, [visit]);
     return againstItself(reading, program, visit) ??
-      firstOf(wakes.filter((other) => together(visit)(other) && !apart(visit, other)), (other) => {
+      firstOf(wakes.filter((other) => together(visit)(other) && !pendingApart(reading, program, visit, other)), (other) => {
         const join = joinBetween(program, visit, other);
         return join === null ? conflict(program, wake, pathOf(reading, program, [other]))
           : conflict(program, checkedWalk(reading, program, stoppingAt(join), [visit]), checkedWalk(reading, program, stoppingAt(join), [other]));

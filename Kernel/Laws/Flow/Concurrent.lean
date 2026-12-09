@@ -633,17 +633,40 @@ def ClosedRelease (program : Program) (writer : Element) (visit : Visit) : Prop 
     (Solitary program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated program element) ∧
       Ancestor program writer element))
 
-/-- A held occurrence's release beside a wake that cannot wait while it holds: the held element keeps its solitary
-level's one token (`ClosedAt`). -/
-def ReleasedApart (program : Program) (visit other : Visit) : Prop :=
-  ∃ held, visit = .released held ∧ ClosedAt program held other
+/-- At most one occurrence of `element` stands at a time, and while it is held nothing in it or on it is open: no two of
+its occurrences are open at once (`RunsTwice`), and it holds no looping instance apart from its body, whose boundaries
+are armed while an instance is held. -/
+def HoldsAlone (program : Program) (element : Element) : Prop :=
+  ¬ RunsTwice program element ∧ ¬ ((element.envelope?).bind (·.multiInstance) ≠ none ∧ Associated program element)
+
+/-- The release of a held element that holds alone (`HoldsAlone`) beside a wake hanging at it or inside it: a held
+occurrence has armed no boundary and entered no interior, which its release does (BPMN 2.0.2 §10.4.2). -/
+def ReleasedAround (program : Program) (visit other : Visit) : Prop :=
+  ∃ held anchor, visit = .released held ∧ HoldsAlone program held ∧ AnchorOf program other anchor ∧
+    (anchor.header.id = held.header.id ∨ Ancestor program anchor held)
+
+/-- Two wakes that can never be pending together, so that no write wakes both, whatever names it writes: either's
+anchor, which holds its level's token while it is pending, closes the other (`ClosedAt`), an Event Sub-Process start
+holding no token; or one is a release beside a wake at or inside its held element (`ReleasedAround`). -/
+def PendingApart (program : Program) (left right : Visit) : Prop :=
+  (∃ anchor, (∀ element, left ≠ .enters element) ∧ AnchorOf program left anchor ∧ ClosedAt program anchor right) ∨
+  (∃ anchor, (∀ element, right ≠ .enters element) ∧ AnchorOf program right anchor ∧ ClosedAt program anchor left) ∨
+  ReleasedAround program left right ∨ ReleasedAround program right left
+
+theorem PendingApart.symm {program : Program} {left right : Visit} (apart : PendingApart program left right) :
+    PendingApart program right left := by
+  rcases apart with closes | closes | around | around
+  · exact .inr (.inl closes)
+  · exact .inl closes
+  · exact .inr (.inr (.inr around))
+  · exact .inr (.inr (.inl around))
 
 /-- The units one write wakes together (`Kernel.Feature.Subscriptions.offerWrites` and the releases queued after its
 firings): the writer's continuation against each wake its write may cause (`WriteWakes`) whose first visit does not
 remove it and that is no release closed at the writer, an Event Sub-Process's entered children against the same, a
 writing boundary's path against the wakes its write may cause, and the wakes the writer holds (`Owns`) against every
-other wake some write may cause in another contest, two anchored in distinct regions of a block stopping at its join
-(`pathTo`), and against a second open occurrence of themselves. -/
+other wake some write may cause in another contest that may be pending beside it (`PendingApart`), two anchored in
+distinct regions of a block stopping at its join (`pathTo`), and against a second open occurrence of themselves. -/
 inductive WritePair (program : Program) (writer : Element) : Account → Account → Prop where
   | continuation {visit : Visit} :
       ((Written program writer).names ≠ [] ∨ (Written program writer).all = true) →
@@ -664,10 +687,10 @@ inductive WritePair (program : Program) (writer : Element) : Account → Account
   | itself {visit : Visit} {holder : ElementId} : Owns program writer visit → Holder program visit holder →
       WritePair program writer (itselfAt program visit) (itselfAt program visit)
   | rivals {visit other : Visit} : Owns program writer visit → Wakeable program other →
-      Together program visit other → ¬ ReleasedApart program visit other → (∀ join, ¬ CrossRegion program visit other join) →
+      Together program visit other → ¬ PendingApart program visit other → (∀ join, ¬ CrossRegion program visit other join) →
       WritePair program writer ((pathFrom (· = visit)).account program) ((pathFrom (· = other)).account program)
   | rivalsClosed {visit other : Visit} {join : ElementId} : Owns program writer visit →
-      Wakeable program other → Together program visit other → ¬ ReleasedApart program visit other →
+      Wakeable program other → Together program visit other → ¬ PendingApart program visit other →
       CrossRegion program visit other join →
       WritePair program writer ((pathTo join (· = visit)).account program) ((pathTo join (· = other)).account program)
 
