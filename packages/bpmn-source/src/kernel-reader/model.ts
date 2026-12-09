@@ -169,6 +169,18 @@ export function itemName(element: ElementRecord): string {
 export const isUnboundReference = (element: ElementRecord): boolean =>
   element.$type === "bpmn:DataObjectReference" && reference(element, "dataObjectRef", "bpmn:DataObject") === null;
 
+/**
+ * The Data Store an item-aware element stands for (`ItemDecl.dataStore`), `null` for one that is neither a Data Store
+ * nor a Data Store Reference: a Data Store's own identifier, a reference's `dataStoreRef`, which is where data flowing
+ * through the reference flows (BPMN 2.0.2 §10.4.2), and no identifier for a reference that names none.
+ */
+export function dataStoreOf(element: ElementRecord): KernelJson {
+  if (element.$type === "bpmn:DataStore") return { store: requireId(element) };
+  if (element.$type !== "bpmn:DataStoreReference") return null;
+  const store = reference(element, "dataStoreRef", "bpmn:DataStore");
+  return { store: store === null ? null : requireId(store) };
+}
+
 /** A resolved reference of the expected BPMN type; a reference to another type is malformed source. */
 export function reference(owner: ElementRecord, key: string, expectedType: string): ElementRecord | null {
   const target = asElement(owner[key]);

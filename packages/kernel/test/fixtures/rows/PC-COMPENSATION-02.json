@@ -1992,7 +1992,8 @@
       },
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "Property_TravelDetails",
@@ -2003,7 +2004,8 @@
       },
       "collection": null,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     }
   ],
   "deploymentFacts": []

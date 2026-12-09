@@ -2,7 +2,8 @@ import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { parseJuel } from "./juel.js";
 import {
-  ReadRefusal, ReadRefusalCode, isUnboundReference, itemName, list, namespaceOf, optionalId, reference, requireId, text,
+  ReadRefusal, ReadRefusalCode, dataStoreOf, isUnboundReference, itemName, list, namespaceOf, optionalId, reference, requireId,
+  text,
 } from "./model.js";
 import type { ReadContext } from "./model.js";
 import {
@@ -348,6 +349,7 @@ export const itemDecl = (element: ElementRecord): KernelJson => ({
   collection: element.$type === "bpmn:Property" ? null : element.isCollection === true,
   unboundReference: false,
   unassociated: false,
+  dataStore: null,
 });
 
 /**
@@ -370,6 +372,14 @@ const unboundDecl = (element: ElementRecord): KernelJson => ({
   ...(itemDecl(element) as Readonly<Record<string, KernelJson>>), collection: null, unboundReference: true,
 });
 
+/**
+ * A Data Store or Data Store Reference declared in its own name (`itemName`) with the Data Store it stands for
+ * (`dataStoreOf`); neither has an `isCollection` (`Semantic.xsd`, `tDataStore`, `tDataStoreReference`).
+ */
+const storeDecl = (element: ElementRecord): KernelJson => ({
+  ...(itemDecl(element) as Readonly<Record<string, KernelJson>>), collection: null, dataStore: dataStoreOf(element),
+});
+
 /** The item-aware elements an element's Data Associations and its loop's data references name, where `itemName` reads them. */
 const namedItems = (element: ElementRecord): ElementRecord[] => {
   const associations = [...list(element, "dataInputAssociations"), ...list(element, "dataOutputAssociations")];
@@ -387,11 +397,13 @@ const namedItems = (element: ElementRecord): ElementRecord[] => {
  * and a triggered catch Event's Data Outputs are left to their records (`ReceiveWork.dataOutputs`,
  * `Subscription.dataOutputs`), which carry them. A Data Object Reference without its Data Object that a Data
  * Association end or a loop's data reference names is declared in its own name as unbound, which `itemName` gives it,
- * and an Activity's Data Input or Output no association or loop reference binds is marked so (`unassociatedData`).
+ * a Data Store or Data Store Reference such an end names in its own name with its Data Store (`storeDecl`), and an
+ * Activity's Data Input or Output no association or loop reference binds is marked so (`unassociatedData`).
  */
 export function processDeclarations(process: ElementRecord): KernelJson[] {
   const found: ElementRecord[] = [];
   const unbound = new Map<string, ElementRecord>();
+  const stores = new Map<string, ElementRecord>();
   const unassociated = new Set<ElementRecord>();
   const specification = (owner: ElementRecord, outputs: boolean): void => {
     const io = asElement(owner.ioSpecification) ?? {};
@@ -402,7 +414,10 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
     for (const element of list(owner, "flowElements")) {
       const type = String(element.$type);
       if (type === "bpmn:DataObject") found.push(element);
-      for (const named of namedItems(element)) if (isUnboundReference(named)) unbound.set(requireId(named), named);
+      for (const named of namedItems(element)) {
+        if (isUnboundReference(named)) unbound.set(requireId(named), named);
+        if (dataStoreOf(named) !== null) stores.set(requireId(named), named);
+      }
       if (element.ioSpecification !== undefined) specification(element, type !== "bpmn:ReceiveTask");
       if (element.ioSpecification !== undefined && type !== "bpmn:ReceiveTask") for (const item of unassociatedData(element)) unassociated.add(item);
       const loop = asElement(element.loopCharacteristics);
@@ -417,7 +432,9 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
   container(process);
   const declared = (element: ElementRecord): KernelJson =>
     unassociated.has(element) ? { ...(itemDecl(element) as Readonly<Record<string, KernelJson>>), unassociated: true } : itemDecl(element);
-  return [...found.map((element) => [element, declared(element)] as const), ...[...unbound.values()].map((element) => [element, unboundDecl(element)] as const)]
+  return [...found.map((element) => [element, declared(element)] as const),
+    ...[...unbound.values()].map((element) => [element, unboundDecl(element)] as const),
+    ...[...stores.values()].map((element) => [element, storeDecl(element)] as const)]
     .sort(([left], [right]) => compareIds(requireId(left), requireId(right))).map(([, decl]) => decl);
 }
 

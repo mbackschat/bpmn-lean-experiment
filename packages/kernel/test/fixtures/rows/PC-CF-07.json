@@ -1362,7 +1362,8 @@
       "itemRef": null,
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "archive_out",
@@ -1370,7 +1371,8 @@
       "itemRef": null,
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "assess_in",
@@ -1378,7 +1380,8 @@
       "itemRef": null,
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "assess_out",
@@ -1386,7 +1389,8 @@
       "itemRef": null,
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "decision",
@@ -1394,7 +1398,8 @@
       "itemRef": null,
       "collection": null,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "receipt",
@@ -1402,7 +1407,8 @@
       "itemRef": null,
       "collection": null,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "summary",
@@ -1410,7 +1416,8 @@
       "itemRef": null,
       "collection": null,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     }
   ],
   "deploymentFacts": []

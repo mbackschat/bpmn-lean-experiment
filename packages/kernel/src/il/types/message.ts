@@ -47,6 +47,17 @@ export interface MessageTrigger {
 }
 
 /**
+ * The Data Store an item declaration stands for (BPMN 2.0.2 §10.4.2, Tables 10.55 and 10.56): `store` is the
+ * identifier of the root Data Store, the declared element's own for a Data Store and its `dataStoreRef` for a Data
+ * Store Reference, `null` for a reference that names none. Data flowing into or out of a reference flows into or out of
+ * its Data Store, whose data persists beyond the Process, which no instance variable holds. A record rather than a
+ * nullable string inside a nullable field, whose two `null`s the wire would not tell apart.
+ */
+export interface DataStoreRef {
+  readonly store: string | null; // guard-exception(19): refused whole with its holder (`data.store`).
+}
+
+/**
  * An ItemAwareElement's declaration (BPMN 2.0.2 §10.4.1): a Data Object, Property, Data Input or Data Output, its
  * `name`, which a catch Event's Data Output Association reads it by, its `itemSubjectRef` ItemDefinition and its own
  * `isCollection`, `null` for a Property, which has none (`Semantic.xsd`, `tProperty`). Admission refuses an
@@ -69,6 +80,11 @@ export interface ItemDecl {
    * (`data.ioUnassociated`).
    */
   readonly unassociated: boolean;
+  /**
+   * A Data Store or a Data Store Reference, declared in its own name where a Data Association end or a loop names it;
+   * admission refuses it (`data.store`).
+   */
+  readonly dataStore: DataStoreRef | null;
 }
 
 export interface EffectBinding { readonly protocol: string; readonly operation: string; }

@@ -1240,7 +1240,8 @@
       "itemRef": null,
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "Property_UnderwritingOutcome",
@@ -1248,7 +1249,8 @@
       "itemRef": null,
       "collection": null,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     }
   ],
   "deploymentFacts": []

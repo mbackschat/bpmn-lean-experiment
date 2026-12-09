@@ -570,6 +570,19 @@ export const rows: readonly Row[] = [
     mutate: declares({ ...itemDecl("Ref"), collection: null, unboundReference: true }),
     control: declares({ ...itemDecl("Ref"), collection: null }),
   },
+  // BPMN 2.0.2 §10.4.2: a Data Store's data persists beyond the Process, which no instance variable holds.
+  {
+    code: "data.store",
+    description: "a Data Store Reference that references no Data Store, which an association reads",
+    mutate: declares({ ...itemDecl("Ref"), collection: null, dataStore: { store: null } }),
+    control: declares({ ...itemDecl("Ref"), collection: null }),
+  },
+  {
+    code: "data.store",
+    description: "a Data Store Reference to a Data Store, refused before its isCollection is compared",
+    mutate: declares({ ...itemDecl("Ref", itemRef("Order", true)), dataStore: { store: "Db" } }),
+    control: declares({ ...itemDecl("Ref", itemRef("Order", true)), collection: true }),
+  },
   // BPMN 2.0.2 §10.4.2: no Data Association fills an unassociated Data Input nor reads an unassociated Data Output.
   {
     code: "data.ioUnassociated",

@@ -230,7 +230,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["DataStore.itemSubjectRef", typing(TypingContract.ItemDefinition)],
   ["DataStore.name", inert(InertGroup.Name)],
   ["DataStoreReference.dataState", typing(TypingContract.NonOperational)],
-  ["DataStoreReference.dataStoreRef", refused],
+  ["DataStoreReference.dataStoreRef", consumed],
   ["DataStoreReference.id", consumed],
   ["DataStoreReference.itemSubjectRef", typing(TypingContract.ItemDefinition)],
   ["DataStoreReference.name", consumed],

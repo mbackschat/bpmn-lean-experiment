@@ -1,13 +1,10 @@
 /**
- * A Data Association end the reader carries is an item the program declares, or the source is refused. A Data Store
- * persists beyond the Process (BPMN 2.0.2 §10.4.2, `BPMN-2.0.2.md:6397-6399`), so no end of an association may reach
- * the instance's variables by the id of a Data Store or of a Data Store Reference. An end the program does not declare
- * passes admission (`Kernel.Admission.Data.itemReference` admits an undeclared name), and the kernel then runs the
- * association as a variable of that name. The reader refuses a Data Store Reference naming a Data Store
- * (`DataStoreReference.dataStoreRef`), which leaves the unbound reference and the Data Store itself.
- *
- * A fix may refuse the source here or carry the end as an unbound declaration, the form admission refuses
- * (`ItemDecl.unboundReference`, as for a Data Object Reference that references no Data Object).
+ * A Data Association end the reader carries is an item the program declares. A Data Store persists beyond the Process
+ * (BPMN 2.0.2 §10.4.2, `BPMN-2.0.2.md:6397-6399`), so no end of an association may reach the instance's variables by the
+ * id of a Data Store or of a Data Store Reference: an end the program does not declare passes admission
+ * (`Kernel.Admission.Data.itemReference` admits an undeclared name), and the kernel would run the association as a
+ * variable of that name. Every such end is declared with the Data Store it stands for (`ItemDecl.dataStore`), the root
+ * Data Store's identifier or none for a reference that names none, which admission refuses (`data.store`).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -53,20 +50,22 @@ function associationEnds(program: Json): string[] {
   return [...names];
 }
 
-const stores: ReadonlyArray<readonly [string, string, string, string]> = [
-  ["a Data Store Reference that references no Data Store", "", `<bpmn:dataStoreReference id="Store"/>`, "Store"],
+const stores: ReadonlyArray<readonly [string, string, string, string | null]> = [
+  ["a Data Store Reference that references no Data Store", "", `<bpmn:dataStoreReference id="Store"/>`, null],
+  ["a Data Store Reference that references a Data Store", `<bpmn:dataStore id="Db"/>`,
+    `<bpmn:dataStoreReference id="Store" dataStoreRef="Db"/>`, "Db"],
   ["a Data Store", `<bpmn:dataStore id="Store"/>`, "", "Store"],
 ];
 
-for (const [description, roots, declaration, end] of stores) {
-  test(`a Data Association ending at ${description} is refused or carried as an unbound declaration`, async () => {
-    const result = await read(through(roots, declaration, end));
-    if (result.kind === "refused") return;
-    const program = result.program as Json;
-    assert.deepEqual(associationEnds(program), [end]);
-    const declared = (program.declarations as Json[]).find((decl) => decl.id === end);
-    assert.equal(declared?.unboundReference, true,
-      `${end} is read as a variable name the program does not declare: ${JSON.stringify(declared)}`);
+for (const [description, roots, declaration, store] of stores) {
+  test(`a Data Association ending at ${description} is read with its end declared as that Data Store`, async () => {
+    const result = await read(through(roots, declaration, "Store"));
+    assert.equal(result.kind, "read", JSON.stringify(result));
+    const program = (result as Extract<KernelRead, { kind: "read" }>).program as Json;
+    assert.deepEqual(associationEnds(program), ["Store"]);
+    const declared = (program.declarations as Json[]).find((decl) => decl.id === "Store");
+    assert.deepEqual(declared?.dataStore, { store },
+      `Store is read as a variable name the program does not declare as a Data Store: ${JSON.stringify(declared)}`);
   });
 }
 
@@ -84,5 +83,13 @@ for (const [description, declaration, unbound] of controls) {
     const declared = (program.declarations as Json[]).find((decl) => decl.id === (unbound ? "Ref" : "Obj"));
     assert.equal(end, unbound ? "Ref" : "Obj");
     assert.equal(declared?.unboundReference, unbound);
+    assert.equal(declared?.dataStore, null);
   });
 }
+
+test("a Data Store Reference to a Data Store that no Data Association or loop names declares nothing", async () => {
+  const result = await read(definitions(`<bpmn:dataStore id="Db"/>`, `<bpmn:dataStoreReference id="Store" dataStoreRef="Db"/>
+  <bpmn:startEvent id="S"/><bpmn:endEvent id="E"/><bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="E"/>`));
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  assert.deepEqual(((result as Extract<KernelRead, { kind: "read" }>).program as Json).declarations, []);
+});

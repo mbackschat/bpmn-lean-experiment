@@ -54,7 +54,7 @@ export {
   definitionRefEligibleFor, type ProgramIdentity,
 } from "./types/reference.js";
 export { assertNever };
-export type { CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
+export type { CorrelationCriterion, DataStoreRef, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
 export { itemRefEquals } from "./types/message.js";
 export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {

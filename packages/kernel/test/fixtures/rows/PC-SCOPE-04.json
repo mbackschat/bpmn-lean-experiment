@@ -1562,7 +1562,8 @@
           "itemRef": null,
           "collection": false,
           "unboundReference": false,
-          "unassociated": false
+          "unassociated": false,
+          "dataStore": null
         },
         {
           "id": "Input_TaskSummary",
@@ -1570,7 +1571,8 @@
           "itemRef": null,
           "collection": false,
           "unboundReference": false,
-          "unassociated": false
+          "unassociated": false,
+          "dataStore": null
         },
         {
           "id": "Output_ProcessDecision",
@@ -1578,7 +1580,8 @@
           "itemRef": null,
           "collection": false,
           "unboundReference": false,
-          "unassociated": false
+          "unassociated": false,
+          "dataStore": null
         },
         {
           "id": "Output_TaskDecision",
@@ -1586,7 +1589,8 @@
           "itemRef": null,
           "collection": false,
           "unboundReference": false,
-          "unassociated": false
+          "unassociated": false,
+          "dataStore": null
         }
       ]
     }
@@ -1601,7 +1605,8 @@
       "itemRef": null,
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "Input_FinalReviewDecision",
@@ -1609,7 +1614,8 @@
       "itemRef": null,
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "Output_CallDecision",
@@ -1617,7 +1623,8 @@
       "itemRef": null,
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "Output_FinalReviewReceipt",
@@ -1625,7 +1632,8 @@
       "itemRef": null,
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "Property_DueDiligenceDecision",
@@ -1633,7 +1641,8 @@
       "itemRef": null,
       "collection": null,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "Property_InternalNote",
@@ -1641,7 +1650,8 @@
       "itemRef": null,
       "collection": null,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "Property_OnboardingReceipt",
@@ -1649,7 +1659,8 @@
       "itemRef": null,
       "collection": null,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "Property_SupplierSummary",
@@ -1657,7 +1668,8 @@
       "itemRef": null,
       "collection": null,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     }
   ],
   "deploymentFacts": []

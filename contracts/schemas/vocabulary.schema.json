@@ -578,6 +578,7 @@
         "data.itemInaccessible",
         "data.objectReferenceUnbound",
         "data.scopedItem",
+        "data.store",
         "decision.blankOutput",
         "decision.duplicateId",
         "decision.expressionLanguage",

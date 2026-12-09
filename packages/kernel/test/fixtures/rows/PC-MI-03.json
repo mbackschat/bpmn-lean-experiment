@@ -1523,7 +1523,8 @@
       },
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "DataInput_Recipients",
@@ -1534,7 +1535,8 @@
       },
       "collection": true,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "DataObject_Recipients",
@@ -1545,7 +1547,8 @@
       },
       "collection": true,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "InputDataItem_Recipient",
@@ -1556,7 +1559,8 @@
       },
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     }
   ],
   "deploymentFacts": []

@@ -138,6 +138,7 @@ import {
   type ParameterScript,
   type MappingSource,
   type VariableCopy,
+  type DataStoreRef,
   type ItemDecl,
   type ItemRef,
   type MultiInstance,
@@ -311,8 +312,11 @@ const messageTrigger = struct<MessageTrigger>("MessageTrigger", {
   itemRef: option(itemRef),
 });
 
+const dataStoreRef = struct<DataStoreRef>("DataStoreRef", { store: option(string) });
+
 const itemDecl = struct<ItemDecl>("ItemDecl", {
   id: string, name: option(string), itemRef: option(itemRef), collection: option(bool), unboundReference: bool, unassociated: bool,
+  dataStore: option(dataStoreRef),
 });
 
 const qName = struct<QName>("QName", { namespace: option(string), localName: string });

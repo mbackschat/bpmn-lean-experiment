@@ -433,7 +433,7 @@ def startInterrupts (start : Subscription) (declared : Bool) : Bool := declared 
 -- subscriptions structurally, as `startConditions` compares predicates; none holds a `Float` (a `Value.double` keeps its bits).
 deriving instance Repr for CycleDialect, TimerSchedule, TimerTrigger, ItemRef, CorrelationCriterion, MessageTrigger,
   QName, SignalTrigger, ConditionTrigger, ErrorTrigger, EscalationTrigger, UnlistedTrigger, Trigger, MappingDialect,
-  ParameterScript, ParameterEntry, ParameterNode, MappingSource, Mapping, ItemDecl, Subscription
+  ParameterScript, ParameterEntry, ParameterNode, MappingSource, Mapping, DataStoreRef, ItemDecl, Subscription
 
 /-- An Event Sub-Process's start subscription, which its kind carries (`ScopeKind.eventSubProcess`) and the run reads
 (`Kernel.Feature.Scopes.eventStart`), is the subscription of one of its start Events, `starts`, which admission reads

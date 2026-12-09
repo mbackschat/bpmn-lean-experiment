@@ -244,17 +244,17 @@ test("a process's ItemAwareElements are declared with their ItemDefinitions, a R
   const single = { id: "Single", isCollection: false };
   const many = { id: "Many", isCollection: true };
   assert.deepEqual(p.declarations, [
-    { id: "Bare", name: null, itemRef: null, collection: false, unboundReference: false, unassociated: false },
-    { id: "Ins", name: null, itemRef: many, collection: true, unboundReference: false, unassociated: false },
-    { id: "Item", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false },
-    { id: "Obj", name: null, itemRef: many, collection: true, unboundReference: false, unassociated: false },
-    { id: "Prop", name: null, itemRef: single, collection: null, unboundReference: false, unassociated: false },
-    { id: "SObj", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false },
-    { id: "SProp", name: null, itemRef: null, collection: null, unboundReference: false, unassociated: false },
-    { id: "UOut", name: "out", itemRef: single, collection: false, unboundReference: false, unassociated: false },
+    { id: "Bare", name: null, itemRef: null, collection: false, unboundReference: false, unassociated: false, dataStore: null },
+    { id: "Ins", name: null, itemRef: many, collection: true, unboundReference: false, unassociated: false, dataStore: null },
+    { id: "Item", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false, dataStore: null },
+    { id: "Obj", name: null, itemRef: many, collection: true, unboundReference: false, unassociated: false, dataStore: null },
+    { id: "Prop", name: null, itemRef: single, collection: null, unboundReference: false, unassociated: false, dataStore: null },
+    { id: "SObj", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false, dataStore: null },
+    { id: "SProp", name: null, itemRef: null, collection: null, unboundReference: false, unassociated: false, dataStore: null },
+    { id: "UOut", name: "out", itemRef: single, collection: false, unboundReference: false, unassociated: false, dataStore: null },
   ]);
-  assert.deepEqual(element(p, "R").activity.payload.work.receive.payload.dataOutputs, [{ id: "ROut", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false }]);
-  assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs, [{ id: "COut", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false }]);
+  assert.deepEqual(element(p, "R").activity.payload.work.receive.payload.dataOutputs, [{ id: "ROut", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false, dataStore: null }]);
+  assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs, [{ id: "COut", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false, dataStore: null }]);
 });
 
 test("an Activity's Data Input or Output no Data Association or loop reference binds is declared unassociated", async () => {
@@ -776,7 +776,7 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
   const timer = element(p, "W").event.payload;
   assert.deepEqual([timer.role.catch.subscription.trigger.timer.payload.exclusive, timer.envelope.retryCycles], [true, ["R5/PT1M"]]);
   assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs,
-    [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false, unboundReference: false, unassociated: false }]);
+    [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false, unboundReference: false, unassociated: false, dataStore: null }]);
 });
 
 // BpmnParseUtil.java:152-215: a holder of several child elements is a deployment error CIB raises, so it is carried for
