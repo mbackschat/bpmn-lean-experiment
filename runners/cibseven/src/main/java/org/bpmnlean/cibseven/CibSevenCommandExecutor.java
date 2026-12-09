@@ -392,8 +392,13 @@ final class CibSevenCommandExecutor {
         // The continuation a delivered result reaches failed inside the job, which CIB retains with one retry fewer:
         // CIB-EXT-0026's reading runs it as a technical failure until its incident opens.
         CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+        // Without the profile's incident creation the failing job's lifecycle is not CIB-EXT-0026's, so the scenario
+        // must declare it rather than answer a rollback no cibseven profile selects.
+        if (!incidentsEnabled) {
+          throw new IllegalStateException("A delivered result's failing continuation needs the scenario's options.incidents", failure);
+        }
         var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
-        if (!incidentsEnabled || failed == null || failed.getRetries() != initialRetries - 1) {
+        if (failed == null || failed.getRetries() != initialRetries - 1) {
           throw failure;
         }
         // The rolled-back run consumed the armed result; each rerun answers with the same delivered result.

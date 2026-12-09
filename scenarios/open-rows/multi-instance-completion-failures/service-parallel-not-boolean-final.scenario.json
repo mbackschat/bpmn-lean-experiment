@@ -110,6 +110,11 @@
       }
     }
   ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
   "provenance": {
     "normativeRefs": [
       "BPMN 2.0.2 \u00a710.3.8",
