@@ -437,7 +437,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
       -- publishes generation 2).
       match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item.element) detail.retries
         state.logicalTimeMs with
-      -- dynamic-only(mechanism PLAN:J): the run's due time counts from the input's logical time
+      -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
       | none => .error (.unsupported "job-retry-due")
       | some (retries, dueMs) =>
       let detail := { detail with retries := some retries, dueMs := dueMs.or detail.dueMs }

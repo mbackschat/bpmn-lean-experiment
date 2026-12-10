@@ -482,7 +482,7 @@ export function unranked(): readonly [number, number] {
  */
 export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Result<Issuer | null> {
   if (ctx.issuer === null || behind) return committed(null);
-  // dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the unit depends on the run's data and order
+  // dynamic-only(mechanism CIB-LIM-0091): whether a closure crossed a boundary before the unit depends on the run's data and order
   if (crossed(ctx.program, state)) return failed(FailureTag.Unsupported, "issuer-after-async-boundary");
   return committed(ctx.issuer);
 }

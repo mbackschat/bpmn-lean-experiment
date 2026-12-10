@@ -20,7 +20,7 @@ import { crossed, failedRun, itemDetailOf, retryCycleOf, type Ctx, type Hooks } 
  */
 export function deferred(program: Program, state: State, outcome: Outcome): Outcome {
   if (outcome.ok) return outcome;
-  // dynamic-only(mechanism PLAN:J): whether a closure fails after it crossed a boundary depends on the run's data and order
+  // dynamic-only(mechanism CIB-LIM-0139): whether a closure fails after it crossed a boundary depends on the run's data and order
   const demoted: Outcome = crossed(program, state) ? failed(FailureTag.Unsupported, "async-boundary-failure") : outcome;
   const failure = outcome.failure;
   switch (failure.tag) {
@@ -82,7 +82,7 @@ export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: () 
 export function jobFailure(hooks: Hooks, ctx: Ctx, data: TimerInput, state: State): Outcome {
   const fail = (item: OpenItem, retries: number | null): Outcome => {
     const run = failedRun(ctx.program.options.defaultJobRetries, retryCycleOf(ctx.program, item.element), retries, state.logicalTimeMs);
-    // dynamic-only(mechanism PLAN:J): the run's due time counts from the input's logical time
+    // dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
     if (run === null) return failed(FailureTag.Unsupported, "job-retry-due");
     return hooks.setJobRetries(ctx, item, run[0], run[1], state);
   };

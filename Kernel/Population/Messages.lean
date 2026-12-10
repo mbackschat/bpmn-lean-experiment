@@ -127,13 +127,13 @@ reaches (`correlateAll`), or variables set locally or on the triggered scope. Re
 form decides what the rest of the publication means. -/
 def publicationFormRefusal (publication : Publication) : Option Failure :=
   if publication.cardinality == .all then
-    -- dynamic-only(mechanism PLAN:H2): a command, which no admission sees; correlating every receiver needs a reviewed contract
+    -- dynamic-only(mechanism PLAN:H3): a command, which no admission sees; correlating every receiver needs a reviewed contract
     some (.unsupported "publication-correlate-all")
   else if !publication.localVariables.isEmpty then
-    -- dynamic-only(mechanism PLAN:H2): a command, which no admission sees; a publication's local variables are H2's
+    -- dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a publication's local variables are H3's
     some (.unsupported "publication-variables-local")
   else if !publication.triggeredScopeVariables.isEmpty then
-    -- dynamic-only(mechanism PLAN:H2): a command, which no admission sees; a triggered scope's variables are H2's
+    -- dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a triggered scope's variables are H3's
     some (.unsupported "publication-variables-triggered-scope")
   else none
 

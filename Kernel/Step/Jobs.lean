@@ -22,7 +22,7 @@ unchanged. The kernel's one reader of a `SemanticCause`. -/
 def deferred (program : Program) (state : State) (outcome : Outcome) : Outcome :=
   match outcome with
   | .error (.rolledBack _) | .error (.semanticFailure .model _) =>
-    -- dynamic-only(mechanism PLAN:J): whether a closure fails after it crossed a boundary depends on the run's data and order
+    -- dynamic-only(mechanism CIB-LIM-0139): whether a closure fails after it crossed a boundary depends on the run's data and order
     if crossed program state then .error (.unsupported "async-boundary-failure") else outcome
   -- A request is no outcome yet: the host answers it and runs the input again, whose outcome this then reads.
   | .error (.semanticFailure .invariant _) | .error (.rejected _ _) | .error (.unsupported _) | .error (.request _)
@@ -46,7 +46,7 @@ its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`). -/
 def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (state : State) : Outcome :=
   let fail (item : OpenItem) (retries : Option Nat) : Outcome :=
     match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item.element) retries state.logicalTimeMs with
-    -- dynamic-only(mechanism PLAN:J): the run's due time counts from the input's logical time
+    -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
     | none => .error (.unsupported "job-retry-due")
     | some (left, dueMs) => hooks.setJobRetries ctx item left dueMs state
   match itemDetail? ctx state data.occurrence (·.job), itemDetail? ctx state data.occurrence (·.timer) with

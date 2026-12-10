@@ -252,7 +252,7 @@ def Ctx.recordedIssuer (ctx : Ctx) (state : State) (behind : Bool) : Except Fail
   | none => .ok none
   | some issuer =>
     if behind then .ok none
-    -- dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the unit depends on the run's data and order
+    -- dynamic-only(mechanism CIB-LIM-0091): whether a closure crossed a boundary before the unit depends on the run's data and order
     else if crossed ctx.program state then .error (.unsupported "issuer-after-async-boundary")
     else .ok (some issuer)
 

@@ -269,14 +269,14 @@ function startFor(
  * form decides what the rest of the publication means.
  */
 export function publicationFormRefusal(publication: Publication): Failure | null {
-  // dynamic-only(mechanism PLAN:H2): a command, which no admission sees; correlating every receiver needs a reviewed contract
+  // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; correlating every receiver needs a reviewed contract
   if (publication.cardinality === PublicationCardinality.All) return { tag: FailureTag.Unsupported, code: "publication-correlate-all" };
   if (publication.localVariables.length > 0) {
-    // dynamic-only(mechanism PLAN:H2): a command, which no admission sees; a publication's local variables are H2's
+    // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a publication's local variables are H3's
     return { tag: FailureTag.Unsupported, code: "publication-variables-local" };
   }
   if (publication.triggeredScopeVariables.length > 0) {
-    // dynamic-only(mechanism PLAN:H2): a command, which no admission sees; a triggered scope's variables are H2's
+    // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a triggered scope's variables are H3's
     return { tag: FailureTag.Unsupported, code: "publication-variables-triggered-scope" };
   }
   return null;

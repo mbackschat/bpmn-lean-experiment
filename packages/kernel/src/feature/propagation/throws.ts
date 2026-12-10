@@ -266,7 +266,7 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
   if (!variables.ok) return failedWith(variables.failure);
   const address = thrownAddress(ctx, context, record);
   if (!address.ok) return failedWith(address.failure);
-  // dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the throw depends on the run's data and order
+  // dynamic-only(mechanism CIB-LIM-0139): whether a closure crossed a boundary before the throw depends on the run's data and order
   if (crossed(ctx.program, state)) return failed(FailureTag.Unsupported, "signal-after-async-boundary");
   const issuer = ctxRecordedIssuer(ctx, state, record.asynchronous);
   if (!issuer.ok) return failedWith(issuer.failure);

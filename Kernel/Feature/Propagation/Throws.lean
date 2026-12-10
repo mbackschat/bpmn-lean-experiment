@@ -125,7 +125,7 @@ def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (ori
   let businessKey ← ctx.evaluateBusinessKey context "signal-business-key-type" record.businessKey
   let variables ← signalPayload ctx context (state.visible ctx.program occurrence.scope) record
   let address ← thrownAddress ctx context record
-  -- dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the throw depends on the run's data and order
+  -- dynamic-only(mechanism CIB-LIM-0139): whether a closure crossed a boundary before the throw depends on the run's data and order
   if crossed ctx.program state then .error (.unsupported "signal-after-async-boundary")
   let issuer ← ctx.recordedIssuer state record.asynchronous
   let fired := (ownReceivers ctx state address).foldl (fun state item =>

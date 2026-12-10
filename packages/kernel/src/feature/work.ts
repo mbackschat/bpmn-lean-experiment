@@ -813,7 +813,7 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
       // publishes generation 2).
       const run = failedRun(
         ctx.program.options.defaultJobRetries, retryCycleOf(ctx.program, item.element), detail.retries, state.logicalTimeMs);
-      // dynamic-only(mechanism PLAN:J): the run's due time counts from the input's logical time
+      // dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
       if (run === null) return failed(FailureTag.Unsupported, "job-retry-due");
       const [retries, dueMs] = run;
       const next = { ...detail, retries, dueMs: dueMs ?? detail.dueMs };
