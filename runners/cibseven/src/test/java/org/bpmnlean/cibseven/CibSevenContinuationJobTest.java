@@ -90,6 +90,22 @@ public class CibSevenContinuationJobTest {
     assertEquals(List.of("Each:1", "Each:2"), names(states(result).getFirst()));
   }
 
+  /**
+   * The body's job runs both instances' delegates; the second's technical failure fails the job, which CIB records
+   * (CIB-EXT-0026): the start commits with the body's job standing, one retry fewer, where the kernel answers
+   * `unsupported` (CIB-LIM-0145).
+   */
+  @Test
+  public void recordsAFailedReleaseOfABodysJobAsCibsJobExecutorDoes() throws Exception {
+    var result =
+        run(WITNESSES + "multi-instance-body-failure.scenario.json", CibEffectExecutionSchedule.INCIDENT_REPORT_RETRY_SUCCESS);
+    var start = result.get("trace").get(1);
+    assertEquals("start", start.get("commandId").asText());
+    assertEquals("committed", start.get("outcome").asText());
+    assertEquals(List.of("job"), details(result, "Notify"));
+    assertEquals("job", waits(result, "Notify").getFirst().get("id").get("role").asText());
+  }
+
   private static JsonNode run(String scenario, CibEffectExecutionSchedule schedule) throws Exception {
     try (var runner = CibSevenScenarioRunner.create()) {
       var result = runner.run(ScenarioJson.read(PROJECT_ROOT.resolve(scenario)), PROJECT_ROOT, schedule);

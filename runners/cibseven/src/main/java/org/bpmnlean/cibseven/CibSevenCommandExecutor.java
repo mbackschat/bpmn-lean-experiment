@@ -85,23 +85,39 @@ final class CibSevenCommandExecutor {
    * Runs the job of every mark the kernel crosses inside the input (CIB-LIM-0139), as part of the command that left it:
    * CIB stands each such mark as a job (CIB-EXT-0027) no stimulus names, and the kernel's committed state is CIB's once
    * those jobs have run, unauthenticated as CIB's job executor runs them. A job a release leaves is released in turn,
-   * at most `MAX_RELEASES` in one command, a bound no reviewed model reaches. A failed release is a harness failure, not
-   * the command's outcome: the kernel answers a failure past a crossed mark `unsupported` (`async-boundary-failure`).
+   * at most `MAX_RELEASES` in one command, a bound no reviewed model reaches. A release that fails is recorded as CIB's
+   * job executor records it (CIB-EXT-0026): CIB rolls the run back and lowers the job's retries in a command of its own,
+   * opening the failed-job incident at zero, and the command commits; the failed job then stands as a job wait a
+   * scenario's stimulus runs, never released again (`CibSevenOpenWaitProjector#crossedJobs`). The kernel answers such a
+   * failure `unsupported` (CIB-LIM-0145), a classified disagreement.
    */
   void releaseCrossed(String engineRootId, String stableRootId) {
+    var management = engine.getManagementService();
     for (var released = 0; ; released++) {
-      var crossed = projector.crossedJobs(engineRootId, stableRootId);
+      var crossed = projector.crossedJobs(engineRootId, stableRootId).stream()
+          .filter(id -> management.createJobQuery().jobId(id).executable().count() == 1)
+          .toList();
       if (crossed.isEmpty()) {
         return;
       }
       if (released == MAX_RELEASES) {
         throw new IllegalStateException("More than " + MAX_RELEASES + " crossed marks' jobs in one command");
       }
+      var jobId = crossed.getFirst();
+      // `crossedJobs` reads no job that failed before, so this run is the job's first.
+      var before = management.createJobQuery().jobId(jobId).singleResult().getRetries();
       try {
-        jobs.execute(crossed.getFirst());
-      } catch (RuntimeException failed) {
-        throw new IllegalStateException(
-            "The released job " + crossed.getFirst() + " of a crossed mark failed (CIB-LIM-0139)", failed);
+        jobs.execute(jobId);
+      } catch (RuntimeException failure) {
+        CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+        if (!incidentsEnabled) {
+          throw new IllegalStateException("A failing crossed mark's job needs the scenario's options.incidents", failure);
+        }
+        var after = management.createJobQuery().jobId(jobId).singleResult();
+        if (!lowered(after, before, true)) {
+          throw new IllegalStateException("CIB did not decrement the failed job " + jobId + " of a crossed mark", failure);
+        }
+        requireIncidentAtZero(after.getProcessInstanceId(), jobId, after.getRetries());
       }
     }
   }
@@ -457,7 +473,7 @@ final class CibSevenCommandExecutor {
       if (!lowered(failed, initialRetries, first)) {
         throw failure;
       }
-      requireIncidentAtZero(job, failed.getRetries());
+      requireIncidentAtZero(job.engineInstanceId(), job.jobId(), failed.getRetries());
       return (long) failed.getRetries();
     }
     if (management.createJobQuery().jobId(job.jobId()).count() != 0) {
@@ -481,7 +497,7 @@ final class CibSevenCommandExecutor {
       if (!lowered(failed, before, first)) {
         throw new IllegalStateException("CIB did not decrement the failed public job", expected);
       }
-      requireIncidentAtZero(job, failed.getRetries());
+      requireIncidentAtZero(job.engineInstanceId(), job.jobId(), failed.getRetries());
       return (long) failed.getRetries();
     }
     // A boundary whose Error code names the failure's exception class or a superclass catches it and completes the
@@ -527,10 +543,10 @@ final class CibSevenCommandExecutor {
   }
 
   /** A failed job without retries left carries exactly one failed-job incident, and one with retries left none. */
-  private void requireIncidentAtZero(JobHandle job, int retries) {
+  private void requireIncidentAtZero(String engineInstanceId, String jobId, int retries) {
     var incidents =
-        engine.getRuntimeService().createIncidentQuery().processInstanceId(job.engineInstanceId()).list().stream()
-            .filter(incident -> job.jobId().equals(incident.getConfiguration()))
+        engine.getRuntimeService().createIncidentQuery().processInstanceId(engineInstanceId).list().stream()
+            .filter(incident -> jobId.equals(incident.getConfiguration()))
             .toList();
     if (incidents.size() != (retries == 0 ? 1 : 0)) {
       throw new IllegalStateException("CIB's failed-job incidents do not match the job's retries: " + List.copyOf(incidents));
