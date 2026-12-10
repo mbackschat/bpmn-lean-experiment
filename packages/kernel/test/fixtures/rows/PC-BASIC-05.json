@@ -1362,6 +1362,7 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
+  "scriptResources": [],
   "retainedExtensions": [
     {
       "name": {

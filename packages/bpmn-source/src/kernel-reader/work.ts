@@ -232,11 +232,13 @@ function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
 function scriptWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   const resultVariable = ctx.attribute(element, "resultVariable");
   const legacyResultVariable = ctx.attribute(element, "resultVariableName");
+  const resource = ctx.attribute(element, "resource");
+  if (resource !== null) ctx.noteScriptResource(resource);
   return ctor("script", { payload: {
     format: text(element, "scriptFormat"),
     source: text(element, "script"),
     resultVariable: resultVariable ?? legacyResultVariable,
-    resource: ctx.attribute(element, "resource"),
+    resource,
   } });
 }
 

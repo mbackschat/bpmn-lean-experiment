@@ -698,6 +698,14 @@ const rows: readonly Row[] = [
     code: "work.script.resource", description: "a Script Task whose script is an external resource",
     mutate: (program) => withOptions(withTask(scriptWork({ source: null, resource: "scripts/total.js" }))(program), javascript),
   },
+  // The program carries the deployment resource the script names (`Program.scriptResources`); admission still refuses it.
+  {
+    code: "work.script.resource", description: "a Script Task whose deployment resource the program carries",
+    mutate: (program) => withOptions({
+      ...withTask(scriptWork({ source: null, resource: "deployment://scripts/total.js" }))(program),
+      scriptResources: [{ name: "scripts/total.js", sourceSha256: "0".repeat(64), text: "total = a + b;" }],
+    }, javascript),
+  },
   {
     code: "work.script.language", description: "a Script Task in a language other than JavaScript",
     mutate: (program) => withOptions(withTask(scriptWork({ format: "juel" }))(program), javascript),

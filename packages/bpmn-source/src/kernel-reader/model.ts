@@ -259,6 +259,8 @@ export type ReadContext = Readonly<{
   readStandard: (element: ElementRecord, property: string) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
   noteDeploymentFact: (kind: DeploymentForm, element: string | null) => void;
+  /** Records a resource name a script site reads, which may name a deployment resource (`readScriptResources`). */
+  noteScriptResource: (name: string) => void;
   /** Whether the profile selects `EmptyCodeReading`, which reads an empty Error or Escalation code. */
   readsEmptyCodes: boolean;
 }>;

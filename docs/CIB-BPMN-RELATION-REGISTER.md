@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 116 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 117 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2492,6 +2492,16 @@ CIB Seven `2.2.0` reads a User Task's or initial Start Event's `camunda:formProp
 CIB Seven `2.2.0` reads an asynchronous element's `failedJobRetryTimeCycle` from the `http://www.camunda.com/fox` namespace first and from the Camunda namespace only when the fox one is absent (`DefaultFailedJobParseListener.java:180-195`). The IL carries the Camunda element (`Envelope.retryCycles`, which J's retries read); the fox namespace is the predecessor product's, which no current modeler writes, so it gets no alias as the Activiti namespace does (CIB-EXT-0051): a model declaring one is refused under every profile, and a model declaring both is refused rather than read with the fox cycle winning. The census models (2026-12-10: 964 retained and 109 third-party) declare none.
 
 **Evidence:** The cited source (**H**: read from the source; no probe). A User Task carrying one is refused `extension.retained` under both profiles (scratch probe of 2026-12-10); the [shape ledger](shape-ledger/d1-parse.tsv)'s `fox:failedJobRetryTimeCycle` row cites this entry.
+
+### CIB-LIM-0168 — a script named by a resource is refused, its deployment resource carried
+
+**Status:** Known limitation within reviewed scope, under every profile: admission refuses a script that names a resource (`work.script.resource` for a Script Task, `expression.resource` for a script condition or parameter) until a level admits it; stage S decision S18 carries the script's text so admitting it reinterprets no accepted model
+
+CIB Seven `2.2.0` reads a script's text from a resource when a Script Task, a `camunda:script` or a script condition names one (`BpmnParse.java:2210`, `BpmnParseUtil#parseCamundaScript`, `BpmnParse#parseConditionExpression`). `ResourceUtil.loadResourceContent` (`ResourceUtil.java:43-81`) splits the name at its first `://`: `deployment://<name>` reads the resource of that name in the executing definition's deployment, any other name, an unprefixed one included, reads the engine's class path, and an unknown prefix or a missing resource fails only when the script first runs; the bytes are decoded as UTF-8, which replaces a malformed sequence. A name that is an expression under a non-JUEL language is evaluated per execution (`ScriptUtil.java:142-152,192-194`), and the script loads its text once and caches it (`ResourceExecutableScript`).
+
+The reader receives the deployment's resources beside the BPMN bytes (`KernelSource.resources`, each a name, exact bytes and their SHA-256) and carries each one a script site names under `deployment://` in `Program.scriptResources`: its name, digest and UTF-8 text, so the bytes enter at import, admission keeps refusing and no evaluation reads them. A name no deployed resource carries binds none, as CIB deploys it. The reader refuses bytes that do not match their digest or two resources of one name (`source.identityMismatch`), a resource beyond the source size bound (`source.tooLarge`), and bytes that are not UTF-8 (`source.encoding`) rather than reproduce Java's replacement; a class-path name has no bytes the deployment carries, so a class-path script stays refused for good unless a host binds class-path resources, and a dynamic name has no single resource to bind. No Product 2 deployment route passes resources yet: Product 2 deploys one BPMN document, so a deployment resource reaches the reader only through `KernelSource.resources` until the platform's deployment intake carries them (a P1 surface choice). The census models (2026-12-10: 964 retained and 109 third-party) name one resource, a class-path name of an XSLT Script Task in a third-party example.
+
+**Evidence:** The cited source (**H**: read from the source; no probe). The reader cases in `packages/bpmn-source/test/kernel-reader-script-resources.test.ts`; the `work.script.resource` row with a carried resource in `packages/kernel/test/admission-refusals-work.test.ts`.
 
 ## Extension register
 

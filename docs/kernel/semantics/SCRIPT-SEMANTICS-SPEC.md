@@ -104,7 +104,7 @@ No state shape changes otherwise: the effect item reuses `EffectDetail`, and the
 | `work.script.language` | a `scriptFormat` other than `javascript`, `ecmascript` or `js`, ignoring ASCII case, the absent one included |
 | `work.script.source` | a Script Task with neither a `script` nor a `camunda:resource` |
 | `work.script.sourceExpression` | a source that starts with `${` or `#{` after Java's `trim` |
-| `work.script.resource` | a script referenced by `camunda:resource`, under every profile: admission checks it before the profile's option, so the standards profile refuses a resource Script with this code |
+| `work.script.resource` | a script referenced by `camunda:resource`, under every profile: admission checks it before the profile's option, so the standards profile refuses a resource Script with this code; the program carries the deployment resource a `deployment://` name names (`Program.scriptResources`, CIB-LIM-0168) for the level that admits it |
 | `activity.inputMappings`, `activity.outputMappings` | mappings on a Script Task (unchanged) |
 | dynamic: `script-result-unrepresentable`, `script-value-unrepresentable`, `script-host-object` | item 6 |
 | dynamic: `effect-technical-failure` | a thrown value or the deadline while `technicalFailure = hostFailure` (unchanged) |

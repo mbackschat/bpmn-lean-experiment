@@ -40,6 +40,7 @@ import { assertNever, compareIds, defaultKernelProfileOptions, DeploymentForm } 
 import type { DeploymentFactJson, KernelJson, KernelProfileOptions } from "./wire.js";
 import { calledQName, readActivity } from "./work.js";
 import { readDecisionResource } from "./decision.js";
+import { readScriptResources } from "./script-resource.js";
 
 export { defaultKernelProfileOptions, kernelProfileOptions } from "./wire.js";
 export type { KernelJson, KernelProfileOptions } from "./wire.js";
@@ -90,7 +91,7 @@ function selectRootProcess(definitions: ElementRecord, processes: ReadonlyArray<
 
 function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<typeof parseKernelSource>>, scan: Scan,
   processes: ReadonlyArray<ElementRecord>, namespaces: ReadonlySet<string | undefined>,
-  deploymentFacts: DeploymentFactJson[], readsEmptyCodes: boolean,
+  deploymentFacts: DeploymentFactJson[], readsEmptyCodes: boolean, scriptResourceNames: Set<string>,
 ): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string>; standardReadBy: (element: ElementRecord) => ReadonlySet<string> } {
   const compensation = indexCompensation(scan.nodes, scan.containers);
   // Flows keep document order, never the identifiers', so every `outgoing` list is declaration order: CIB's branch
@@ -117,6 +118,9 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
     expressionLanguage: Object.hasOwn(definitions, "expressionLanguage") ? text(definitions, "expressionLanguage") : null,
     noteDeploymentFact: (kind, element) => {
       if (!deploymentFacts.some((fact) => fact.kind === kind && fact.element === element)) deploymentFacts.push({ kind, element });
+    },
+    noteScriptResource: (name) => {
+      scriptResourceNames.add(name);
     },
     readsEmptyCodes,
   };
@@ -332,8 +336,9 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     for (const process of processes) scanContainer(scan, process, null);
     const deploymentFacts: DeploymentFactJson[] = [];
     const extensionNamespaces = extensionNamespacesOf(options.relations);
+    const scriptResourceNames = new Set<string>();
     const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts,
-      options.relations.includes(EmptyCodeReading));
+      options.relations.includes(EmptyCodeReading), scriptResourceNames);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
     processDeploymentFacts(ctx, processes);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
@@ -364,6 +369,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       // Table 10.1 `isExecutable`; admission refuses a process not marked executable (`process.notExecutable`).
       executable: ctx.rootProcess.isExecutable === true,
       decisionResources: await readDecisionResources(source),
+      scriptResources: await readScriptResources(source, scriptResourceNames),
       retainedExtensions: retainedExtensions.map((extension) => ({ ...extension, name: { ...extension.name } })),
       declarations: processDeclarations(ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),

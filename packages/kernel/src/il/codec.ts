@@ -726,6 +726,7 @@ const program = struct<Program>("Program", {
   })),
   executable: bool,
   decisionResources: list(decisionResource),
+  scriptResources: list(struct("ScriptResource", { name: string, sourceSha256: string, text: string })),
   retainedExtensions: list(struct("RetainedExtension", {
     name: qName, elementType: string, element: string, form: members("ExtensionForm", ExtensionForm),
   })),

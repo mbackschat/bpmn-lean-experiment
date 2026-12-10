@@ -2211,6 +2211,7 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
+  "scriptResources": [],
   "retainedExtensions": [],
   "declarations": [],
   "deploymentFacts": []

@@ -498,6 +498,17 @@ structure DeploymentFact where
   kind : DeploymentFactKind
   element : Option String
 
+/-- A resource of the program's deployment that a script names as `deployment://<name>`, the one place CIB loads a
+script's text from the deployment rather than its class path (`ResourceUtil.loadResourceContent`,
+`ResourceUtil.java:43-81`): its `name` in the deployment, the SHA-256 of its exact bytes and the bytes read as UTF-8, as
+CIB decodes them. Admission refuses every script that names a resource (`work.script.resource`, `expression.resource`),
+so no evaluation reads one until a level admits them. -/
+-- guard-exception(19): carried for the level that admits a script resource; every script naming one is refused.
+structure ScriptResource where
+  name : String
+  sourceSha256 : String
+  text : String
+
 /-- `processes` lists the called processes; every other parentless element belongs to the root process, whose
 declared item names are `variables` and whose ItemAwareElements are `declarations` (as `CalledProcess`'s). -/
 structure Program where
@@ -511,6 +522,8 @@ structure Program where
   executable : Bool := true
   /-- The DMN resources deployed with the source, which a Business Rule Task's `decisionRef` names. -/
   decisionResources : List DecisionResource := []
+  /-- The deployment's resources its scripts name (`ScriptResource`), in name order. -/
+  scriptResources : List ScriptResource := []
   retainedExtensions : List RetainedExtension := []
   declarations : List ItemDecl := []
   /-- The source forms CIB refuses deploying that the IL carries nothing else of, in source order. -/

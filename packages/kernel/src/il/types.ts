@@ -687,6 +687,20 @@ export interface DeploymentFact {
  * `processes` lists the called processes; every other parentless element belongs to the root process, whose declared
  * item names are `variables` and whose ItemAwareElements are `declarations` (as `CalledProcess`'s).
  */
+/**
+ * A resource of the program's deployment that a script names as `deployment://<name>`, the one place CIB loads a
+ * script's text from the deployment rather than its class path (`ResourceUtil.loadResourceContent`,
+ * `ResourceUtil.java:43-81`): its `name` in the deployment, the SHA-256 of its exact bytes and the bytes read as UTF-8,
+ * as CIB decodes them. Admission refuses every script that names a resource (`work.script.resource`,
+ * `expression.resource`), so no evaluation reads one until a level admits them.
+ */
+export interface ScriptResource {
+  // guard-exception(19): carried for the level that admits a script resource; every script naming one is refused.
+  readonly name: string;
+  readonly sourceSha256: string; // guard-exception(19): as `name`.
+  readonly text: string; // guard-exception(19): as `name`.
+}
+
 export interface Program {
   readonly identity: ProgramIdentity;
   readonly options: ProfileOptions;
@@ -698,6 +712,9 @@ export interface Program {
   readonly executable: boolean;
   /** The DMN resources deployed with the source, which a Business Rule Task's `decisionRef` names. */
   readonly decisionResources: readonly DecisionResource[];
+  /** The deployment's resources its scripts name (`ScriptResource`), in name order. */
+  // guard-exception(19): carried for the level that admits a script resource; every script naming one is refused.
+  readonly scriptResources: readonly ScriptResource[];
   readonly retainedExtensions: readonly RetainedExtension[];
   readonly declarations: readonly ItemDecl[];
   /** The source forms CIB refuses deploying that the IL carries nothing else of, in source order. */
