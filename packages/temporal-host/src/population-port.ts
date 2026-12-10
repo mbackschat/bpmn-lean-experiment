@@ -48,6 +48,8 @@ import {
   messageStartCandidates,
   populationCommandFromJson,
   publicationFormRefusal,
+  nameWithinBound,
+  publishedNames,
   publishedReferences,
   reachOccurrence,
   refusesSignalVariables,
@@ -93,7 +95,7 @@ import {
   type Value,
 } from "@bpmn-lean/kernel";
 
-import { canonicalBytes, utf8Bytes } from "./capacity.js";
+import { canonicalBytes, chainCapacity, utf8Bytes } from "./capacity.js";
 import { assertNever } from "./host-machine.js";
 import { hostRecorded } from "./kernel-port.js";
 import { fanOutCapacityCode } from "./population.js";
@@ -352,7 +354,10 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   },
   deploymentSummary: (program) => toWire(deploymentSummary(program)),
   identifierBytes: (program) => longestIdentifier(program, canonicalBytes),
-  elementIdentifierBytes: (program) => longestIdentifier(program, utf8Bytes),
+  // Identifiers keep the byte measure: the reader admits only ASCII identifiers, so their bytes are the characters CIB's
+  // columns count; a name may hold any text, so it is counted in characters (code points) as `EVENT_NAME_` counts them.
+  publishedWithinBound: (program) =>
+    longestIdentifier(program, utf8Bytes) <= chainCapacity.elementIdentifierBytes && publishedNames(program).every(nameWithinBound),
   identityBytes: (program) => program.options.bounds.instanceIdentityBytes,
   emptyRegistry: toWire(emptyCompactRegistry),
   registerSummary: (registry, deploymentId, candidate, atMs) => {

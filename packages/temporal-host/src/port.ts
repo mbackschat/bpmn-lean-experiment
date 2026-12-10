@@ -321,15 +321,18 @@ export interface PopulationPort<P, S, M> {
   // The ingress, over deployment summaries.
   readonly deploymentSummary: (program: P) => Wire;
   /**
-   * The canonical bytes of the program's longest published identifier (`elementIdentifierBytes`), which bounds any
+   * The canonical bytes of the program's longest published identifier (`publishedWithinBound`), which bounds any
    * element or start event it names.
    */
   readonly identifierBytes: (program: P) => number;
   /**
-   * The UTF-8 bytes of the program's longest identifier the host publishes: an element's or boundary's, a sequence
-   * flow's, or a referenced Message's, Interface's, Operation's or Signal's; a deployment or start is refused past it.
+   * Whether every identifier and name the host publishes of the program is within its bound, else a deployment or start
+   * is refused `host.capacity.elementIdentifier`: an element's or boundary's, a sequence flow's, or a referenced
+   * Message's, Interface's, Operation's or Signal's identifier within `chainCapacity.elementIdentifierBytes` UTF-8 bytes,
+   * and a literal Message or Signal name or a published Signal namespace within the kernel's `nameWithinBound`
+   * characters (CIB-LIM-0142).
    */
-  readonly elementIdentifierBytes: (program: P) => number;
+  readonly publishedWithinBound: (program: P) => boolean;
   /** The UTF-8 bytes an instance identity of the program may take at most (`Bounds.instanceIdentityBytes`, OD14). */
   readonly identityBytes: (program: P) => number;
   /**

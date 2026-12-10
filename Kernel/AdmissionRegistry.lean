@@ -263,29 +263,36 @@ def messages : Picks MessageTrigger :=
   { attached := (·.subscription.trigger.message?), received := (·.receive?.map (·.message)), handled := (·.trigger.message?),
     caught := (·.trigger.message?), started := (·.trigger.message?) }
 
-/-- Every Signal trigger of an element's subscriptions, whatever admission reads of it (`publishedReferences`). -/
+/-- Every Signal trigger of an element's subscriptions, whatever admission reads of it (`publishedReferences`,
+`publishedNames`). -/
 def signalTriggers : Picks SignalTrigger :=
   { attached := fun boundary => (triggerView boundary.subscription.trigger).signal
     handled := fun start => (triggerView start.trigger).signal
     caught := fun subscription => (triggerView subscription.trigger).signal
     started := fun start => (triggerView start.trigger).signal }
 
-/-- What a Signal trigger publishes of its Signal: the referenced identifier, its namespace, and a literal name. -/
-def signalReferences (trigger : SignalTrigger) : List (Option String) :=
-  [trigger.signalRef.map (·.localName), trigger.signalRef.bind (·.«namespace»), trigger.name.bind ValueSource.literal?]
-
-/-- The Message, Interface, Operation and Signal identifiers, a Signal reference's namespace, and the literal Message and
-Signal names the program's subscriptions and Signal throws carry, with repeats: what a host publishes of them beside an
-occurrence or start waiting on them and in a throw's broadcast. A Message throw's references reach no runtime output, so
-they are not listed; a name an expression evaluates to is bounded where it is evaluated (`publishedNameBytes`). A pure
-query: the host applies its own bound to the answer. -/
+/-- The Message, Interface, Operation and Signal identifiers the program's subscriptions and Signal throws reference, with
+repeats: what a host publishes of them beside an occurrence or start waiting on them and in a throw's broadcast. A
+Message throw's references reach no runtime output, so they are not listed. A pure query: the host applies its own
+bound. -/
 def publishedReferences (program : Program) : List String :=
   (program.elements.flatMap fun element =>
     (sites program messages element).flatMap (fun site =>
-        [site.trigger.messageRef, site.trigger.interfaceRef, site.trigger.operationRef,
-          site.trigger.name.bind ValueSource.literal?]) ++
-      (sites program signalTriggers element).flatMap (fun site => signalReferences site.trigger) ++
-      ((((thrown element).bind (·.2.signal)).map signalReferences).getD [])).filterMap id
+        [site.trigger.messageRef, site.trigger.interfaceRef, site.trigger.operationRef]) ++
+      (sites program signalTriggers element).map (fun site => site.trigger.signalRef.map (·.localName)) ++
+      [((thrown element).bind (·.2.signal)).bind fun signal => signal.signalRef.map (·.localName)]).filterMap id
+
+/-- The literal Message names, and what the profile publishes of each Signal beside its identifier
+(`Admission.Subscriptions.publishedSignalNames`), of the program's subscriptions and Signal throws, with repeats; the host
+bounds each by `nameWithinBound`. A name an expression gives is bounded where it is evaluated. A Message throw's name
+reaches no runtime output, so it is not listed. -/
+def publishedNames (program : Program) : List String :=
+  let signalNames (trigger : SignalTrigger) :=
+    Admission.Subscriptions.publishedSignalNames program.options trigger.signalRef trigger.name
+  program.elements.flatMap fun element =>
+    (sites program messages element).filterMap (fun site => site.trigger.name.bind ValueSource.literal?) ++
+      (sites program signalTriggers element).flatMap (fun site => signalNames site.trigger) ++
+      ((((thrown element).bind (·.2.signal)).map signalNames).getD [])
 
 /-- The Signals admission reads where it admits them: a boundary's and a catch Event's (`caught`), an Event Sub-Process
 start's and a root start's (`triggered`). -/

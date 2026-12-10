@@ -424,31 +424,40 @@ const signalTriggers: Picks<SignalTrigger> = {
 };
 
 /**
- * Lean's `signalReferences`: what a Signal trigger publishes of its Signal: the referenced identifier, its namespace, and
- * a literal name, absent ones as `null`.
+ * Lean's `publishedReferences`: the Message, Interface, Operation and Signal identifiers the program's subscriptions and
+ * Signal throws reference, with repeats: what a host publishes of them beside an occurrence or start waiting on them and
+ * in a throw's broadcast. A Message throw's references reach no runtime output, so they are not listed. A pure query: the
+ * host applies its own bound.
  */
-function signalReferences(trigger: SignalTrigger): readonly (string | null)[] {
-  return [trigger.signalRef?.localName ?? null, trigger.signalRef?.namespace ?? null, trigger.name === null ? null : valueSourceLiteral(trigger.name)];
+export function publishedReferences(program: Program): readonly string[] {
+  const subscribed = program.elements.flatMap((entry) => [
+    ...sites(program, messages, entry).flatMap(({ trigger }) => [trigger.messageRef, trigger.interfaceRef, trigger.operationRef]),
+    ...sites(program, signalTriggers, entry).map(({ trigger }) => trigger.signalRef?.localName ?? null),
+    thrown(entry)?.[1].signal?.signalRef?.localName ?? null,
+  ]);
+  return subscribed.filter((id): id is string => id !== null);
 }
 
 /**
- * Lean's `publishedReferences`: the Message, Interface, Operation and Signal identifiers, a Signal reference's namespace,
- * and the literal Message and Signal names the program's subscriptions and Signal throws carry, with repeats: what a host
- * publishes of them beside an occurrence or start waiting on them and in a throw's broadcast. A Message throw's
- * references reach no runtime output, so they are not listed; a name an expression evaluates to is bounded where it is
- * evaluated (`publishedNameBytes` in `hooks.ts`). A pure query: the host applies its own bound to the answer.
+ * Lean's `publishedNames`: the literal Message names, and what the profile publishes of each Signal beside its identifier
+ * (`Subscriptions.publishedSignalNames`), of the program's subscriptions and Signal throws, with repeats; the host bounds
+ * each by `nameWithinBound`. A name an expression gives is bounded where it is evaluated. A Message throw's name reaches
+ * no runtime output, so it is not listed.
  */
-export function publishedReferences(program: Program): readonly string[] {
-  const subscribed = program.elements.flatMap((entry) => {
+export function publishedNames(program: Program): readonly string[] {
+  const signalNames = (trigger: SignalTrigger): readonly string[] =>
+    Subscriptions.publishedSignalNames(program.options, trigger.signalRef, trigger.name);
+  return program.elements.flatMap((entry) => {
     const thrownSignal = thrown(entry)?.[1].signal ?? null;
     return [
-      ...sites(program, messages, entry).flatMap(({ trigger }) =>
-        [trigger.messageRef, trigger.interfaceRef, trigger.operationRef, trigger.name === null ? null : valueSourceLiteral(trigger.name)]),
-      ...sites(program, signalTriggers, entry).flatMap(({ trigger }) => signalReferences(trigger)),
-      ...(thrownSignal === null ? [] : signalReferences(thrownSignal)),
+      ...sites(program, messages, entry).flatMap(({ trigger }) => {
+        const name = trigger.name === null ? null : valueSourceLiteral(trigger.name);
+        return name === null ? [] : [name];
+      }),
+      ...sites(program, signalTriggers, entry).flatMap(({ trigger }) => signalNames(trigger)),
+      ...(thrownSignal === null ? [] : signalNames(thrownSignal)),
     ];
   });
-  return subscribed.filter((id): id is string => id !== null);
 }
 
 /**

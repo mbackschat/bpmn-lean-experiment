@@ -14,6 +14,7 @@ import {
   definitionCapabilities,
   hostRequirements,
   hostViewJson,
+  publishedNames,
   publishedReferences,
   refusesSignalVariables,
   rootStarts,
@@ -203,16 +204,28 @@ test("rootStarts pairs each root start's public identifier with its own, which a
   assert.deepEqual(rootStarts(admitted(base())), [["S", "S"]]);
 });
 
-test("publishedReferences lists every identifier, Signal namespace and literal name the program's subscriptions and throws publish", () => {
-  // A Message catch publishes its channel and its name; a Signal catch its reference, the reference's namespace and its
-  // name; a Signal throw the same, here without a namespace. An evaluated name is absent: it is bounded where evaluated.
+// One program per profile: a Message catch, a namespaced and an evaluated Signal catch, and a Signal throw.
+const namedSignals = (signalNames: "addresses" | "identifier"): Program => {
   const namespaced = { signal: { payload: { signalRef: qName("Ns", "urn:signals"), name: text("N") } } };
   const evaluated = { signal: { payload: { signalRef: qName("Late"), name: computed(variable("x")) } } };
-  const program = admitted(withOptions(model([
-    start("S"), catchEvent("C", namespaced), catchEvent("D", evaluated), catchEvent("M", message(channel())), throwing("X", signalThrow), end("E"),
+  const catches = signalNames === "addresses" ? [catchEvent("C", namespaced), catchEvent("D", evaluated)] : [catchEvent("C", namespaced), catchEvent("D", { signal: { payload: { signalRef: qName("Late"), name: null } } })];
+  return admitted(withOptions(model([
+    start("S"), ...catches, catchEvent("M", message(channel())), throwing("X", signalThrow), end("E"),
   ], [flow("f1", "S", "C"), flow("f2", "C", "D"), flow("f3", "D", "M"), flow("f4", "M", "X"), flow("f5", "X", "E")])(base()),
-  { signalNames: "addresses", evaluator: "juel", branchSchedule: "declarationDepthFirst", signalPayload: "variables" }));
-  assert.deepEqual(publishedReferences(program), ["Ns", "urn:signals", "N", "Late", "M", "I", "O", "M", "Sig", "S"]);
+  { signalNames, evaluator: "juel", branchSchedule: "declarationDepthFirst", signalPayload: "variables" }));
+};
+
+test("publishedReferences lists the Message channel and Signal identifiers the program's subscriptions and throws publish", () => {
+  assert.deepEqual(publishedReferences(namedSignals("addresses")), ["Ns", "Late", "M", "I", "O", "Sig"]);
+});
+
+test("publishedNames lists literal Message names and, under addresses, literal Signal names but no namespace", () => {
+  // The evaluated name is absent: it is bounded where it is evaluated.
+  assert.deepEqual(publishedNames(namedSignals("addresses")), ["N", "M", "S"]);
+});
+
+test("publishedNames lists a Signal reference's namespace under identifier, where the qualified address publishes it, and no Signal name", () => {
+  assert.deepEqual(publishedNames(namedSignals("identifier")), ["urn:signals", "M"]);
 });
 
 test("an instance refuses Signal variables exactly when its program carries no Signal payload", () => {

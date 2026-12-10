@@ -238,10 +238,16 @@ export function refusesSignalVariables(program: Program): boolean {
   return kernel.refusesSignalVariables(program);
 }
 
-/** The identifiers and literal names an admitted program publishes, replayed as the `publishedReferences` fixture. */
+/** The identifiers an admitted program publishes, replayed as the `publishedReferences` fixture. */
 export function publishedReferences(program: Program): readonly string[] {
   record({ entry: "fixture", fixture: { entry: "publishedReferences", programs: [wireOf(programJson, program, "program")], input: {} } });
   return kernel.publishedReferences(program);
+}
+
+/** The literal names and Signal namespaces an admitted program publishes, replayed as the `publishedNames` fixture. */
+export function publishedNames(program: Program): readonly string[] {
+  record({ entry: "fixture", fixture: { entry: "publishedNames", programs: [wireOf(programJson, program, "program")], input: {} } });
+  return kernel.publishedNames(program);
 }
 
 /**

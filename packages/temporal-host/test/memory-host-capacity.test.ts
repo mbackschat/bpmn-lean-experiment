@@ -337,9 +337,12 @@ test("a deployment or start whose element identifier passes its byte bound is re
  * A process whose identifier of `kind` has `bytes` bytes: a sequence flow's, which a job wait and an incident publish,
  * or the Message's or Signal's an occurrence waits on, which its open wait and a Message scan's receiver publish.
  */
-const referencedProgram = (kind: "flow" | "message" | "signal" | "messageName" | "signalName", bytes: number) => {
+// An identifier is padded with ASCII to `length` bytes; a name with "é", two UTF-8 bytes each, to `length` characters,
+// since a name is bounded in characters as CIB's `EVENT_NAME_` counts them, and an identifier in bytes.
+const referencedProgram = (kind: "flow" | "message" | "signal" | "messageName" | "signalName", length: number) => {
   const names = { flow: "f1", message: "Msg", signal: "Sig", messageName: "m", signalName: "s" } as const;
-  const id = (name: keyof typeof names) => kind === name ? `${names[name]}${"x".repeat(bytes - names[name].length)}` : names[name];
+  const pad = kind === "messageName" || kind === "signalName" ? "é" : "x";
+  const id = (name: keyof typeof names) => kind === name ? `${names[name]}${pad.repeat(length - names[name].length)}` : names[name];
   return fx.cibProgram(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
   <bpmn:message id="${id("message")}" name="${id("messageName")}"/><bpmn:signal id="${id("signal")}" name="${id("signalName")}"/>
@@ -354,7 +357,7 @@ const referencedProgram = (kind: "flow" | "message" | "signal" | "messageName" |
 };
 
 // CIB-LIM-0142: the bound covers every identifier and literal name the host publishes, not only an occurrence's element.
-test("a start whose flow, Message or Signal identifier or literal name passes the element identifier bound is refused with its code", async () => {
+test("a start whose flow, Message or Signal identifier passes its byte bound, or whose literal name passes its character bound, is refused with its code", async () => {
   const start = { kind: "start", commandId: "s", instanceId: fx.instanceId, variables: [] };
   for (const kind of ["flow", "message", "signal", "messageName", "signalName"] as const) {
     const fits = await referencedProgram(kind, chainCapacity.elementIdentifierBytes);

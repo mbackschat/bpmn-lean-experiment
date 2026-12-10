@@ -398,7 +398,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** The program's and the start stimulus's own bounds, measured again at their Workflow consumer. */
   const startRefusal = (start: JsonValue): CapacityBound | null =>
     frame.programBytes > chainCapacity.programBytes ? CapacityBound.Program
-      : populationPort.elementIdentifierBytes(program) > chainCapacity.elementIdentifierBytes ? CapacityBound.ElementIdentifier
+      : !populationPort.publishedWithinBound(program) ? CapacityBound.ElementIdentifier
       : canonicalBytes(start) > chainCapacity.startBytes ? CapacityBound.Start : null;
 
   /** The Run's result when its start committed nothing, once every handler, a waiting `settle` included, finished. */

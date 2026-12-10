@@ -138,6 +138,15 @@ def signalAddress (options : ProfileOptions) (reading : Reading) (rootStart : Bo
     | .addresses, some (.expression body) =>
       if rootStart then some "start.signalNameExpression" else eventsExpression options reading "signal.nameExpression" body
 
+/-- What a host publishes of a Signal beside its identifier, which `publishedNameCharacters` bounds: under
+`SignalNames.identifier` its reference's namespace, part of the qualified address; under `addresses` its literal name, the
+address CIB keys by and persists (`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`). A name an expression gives is bounded where it is
+evaluated. -/
+def publishedSignalNames (options : ProfileOptions) (signalRef : Option QName) (name : Option ValueSource) : List String :=
+  match options.signalNames with
+  | .identifier => (signalRef.bind (·.«namespace»)).toList
+  | .addresses => (name.bind ValueSource.literal?).toList
+
 /-- A correlated catch, as the [specification](../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md)
 bounds it: one key of one Correlation Property, bound to a variable, an Operation channel, and no output, since its
 payload is never written. A delivery's criterion names a key, not its partial keys, so a composite key, whose partial

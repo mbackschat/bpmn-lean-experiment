@@ -238,6 +238,24 @@ export function message(options: ProfileOptions, reading: Reading, rootStart: bo
  * Events level (CIB-EXT-0041), except at a root start, which CIB resolves at deployment against an empty scope
  * (`EventSubscriptionDeclaration.java:137-142`).
  */
+/**
+ * Lean's `publishedSignalNames`: what a host publishes of a Signal beside its identifier, which `publishedNameCharacters`
+ * bounds: under `SignalNames.Identifier` its reference's namespace, part of the qualified address; under `Addresses` its
+ * literal name, the address CIB keys by and persists (`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`). A name an expression gives is
+ * bounded where it is evaluated.
+ */
+export function publishedSignalNames(options: ProfileOptions, signalRef: QName | null, name: ValueSource | null): readonly string[] {
+  switch (options.signalNames) {
+    case SignalNames.Identifier:
+      return signalRef?.namespace == null ? [] : [signalRef.namespace];
+    case SignalNames.Addresses: {
+      const text = name === null ? null : valueSourceLiteral(name);
+      return text === null ? [] : [text];
+    }
+  }
+  return assertNever(options.signalNames);
+}
+
 export function signalAddress(
   options: ProfileOptions, reading: Reading, rootStart: boolean, signalRef: QName | null, name: ValueSource | null,
 ): string | null {

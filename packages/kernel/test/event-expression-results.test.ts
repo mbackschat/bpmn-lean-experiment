@@ -59,13 +59,13 @@ const rows: readonly Row[] = [
   { site: "a Timer catch's duration", result: "an unclaimed result", program: timerCatch(unclaimed), expect: ["unsupported", "juel.nonAsciiText"] },
   { site: "a Timer catch's duration", result: "a failure", program: timerCatch(read("x")), expect: ["rolledBack", "unknown-variable"] },
   { site: "a Conditional catch's predicate", result: "an unclaimed result", program: conditionCatch(unclaimed), expect: ["unsupported", "juel.nonAsciiText"] },
-  // CIB persists a subscription's name in `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255), and the host publishes every
-  // name: 255 UTF-8 bytes pass, 256 do not, whether 256 ASCII characters or 128 two-byte ones.
-  { site: "a Signal throw's name", result: "a name of 255 bytes", program: throwing({ name: computed(read("x")) }), variables: [["x", str("s".repeat(255))]], expect: ["committed", null] },
-  { site: "a Signal throw's name", result: "a name past 255 bytes", program: throwing({ name: computed(read("x")) }), variables: [["x", str("é".repeat(128))]], expect: ["unsupported", "signal-name-bound"] },
-  { site: "a Signal catch's name", result: "a name past 255 bytes", program: signalCatch(read("x")), variables: [["x", str("s".repeat(256))]], expect: ["unsupported", "signal-name-bound"] },
-  { site: "a Message catch's name", result: "a name of 255 bytes", program: messageCatch(read("x")), variables: [["x", str("m".repeat(255))]], expect: ["committed", null] },
-  { site: "a Message catch's name", result: "a name past 255 bytes", program: messageCatch(read("x")), variables: [["x", str("m".repeat(256))]], expect: ["unsupported", "message-name-bound"] },
+  // CIB persists a subscription's name in `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255), which counts characters, and
+  // the host publishes every name: 255 code points pass and 256 do not, a two-byte "é" and an astral "𝄞" counting once.
+  { site: "a Signal throw's name", result: "a name of 255 characters", program: throwing({ name: computed(read("x")) }), variables: [["x", str("é".repeat(255))]], expect: ["committed", null] },
+  { site: "a Signal throw's name", result: "a name past 255 characters", program: throwing({ name: computed(read("x")) }), variables: [["x", str("é".repeat(256))]], expect: ["unsupported", "signal-name-bound"] },
+  { site: "a Signal catch's name", result: "a name past 255 characters", program: signalCatch(read("x")), variables: [["x", str("s".repeat(256))]], expect: ["unsupported", "signal-name-bound"] },
+  { site: "a Message catch's name", result: "a name of 255 astral characters", program: messageCatch(read("x")), variables: [["x", str("𝄞".repeat(255))]], expect: ["committed", null] },
+  { site: "a Message catch's name", result: "a name past 255 characters", program: messageCatch(read("x")), variables: [["x", str("m".repeat(256))]], expect: ["unsupported", "message-name-bound"] },
 ];
 
 /** The deployment's outcome, then the Start command's outcome and code. */

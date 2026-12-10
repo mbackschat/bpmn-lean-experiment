@@ -316,7 +316,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       } catch (error) {
         throw rejection(`malformed-program: ${error instanceof Error ? error.message : String(error)}`);
       }
-      if (port.elementIdentifierBytes(program) > chainCapacity.elementIdentifierBytes) {
+      if (!port.publishedWithinBound(program)) {
         throw rejection(capacityCode(CapacityBound.ElementIdentifier));
       }
     },

@@ -519,7 +519,7 @@ def admitAllAnswer (fixture : Json) : Except String Json := do
     ("skipped", Json.arr (report.skipped.map fun check => Json.num (AdmissionRegistry.Check.sequence.idxOf check)).toArray)]
 
 /-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `admitAll`, `rootStarts`, `refusesSignalVariables`,
-`publishedReferences`,
+`publishedReferences`, `publishedNames`,
 `registerSummary` or
 `definitionCapabilities` (as the host view renders it) or `timerOccurrences`, or one of the population functions of
 `Kernel.Run.Fixture`, the Signal address codec's round trip (`signalAddress`) and the ranking a stimulus decodes to
@@ -536,6 +536,9 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
   | "publishedReferences" =>
     let references := AdmissionRegistry.publishedReferences (← onlyProgram (← fixturePrograms fixture))
     pure (Json.arr (references.map Json.str).toArray)
+  | "publishedNames" =>
+    let names := AdmissionRegistry.publishedNames (← onlyProgram (← fixturePrograms fixture))
+    pure (Json.arr (names.map Json.str).toArray)
   | "registerSummary" =>
     let projected := (← nullableAt input "projected" Json.getBool?).getD false
     registrations (← fixturePrograms fixture) (← input.getObjValAs? (List Nat) "deploymentIds") projected
