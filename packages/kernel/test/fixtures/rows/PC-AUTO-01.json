@@ -121,7 +121,7 @@
     "initiator": "refused",
     "structuredParameters": "refused",
     "defaultRetryCycle": null,
-    "defaultJobRetries": 3,
+    "defaultJobRetries": 1,
     "inertExtensions": [
       {
         "name": {

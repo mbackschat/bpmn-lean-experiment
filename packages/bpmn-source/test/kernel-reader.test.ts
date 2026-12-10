@@ -498,7 +498,7 @@ test("the profile options are the full record, each non-default selected by the 
     initiator: "refused",
     structuredParameters: "refused",
     defaultRetryCycle: null,
-    defaultJobRetries: 3,
+    defaultJobRetries: 1,
     inertExtensions: [],
   });
   const relations = ["CIB-EXT-0010", "CIB-EXT-0020", "CIB-EXT-0016", "CIB-CFG-0008", "CIB-OP-0009", "CIB-EXT-0026",
@@ -570,10 +570,12 @@ test("the profile options are the full record, each non-default selected by the 
     initiator: "refused",
     structuredParameters: "refused",
     defaultRetryCycle: null,
-    defaultJobRetries: 3,
+    defaultJobRetries: 1,
     inertExtensions: [],
   });
   assert.equal(kernelProfileOptions(["CIB-EXT-0031"]).outputContext, "activityScope");
+  // CIB-CFG-0022: CIB's DEFAULT_RETRIES where a profile selects it; one run, BPMN defining no retry, where none does.
+  assert.equal(kernelProfileOptions(["CIB-CFG-0022"]).defaultJobRetries, 3);
   // CIB-EXT-0053..0056 each admit one form BPMN 2.0.2 forbids; a profile selects each on its own.
   assert.deepEqual(
     [["CIB-EXT-0053", "soleConditionalOutflow"], ["CIB-EXT-0054", "startOutflow"], ["CIB-EXT-0055", "levelEnd"],

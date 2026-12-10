@@ -769,7 +769,8 @@ export interface ProfileOptions {
   readonly defaultRetryCycle: string | null;
   /**
    * The runs a job has before its incident opens where no retry cycle sets them (`failedRun` in `hooks.ts`): the retries
-   * CIB gives every job it creates, an effect's included (`JobEntity.java:69`, `DEFAULT_RETRIES`, CIB-CFG-0022).
+   * CIB gives every job it creates, an effect's included (`JobEntity.java:69`, `DEFAULT_RETRIES`), 3 where a profile
+   * selects CIB-CFG-0022, else one run, since BPMN 2.0.2 defines no retry.
    */
   readonly defaultJobRetries: number;
   /**

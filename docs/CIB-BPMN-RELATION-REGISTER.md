@@ -3678,11 +3678,11 @@ CIB Seven `2.2.0`'s engine module has GraalJS in test scope only (`engine/pom.xm
 
 ### CIB-CFG-0022 — CIB's job defaults are profile data
 
-**Status:** Configuration-specific realization; carried by every profile as `ProfileOptions.defaultJobRetries`
+**Status:** Configuration-specific realization; selected by the CIB profiles, read as `ProfileOptions.defaultJobRetries`
 
-CIB Seven `2.2.0` gives every job it creates three retries (`JobEntity.java:69,78`, `DEFAULT_RETRIES`) and, under its default `legacyJobRetryBehaviorEnabled = false` (`ProcessEngineConfigurationImpl.java:1082`), replaces them only by a retry cycle's (`JobDeclaration.java:116-140`, `DefaultJobRetryCmd.java:94-123`). The kernel reads the count from the program's profile options (`Hooks.failedRun`), not from a kernel constant, so the job a continuation, a Timer or an effect stands for loses one run per failure from the profile's figure and opens its incident at none; the reader writes CIB's three under every profile, since BPMN states no job retries.
+CIB Seven `2.2.0` gives every job it creates three retries (`JobEntity.java:69,78`, `DEFAULT_RETRIES`) and, under its default `legacyJobRetryBehaviorEnabled = false` (`ProcessEngineConfigurationImpl.java:1082`), replaces them only by a retry cycle's (`JobDeclaration.java:116-140`, `DefaultJobRetryCmd.java:94-123`). The kernel reads the count from the program's profile options (`Hooks.failedRun`), not from a kernel constant, so the job a continuation, a Timer or an effect stands for loses one run per failure from the profile's figure and opens its incident at none. A profile that selects this entry reads CIB's three; the standards reading, which selects nothing, gives a job one run, so its first failure opens the incident: BPMN 2.0.2 defines asynchronous continuations and their failure as an engine's matter and no retry of a failed run, so the standards profile repeats none it does not state.
 
-**Evidence:** The cited source; the retained failed-job witnesses of CIB-EXT-0013 and CIB-EXT-0026, whose third failure opens the incident; `packages/kernel/test/job-retry-cycle.test.ts` runs one and two default retries in both kernels.
+**Evidence:** The cited source; the retained failed-job witnesses of CIB-EXT-0013 and CIB-EXT-0026, whose third failure opens the incident; `packages/kernel/test/job-retry-cycle.test.ts` runs one and two default retries in both kernels; `packages/bpmn-source/test/kernel-reader.test.ts`, "the profile options are the full record", reads three under this entry and one without it.
 
 **Boundary:** The default retry count of a job without a retry cycle. CIB's legacy retry behaviour and an engine whose `DEFAULT_RETRIES` differs are outside every claim.
 

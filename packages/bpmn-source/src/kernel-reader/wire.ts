@@ -399,8 +399,8 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     // No relation selects the engine-wide default cycle yet: the job model's stage does (AD8), and until then its
     // alternative is refused at admission.
     defaultRetryCycle: null,
-    // CIB-CFG-0022 owns this value under every profile: BPMN states no job retries, and CIB's are its engine default.
-    defaultJobRetries: 3,
+    // CIB-CFG-0022: CIB's `DEFAULT_RETRIES`; without it a job runs once, since BPMN 2.0.2 defines no retry.
+    defaultJobRetries: selects("CIB-CFG-0022") ? 3 : 1,
     inertExtensions: inertExtensions(selects),
   };
 }
