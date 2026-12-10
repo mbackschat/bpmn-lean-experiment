@@ -38,14 +38,18 @@
  *
  * Booleans print as `True` and `False`, and the tables keep the column names of the validated analysis this is a port
  * of, so its published tables diff clean against this output. Rows tied on a count list their source groups by name.
- * The guarded, unowned and spec-table type lists below are constants of this file: update them when the kernel
- * architecture's guarded types change. The Lean text model is in [hub-census-lean.ts](hub-census-lean.ts).
+ * The guarded types and each one's owner modules are read from guard 1's owners table (`scripts/kernel-dispatch.lean`,
+ * at the same ref as the `Kernel/` tree), so a type's owner family is the modules that table lists, not its defining
+ * group. The unowned and spec-table type lists below are constants of this file: update them when the kernel
+ * architecture's tables change. The Lean text model is in [hub-census-lean.ts](hub-census-lean.ts).
  */
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+
+import { ownersTableEntries } from "./kernel-guards-dispatch.ts";
 
 import {
   rx,
@@ -91,12 +95,6 @@ import {
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 
-/** Kernel types the architecture's guards own. */
-const guardedTypes = new Set([
-  "Kernel.Element", "Kernel.EventRole", "Kernel.Input", "Kernel.Signal", "Kernel.Continuation", "Kernel.HostRequest", "Kernel.Raised",
-  "Kernel.OpenKind", "Kernel.Trigger", "Kernel.Work", "Kernel.GatewayKind", "Kernel.ScopeKind", "Kernel.Throw", "Kernel.MultiInstanceMode",
-  "Kernel.JuelNode", "Kernel.JuelBinary", "Kernel.JuelUnary", "Kernel.JuelCall", "Kernel.JuelMethod", "Kernel.Feature.Data.Juel.JVal",
-]);
 /** Types the validated analysis labels `unowned`. */
 const unownedTypes = new Set(["Kernel.Value", "Kernel.MappingSource", "Kernel.VariableCopy"]);
 /** The guarded types the kernel architecture's spec table lists. */
@@ -313,9 +311,25 @@ function bucketOf(reasons: ReadonlyArray<Reason>): string {
   return "leak";
 }
 
-function summarize(rows: ReadonlyArray<SiteRow>, ownerGroup: string, strict: boolean): Summary {
+/** The Lean module a repository-relative `Kernel/...lean` path declares. */
+const moduleOfFile = (file: string): string => file.replace(/\.lean$/u, "").split("/").join(".");
+
+/**
+ * Whether `file` belongs to a guarded type's owner modules. Mirrors `allowed` in `scripts/kernel-dispatch.lean`: a listed
+ * module or any module below it, and the `Laws.Admission.<F>` module of a listed `Admission.<F>` owner.
+ */
+function inOwnerModules(file: string, owners: ReadonlyArray<string>): boolean {
+  const module = moduleOfFile(file);
+  return owners.some((owner) => {
+    const lawsOfAdmission = owner.startsWith("Kernel.Admission.") ? `Kernel.Laws.Admission.${owner.slice("Kernel.Admission.".length)}` : undefined;
+    return [owner, lawsOfAdmission].some((name) => name !== undefined && (module === name || module.startsWith(`${name}.`)));
+  });
+}
+
+/** A strict summary leaves out the owner family: the defining group's family plus, for a guarded type, its table's owner modules. */
+function summarize(rows: ReadonlyArray<SiteRow>, ownerGroup: string, strict: boolean, owners: ReadonlyArray<string>): Summary {
   const family = familyGroups(ownerGroup);
-  const selected = rows.filter((r) => !strict || !family.has(groupOf(r.file)));
+  const selected = rows.filter((r) => !strict || !(family.has(groupOf(r.file)) || inOwnerModules(r.file, owners)));
   const consumers = selected.filter((r) => r.consumer);
   const mentions = selected.filter((r) => !r.consumer);
   const buckets = new Map<string, number>();
@@ -350,7 +364,7 @@ function tierOf(t: TypeInfo): string | undefined {
   return top === "Laws" || top === "Proofs" ? "L" : "E";
 }
 
-function typeRows(m: Model): TypeRow[] {
+function typeRows(m: Model, guarded: ReadonlyMap<string, ReadonlyArray<string>>): TypeRow[] {
   const rows = siteRows(m);
   const out: TypeRow[] = [];
   for (const [type, t] of m.types) {
@@ -358,13 +372,14 @@ function typeRows(m: Model): TypeRow[] {
     if (tier === undefined) continue;
     const ownerGroup = groupOf(t.file);
     const outside = (rows.get(type) ?? []).filter((r) => r.file !== t.file);
-    const broad = summarize(outside, ownerGroup, false);
+    const owners = guarded.get(type) ?? [];
+    const broad = summarize(outside, ownerGroup, false, owners);
     if (tier === "L" && broad.filesAll < 3) continue;
     out.push({
       type, kind: t.kind, prop: t.prop, tier, owner: `${t.file}:${t.line}`, ownerGroup,
-      guarded: guardedTypes.has(type) ? "guarded" : unownedTypes.has(type) ? "unowned" : "-",
+      guarded: guarded.has(type) ? "guarded" : unownedTypes.has(type) ? "unowned" : "-",
       specTable: specTableTypes.has(type), nctors: t.ctors.length, nfields: t.fields.length,
-      strict: summarize(outside, ownerGroup, true), broad,
+      strict: summarize(outside, ownerGroup, true, owners), broad,
     });
   }
   return out.sort((a, b) => b.strict.sites - a.strict.sites || compareText(a.type, b.type));
@@ -620,8 +635,13 @@ function recordRows(m: Model): RecordRow[] {
   return rows.sort((a, b) => b.enumerators.length - a.enumerators.length || compareText(a.record, b.record));
 }
 
-/** The `.lean` files of a `Kernel/` tree by repository-relative path, in directory order: a directory's files first. */
-type KernelSource = ReadonlyMap<string, string>;
+/**
+ * The `.lean` files of a `Kernel/` tree by repository-relative path, in directory order (a directory's files first),
+ * and the text of guard 1's owners table at the same revision.
+ */
+type KernelSource = Readonly<{ files: ReadonlyMap<string, string>; owners: string }>;
+
+const ownersPath = "scripts/kernel-dispatch.lean";
 
 class InputError extends Error {}
 
@@ -637,8 +657,10 @@ function walkOrder(a: string, b: string): number {
   return left.length - right.length;
 }
 
-const ordered = (entries: Array<[string, string]>): KernelSource =>
-  new Map(entries.sort(([a], [b]) => walkOrder(a, b)).map(([name, text]) => [name, text.replace(/\r\n?/gu, "\n")]));
+const ordered = (entries: Array<[string, string]>, owners: string): KernelSource => ({
+  files: new Map(entries.sort(([a], [b]) => walkOrder(a, b)).map(([name, text]) => [name, text.replace(/\r\n?/gu, "\n")])),
+  owners,
+});
 
 export function readKernelFromDisk(root: string): KernelSource {
   let entries: Array<[string, string]>;
@@ -653,7 +675,13 @@ export function readKernelFromDisk(root: string): KernelSource {
     throw new InputError(`cannot read ${path.join(root, "Kernel")}: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (entries.length === 0) throw new InputError(`no Lean files under ${path.join(root, "Kernel")}`);
-  return ordered(entries);
+  let owners: string;
+  try {
+    owners = readFileSync(path.join(root, ownersPath), "utf8");
+  } catch (error: unknown) {
+    throw new InputError(`cannot read ${path.join(root, ownersPath)}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return ordered(entries, owners);
 }
 
 function git(root: string, args: ReadonlyArray<string>, input = ""): Buffer {
@@ -668,10 +696,10 @@ export function readKernelFromGit(root: string, ref: string): KernelSource {
   const listing = git(root, ["ls-tree", "-r", "-z", "--name-only", `${ref}^{commit}`, "--", "Kernel"]).toString("utf8");
   const names = listing.split("\0").filter((name) => name.endsWith(".lean"));
   if (names.length === 0) throw new InputError(`no Kernel/ Lean files at ${ref}`);
-  const blobs = git(root, ["cat-file", "--batch"], names.map((name) => `${ref}:${name}\n`).join(""));
+  const blobs = git(root, ["cat-file", "--batch"], [...names, ownersPath].map((name) => `${ref}:${name}\n`).join(""));
   const entries: Array<[string, string]> = [];
   let position = 0;
-  for (const name of names) {
+  for (const name of [...names, ownersPath]) {
     const lineEnd = blobs.indexOf(0x0a, position);
     const [, type, size] = blobs.toString("utf8", position, lineEnd).split(" ");
     if (type !== "blob") throw new InputError(`${ref}:${name} is not a file`);
@@ -679,16 +707,20 @@ export function readKernelFromGit(root: string, ref: string): KernelSource {
     entries.push([name, blobs.toString("utf8", start, start + Number(size))]);
     position = start + Number(size) + 1;
   }
-  return ordered(entries);
+  const owners = entries.pop()?.[1] ?? "";
+  return ordered(entries, owners);
 }
 
 export type Census = Readonly<{ types: ReadonlyArray<TypeRow>; vacuity: ReadonlyArray<VacuityRow>; records: ReadonlyArray<RecordRow> }>;
 
 export function takeCensus(source: KernelSource): Census {
   let id = 0;
-  const decls = [...source].flatMap(([file, text]) => parseDecls(file, text, () => id++));
+  const decls = [...source.files].flatMap(([file, text]) => parseDecls(file, text, () => id++));
   const model = buildModel(decls);
-  return { types: typeRows(model), vacuity: vacuityRows(model), records: recordRows(model) };
+  const table = ownersTableEntries(source.owners);
+  if (table.entries.length === 0 || table.findings.length > 0) throw new InputError(`unreadable owners table in ${ownersPath}: ${table.findings.join("; ")}`);
+  const guarded = new Map(table.entries.map((entry) => [entry.type, entry.leanOwners] as const));
+  return { types: typeRows(model, guarded), vacuity: vacuityRows(model), records: recordRows(model) };
 }
 
 const pythonBoolean = (value: boolean): string => (value ? "True" : "False");

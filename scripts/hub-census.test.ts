@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import { ownersTableEntries } from "./kernel-guards-dispatch.ts";
 import {
   formatCensus,
   formatDelta,
@@ -25,10 +26,13 @@ function writeTree(root: string, files: Readonly<Record<string, string>>): void 
   }
 }
 
+/** A tree's guard 1 owners table (`scripts/kernel-dispatch.lean`) unless the test supplies its own: it guards nothing the fixtures use. */
+const unrelatedOwners = "def owners : List (Name × List Name) := [\n  (`Kernel.Unrelated, [`Kernel.Step])]\n";
+
 function withTree<T>(files: Readonly<Record<string, string>>, body: (root: string) => T): T {
   const root = mkdtempSync(path.join(tmpdir(), "hub-census-"));
   try {
-    writeTree(root, files);
+    writeTree(root, { "scripts/kernel-dispatch.lean": unrelatedOwners, ...files });
     return body(root);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -91,6 +95,35 @@ test("a constructor named outside the owner family is a strict (i) site and the 
     assert.equal(row.broad.sites, 2);
     assert.deepEqual([...row.broad.consumerFiles].sort(), ["Kernel/Laws/Widget.lean", "Kernel/Run/Use.lean"]);
   });
+});
+
+const ownersOf = (type: string, ...modules: ReadonlyArray<string>): string =>
+  `def owners : List (Name × List Name) := [\n  (\`${type}, [${modules.map((module) => `\`${module}`).join(", ")}])]\n`;
+
+test("a consumer inside an owner module outside the defining group is not a strict site", () => {
+  const ownerUse = "namespace Kernel\ndef spinOnly (w : Widget) : Nat :=\n  match w with\n  | .spinWidget => 1\n  | .haltWidget => 0\nend Kernel\n";
+  const files = { "Kernel/Widget.lean": widget, "Kernel/Feature/Spin.lean": ownerUse, "Kernel/Run/Use.lean": outsideWidgetUse };
+  withTree({ ...files, "scripts/kernel-dispatch.lean": ownersOf("Kernel.Widget", "Kernel.Feature.Spin") }, (root) => {
+    const row = typeRow(censusOf(root), "Kernel.Widget");
+    assert.equal(row.guarded, "guarded");
+    assert.deepEqual([...row.strict.consumerFiles], ["Kernel/Run/Use.lean"]);
+    assert.equal(row.broad.sites, 2);
+  });
+});
+
+test("a consumer outside every owner of a guarded type is a strict site", () => {
+  const files = { "Kernel/Widget.lean": widget, "Kernel/Run/Use.lean": outsideWidgetUse };
+  withTree({ ...files, "scripts/kernel-dispatch.lean": ownersOf("Kernel.Widget", "Kernel.Feature.Spin") }, (root) => {
+    assert.deepEqual([...typeRow(censusOf(root), "Kernel.Widget").strict.consumerFiles], ["Kernel/Run/Use.lean"]);
+  });
+});
+
+test("every type of guard 1's owners table is a guarded row of the census over this repository", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const { entries } = ownersTableEntries(readFileSync(path.join(root, "scripts", "kernel-dispatch.lean"), "utf8"));
+  assert.ok(entries.length > 0);
+  const census = censusOf(root);
+  for (const entry of entries) assert.equal(typeRow(census, entry.type).guarded, "guarded", entry.type);
 });
 
 test("a field projection by a name unique across the kernel is an (i) site", () => {

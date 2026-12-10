@@ -82,20 +82,32 @@ export function guardedTypes(tree: KernelTree): { types: GuardedType[]; findings
   } catch {
     return { types: [], findings: [emptyInputFinding(1, "guarded types (scripts/kernel-dispatch.lean)")] };
   }
-  const table = /^def owners\b[\s\S]*?\]\)\]$/mu.exec(text)?.[0] ?? "";
-  const entries = [...table.matchAll(/\(`Kernel\.([\w.]+),\s*\[([^\]]*)\]\)/gu)];
-  if (entries.length === 0) return { types: [], findings: [emptyInputFinding(1, "guarded types in kernel-dispatch.lean's owners table")] };
-  const opened = [...table.matchAll(/\(`Kernel\./gu)].length;
-  const unread = opened === entries.length ? [] : [`G1: ${opened - entries.length} owners-table entries in kernel-dispatch.lean are unreadable`];
+  const { entries, findings } = ownersTableEntries(text);
   const enums = typeScriptEnums(tree.typeScript);
   const types = entries.map((entry) => {
-    const lean = (entry[1] ?? "").split(".").at(-1) ?? "";
-    const leanOwners = [...(entry[2] ?? "").matchAll(/`([\w.]+)/gu)].map((owner) => owner[1] ?? "");
-    const owners = leanOwners.map(leanModuleToTypeScriptPath);
+    const lean = entry.type.split(".").at(-1) ?? "";
+    const owners = entry.leanOwners.map(leanModuleToTypeScriptPath);
     const enumName = enums.has(`${lean}Tag`) ? `${lean}Tag` : enums.has(lean) ? lean : null;
-    return { lean, enumName, owners, leanOwners };
+    return { lean, enumName, owners, leanOwners: entry.leanOwners };
   });
-  return { types, findings: unread };
+  return { types, findings };
+}
+
+/**
+ * The entries of `scripts/kernel-dispatch.lean`'s owners table, each a fully qualified type (`Kernel.Resume`) and its
+ * owner modules; the one reader of that table, shared with the hub census so no second list of guarded types exists.
+ */
+export function ownersTableEntries(text: string): { entries: Array<Readonly<{ type: string; leanOwners: string[] }>>; findings: string[] } {
+  const table = /^def owners\b[\s\S]*?\]\)\]$/mu.exec(text)?.[0] ?? "";
+  const matched = [...table.matchAll(/\(`(Kernel\.[\w.]+),\s*\[([^\]]*)\]\)/gu)];
+  if (matched.length === 0) return { entries: [], findings: [emptyInputFinding(1, "guarded types in kernel-dispatch.lean's owners table")] };
+  const opened = [...table.matchAll(/\(`Kernel\./gu)].length;
+  const findings = opened === matched.length ? [] : [`G1: ${opened - matched.length} owners-table entries in kernel-dispatch.lean are unreadable`];
+  const entries = matched.map((entry) => ({
+    type: entry[1] ?? "",
+    leanOwners: [...(entry[2] ?? "").matchAll(/`([\w.]+)/gu)].map((owner) => owner[1] ?? ""),
+  }));
+  return { entries, findings };
 }
 
 function moduleKey(source: Source): string {
