@@ -93,7 +93,7 @@ type PublishStep = Readonly<{
 }>;
 
 /** The other population steps, which the bounded Message-correlation schedule never uses. */
-type OtherStep = Readonly<{ kind: "deploy" | "broadcast" | "evaluateConditions" | "timerStart"; commandId?: string }>;
+type OtherStep = Readonly<{ kind: "deploy" | "broadcast" | "evaluateConditions" | "timerStart" | "overrideJobPriority"; commandId?: string }>;
 
 export type EnginePopulationScenario = Readonly<{
   kind: "populationScenario";

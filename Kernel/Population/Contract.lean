@@ -108,17 +108,30 @@ structure TimerStart where
   startEvent : String
   dueMs : Nat
 
+/-- CIB's overriding priority of a deployment's job definition (`ManagementService.java:1102`, `:1132`, `:1150`):
+`priority` the decimal text of a Java `long`, `none` clearing the override, and `cascade` setting the definition's
+existing jobs' priority too. The population answers it `unsupported` (`job-priority-override`) until the kernel
+evaluates priorities (CIB-LIM-0173); the command fixes the shape a program's `jobPriorityOverrides` is written from. -/
+structure JobPriorityOverrideCommand where
+  commandId : String
+  deploymentId : Nat
+  definition : JobDefinitionKey
+  priority : Option String
+  cascade : Bool
+
 inductive Command where
   | publish (publication : Publication)
   | broadcast (broadcast : Broadcast)
   | evaluateConditions (evaluation : ConditionEvaluation)
   | timerStart (timerStart : TimerStart)
+  | overrideJobPriority (command : JobPriorityOverrideCommand)
 
 def Command.commandId : Command → String
   | .publish sent => sent.commandId
   | .broadcast sent => sent.commandId
   | .evaluateConditions sent => sent.commandId
   | .timerStart sent => sent.commandId
+  | .overrideJobPriority sent => sent.commandId
 
 /-- One receiver of a fan-out, each its own unit of commitment; `skipped` was gone before its turn. -/
 inductive FanOutEntry where

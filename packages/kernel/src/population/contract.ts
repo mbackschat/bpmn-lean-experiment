@@ -3,7 +3,7 @@
  * answers: deployments, stimuli, commands, their resolutions and the run's result
  * ([specification](../../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
  */
-import { assertNever, utf8ByteSize, type Program, type Value } from "../il/types.js";
+import { assertNever, utf8ByteSize, type JobDefinitionKey, type Program, type Value } from "../il/types.js";
 import type {
   Binding,
   CorrelationMatch,
@@ -138,18 +138,43 @@ export interface TimerStart {
   readonly dueMs: number;
 }
 
+/**
+ * CIB's overriding priority of a deployment's job definition (`ManagementService.java:1102`, `:1132`, `:1150`):
+ * `priority` the decimal text of a Java `long`, `null` clearing the override, and `cascade` setting the definition's
+ * existing jobs' priority too. The population answers it `unsupported` (`jobPriorityOverrideCode`) until the kernel
+ * evaluates priorities (CIB-LIM-0173); the command fixes the shape a program's `jobPriorityOverrides` is written from.
+ */
+export interface JobPriorityOverrideCommand {
+  readonly commandId: string;
+  readonly deploymentId: number;
+  readonly definition: JobDefinitionKey;
+  readonly priority: string | null;
+  readonly cascade: boolean;
+}
+
+/**
+ * The population's answer to a job definition's overriding priority while priorities are refused, a function so the
+ * Temporal host's command view reads the code the route answers.
+ */
+export function jobPriorityOverrideCode(): string {
+  // dynamic-only(extension CIB-LIM-0173): a population command, which no admission sees
+  return "job-priority-override";
+}
+
 export enum CommandTag {
   Publish = "publish",
   Broadcast = "broadcast",
   EvaluateConditions = "evaluateConditions",
   TimerStart = "timerStart",
+  OverrideJobPriority = "overrideJobPriority",
 }
 
 export type Command =
   | { readonly tag: CommandTag.Publish; readonly publication: Publication }
   | { readonly tag: CommandTag.Broadcast; readonly broadcast: Broadcast }
   | { readonly tag: CommandTag.EvaluateConditions; readonly evaluation: ConditionEvaluation }
-  | { readonly tag: CommandTag.TimerStart; readonly timerStart: TimerStart };
+  | { readonly tag: CommandTag.TimerStart; readonly timerStart: TimerStart }
+  | { readonly tag: CommandTag.OverrideJobPriority; readonly command: JobPriorityOverrideCommand };
 
 export function commandIdOf(command: Command): string {
   switch (command.tag) {
@@ -161,6 +186,8 @@ export function commandIdOf(command: Command): string {
       return command.evaluation.commandId;
     case CommandTag.TimerStart:
       return command.timerStart.commandId;
+    case CommandTag.OverrideJobPriority:
+      return command.command.commandId;
   }
   return assertNever(command);
 }

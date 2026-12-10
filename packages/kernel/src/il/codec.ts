@@ -760,6 +760,11 @@ export function encodeProgram(value: Program): JsonValue {
   return program.encode(value);
 }
 
+/** A job definition's key, strictly (Lean's derived `FromJson JobDefinitionKey`), as a population command names it. */
+export function decodeJobDefinitionKey(json: unknown): Decoded<JobDefinitionKey> {
+  return strictly(jobDefinitionKey.decode, jobDefinitionKey.encode, json);
+}
+
 /** An IL expression, strictly (`Codec.strictly` over Lean's derived `FromJson Expression`). */
 export function decodeExpression(json: unknown): Decoded<Expression> {
   return strictly(expression.decode, expression.encode, json);

@@ -16,7 +16,7 @@
  * for a definition the reader refused, which deploys as `deploymentRefused` with that code.
  */
 import { assertNever, type Program } from "../il/types.js";
-import { decodeProgram, isObject, type Decoded, type JsonValue } from "../il/codec.js";
+import { decodeJobDefinitionKey, decodeProgram, isObject, type Decoded, type JsonValue } from "../il/codec.js";
 import {
   channelFromJson,
   decodeBindings,
@@ -241,6 +241,20 @@ const commands = kindTable<CommandTag, (json: unknown, where: string) => Command
       startEvent: requiredString(json, "startEvent", where), dueMs: natural(json, "dueMs", where),
     },
   }),
+  [CommandTag.OverrideJobPriority]: (json, where) => {
+    // Lean's `getObjValAs? (Option String)` and `getObjValAs? Bool`: both members are required, `null` clearing.
+    const priority = field(json, "priority", where);
+    const cascade = field(json, "cascade", where);
+    if (priority !== null && typeof priority !== "string") throw new Error(`${where}: priority: String or null expected`);
+    if (typeof cascade !== "boolean") throw new Error(`${where}: cascade: Bool expected`);
+    return {
+      tag: CommandTag.OverrideJobPriority,
+      command: {
+        commandId: requiredString(json, "commandId", where), deploymentId: natural(json, "deploymentId", where),
+        definition: decoded(decodeJobDefinitionKey(field(json, "definition", where)), where), priority, cascade,
+      },
+    };
+  },
 });
 
 /** A population command step, or `null` for another step kind. */

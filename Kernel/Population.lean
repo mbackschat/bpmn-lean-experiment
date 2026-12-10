@@ -75,6 +75,9 @@ def route (hooks : Hooks) (progress : Progress) (atMs : Nat) :
   | .broadcast sent => do
     let (instances, resolution) ← broadcast hooks progress.registry progress.instances atMs sent
     pure (instances, progress.occurrences, resolution)
+  | .overrideJobPriority _ =>
+    -- dynamic-only(extension CIB-LIM-0173): a population command, which no admission sees
+    pure (progress.instances, progress.occurrences, .unsupported "job-priority-override")
 
 /-- Apply one stimulus. A command sees the instances started so far. -/
 def apply (hooks : Hooks) (admission : Program → Option String) (progress : Progress) :

@@ -60,6 +60,14 @@ const steps: Readonly<Record<string, Json>> = {
   },
   evaluateConditions: { kind: "evaluateConditions", commandId: "c", variables: [], businessKey: "b", order: [] },
   timerStart: { kind: "timerStart", commandId: "t", deploymentId: 1, startEvent: "Start", dueMs: 3_600_000, at: 3_600_005 },
+  overrideJobPriority: {
+    kind: "overrideJobPriority", commandId: "o", deploymentId: 1, definition: { element: "Start", subject: "element", kind: "timer" },
+    priority: "-9223372036854775808", cascade: true,
+  },
+  clearJobPriority: {
+    kind: "overrideJobPriority", commandId: "x", deploymentId: 1, definition: { element: "T", subject: "multiInstanceBody", kind: "asyncBefore" },
+    priority: null, cascade: false,
+  },
 };
 
 test("accepts every population step kind in its contract form", async () => {
@@ -77,6 +85,9 @@ test("refuses a broadcast business key, a two-address publication and an unknown
     "broadcast by name and signalRef": { ...steps["broadcast"], address: { name: "S", signalRef: { id: "S" } } },
     "unknown mode": { ...steps["publish"], mode: "everything" },
     "negative step time": { ...steps["deploy"], at: -1 },
+    "numeric job priority": { ...steps["overrideJobPriority"], priority: 5 },
+    "job priority with a leading zero": { ...steps["overrideJobPriority"], priority: "05" },
+    "job definition of an unknown kind": { ...steps["overrideJobPriority"], definition: { element: "Start", subject: "element", kind: "message" } },
   };
   for (const [name, step] of Object.entries(refused)) assert.equal(validate(scenario(step)), false, name);
 });

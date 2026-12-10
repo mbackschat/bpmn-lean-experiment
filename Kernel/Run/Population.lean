@@ -165,6 +165,12 @@ def populationCommandFromJson (json : Json) : String → Except String (Option P
                               deploymentId := ← json.getObjValAs? Nat "deploymentId"
                               startEvent := ← json.getObjValAs? String "startEvent"
                               dueMs := ← json.getObjValAs? Nat "dueMs" }))
+  | "overrideJobPriority" => do
+    pure (some (.overrideJobPriority { commandId := ← json.getObjValAs? String "commandId"
+                                       deploymentId := ← json.getObjValAs? Nat "deploymentId"
+                                       definition := ← json.getObjValAs? JobDefinitionKey "definition"
+                                       priority := ← json.getObjValAs? (Option String) "priority"
+                                       cascade := ← json.getObjValAs? Bool "cascade" }))
   | _ => pure none
 
 /-- An instance step's input. Its stimulus keeps its own `at`, which must equal the step's when both are given; a step

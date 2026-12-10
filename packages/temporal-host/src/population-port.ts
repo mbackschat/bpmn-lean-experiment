@@ -43,6 +43,7 @@ import {
   hooks,
   hostView,
   inOrder,
+  jobPriorityOverrideCode,
   linearizeReceivers,
   messageReceivers,
   messageStartCandidates,
@@ -243,6 +244,8 @@ function commandView(command: Command): CommandView {
       const fired = command.timerStart;
       return { kind: "timerStart", commandId: fired.commandId, deploymentId: fired.deploymentId, startEvent: fired.startEvent, dueMs: fired.dueMs };
     }
+    case CommandTag.OverrideJobPriority:
+      return { kind: "overrideJobPriority", commandId: command.command.commandId, code: jobPriorityOverrideCode() };
   }
   return assertNever(command);
 }

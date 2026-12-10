@@ -589,3 +589,15 @@ test("a cascade of Signal starts that rethrow their Signal stops at the Query bo
     { resolution: { kind: string; code?: string } };
   assert.deepEqual(later.resolution, { kind: "rejected", code: "no-conditional-start" }, "the ingress takes the next command");
 });
+
+test("a job definition's overriding priority settles unsupported with the kernel's code and reads nothing", () => {
+  const command = { commandId: "o", deploymentId: 1, definition: { element: "S", subject: "element", kind: "timer" }, priority: "7", cascade: false };
+  const decoded = binding.populationPort.decodeCommand("overrideJobPriority", command);
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view: decoded.view, command: null }) });
+  const [state, ticket] = enqueueCommand({ ...emptyIngress, deployments: 1, currentIds: [1] }, "o", "overrideJobPriority", {}, "d");
+  assert.ok(ticket !== null);
+  const [settled, action] = advance(kernel, state, 10);
+  assert.equal(action, null);
+  assert.deepEqual(takeAnswer(settled, ticket)?.[1],
+    { commandId: "o", ordinal: 1, atMs: 10, resolution: { kind: "unsupported", code: "job-priority-override" }, chain: null });
+});

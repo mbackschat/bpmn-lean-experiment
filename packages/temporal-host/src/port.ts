@@ -265,7 +265,9 @@ export type CommandView =
     }
   | { readonly kind: "broadcast"; readonly commandId: string; readonly address: JsonValue; readonly hasVariables: boolean }
   | { readonly kind: "evaluateConditions"; readonly commandId: string; readonly definition: SelectorView | null }
-  | { readonly kind: "timerStart"; readonly commandId: string; readonly deploymentId: number; readonly startEvent: string; readonly dueMs: number };
+  | { readonly kind: "timerStart"; readonly commandId: string; readonly deploymentId: number; readonly startEvent: string; readonly dueMs: number }
+  /** A job definition's overriding priority, which the kernel answers `unsupported` with `code` while priorities are refused. */
+  | { readonly kind: "overrideJobPriority"; readonly commandId: string; readonly code: string };
 
 /** What `fanOutNext` names: a receiver to reach, an intent's snapshot to take, or the finished entries. */
 export type FanOutStep =

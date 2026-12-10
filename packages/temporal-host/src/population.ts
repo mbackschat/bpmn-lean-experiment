@@ -800,6 +800,8 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
     case "timerStart":
       // A registered deployment's summary is in its Workflow: the check reads it first (`timerDeployment`).
       return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, frame, started, null, []);
+    case "overrideJobPriority":
+      return resolve(port, started, { kind: "unsupported", code: view.code });
   }
 }
 

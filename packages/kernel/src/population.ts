@@ -46,6 +46,7 @@ import {
   deploy,
 } from "./population/deploy.js";
 import { evaluateConditions } from "./population/conditions.js";
+import { jobPriorityOverrideCode } from "./population/contract.js";
 import { broadcast, cascadeBound, cascadeCommitted, cascadeOf, fanningEntries } from "./population/signals.js";
 import { publish } from "./population/messages.js";
 import { timerStart } from "./population/timers.js";
@@ -150,6 +151,9 @@ function route(
       const [instances, resolution] = sent.value;
       return { ok: true, value: [instances, progress.occurrences, resolution] };
     }
+    case CommandTag.OverrideJobPriority:
+      // dynamic-only(via jobPriorityOverrideCode): a population command, which no admission sees
+      return { ok: true, value: [progress.instances, progress.occurrences, { tag: ResolutionTag.Unsupported, code: jobPriorityOverrideCode() }] };
   }
   return assertNever(issued);
 }

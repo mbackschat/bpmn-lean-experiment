@@ -144,7 +144,8 @@ def ResolutionBudgeted (bound passed : Nat) : Resolution → Prop
 every other command's receivers each record an entry. -/
 def CommandBudgeted (bound : Nat) : Command → Resolution → Prop
   | .evaluateConditions _, resolution => ∃ passed, ResolutionBudgeted bound passed resolution
-  | .publish _, resolution | .broadcast _, resolution | .timerStart _, resolution => ResolutionBudgeted bound 0 resolution
+  | .publish _, resolution | .broadcast _, resolution | .timerStart _, resolution | .overrideJobPriority _, resolution =>
+    ResolutionBudgeted bound 0 resolution
 
 /-- Every command and every committed instance input of a run keeps the budget. A step result does not say which
 command it answers, so a step may have passed receivers; an instance input's cascade reaches only Signal receivers, each
@@ -748,6 +749,10 @@ theorem route_held (keeps : StepsKeep hooks good) {progress : Progress} {atMs : 
     obtain ⟨⟨instances, resolution⟩, sent, ran⟩ := bind_ok ran
     cases ran
     exact broadcast_held keeps sent held
+  | overrideJobPriority _ =>
+    simp only [route] at ran
+    cases ran
+    exact held
 
 theorem apply_held (keeps : StepsKeep hooks good) {admission : Program → Option String} {progress after : Progress}
     {stimulus : Stimulus} (ran : apply hooks admission progress stimulus = .ok after) (held : Held good progress.instances) :
