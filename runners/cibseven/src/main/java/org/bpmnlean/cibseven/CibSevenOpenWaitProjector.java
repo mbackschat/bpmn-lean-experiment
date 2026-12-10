@@ -474,7 +474,10 @@ final class CibSevenOpenWaitProjector {
     JOB,
     /** A mark the kernel crosses inside the input (CIB-EXT-0027). */
     CROSSED,
-    /** A mark on work this runner does not read: a Script or Business Rule Task's `asyncBefore`. */
+    /**
+     * A mark on work this runner does not read: a Script Task's `asyncBefore`, whose job the kernel stands as an effect,
+     * and a Business Rule Task's that delegates instead of naming a decision, which the kernel reads as Service work.
+     */
     UNREAD
   }
 
@@ -501,7 +504,10 @@ final class CibSevenOpenWaitProjector {
     if (flows.stream().noneMatch(flow -> flow.getTarget() == activity) || activity.isForCompensation()) {
       return Continuation.CROSSED;
     }
-    return activity instanceof ScriptTask || activity instanceof BusinessRuleTask
+    // A Business Rule Task naming a decision evaluates it in the job's run, which the kernel stands as a job of its own
+    // (`Work.standsAsJob`); one without a decision delegates as a Service Task does (`BpmnParse.java:2321-2324`).
+    return activity instanceof ScriptTask
+        || activity instanceof BusinessRuleTask rule && rule.getCamundaDecisionRef() == null
         ? Continuation.UNREAD
         : Continuation.JOB;
   }

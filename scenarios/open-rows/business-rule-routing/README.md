@@ -19,6 +19,12 @@ The model [rule-routing.bpmn](rule-routing.bpmn) and the DMN resource [routing.d
 |---|---|
 | [condition-order](condition-order.scenario.json) | A decision task's outgoing condition against the output parameters it precedes. |
 
+[rule-routing-async.bpmn](rule-routing-async.bpmn) is the same journey with *Assess applicant* marked `camunda:asyncBefore="true"`: the start leaves its job (PLAN:J design D), and the job's run evaluates the decision.
+
+| Schedule | Case it separates |
+|---|---|
+| [async-mid-grade](async-mid-grade.scenario.json) | `score = "50"`; the start stops at the decision task's job, whose run at 0 evaluates the decision and ends at the default end event. Answer-free: no CIB answer is retained yet. |
+
 Notes for the target runners:
 
 - `overlap` and `wrong-type-input` have an engine step that can fail inside the starting command; the runner must record it as the command outcome rather than as a harness failure.
