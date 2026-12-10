@@ -30,7 +30,7 @@ Every `gap` and `excluded` row of the [shape ledger](../shape-ledger/README.md) 
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,181 | 346 | 988 | 690 |
 
-Of the 690 `gap` and 988 `excluded` rows, 567 resolve to Verdicts rows, 400 to Out rows, 487 to classes outside conformance and 224 to their stage; 0 resolve to none. A row citing several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows that cite the row.
+Of the 690 `gap` and 988 `excluded` rows, 587 resolve to Verdicts rows, 400 to Out rows, 487 to classes outside conformance and 204 to their stage; 0 resolve to none. A row citing several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows that cite the row.
 
 | Disposition | gap | excluded | other |
 |---|---:|---:|---:|
@@ -61,7 +61,7 @@ Of the 690 `gap` and 988 `excluded` rows, 567 resolve to Verdicts rows, 400 to O
 | Verdicts R-19 | 0 | 0 | 0 |
 | Verdicts R-N1 | 63 | 0 | 0 |
 | Verdicts R-N5 | 18 | 0 | 0 |
-| Verdicts R-N4 | 26 | 0 | 0 |
+| Verdicts R-N4 | 46 | 0 | 0 |
 | Verdicts R-N2 | 78 | 0 | 0 |
 | Verdicts R-N3 | 106 | 0 | 0 |
 | Verdicts R-N6 | 0 | 0 | 0 |
@@ -101,7 +101,7 @@ Of the 690 `gap` and 988 `excluded` rows, 567 resolve to Verdicts rows, 400 to O
 | stage A3 | 2 | 0 | - |
 | stage H3 | 25 | 0 | - |
 | stage P1 | 68 | 0 | - |
-| stage P2 | 129 | 0 | - |
+| stage P2 | 109 | 0 | - |
 
 Verdicts rows no ledger row cites: R-02, R-04, R-05, R-09, R-10, R-11, R-12, R-13, R-14, R-15, R-16, R-17, R-19, R-N6, R-20, R-21, R-22, R-23, R-24, R-25, R-26, R-27, R-28, R-29, R-30, R-34, R-38, R-40, R-45, R-46.
 <!-- end of the generated inventory -->
