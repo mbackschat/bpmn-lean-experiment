@@ -989,7 +989,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
     occurrenceElements := by simpa only [narrows.occurrences] using formed.owned.occurrenceElements
     parkedScopes := fun waiting member => by
       simpa only [scopeIds, narrows.scopes, List.mem_map] using formed.owned.parkedScopes waiting (narrows.slots.parked waiting member) }
-  exact {
+  refine {
   issued := issuedAfter
   issuer := issuer
   busy := busy
@@ -997,7 +997,8 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   owners := by rw [OwnersIndexed, narrows.owners, narrows.scopeMap]; exact formed.owners
   attached := narrows.attached formed.attached
   elements := narrows.elements formed.elements
-  holders := narrows.holders formed.holders, retainedIn := narrows.retainedIn formed.retainedIn
+  holders := narrows.holders formed.holders
+  retainedIn := narrows.retainedIn formed.retainedIn
   resumes := narrows.resumes formed.resumes
   reach := reach
   called := formed.called.frame narrows.calledIn narrows.scopeMap
@@ -1006,30 +1007,21 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   parkedTargets := formed.parkedTargets.sub narrows.slots.parked
   parkedArrived := formed.parkedArrived.sub narrows.slots.parked fun _ member => narrows.occurrences ▸ member
   parkedIndexed := narrows.slots.indexed formed.parkedIndexed
-  rounds := narrows.rounds formed.rounds, queues := narrows.queues formed.queues
-  covered := formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
-    (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
-    counts narrows.marks narrows.compensationMarks (Nat.le_of_eq narrows.nextOrder.symm)
+  rounds := narrows.rounds formed.rounds
+  queues := narrows.queues formed.queues
+  covered := ?covered
   distinct := distinct
   startedOnce := once
-  activations := ⟨by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.positive,
-    by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.resolved⟩
-  reservations := fun occurrence member unbegun fact started => by
-    rw [keys]
-    exact formed.reservations occurrence (narrows.occurrences ▸ member) unbegun fact (narrows.starts fact started)
+  activations := ?activations
+  reservations := ?reservations
   owned := owned
   rooted := rooted
   failure := narrows.recorded formed.failure
   queue := queue
   counted := fun fact started => (formed.counted fact (narrows.starts fact started)).congr narrows.activations (fun _ _ held => narrows.issued ▸ held)
-  occurrencesCounted := fun occurrence member => by
-    rw [keys]
-    exact (formed.occurrencesCounted occurrence (narrows.occurrences ▸ member)).congr narrows.activations (fun _ _ held => narrows.issued ▸ held)
+  occurrencesCounted := ?occurrencesCounted
   ownedBelow := by simpa only [OwnedBelow, narrows.scopes, narrows.occurrences, ScopeOccurrence.parent_eq] using formed.ownedBelow
-  claimed := formed.claimed.shrink (fun _ member => items member) (fun _ member => narrows.occurrences ▸ member)
-    (by simpa only [narrows.occurrences, scopeIds, narrows.scopes, List.mem_map] using formed.owned.occurrenceScopes)
-    (by simp only [scopeIds, narrows.scopes, List.mem_map, imp_self, implies_true]) (fun x _ => narrows.instances x) issued grows
-    narrows.signals narrows.tokens
+  claimed := ?claimed
   settled := settled
   attachedReserved := formed.attachedReserved.shrink (fun _ member => items member) fun _ member _ => narrows.occurrences ▸ member
   typed := formed.typed.shrink (fun _ member => items member) (fun _ member _ => narrows.occurrences ▸ member)
@@ -1039,6 +1031,26 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   raises := raises
   bodyRoles := formed.bodyRoles.shrink fun _ member => narrows.occurrences ▸ member
   itemRoles := formed.itemRoles.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member }
+  case covered =>
+    exact formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
+      (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
+      counts narrows.marks narrows.compensationMarks (Nat.le_of_eq narrows.nextOrder.symm)
+  case activations =>
+    exact ⟨by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.positive,
+      by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.resolved⟩
+  case reservations =>
+    intro occurrence member unbegun fact started
+    rw [keys]
+    exact formed.reservations occurrence (narrows.occurrences ▸ member) unbegun fact (narrows.starts fact started)
+  case occurrencesCounted =>
+    intro occurrence member
+    rw [keys]
+    exact (formed.occurrencesCounted occurrence (narrows.occurrences ▸ member)).congr narrows.activations (fun _ _ held => narrows.issued ▸ held)
+  case claimed =>
+    exact formed.claimed.shrink (fun _ member => items member) (fun _ member => narrows.occurrences ▸ member)
+      (by simpa only [narrows.occurrences, scopeIds, narrows.scopes, List.mem_map] using formed.owned.occurrenceScopes)
+      (by simp only [scopeIds, narrows.scopes, List.mem_map, imp_self, implies_true]) (fun x _ => narrows.instances x) issued grows
+      narrows.signals narrows.tokens
 
 /-- A state that narrows a well-formed one with the same variable sets is well-formed when it starts no occurrence key
 twice. -/
