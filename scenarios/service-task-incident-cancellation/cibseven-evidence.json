@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "service-task-effect-incident-root-cancellation",
-    "sha256": "1f597e665e748b315029bd0af715ecb5d9eea9ecea0d2c6ca25e086cbe23add1"
+    "sha256": "26bf86ae727f118e10c68c4d69f767025975fd578eeb2ebf27a2a61683d01d23"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -48,6 +48,34 @@
         ]
       },
       {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "preserved",
+            "value": {
+              "kind": "string",
+              "value": "before-cancel"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-3",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "preserved",
+            "value": {
+              "kind": "string",
+              "value": "before-cancel"
+            }
+          }
+        ]
+      },
+      {
         "afterCommandId": "cancel-incident-process",
         "processInstanceCount": 0,
         "engineClockTimeMs": 0,
@@ -72,6 +100,14 @@
         "tasks": []
       },
       {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-3",
+        "tasks": []
+      },
+      {
         "afterCommandId": "cancel-incident-process",
         "tasks": []
       }
@@ -83,6 +119,14 @@
       },
       {
         "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-3",
         "jobs": []
       },
       {
@@ -107,6 +151,34 @@
       },
       {
         "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Record",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-2",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Record",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-3",
         "jobs": [
           {
             "elementId": "ServiceTask_Record",
@@ -146,6 +218,36 @@
         "jobs": [
           {
             "publicJobId": "8",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Record",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "8",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Record",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "8",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
@@ -179,6 +281,14 @@
         "state": "ACTIVE"
       },
       {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-3",
+        "state": "ACTIVE"
+      },
+      {
         "afterCommandId": "cancel-incident-process",
         "state": "EXTERNALLY_TERMINATED"
       }
@@ -187,10 +297,26 @@
       {
         "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345",
         "schedule": "incidentReportCancel",
-        "invocations": 3,
+        "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-2",
+        "schedule": "incidentReportCancel",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-3",
+        "schedule": "incidentReportCancel",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       }
     ]
   },
@@ -249,6 +375,84 @@
       {
         "kind": "command",
         "commandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "preserved",
+            "value": {
+              "kind": "string",
+              "value": "before-cancel"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ServiceTask_Record",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "preserved",
+            "value": {
+              "kind": "string",
+              "value": "before-cancel"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ServiceTask_Record",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "report-effect-failure-sha256:b6b5077e469b9421ed4a598e4c08fae7c3ce3e31c941fae9733b4c7206a2b345-run-3",
         "outcome": "committed"
       },
       {

@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "business-rule-hit-policies-after-effect-failure",
-    "sha256": "bc356bcdf7c7c0dbf8b27f865813c98bf28aa150ebe0ee96197a82d37af7e84d"
+    "sha256": "efaaacf2a2e1f39de51a4290dd69c122e13237e500b833667af3e71ced473a08"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -60,6 +60,48 @@
             }
           }
         ]
+      },
+      {
+        "afterCommandId": "complete-assess-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "policy",
+            "value": {
+              "kind": "string",
+              "value": "effect"
+            }
+          },
+          {
+            "name": "score",
+            "value": {
+              "kind": "string",
+              "value": "65"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-assess-run-3",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "policy",
+            "value": {
+              "kind": "string",
+              "value": "effect"
+            }
+          },
+          {
+            "name": "score",
+            "value": {
+              "kind": "string",
+              "value": "65"
+            }
+          }
+        ]
       }
     ],
     "taskQueries": [
@@ -70,6 +112,14 @@
       {
         "afterCommandId": "complete-assess",
         "tasks": []
+      },
+      {
+        "afterCommandId": "complete-assess-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "complete-assess-run-3",
+        "tasks": []
       }
     ],
     "timerJobs": [
@@ -79,6 +129,14 @@
       },
       {
         "afterCommandId": "complete-assess",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-assess-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-assess-run-3",
         "jobs": []
       }
     ],
@@ -99,6 +157,34 @@
       },
       {
         "afterCommandId": "complete-assess",
+        "jobs": [
+          {
+            "elementId": "Assess",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-assess-run-2",
+        "jobs": [
+          {
+            "elementId": "Assess",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-assess-run-3",
         "jobs": [
           {
             "elementId": "Assess",
@@ -134,6 +220,36 @@
         "jobs": [
           {
             "publicJobId": "34",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "29",
+            "elementId": "Assess",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-assess-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "34",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "29",
+            "elementId": "Assess",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-assess-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "34",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
@@ -160,16 +276,40 @@
       {
         "afterCommandId": "complete-assess",
         "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-assess-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-assess-run-3",
+        "state": "ACTIVE"
       }
     ],
     "effectExecutions": [
       {
         "afterCommandId": "complete-assess",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 3,
+        "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "complete-assess-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "complete-assess-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       }
     ]
   },
@@ -235,6 +375,98 @@
       {
         "kind": "command",
         "commandId": "complete-assess",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Applicant_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "policy",
+            "value": {
+              "kind": "string",
+              "value": "effect"
+            }
+          },
+          {
+            "name": "score",
+            "value": {
+              "kind": "string",
+              "value": "65"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Applicant_1",
+              "elementId": "Assess",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-assess-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Applicant_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "policy",
+            "value": {
+              "kind": "string",
+              "value": "effect"
+            }
+          },
+          {
+            "name": "score",
+            "value": {
+              "kind": "string",
+              "value": "65"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Applicant_1",
+              "elementId": "Assess",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-assess-run-3",
         "outcome": "committed"
       },
       {

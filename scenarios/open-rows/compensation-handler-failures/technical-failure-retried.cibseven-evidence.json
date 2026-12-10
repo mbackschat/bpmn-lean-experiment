@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "compensation-handler-failures-technical-failure-retried",
-    "sha256": "1aaa9e84538c50f92d1573550702a7a06bf8cd14de6e24b4468f0cff2f5a6294"
+    "sha256": "994a4dfe1b3a262746ec12a1a70ccca94310cbd2f75977ec297329863cbcd6ee"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",

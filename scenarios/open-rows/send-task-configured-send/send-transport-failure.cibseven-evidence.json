@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "send-task-configured-send-send-transport-failure",
-    "sha256": "3fd6f6ba7f08054c035f3db02656ab03154e4fb00d7b235d68d4666c80a422bd"
+    "sha256": "2fc9b9305b6fede19795af9470cf624ff416a21014fc844e1ab7acba7ad52882"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -98,6 +98,90 @@
       },
       {
         "afterCommandId": "fail-send",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "copies",
+            "value": {
+              "kind": "string",
+              "value": "2"
+            }
+          },
+          {
+            "name": "customerEmail",
+            "value": {
+              "kind": "string",
+              "value": "ada@example.org"
+            }
+          },
+          {
+            "name": "notice",
+            "value": {
+              "kind": "string",
+              "value": "Your order ships tomorrow"
+            }
+          },
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "A-17"
+            }
+          },
+          {
+            "name": "urgent",
+            "value": {
+              "kind": "boolean",
+              "value": false
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-send-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "copies",
+            "value": {
+              "kind": "string",
+              "value": "2"
+            }
+          },
+          {
+            "name": "customerEmail",
+            "value": {
+              "kind": "string",
+              "value": "ada@example.org"
+            }
+          },
+          {
+            "name": "notice",
+            "value": {
+              "kind": "string",
+              "value": "Your order ships tomorrow"
+            }
+          },
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "A-17"
+            }
+          },
+          {
+            "name": "urgent",
+            "value": {
+              "kind": "boolean",
+              "value": false
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-send-run-3",
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": [
@@ -249,6 +333,14 @@
         "tasks": []
       },
       {
+        "afterCommandId": "fail-send-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "fail-send-run-3",
+        "tasks": []
+      },
+      {
         "afterCommandId": "retry-send",
         "tasks": []
       },
@@ -268,6 +360,14 @@
       },
       {
         "afterCommandId": "fail-send",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-send-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-send-run-3",
         "jobs": []
       },
       {
@@ -300,6 +400,34 @@
       },
       {
         "afterCommandId": "fail-send",
+        "jobs": [
+          {
+            "elementId": "SendNotice",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-send-run-2",
+        "jobs": [
+          {
+            "elementId": "SendNotice",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-send-run-3",
         "jobs": [
           {
             "elementId": "SendNotice",
@@ -358,6 +486,36 @@
         "jobs": [
           {
             "publicJobId": "14",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SendNotice",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-send-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "14",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SendNotice",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-send-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "14",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
@@ -410,6 +568,14 @@
         "state": "ACTIVE"
       },
       {
+        "afterCommandId": "fail-send-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fail-send-run-3",
+        "state": "ACTIVE"
+      },
+      {
         "afterCommandId": "retry-send",
         "state": "ACTIVE"
       },
@@ -422,10 +588,26 @@
       {
         "afterCommandId": "fail-send",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 3,
+        "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "fail-send-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "fail-send-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       },
       {
         "afterCommandId": "complete-send",
@@ -590,6 +772,140 @@
       {
         "kind": "command",
         "commandId": "fail-send",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "copies",
+            "value": {
+              "kind": "string",
+              "value": "2"
+            }
+          },
+          {
+            "name": "customerEmail",
+            "value": {
+              "kind": "string",
+              "value": "ada@example.org"
+            }
+          },
+          {
+            "name": "notice",
+            "value": {
+              "kind": "string",
+              "value": "Your order ships tomorrow"
+            }
+          },
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "A-17"
+            }
+          },
+          {
+            "name": "urgent",
+            "value": {
+              "kind": "boolean",
+              "value": false
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "SendNotice",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-send-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "copies",
+            "value": {
+              "kind": "string",
+              "value": "2"
+            }
+          },
+          {
+            "name": "customerEmail",
+            "value": {
+              "kind": "string",
+              "value": "ada@example.org"
+            }
+          },
+          {
+            "name": "notice",
+            "value": {
+              "kind": "string",
+              "value": "Your order ships tomorrow"
+            }
+          },
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "A-17"
+            }
+          },
+          {
+            "name": "urgent",
+            "value": {
+              "kind": "boolean",
+              "value": false
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "SendNotice",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-send-run-3",
         "outcome": "committed"
       },
       {

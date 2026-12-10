@@ -6,7 +6,7 @@
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -268,6 +268,8 @@
             "definition": null,
             "detail": {
               "kind": "job",
+              "phase": "after",
+              "flow": "Flow_Reviewed",
               "dueMs": 0
             },
             "input": "timerFire"
@@ -296,6 +298,8 @@
             "definition": null,
             "detail": {
               "kind": "job",
+              "phase": "after",
+              "flow": "Flow_Reviewed",
               "dueMs": 0
             },
             "input": "timerFire"
@@ -324,6 +328,8 @@
             "definition": null,
             "detail": {
               "kind": "job",
+              "phase": "after",
+              "flow": "Flow_Reviewed",
               "dueMs": 0
             },
             "input": "timerFire"
@@ -353,6 +359,8 @@
             "detail": {
               "kind": "incident",
               "job": {
+                "phase": "after",
+                "flow": "Flow_Reviewed",
                 "dueMs": 0
               },
               "generation": 1,

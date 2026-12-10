@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "synchronous-effect-failure-service-task-failure-then-retry",
-    "sha256": "c244e2adc93b1973af0b6043c07e51cb303795b4c6a7c7a35e7f9b5a68faebcd"
+    "sha256": "2dbf3e4a5a5fdd7fbf3ab4792ba20847523f00d18816f1cc7cd92fc2279d2bf2"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",

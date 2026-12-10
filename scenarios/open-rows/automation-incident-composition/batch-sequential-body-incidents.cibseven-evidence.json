@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "automation-incident-composition-batch-sequential-body-incidents",
-    "sha256": "147336a41c7f4298fb25fb7f6974e2c6883fcc880b5e3f0cac1826abadb14ac1"
+    "sha256": "5a35c763a777a00a5677dda9fa122b9587a645c58ac65e71710fa93486c8862d"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -27,6 +27,18 @@
       },
       {
         "afterCommandId": "fail-fetch-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-3",
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": []
@@ -53,6 +65,34 @@
       },
       {
         "afterCommandId": "fail-fetch-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "fetched",
+            "value": {
+              "kind": "string",
+              "value": "r-a"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "fetched",
+            "value": {
+              "kind": "string",
+              "value": "r-a"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-3",
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": [
@@ -104,6 +144,14 @@
         "tasks": []
       },
       {
+        "afterCommandId": "fail-fetch-1-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-3",
+        "tasks": []
+      },
+      {
         "afterCommandId": "retry-fetch-1",
         "tasks": []
       },
@@ -113,6 +161,14 @@
       },
       {
         "afterCommandId": "fail-fetch-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-3",
         "tasks": []
       },
       {
@@ -134,6 +190,14 @@
         "jobs": []
       },
       {
+        "afterCommandId": "fail-fetch-1-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-3",
+        "jobs": []
+      },
+      {
         "afterCommandId": "retry-fetch-1",
         "jobs": []
       },
@@ -143,6 +207,14 @@
       },
       {
         "afterCommandId": "fail-fetch-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-3",
         "jobs": []
       },
       {
@@ -171,6 +243,34 @@
       },
       {
         "afterCommandId": "fail-fetch-1",
+        "jobs": [
+          {
+            "elementId": "Fetch",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-2",
+        "jobs": [
+          {
+            "elementId": "Fetch",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-3",
         "jobs": [
           {
             "elementId": "Fetch",
@@ -213,6 +313,34 @@
       },
       {
         "afterCommandId": "fail-fetch-2",
+        "jobs": [
+          {
+            "elementId": "Fetch",
+            "activation": 2,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-2",
+        "jobs": [
+          {
+            "elementId": "Fetch",
+            "activation": 2,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-3",
         "jobs": [
           {
             "elementId": "Fetch",
@@ -262,6 +390,36 @@
       },
       {
         "afterCommandId": "fail-fetch-1",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "16",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Fetch",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "16",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Fetch",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-3",
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
@@ -319,6 +477,36 @@
         "jobs": [
           {
             "publicJobId": "44",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Fetch",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "44",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Fetch",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "44",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
@@ -367,6 +555,14 @@
         "state": "ACTIVE"
       },
       {
+        "afterCommandId": "fail-fetch-1-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-3",
+        "state": "ACTIVE"
+      },
+      {
         "afterCommandId": "retry-fetch-1",
         "state": "ACTIVE"
       },
@@ -376,6 +572,14 @@
       },
       {
         "afterCommandId": "fail-fetch-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-3",
         "state": "ACTIVE"
       },
       {
@@ -391,10 +595,26 @@
       {
         "afterCommandId": "fail-fetch-1",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 3,
+        "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "fail-fetch-1-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       },
       {
         "afterCommandId": "complete-fetch-1",
@@ -407,10 +627,26 @@
       {
         "afterCommandId": "fail-fetch-2",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 7,
+        "invocations": 5,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 6,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "fail-fetch-2-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 7,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       },
       {
         "afterCommandId": "complete-fetch-2",
@@ -469,6 +705,68 @@
       {
         "kind": "command",
         "commandId": "fail-fetch-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Items_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Items_1",
+              "elementId": "Fetch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-fetch-1-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Items_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Items_1",
+              "elementId": "Fetch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-fetch-1-run-3",
         "outcome": "committed"
       },
       {
@@ -574,6 +872,84 @@
       {
         "kind": "command",
         "commandId": "fail-fetch-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Items_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "fetched",
+            "value": {
+              "kind": "string",
+              "value": "r-a"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Items_1",
+              "elementId": "Fetch",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-fetch-2-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Items_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "fetched",
+            "value": {
+              "kind": "string",
+              "value": "r-a"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Items_1",
+              "elementId": "Fetch",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-fetch-2-run-3",
         "outcome": "committed"
       },
       {

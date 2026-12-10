@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "automation-business-error-routing-scope-non-ancestor-after-completion",
-    "sha256": "d1cd11c5c8887f4ca8b74fe50d8c0ba0f629012129ffb029a585e7efc9ab8024"
+    "sha256": "61cf8dd9e219cc6be99a991c47a7c786824896a6bb998481c8fc18ca29e261fe"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -74,6 +74,48 @@
             }
           }
         ]
+      },
+      {
+        "afterCommandId": "refuse-decide-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "applicant",
+            "value": {
+              "kind": "string",
+              "value": "ada"
+            }
+          },
+          {
+            "name": "screened",
+            "value": {
+              "kind": "string",
+              "value": "clear"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "refuse-decide-run-3",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "applicant",
+            "value": {
+              "kind": "string",
+              "value": "ada"
+            }
+          },
+          {
+            "name": "screened",
+            "value": {
+              "kind": "string",
+              "value": "clear"
+            }
+          }
+        ]
       }
     ],
     "taskQueries": [
@@ -88,6 +130,14 @@
       {
         "afterCommandId": "refuse-decide",
         "tasks": []
+      },
+      {
+        "afterCommandId": "refuse-decide-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "refuse-decide-run-3",
+        "tasks": []
       }
     ],
     "timerJobs": [
@@ -101,6 +151,14 @@
       },
       {
         "afterCommandId": "refuse-decide",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "refuse-decide-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "refuse-decide-run-3",
         "jobs": []
       }
     ],
@@ -135,6 +193,34 @@
       },
       {
         "afterCommandId": "refuse-decide",
+        "jobs": [
+          {
+            "elementId": "Decide",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "refuse-decide-run-2",
+        "jobs": [
+          {
+            "elementId": "Decide",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "refuse-decide-run-3",
         "jobs": [
           {
             "elementId": "Decide",
@@ -185,6 +271,36 @@
         "jobs": [
           {
             "publicJobId": "20",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "6",
+            "elementId": "Decide",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "refuse-decide-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "20",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "6",
+            "elementId": "Decide",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "refuse-decide-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "20",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
@@ -215,6 +331,14 @@
       {
         "afterCommandId": "refuse-decide",
         "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "refuse-decide-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "refuse-decide-run-3",
+        "state": "ACTIVE"
       }
     ],
     "effectExecutions": [
@@ -229,10 +353,26 @@
       {
         "afterCommandId": "refuse-decide",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 4,
+        "invocations": 2,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "refuse-decide-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "refuse-decide-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 4,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       }
     ]
   },
@@ -337,6 +477,98 @@
       {
         "kind": "command",
         "commandId": "refuse-decide",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Applicant_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "applicant",
+            "value": {
+              "kind": "string",
+              "value": "ada"
+            }
+          },
+          {
+            "name": "screened",
+            "value": {
+              "kind": "string",
+              "value": "clear"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Applicant_1",
+              "elementId": "Decide",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "refuse-decide-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Applicant_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "applicant",
+            "value": {
+              "kind": "string",
+              "value": "ada"
+            }
+          },
+          {
+            "name": "screened",
+            "value": {
+              "kind": "string",
+              "value": "clear"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Applicant_1",
+              "elementId": "Decide",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "refuse-decide-run-3",
         "outcome": "committed"
       },
       {

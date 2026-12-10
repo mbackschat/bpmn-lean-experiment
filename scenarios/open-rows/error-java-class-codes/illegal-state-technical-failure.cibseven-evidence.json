@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "error-java-class-codes-illegal-state-technical-failure",
-    "sha256": "91b305f71a85bc60a59e8fe0ce741bcaddb02f06854c797659c07f1e969a7f88"
+    "sha256": "ae38d4699a584c444d370c3404d2755a0dbb821f823fa7f1894d38c71e1edb5d"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -30,6 +30,18 @@
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": []
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-3",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
       }
     ],
     "taskQueries": [
@@ -45,6 +57,24 @@
             "name": "Recover the settlement"
           }
         ]
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-2",
+        "tasks": [
+          {
+            "elementId": "Recover",
+            "name": "Recover the settlement"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-3",
+        "tasks": [
+          {
+            "elementId": "Recover",
+            "name": "Recover the settlement"
+          }
+        ]
       }
     ],
     "timerJobs": [
@@ -54,6 +84,14 @@
       },
       {
         "afterCommandId": "s02-fail-settle",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-3",
         "jobs": []
       }
     ],
@@ -74,6 +112,14 @@
       },
       {
         "afterCommandId": "s02-fail-settle",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-3",
         "jobs": []
       }
     ],
@@ -97,6 +143,16 @@
         "afterCommandId": "s02-fail-settle",
         "createIncidentOnFailedJobEnabled": true,
         "jobs": []
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
       }
     ],
     "historicProcessStates": [
@@ -106,6 +162,14 @@
       },
       {
         "afterCommandId": "s02-fail-settle",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-fail-settle-run-3",
         "state": "ACTIVE"
       }
     ],
@@ -126,7 +190,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "committed"
+      "outcome": "rejected"
     },
     "trace": [
       {
@@ -168,6 +232,78 @@
         "kind": "command",
         "commandId": "s02-fail-settle",
         "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Recover",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Recover the settlement",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-fail-settle-run-2",
+        "outcome": "rejected"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Recover",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Recover the settlement",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-fail-settle-run-3",
+        "outcome": "rejected"
       },
       {
         "kind": "state",

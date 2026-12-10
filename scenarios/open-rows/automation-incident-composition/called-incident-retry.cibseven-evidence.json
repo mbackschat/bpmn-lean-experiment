@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "automation-incident-composition-called-incident-retry",
-    "sha256": "0730c4928e60df1a90e01723056f3f8dcd35e763fbd78fe030224fcaf57c2373"
+    "sha256": "f3e466d81713a6b54e1308e61bee768b7428470d93c9936e5b0f3f5895e69d5c"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "2883f798f07fa3876477d462f80b65accca99d718fbd302b8229f522e797f5a3"
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -35,6 +35,34 @@
       },
       {
         "afterCommandId": "fail-dispatch",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-3",
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": [
@@ -114,6 +142,14 @@
         "tasks": []
       },
       {
+        "afterCommandId": "fail-dispatch-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-3",
+        "tasks": []
+      },
+      {
         "afterCommandId": "retry-dispatch",
         "tasks": []
       },
@@ -138,6 +174,14 @@
       },
       {
         "afterCommandId": "fail-dispatch",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-3",
         "jobs": []
       },
       {
@@ -170,6 +214,34 @@
       },
       {
         "afterCommandId": "fail-dispatch",
+        "jobs": [
+          {
+            "elementId": "Dispatch",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-2",
+        "jobs": [
+          {
+            "elementId": "Dispatch",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-3",
         "jobs": [
           {
             "elementId": "Dispatch",
@@ -227,6 +299,36 @@
         "jobs": [
           {
             "publicJobId": "14",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "11",
+            "elementId": "Dispatch",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "14",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "11",
+            "elementId": "Dispatch",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "14",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
@@ -280,6 +382,14 @@
         "state": "ACTIVE"
       },
       {
+        "afterCommandId": "fail-dispatch-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-3",
+        "state": "ACTIVE"
+      },
+      {
         "afterCommandId": "retry-dispatch",
         "state": "ACTIVE"
       },
@@ -296,10 +406,26 @@
       {
         "afterCommandId": "fail-dispatch",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 3,
+        "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "fail-dispatch-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       },
       {
         "afterCommandId": "complete-dispatch",
@@ -373,6 +499,98 @@
       {
         "kind": "command",
         "commandId": "fail-dispatch",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Desk_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "call:6:Desk_1:11:FulfilOrder:1",
+              "elementId": "Dispatch",
+              "activation": 1
+            },
+            "definition": {
+              "key": "Process_Fulfilment",
+              "version": null,
+              "versionTag": null,
+              "deployment": null,
+              "tenant": null,
+              "sourceSha256": null
+            },
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-dispatch-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Desk_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "call:6:Desk_1:11:FulfilOrder:1",
+              "elementId": "Dispatch",
+              "activation": 1
+            },
+            "definition": {
+              "key": "Process_Fulfilment",
+              "version": null,
+              "versionTag": null,
+              "deployment": null,
+              "tenant": null,
+              "sourceSha256": null
+            },
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-dispatch-run-3",
         "outcome": "committed"
       },
       {
