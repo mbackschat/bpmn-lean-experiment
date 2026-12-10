@@ -43,6 +43,7 @@ the `jobPriority` expression is evaluated at all is decided inside the step. `pr
 boundary). -/
 structure JobPriorityOverride where
   definition : JobDefinitionKey
+  -- guard-exception(19): refused whole with its override (`job.priorityOverride`), so the value is never read.
   priority : String
 
 end Kernel
