@@ -784,7 +784,7 @@ function groupChanges(before: ReadonlyMap<string, number>, after: ReadonlyMap<st
 function typesDelta(base: ReadonlyArray<TypeRow>, now: ReadonlyArray<TypeRow>): Delta {
   const before = new Map(base.map((r) => [r.type, r.strict]));
   const after = new Map(now.map((r) => [r.type, r.strict]));
-  const empty: Summary = summarize([], "", true);
+  const empty: Summary = summarize([], "", true, []);
   const lines: string[] = [];
   let newConsumers = 0;
   for (const type of [...new Set([...before.keys(), ...after.keys()])].sort(compareText)) {
