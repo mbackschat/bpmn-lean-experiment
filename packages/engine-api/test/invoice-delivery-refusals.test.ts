@@ -180,9 +180,19 @@ test("after both business Error recoveries each earlier Review occurrence is ref
   assert.deepEqual(await openTasks(host), ["Review#3"]);
 });
 
+// Validate is `asyncBefore`, so its effect runs in its job: each technical failure is one failed run, and the third, past
+// CIB's default of three retries (`JobEntity.DEFAULT_RETRIES`), raises the incident, as the kernel's job model answers.
 test("a technical failure of Validate is an incident its business Error boundary never catches", async () => {
   const host = await started(businessError, [binding("request", "initial"), binding("result", "parent-result")]);
   assert.equal(await complete(host, "Review", 1, [binding("request", "missing-reference")]), "committed");
+  const observed = async () => {
+    const answer = await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: instance });
+    return answer.status === EngineIncidentObservationStatus.Observed ? answer.incidents.length : answer.status;
+  };
+  for (const run of [1, 2]) {
+    assert.equal(await effect(host, "Validate", 1, { kind: "technicalFailure" }), "committed");
+    assert.equal(await observed(), 0, `the job's run ${String(run)} leaves a retry`);
+  }
   assert.equal(await effect(host, "Validate", 1, { kind: "technicalFailure" }), "committed");
 
   const incidents = await observeEngineProcessIncidents({ host, locator, hostingProcessInstanceId: instance });
