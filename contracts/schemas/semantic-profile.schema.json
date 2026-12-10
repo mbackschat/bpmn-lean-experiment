@@ -99,7 +99,8 @@
         "clock",
         "historyLevel",
         "defaultHistoryTimeToLive",
-        "enforceHistoryTimeToLive"
+        "enforceHistoryTimeToLive",
+        "timeZone"
       ],
       "properties": {
         "java": {
@@ -128,6 +129,10 @@
         },
         "enforceHistoryTimeToLive": {
           "type": "boolean"
+        },
+        "timeZone": {
+          "description": "The JVM default zone the oracle runs in, which CIB's Timer calendars and Cron read (CIB-CFG-0013); the kernel's calendar is UTC.",
+          "const": "UTC"
         },
         "createIncidentOnFailedJobEnabled": {
           "type": "boolean"

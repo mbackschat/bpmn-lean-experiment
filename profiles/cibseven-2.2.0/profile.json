@@ -135,6 +135,7 @@
     "historyLevel": "audit+jobLog",
     "defaultHistoryTimeToLive": "P180D",
     "enforceHistoryTimeToLive": true,
+    "timeZone": "UTC",
     "createIncidentOnFailedJobEnabled": true,
     "enableExceptionsAfterUnhandledBpmnError": false
   },

@@ -3588,7 +3588,7 @@ CIB Seven `2.2.0` re-evaluates a cycle's expression when a successor job is crea
 
 **Status:** Configuration-dependent CIB behavior; the oracle environment pins UTC
 
-CIB Seven `2.2.0` adds a Timer duration on a `GregorianCalendar` in the JVM default zone, reads a zone-less date in it and evaluates Cron in `ZoneId.systemDefault()`. The kernel computes every calendar step over UTC from logical time (owner decision 2026-11-08 for Cron, applied to calendar durations alike) and refuses zone-less dates. In a zone with offset changes CIB's calendar months, days and Cron matches differ from UTC around each change. The oracle runs with `-Duser.timezone=UTC`, fails closed in any other zone, and records `producer.timeZone`.
+CIB Seven `2.2.0` adds a Timer duration on a `GregorianCalendar` in the JVM default zone, reads a zone-less date in it and evaluates Cron in `ZoneId.systemDefault()`. The kernel computes every calendar step over UTC from logical time (owner decision 2026-11-08 for Cron, applied to calendar durations alike) and refuses zone-less dates. In a zone with offset changes CIB's calendar months, days and Cron matches differ from UTC around each change. The oracle runs with `-Duser.timezone=UTC`, fails closed in any other zone, and records `producer.timeZone`; every profile with a CIB oracle declares the zone as `environment.timeZone` (`CibSevenTimeZoneTest` binds the two).
 
 **Evidence:** Pinned `DurationHelper.java:141-146`, `DateTimeUtil.java:48`, `CronTimer.java:45-53`; `runners/cibseven/pom.xml` argLine, `CibSevenScenarioRunner.create`.
 

@@ -128,11 +128,16 @@ test("permits only a Boolean incident-creation environment setting", async () =>
     historyLevel: "audit",
     defaultHistoryTimeToLive: "P180D",
     enforceHistoryTimeToLive: true,
+    timeZone: "UTC",
   } as const;
 
   assert.equal(environment(base), true, JSON.stringify(environment.errors));
   assert.equal(environment({ ...base, createIncidentOnFailedJobEnabled: true }), true);
   assert.equal(environment({ ...base, createIncidentOnFailedJobEnabled: "true" }), false);
+  // The oracle's zone is UTC, the kernel's calendar (CIB-CFG-0013): another zone, or none, is no profile environment.
+  assert.equal(environment({ ...base, timeZone: "Europe/Berlin" }), false);
+  const { timeZone: _omitted, ...zoneless } = base;
+  assert.equal(environment(zoneless), false);
 });
 
 async function readSchema(name: string): Promise<Record<string, unknown>> {

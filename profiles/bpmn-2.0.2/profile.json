@@ -129,7 +129,8 @@
     "clock": "explicit",
     "historyLevel": "audit+jobLog",
     "defaultHistoryTimeToLive": "P180D",
-    "enforceHistoryTimeToLive": true
+    "enforceHistoryTimeToLive": true,
+    "timeZone": "UTC"
   },
   "bpmn": {
     "relationships": [
