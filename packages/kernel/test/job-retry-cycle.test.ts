@@ -103,9 +103,10 @@ test("an element without a retry cycle reads the profile's default, and without 
 });
 
 /** `T`, a Service Task whose effect's job has `retryCycles`, under the incident reading of a technical failure. */
-function effectProgram(retryCycles: string[]): Program {
-  const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork(), { retryCycles }))(base()), {
-    technicalFailure: "incident", incidentProcessCancellation: true,
+/** `Start → T → End` with `T` an effect host carrying `retryCycles`, marked `asyncBefore` unless `asynchronous` is false. */
+function effectProgram(retryCycles: string[], asynchronous = true): Program {
+  const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork(), { retryCycles, asyncBefore: asynchronous }))(base()), {
+    technicalFailure: "incident", incidentProcessCancellation: true, branchSchedule: "declarationDepthFirst",
   })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   return decoded.value;
@@ -134,6 +135,12 @@ function effectRuns(program: Program, failuresAt: readonly number[]): unknown[] 
 test("an effect's job under a retry cycle takes its retries and publishes its next run's due time to the host", () => {
   assert.deepEqual(effectRuns(effectProgram(["PT1M"]), [1000, 61000]), [[1, 61000], "incident"]);
   assert.deepEqual(effectRuns(effectProgram([]), [1000, 2000]), [[2, null], [1, null]]);
+});
+
+test("a retry cycle on an effect host without an asynchronous mark is ignored, and the standard strategy applies", () => {
+  // CIB's parse listener sets a cycle only on an asynchronous activity (`DefaultFailedJobParseListener.java:161-179`),
+  // so not even the engine's default cycle reaches a synchronous one.
+  assert.deepEqual(effectRuns(effectProgram(["PT1M"], false), [1000, 2000, 3000]), [[2, null], [1, null], "incident"]);
 });
 
 test("an effect's result before its moved run is due is refused as a job's early firing is, and accepted once it is due", () => {

@@ -496,19 +496,27 @@ export function lowered(retries: number | null): number {
  * Lean's `retryCycleOf`: the retry cycle of the job an item on `element` stands for, the
  * `camunda:failedJobRetryTimeCycle` CIB's `DefaultFailedJobParseListener` sets on its activity: a boundary's own, a
  * Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads
- * the profile's `defaultRetryCycle`. `null` is CIB's standard strategy, also for a text outside the subset.
+ * the profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
+ * carry none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
+ * (`DefaultFailedJobParseListener.java:161-179`). `null` is CIB's standard strategy, also for a text outside the subset.
  */
 export function retryCycleOf(program: Program, element: ElementId): RetryCycle | null {
-  const texts = ((): readonly string[] => {
+  // `null`: CIB parses no cycle for the element.
+  const texts = ((): readonly string[] | null => {
     const boundary = programBoundary(program, element);
     if (boundary !== null) return boundary[1].envelope.retryCycles;
     const found = programElement(program, element);
     if (found === null) return [];
     const envelope = elementEnvelope(found);
-    if (envelope !== null) return envelope.multiInstance?.retryCycles ?? envelope.retryCycles;
+    if (envelope !== null) {
+      const loop = envelope.multiInstance;
+      if (loop !== null) return loop.asyncBefore || loop.asyncAfter ? loop.retryCycles : null;
+      return envelope.asyncBefore || envelope.asyncAfter ? envelope.retryCycles : null;
+    }
     const payload = elementEvent(found)?.[1] ?? elementGateway(found)?.[1] ?? elementStart(found)?.[1] ?? null;
     return payload?.envelope.retryCycles ?? [];
   })();
+  if (texts === null) return null;
   const first = texts[0];
   const text = first === undefined || first.length === 0 ? program.options.defaultRetryCycle : first;
   return text === null ? null : retryCycle(text);

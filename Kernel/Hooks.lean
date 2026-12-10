@@ -264,21 +264,27 @@ def lowered (retries : Option Nat) : Nat := retries.getD defaultJobRetries - 1
 /-- The retry cycle of the job an item on `element` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
 `DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own, a
 Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads the
-profile's `defaultRetryCycle`. `none` is CIB's standard strategy, also for a text outside the subset, which admission
-refuses (`job.retryCycle`). -/
+profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics carry
+none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
+(`DefaultFailedJobParseListener.java:161-179`). `none` is CIB's standard strategy, also for a text outside the subset,
+which admission refuses (`job.retryCycle`). -/
 def retryCycleOf (program : Program) (element : ElementId) : Option Timer.RetryCycle :=
-  let texts := match program.boundary? element with
-    | some (_, boundary) => boundary.envelope.retryCycles
+  -- `none`: CIB parses no cycle for the element.
+  let texts : Option (List String) := match program.boundary? element with
+    | some (_, boundary) => some boundary.envelope.retryCycles
     | none => match program.element? element with
-      | none => []
+      | none => some []
       | some found =>
         match found.envelope?, found.event?, found.gateway?, found.start? with
-        | some envelope, _, _, _ => (envelope.multiInstance.map MultiInstance.retryCycles).getD envelope.retryCycles
-        | none, some (_, payload), _, _ => payload.envelope.retryCycles
-        | none, none, some (_, payload), _ => payload.envelope.retryCycles
-        | none, none, none, some (_, payload) => payload.envelope.retryCycles
-        | none, none, none, none => []
-  let text := match texts with
+        | some envelope, _, _, _ =>
+          match envelope.multiInstance with
+          | some loop => if loop.asyncBefore || loop.asyncAfter then some loop.retryCycles else none
+          | none => if envelope.asyncBefore || envelope.asyncAfter then some envelope.retryCycles else none
+        | none, some (_, payload), _, _ => some payload.envelope.retryCycles
+        | none, none, some (_, payload), _ => some payload.envelope.retryCycles
+        | none, none, none, some (_, payload) => some payload.envelope.retryCycles
+        | none, none, none, none => some []
+  let text := texts.bind fun
     | text :: _ => if text.isEmpty then program.options.defaultRetryCycle else some text
     | [] => program.options.defaultRetryCycle
   text.bind Timer.retryCycle
