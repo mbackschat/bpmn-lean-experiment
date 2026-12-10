@@ -27,6 +27,17 @@
       ]
     },
     {
+      "kind": "timerFire",
+      "commandId": "run-notify-body-job",
+      "occurrence": {
+        "processInstanceId": "Notify_1",
+        "elementId": "Notify",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
       "kind": "effectResult",
       "commandId": "notify-a-succeeds",
       "occurrence": {

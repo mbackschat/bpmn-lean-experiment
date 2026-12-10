@@ -43,12 +43,6 @@ theorem boundaryOf_unlooped {program : Program} {element : ElementId} (apart : I
   rw [LoopOf, none] at looped
   cases looped
 
-/-- An element a job's anchor may number on loops in no program. -/
-theorem jobAnchorable_unlooped {program : Program} {element : ElementId} (anchorable : Laws.IL.JobAnchorable program element) :
-    ∀ loop, ¬ LoopOf program element loop := fun _ looped => by
-  rw [LoopOf, anchorable.unlooped] at looped
-  cases looped
-
 /-- A reservable element is no looping one of a program whose identifiers are unique. -/
 theorem reservable_unlooped {program : Program} {element : ElementId} (apart : IdsUnique program)
     (reservable : Reservable program element) :
@@ -64,11 +58,12 @@ theorem reservable_unlooped {program : Program} {element : ElementId} (apart : I
     rw [same] at finds
     simp [LoopOf, finds, bare.1] at looped
 
-/-- An element a reservation on any counter may reserve loops in no program whose identifiers are unique. -/
+/-- An element a reservation under the element role may reserve loops in no program whose identifiers are unique; a
+job's anchor, on the job counter, may name a looping element (its Multi-Instance body's job). -/
 theorem reservableOn_unlooped {program : Program} {element : ElementId} {role : ActivationRole} (apart : IdsUnique program)
     (on : role = .element ∧ Reservable program element ∨ role = .job ∧ Laws.IL.JobAnchorable program element) :
-    ∀ loop, ¬ LoopOf program element loop :=
-  on.elim (fun held => reservable_unlooped apart held.2) fun held => jobAnchorable_unlooped held.2
+    role = .element → ∀ loop, ¬ LoopOf program element loop :=
+  fun roled => on.elim (fun held => reservable_unlooped apart held.2) fun held => absurd (held.1.symm.trans roled) nofun
 
 /-- A reservation pending in a state whose queued signals are among `s`'s, with `s`'s compensation runs, is pending in
 `s`. -/

@@ -318,9 +318,10 @@ theorem deferred_of_element {program : Program} {throws : List Element} {element
   exact passed.2.2
 
 /-- **The crossing premise on admitted programs** (root decision OD-1, 2026-12-09). Under `orderInvariant` an admitted
-program carries no `asyncBefore` or `asyncAfter` mark no job stands for (DC8's positions and an effect host's
-`asyncBefore`, `Admission.Work.deferredPosition`): `Laws.State.Unmarked`, so no input crosses a transaction boundary
-(`Laws.State.crossed_unmarked`) and `Step.deferred` and `Ctx.recordedIssuer` read no run order there (T53). -/
+program carries no `asyncBefore` or `asyncAfter` mark no job stands for (DC8's positions, an effect host's `asyncBefore`
+and a compensation handler's marks, `Admission.Work.deferredPosition`): `Laws.State.Unmarked`, so no input crosses a
+transaction boundary (`Laws.State.crossed_unmarked`) and `Step.deferred` and `Ctx.recordedIssuer` read no run order
+there (T53). -/
 theorem unmarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (invariant : program.options.branchSchedule = .orderInvariant) : Laws.State.Unmarked program := by
   unfold Laws.State.Unmarked
@@ -329,6 +330,20 @@ theorem unmarked_of_admit {program : Program} (admitted : AdmissionRegistry.admi
   rw [invariant] at passed
   exact Laws.Admission.Work.unmarked_of_deferredPosition
     (Laws.Admission.Work.deferredPosition_of_continuation passed) enveloped
+
+/-- **No crossed mark but an effect host's, on admitted programs** (root decision 2026-12-10, CIB-LIM-0139). Under every
+profile an admitted program carries no mark no job stands for but an effect host's `asyncBefore`, its own or its loop's
+(`Laws.State.EffectHostMarked`), so no key carries an `asyncAfter` mark and a key carrying an `asyncBefore` mark is an
+effect host's occurrence (`Laws.State.boundaryMarks_effectHostMarked`): the input that crosses it runs only the effect's
+wait past it, which stands for CIB's job (CIB-EXT-0001), and no crossed segment of other work exists to meet the rest of
+the closure. The `declarationDepthFirst` analogue of `unmarked_of_admit`. -/
+theorem effectHostMarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.State.EffectHostMarked program := by
+  unfold Laws.State.EffectHostMarked
+  intro _ element _ found enveloped handler
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  exact Laws.Admission.Work.effectHostMarked_of_deferredPosition positioned enveloped handler
 
 /-! Each lemma below names one check of an element's own; it alone reads where the check sits among the others, so a
 reordering breaks one lemma rather than every proof that reads the check. -/

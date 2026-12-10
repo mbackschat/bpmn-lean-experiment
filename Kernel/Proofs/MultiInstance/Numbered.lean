@@ -315,8 +315,8 @@ theorem NumberedBy.addOne {below : Issue → Issue → Prop} {program : Program}
 /-- A reservation of an element that does not loop keeps `Numbered`: it is issued at the counter, above every name a
 queued begin holds. -/
 theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : Program} {s : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    (formed : WellFormed other s) (unlooped : ∀ loop, ¬ LoopOf program element loop) (stands : scope ∈ scopeIds s)
-    (held : NumberedBy below program s) (role : ActivationRole := .element) :
+    {role : ActivationRole} (formed : WellFormed other s) (unlooped : role = .element → ∀ loop, ¬ LoopOf program element loop)
+    (stands : scope ∈ scopeIds s) (held : NumberedBy below program s) :
     NumberedBy below program (s.reserve element scope role).1 := by
   have reserves := Laws.State.reserve_reserves s element scope role
   have unnamed : ∀ request, Laws.State.Queued s request → (s.reserve element scope role).2.id ∉ Laws.State.names request :=
@@ -325,14 +325,14 @@ theorem NumberedBy.reserve {below : Issue → Issue → Prop} {program other : P
         ((formed.claimed.named request queued).2 _ named).1
   refine held.addOne (o := (s.reserve element scope role).2) ⟨fun x inside => ?_, reserves.scopes,
     congrArg (·.multiInstances) reserves.slots, reserves.queues,
-    congrArg (·.compensation.runs) reserves.slots, fun body same => ?_, fun run member _ named _ => ?_,
+    congrArg (·.compensation.runs) reserves.slots, fun body same => ?_, fun run member _ named roled => ?_,
     fun _ => reserves.continued, fun request inQueue named _ _ _ _ _ => ?_⟩
   · exact reserves.mem_occurrences inside
   · rw [reserves.continued] at same
     exact Laws.Step.flow_ne_multiInstance body same
   · obtain ⟨loop, looped⟩ := held.2.looped run member
     rw [reserves.kind] at named
-    exact unlooped loop (named ▸ looped)
+    exact unlooped (reserves.role.symm.trans roled) loop (named ▸ looped)
   · exact unnamed request inQueue (by simp [Laws.State.names, named])
 
 /-- Starting a reservation in place keeps `Numbered`. -/

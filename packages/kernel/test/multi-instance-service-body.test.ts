@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { decodeProgram, rootScope, runScenario, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import { admit, decodeProgram, rootScope, runScenario, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 type Json = Record<string, unknown>;
@@ -210,6 +210,21 @@ function startOutcome(json: Json, collection: Json): unknown {
 
 const asyncFailure = { tag: "unsupported", code: "async-boundary-failure" };
 
+/** The outcome of the body's job's run once the start of `collection` committed. */
+function bodyJobOutcome(json: Json, collection: Json): unknown {
+  const decoded = decodeProgram(json);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const input = stimulusFromJson(start(collection));
+  assert.ok(input.ok);
+  const started = step(decoded.value, null, input.value[1]);
+  assert.ok(started.ok, JSON.stringify(started));
+  const job = stimulusFromJson({ kind: "timerFire", commandId: "body-job", logicalTimeMs: 0,
+    occurrence: { processInstanceId: "I", elementId: "T", activation: 1, role: "job" } });
+  assert.ok(job.ok, job.ok ? "" : job.refusal);
+  const ran = step(decoded.value, started.value, job.value[1]);
+  return ran.ok ? "committed" : ran.failure;
+}
+
 test("an instance's begin crosses the loop's asyncBefore mark, not the envelope's asyncAfter mark", () => {
   const rolledBack = { tag: "rolledBack", code: "exclusive-gateway-no-outgoing-flow" };
   assert.deepEqual(startOutcome(program({ failingSibling: true }), items("a")), rolledBack);
@@ -217,23 +232,31 @@ test("an instance's begin crosses the loop's asyncBefore mark, not the envelope'
   assert.deepEqual(startOutcome(program({ failingSibling: true, envelope: { asyncAfter: true } }), items("a")), rolledBack);
 });
 
-test("the body's begin crosses the envelope's asyncBefore mark, not the loop's", () => {
+test("the body's begin waits for the envelope's asyncBefore job, so its failure is the job's run's, not the loop's", () => {
   const notAList = { kind: "string", value: "a" };
-  assert.deepEqual(startOutcome(program({ envelope: { asyncBefore: true } }), notAList), asyncFailure);
+  assert.deepEqual(startOutcome(program({ envelope: { asyncBefore: true } }), notAList), "committed");
+  assert.deepEqual(bodyJobOutcome(program({ envelope: { asyncBefore: true } }), notAList),
+    { tag: "semanticFailure", code: "multi-instance-collection", cause: "model" });
   assert.deepEqual(startOutcome(program({ loop: { asyncBefore: true } }), notAList),
     { tag: "semanticFailure", code: "multi-instance-collection", cause: "model" });
 });
 
-/** `json` under `BranchSchedule.declarationDepthFirst`, the only schedule that admits a looping Activity's marks (DC8). */
+/** `json` under `BranchSchedule.declarationDepthFirst`, the schedule that admits an effect host's instance marks (DC8). */
 const depthFirst = (json: Json): Json => ({ ...json, options: { ...(json["options"] as Json), branchSchedule: "declarationDepthFirst" } });
 
-test("an instance's completion crosses the loop's asyncAfter mark", () => {
-  const stimuli = [start(items("a")), result(1)];
-  assert.deepEqual(journey(run(program({ failingAfter: true }), stimuli)).at(-1), ["result-1", "rolledBack", [1]]);
-  assert.deepEqual(journey(run(depthFirst(program({ failingAfter: true, loop: { asyncAfter: true } })), stimuli)).at(-1),
-    ["result-1", "unsupported", [1]]);
-  assert.deepEqual(journey(run(depthFirst(program({ failingAfter: true, envelope: { asyncAfter: true } })), stimuli)).at(-1),
-    ["result-1", "unsupported", [1]]);
+/** The first refusal of `json` under the depth-first schedule. */
+function refusedDepthFirst(json: Json): string | null {
+  const decoded = decodeProgram(depthFirst(json));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return admit(decoded.value);
+}
+
+test("a looping Service Task's asyncAfter, its body's or its instances', is refused under every schedule, its job meeting the hub", () => {
+  // CIB stands both as jobs; the kernel would cross them inside the input (CIB-LIM-0139), so admission refuses them.
+  const refused = "job.asynchronous.multiInstanceAfter";
+  assert.equal(refusedDepthFirst(program({ loop: { asyncAfter: true } })), refused);
+  assert.equal(refusedDepthFirst(program({ envelope: { asyncAfter: true } })), refused);
+  assert.equal(refusedDepthFirst(program({})), null);
 });
 
 /** The sequential program under `CollectionRead.sequentialReread`, which the profile admits only without aggregation. */
@@ -264,11 +287,10 @@ test("a sequential re-read gives the next instance the item at its index in the 
   assert.deepEqual(locals(state), [[["item", { tag: "string", value: "c" }]]]);
 });
 
-test("a re-read shorter than the next index fails the completion, after the loop's asyncAfter mark as unsupported", () => {
-  // CIB's iterator throws past the end (`MultiInstanceActivityBehavior.getElementAtIndex`); with the mark the re-read
-  // runs in the after-job, where the kernel reproduces no failed continuation (CIB-INT-0043).
+test("a re-read shorter than the next index fails the completion", () => {
+  // CIB's iterator throws past the end (`MultiInstanceActivityBehavior.getElementAtIndex`); the loop's asyncAfter mark,
+  // under which the re-read would run in the after-job, is refused (`job.asynchronous.multiInstanceAfter`).
   const stimuli = [start(items("a", "b")), replace("shorten", items("a")), result(1)];
   assert.deepEqual(journey(run(reread(), stimuli)).at(-1), ["result-1", "rolledBack", [1]]);
-  assert.deepEqual(journey(run(depthFirst(reread({ loop: { asyncAfter: true } })), stimuli)).at(-1), ["result-1", "unsupported", [1]]);
   assert.deepEqual(journey(run(program({ mode: "sequential" }), stimuli)).at(-1), ["result-1", "committed", [2]]);
 });

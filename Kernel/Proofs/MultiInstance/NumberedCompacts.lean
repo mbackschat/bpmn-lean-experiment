@@ -349,12 +349,12 @@ occurrence keeps its element and stays unbegun. -/
 theorem orderJournal_unbegunUnlooped (formed : WellFormed program state) (counted : CountersFrom start state)
     (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
     (unbegun : UnbegunUnlooped program state) (made : orderJournal schedule start (.ok (state, log)) = .ok after) : UnbegunUnlooped program after := by
-  intro occurrence member flag
+  intro occurrence member flag roled
   obtain ⟨old, inside, mapped⟩ := compact_occurrence_of (orderJournal_spec formed counted batches made) member
   have element := mapped.element
   have begun := mapped.begun
   rw [element]
-  exact unbegun old inside (by rw [← begun]; exact flag)
+  exact unbegun old inside (by rw [← begun]; exact flag) (by rw [← mapped.role]; exact roled)
 
 /-- Facts whose occurrence keys are another list's list their begins in its order. -/
 theorem beginsInOrder_of_keys {first second : List StartedFact}

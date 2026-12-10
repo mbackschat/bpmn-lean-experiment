@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, allVariables, append, base, callWork, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
+  activity, allVariables, append, base, callWork, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
   mapping, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, task, text, userWork, variable,
   withEventSubProcessStart, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
@@ -20,10 +20,7 @@ const secondHandlerTask = activity("H2", "manual", { incoming: [], outgoing: [],
 
 const withTask = (work: Json | string, env: Json = {}) => task(activity("T", work, env));
 
-/**
- * `mutate` under `BranchSchedule.declarationDepthFirst`, the one schedule that admits an asynchronous continuation no
- * job stands for (DC8, `deferredContinuation`): its run order is fixed, so whether a closure fails after crossing it is too.
- */
+/** `mutate` under `BranchSchedule.declarationDepthFirst`, the schedule whose admission keeps the in-place positions. */
 const depthFirst = (mutate: (program: Json) => Json) => (program: Json): Json =>
   mutate(withOptions(program, { branchSchedule: "declarationDepthFirst" }));
 
@@ -40,25 +37,75 @@ const compensatedBy = (env: Json) => (program: Json): Json =>
 const markedEventSubProcess = (env: Json) => (program: Json): Json =>
   withEventSubProcessStart(task(scope("T", eventSubProcess(signal(), false), {}, env))(program), "T");
 
-/** The DC8 rows: each mark the kernel would cross inside the input, refused under `orderInvariant` and admitted under the depth-first schedule. */
-const deferredRows: Row[] = [
-  ["job.asynchronous.multiInstanceBefore", "a looping Task whose body is marked asyncBefore", withTask(userWork(), { asyncBefore: true, multiInstance: loop() })],
-  ["job.asynchronous.multiInstanceBefore", "a loop whose instances are marked asyncBefore", withTask(userWork(), { multiInstance: loop({ asyncBefore: true }) })],
-  ["job.asynchronous.multiInstanceAfter", "a looping Task whose body is marked asyncAfter", withTask(userWork(), { asyncAfter: true, multiInstance: loop() })],
-  ["job.asynchronous.multiInstanceAfter", "a loop whose instances are marked asyncAfter", withTask(userWork(), { multiInstance: loop({ asyncAfter: true }) })],
+/** A looping User Task `T`, the elements its loop `marks` marks and its envelope `env`. */
+const loopingTask = (env: Json, marks: Json = {}) => withTask(userWork(), { multiInstance: loop(marks), ...env });
+
+/**
+ * The positions whose mark no job stands for and that need none in place (DC8, `deferredContinuation`): an effect host's
+ * `asyncBefore`, its effect's wait standing for the job, and a compensation handler's marks, inert in CIB
+ * (CIB-LIM-0042), refused under `orderInvariant` and admitted under the depth-first schedule.
+ */
+const inPlaceRows: Row[] = [
   ["job.asynchronous.compensationHandler", "a compensation handler marked asyncBefore", compensatedBy({ asyncBefore: true })],
   ["job.asynchronous.compensationHandler", "a compensation handler marked asyncAfter", compensatedBy({ asyncAfter: true })],
-  ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncBefore", markedEventSubProcess({ asyncBefore: true })],
-  ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncAfter", markedEventSubProcess({ asyncAfter: true })],
-  ["job.asynchronous.implicitStart", "a Task its Sub-Process's implicit start begins, marked asyncBefore", implicitChild({ asyncBefore: true })],
-  ["job.asynchronous.noOutflow", "a Task with no outgoing flow marked asyncAfter", implicitChild({ asyncAfter: true })],
   ["job.asynchronous.effectHost", "a Service Task marked asyncBefore", withTask(serviceWork(), { asyncBefore: true })],
   ["job.asynchronous.effectHost", "an effect host its Sub-Process's implicit start begins, marked asyncBefore",
     (program: Json) => append(task(scope("T", "embedded"))(program), activity("C", serviceWork(), { incoming: [], outgoing: [], asyncBefore: true }, "T"))],
+  ["job.asynchronous.multiInstanceInstance", "a Service Task loop whose instances are marked asyncBefore",
+    withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true }) })],
 ].map(([code, description, mutate]) => ({
   code: code as string, description: `${description as string} under orderInvariant`, mutate: mutate as (program: Json) => Json,
   control: depthFirst(mutate as (program: Json) => Json),
 }));
+
+/**
+ * The positions whose job would meet the hub (root decision 2026-12-10, CIB-LIM-0139), refused under every schedule,
+ * each beside an admitted control: a Multi-Instance body's `asyncBefore` no flow arrives at, a loop's instances'
+ * `asyncBefore` on work other than an effect's, a body's or an instance's `asyncAfter`, an Event Sub-Process's mark, a
+ * compensation one's included, an implicit start's `asyncBefore` and an `asyncAfter` with no outgoing flow.
+ */
+const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) => Json]> = [
+  ["job.asynchronous.multiInstanceBody", "a looping Task its Sub-Process's implicit start begins, its body marked asyncBefore",
+    (program) => append(task(scope("T", "embedded"))(program),
+      activity("C", userWork(), { incoming: [], outgoing: [], asyncBefore: true, multiInstance: loop() }, "T")),
+    loopingTask({ asyncBefore: true })],
+  ["job.asynchronous.multiInstanceInstance", "a loop whose User Task instances are marked asyncBefore",
+    loopingTask({}, { asyncBefore: true }), loopingTask({})],
+  ["job.asynchronous.multiInstanceAfter", "a looping Task whose body is marked asyncAfter", loopingTask({ asyncAfter: true }), loopingTask({})],
+  ["job.asynchronous.multiInstanceAfter", "a loop whose instances are marked asyncAfter", loopingTask({}, { asyncAfter: true }), loopingTask({})],
+  ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncBefore", markedEventSubProcess({ asyncBefore: true }),
+    markedEventSubProcess({})],
+  ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncAfter", markedEventSubProcess({ asyncAfter: true }),
+    markedEventSubProcess({})],
+  ["job.asynchronous.implicitStart", "a Task its Sub-Process's implicit start begins, marked asyncBefore",
+    implicitChild({ asyncBefore: true }), implicitChild({})],
+  ["job.asynchronous.noOutflow", "a Task with no outgoing flow marked asyncAfter", implicitChild({ asyncAfter: true }), implicitChild({})],
+];
+const everyScheduleRows: Row[] = hubRows.flatMap(([code, description, mutate, control]) => [
+  { code, description: `${description} under orderInvariant`, mutate, control },
+  { code, description: `${description} under declarationDepthFirst`, mutate: depthFirst(mutate), control: depthFirst(control) },
+]);
+
+test("a looping Task whose body is marked asyncBefore is admitted under both schedules: its body's job stands where a flow arrives", () => {
+  assert.equal(refusalOf(loopingTask({ asyncBefore: true })(base())), null);
+  assert.equal(refusalOf(depthFirst(loopingTask({ asyncBefore: true }))(base())), null);
+});
+
+/** `T` becomes an embedded Sub-Process `TS → TE` holding the Compensation Event Sub-Process `K`, whose envelope `env` overrides. */
+const compensationEventSubProcess = (env: Json) => (program: Json): Json => withFlows(
+  append(task(scope("T", "embedded"))(program), start("TS", null, [], "T"), end("TE", "none", "T"),
+    scope("K", eventSubProcess(compensationTrigger, false), {}, env, "T"), start("KS", compensationTrigger, [], "K"),
+    end("KE", "none", "K")),
+  flow("ts", "TS", "TE"), flow("ks", "KS", "KE"));
+
+test("a compensation Event Sub-Process's mark is refused as an Event Sub-Process's, never admitted in place as a handler's", () => {
+  // `Element.isCompensationActivity` reads `forCompensation`, which an Event Sub-Process does not carry, so the in-place
+  // arm does not admit it; CIB runs it through `executeActivity`, whose create-scope step stands its job.
+  for (const env of [{ asyncBefore: true }, { asyncAfter: true }]) {
+    assert.equal(refusalOf(depthFirst(compensationEventSubProcess(env))(base())), "job.asynchronous.eventSubProcess");
+  }
+  assert.equal(refusalOf(depthFirst(compensationEventSubProcess({}))(base())), null);
+});
 
 /**
  * The process-level element `CT` of the called process `Called`, a Task unless a row names another, between its start
@@ -674,8 +721,8 @@ const rows: readonly Row[] = [
   },
   {
     code: "job.exclusive", description: "a loop whose instances declare camunda:exclusive",
-    mutate: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true, exclusive: true }) })),
-    control: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true }) })),
+    mutate: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, exclusive: true }) })),
+    control: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true }) })),
   },
   {
     code: "job.retryCycle", description: "an asynchronous Task whose camunda:failedJobRetryTimeCycle is an expression",
@@ -684,8 +731,8 @@ const rows: readonly Row[] = [
   },
   {
     code: "job.retryCycle", description: "a loop whose instances' camunda:failedJobRetryTimeCycle lists a repeat",
-    mutate: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true, retryCycles: ["PT1M,R2/PT5M"] }) })),
-    control: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true, retryCycles: ["PT1M,PT5M"] }) })),
+    mutate: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, retryCycles: ["PT1M,R2/PT5M"] }) })),
+    control: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, retryCycles: ["PT1M,PT5M"] }) })),
   },
   // Carried as written and refused under every profile (A1.3).
   {
@@ -695,8 +742,8 @@ const rows: readonly Row[] = [
   },
   {
     code: "job.retryCycleRepeated", description: "a loop whose instances have two camunda:failedJobRetryTimeCycle elements",
-    mutate: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true, retryCycles: ["PT1M", "PT5M"] }) })),
-    control: depthFirst(withTask(userWork(), { multiInstance: loop({ asyncBefore: true }) })),
+    mutate: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true, retryCycles: ["PT1M", "PT5M"] }) })),
+    control: depthFirst(withTask(serviceWork(), { multiInstance: loop({ outputDataItem: null, asyncBefore: true }) })),
   },
   {
     code: "activity.standardLoop", description: "a Task with a Standard Loop, which pinned CIB runs once (CIB-LIM-0067)",
@@ -730,7 +777,7 @@ const rows: readonly Row[] = [
   },
 ];
 
-refusalTests("work", [...rows, ...deferredRows]);
+refusalTests("work", [...rows, ...inPlaceRows, ...everyScheduleRows]);
 
 test("work: a compensation handler on a Multi-Instance User Task is admitted, its handler run once for all instances (§13.5.5)", () => {
   assert.equal(refusalOf(append(withTask(userWork(), { compensationHandlers: ["H"], multiInstance: loop() })(base()), handlerTask)), null);

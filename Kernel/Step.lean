@@ -579,7 +579,9 @@ def admittedStartsFired (hooks : Hooks) (ctx : Ctx) (input : StartInput) : Excep
 
 /-- One input. `none` is the state before the instance starts; only a start applies to it. The root's Event
 Sub-Process starts are armed before the start Event's tokens move. Every hook of the input's closure reads its
-ranking of competing Conditional items and evaluates as its issuer. -/
+ranking of competing Conditional items and evaluates as its issuer; a firing's and an effect result's closure know
+whether CIB runs it inside a job's run (`Ctx.inJob`): a job or a Timer fires in CIB's job executor (`TimerEntity` is a
+`JobEntity`), and an effect result's continuation runs in its effect's job where `resultInJob` says so of `before`. -/
 def step (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Outcome :=
   let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
     conditionChoices := (inputHead input).2.2.1 }
@@ -604,6 +606,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
     let (item, fired) ← hooks.delivered ctx data state
     fireItem hooks ctx item fired state
   | .timerFire data =>
+    let ctx := { ctx with inJob := true }
     -- A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
     let fired := onRunning hooks ctx input before fun state =>
       match (item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job)) <|>
@@ -612,6 +615,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
       | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
     jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
   | .effectResult data =>
+    let ctx := { ctx with inJob := before.any fun state => resultInJob (context hooks program) state data.occurrence }
     effectContinuation ctx data fun data =>
       onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it

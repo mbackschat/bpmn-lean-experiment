@@ -498,13 +498,13 @@ theorem logged_running {program : Program} {before after : State} {input : Input
   obtain ⟨settled, present, running, rest⟩ := rest
   obtain ⟨clocked, stepped, settling, made⟩ := rest
   cases Option.some.inj present
-  have entered : WellFormed (Laws.Step.inputCtx hooks program input).program
+  have entered : WellFormed (Laws.Step.inputCtx hooks program (some before) input).program
         { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } ∧
-      BeginsKept (Laws.Step.inputCtx hooks program input).program ∅ {} before.issuing
+      BeginsKept (Laws.Step.inputCtx hooks program (some before) input).program ∅ {} before.issuing
         { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } := by
     rw [Laws.Step.inputCtx_program]
     exact ⟨Laws.State.reset_wellFormed formedBefore committed, beginsKept_reset unbegun occurs⟩
-  have clockedHeld : carried {} (Laws.Step.inputCtx hooks program input).program start := by
+  have clockedHeld : carried {} (Laws.Step.inputCtx hooks program (some before) input).program start := by
     rw [Laws.Step.inputCtx_program]
     rcases Laws.Step.advanceClock_ok clocked with same | ⟨_, same⟩ <;> subst same
     · exact held
@@ -559,17 +559,17 @@ theorem logged_start
     obtain ⟨start, moved, settled, rest⟩ := Laws.Step.start_body facts started
     obtain ⟨clocked, _, _, rest⟩ := rest
     obtain ⟨byBody, stepped, settling, made⟩ := rest
-    have seeded : WellFormed (Laws.Step.inputCtx hooks program (.start payload)).program
+    have seeded : WellFormed (Laws.Step.inputCtx hooks program none (.start payload)).program
           (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal
             (.armScope State.root)).queueBatch (.ofRoot .seed)) ∧
-        BeginsKept (Laws.Step.inputCtx hooks program (.start payload)).program ∅ {}
+        BeginsKept (Laws.Step.inputCtx hooks program none (.start payload)).program ∅ {}
           (State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).issuing
           (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal
             (.armScope State.root)).queueBatch (.ofRoot .seed)) := by
       rw [Laws.Step.inputCtx_program]
       exact ⟨formed.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (initial _ _ _ _),
         (beginsKept_initial _ _ _ _).queueBatch _⟩
-    have clockedHeld : carried {} (Laws.Step.inputCtx hooks program (.start payload)).program start := by
+    have clockedHeld : carried {} (Laws.Step.inputCtx hooks program none (.start payload)).program start := by
       rw [Laws.Step.inputCtx_program]
       rcases Laws.Step.advanceClock_ok clocked with same | ⟨_, same⟩ <;> subst same
       · exact heldInitial _ _ _ _

@@ -221,7 +221,7 @@ theorem JobAnchorable.unevented {program : Program} {element : ElementId} (ancho
   | none => rfl
   | some located =>
     rw [found] at anchorable
-    have := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp anchorable).1).1
+    have := (Bool.and_eq_true_iff.mp anchorable).1
     simpa [Option.isNone_iff_eq_none] using this
 
 /-- A job's anchor is no start Event's. -/
@@ -232,23 +232,8 @@ theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (ancho
   | none => rfl
   | some located =>
     rw [found] at anchorable
-    have := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp anchorable).1).2
-    simpa [Option.isNone_iff_eq_none] using this
-
-/-- A job's anchor's element declares no Multi-Instance loop. -/
-theorem JobAnchorable.unlooped {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
-    ((program.element? element).bind (·.envelope?)).bind (·.multiInstance) = none := by
-  unfold JobAnchorable Program.jobAnchorable at anchorable
-  cases found : program.element? element with
-  | none => rfl
-  | some located =>
-    rw [found] at anchorable
     have := (Bool.and_eq_true_iff.mp anchorable).2
-    cases enveloped : located.envelope? with
-    | none => simp [enveloped]
-    | some envelope =>
-      rw [enveloped] at this
-      simpa [Option.isNone_iff_eq_none, enveloped] using this
+    simpa [Option.isNone_iff_eq_none] using this
 
 /-- What a subscription may reserve: a boundary, or a catching element of the program without an envelope, a catch
 Event or a start. -/

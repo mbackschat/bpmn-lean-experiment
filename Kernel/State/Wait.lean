@@ -109,8 +109,8 @@ continuation in the command that reached it (CIB-OP-0002), while the kernel comm
 failure, when the job has `defaultJobRetries` or its retry cycle's (`Feature.Work.effectResult`), and `dueMs` the time
 its next run is due once a retry cycle moved it (`failedRun`): the host starts that run no earlier, and a result before
 it is refused (`Step.deliverEffectResult`).
-`crossedRun` says the input that opened it reached it inside the job of a mark the kernel crosses (`crossedRun`), whose
-run its failure fails in CIB; it is never published.
+`inJob` says the input that opened it ran it nested in a job's run (`Ctx.nestedInJob`), whose run its failure fails in
+CIB; it is never published.
 -/
 structure EffectDetail where
   protocol : String
@@ -121,7 +121,7 @@ structure EffectDetail where
   issuer : Option Issuer := none
   retries : Option Nat := none
   dueMs : Option Nat := none
-  crossedRun : Bool := false
+  inJob : Bool := false
 
 /-- Whether a process instance or a job is suspended: CIB excludes a suspended execution from Signal broadcast and
 Message correlation and acquires no suspended job (`EventSubscription.xml:144,155,170`,

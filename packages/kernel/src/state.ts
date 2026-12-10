@@ -22,7 +22,7 @@ export {
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
   type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, openIncident, timerIncidentOpen,
-  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, crossedRunMember,
+  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, inJobMember,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
 export {

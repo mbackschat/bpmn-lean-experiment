@@ -14,6 +14,17 @@
       "commandId": "start",
       "instanceId": "Crossing_1",
       "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-each-body-job",
+      "occurrence": {
+        "processInstanceId": "Crossing_1",
+        "elementId": "Each",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
     }
   ],
   "provenance": {

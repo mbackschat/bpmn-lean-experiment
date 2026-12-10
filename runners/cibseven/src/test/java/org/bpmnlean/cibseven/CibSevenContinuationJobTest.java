@@ -12,8 +12,9 @@ import org.junit.Test;
 /**
  * An asynchronous continuation's job the kernel stands as a job of its own is an open wait on its element's job counter
  * (`ActivationRole.job`, CIB-OP-0008): a `timerFire` runs it, a failing run lowers its retries until its incident opens,
- * and a retry reopens it. The witnesses are `scenarios/open-rows/continuation-job-failure`; the job of a mark the kernel
- * crosses inside the input runs inside the command that left it (CIB-LIM-0139).
+ * and a retry reopens it, a Multi-Instance body's (`<id>#multiInstanceBody`) as its element's. The witnesses are
+ * `scenarios/open-rows/continuation-job-failure`; the job of a mark the kernel crosses inside the input runs inside the
+ * command that left it (CIB-LIM-0139).
  */
 public class CibSevenContinuationJobTest {
 
@@ -73,13 +74,16 @@ public class CibSevenContinuationJobTest {
   }
 
   /**
-   * The start releases the body's job (CIB-LIM-0139), whose run begins both instances, so the start's state holds both
-   * User Tasks, as the kernel's start does once it crossed the mark.
+   * The start leaves the body's job, CIB's activity `Each#multiInstanceBody`, which publishes as the job wait of *Each*,
+   * as the kernel's start leaves it (`Element.bodyStanding`); its firing begins both instances.
    */
   @Test
-  public void releasesAMultiInstanceBodysJobInsideTheCommandThatLeftIt() throws Exception {
+  public void publishesAMultiInstanceBodysJobAsItsElementsJobWait() throws Exception {
     var result = run(RESOURCES + "CibSevenContinuationJobTest.mi-body.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
-    assertEquals(List.of("Each:1", "Each:2"), names(states(result).getFirst()));
+    var states = states(result);
+    assertEquals(List.of("Each:1"), names(states.getFirst()));
+    assertEquals("job", waits(result, "Each").getFirst().get("id").get("role").asText());
+    assertEquals(List.of("Each:1", "Each:2"), names(states.get(1)));
   }
 
   /** The start releases each instance's job in creation order, so both instances' User Tasks open in it. */
@@ -92,18 +96,21 @@ public class CibSevenContinuationJobTest {
 
   /**
    * The body's job runs both instances' delegates; the second's technical failure fails the job, which CIB records
-   * (CIB-EXT-0026): the start commits with the body's job standing, one retry fewer, where the kernel answers
+   * (CIB-EXT-0026): the job stands after its failed run, one retry fewer, where the kernel answers the failure
    * `unsupported` (CIB-LIM-0145).
    */
   @Test
-  public void recordsAFailedReleaseOfABodysJobAsCibsJobExecutorDoes() throws Exception {
+  public void failsABodysJobWhenADelegateItsRunReachesFails() throws Exception {
     var result =
         run(WITNESSES + "multi-instance-body-failure.scenario.json", CibEffectExecutionSchedule.INCIDENT_REPORT_RETRY_SUCCESS);
     var start = result.get("trace").get(1);
     assertEquals("start", start.get("commandId").asText());
     assertEquals("committed", start.get("outcome").asText());
-    assertEquals(List.of("job"), details(result, "Notify"));
-    assertEquals("job", waits(result, "Notify").getFirst().get("id").get("role").asText());
+    assertEquals(List.of("job", "job"), details(result, "Notify"));
+    for (var wait : waits(result, "Notify")) {
+      assertEquals("job", wait.get("id").get("role").asText());
+    }
+    assertEquals(List.of(3L, 2L), retries(result));
   }
 
   /**

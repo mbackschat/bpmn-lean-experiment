@@ -234,7 +234,7 @@ a lower activation after a higher one (`BeginsInOrder`). It is inductive strengt
 established because every reservation names a `Laws.IL.Reservable` element or a boundary's identifier
 (`Laws.IL.BoundaryOf`), which `IdsUnique` keeps apart from looping elements (root decision, 2026-11-14). -/
 def UnbegunUnlooped (program : Program) (s : State) : Prop :=
-  ∀ o ∈ s.occurrences, o.begun = false → ∀ loop, ¬ LoopOf program o.element loop
+  ∀ o ∈ s.occurrences, o.begun = false → o.role = .element → ∀ loop, ¬ LoopOf program o.element loop
 
 /-- Under `MultiInstanceCounters.cibLocals` each instance's scope occurrence is entered holding `loopCounter`, its
 zero-based index (CIB-INT-0018, `MultiInstanceActivityBehavior:76-78`): every active slot of `after` whose scope

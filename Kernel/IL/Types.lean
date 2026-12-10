@@ -728,10 +728,24 @@ def Element.jobStanding (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.work.standsAsJob && payload.envelope.multiInstance.isNone) ||
     element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isNone
 
-/-- Whether an arrival at the element waits for its `asyncBefore` job (`Element.jobStanding`), and whether its completion
-leaves by its `asyncAfter` jobs: any non-looping Activity's or Sub-Process's other than an Event Sub-Process's, an
-effect's completion included. -/
-def Element.jobBefore (element : Element) : Bool := element.jobStanding && element.envelope?.any (·.asyncBefore)
+/-- Whether the element hosts an effect: an Activity, looping or not, whose work opens a host effect or runs a script
+(`Work.standsAsJob` false). The effect's wait stands for the job of its `asyncBefore`, its own or its loop's
+(CIB-EXT-0001, PLAN:J design D), so the kernel crosses that mark inside the input and runs nothing past it there. -/
+def Element.effectHost (element : Element) : Bool :=
+  element.activity?.any fun (_, payload) => !payload.work.standsAsJob
+
+/-- Whether the element's Multi-Instance body stands its `asyncBefore` as a job where a flow arrives: a looping Activity's
+or a looping Sub-Process's other than an Event Sub-Process's, whatever its work, as CIB puts the element's marks on the
+body (`BpmnParse.java:2412-2426`) and asks them where a flow arrives (`PvmAtomicOperationTransitionCreateScope.java:28-31`). -/
+def Element.bodyStanding (element : Element) : Bool :=
+  (element.activity?.any fun (_, payload) => payload.envelope.multiInstance.isSome) ||
+    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isSome
+
+/-- Whether an arrival at the element waits for its `asyncBefore` job (`Element.jobStanding`, or its body's,
+`Element.bodyStanding`), and whether its completion leaves by its `asyncAfter` jobs: any non-looping Activity's or
+Sub-Process's other than an Event Sub-Process's, an effect's completion included. -/
+def Element.jobBefore (element : Element) : Bool :=
+  (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore)
 def Element.jobAfter (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.envelope.multiInstance.isNone && payload.envelope.asyncAfter) ||
     element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isNone &&
@@ -755,12 +769,11 @@ def flow? (program : Program) (id : FlowId) : Option Flow :=
   program.flows.find? (·.id == id)
 
 /-- Whether a job's anchor may number on the job counter of `id`: no Event and no start Event, which number on their own
-counter only, so no begin of a start Event's reservation names a job's anchor, and no looping element, whose marks stand
-no job (`Element.jobStanding`): the kernel crosses them inside the input, and admission refuses them under
-`orderInvariant` only (DC8, `Admission.Work.deferredContinuation`). -/
+counter only, so no begin of a start Event's reservation names a job's anchor. A looping element's anchor is its
+Multi-Instance body's job (`Element.bodyStanding`), on the job counter, which no instance numbers on. -/
 def jobAnchorable (program : Program) (id : ElementId) : Bool :=
   (program.element? id).all fun element =>
-    element.event?.isNone && element.start?.isNone && element.envelope?.all (·.multiInstance.isNone)
+    element.event?.isNone && element.start?.isNone
 
 def target? (program : Program) (flow : FlowId) : Option ElementId :=
   (program.flows.find? (·.id == flow)).map (·.target)

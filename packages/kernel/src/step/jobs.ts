@@ -6,9 +6,10 @@
  */
 import { ContinuationFailure, assertNever, type Program } from "../il/types.js";
 import {
-  EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, failed, type EffectInput, type OpenItem, type Outcome, type State, type TimerInput,
+  EffectOutcomeTag, FailureTag, HaltTag, SemanticCause, failed, keyOf, occurrenceOf, type EffectInput, type OccurrenceRef,
+  type OpenItem, type Outcome, type State, type TimerInput,
 } from "../state.js";
-import { crossed, failedRun, itemDetailOf, retryCycleOf, type Ctx, type Hooks } from "../hooks.js";
+import { behind, crossed, failedRun, itemDetailOf, retryCycleOf, type Ctx, type Hooks } from "../hooks.js";
 
 /**
  * `outcome`, unless it rolls back or fails with a `Model` cause after `state` crossed a transaction boundary: CIB commits
@@ -71,6 +72,20 @@ export function jobRun(failure: ContinuationFailure, outcome: Outcome, fail: () 
   const fails = reason.tag === FailureTag.RolledBack ||
     (reason.tag === FailureTag.SemanticFailure && reason.cause === SemanticCause.Model);
   return fails ? fail() : outcome;
+}
+
+/**
+ * Lean's `resultInJob`: whether CIB runs an effect result's continuation inside a job's run (`Ctx.inJob`): the effect
+ * waits for its own job, an `asyncBefore` the kernel crossed into the effect's wait (`behind`), or it ran nested in
+ * another job's run (`EffectDetail.inJob`), as CIB runs the delegate and what follows it in that run
+ * (`ExecuteJobHelper.java:56-64`).
+ */
+export function resultInJob(ctx: Ctx, state: State, occurrence: OccurrenceRef): boolean {
+  const found = itemDetailOf(ctx, state, occurrence, (view) => view.effect);
+  if (found === null) return false;
+  if (found[1].inJob === true) return true;
+  const owner = occurrenceOf(state, found[0].id.occurrence);
+  return owner !== null && behind(ctx.program, keyOf(state, owner));
 }
 
 /**

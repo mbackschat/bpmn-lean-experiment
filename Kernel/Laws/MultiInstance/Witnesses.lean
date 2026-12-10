@@ -491,7 +491,7 @@ theorem entered_unbegun (program : Program) : UnbegunUnlooped program entered :=
 /-- A reservation of a looping element breaks `UnbegunUnlooped`. -/
 theorem looping_reservation_rejected {program : Program} {loop : MultiInstance} (looping : LoopOf program review loop) :
     ¬ UnbegunUnlooped program { entered with occurrenceMap := Laws.State.ofOccurrences [{ firstInstance with begun := false }] } :=
-  fun unlooped => unlooped _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl loop looping
+  fun unlooped => unlooped _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl rfl loop looping
 
 /-- Two begins queued out of slot order break `BeginsQueued`. -/
 theorem reversed_begins_rejected {program : Program} :

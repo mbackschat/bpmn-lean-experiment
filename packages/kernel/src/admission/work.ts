@@ -39,7 +39,7 @@ import {
   elementOutgoing,
   elementScope,
   scopeKindStart,
-  elementJobStanding,
+  elementEffectHost, elementJobStanding,
   elementJobBefore,
   elementJobAfter,
   elementIncoming,
@@ -205,49 +205,58 @@ export function jobs(admits: (text: string) => boolean, fields: Envelope): strin
 }
 
 /**
- * Lean's `deferredContinuation`: an asynchronous continuation no job stands for, which the kernel runs inside the input
- * that reaches it (`deferred` in `step/jobs.ts`, CIB-EXT-0027), is refused under `BranchSchedule.OrderInvariant` (DC8,
- * owner decision 2026-12-09), where whether a closure fails after crossing it would depend on the order its units ran
- * in. An effect host's `asyncBefore` is refused too (`job.asynchronous.effectHost`, root decision OD-1 2026-12-09, T53):
- * its effect's wait stands for CIB's job (CIB-EXT-0001), but the kernel still crosses the mark inside the input. So no
- * admitted `orderInvariant` program carries a mark `marks` reads (`Laws.AdmissionRegistry.unmarked_of_admit`).
+ * Lean's `deferredContinuation`: an asynchronous continuation no job stands for, which the kernel would run inside the
+ * input that reaches it (CIB-EXT-0027, CIB-LIM-0139), is refused, so under every profile the only crossed mark of an
+ * admitted program is an effect host's `asyncBefore` (`Laws.AdmissionRegistry.effectHostMarked_of_admit`). Under
+ * `orderInvariant` that one is refused too (DC8, owner decision 2026-12-09; root decision OD-1, T53: the kernel still
+ * crosses it inside the input), as are a compensation handler's marks, so no admitted program there carries a mark
+ * `marks` reads (`Laws.AdmissionRegistry.unmarked_of_admit`). Under `declarationDepthFirst` an effect host's
+ * `asyncBefore` keeps its effect's wait (PLAN:J design D), and a plain compensation handler's marks are inert, as in CIB
+ * (CIB-LIM-0042). The jobs the refused positions need meet a hub (`FrameAlongside.signalBegin`, the Multi-Instance
+ * ordering laws; root decision 2026-12-10, CIB-LIM-0139).
  */
 export function deferredContinuation(schedule: BranchSchedule, element: Element): string | null {
   switch (schedule) {
     case BranchSchedule.DeclarationDepthFirst:
-      return null;
+      return deferredPosition(true, element);
     case BranchSchedule.OrderInvariant:
-      return deferredPosition(element);
+      return deferredPosition(false, element);
   }
   return assertNever(schedule);
 }
 
 /**
  * Lean's `deferredPosition`: the first position of the element whose mark no job stands for (`marks` in
- * `state/crossing.ts`): a Multi-Instance body's or instance's `asyncBefore`, then `asyncAfter`; a compensation
- * handler's mark; an Event Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an
- * `asyncAfter` with no outgoing flow; any other `asyncBefore` no job stands for, an effect host's.
+ * `state/crossing.ts`), except, where `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the
+ * job (`elementEffectHost`), and a compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a
+ * Multi-Instance body's `asyncBefore` no job stands for, as where no flow arrives (`multiInstanceBody`); an instance's
+ * `asyncBefore` (`multiInstanceInstance`); a body's or an instance's `asyncAfter`; a compensation handler's mark; an Event
+ * Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` with no outgoing flow;
+ * any other `asyncBefore` no job stands for, an effect host's. A looping handler's marks stay refused by the loop's arms,
+ * as CIB's are untraced there.
  */
-function deferredPosition(element: Element): string | null {
+function deferredPosition(inPlace: boolean, element: Element): string | null {
   const envelope = elementEnvelope(element);
   if (envelope === null) return null;
   const loop = envelope.multiInstance;
-  const before = envelope.asyncBefore || (loop?.asyncBefore ?? false);
   const after = envelope.asyncAfter || (loop?.asyncAfter ?? false);
   // An effect host's `asyncBefore` stands no job of its own (`elementJobStanding`), so only the last arm refuses it.
   const standing = envelope.asyncBefore && elementJobStanding(element);
+  const unstood = envelope.asyncBefore && !(elementJobBefore(element) && elementIncoming(element).length > 0);
+  const handler = elementIsCompensationActivity(element);
+  const hostWaits = inPlace && elementEffectHost(element) && !handler;
   const scope = elementScope(element);
   const eventSubProcess = scope !== null && scopeKindStart(scope[1].kind) !== null;
-  if (loop !== null && before) return "job.asynchronous.multiInstanceBefore";
+  if (loop !== null && unstood) return "job.asynchronous.multiInstanceBody";
+  if ((loop?.asyncBefore ?? false) && !hostWaits) return "job.asynchronous.multiInstanceInstance";
   if (loop !== null && after) return "job.asynchronous.multiInstanceAfter";
-  if (elementIsCompensationActivity(element) && (standing || after)) return "job.asynchronous.compensationHandler";
-  if (eventSubProcess && (before || after)) return "job.asynchronous.eventSubProcess";
+  if (handler && inPlace) return null;
+  if (handler && (standing || after)) return "job.asynchronous.compensationHandler";
+  if (eventSubProcess && (envelope.asyncBefore || after)) return "job.asynchronous.eventSubProcess";
   if (standing && elementBeginsImplicitly(element)) return "job.asynchronous.implicitStart";
   // The last two arms read what `marks` reads: a non-looping element's marks are no job's only where these hold.
   if (after && !(elementJobAfter(element) && elementOutgoing(element).length > 0)) return "job.asynchronous.noOutflow";
-  if (envelope.asyncBefore && !(elementJobBefore(element) && elementIncoming(element).length > 0)) {
-    return "job.asynchronous.effectHost";
-  }
+  if (unstood && !hostWaits) return "job.asynchronous.effectHost";
   return null;
 }
 

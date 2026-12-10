@@ -814,27 +814,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/continuation-job-failure/multi-instance-body-failure.cibseven-evidence.json",
-    "firstDifference": "trace[2].openWaits[0].detail.dueMs",
-    "owners": [
-      "CIB-LIM-0145"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/continuation-job-failure/parallel-signal-crossing.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-LIM-0139"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/continuation-job-failure/parallel-variable-crossing.cibseven-evidence.json",
-    "firstDifference": "trace[2].openWaits.length",
-    "owners": [
-      "CIB-LIM-0139"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/cycle-compositions/automatic-loop-beyond-bound.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [

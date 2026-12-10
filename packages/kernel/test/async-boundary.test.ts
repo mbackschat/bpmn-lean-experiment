@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
-  activity, base, catchEvent, end, flow, gateway, loop, mapping, model, replace, scope, serviceWork, signal, signalThrow, simpleBoolean,
+  activity, base, catchEvent, duration, end, flow, gateway, loop, mapping, model, replace, scope, serviceWork, signal, signalThrow, simpleBoolean,
   start, throwing, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import { decodeProgram, hostView, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
@@ -310,9 +310,10 @@ test("a job fires only at its due time, as a Timer does: another time is not due
   assert.deepEqual(outcomes(at(0, 5)), ["committed"]);
 });
 
-test("an instance's effect failing behind an asyncBefore Multi-Instance body is unsupported, where CIB fails the body's job", () => {
-  // CIB runs the body and its instances in one job, whose failure the kernel, crossing the body's mark, cannot answer;
-  // an instance marked `asyncBefore` has its own job, whose failure is the instance's incident (the control).
+test("an instance's effect failing in its asyncBefore Multi-Instance body's job is unsupported, where CIB fails the body's job", () => {
+  // The body's job stands at the arrival, and its run begins the instances, whose delegates CIB runs inside it, so a
+  // failure fails the body's job, which the kernel does not answer; an instance marked `asyncBefore` has its own job,
+  // whose failure is the instance's incident (the control).
   const looped = (instanceMarked: boolean) => {
     const json = withOptions(replace(base(), "T", activity("T", serviceWork(), {
       asyncBefore: true, multiInstance: loop({ outputDataItem: null, asyncBefore: instanceMarked }),
@@ -331,6 +332,7 @@ test("an instance's effect failing behind an asyncBefore Multi-Instance body is 
     const out: unknown[] = [];
     for (const stimulus of [
       { kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] },
+      { kind: "timerFire", commandId: "body-job", logicalTimeMs: 0, occurrence: { processInstanceId: "I", elementId: "T", activation: 1, role: "job" } },
       result(1, { kind: "success", outputs: [] }),
       result(2, { kind: "technicalFailure" }),
     ]) {
@@ -342,12 +344,19 @@ test("an instance's effect failing behind an asyncBefore Multi-Instance body is 
     }
     return out;
   };
-  assert.deepEqual(answers(false), ["committed", "committed", { tag: "unsupported", code: "job.crossedRun" }]);
-  assert.deepEqual(answers(true), ["committed", "committed", "committed"]);
+  assert.deepEqual(answers(false), ["committed", "committed", "committed", { tag: "unsupported", code: "job.synchronousEffect" }]);
+  assert.deepEqual(answers(true), ["committed", "committed", "committed", "committed"]);
 });
 
-/** The answers of `json`'s start and then a technical failure of `T`'s effect, activation 1. */
-function failingRun(json: Json): unknown[] {
+/** The answers of `json`'s start, the job of `job` when named, and then a technical failure of `T`'s effect, activation 1. */
+function failingRun(json: Json, job?: string): unknown[] {
+  return failingRunAfter(json, job === undefined ? [] : [
+    { kind: "timerFire", commandId: "job", logicalTimeMs: 0, occurrence: { processInstanceId: "I", elementId: job, activation: 1, role: "job" } },
+  ]);
+}
+
+/** The answers of `json`'s start, then `between`, then a technical failure of `T`'s effect, activation 1, under the CIB options. */
+function failingRunAfter(json: Json, between: readonly Json[]): unknown[] {
   const decoded = decodeProgram(wired(withOptions(json,
     { branchSchedule: "declarationDepthFirst", technicalFailure: "incident", continuationFailure: "incident" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
@@ -355,6 +364,7 @@ function failingRun(json: Json): unknown[] {
   const out: unknown[] = [];
   for (const stimulus of [
     { kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a"] } }] },
+    ...between,
     { kind: "effectResult", commandId: "fails", outcome: { kind: "technicalFailure" }, occurrence: { processInstanceId: "I", elementId: "T", activation: 1 } },
   ]) {
     const input = stimulusFromJson(stimulus);
@@ -366,30 +376,79 @@ function failingRun(json: Json): unknown[] {
   return out;
 }
 
+/** `T`, a Service Task, inside the Sub-Process `P` whose envelope `env` sets, between the start `S` and the End `E`. */
+const nestedIn = (env: Json): Json => model([
+  start("S"), scope("P", "embedded", {}, env), start("PS", null, [], "P"), activity("T", serviceWork(), {}, "P"),
+  end("PE", "none", "P"), end("E"),
+], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("g1", "PS", "T"), flow("g2", "T", "PE")])(base());
+
+const nestedInJob = { tag: "unsupported", code: "job.synchronousEffect" };
+
 test("an effect nested in an instance of an asyncBefore Multi-Instance Sub-Process fails the body's job in CIB, so its failure is unsupported", () => {
-  // CIB's body job begins the instance Sub-Process and runs `T`'s delegate in the same run; the control marks nothing.
-  const nested = (marked: boolean): Json => model([
-    start("S"), scope("P", "embedded", {}, { asyncBefore: marked, multiInstance: loop({ outputDataItem: null }) }),
-    start("PS", null, [], "P"), activity("T", serviceWork(), {}, "P"), end("PE", "none", "P"), end("E"),
-  ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("g1", "PS", "T"), flow("g2", "T", "PE")])(base());
-  assert.deepEqual(failingRun(nested(true)), ["committed", { tag: "unsupported", code: "job.crossedRun" }]);
-  assert.deepEqual(failingRun(nested(false)), ["committed", "committed"]);
+  // CIB's body job begins the instance Sub-Process and runs `T`'s delegate in the same run, so `T`'s failure fails the
+  // job, which the kernel, having committed the run up to `T`'s wait, cannot answer; the control marks nothing.
+  const looped = (marked: boolean): Json => nestedIn({ asyncBefore: marked, multiInstance: loop({ outputDataItem: null }) });
+  assert.deepEqual(failingRun(looped(true), "P"), ["committed", "committed", nestedInJob]);
+  assert.deepEqual(failingRun(looped(false)), ["committed", "committed"]);
 });
 
-test("an effect a crossed asyncAfter job's run reaches later fails that job in CIB, so its failure is unsupported", () => {
-  // The body's `asyncAfter` job leaves the Multi-Instance Task and runs on into `T`'s delegate; the control marks nothing.
+test("an effect nested in an asyncBefore Sub-Process fails the Sub-Process's job in CIB, so its failure is unsupported", () => {
+  // The Sub-Process stands its own job (PLAN:J design D), whose run reaches `T`'s delegate; the control marks nothing,
+  // and its failure is CIB-EXT-0049's, outside any job's run.
+  assert.deepEqual(failingRun(nestedIn({ asyncBefore: true }), "P"), ["committed", "committed", nestedInJob]);
+  assert.deepEqual(failingRun(nestedIn({})), ["committed", "committed"]);
+});
+
+test("an effect an asyncAfter job's run reaches fails that job in CIB, so its failure is unsupported", () => {
+  // `M`'s `asyncAfter` job leaves it and runs on into `T`'s delegate; the control marks nothing.
   const later = (marked: boolean): Json => model([
-    start("S"), activity("M", "manual", { asyncAfter: marked, multiInstance: loop({ outputDataItem: null }) }),
-    activity("T", serviceWork()), end("E"),
+    start("S"), activity("M", "manual", { asyncAfter: marked }), activity("T", serviceWork()), end("E"),
   ], [flow("f1", "S", "M"), flow("f2", "M", "T"), flow("f3", "T", "E")])(base());
-  assert.deepEqual(failingRun(later(true)), ["committed", { tag: "unsupported", code: "job.crossedRun" }]);
+  assert.deepEqual(failingRun(later(true), "M"), ["committed", "committed", nestedInJob]);
   assert.deepEqual(failingRun(later(false)), ["committed", "committed"]);
 });
 
-test("a Signal thrown after the input crossed a mark is unsupported, as CIB throws it before the crossed mark's job runs", () => {
-  // The parallel split runs the Multi-Instance Sub-Process first, whose instances subscribe to the Signal the second
-  // branch throws; CIB begins them only in the body's job, after the start's command threw the Signal to no receiver
-  // (CIB-LIM-0139). The control marks nothing, and its instances catch the Signal in both engines.
+test("an effect a Timer's firing or an asynchronous effect's continuation reaches fails that job in CIB, so its failure is unsupported", () => {
+  // A Timer fires in CIB's job executor, and an effect host's `asyncBefore` job runs its delegate and what follows it,
+  // so `T`'s failure fails the Timer's job or `A`'s; `A`'s own failure is its job's (CIB-EXT-0013).
+  const timed = model([
+    start("S"), catchEvent("W", duration("PT1M")), activity("T", serviceWork()), end("E"),
+  ], [flow("f1", "S", "W"), flow("f2", "W", "T"), flow("f3", "T", "E")])(base());
+  const fireTimer = { kind: "timerFire", commandId: "timer", logicalTimeMs: 60000, occurrence: { processInstanceId: "I", elementId: "W", activation: 1 } };
+  const chained = (marked: boolean): Json => model([
+    start("S"), activity("A", serviceWork(), { asyncBefore: marked }), activity("T", serviceWork()), end("E"),
+  ], [flow("f1", "S", "A"), flow("f2", "A", "T"), flow("f3", "T", "E")])(base());
+  const succeedA = { kind: "effectResult", commandId: "a", outcome: { kind: "success", outputs: [] }, occurrence: { processInstanceId: "I", elementId: "A", activation: 1 } };
+  assert.deepEqual(failingRunAfter(timed, [fireTimer]), ["committed", "committed", nestedInJob]);
+  assert.deepEqual(failingRunAfter(chained(true), [succeedA]), ["committed", "committed", nestedInJob]);
+  assert.deepEqual(failingRunAfter(chained(false), [succeedA]), ["committed", "committed", "committed"]);
+});
+
+test("under orderInvariant a nested effect's technical failure keeps CIB-EXT-0049's answer, the profile's effect-technical-failure", () => {
+  // The standards profile selects `TechnicalFailure.hostFailure`, so every technical failure answers its own code there.
+  const standard = withOptions(nestedIn({ asyncBefore: true }), { branchSchedule: "orderInvariant", technicalFailure: "hostFailure" });
+  const decoded = decodeProgram(wired(standard));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  let state = null;
+  const out: unknown[] = [];
+  for (const stimulus of [
+    { kind: "start", commandId: "start", instanceId: "I", variables: [] },
+    { kind: "timerFire", commandId: "job", logicalTimeMs: 0, occurrence: { processInstanceId: "I", elementId: "P", activation: 1, role: "job" } },
+    { kind: "effectResult", commandId: "fails", outcome: { kind: "technicalFailure" }, occurrence: { processInstanceId: "I", elementId: "T", activation: 1 } },
+  ]) {
+    const input = stimulusFromJson(stimulus);
+    assert.ok(input.ok, input.ok ? "" : input.refusal);
+    const outcome = step(decoded.value, state, input.value[1]);
+    out.push(outcome.ok ? "committed" : outcome.failure);
+    if (outcome.ok) state = outcome.value;
+  }
+  assert.deepEqual(out, ["committed", "committed", { tag: "unsupported", code: "effect-technical-failure" }]);
+});
+
+test("a Signal thrown beside an asyncBefore Multi-Instance body reaches no instance, as CIB throws it before the body's job runs", () => {
+  // The parallel split reaches the Multi-Instance Sub-Process first, whose body's job stands there; the second branch
+  // throws the Signal to no receiver, and the job's run begins the instances, which then wait for it (CIB-LIM-0139's
+  // probe). The control marks nothing, and its instances catch the Signal in both engines.
   const split = (marked: boolean): unknown => {
     const json = model([
       start("S"), gateway("P", "parallel"),
@@ -404,10 +463,16 @@ test("a Signal thrown after the input crossed a mark is unsupported, as CIB thro
       { kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] });
     assert.ok(input.ok, input.ok ? "" : input.refusal);
     const outcome = step(decoded.value, null, input.value[1]);
-    return outcome.ok ? "committed" : outcome.failure;
+    if (!outcome.ok) return outcome.failure;
+    if (!marked) return [...hostView(decoded.value, outcome.value).openWaits].map((wait) => wait.id.element).sort();
+    const job = stimulusFromJson({ kind: "timerFire", commandId: "job", logicalTimeMs: 0,
+      occurrence: { processInstanceId: "I", elementId: "M", activation: 1, role: "job" } });
+    assert.ok(job.ok, job.ok ? "" : job.refusal);
+    const ran = step(decoded.value, outcome.value, job.value[1]);
+    return ran.ok ? [...hostView(decoded.value, ran.value).openWaits].map((wait) => wait.id.element).sort() : ran.failure;
   };
-  assert.deepEqual(split(true), { tag: "unsupported", code: "signal-after-async-boundary" });
-  assert.equal(split(false), "committed");
+  assert.deepEqual(split(true), ["C", "C"]);
+  assert.deepEqual(split(false), []);
 });
 
 /** `Task`'s open wait as the host view publishes it once the start committed. */

@@ -5,11 +5,14 @@ import all Kernel.State.Crossing
 
 /-! # Laws of crossing a transaction boundary inside an input
 
-What `Kernel.State.Crossing` reads: a program none of whose elements carries a mark no job stands for (`Unmarked`) gives
-every key no mark (`boundaryMarks_unmarked`, `marks_unmarked`) and no occurrence a boundary behind it (`behind_unmarked`), so no input crosses a
-boundary (`crossed_unmarked`). Admission establishes it under
-`BranchSchedule.orderInvariant` (`Laws.AdmissionRegistry.unmarked_of_admit`, root decision OD-1 2026-12-09), so there
-`Step.deferred` and `Ctx.recordedIssuer` read no run order. Nothing executable imports this module.
+What `Kernel.State.Crossing` reads. Under every profile admission leaves an effect host's `asyncBefore` the only mark no
+job stands for (`EffectHostMarked`, `Laws.AdmissionRegistry.effectHostMarked_of_admit`): no key carries an `asyncAfter`
+mark, and a key carries an `asyncBefore` mark only as an occurrence of an effect host (`boundaryMarks_effectHostMarked`),
+whose effect's wait stands for CIB's job. Under `BranchSchedule.orderInvariant` admission refuses that one too
+(`Unmarked`, `Laws.AdmissionRegistry.unmarked_of_admit`, root decision OD-1 2026-12-09): every key carries no mark
+(`boundaryMarks_unmarked`, `marks_unmarked`) and no occurrence a boundary behind it (`behind_unmarked`), so no input
+crosses a boundary (`crossed_unmarked`) and `Step.deferred` and `Ctx.recordedIssuer` read no run order there. Nothing
+executable imports this module.
 -/
 
 public section
@@ -19,19 +22,54 @@ namespace Kernel.Laws.State
 open Kernel
 
 /-- **cross-cone premise (guard 15).** No element of `program` carries an `asyncBefore` or `asyncAfter` mark no job stands
-for, in the terms `marks` reads: a looping element's envelope and loop carry none, and a non-looping element's
-`asyncBefore` has its job (`Element.jobBefore`) and an incoming flow, its `asyncAfter` its jobs (`Element.jobAfter`) and
-an outgoing flow. `Laws.AdmissionRegistry.unmarked_of_admit` discharges it for every admitted `orderInvariant` program. -/
+for, in the terms `marks` reads: a looping element's `asyncAfter` and its loop's marks are unset, and an element's
+`asyncBefore` has its job (`Element.jobBefore`, its body's for a looping element) and an incoming flow, its `asyncAfter`
+its jobs (`Element.jobAfter`) and an outgoing flow. `Laws.AdmissionRegistry.unmarked_of_admit` discharges it for every
+admitted `orderInvariant` program. -/
 @[expose] def Unmarked (program : Program) : Prop :=
   ∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
     element.envelope? = some envelope →
-    (envelope.multiInstance.isSome → envelope.asyncBefore = false ∧ envelope.asyncAfter = false) ∧
+    (envelope.multiInstance.isSome → envelope.asyncAfter = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
     (envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty)) = false
 
-/-- In a program with no mark no job stands for, no occurrence's key carries one, nor is an instance its body's job
-begins. -/
+/-- **The crossed-mark premise of every profile.** Every element of `program` other than a compensation handler, whose
+marks `boundaryMarks` reads as none, carries no mark no job stands for but an effect host's `asyncBefore`
+(`Element.effectHost`), its own or its loop's: a looping element's `asyncAfter` and its loop's are unset and its
+`asyncBefore` has its body's job and an incoming flow, a non-looping element's `asyncAfter` has its jobs and an
+outgoing flow, and an `asyncBefore` with neither, or a loop's, is an effect host's.
+`Laws.AdmissionRegistry.effectHostMarked_of_admit` discharges it for every admitted program. -/
+@[expose] def EffectHostMarked (program : Program) : Prop :=
+  ∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
+    element.envelope? = some envelope → element.isCompensationActivity = false →
+    (envelope.multiInstance.isSome →
+      (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧ envelope.asyncAfter = false) ∧
+    (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧ (loop.asyncBefore = true → element.effectHost = true)) ∧
+    ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
+    (envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty)) = false
+
+/-- **No crossed mark but an effect host's.** In a program whose only mark no job stands for is an effect host's
+`asyncBefore`, no key carries an `asyncAfter` mark, and a key carrying an `asyncBefore` mark is an element occurrence of
+an effect host, so the input that crosses it runs the effect's wait past it and nothing else. -/
+theorem boundaryMarks_effectHostMarked {program : Program} (marked : EffectHostMarked program) (key : OccurrenceKey) :
+    (boundaryMarks program key).after = false ∧
+      ((boundaryMarks program key).before = true →
+        key.role = .element ∧ ∃ element, program.element? key.element = some element ∧ element.effectHost = true) := by
+  unfold boundaryMarks
+  split
+  next => simp [BoundaryMarks.none]
+  next element found =>
+    split
+    next => simp [BoundaryMarks.none]
+    next envelope enveloped =>
+      split
+      next => simp [BoundaryMarks.none]
+      next handler =>
+        obtain ⟨body, instances, before, after⟩ := marked found enveloped (by simpa using handler)
+        split <;> simp_all [BoundaryMarks.none]
+
+/-- In a program with no mark no job stands for, no occurrence's key carries one. -/
 theorem boundaryMarks_unmarked {program : Program} (unmarked : Unmarked program) (key : OccurrenceKey) :
     boundaryMarks program key = .none := by
   unfold boundaryMarks
@@ -42,7 +80,9 @@ theorem boundaryMarks_unmarked {program : Program} (unmarked : Unmarked program)
     next => rfl
     next envelope enveloped =>
       obtain ⟨body, instances, before, after⟩ := unmarked found enveloped
-      split <;> simp_all [BoundaryMarks.none]
+      split
+      next => rfl
+      next => split <;> simp_all [BoundaryMarks.none]
 
 /-- In a program with no mark no job stands for, no occurrence's key carries one. -/
 theorem marks_unmarked {program : Program} (unmarked : Unmarked program) (key : OccurrenceKey) :

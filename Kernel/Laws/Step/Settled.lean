@@ -252,13 +252,13 @@ theorem running_settles (contract : HookContract hooks inv) (phases : ClosurePha
     obtain ⟨settled, present, running, rest⟩ := rest
     obtain ⟨clocked, stepped, settling, made⟩ := rest
     obtain rfl := Option.some.inj present
-    have entered : inv (inputCtx hooks program input).program
+    have entered : inv (inputCtx hooks program (some before) input).program
         { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } := by
       rw [inputCtx_program]
       exact holds
     have started := advanceClock_keeps phases.toBodyPhases entered clocked
     have between := advanceClock_between (reset_between committed) clocked
-    have seeded := rested_seeded (before := before) framing.offers (inputCtx_program (hooks := hooks) (input := input))
+    have seeded := rested_seeded (before := before) framing.offers (inputCtx_program (hooks := hooks) (before := some before) (input := input))
       (tagged_of_covers (framing.formed _ _ (based _ _ holds)).parkedIndexed) committed.keyed running rested clocked
     rw [settleFrom_settle contract phases facts pipeline framing based started between (reset_unqueued committed clocked)
       seeded (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped]

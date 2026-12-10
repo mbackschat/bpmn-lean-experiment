@@ -151,6 +151,10 @@ test("a thrown Signal's intent carries the thrower's issuer", () => {
 });
 
 test("an instance of an asyncBefore Multi-Instance body records no issuer, as CIB's body job runs it unauthenticated", () => {
-  assert.deepEqual(effectDetails(committed(run(bodyMarked, null, startItems(alice)))), [null, null]);
-  assert.deepEqual(effectDetails(committed(run(bodyMarked, null, startItems()))), [null, null]);
+  // The body's job stands at the arrival; its run, an input without an issuer, begins the instances.
+  const bodyJob: Json = { kind: "timerFire", commandId: "body-job", logicalTimeMs: 0,
+    occurrence: { processInstanceId: "I", elementId: "T", activation: 1, role: "job" } };
+  const ran = (issuer: Json | null): State => committed(run(bodyMarked, committed(run(bodyMarked, null, startItems(issuer))), bodyJob));
+  assert.deepEqual(effectDetails(ran(alice)), [null, null]);
+  assert.deepEqual(effectDetails(ran(null)), [null, null]);
 });

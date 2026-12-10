@@ -79,7 +79,7 @@ variable {T : TreeMap UnitKey Transition compare} {log : RunLog} {unit : UnitKey
 /-- What `t` keeps of what `Unlooped` reads of `s`: each reservation of `t` is one of `s` or of an element that does not
 loop, so is each reservation still to be made, and the transitions, the issuer and the draft start facts are `s`'s. -/
 structure Keeps (program : Program) (s t : State) : Prop where
-  unbegun : ∀ o ∈ t.occurrences, o.begun = false → o ∈ s.occurrences ∨ ∀ loop, ¬ LoopOf program o.element loop
+  unbegun : ∀ o ∈ t.occurrences, o.begun = false → o ∈ s.occurrences ∨ (o.role = .element → ∀ loop, ¬ LoopOf program o.element loop)
   pending : ∀ element, OccurPending t element → OccurPending s element ∨ ∀ loop, ¬ LoopOf program element loop
   transitions : t.transitions = s.transitions
   issuing : t.issuing = s.issuing
@@ -87,7 +87,7 @@ structure Keeps (program : Program) (s t : State) : Prop where
 
 theorem Unlooped.carry {program : Program} {s t : State} (held : Unlooped program T log s) (keeps : Keeps program s t) :
     Unlooped program T log t :=
-  ⟨fun o inside unbegun => (keeps.unbegun o inside unbegun).elim (fun old => held.unbegun o old unbegun) id,
+  ⟨fun o inside unbegun roled => (keeps.unbegun o inside unbegun).elim (fun old => held.unbegun o old unbegun roled) (· roled),
     fun element pending => (keeps.pending element pending).elim (held.occurs element) id,
     keeps.transitions.trans held.transitions,
     fun element loop looped => keeps.started ▸ held.pending element loop looped,
@@ -145,14 +145,15 @@ theorem BeginsKept.enterCalled {program : Program} {s : State} (held : BeginsKep
   exact held.frame (fun _ inside => inside) (fun element named => pending_kept (.of_eq rfl rfl rfl rfl) rfl named) rfl rfl rfl
 
 /-- A reservation of an element that does not loop under a program whose identifiers are unique keeps `BeginsKept`. -/
-theorem BeginsKept.reserve {program : Program} {s : State} {element : ElementId} (held : BeginsKept program T log unit s)
-    (unlooped : IdsUnique program → ∀ loop, ¬ LoopOf program element loop) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
+theorem BeginsKept.reserve {program : Program} {s : State} {element : ElementId} {role : ActivationRole}
+    (held : BeginsKept program T log unit s)
+    (unlooped : IdsUnique program → role = .element → ∀ loop, ¬ LoopOf program element loop) (scope : ScopeOccurrenceId) :
     BeginsKept program T log unit (s.reserve element scope role).1 :=
   have reserves := Laws.State.reserve_reserves s element scope role
   held.carry fun apart => ⟨fun o inside _ => by
       rcases reserves.mem_occurrences inside with old | new
       · exact .inl old
-      · rw [new, reserves.kind]
+      · rw [new, reserves.kind, reserves.role]
         exact .inr (unlooped apart),
     fun element named => .inl (pending_kept reserves.queues (congrArg (·.compensation.runs) reserves.slots) named),
     reserves.transitions, reserves.issuing, by rw [reserves.draft]⟩
@@ -363,12 +364,14 @@ theorem BeginsKept.begin {program other : Program} {s : State} {request : BeginR
         simp [Laws.State.names, reservation.named]
       have unbegun := ((admitted.2.1 reserved.id named).1.2 reserved reservation.member rfl).1
       rw [reservation.element] at elementNamed
-      exact absurd (elementNamed ▸ looped) (kept.unbegun reserved reservation.member unbegun loop)
+      rw [reservation.role] at roled
+      exact absurd (elementNamed ▸ looped) (kept.unbegun reserved reservation.member unbegun roled loop)
     · have named : reserved.id ∈ Laws.State.names request := by
         simp [Laws.State.names, reservation.named]
       have unbegun := ((admitted.2.1 reserved.id named).1.2 reserved reservation.member rfl).1
       rw [reservation.element] at elementNamed
-      exact absurd (elementNamed ▸ looped) (kept.unbegun reserved reservation.member unbegun loop)
+      rw [reservation.role] at roled
+      exact absurd (elementNamed ▸ looped) (kept.unbegun reserved reservation.member unbegun roled loop)
     · obtain ⟨index, above, pending⟩ := issued.activated.pending
       rw [pending]
       refine ⟨⟨_, _, rfl⟩, fun earlier earlierIn ⟨u, k, at_⟩ => ⟨⟨u, k, at_⟩, ⟨_, _, rfl⟩, ?_⟩⟩
@@ -422,7 +425,10 @@ theorem BeginsKept.startReserved {program : Program} {s : State} {occurrence : O
       have elementNamed := looping.1
       rw [named] at elementNamed
       simp only [Laws.State.key] at elementNamed
-      exact absurd (elementNamed ▸ looped) (kept.unbegun occurrence member begun loop)
+      have roled := looping.2
+      rw [named] at roled
+      simp only [Laws.State.key] at roled
+      exact absurd (elementNamed ▸ looped) (kept.unbegun occurrence member begun roled loop)
     refine ⟨⟨fun o inside unbegun => ?_, fun element named => kept.occurs element
       (pending_kept starts.queues (congrArg (·.compensation.runs) starts.slots) named),
       starts.transitions.trans kept.transitions, fun element loop looped fact inside looping => ?_,
@@ -461,7 +467,7 @@ pending in a state that kept the relation, none of which loops under a program w
 theorem beginsKept_occursAlongside (program : Program) (T : TreeMap UnitKey Transition compare) (log : RunLog)
     (unit : UnitKey) :
     OccursAlongside program (BeginsKept program T log unit) where
-  reserve s _ scope role _ _ on _ held := held.reserve (fun apart => reservableOn_unlooped apart on) scope role
+  reserve s _ scope role _ _ on _ held := held.reserve (role := role) (fun apart => reservableOn_unlooped apart on) scope
   occur s element scope leave writes rule _ named _ held := held.signal _ fun apart other inside => by
     rw [List.mem_singleton.mp inside]
     exact named.elim (boundaryOf_unlooped apart) (PendingIn.unlooped fun _ kept => (kept apart).1.occurs)
@@ -493,7 +499,7 @@ theorem beginsKept_alongside (program : Program) (T : TreeMap UnitKey Transition
   signalBegin _ request _ _ _ held := held.signalBegin request
   enterScope _ element parent locals owner _ _ _ held := held.enterScope element parent locals owner
   reserve _ _ scope _ _ pending _ held :=
-    held.reserve (fun apart => PendingIn.unlooped (fun _ kept => (kept apart).1.occurs) pending) scope
+    held.reserve (fun apart _ => PendingIn.unlooped (fun _ kept => (kept apart).1.occurs) pending) scope
   leaveScope le _ _ formed present _ held := held.leaveScope le formed present
   clearInside le _ _ keep formed present _ held := held.clearInside le formed present keep
   disarm _ host _ held := held.disarm host

@@ -902,9 +902,32 @@ export function elementJobStanding(element: Element): boolean {
   return embeddedUnlooped(element) !== null;
 }
 
-/** Lean's `Element.jobBefore`: whether an arrival at the element waits for its `asyncBefore` job. */
+/**
+ * Lean's `Element.effectHost`: whether the element hosts an effect: an Activity, looping or not, whose work opens a host
+ * effect or runs a script (`workStandsAsJob` false). The effect's wait stands for the job of its `asyncBefore`, its own
+ * or its loop's (CIB-EXT-0001, PLAN:J design D), so the kernel crosses that mark inside the input and runs nothing past
+ * it there.
+ */
+export function elementEffectHost(element: Element): boolean {
+  const activity = elementActivity(element);
+  return activity !== null && !workStandsAsJob(activity[1].work);
+}
+
+/**
+ * Lean's `Element.bodyStanding`: whether the element's Multi-Instance body stands its `asyncBefore` as a job where a flow
+ * arrives: a looping Activity's or a looping Sub-Process's other than an Event Sub-Process's, whatever its work
+ * (`BpmnParse.java:2412-2426`, `PvmAtomicOperationTransitionCreateScope.java:28-31`).
+ */
+export function elementBodyStanding(element: Element): boolean {
+  const activity = elementActivity(element);
+  if (activity !== null) return activity[1].envelope.multiInstance !== null;
+  const scope = elementScope(element);
+  return scope !== null && scopeKindStart(scope[1].kind) === null && scope[1].envelope.multiInstance !== null;
+}
+
+/** Lean's `Element.jobBefore`: whether an arrival at the element waits for its `asyncBefore` job, or its body's. */
 export function elementJobBefore(element: Element): boolean {
-  return elementJobStanding(element) && (elementEnvelope(element)?.asyncBefore ?? false);
+  return (elementJobStanding(element) || elementBodyStanding(element)) && (elementEnvelope(element)?.asyncBefore ?? false);
 }
 
 /**
@@ -1013,14 +1036,12 @@ export function programTarget(program: Program, flow: FlowId): ElementId | null 
 
 /**
  * Lean's `Program.jobAnchorable`: whether a job's anchor may number on the job counter of `id`: no Event and no start
- * Event, which number on their own counter only, so no begin of a start Event's reservation names a job's anchor, and no
- * looping element, whose marks stand no job (`elementJobStanding`): the kernel crosses them inside the input, and
- * admission refuses them under `orderInvariant` only (DC8, `deferredContinuation` in `admission/work.ts`).
+ * Event, which number on their own counter only, so no begin of a start Event's reservation names a job's anchor. A
+ * looping element's anchor is its Multi-Instance body's job, on the job counter, which no instance numbers on.
  */
 export function programJobAnchorable(program: Program, id: ElementId): boolean {
   const element = programElement(program, id);
-  return element === null || (elementEvent(element) === null && elementStart(element) === null &&
-    (elementEnvelope(element)?.multiInstance ?? null) === null);
+  return element === null || (elementEvent(element) === null && elementStart(element) === null);
 }
 
 export function programSource(program: Program, flow: FlowId): ElementId | null {

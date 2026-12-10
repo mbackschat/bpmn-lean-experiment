@@ -35,22 +35,45 @@ theorem instanceBody_of_activity {program : Program} {header : Header} {payload 
   | none => simp [body, looped] at enveloped; repeat' split at enveloped <;> simp_all
 
 /-- Under `orderInvariant` an element passes its asynchronous continuations' check only where it passes
-`deferredPosition`. -/
+`deferredPosition` without the in-place positions. -/
 theorem deferredPosition_of_continuation {element : Element}
-    (passed : deferredContinuation .orderInvariant element = none) : deferredPosition element = none := by
+    (passed : deferredContinuation .orderInvariant element = none) : deferredPosition false element = none := by
   simpa only [deferredContinuation] using passed
 
-/-- An element that passed `deferredPosition` carries no mark no job stands for, in the terms `marks` reads
-(`Laws.State.Unmarked`): its loop's marks and a looping element's own are unset, and a non-looping element's
-`asyncBefore` has its job and an incoming flow, its `asyncAfter` its jobs and an outgoing flow. -/
-theorem unmarked_of_deferredPosition {element : Element} (passed : deferredPosition element = none)
+/-- Under every schedule an element passes its asynchronous continuations' check only where it passes `deferredPosition`
+under some reading of the in-place positions. -/
+theorem deferredPosition_of_any {schedule : BranchSchedule} {element : Element}
+    (passed : deferredContinuation schedule element = none) : ∃ inPlace, deferredPosition inPlace element = none := by
+  unfold deferredContinuation at passed
+  split at passed <;> exact ⟨_, passed⟩
+
+/-- An element that passed `deferredPosition` without the in-place positions carries no mark no job stands for, in the
+terms `marks` reads (`Laws.State.Unmarked`): its loop's marks and a looping element's `asyncAfter` are unset, and its
+`asyncBefore` has its job, its body's for a looping element, and an incoming flow, its `asyncAfter` its jobs and an
+outgoing flow. -/
+theorem unmarked_of_deferredPosition {element : Element} (passed : deferredPosition false element = none)
     {envelope : Envelope} (enveloped : element.envelope? = some envelope) :
-    (envelope.multiInstance.isSome → envelope.asyncBefore = false ∧ envelope.asyncAfter = false) ∧
+    (envelope.multiInstance.isSome → envelope.asyncAfter = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
     (envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty)) = false := by
   simp only [deferredPosition, enveloped, Option.bind_eq_bind, Option.bind_some] at passed
-  iterate 7 (split at passed; · simp at passed)
-  cases looped : envelope.multiInstance <;> simp_all
+  repeat' split at passed
+  all_goals first | (simp at passed; done) | (cases looped : envelope.multiInstance <;> simp_all)
+
+/-- An element other than a compensation handler that passed `deferredPosition`, under either reading of the in-place
+positions, carries no mark no job stands for but an effect host's `asyncBefore`, its own or its loop's, in the terms
+`marks` reads (`Laws.State.EffectHostMarked`). -/
+theorem effectHostMarked_of_deferredPosition {inPlace : Bool} {element : Element}
+    (passed : deferredPosition inPlace element = none) {envelope : Envelope} (enveloped : element.envelope? = some envelope)
+    (handler : element.isCompensationActivity = false) :
+    (envelope.multiInstance.isSome →
+      (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧ envelope.asyncAfter = false) ∧
+    (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧ (loop.asyncBefore = true → element.effectHost = true)) ∧
+    ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
+    (envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty)) = false := by
+  simp only [deferredPosition, enveloped, Option.bind_eq_bind, Option.bind_some] at passed
+  repeat' split at passed
+  all_goals first | (simp at passed; done) | (cases looped : envelope.multiInstance <;> simp_all)
 
 end Kernel.Laws.Admission.Work

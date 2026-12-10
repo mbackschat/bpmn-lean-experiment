@@ -376,7 +376,7 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
       fun apart => (kept.2 apart).enterScope formed kept.1.owns element parent locals owner stands⟩
   reserve s element scope formed stands pending _ kept :=
     ⟨reserve_runsFramed s element scope kept.1, fun apart =>
-      (kept.2 apart).reserve formed (PendingIn.unlooped (fun _ kept => (kept.2 apart).2.occurs) pending) stands.mem⟩
+      (kept.2 apart).reserve formed (fun _ => PendingIn.unlooped (fun _ kept => (kept.2 apart).2.occurs) pending) stands.mem⟩
   leaveScope le s scope formed present leaves kept :=
     ⟨(runsFramed_frameAlongside program).leaveScope le s scope formed present leaves kept.1,
       fun apart => (kept.2 apart).leaveScope le formed kept.1.owns present⟩
@@ -406,7 +406,7 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
   reserve s element scope role formed stands on anchored kept :=
     ⟨(runsFramed_occursAlongside program).reserve s element scope role formed stands on
       (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
-      fun apart => (kept.2 apart).reserve formed (reservableOn_unlooped apart on) stands.mem role⟩
+      fun apart => (kept.2 apart).reserve (role := role) formed (reservableOn_unlooped apart on) stands.mem⟩
   occur s element scope leave writes rule formed source anchored kept :=
     ⟨(runsFramed_occursAlongside program).occur s element scope leave writes rule formed
       (source.imp_right fun ⟨held, kept, queued⟩ => ⟨held, kept.1, queued⟩) (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1, fun apart =>

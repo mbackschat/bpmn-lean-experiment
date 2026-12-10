@@ -40,6 +40,15 @@ def jobRun (failure : ContinuationFailure) (outcome : Outcome) (fail : Unit → 
     | .error (.semanticFailure .invariant _), _ | .error (.rejected _ _), _ | .error (.unsupported _), _
     | .error (.request _), _ | .ok _, _ => outcome
 
+/-- Whether CIB runs an effect result's continuation inside a job's run (`Ctx.inJob`): the effect waits for its own job,
+an `asyncBefore` the kernel crossed into the effect's wait (`behind`), or it ran nested in another job's run
+(`EffectDetail.inJob`), as CIB runs the delegate and what follows it in that run (`ExecuteJobHelper.java:56-64`). -/
+def resultInJob (ctx : Ctx) (state : State) (occurrence : OccurrenceRef) : Bool :=
+  match itemDetail? ctx state occurrence (·.effect) with
+  | none => false
+  | some (item, detail) =>
+    detail.inJob || (state.occurrence? item.id.occurrence).any fun owner => behind ctx.program (state.keyOf owner)
+
 /-- The transition that fails the job or Timer item a firing addresses (`Hooks.setJobRetries`): the retries and due
 time its element's retry cycle gives a failed run (`failedRun`), without one a retry fewer, so its third failure opens
 its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`). -/

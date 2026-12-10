@@ -531,12 +531,25 @@ final class CibSevenOpenWaitProjector {
   /**
    * Whether the kernel stands the mark as a job of its own (`Element.jobBefore`, `Element.jobAfter`,
    * `packages/kernel/src/il/types.ts`): an `asyncBefore` an arrival by a flow meets, or an `asyncAfter` a completion
-   * leaves by a flow, on an Activity or a Sub-Process other than an Event Sub-Process, neither with a loop. Every other
-   * mark the kernel crosses: a Multi-Instance body's (CIB's activity `<id>#multiInstanceBody`, `BpmnParse.java:185`)
-   * and its instances', an Event's or Gateway's, an Event Sub-Process's, an element begun without a flow (an implicit
-   * start or a compensation handler), and an `asyncAfter` with no outgoing flow.
+   * leaves by a flow, on an Activity or a Sub-Process other than an Event Sub-Process, neither with a loop; and the
+   * `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`, `BpmnParse.java:185`)
+   * an arrival by a flow meets, whatever its work (`Element.bodyStanding`). Every other mark is one the kernel crosses:
+   * a body's `asyncAfter` and an instance's marks, an Event's or Gateway's, an Event Sub-Process's, an element begun
+   * without a flow (an implicit start or a compensation handler), and an `asyncAfter` with no outgoing flow. Under the
+   * CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the effect
+   * (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
    */
   private static Continuation continuation(BpmnModelInstance model, String elementId, String configuration) {
+    if (elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)) {
+      var looping = elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length());
+      return MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
+          && model.getModelElementById(looping) instanceof Activity activity
+          && !(activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())
+          && !activity.isForCompensation()
+          && model.getModelElementsByType(SequenceFlow.class).stream().anyMatch(flow -> flow.getTarget() == activity)
+          ? Continuation.JOB
+          : Continuation.CROSSED;
+    }
     if (!(model.getModelElementById(elementId) instanceof Activity activity)
         || activity.getLoopCharacteristics() != null
         || (activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())) {
