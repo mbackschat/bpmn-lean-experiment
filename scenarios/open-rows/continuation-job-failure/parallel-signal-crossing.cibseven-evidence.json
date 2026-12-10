@@ -1,0 +1,153 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "continuation-job-failure-parallel-signal-crossing",
+    "sha256": "f085c16d73359a8d53bf17ca5badd1f33ddfba6ef701d97b8daebf9a265436cf"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "a7868b06631ed3bcf2e23a5c42cdb7b8e0245764b823dd2910a393d422ecf993"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-each-body-job",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "run-each-body-job",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-each-body-job",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-each-body-job",
+        "state": "ACTIVE"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Crossing_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Crossing_1",
+              "elementId": "Each",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-each-body-job",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Crossing_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Crossing_1",
+              "elementId": "HearGo",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "signal",
+              "name": "go",
+              "payload": false
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "Crossing_1",
+              "elementId": "HearGo",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "signal",
+              "name": "go",
+              "payload": false
+            },
+            "input": "deliver"
+          }
+        ]
+      }
+    ]
+  }
+}
