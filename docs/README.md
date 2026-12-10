@@ -40,6 +40,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 |---|---|
 | [kernel/ARCHITECTURE-SPEC.md](kernel/ARCHITECTURE-SPEC.md) | Kernel contributors and reviewers; kernel design, contracts, Lean assurance lane, Temporal hosting, guardrails, review points and the definition of done for a row |
 | [kernel/IL-SPEC.md](kernel/IL-SPEC.md) | Kernel and boundary contributors; the kernel IL wire shape and the refusal-by-field rule for forward-compatible restrictions |
+| [kernel/CONFORMANCE-RISK-REGISTER.md](kernel/CONFORMANCE-RISK-REGISTER.md) | Root, kernel contributors and owner; rewrite-risk assessment of every BPMN 2.0.2 and CIB feature not explicitly out, its design and its placement before or after K5b |
 | [kernel/ROW-TRACEABILITY-MAP.md](kernel/ROW-TRACEABILITY-MAP.md) | Kernel contributors and reviewers; guard 21 data mapping every coverage row onto the kernel shape, with the rule basis of each kernel rule |
 | [kernel/KERNEL-STATUS-MAP.md](kernel/KERNEL-STATUS-MAP.md) | Owner, contributors and reviewers; per row what the kernel implements and what is absent, open proof lanes, assurance and adoption state |
 | [kernel/ENGINEERING-POLICY.md](kernel/ENGINEERING-POLICY.md) | Contributors and agents; review, verification, documentation, code style and setup procedure |
