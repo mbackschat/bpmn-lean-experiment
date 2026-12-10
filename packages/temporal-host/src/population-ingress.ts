@@ -103,7 +103,7 @@ import {
   askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
-import { emptyShard, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
+import { emptyShard, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
 import { budgetedScan, historyBound, historyRoom, loweredHistory, type ScanRun } from "./population-history.js";
 import { scanPages } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
@@ -124,6 +124,7 @@ import {
   populationDeploymentsQuery,
   populationResultQuery,
   registerDeploymentUpdate,
+  registryIdentityLookupQuery,
   registryLookupQuery,
   registryRegisterUpdate,
   rejectionType,
@@ -179,12 +180,13 @@ async function perform(population: PopulationIngressArgs, action: Action, run: S
       await activities.settlePopulationEmit({ workflowId: action.workflowId, commandId: action.commandId });
       return { kind: "settled" };
     case "scanSignal":
+    case "scanSnapshot":
     case "scanMessage":
     case "scanMessageStarts":
     case "scanConditionalStarts":
       return budgetedScan(population.population, action, run, {
-        page: (from) => activities.scanPopulation({ population: population.population, action, from }),
-        least: (signal, from) => activities.scanLeastSignal({ population: population.population, action: signal, from }),
+        page: (scan, from) => activities.scanPopulation({ population: population.population, action: scan, from }),
+        snapshot: (scan, from, want) => activities.scanSnapshot({ population: population.population, action: scan, from, want }),
       });
     case "readDeployment":
       return { kind: "deployment", summary: await activities.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
@@ -514,6 +516,7 @@ export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<v
       return outcome;
     }, { validator });
     setHandler(registryLookupQuery, (lookup, from) => shardLookup(state, lookup, from));
+    setHandler(registryIdentityLookupQuery, (lookup, after, limit) => shardIdentityLookup(state, lookup, after, limit));
     await condition(() => workflowInfo().continueAsNewSuggested);
     rolling = true;
     await condition(allHandlersFinished);

@@ -6,6 +6,8 @@
  * shard, a page of matching chains at a time, and the ingress counts registrations across them
  * (`populationCapacity.registrations`); a shard's own cap is physical, refused with its own code.
  */
+import { compareStrings } from "@bpmn-lean/kernel";
+
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import type { JsonValue, WaitAddressView } from "./port.js";
@@ -15,12 +17,18 @@ import type { JsonValue, WaitAddressView } from "./port.js";
 export const registryCapacity = {
   /**
    * The registrations hold at most 65,536 address keys of 101 bytes each, a Message's channel and name keys with their
-   * comma, beside 8,192 entries of at most 1,109 bytes, a 1,000-byte Workflow ID among them: about 15.7 MB, 61 KB to a
-   * shard on average, an eighth of its room. Chains spread by a hash of their Workflow IDs, which follow from identities
-   * callers choose, so the fill holds for identities not chosen to collide; chosen ones meet `registryShardFullCode` or
+   * comma, beside 8,192 entries of at most 7,269 bytes, a 1,000-byte Workflow ID and the chain's instance identity of
+   * 1,024 control characters, 6,160 bytes in canonical JSON, among them: about 66.2 MB, 258 KB to a shard on average,
+   * 56% of its room. Chains spread by a hash of their Workflow IDs, which follow from identities callers choose, so the
+   * fill holds for identities not chosen to collide; chosen ones meet `registryShardFullCode` or
    * `host.capacity.continuation` in their shard. In the cheapest wait measured a chain held about 414 keys, about 43 KB
    * (2026-12-09, a measurement, not a bound), and 200 spreads of 138 such chains beside 8,054 one-key chains filled the
-   * fullest shard to 300 KB of its 448 KiB (scratch simulation, 2026-12-09), where 128 shards reached 374 KB.
+   * fullest shard to 300 KB of its 448 KiB (scratch simulation, 2026-12-09), where 128 shards reached 374 KB. The
+   * identities, which a snapshot reads chains in the order of, narrow that margin at their widest: a shard holds 68
+   * chains of 8 keys and identities of 1,024 control characters, which a spread of 8,192 such chains passes in some
+   * shard with probability at most 2.3e-6 (the binomial tail over 256 shards), and 40 spreads of 79 chains of 414 keys
+   * beside 8,113 of 4 keys, all at such identities, filled the fullest to 412,875 bytes of 458,575 (scratch
+   * simulations, 2026-12-10).
    */
   shards: 256,
   /** Registrations one shard holds at most, whatever the population's count. */
@@ -76,6 +84,8 @@ export interface KeyedRegistration {
 export interface ShardRegistration {
   readonly sequence: number;
   readonly workflowId: string;
+  /** The chain's instance identity, which a snapshot reads chains in the order of (`shardIdentityLookup`). */
+  readonly instanceId: string;
   readonly deploymentId: number;
   readonly revision: number;
   readonly addresses: readonly AddressKey[];
@@ -164,8 +174,8 @@ export function shardRegister(frame: RegistryShardFrame, state: RegistryShardSta
 function slimRegistration(registration: KeyedRegistration, sequence: number): ShardRegistration {
   const keyed = new Map<string, AddressKey>();
   for (const address of registration.addresses) keyed.set(canonicalJson(address), address);
-  return { sequence, workflowId: registration.workflowId, deploymentId: registration.deploymentId, revision: registration.revision,
-    addresses: [...keyed.values()] };
+  return { sequence, workflowId: registration.workflowId, instanceId: registration.processInstanceId, deploymentId: registration.deploymentId,
+    revision: registration.revision, addresses: [...keyed.values()] };
 }
 
 /**
@@ -214,6 +224,33 @@ export function shardLookup(state: RegistryShardState, lookup: KeyedLookup, from
     chains.push([entry.workflowId, entry.sequence]);
   }
   return { chains, next: null };
+}
+
+/** Where an identity-ordered lookup resumes: past the chain of `instanceId` and `sequence` (`shardIdentityLookup`). */
+export interface IdentityAfter {
+  readonly instanceId: string;
+  readonly sequence: number;
+}
+
+/** A matching chain in identity order, with what places it there. */
+export type IdentityEntry = readonly [workflowId: string, instanceId: string, sequence: number];
+
+/**
+ * The chains `lookup` finds past `after`, in the kernel's order of instance identities (`compareStrings`, as
+ * `linearizeReceivers` orders occurrences) and by sequence among equal identities, at most `limit` of them; `more` when
+ * others follow. A snapshot merges the shards' answers into that order across the population (`scanSnapshot`).
+ */
+export function shardIdentityLookup(state: RegistryShardState, lookup: KeyedLookup, after: IdentityAfter | null,
+  limit: number): Readonly<{ chains: readonly IdentityEntry[]; more: boolean }> {
+  const matches = matcher(lookup);
+  const past = (entry: ShardRegistration): boolean => {
+    if (after === null) return true;
+    const order = compareStrings(entry.instanceId, after.instanceId);
+    return order > 0 || (order === 0 && entry.sequence > after.sequence);
+  };
+  const found = state.registrations.filter((entry) => matches(entry) && past(entry))
+    .sort((left, right) => compareStrings(left.instanceId, right.instanceId) || left.sequence - right.sequence);
+  return { chains: found.slice(0, limit).map((entry) => [entry.workflowId, entry.instanceId, entry.sequence] as const), more: found.length > limit };
 }
 
 /** Every chain `lookup` finds in one shard, page by page as a reader of its Workflow reads them. */

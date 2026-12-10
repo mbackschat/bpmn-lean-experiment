@@ -15,7 +15,7 @@ import type { PublicationPage } from "./publication.js";
 import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { PackedMessageScan } from "./population-scan.js";
 import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
-import type { KeyedLookup, KeyedRegistration, LookupPage, ShardRegistered } from "./population-registry.js";
+import type { IdentityAfter, IdentityEntry, KeyedLookup, KeyedRegistration, LookupPage, ShardRegistered } from "./population-registry.js";
 import type {
   ChainSignalAnswer,
   DeploymentAnswer,
@@ -94,6 +94,8 @@ export const deploymentSummaryQuery = defineQuery<Wire>("summary");
 export const registryRegisterUpdate = defineUpdate<ShardRegistered, [Omit<ShardRegistrationRequest, "population">]>("registryRegister");
 /** One page of the chains a lookup finds in the shard, from registration `from` on. */
 export const registryLookupQuery = defineQuery<LookupPage, [lookup: KeyedLookup, from: number]>("registryLookup");
+export const registryIdentityLookupQuery = defineQuery<Readonly<{ chains: readonly IdentityEntry[]; more: boolean }>,
+  [lookup: KeyedLookup, after: IdentityAfter | null, limit: number]>("registryIdentityLookup");
 /** The records the key shard holds of an ask; a shard's records fit one answer (`keyShardCapacity.bytes`). */
 export const keyShardReadQuery = defineQuery<RegistryRecords, [ask: RegistryAsk]>("keyShardRead");
 /** The refusal the key shard would give `writes`, `null` when it has room (`keyShardRoom`). */

@@ -134,14 +134,14 @@ export interface ScannedPages {
  * left would add (`answered`), and each page read enters the Event History. A page is read only while `room` admits
  * the page from its cursor; `null` when it did not, the pages read so far being of no use (`population-history.ts`).
  */
-export async function scanPages(read: (from: ScanCursor | null) => Promise<ScanPage>, cap: number | null,
-  room: (from: ScanCursor | null) => boolean): Promise<ScannedPages | null> {
+export async function scanPages<C = ScanCursor>(read: (from: C | null) => Promise<Readonly<{ answer: PackedScanAnswer; next: C | null }>>,
+  cap: number | null, room: (from: C | null) => boolean): Promise<ScannedPages | null> {
   const pages: ScanAnswer[] = [];
   let recordedBytes = 0;
-  let from: ScanCursor | null = null;
+  let from: C | null = null;
   do {
     if (!room(from)) return null;
-    const page: ScanPage = await read(from);
+    const page = await read(from);
     recordedBytes += canonicalBytes(page);
     pages.push(unpackScanAnswer(page.answer));
     from = page.next;

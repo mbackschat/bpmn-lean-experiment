@@ -66,8 +66,8 @@ function recordingClient(failure: Error): { readonly client: Client; readonly id
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
   scanPopulation: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null } as never,
-  scanLeastSignal: { population: longest, action: { kind: "scanSignal", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
-    variables: [], emitter: null, capped: false }, from: null } as never,
+  scanSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
+    variables: [], emitter: null, reach: 0 }, from: null, want: 1 } as never,
   deliverPopulation: { workflowId: "chain", deliveryId: canonicalJson(["populationDelivery", "command", longest, 1]), delivery: {} } as never,
   startPopulation: { population: longest, config: {}, deploymentId: 1, instanceId: longest, request: {} } as never,
   readPopulationIntents: { workflowId: "chain", commandId: longest },

@@ -312,7 +312,10 @@ export class MemoryPopulation<P, S, M> {
       case "settleEmit":
         this.unsettled.delete(JSON.stringify([action.workflowId, action.commandId]));
         return { kind: "settled" };
+      // The memory population records no Event History, so it reads a cascade's snapshot whole; read whole, a snapshot
+      // reaches the receivers its kernel-ordered prefix reaches (`population-snapshot.ts`).
       case "scanSignal":
+      case "scanSnapshot":
         return {
           kind: "signalScan",
           chains: this.lookup(action.lookup).map((workflowId) => {

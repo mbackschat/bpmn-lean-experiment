@@ -61,6 +61,10 @@ function populationClient(chains: number, deployments: number, starting: Readonl
         if (shard !== undefined && query.name === "registryLookup") {
           return registry.shardLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup, args[1] as number);
         }
+        if (shard !== undefined && query.name === "registryIdentityLookup") {
+          return registry.shardIdentityLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup,
+            args[1] as import("../src/population-registry.ts").IdentityAfter | null, args[2] as number);
+        }
         const index = chainIndex.get(workflowId);
         if (index !== undefined && query.name === "signalReceivers") {
           return { instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]), refusesVariables: false };
@@ -82,7 +86,7 @@ test("a Signal scan of every registered chain at the widest identities answers p
   const deployments = populationCapacity.deployments;
   const client = populationClient(chains, deployments);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
-    address: signal, variables: [], emitter: null, capped: false } as const;
+    address: signal, variables: [], emitter: null } as const;
   const run = createPopulationActivities().scanPopulation;
   const pages: import("../src/population-scan.ts").ScanPage[] = [];
   for (let from: import("../src/population-scan.ts").ScanCursor | null = null, first = true; first || from !== null; first = false) {
@@ -109,7 +113,7 @@ test("a capped Signal scan stops once its receivers pass the cap, recording at m
   const chains = populationCapacity.registrations;
   const client = populationClient(chains, 0);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
-    variables: [], emitter: null, capped: true } as const;
+    variables: [], emitter: null } as const;
   const run = createPopulationActivities().scanPopulation;
   const read = (from: import("../src/population-scan.ts").ScanCursor | null): Promise<import("../src/population-scan.ts").ScanPage> =>
     new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from });
@@ -131,7 +135,7 @@ test("a capped Signal scan stops once its receivers pass the cap, recording at m
 test("a scan reads a page only while the Run's history leaves room for it, and answers nothing once it does not", async () => {
   const client = populationClient(3_000, 0);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
-    variables: [], emitter: null, capped: false } as const;
+    variables: [], emitter: null } as const;
   const run = createPopulationActivities().scanPopulation;
   const budgeted = async (budget: number) => {
     const usage = { bytes: 0, events: 0 };
@@ -155,35 +159,38 @@ test("a scan reads a page only while the Run's history leaves room for it, and a
 });
 
 /**
- * Scripted scan Activities answering `pages` pages of one chain each, and one least page of `least`, with a Run whose
+ * Scripted scan Activities answering `pages` pages of one chain each, a scan's or a snapshot's, with a Run whose
  * history is `start` bytes before the scan and grows by a whole page each page, under `budget`; `mayRoll` says whether
- * rolling over gives the scan more room.
+ * rolling over gives the scan more room. `wants` lists what each snapshot page was asked for.
  */
 function scriptedScan(pages: number, budget: number, start: number, mayRoll: boolean) {
-  const read = { pages: 0, least: 0 };
+  const read = { pages: 0, wants: [] as number[] };
   let used = start;
   const chain = (index: number) => ({ workflowId: chainId(index), instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]),
     refusesVariables: false });
-  const page = (index: number, next: boolean): import("../src/population-scan.ts").ScanPage =>
-    ({ answer: { kind: "signalScan", chains: [chain(index)], starts: [] }, next: next ? { shard: index + 1, sequence: 0, deployment: 0 } : null });
+  const answer = (index: number) => ({ kind: "signalScan", chains: [chain(index)], starts: [] }) as const;
   const readers: import("../src/population-history.ts").ScanReaders = {
-    page: async (from) => {
+    page: async (_action, from) => {
       const index = from?.shard ?? 0;
       read.pages += 1;
       used += scan.scanPageBytes;
-      return page(index, index + 1 < pages);
+      return { answer: answer(index), next: index + 1 < pages ? { shard: index + 1, sequence: 0, deployment: 0 } : null };
     },
-    least: async () => {
-      read.least += 1;
-      return page(7, false);
+    snapshot: async (_action, from, want) => {
+      const index = from?.kind === "chains" ? from.shard : 0;
+      read.pages += 1;
+      read.wants.push(want);
+      used += scan.scanPageBytes;
+      return { answer: answer(index), next: index + 1 < pages && want > 1 ? { kind: "chains", instanceId: identity(index), shard: index + 1, sequence: 0 } : null };
     },
   };
   const run = { room: (bytes: number) => used + bytes <= budget, mayRoll: () => mayRoll };
   return { read, readers, run };
 }
 
-const scanAction = (capped: boolean) => ({ kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
-  variables: [], emitter: null, capped } as const);
+const broadcastAction = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal, variables: [], emitter: null } as const;
+const snapshotAction = (reach: number) => ({ kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
+  variables: [], emitter: null, reach } as const);
 const messageAction = { kind: "scanMessage", lookup: { kind: "signal", address: signal }, publication: {} } as const;
 
 // CIB-LIM-0158, owner decision 2026-12-10: roll over first, refuse or stop last. A scan rolls over before it starts
@@ -192,10 +199,10 @@ const messageAction = { kind: "scanMessage", lookup: { kind: "signal", address: 
 test("a broadcast's scan rolls over before it starts when its Run acted and has less room than a capped scan's widest answer", async () => {
   const { headroom, budget } = { headroom: history.historyBudget.scanHeadroomBytes, budget: history.historyBudget.bytes };
   const rolled = scriptedScan(2, budget, budget - headroom + 1, true);
-  assert.equal(await history.budgetedScan(population, scanAction(true), rolled.run, rolled.readers), null);
-  assert.deepEqual(rolled.read, { pages: 0, least: 0 }, "it reads no page in the Run it leaves");
+  assert.equal(await history.budgetedScan(population, broadcastAction, rolled.run, rolled.readers), null);
+  assert.equal(rolled.read.pages, 0, "it reads no page in the Run it leaves");
   const fresh = scriptedScan(2, budget, budget - headroom + 1, false);
-  const answered = await history.budgetedScan(population, scanAction(true), fresh.run, fresh.readers);
+  const answered = await history.budgetedScan(population, broadcastAction, fresh.run, fresh.readers);
   assert.equal(answered?.kind === "signalScan" && answered.chains.length, 2, "a Run that cannot roll over scans with the room it has");
 });
 
@@ -205,19 +212,23 @@ test("a publication's scan past the budget rolls over where it can, and is answe
   assert.equal(await history.budgetedScan(population, messageAction, rolling.run, rolling.readers), null);
   const last = scriptedScan(4, budget, 0, false);
   assert.deepEqual(await history.budgetedScan(population, messageAction, last.run, last.readers), { kind: "historyBudget", least: null });
-  assert.ok(last.read.pages < 4 && last.read.least === 0, "it stops before the page that would pass the budget, and reads no least answer");
+  assert.ok(last.read.pages < 4 && last.read.wants.length === 0, "it stops before the page that would pass the budget, and reads no snapshot");
   const whole = scriptedScan(2, budget, 0, false);
   assert.equal((await history.budgetedScan(population, messageAction, whole.run, whole.readers))?.kind, "signalScan",
     "within the budget the scan answers whole");
 });
 
-test("a cascade snapshot past the budget, where no rollover gives it more room, answers its least chain for the stop", async () => {
+test("a cascade's snapshot asks for one receiver past its reach, and past the budget answers its first chain for the stop", async () => {
+  const reached = scriptedScan(3, history.historyBudget.bytes, 0, false);
+  const answered = await history.budgetedScan(population, snapshotAction(2), reached.run, reached.readers);
+  assert.equal(answered?.kind === "signalScan" && answered.chains.length, 3);
+  assert.deepEqual(reached.read.wants, [3, 2, 1], "each page asks for the receivers the pages before it left of the reach and one more");
   const budget = 3 * scan.scanPageBytes;
-  const stopped = scriptedScan(4, budget, 0, false);
-  const answer = await history.budgetedScan(population, scanAction(false), stopped.run, stopped.readers);
+  const stopped = scriptedScan(400, budget, 0, false);
+  const answer = await history.budgetedScan(population, snapshotAction(399), stopped.run, stopped.readers);
   assert.equal(answer?.kind, "historyBudget");
-  assert.deepEqual(answer?.kind === "historyBudget" ? answer.least?.chains.map((chain) => chain.instanceId) : null, [identity(7)]);
-  assert.equal(stopped.read.least, 1);
+  assert.deepEqual(answer?.kind === "historyBudget" ? answer.least?.chains.map((chain) => chain.instanceId) : null, [identity(0)]);
+  assert.equal(stopped.read.wants.at(-1), 1, "the stop reads the snapshot's first receiver only");
 });
 
 test("the history budget admits exactly what fits its bytes and its events", () => {
@@ -231,29 +242,38 @@ test("the history budget admits exactly what fits its bytes and its events", () 
   assert.equal(history.loweredHistory(bytes), null);
 });
 
-// The cascade a snapshot past the budget stops reaches the snapshot's first receiver in the kernel's order, least
-// instance identity first (`linearizeReceivers`); the least scan finds it while recording one chain a page.
-test("a least scan answers the chain of least instance identity, one chain a page, and the least deployment only without one", async () => {
+// The snapshot Activity reads the shards' identity-ordered lookups merged, so a cascade's snapshot records the
+// receivers of its reach, in the kernel's order, however many chains its Signal matches.
+test("a snapshot page answers the chains of least identity up to the receivers it wants, and starts only past every chain", async () => {
   const chains = populationCapacity.registrations;
-  const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [3, 2, 1], address: signal,
-    variables: [], emitter: null, capped: false } as const;
-  const least = createPopulationActivities().scanLeastSignal;
-  const read = (client: Client) => (from: import("../src/population-scan.ts").ScanCursor | null): Promise<import("../src/population-scan.ts").ScanPage> =>
-    new MockActivityEnvironment(undefined, { client }).run(least, { population, action, from });
-  const pages: import("../src/population-scan.ts").ScanPage[] = [];
-  const scanned = await scan.scanPages(async (from) => {
-    const page = await read(populationClient(chains, 3, new Set([2, 3])))(from);
-    pages.push(page);
-    return page;
-  }, null, () => true);
-  assert.ok(scanned !== null && scanned.answer.kind === "signalScan");
-  if (scanned === null || scanned.answer.kind !== "signalScan") return;
-  assert.ok(pages.length <= 5 && pages.every((page) => page.answer.kind === "signalScan" && page.answer.chains.length <= 1), `${String(pages.length)} pages`);
+  const run = createPopulationActivities().scanSnapshot;
+  const action = { kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: [3, 2, 1], address: signal,
+    variables: [], emitter: null, reach: 0 } as const;
+  // Each page asks for the receivers the pages before it left, as the ingress does (`budgetedScan`).
+  const read = (client: Client, want: number) => {
+    let held = 0;
+    return async (from: import("../src/population-snapshot.ts").SnapshotCursor | null) => {
+      const page = await new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from, want: want - held }) as
+        import("../src/population-snapshot.ts").SnapshotPage;
+      held += scan.scanReceivers(scan.unpackScanAnswer(page.answer));
+      return page;
+    };
+  };
+  const client = populationClient(chains, 3, new Set([2, 3]));
   const identities = Array.from({ length: chains }, (_, index) => identity(index)).sort(compareStrings);
-  const found = scanned.answer.chains.map((chain) => chain.instanceId ?? "").sort(compareStrings);
-  assert.equal(found[0], identities[0], "the least identity of every chain is among the pages' chains");
-  assert.ok(scanned.recordedBytes <= pages.length * (canonicalBytes(pages[0]) + scan.scanPageEnvelopeBytes), `${String(scanned.recordedBytes)} B`);
-  const startsOnly = await scan.scanPages(read(populationClient(0, 3, new Set([2, 3]))), null, () => true);
+  const first = await scan.scanPages(read(client, 1), null, () => true);
+  assert.deepEqual(first?.answer.kind === "signalScan" ? first.answer.chains.map((chain) => chain.instanceId) : null, [identities[0]]);
+  const want = populationCapacity.receivers + 1;
+  const reach = await scan.scanPages(read(client, want), null, () => true);
+  assert.ok(reach !== null && reach.answer.kind === "signalScan");
+  if (reach === null || reach.answer.kind !== "signalScan") return;
+  const answered = reach.answer.chains.map((chain) => chain.instanceId);
+  const differs = answered.findIndex((id, index) => id !== identities[index]);
+  assert.deepEqual([answered.length, differs, answered[differs]?.slice(0, 8), identities[differs]?.slice(0, 8)], [want, -1, undefined, undefined],
+    "the chains of least identity, in the kernel's order");
+  const entry = canonicalBytes({ workflowId: chainId(0), instanceId: identity(0), receivers: scan.packReceivers([receiver(0)]), refusesVariables: false }) + 1;
+  assert.ok(reach.recordedBytes <= want * entry + 3 * scan.scanPageEnvelopeBytes + 3 * canonicalBytes(identity(0)), `${String(reach.recordedBytes)} B`);
+  const startsOnly = await scan.scanPages(read(populationClient(0, 3, new Set([2, 3])), 1), null, () => true);
   assert.deepEqual(startsOnly?.answer.kind === "signalScan" ? startsOnly.answer.starts.map((start) => start.deploymentId) : null, [2],
     "without a chain, the deployment of least ordinal whose starts the Signal reaches");
 });

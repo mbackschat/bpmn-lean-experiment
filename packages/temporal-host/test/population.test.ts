@@ -214,7 +214,7 @@ test("a broadcast scan beyond the receivers one command may reach is refused for
   const [state, ticket] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
   assert.ok(ticket !== null);
   const [scanning, scan] = advance(kernel, state, 0);
-  assert.equal(scan?.kind === "scanSignal" && scan.capped, true, "a broadcast's scan may stop past the cap");
+  assert.equal(scan?.kind, "scanSignal", "a broadcast's scan, which may stop past the cap");
   const receivers = Array.from({ length: populationCapacity.receivers + 1 }, (_, index) => index);
   const answered = answerWith(kernel, scanning, { kind: "signalScan", starts: [],
     chains: [{ workflowId: "w", instanceId: "i", receivers, refusesVariables: true }] } as never);
@@ -490,7 +490,7 @@ test("a cascade whose delivery the host refuses midway ends there and settles wi
 
 // CIB-LIM-0158: a cascade snapshot its Run could not record within the history budget, once rolling over gives it no
 // more room, stops the cascade as a spent fan-out does, at the receiver the whole snapshot would reach first. The
-// ingress reads only the snapshot's least chain for it (`scanLeastSignal`), which must linearize to that same receiver.
+// ingress reads only the snapshot's first chain for it (`budgetedScan`), which must linearize to that same receiver.
 test("a cascade whose snapshot passed the Run's history budget stops at the receiver it would reach first, its earlier receivers committed", async () => {
   class AtSnapshot extends Error {}
   const kernel: PopulationPort<Program, State, FanOutMachine> = {
@@ -510,7 +510,8 @@ test("a cascade whose snapshot passed the Run's history budget stops at the rece
   assert.throws(broadcast, AtSnapshot);
   const real = binding.populationPort;
   const [scanning, action] = population.advance(real, frame, memory.ingress, 10);
-  assert.ok(action?.kind === "scanSignal" && !action.capped, "a cascade's snapshot is next");
+  assert.ok(action?.kind === "scanSnapshot", "a cascade's snapshot is next");
+  assert.equal(action.reach, populationCapacity.receivers - 1, "it reads only as far as the cascade's remaining reach");
   const answers = [...held].map(([workflowId, chain]) => ({ workflowId, instanceId: real.instanceIdOf(chain.state), refusesVariables: false,
     receivers: real.signalReceivers(chain.program, chain.state, action.address, action.emitter) })).reverse();
   // Echo_A's own echo does not reach it: the snapshot holds Echo_B only.

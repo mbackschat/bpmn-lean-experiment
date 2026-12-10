@@ -398,6 +398,8 @@ export interface PopulationPort<P, S, M> {
   readonly machineOf: (wire: Wire) => M;
   /** The machine with no receiver left to spend, so its next step stops at its next receiver as at its bound. */
   readonly fanOutSpent: (machine: M) => M;
+  /** The receivers the fan-out may still reach before it stops at the next. */
+  readonly fanOutReach: (machine: M) => number;
   /**
    * The canonical bytes of the largest stop entry (`failed`, `unsupported`, `host.population.fanOutCapacity`) a receiver
    * renders to whose instance identifier and element or start event identifier take at most these canonical bytes.

@@ -4,12 +4,16 @@
  * action, which no Continue-As-New can split, so a scan alone could take a Run past the limits at which Temporal ends
  * it. The ingress therefore reads each page only while the Run's actual history leaves room for it under this budget,
  * and rolls over before a scan, where it can carry the item in flight, once the room left is less than a capped scan's
- * widest answer.
+ * widest answer. A cascade's snapshot records only the receivers of its reach (`population-snapshot.ts`), so the
+ * budget answers a cascade only for what its own reach and emissions record.
  */
 import { canonicalBytes } from "./capacity.js";
-import type { ScanRequest } from "./population-contract.js";
-import { populationCapacity, type Answer, type SignalScan } from "./population.js";
-import { scanPageBytes, scanPageEnvelopeBytes, scanPages, type ScanCursor, type ScanPage } from "./population-scan.js";
+import type { ScanRequest, SnapshotRequest } from "./population-contract.js";
+import { populationCapacity, type Answer } from "./population.js";
+import {
+  scanPageBytes, scanPageEnvelopeBytes, scanPages, scanReceivers, unpackScanAnswer, type ScanCursor, type ScanPage,
+} from "./population-scan.js";
+import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
 const MiB = 1_048_576;
 
@@ -17,8 +21,8 @@ const MiB = 1_048_576;
  * The budget is 80% of Temporal's `limit.historySize.error` (50 MiB) and `limit.historyCount.error` (51,200 events),
  * past which the server terminates the Workflow Execution (temporalio/documentation at
  * 16c1899a0380eaf3457a0b163b2b2b2232c39a5d, `docs/references/dynamic-configuration.mdx` lines 212 and 214); the rest
- * holds what the room check does not count: each event's own attributes and the one least scan a stopped cascade reads
- * (`leastScanPages`).
+ * holds what the room check does not count: each event's own attributes and the one snapshot page a stopped cascade
+ * reads for its first receiver (`budgetedScan`).
  */
 export const historyBudget = {
   bytes: 40 * MiB,
@@ -73,40 +77,46 @@ export interface ScanRun {
   readonly mayRoll: () => boolean;
 }
 
-export type ScanAction = ScanRequest["action"];
-export type SignalScanAction = Extract<ScanAction, { readonly kind: "scanSignal" }>;
+export type ScanAction = ScanRequest["action"] | SnapshotRequest["action"];
 
-/** The scan Activities: a page of the scan's answer, and a page of a cascade snapshot's least answer (`scanLeastSignal`). */
+/** The scan Activities: a page of a scan's answer, and a page of a cascade's snapshot holding up to `want` receivers. */
 export interface ScanReaders {
-  readonly page: (from: ScanCursor | null) => Promise<ScanPage>;
-  readonly least: (action: SignalScanAction, from: ScanCursor | null) => Promise<ScanPage>;
+  readonly page: (action: ScanRequest["action"], from: ScanCursor | null) => Promise<ScanPage>;
+  readonly snapshot: (action: SnapshotRequest["action"], from: SnapshotCursor | null, want: number) => Promise<SnapshotPage>;
 }
 
 /**
- * A scan's answer, its pages joined inside one action, so the driver decides over the whole answer as before; a capped
- * scan stops past the receivers one command may reach, which the driver refuses (`scanPages`). It reads each page only
- * within the Run's budget. `null` asks the ingress to roll over and scan again in its next Run: before the scan when
- * the room left is less than a capped scan's widest answer, and after its next page would have passed the budget.
- * Where a rollover gives no more room, a scan the budget cut short answers `historyBudget`, with a cascade snapshot's
- * least answer (`leastScan`).
+ * A scan's answer, its pages joined inside one action, so the driver decides over the whole answer as before; a
+ * broadcast's or a Conditional evaluation's scan stops past the receivers one command may reach, which the driver
+ * refuses (`scanPages`), and a cascade's snapshot once it holds one receiver past the cascade's reach. It reads each page
+ * only within the Run's budget. `null` asks the ingress to roll over and scan again in its next Run: before the scan
+ * when the room left is less than a capped scan's widest answer, and after its next page would have passed the budget.
+ * Where a rollover gives no more room, a scan the budget cut short answers `historyBudget`, a snapshot with its first
+ * chain or start, which holds the receiver the cascade would reach first.
  */
 export async function budgetedScan(population: string, action: ScanAction, run: ScanRun, readers: ScanReaders): Promise<Answer | null> {
   if (!run.room(historyBudget.scanHeadroomBytes, scanHeadroomEvents) && run.mayRoll()) return null;
-  const capped = (action.kind === "scanSignal" || action.kind === "scanConditionalStarts") && action.capped;
-  const scanned = await scanPages(readers.page, capped ? populationCapacity.receivers : null,
-    (from) => run.room(scanPageCost({ population, action, from }), historyBudget.pageEvents));
+  const room = <C>(from: C | null, want: number | null) =>
+    run.room(scanPageCost(want === null ? { population, action, from } : { population, action, from, want }), historyBudget.pageEvents);
+  const scanned = action.kind === "scanSnapshot"
+    ? await snapshotPages(readers, action, action.reach + 1, room)
+    : await scanPages((from) => readers.page(action, from),
+      action.kind === "scanSignal" || action.kind === "scanConditionalStarts" ? populationCapacity.receivers : null, (from) => room(from, null));
   if (scanned !== null) return scanned.answer;
   if (run.mayRoll()) return null;
-  return { kind: "historyBudget", least: action.kind === "scanSignal" && !action.capped ? await leastScan(action, readers) : null };
+  if (action.kind !== "scanSnapshot") return { kind: "historyBudget", least: null };
+  const least = await snapshotPages(readers, action, 1, () => true);
+  if (least === null || least.answer.kind !== "signalScan") throw new TypeError("a snapshot answers a Signal scan");
+  return { kind: "historyBudget", least: least.answer };
 }
 
-/**
- * A cascade snapshot's least answer, its pages joined, which linearizes to the receiver the snapshot would reach first.
- * Each page holds at most one chain and one deployment, four pages at the registration count, so it is read without the
- * room check, within the margin the budget leaves under Temporal's limits.
- */
-async function leastScan(action: SignalScanAction, readers: ScanReaders): Promise<SignalScan> {
-  const least = await scanPages((from) => readers.least(action, from), null, () => true);
-  if (least === null || least.answer.kind !== "signalScan") throw new TypeError("a least scan answers a Signal scan");
-  return least.answer;
+/** A snapshot's pages until they hold `want` receivers, each asking for those the pages before it left. */
+function snapshotPages(readers: ScanReaders, action: SnapshotRequest["action"], want: number,
+  room: (from: SnapshotCursor | null, want: number) => boolean) {
+  let held = 0;
+  return scanPages<SnapshotCursor>(async (from) => {
+    const page = await readers.snapshot(action, from, want - held);
+    held += scanReceivers(unpackScanAnswer(page.answer));
+    return page;
+  }, null, (from) => room(from, want - held));
 }

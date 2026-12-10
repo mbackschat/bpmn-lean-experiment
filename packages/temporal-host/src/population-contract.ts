@@ -17,6 +17,7 @@ import type { JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { KeyedRegistration, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
+import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
 export const populationIngressWorkflowType = "runPopulationIngress";
@@ -160,11 +161,12 @@ export interface ScanRequest {
   readonly from: ScanCursor | null;
 }
 
-/** A cascade snapshot's Signal scan, read for its least receiver only (`scanLeastSignal`). */
-export interface LeastScanRequest {
+/** A page of a cascade's snapshot from `from` on, its chains and starts in the kernel's order until they hold `want` receivers. */
+export interface SnapshotRequest {
   readonly population: string;
-  readonly action: Extract<Action, { readonly kind: "scanSignal" }>;
-  readonly from: ScanCursor | null;
+  readonly action: Extract<Action, { readonly kind: "scanSnapshot" }>;
+  readonly from: SnapshotCursor | null;
+  readonly want: number;
 }
 
 export interface DeliverRequest {
@@ -288,8 +290,7 @@ export interface KeyShardWrite {
 
 export interface PopulationActivities {
   readonly scanPopulation: (request: ScanRequest) => Promise<ScanPage>;
-  /** The page of a cascade snapshot's least answer from `from` on, holding at most one chain and one deployment. */
-  readonly scanLeastSignal: (request: LeastScanRequest) => Promise<ScanPage>;
+  readonly scanSnapshot: (request: SnapshotRequest) => Promise<SnapshotPage>;
   readonly deliverPopulation: (request: DeliverRequest) => Promise<ReachOutcome | { readonly kind: "gone" }>;
   readonly startPopulation: (request: PopulationStartRequest) => Promise<PopulationStartAnswer>;
   readonly readPopulationIntents: (request: IntentsRequest) => Promise<HeldIntents | null>;

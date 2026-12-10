@@ -438,6 +438,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   machineWire: machineToWire,
   machineOf: machineFromWire,
   fanOutSpent: (machine) => ({ ...machine, budget: 0 }),
+  fanOutReach: (machine) => machine.budget,
   stopEntryBytes,
   occurrenceReceiver: (target) => toWire({ tag: ReceiverTag.Occurrence, ref: decode<OccurrenceRef>(target) } satisfies Receiver),
   receiverTarget: (receiver) => {

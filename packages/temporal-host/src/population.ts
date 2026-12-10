@@ -291,17 +291,23 @@ export type Action =
   | { readonly kind: "readIntents"; readonly workflowId: string; readonly commandId: string }
   | { readonly kind: "settleEmit"; readonly workflowId: string; readonly commandId: string }
   /**
-   * `capped`: the answer is refused past the receivers one command may reach, so its scan may stop once it passes them
-   * (`scanPages`); a cascade's snapshot is not, since its fan-out reaches the first of them in linearized order.
+   * A broadcast's scan, refused past the receivers one command may reach, so it may stop once it passes them (`scanPages`),
+   * as a Conditional evaluation's may.
    */
   | { readonly kind: "scanSignal"; readonly lookup: RegistryLookup; readonly deployments: readonly number[];
-      readonly address: Wire; readonly variables: Wire; readonly emitter: string | null; readonly capped: boolean }
+      readonly address: Wire; readonly variables: Wire; readonly emitter: string | null }
+  /**
+   * A cascade's snapshot, read in the kernel's order only until it holds one receiver more than `reach`, the cascade's
+   * remaining reach (`population-snapshot.ts`).
+   */
+  | { readonly kind: "scanSnapshot"; readonly lookup: RegistryLookup; readonly deployments: readonly number[];
+      readonly address: Wire; readonly variables: Wire; readonly emitter: string | null; readonly reach: number }
   | { readonly kind: "scanMessage"; readonly lookup: RegistryLookup; readonly publication: Wire }
   | { readonly kind: "readDeployment"; readonly deploymentId: number }
   /** The key shards' records of `ask`; deployments write them, so the read waits for none to be under way. */
   | { readonly kind: "readRegistry"; readonly ask: RegistryAsk }
   | { readonly kind: "scanMessageStarts"; readonly deployments: readonly number[]; readonly message: Wire }
-  | { readonly kind: "scanConditionalStarts"; readonly deployments: readonly number[]; readonly capped: boolean }
+  | { readonly kind: "scanConditionalStarts"; readonly deployments: readonly number[] }
   | { readonly kind: "deliver"; readonly workflowId: string; readonly deliveryId: string; readonly delivery: Wire }
   | { readonly kind: "start"; readonly deploymentId: number; readonly instanceId: string; readonly request: Wire };
 
@@ -878,9 +884,9 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
     }
     case "snapshot":
       return [state, {
-        kind: "scanSignal", lookup: { kind: "signal", address: next.address }, deployments: state.currentIds,
+        kind: "scanSnapshot", lookup: { kind: "signal", address: next.address }, deployments: state.currentIds,
         address: port.emissionAddress(next.emission), variables: port.emissionVariables(next.emission), emitter: next.emitter,
-        capped: false,
+        reach: port.fanOutReach(phase.machine),
       }];
     case "reach": {
       const view = next.view;
@@ -958,10 +964,10 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
         if (view?.kind !== "broadcast" || current.command === null) throw new TypeError("not a broadcast");
         return [state, { kind: "scanSignal", lookup: { kind: "signal", address: view.address }, deployments: state.currentIds,
           address: port.emissionAddress(port.broadcastEmission(current.command)),
-          variables: port.emissionVariables(port.broadcastEmission(current.command)), emitter: null, capped: true }];
+          variables: port.emissionVariables(port.broadcastEmission(current.command)), emitter: null }];
       }
       case "conditionsScan":
-        return [state, { kind: "scanConditionalStarts", deployments: phase.deployments, capped: true }];
+        return [state, { kind: "scanConditionalStarts", deployments: phase.deployments }];
       case "timerDeployment": {
         if (view?.kind !== "timerStart") throw new TypeError("not a Timer start");
         return [state, { kind: "readDeployment", deploymentId: view.deploymentId }];
