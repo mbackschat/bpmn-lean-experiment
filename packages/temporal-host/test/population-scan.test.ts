@@ -307,6 +307,26 @@ test("a chain's widest Signal answer travels within one page, its identity once,
   assert.equal(restored.kind === "signalScan" && JSON.stringify(restored.chains[0]?.receivers), JSON.stringify(receivers));
 });
 
+// A Message receiver adds its channel's Message, Interface and Operation identifiers, each within the element identifier
+// bound (CIB-LIM-0142); every one distinct, which the program row would not allow, the chain's widest answer still
+// packs within one page. A Message chain's entry names no identity beside its receivers, so one receiver's entry stays
+// narrower than a Signal chain's, and the capped scan's widest answer (`historyBudget.scanHeadroomBytes`) is unchanged.
+test("a chain's widest Message answer, every channel identifier at its bound, travels within one page", () => {
+  const wideIdentity = "\u0001".repeat(defaultBounds.instanceIdentityBytes);
+  const bounded = (prefix: string, index: number) => `${prefix}${String(index).padStart(254, "0")}`;
+  const ref = (index: number) => ({ processInstanceId: wideIdentity, element: bounded("E", index), activation: Number.MAX_SAFE_INTEGER });
+  const channel = (index: number) => ({ messageId: bounded("M", index), interfaceRef: bounded("I", index), operationRef: bounded("O", index) });
+  const receivers = Array.from({ length: 414 }, (_, index) => [ref(index), channel(index)]);
+  const packed = scan.packReceivers(receivers);
+  assert.ok(canonicalBytes(packed) <= scan.scanPageBytes, `packed, ${String(canonicalBytes(packed))} B`);
+  const entry = (chain: unknown) => canonicalBytes(chain) + 1;
+  const signalEntry = entry({ workflowId: chainId(0), instanceId: wideIdentity, receivers: scan.packReceivers([ref(0)]), refusesVariables: false });
+  const messageEntry = entry({ workflowId: chainId(0), scan: { kind: "receivers", receivers: scan.packReceivers([[ref(0), channel(0)]]) } });
+  assert.ok(messageEntry < signalEntry, `a Message receiver's entry ${String(messageEntry)} B, a Signal receiver's ${String(signalEntry)} B`);
+  assert.ok(populationCapacity.receivers * signalEntry + scan.scanPageBytes + scan.scanPageEnvelopeBytes <= history.historyBudget.scanHeadroomBytes,
+    "a capped scan's widest answer and the page passing the cap stay within the headroom");
+});
+
 test("a page counts each entry with the comma before it, so entries filling the bound exactly leave the last for the next page", () => {
   // Two strings of half the bound each: their canonical bytes sum to it exactly, the page's list one comma more.
   const half = "x".repeat(scan.scanPageBytes / 2 - 2);

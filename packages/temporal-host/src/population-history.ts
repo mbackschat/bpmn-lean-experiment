@@ -30,7 +30,9 @@ export const historyBudget = {
   /**
    * The room a scan needs before it starts: the widest answer a capped scan records, 1,000 receivers of 12,796 bytes
    * each (one receiver a chain, its identity and element identifier at their bounds; measured 2026-12-09) and the page
-   * that passes the cap, about 13.8 MB.
+   * that passes the cap, about 13.8 MB. A Message chain's receiver adds its channel's three identifiers, each within the
+   * same bound, but names no identity beside its receivers, so its entry stays narrower (about 7.5 KB, measured
+   * 2026-12-10); no receiver carries a flow.
    */
   scanHeadroomBytes: 14 * MiB,
   /** A page's Activity scheduled, started and completed, and the Workflow Task its result wakes, scheduled, started and completed. */

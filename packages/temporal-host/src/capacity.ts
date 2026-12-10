@@ -26,7 +26,9 @@ export const chainCapacity = {
   programBytes: 192 * KiB,
   /**
    * The UTF-8 bytes of a program's longest element identifier, as CIB's `ACT_ID_` columns are varchar(255): every
-   * receiver of a population answer names its element, so the bound sizes those answers (CIB-LIM-0142). It counts UTF-8
+   * receiver of a population answer names its element, so the bound sizes those answers (CIB-LIM-0142). It covers
+   * every identifier the host publishes, a sequence flow's and a referenced Message's, Interface's, Operation's or
+   * Signal's too, which a job wait, a Message receiver's channel or a broadcast carries (`PopulationPort`). It counts UTF-8
    * bytes, not the canonical bytes the other bounds count, which escape a control character in 6: harmless, since the
    * program row bounds every identifier's canonical bytes too.
    */

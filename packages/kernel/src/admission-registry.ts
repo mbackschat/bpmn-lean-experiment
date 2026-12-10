@@ -27,6 +27,7 @@ import {
   programSource,
   throwView,
   triggerMessage,
+  triggerView,
   workCall,
   workIsUser,
   workReceive,
@@ -412,6 +413,28 @@ const messages: Picks<MessageTrigger> = {
   caught: (subscription) => triggerMessage(subscription.trigger),
   started: (start) => triggerMessage(start.trigger),
 };
+
+const signalTriggers: Picks<SignalTrigger> = {
+  attached: (boundary) => triggerView(boundary.subscription.trigger).signal,
+  received: () => null,
+  handled: (start) => triggerView(start.trigger).signal,
+  caught: (subscription) => triggerView(subscription.trigger).signal,
+  started: (start) => triggerView(start.trigger).signal,
+};
+
+/**
+ * The Message, Interface, Operation and Signal identifiers the program's subscriptions and Signal throws reference, with
+ * repeats: what a host publishes of them beside an occurrence or start waiting on them and in a throw's broadcast. A
+ * Message throw's references reach no runtime output, so they are not listed.
+ */
+export function publishedReferences(program: Program): readonly string[] {
+  const subscribed = program.elements.flatMap((entry) => [
+    ...sites(program, messages, entry).flatMap(({ trigger }) => [trigger.messageRef, trigger.interfaceRef, trigger.operationRef]),
+    ...sites(program, signalTriggers, entry).map(({ trigger }) => trigger.signalRef?.localName ?? null),
+    thrown(entry)?.[1].signal?.signalRef?.localName ?? null,
+  ]);
+  return subscribed.filter((id): id is string => id !== null);
+}
 
 /**
  * The Signals admission reads where it admits them: a boundary's and a catch Event's (`caught`), an Event Sub-Process

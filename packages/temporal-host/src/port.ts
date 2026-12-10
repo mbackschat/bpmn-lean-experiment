@@ -320,9 +320,15 @@ export interface PopulationPort<P, S, M> {
   readonly decodeCommand: (kind: string, json: JsonValue) => { readonly view: CommandView; readonly command: Wire };
   // The ingress, over deployment summaries.
   readonly deploymentSummary: (program: P) => Wire;
-  /** The canonical bytes of the program's longest element identifier, which bounds any element or start event it names. */
+  /**
+   * The canonical bytes of the program's longest published identifier (`elementIdentifierBytes`), which bounds any
+   * element or start event it names.
+   */
   readonly identifierBytes: (program: P) => number;
-  /** The UTF-8 bytes of the program's longest element identifier, which a deployment or start is refused past. */
+  /**
+   * The UTF-8 bytes of the program's longest identifier the host publishes: an element's or boundary's, a sequence
+   * flow's, or a referenced Message's, Interface's, Operation's or Signal's; a deployment or start is refused past it.
+   */
   readonly elementIdentifierBytes: (program: P) => number;
   /** The UTF-8 bytes an instance identity of the program may take at most (`Bounds.instanceIdentityBytes`, OD14). */
   readonly identityBytes: (program: P) => number;

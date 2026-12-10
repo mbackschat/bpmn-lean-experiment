@@ -90,7 +90,7 @@ The owner-approved table of 2026-08-17 ([archived proposal](https://github.com/m
 | Pending durable Timers | 64 | candidate refused | `host.capacity.pendingTimers` |
 | Pending Child Workflows, external Signals and external cancellation requests | 0 | the host emits none | — |
 | Program | 192 KiB | start or deployment refused before any Workflow starts | `host.capacity.program` |
-| Element identifier, the longest of a program, in UTF-8 bytes (added 2026-12-09, CIB-LIM-0142) | 255 bytes | deployment refused before it takes an ordinal; start refused at its Workflow before it commits | `host.capacity.elementIdentifier` |
+| Element identifier, the longest of a program, in UTF-8 bytes; flows and referenced Messages, Interfaces, Operations and Signals included (added 2026-12-09, widened 2026-12-10, CIB-LIM-0142) | 255 bytes | deployment refused before it takes an ordinal; start refused at its Workflow before it commits | `host.capacity.elementIdentifier` |
 | Start stimulus | 64 KiB | start refused before any Workflow starts | `host.capacity.start` |
 | Caller, population or derived stimulus | 64 KiB | refused before it is applied | `host.capacity.stimulus` |
 | Committed kernel state, without the last input's journal and intents, counted as the interned encoding's canonical bytes (each String of 8 or more UTF-16 units occurring twice or more written once, [`wire-codec.ts`](../packages/temporal-host/src/wire-codec.ts)) | 256 KiB (raised 2026-11-13) | candidate refused | `host.capacity.state` |

@@ -333,6 +333,38 @@ test("a deployment or start whose element identifier passes its byte bound is re
   assert.ok("deploymentId" in deployed && deployed.deploymentId === 1, "the refusal took no ordinal");
 });
 
+/**
+ * A process whose identifier of `kind` has `bytes` bytes: a sequence flow's, which a job wait and an incident publish,
+ * or the Message's or Signal's an occurrence waits on, which its open wait and a Message scan's receiver publish.
+ */
+const referencedProgram = (kind: "flow" | "message" | "signal", bytes: number) => {
+  const names = { flow: "f1", message: "Msg", signal: "Sig" } as const;
+  const id = (name: keyof typeof names) => kind === name ? `${names[name]}${"x".repeat(bytes - names[name].length)}` : names[name];
+  return fx.cibProgram(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:message id="${id("message")}" name="m"/><bpmn:signal id="${id("signal")}" name="s"/>
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="${id("flow")}" sourceRef="S" targetRef="C"/>
+    <bpmn:intermediateCatchEvent id="C"><bpmn:messageEventDefinition messageRef="${id("message")}"/></bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="f2" sourceRef="C" targetRef="G"/>
+    <bpmn:intermediateCatchEvent id="G"><bpmn:signalEventDefinition signalRef="${id("signal")}"/></bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="f3" sourceRef="G" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`));
+};
+
+// CIB-LIM-0142: the bound covers every identifier the host publishes, not only an occurrence's element.
+test("a start whose flow, Message or Signal identifier passes the element identifier bound is refused with its code", async () => {
+  const start = { kind: "start", commandId: "s", instanceId: fx.instanceId, variables: [] };
+  for (const kind of ["flow", "message", "signal"] as const) {
+    const fits = await referencedProgram(kind, chainCapacity.elementIdentifierBytes);
+    const over = await referencedProgram(kind, chainCapacity.elementIdentifierBytes + 1);
+    assert.equal((await fresh().start({ workflowId, program: fits, config: external, start })).outcome, "committed", kind);
+    assert.deepEqual(await fresh().start({ workflowId, program: over, config: external, start }),
+      { outcome: "rejected", code: "host.capacity.elementIdentifier", revision: null }, kind);
+  }
+});
+
 // #138: the ingress defers a hand-off it cannot hold, and the emitter carries it, so the overflow lands on the emitter's
 // own continuation row before its next Signal throw commits, never on the ingress after publication.
 test("an emitter whose deferred hand-offs fill its continuation row has its next Signal throw refused before commit; they are delivered once room appears", async () => {

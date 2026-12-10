@@ -35,7 +35,8 @@ export {
   type TimerFiring,
 } from "./il/codec/stimulus.js";
 export {
-  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, type AdmissionRefusal, type AdmissionReport,
+  admit, admitAll, admitLocated, Check, checkSequence, closureChecked, closureReach, publishedReferences, type AdmissionRefusal,
+  type AdmissionReport,
 } from "./admission-registry.js";
 export { VisitTag, conditionalCatches, type Closure, type Taken, type Visit } from "./admission/flow/closure.js";
 export { hooks } from "./registry.js";

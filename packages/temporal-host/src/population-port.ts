@@ -48,6 +48,7 @@ import {
   messageStartCandidates,
   populationCommandFromJson,
   publicationFormRefusal,
+  publishedReferences,
   reachOccurrence,
   refusesSignalVariables,
   compactRegistryCurrent,
@@ -101,7 +102,12 @@ import type {
 } from "./port.js";
 import { fromWire, toWire } from "./wire-codec.js";
 
-/** Every element's own and authored identifier and every boundary's, which are all an occurrence or a start can name. */
+/**
+ * Every identifier the host publishes of the program: each element's own and authored identifier and each boundary's,
+ * which an occurrence or a start names; each sequence flow's, which a job wait and an incident name; and the Messages,
+ * Interfaces, Operations and Signals a subscription or Signal throw references, which an open wait, a Message scan's
+ * receiver and a broadcast name. All are BPMN BaseElement identifiers.
+ */
 function* elementIdentifiers(program: Program): Generator<string> {
   for (const element of program.elements) {
     const header = elementHeader(element);
@@ -110,9 +116,11 @@ function* elementIdentifiers(program: Program): Generator<string> {
     yield header.origin.sourceId;
     for (const boundary of envelope?.boundaries ?? []) yield* [boundary.id, boundary.sourceId];
   }
+  for (const flow of program.flows) yield flow.id;
+  yield* publishedReferences(program);
 }
 
-/** The longest of the program's element identifiers by `measure`. */
+/** The longest of the program's published identifiers by `measure`. */
 function longestIdentifier(program: Program, measure: (identifier: string) => number): number {
   let longest = 0;
   for (const identifier of elementIdentifiers(program)) longest = Math.max(longest, measure(identifier));
