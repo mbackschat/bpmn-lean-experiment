@@ -597,6 +597,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/compensation-order-and-multiplicity/depth-first-completion.cibseven-evidence.json",
+    "firstDifference": "trace[4].variables.length",
+    "owners": [
+      "CIB-LIM-0050"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/compensation-order-and-multiplicity/user-handler-two-items.cibseven-evidence.json",
     "firstDifference": "trace[8].openWaits.length",
     "owners": [
@@ -811,6 +818,13 @@
     "firstDifference": "result.steps[0].outcome",
     "owners": [
       "CIB-INT-0033"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/continuation-job-failure/multi-instance-body-failure.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.dueMs",
+    "owners": [
+      "CIB-LIM-0145"
     ]
   },
   {
