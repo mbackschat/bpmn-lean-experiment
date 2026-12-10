@@ -2459,7 +2459,7 @@ The kernel answered an effect's technical failure inside a job's run `unsupporte
 
 ### CIB-LIM-0146 — a Timer start whose job fails rolls its start back, where CIB lowers the job's retries to an incident
 
-**Status:** Mechanism gap of the kernel under the CIB profiles, priced debt owned by PLAN:J (root decision 2026-12-10, price only); not an accepted limitation and not a deviation: a deployment-level Timer start job closes it
+**Status:** Mechanism gap of the kernel under the CIB profiles, priced debt owned by PLAN:H3 since J's closure (root decision 2026-12-10, price only); not an accepted limitation and not a deviation: a deployment-level Timer start job closes it
 
 CIB runs a Timer Start Event in a job of its process definition (`TimerStartEventJobHandler`), and a start whose synchronous part fails fails that job: its retries count down, or follow a retry cycle (CIB-EXT-0013), and at zero it opens a failed-job incident that names the process definition and no process instance (`JobEntity.java:378-395`, `createIncidentContext`). The kernel fires a Timer start as a population input whose failed start rolls back and leaves the occurrence unconsumed (`Population.timerStart`, `Kernel/Population/Timers.lean`), so it holds no retries, no due time a cycle moves and no incident for the job, and admission refuses a retry cycle on a process-level start (`job.retryCycle`, [CIB-EXT-0013](#cib-ext-0013-failed-job-service-task-incident-and-retry)).
 
