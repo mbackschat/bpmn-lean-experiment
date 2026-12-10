@@ -145,6 +145,7 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
           resources.values().stream().map(CibSevenScenarioValidator.ValidatedResource::effectBindings).toList());
       effects.bind(effectBindings);
       var population = new CibSevenPopulationRunner(processEngine, effects, effectBindings, LOGICAL_EPOCH);
+      requireEmptyEngine(population.observeCleanup());
       PopulationResult answer;
       CleanupProjection cleanup;
       RuntimeException undeletable = null;
@@ -195,6 +196,7 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
             CibSevenOccurrences::keyAndVersionTag);
     var executor =
         new CibSevenCommandExecutor(processEngine, projector, effects, effectSchedule, options, LOGICAL_EPOCH);
+    requireEmptyEngine(projector.observeCleanup());
     var totalStartedAt = System.nanoTime();
     var timings = new MutableTimings();
     var trace = new ArrayList<CanonicalObservation>();
@@ -453,6 +455,17 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
    * cannot complete ({@link #deleteDeployment}) leaves all of its rows. Only a purge reaches such rows; one that
    * survives the purge fails the scenario as a harness failure.
    */
+  /**
+   * The engine holds nothing before a scenario's first deployment (ENGINEERING-POLICY's CIB gate: empty before and
+   * after): `restoreBootTables` restores the row counts the engine booted with, and this reads the public queries the
+   * cleanup projection reads after the run, so both ends are checked alike. A harness failure, never a semantic outcome.
+   */
+  private static void requireEmptyEngine(CleanupProjection before) {
+    if (!before.equals(CleanupProjection.clean())) {
+      throw new IllegalStateException("The engine is not empty before the scenario's first deployment: " + before);
+    }
+  }
+
   private void restoreBootTables() {
     var management = processEngine.getManagementService();
     if (management.getTableCount().equals(bootTables)) {
