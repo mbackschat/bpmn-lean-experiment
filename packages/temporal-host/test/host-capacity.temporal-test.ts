@@ -367,6 +367,31 @@ function scheduled<N extends keyof PopulationActivities>(runs: readonly RunHisto
   });
 }
 
+/**
+ * The Runs that deferred each emit, by command identifier, oldest first, as the ingress's emit Updates answered them: a
+ * deferral names the Run that holds it (`populationEmitUpdate`, named "emit").
+ */
+function deferrals(runs: readonly RunHistory[]): ReadonlyMap<string, readonly string[]> {
+  const found = new Map<string, string[]>();
+  for (const history of [...runs].reverse()) {
+    const offered = new Map(history.events.flatMap((event) => {
+      const request = event.workflowExecutionUpdateAcceptedEventAttributes?.acceptedRequest;
+      const payload = request?.input?.args?.payloads?.[0];
+      return request?.input?.name === "emit" && payload != null && event.eventId != null
+        ? [[String(event.eventId), defaultPayloadConverter.fromPayload<{ readonly commandId: string }>(payload).commandId] as const] : [];
+    }));
+    for (const event of history.events) {
+      const completed = event.workflowExecutionUpdateCompletedEventAttributes;
+      const commandId = offered.get(String(completed?.acceptedEventId));
+      const payload = completed?.outcome?.success?.payloads?.[0];
+      if (commandId === undefined || payload == null) continue;
+      const verdict = defaultPayloadConverter.fromPayload<{ readonly kind: string; readonly run?: string }>(payload);
+      if (verdict.kind === "deferred" && verdict.run !== undefined) found.set(commandId, [...found.get(commandId) ?? [], verdict.run]);
+    }
+  }
+  return found;
+}
+
 // A lost hand-back is a lost Signal and a repeated one a repeated Signal, and only a real Continue-As-New of the ingress
 // hands a deferred emit back (`handBack` in `population-ingress.ts`); `emit-offers.test.ts` covers the chain's side only.
 test("hand-back: an ingress continuing as new while a hand-off is deferred hands it back, and its successor Runs deliver it exactly once", async () => {
@@ -376,7 +401,8 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   const bound = await handoffBound(population, config, chains, "emitter",
     (memory) => memory.command(chains.emitter, fx.emitterCompletion(1, 20_000)), "collector");
   // A rollover override of one Event makes every Run of the ingress continue as new right after its first action, and
-  // never before it: the setup and both deferrals take no action, so the first Run rolls over after the first hand-off's
+  // never before it. The setup's Timer start firings act, each reading its deployment and the key shards, so the setup
+  // spans several Runs; both deferrals take no action, so the Run that defers both rolls over after the first hand-off's
   // first action, while the second still waits.
   const ingress = new PopulationClient(environment.client, taskQueue, population, config, 1, bound);
   assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "emitter", "collector"));
@@ -405,7 +431,11 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   // ingress with its hand-back, so only the emitter's offer to a later Run brought it to the collector.
   const closed = runs.slice(0, -1).map((history) => history.events[0]?.workflowExecutionStartedEventAttributes?.continuedExecutionRunId);
   const handBacks = scheduled(runs, "wakePopulationEmit");
-  assert.equal(handBacks[0]?.wake.run, closed.at(-1), "the first Run, which deferred both, handed one back as it continued as new");
+  const deferred = deferrals(runs);
+  const holder = deferred.get(second!)?.[0];
+  assert.ok(holder !== undefined && deferred.get(first!)?.[0] === holder, "one Run deferred both hand-offs");
+  assert.ok(closed.includes(holder), "the Run that deferred both continued as new");
+  assert.equal(handBacks[0]?.wake.run, holder, "the Run that deferred both handed one back as it continued as new");
   assert.deepEqual(handBacks.map(({ workflowId, wake }) => [workflowId, wake.commandIds]), handBacks.map(() => [chains.emitter, [second]]),
     "only the hand-off still deferred was handed back, to its emitter");
   assert.ok(handBacks.every(({ wake }) => closed.includes(wake.run)), "only a Run that continued as new hands back");

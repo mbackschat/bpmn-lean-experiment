@@ -231,6 +231,18 @@ test("a cascade's snapshot asks for one receiver past its reach, and past the bu
   assert.equal(stopped.read.wants.at(-1), 1, "the stop reads the snapshot's first receiver only");
 });
 
+// Progress: the ingress asks a scan's Run to roll over only once it acted (`mayRoll`), so a fresh Run, which cannot,
+// always gets an answer and acts before it may roll over again; no Run rolls over before every item.
+test("a scan in a Run that cannot roll over is always answered, whatever room its history leaves", async () => {
+  const budget = 3 * scan.scanPageBytes;
+  for (const start of [0, scan.scanPageBytes, budget - 1, budget, 2 * budget, history.historyBudget.bytes]) {
+    for (const action of [broadcastAction, messageAction, snapshotAction(0), snapshotAction(5)]) {
+      const fresh = scriptedScan(4, budget, start, false);
+      assert.notEqual(await history.budgetedScan(population, action, fresh.run, fresh.readers), null, `${action.kind} from ${String(start)} B`);
+    }
+  }
+});
+
 test("the history budget admits exactly what fits its bytes and its events", () => {
   const { bytes, events } = history.historyBudget;
   assert.ok(history.historyRoom(bytes, { bytes: bytes - 10, events: 0 }, 10, 0));
