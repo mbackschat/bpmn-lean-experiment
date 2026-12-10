@@ -24,6 +24,13 @@ The owner's standing intents, priorities, concerns and working mode, in the owne
 - **The highest risk is measured first (2026-11-23).** P6's unproved settle-agreement diamond is assessed in depth, with measured spikes, before work builds on it.
 - **No third rewrite (2026-12-08).** The owner's one wish: prevent the design and coding risks that led to the two rewrites. A risk found is understood to its root cause and consequences, and every design risk it opens is addressed before work builds on it.
 
+## Conformance goal (2026-12-10)
+
+- The goal is full conformance with BPMN 2.0.2 as CIB Seven `2.2.0` executes it: every behavior BPMN defines and CIB executes is designed now; Product 2 implements a subset first and the rest follows ("all will come"). Conformance means executing models as CIB does; drop-in replacement of CIB's Java, REST, plugin, persistence or administration APIs stays out ([PROJECT-DESIGN](PROJECT-DESIGN.md#cib-compatibility-and-polyglot-effect-execution)), variants CIB does not execute stay out, and a CIB difference from BPMN stays classified, not imitated.
+- Every risky part of that goal is addressed before work builds on it: a refused feature whose later admission could reopen core state, the commit invariant or a proved family gets a design, spiked where needed, that adds it later without that rework, or it is built before the proofs it would reopen. This sorting decides build order only; it never removes a feature CIB executes from the goal.
+- Full JUEL beyond the declared expression subset and Java support (delegates, classes, beans, Java-hosted script engines) are out: representing them in Lean has no benefit. Their behavior points (listener points, Service and Script Tasks) are designed with TypeScript handlers or the declared expression subset.
+- T25 is re-premised: its "decided out" ([rewrite-2 proposal](REWRITE-2-PROPOSAL.md)) followed the [practical target's optional integrations](PRACTICAL-CIB7-COVERAGE-TARGET.md#optional-integrations-and-exclusions), a milestone scope. Execution and task listeners, external tasks and connectors are designed for in TypeScript form; Java delegates are out under the previous point.
+
 ## Working mode (2026-11-17)
 
 - Decide autonomously in the session, but only after double-checking the premise of the decision (the findings) and the recommendation itself. Record the decision and its rationale, and report it.

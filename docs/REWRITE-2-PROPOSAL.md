@@ -73,7 +73,7 @@ The "Owner" column marks only the items on the owner's ask list: dependencies, l
 | T22 | Evidence re-retention multiplier per rebase [E10] | no | 1–3 per rebase | same | — |
 | T23 | Upstream blocks: Temporal SDK (#123), Node (TD-005) [E11] | production only | external | external | SDK work |
 | T24 | Workflow versioning and upgrades [P7, E6] | no; the earlier "decided out" is withdrawn (T24 corrected, F11) | — | — | decided (OD7) |
-| T25 | Deferred families: listeners, Java delegates, external tasks, connectors [E2] | decided out | — | — | settled |
+| T25 | Deferred families: listeners, Java delegates, external tasks, connectors [E2] | re-premised (owner, 2026-12-10): listeners, external tasks and connectors designed for in TypeScript form; Java delegates out | — | — | [owner intents](OWNER-INTENTS-REGISTER.md#conformance-goal-2026-12-10) |
 
 **T24 follows the settled documents.**
 - The [platform proposal](BPM-PLATFORM-PROPOSAL.md#explicit-exclusions) is "a product, not a demonstration". It excludes the following:
@@ -85,6 +85,7 @@ The "Owner" column marks only the items on the owner's ask list: dependencies, l
 - **In scope:** the identity boundary and authorization (T12).
 
 **T25 follows the settled documents.**
+- Re-premised on 2026-12-10: the documents below set a milestone scope, and the owner's goal is full conformance ([owner intents](OWNER-INTENTS-REGISTER.md#conformance-goal-2026-12-10)).
 - The [practical target](PRACTICAL-CIB7-COVERAGE-TARGET.md#optional-integrations-and-exclusions) and the [compatibility scope proposal](CIB-SEVEN-COMPATIBILITY-SCOPE-PROPOSAL.md) keep these families optional and deferred.
 - The cost of that choice is disclosed, not hidden: CIB's own invoice demo uses a task listener. Listeners would cost 8–15 agent-days on the current code and 4–8 designed in.
 
