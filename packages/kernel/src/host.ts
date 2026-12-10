@@ -336,7 +336,9 @@ function definitionsByRoot(state: State): OrderedMap<ScopeOccurrenceId, Definiti
  * Lean's `Host.publicFlow`: a flow's identifier as its author wrote it, read against `element`, an element of its
  * process. A copy of another deployment's process renames its flows as its elements, `<id>@<deploymentId>`
  * (`Admission.Data.origin`; `carriedId` in `packages/bpmn-source/src/kernel-reader/assembly.ts`), so the suffix the
- * element's identifier carries past its authored one is dropped.
+ * element's identifier carries past its authored one is dropped. Flows of two copies cannot collide: admission refuses a
+ * repeated flow identifier anywhere in the program (`il.reference`, `Admission.Flow.references`), so only their
+ * published, authored identifiers coincide, as their elements' do.
  */
 function publicFlow(program: Program, element: ElementId, flow: FlowId): FlowId {
   const found = programElement(program, element);
