@@ -28,7 +28,7 @@ const interruptingScope = (program: Json): Json =>
 /** The called process `Called` reaches, at its process level, an End Event `CX` that terminates its instance. */
 const terminatingCalledProcess = (program: Json): Json =>
   withFlows({ ...append(program, start("CS"), end("CX", terminateThrow)),
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CX"], variables: [], executable: true, declarations: [] }] },
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CX"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
   flow("fc", "CS", "CX"));
 
 const completesNormally = { abnormalScopeEnd: "completesNormally" };

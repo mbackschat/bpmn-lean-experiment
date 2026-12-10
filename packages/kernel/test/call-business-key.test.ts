@@ -30,7 +30,7 @@ function program(businessKeys: Json[]): Program {
     flow("CS_out", "CS", "CT"), flow("CE_in", "CT", "CE"));
   const json = withOptions({
     ...called,
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   }, selected);
   const decoded = decodeProgram(wired(json));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);

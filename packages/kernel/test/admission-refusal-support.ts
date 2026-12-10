@@ -90,12 +90,13 @@ const header = (id: string, sourceType: string, parent: string | null): Json =>
 
 export const envelope = (over: Json = {}): Json => ({
   incoming: ["f1"], outgoing: ["f2"], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
+  priorities: { job: null, task: null }, ...over,
 });
 
 /** An Event's or Gateway's `EventEnvelope` with `over` merged into the empty one. */
 export const eventEnvelope = (over: Json = {}): Json => ({
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], ...over,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, ...over,
 });
 
 export const boundary = (id: string, trigger: Json | string, over: Json = {}, outputs: Json[] = []): Json =>

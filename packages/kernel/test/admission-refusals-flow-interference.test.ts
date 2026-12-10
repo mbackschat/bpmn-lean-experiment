@@ -127,7 +127,7 @@ const callBeside = (called: Json[], beside: Json[], options: { joined?: boolean;
     ])(program);
     const children = ["QS", ...called.map(idOf), ...(options.inQ ?? []).filter((element) =>
       ((Object.values(element)[0] as Json).header as Json).parent === null).map(idOf)];
-    return { ...shaped, processes: [{ definition: definitionRef("Q"), children, variables: [], executable: true, declarations: [] }] };
+    return { ...shaped, processes: [{ definition: definitionRef("Q"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
   };
 
 /** `Q`'s non-interrupting Event Sub-Process `QH` started by `trigger`, `QHS -> QHE`. */
@@ -224,7 +224,7 @@ const errorCalls = (calls: ReadonlyArray<readonly [string, string | null]>, besi
     return {
       ...(handled ? withOptions(shaped, { abnormalScopeEnd: "completesNormally" }) : shaped),
       processes: [{ definition: definitionRef("Q"), children: ["QS", "QErr", ...(handled ? ["QH"] : [])], variables: [], executable: true,
-        declarations: [] }],
+        declarations: [], priorities: { job: null, task: null } }],
     };
   };
 
@@ -319,7 +319,7 @@ const calling = (program: Json, ...path: Json[]): Json => {
   return {
     ...append(program, start("QS"), ...path, end("QE")),
     flows: [...(program.flows as Json[]), ...ids.slice(1).map((next, index) => flow(`q${String(index)}`, ids[index] as string, next))],
-    processes: [{ definition: definitionRef("Q"), children: ids, variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Q"), children: ids, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   };
 };
 

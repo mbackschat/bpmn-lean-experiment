@@ -29,7 +29,7 @@ const escalationOnScope = (kind: Json | string) => (program: Json): Json =>
 /** `T` becomes a Call Activity of the carried process `Q`, `QS → QE`, with one interrupting Escalation boundary `B`. */
 const escalationOnCall = (program: Json): Json => ({
   ...withFlows(append(escalationOn(callWork({ calledElement: text("Q") }))(program), start("QS"), end("QE")), flow("q1", "QS", "QE")),
-  processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [] }],
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
 });
 
 /**

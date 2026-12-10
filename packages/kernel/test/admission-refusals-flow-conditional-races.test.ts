@@ -86,7 +86,7 @@ const calledPair = (holderFirst: boolean): Json => {
   ], [flow("f1", "S", "P"), ...(holderFirst ? [pa, pc] : [pc, pa]), flow("pu", "P", "U"), flow("a1", "AS", "AC"), flow("a2", "AC", "AE"),
     flow("q1", "QS", "QC"), flow("q2", "QC", "QE"), flow("ae", "A", "E1"), flow("ce", "CA", "E2"), flow("cb", "CB", "X"),
     flow("x", "X", "E3"), flow("u", "U", "TH"), flow("th", "TH", "E4")])(program(["go"],
-    [{ definition: definitionRef("Q"), children: ["QS", "QC", "QE"], variables: ["din"], executable: true, declarations: [] }]));
+    [{ definition: definitionRef("Q"), children: ["QS", "QC", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null } }]));
 };
 
 /**
@@ -200,7 +200,7 @@ const wakesInOneCall = (): Json => model([
   activity("U", userWork()), throwing("TH", signalThrow), end("E1"), end("E2"),
 ], [flow("f1", "S", "P"), flow("pc", "P", "CA"), flow("pu", "P", "U"), flow("qs", "QS", "QF"), flow("q1", "QF", "QC1"), flow("q2", "QF", "QC2"),
   flow("q3", "QC1", "QE1"), flow("q4", "QC2", "QE2"), flow("ce", "CA", "E1"), flow("u", "U", "TH"), flow("th", "TH", "E2")])(program([],
-  [{ definition: definitionRef("Q"), children: ["QS", "QF", "QC1", "QC2", "QE1", "QE2"], variables: ["din"], executable: true, declarations: [] }]));
+  [{ definition: definitionRef("Q"), children: ["QS", "QF", "QC1", "QC2", "QE1", "QE2"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null } }]));
 
 /**
  * Issue #194: the Calls CA1 and CA2 of one process Q, each begun after its own User Task, so in a closure of its own,
@@ -219,7 +219,7 @@ const twoCallsWoken = (outputs = true): Json => {
   ], [flow("f1", "S", "P"), flow("p1", "P", "U1"), flow("p2", "P", "U2"), flow("p3", "P", "U3"), flow("u1", "U1", "CA1"),
     flow("u2", "U2", "CA2"), flow("c1", "CA1", "E1"), flow("c2", "CA2", "E2"), flow("u3", "U3", "TH"), flow("th", "TH", "E3"),
     flow("q1", "QS", "QC"), flow("q2", "QC", "QE")])(program(["x"],
-    [{ definition: definitionRef("Q"), children: ["QS", "QC", "QE"], variables: ["din"], executable: true, declarations: [] }]));
+    [{ definition: definitionRef("Q"), children: ["QS", "QC", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null } }]));
 };
 
 /**

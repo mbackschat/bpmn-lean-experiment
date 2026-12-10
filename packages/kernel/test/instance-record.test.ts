@@ -27,7 +27,7 @@ test("a called instance's record names its definition, business key and caller",
     flow("CS_out", "CS", "CT"), flow("CE_in", "CT", "CE"));
   const program = wired(withOptions({
     ...called,
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   }, { calledBusinessKey: "evaluated" }));
   const run = runHostView(program, { stimuli: [
     { kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "orderId", value: { kind: "string", value: "ORD-7" } }] },

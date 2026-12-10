@@ -75,7 +75,7 @@ const callsQ: [Json[], Json[]] = [[
   start("QS"), end("QE"),
 ], [flow("q1", "QS", "QE")]];
 const withCalled = (shape: (program: Json) => Json) => (program: Json): Json =>
-  ({ ...shape(program), processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: ["din"], executable: true, declarations: [] }] });
+  ({ ...shape(program), processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null } }] });
 /** The Parallel split `P` into the plain Tasks `A` and `B`, joined by `J`. */
 const forkJoin: [Json[], Json[]] = [[
   gateway("P", "parallel", {}, "T"), activity("A", "none", {}, "T"), activity("B", "none", {}, "T"), gateway("J", "parallel", {}, "T"),

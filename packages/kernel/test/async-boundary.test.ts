@@ -37,7 +37,7 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
         work: "none",
         envelope: {
           incoming: [flowInto("Task")], outgoing: [outOf("Task")], inputs: [], outputs: [], boundaries: [], multiInstance: null,
-          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: marks.before, asyncAfter: marks.after, exclusive: null, retryCycles: [], standardLoop: null,
+          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: marks.before, asyncAfter: marks.after, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null },
         },
       },
     },
@@ -48,7 +48,7 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
       payload: {
         kind: { exclusive: { candidates: [outOf("Choice"), "Spare"], default: null } },
         incoming: [flowInto("Choice")], outgoing: [outOf("Choice"), "Spare"],
-        envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] },
+        envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } },
       },
     },
   };
@@ -56,10 +56,10 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
   return {
     ...slice,
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [flowInto(first)], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [flowInto(first)], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
       task,
       choice,
-      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [flowInto("End"), "Spare"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [flowInto("End"), "Spare"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
     ],
     flows: [
       { id: flowInto(first), source: "Start", target: first, condition: null, immediate: true },
@@ -126,7 +126,7 @@ test("the run of an asyncBefore job is the job's own transaction, so the failure
 /** `Start → Fork`, whose branches reach `Task`, which leaves by `Done` to `End`, and `Choice`, which fails. */
 function forked(marks: Readonly<{ before: boolean; after: boolean }>): Json {
   const base = program(["Task", "Choice"], marks) as Json & { elements: Json[]; flows: Json[] };
-  const gateway = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] };
+  const gateway = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } };
   const elements = base.elements.map((element) => {
     const json = JSON.parse(JSON.stringify(element)) as Json & Record<string, { payload: Json & { envelope: Json } }>;
     if (json["start"] !== undefined) json["start"].payload["outgoing"] = ["To_Fork"];

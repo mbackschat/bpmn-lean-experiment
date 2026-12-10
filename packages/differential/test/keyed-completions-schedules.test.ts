@@ -78,5 +78,5 @@ test("two compensable Manual Tasks completing in one closure commit the same sta
 test("two Calls entered in one closure commit the same state under either order", () => {
   agrees(forked(["A", "B"].map((id) => activity(id, callWork())), [start("CS"), activity("CU", userWork()), end("CE")],
     [flow("c0", "CS", "CU"), flow("c1", "CU", "CE")],
-    { processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [] }] }));
+    { processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] }));
 });

@@ -94,6 +94,9 @@ structure TimerDetail where
   retries : Option Nat := none
   failures : Nat := 0
   suspension : SuspensionState := .active
+  /-- The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), `none` until
+  admission admits a priority (`job.priority`, S15). -/
+  priority : Option Int := none
   cancellable : Bool := false
 
 /-- A failed Timer's incident is open while it has no retries left, as a job's is (`JobDetail.incidentOpen`). -/
@@ -135,6 +138,9 @@ structure EffectDetail where
   dueMs : Option Nat := none
   inJob : Bool := false
   suspension : SuspensionState := .active
+  /-- The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), `none` until
+  admission admits a priority (`job.priority`, S15). -/
+  priority : Option Int := none
 
 /-- Which side of its element an asynchronous continuation's job stands on, and the flow it resumes by: `before` stands
 in place of an arrival by `incoming`, which its job input makes afresh; `after` stands once the element's occurrence
@@ -161,6 +167,9 @@ structure JobDetail where
   retries : Option Nat := none
   failures : Nat := 0
   suspension : SuspensionState := .active
+  /-- The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), `none` until
+  admission admits a priority (`job.priority`, S15). -/
+  priority : Option Int := none
   cancellable : Bool := false
   incidentHeld : Bool := false
 

@@ -44,7 +44,7 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
     ...withFlows(append(called, authored(start(id("QS")), "QS"), authored(activity(id("QT"), "manual", { boundaries: [late] }), "QT"),
       authored(end(id("QE")), "QE")), flow(id("q1"), id("QS"), id("QT")), flow(id("q2"), id("QT"), id("QE")),
     flow(id("q3"), id("QB"), id("QE"))),
-    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   };
 };
 
@@ -55,7 +55,7 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
 const copying = (copies: Json, deploymentErrors: string) => (program: Json): Json => {
   const called = task(activity("T", callWork({ calledElement: text("Q"), ...copies })))(withOptions(program, { deploymentErrors }));
   return { ...withFlows(append(called, start("QS"), end("QE")), flow("q1", "QS", "QE")),
-    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [] }] };
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
 };
 
 /** `T` becomes a Sub-Process declaring `items`, with the envelope `env`, whose instance runs `TS → inner → TE`. */

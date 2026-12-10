@@ -539,8 +539,8 @@ const retainedRows: ReadonlyArray<Readonly<{ description: string; source: Case; 
   },
   {
     description: "a CIB attribute the IL has no field for",
-    source: { xml: model(`<bpmn:serviceTask id="T" camunda:delegateExpression="\${x}" camunda:jobPriority="5"/>`) },
-    retained: [{ name: { namespace: camundaUri, localName: "jobPriority" }, elementType: "bpmn:ServiceTask", element: "T", form: "attribute" }],
+    source: { xml: model(`<bpmn:userTask id="T" camunda:formHandlerClass="x.Y"/>`) },
+    retained: [{ name: { namespace: camundaUri, localName: "formHandlerClass" }, elementType: "bpmn:UserTask", element: "T", form: "attribute" }],
   },
   {
     description: "a process's CIB history configuration",
@@ -554,8 +554,8 @@ const retainedRows: ReadonlyArray<Readonly<{ description: string; source: Case; 
   },
   {
     description: "an Activiti attribute the IL has no field for, read under its Camunda name where the profile selects CIB-EXT-0051",
-    source: { xml: activitiModel(`<bpmn:userTask id="T" activiti:jobPriority="5"/>`), relations: [activitiAlias] },
-    retained: [{ name: { namespace: camundaUri, localName: "jobPriority" }, elementType: "bpmn:UserTask", element: "T", form: "attribute" }],
+    source: { xml: activitiModel(`<bpmn:userTask id="T" activiti:formHandlerClass="x.Y"/>`), relations: [activitiAlias] },
+    retained: [{ name: { namespace: camundaUri, localName: "formHandlerClass" }, elementType: "bpmn:UserTask", element: "T", form: "attribute" }],
   },
   {
     // BPMN 2.0.2 Table 10.13; carried for the profile's inert table as AD6 carries a standard property CIB ignores

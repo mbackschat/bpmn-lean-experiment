@@ -56,7 +56,7 @@ function program(shape: Shape = {}): Json {
         work: { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [] } } },
         envelope: {
           incoming: ["To_T"], outgoing: [outOf], inputs: [], outputs: [], boundaries: [], multiInstance: shape.plain === true ? null : loop,
-          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, ...shape.envelope,
+          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, ...shape.envelope,
         },
       },
     },
@@ -64,21 +64,21 @@ function program(shape: Shape = {}): Json {
   const choice = (incoming: string): Json => ({
     gateway: {
       header: header("Choice", "exclusiveGateway"),
-      payload: { kind: { exclusive: { candidates: ["Never", "Nor"], default: null } }, incoming: [incoming], outgoing: ["Never", "Nor"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
+      payload: { kind: { exclusive: { candidates: ["Never", "Nor"], default: null } }, incoming: [incoming], outgoing: ["Never", "Nor"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } },
     },
   });
   const never = { simpleBoolean: { body: { literal: { value: false } } } };
   const elements: Json[] = [
-    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [into], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [into], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
     task,
     { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
       incoming: [...(shape.failingAfter === true ? [] : [outOf]), ...(shape.failingSibling === true || shape.failingAfter === true ? ["Never", "Nor"] : [])],
-      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
   ];
   const flows: Json[] = [{ id: outOf, source: "T", target: shape.failingAfter === true ? "Choice" : "End", condition: null, immediate: true }];
   if (shape.failingSibling === true) {
     elements.push(
-      { gateway: { header: header("Fork", "parallelGateway"), payload: { kind: "parallel", incoming: ["To_Fork"], outgoing: ["To_T", "To_Z"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      { gateway: { header: header("Fork", "parallelGateway"), payload: { kind: "parallel", incoming: ["To_Fork"], outgoing: ["To_T", "To_Z"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
       choice("To_Z"));
     flows.push({ id: "To_Fork", source: "Start", target: "Fork", condition: null, immediate: true },
       { id: "To_T", source: "Fork", target: "T", condition: null, immediate: true },

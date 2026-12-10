@@ -36,6 +36,9 @@ import {
   type DefinitionRef,
   type ElementId,
   type FlowId,
+  JobDefinitionKind,
+  type JobDefinitionKey,
+  JobSubject,
   type Program,
   type Subscription,
   type Throw,
@@ -162,38 +165,11 @@ export interface CorrelatedChannel {
   readonly catches: readonly CorrelatedCatch[];
 }
 
-/**
- * Lean's `JobDefinitionKind`: what a job definition's jobs do, as CIB's job type and configuration name it
- * (`JobDefinition.xml:164-226`): an asynchronous continuation before or after its element, or a Timer's firing.
- */
-export enum JobDefinitionKind {
-  AsyncBefore = "asyncBefore",
-  AsyncAfter = "asyncAfter",
-  Timer = "timer",
-}
-
-/**
- * Lean's `JobSubject`: the activity a job definition sits on, its element or the Multi-Instance body CIB parses around a
- * looping one (`X#multiInstanceBody`). The kernel stands no job on a looping element, so no definition it publishes has
- * the body as its subject until a looping element's marks stand jobs.
- */
-export enum JobSubject {
-  Element = "element",
-  MultiInstanceBody = "multiInstanceBody",
-}
-
-/** One job definition of a deployed definition, identified by its element's public identifier, subject and kind (S14). */
-export interface JobDefinition {
-  readonly element: ElementId;
-  readonly subject: JobSubject;
-  readonly kind: JobDefinitionKind;
-}
-
 /** `relations` are the profile's register entries, as provenance a host can show. */
 export interface Capabilities {
   readonly starts: readonly StartCapability[];
   readonly correlatedChannels: readonly CorrelatedChannel[];
-  readonly jobDefinitions: readonly JobDefinition[];
+  readonly jobDefinitions: readonly JobDefinitionKey[];
   readonly relations: readonly string[];
 }
 
@@ -203,9 +179,10 @@ export interface Capabilities {
  * the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
  * its own deployed definition, and an Event Sub-Process's Timer start is published under the Event Sub-Process.
  */
-export function jobDefinitions(program: Program): readonly JobDefinition[] {
+export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
   return program.elements.filter((element) => programProcessOf(program, elementHeader(element)) === null).flatMap((element) => {
-    const job = (id: ElementId, kind: JobDefinitionKind): JobDefinition =>
+    // No looping element stands a job (`elementJobStanding`), so no definition has the Multi-Instance body subject yet.
+    const job = (id: ElementId, kind: JobDefinitionKind): JobDefinitionKey =>
       ({ element: programPublicId(program, id), subject: JobSubject.Element, kind });
     const timed = (subscription: Subscription | null): boolean => subscription !== null && triggerTimer(subscription.trigger) !== null;
     const id = elementHeader(element).id;

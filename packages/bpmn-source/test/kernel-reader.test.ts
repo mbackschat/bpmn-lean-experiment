@@ -93,6 +93,7 @@ test("every element header names its source identifier, and a called process its
     variables: [],
     executable: true,
     declarations: [],
+    priorities: { job: null, task: null },
   }]);
 });
 
@@ -206,7 +207,7 @@ test("an Event or Gateway carries its continuations and job settings, and its pa
     <bpmn:endEvent id="E" camunda:asyncBefore="true">${io}</bpmn:endEvent>`));
   assert.equal(result.kind, "read", JSON.stringify(result));
   const p = (result as Extract<KernelRead, { kind: "read" }>).program as Json;
-  const none = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] };
+  const none = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } };
   const text = (value: string): Json => ({ expression: { body: { literal: { value: { kind: "string", value } } } } });
   const input = { target: "a", source: text("x"), dialect: "ioParameter", sources: [], scopeLocal: false };
   const output = { target: "b", source: text("y"), dialect: "ioParameter", sources: [], scopeLocal: false };
@@ -1138,4 +1139,22 @@ test("a correlation criterion carries its key's Correlation Properties and the o
   [{ keyProperties: ["CorrelationProperty_SettlementReference", "CorrelationProperty_Second"], property: "CorrelationProperty_SettlementReference" }]);
   assert.deepEqual(pick(await criteriaOf(withSecond(original).replace(bound, `correlationPropertyRef="CorrelationProperty_Second"`))),
     [{ keyProperties: ["CorrelationProperty_SettlementReference"], property: "CorrelationProperty_Second" }]);
+});
+
+test("camunda:jobPriority is read on a flow node and a process, camunda:taskPriority on a Service Task and a process", async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="${camunda}" id="D" targetNamespace="urn:t">
+<bpmn:process id="P" isExecutable="true" camunda:jobPriority="3" camunda:taskPriority="\${base}">
+<bpmn:startEvent id="S" camunda:jobPriority="\${urgent ? 9 : 1}"/>
+<bpmn:serviceTask id="W" camunda:type="external" camunda:topic="t" camunda:jobPriority="5" camunda:taskPriority="7"/>
+</bpmn:process></bpmn:definitions>`;
+  const p = await program(xml);
+  const literal = (value: string): Json => ({ literal: { value } });
+  assert.deepEqual((p["priorities"] as Json)["job"], literal("3"));
+  assert.notEqual((p["priorities"] as Json)["task"], null);
+  assert.deepEqual(((element(p, "W").activity.payload as Json).envelope as Json)["priorities"], { job: literal("5"), task: literal("7") });
+  const start = ((element(p, "S").start.payload as Json).envelope as Json)["priorities"] as Json;
+  assert.notEqual(start["job"], null);
+  assert.equal(start["task"], null);
+  assert.deepEqual(p["jobPriorityOverrides"], []);
 });

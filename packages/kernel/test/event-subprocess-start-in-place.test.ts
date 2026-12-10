@@ -45,7 +45,7 @@ const inMultiInstanceBody = admitted(withFlows(
 const inCalledInstance = admitted({
   ...withFlows(append(replace(base(), "T", activity("T", callWork())), start("CS"), activity("CU", userWork()), end("CE"), ...handler(null)),
     flow("cf1", "CS", "CU"), flow("cf2", "CU", "CE"), ...handlerFlows),
-  processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE", "H"], variables: [], executable: true, declarations: [] }],
+  processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE", "H"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
 });
 
 const begin: Json = { kind: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] };

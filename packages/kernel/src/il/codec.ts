@@ -30,6 +30,11 @@ import {
   CycleDialect,
   DeploymentFactKind,
   ImplementationFamily,
+  JobDefinitionKind,
+  JobSubject,
+  type JobDefinitionKey,
+  type JobPriorityOverride,
+  type Priorities,
   ExtensionForm,
   DecisionResultMapping,
   DeliveryVariables,
@@ -346,6 +351,12 @@ const subscription = struct<Subscription>("Subscription", {
   dataOutputs: list(itemDecl),
 });
 
+const priorities = struct<Priorities>("Priorities", { job: option(valueSource), task: option(valueSource) });
+
+const jobDefinitionKey = struct<JobDefinitionKey>("JobDefinitionKey", {
+  element: string, subject: members("JobSubject", JobSubject), kind: members("JobDefinitionKind", JobDefinitionKind),
+});
+
 const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
   asyncBefore: bool,
   asyncAfter: bool,
@@ -353,6 +364,7 @@ const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
   retryCycles: list(string),
   inputs: list(mapping),
   outputs: list(mapping),
+  priorities,
 });
 
 const boundary = struct<Boundary>("Boundary", {
@@ -546,6 +558,7 @@ const envelope = struct<Envelope>("Envelope", {
   exclusive: option(bool),
   retryCycles: list(string),
   standardLoop: option(standardLoop),
+  priorities,
 });
 
 const transactionMethod = inductive<TransactionMethod>("TransactionMethod", {
@@ -724,6 +737,7 @@ const program = struct<Program>("Program", {
     variables: list(string),
     executable: bool,
     declarations: list(itemDecl),
+    priorities,
   })),
   executable: bool,
   decisionResources: list(decisionResource),
@@ -733,6 +747,8 @@ const program = struct<Program>("Program", {
   })),
   declarations: list(itemDecl),
   deploymentFacts: list(struct("DeploymentFact", { kind: members("DeploymentFactKind", DeploymentFactKind), element: option(string) })),
+  priorities,
+  jobPriorityOverrides: list(struct<JobPriorityOverride>("JobPriorityOverride", { definition: jobDefinitionKey, priority: string })),
 });
 
 /** A kernel IL program, strictly (`Kernel.Codec.programFromJson`). */

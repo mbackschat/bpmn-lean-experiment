@@ -127,7 +127,7 @@ const callBesideSignalThrow = (catches: boolean): Model => (program) => ({
     end("E2"), start("QS"), catches ? catchEvent("QW", signal()) : activity("QW", userWork()), end("QE")],
   [flow("s", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "E1"), flow("fx", "F", "X"), flow("x", "X", "E2"), flow("q1", "QS", "QW"),
     flow("q2", "QW", "QE")])(program),
-  processes: [{ definition: definitionRef("Q"), children: ["QS", "QW", "QE"], variables: [], executable: true, declarations: [] }],
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QW", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
 });
 
 test("schedule oracle: a Call whose called process waits at a Signal catch beside a Signal throw: admission refuses the twin it races in", () => {
@@ -202,7 +202,7 @@ const callOutputBesideHeld = (parts: Json[], flows: Json[], ends: boolean): Mode
     ...(ends ? [end("E1"), end("E2")] : []), ...parts, start("QS"), activity("QU", userWork()), end("QE")],
   [flow("s", "S", "F"), flow("fh", "F", "H"), flow("fa", "F", "A"), ...(ends ? [flow("h", "H", "E1"), flow("a", "A", "E2")] : []), ...flows,
     flow("q1", "QS", "QU"), flow("q2", "QU", "QE")])(program),
-  processes: [{ definition: definitionRef("Q"), children: ["QS", "QU", "QE"], variables: [], executable: true, declarations: [] }],
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QU", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
 });
 
 /** `H` and `A` meet at the join `J`, then a User Task `U` whose begin counts nothing. */

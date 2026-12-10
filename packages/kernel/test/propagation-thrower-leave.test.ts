@@ -121,7 +121,7 @@ function calling(caught: boolean, busy: boolean, taskOutputs: Json[]): Json {
   const flows = busy
     ? [flow("cf1", "CS", "CG"), flow("cf2", "CG", "CA"), flow("cf3", "CG", "CW"), flow("cf4", "CA", "CE"), flow("cf5", "CW", "CE2")]
     : [flow("cf1", "CS", "CA"), flow("cf2", "CA", "CE")];
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [] }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
     flow("fb", "B", "W"), flow("fw", "W", "E"), ...flows);
   return withOptions(program, cib);
 }

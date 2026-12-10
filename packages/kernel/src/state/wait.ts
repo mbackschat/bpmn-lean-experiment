@@ -111,6 +111,11 @@ export interface TimerDetail {
   readonly retries: number | null;
   readonly failures: number;
   readonly suspension?: StoredSuspension;
+  /**
+   * The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), the decimal text of a
+   * Java `long`, absent until admission admits a priority (`job.priority`, S15).
+   */
+  readonly priority?: string;
   readonly cancellable: boolean;
 }
 
@@ -157,6 +162,11 @@ export interface EffectDetail {
   readonly dueMs: number | null;
   readonly inJob?: true;
   readonly suspension?: StoredSuspension;
+  /**
+   * The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), the decimal text of a
+   * Java `long`, absent until admission admits a priority (`job.priority`, S15).
+   */
+  readonly priority?: string;
 }
 
 /** The `inJob` member an effect's record stores: `true`, or absent for `false` (`EffectDetail`). */
@@ -218,6 +228,11 @@ export interface JobDetail {
   readonly retries: number | null;
   readonly failures: number;
   readonly suspension?: StoredSuspension;
+  /**
+   * The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), the decimal text of a
+   * Java `long`, absent until admission admits a priority (`job.priority`, S15).
+   */
+  readonly priority?: string;
   readonly cancellable: boolean;
   readonly incidentHeld: boolean;
 }

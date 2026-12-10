@@ -51,8 +51,10 @@ import {
   type RetainedExtension,
   type SignalTrigger,
   valueSourceLiteral,
+  noPriorities,
   type Subscription,
   type ThrowView,
+  type Priorities,
   copiedMappings,
 } from "./il/types.js";
 import * as Data from "./admission/data.js";
@@ -637,7 +639,7 @@ const neutralSite: Propagation.ThrowSite = {
   delegateRoot: () => null,
   reference: () => ({ level: Propagation.ReferenceLevel.Elsewhere, activity: false }),
   envelope: {
-    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [],
+    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: noPriorities,
   },
 };
 
@@ -741,7 +743,9 @@ function calledProcessBinding(process: CalledProcess): string | null {
 
 /**
  * A process not marked executable (BPMN 2.0.2 Table 10.1 `isExecutable`) has no execution meaning; pinned
- * `BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04).
+ * `BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04). The process-level check also refuses a process's
+ * priorities (`priorities` in `admission/work.ts`) and a job definition's overriding priority (`job.priorityOverride`),
+ * which the kernel reads nowhere yet (S15).
  */
 function executable(marked: boolean): string | null {
   return marked ? null : "process.notExecutable";
@@ -929,7 +933,21 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
       defaultRetryCycleOutside: program.options.defaultRetryCycle !== null &&
         !Subscriptions.retryCycleAdmitted(program.options.defaultRetryCycle),
     }, program.options));
-    case Check.Executable: return levelRefusals(program, (_, marked) => executable(marked));
+    case Check.Executable: {
+      const levels: ReadonlyArray<readonly [string, Priorities]> = [
+        [program.identity.processId, program.priorities],
+        ...program.processes.map((process) => [process.definition.key, process.priorities] as const),
+      ];
+      const override = program.jobPriorityOverrides[0];
+      return [
+        ...levelRefusals(program, (_, marked) => executable(marked)),
+        ...levels.flatMap(([id, carried]) => {
+          const code = Work.priorities(carried);
+          return code === null ? [] : [{ code, element: id, related: [], property: null }];
+        }),
+        ...(override === undefined ? [] : [{ code: "job.priorityOverride", element: override.definition.element, related: [], property: null }]),
+      ];
+    }
     case Check.Declarations:
       return located([...program.declarations, ...program.processes.flatMap((process) => process.declarations)], (entry) => entry.id, Data.declaration);
     case Check.RetainedExtensions: return program.retainedExtensions.flatMap((entry) => {

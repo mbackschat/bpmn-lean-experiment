@@ -57,7 +57,7 @@ const associating = (container: Json | null) => (program: Json): Json => {
     ...endAfter(append(replace(retained, "U", activity("U", userWork(), {
       compensationHandlers: ["H"], compensationAssociations: [{ handler: "H", declaredIn: container ?? root }],
     }, "T")), scope("P", "embedded"), start("QS")), "QS"),
-    processes: [{ definition: definitionRef("Q"), children: ["QS", "QSEnd"], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QSEnd"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   };
 };
 
@@ -101,7 +101,7 @@ const boundaryConnected = (alsoFromTask: boolean, merging = false) => (program: 
 const calledHandler = (beside: boolean) => (program: Json): Json => ({
   ...endAfter(append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), activity("H", "manual", { compensationAssociations: [], forCompensation: true }),
     start("QS")), "QS"),
-  processes: [{ definition: definitionRef("Q"), children: beside ? ["QS", "QSEnd"] : ["QS", "QSEnd", "H"], variables: [], executable: true, declarations: [] }],
+  processes: [{ definition: definitionRef("Q"), children: beside ? ["QS", "QSEnd"] : ["QS", "QSEnd", "H"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
 });
 
 /** The program with its handler `H` moved to Process level. */
@@ -304,7 +304,7 @@ test("scopes: a process-level child two called processes list is refused as il.r
   // The premise `Laws.IL.ReferencesPlaced.processChildren`, which assembly alone used to give.
   const calling = (...lists: string[][]) => (program: Json): Json => ({ ...endAfter(endAfter(append(program, start("QS"), start("RS")), "QS"), "RS"),
     processes: lists.map((children, index) => ({ definition: definitionRef(index === 0 ? "Q" : "R"), children, variables: [], declarations: [],
-      executable: true })) });
+      executable: true, priorities: { job: null, task: null } })) });
   assert.equal(refusalOf(calling(["QS", "QSEnd", "RS"], ["RS", "RSEnd"])(base())), "il.reference");
   assert.equal(refusalOf(calling(["QS", "QSEnd"], ["RS", "RSEnd"])(base())), null);
 });

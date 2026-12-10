@@ -46,6 +46,7 @@ function caller(stamps: readonly Json[]): Json {
       variables: [],
       executable: true,
       declarations: [],
+      priorities: { job: null, task: null },
     })),
   };
 }

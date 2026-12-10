@@ -21,7 +21,7 @@ const program = (() => {
   const decoded = decodeProgram(wired({
     ...append(caller, start("CS"), end("CE")),
     flows: [...(caller.flows as unknown[]), flow("cf", "CS", "CE")],
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   }));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   return decoded.value;

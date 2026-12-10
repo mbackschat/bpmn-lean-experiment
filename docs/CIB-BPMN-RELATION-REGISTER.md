@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 119 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 120 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2522,6 +2522,16 @@ CIB Seven `2.2.0` creates one job definition per asynchronous position and Timer
 **Evidence:** The cited pinned source; `packages/kernel/test/host-interface.test.ts`, "a definition publishes a job definition per asynchronous mark the kernel stands as a job and per Timer", both kernels; `packages/engine-api/test/definition-compilation.test.ts`, the decoder's job definitions.
 
 **Boundary:** The definition-level identity of job definitions, without CIB's database identity, suspension state or priority override.
+
+### CIB-LIM-0173 — a job's and an external task's priority is carried and refused until the kernel evaluates it
+
+**Status:** Profile limitation; not a deviation; a forward-compatible restriction of `Priorities` and `Program.jobPriorityOverrides`
+
+CIB Seven `2.2.0` evaluates a job's priority when it creates the job: a job definition's overriding priority first, then the element's `camunda:jobPriority`, then the process's, else `0` (`DefaultJobPriorityProvider.java:38-52`, `DefaultPriorityProvider.java:38`); it parses `camunda:jobPriority` on every activity, Event and Gateway and on the process (`BpmnParse.java:631`, `:1915`) and evaluates an external task's `camunda:taskPriority`, the element's before the process's (`BpmnParse.java:632`, `:2559`). The reader carries `camunda:jobPriority` on every flow node and process and `camunda:taskPriority` on Service, Business Rule and Send Tasks and on the process, each as a `ValueSource` (`Priorities`), and a program carries the job definitions' overriding priorities (`Program.jobPriorityOverrides`), which no deployment carries, since CIB sets one only through its job-definition API (`ManagementService.java:1102`); the state's Job, Timer and effect details hold an evaluated `priority` slot that stays empty. Until the kernel evaluates a priority, admission refuses an element's or a process's job priority (`job.priority`), a task priority (`work.taskPriority`) and an override (`job.priorityOverride`). A Message Event Definition's `camunda:taskPriority` stays retained for admission's inert table.
+
+**Evidence:** The cited pinned source; `packages/kernel/test/admission-refusals-work.test.ts`, `packages/kernel/test/admission-refusals-event-envelope.test.ts`, both kernels; `packages/bpmn-source/test/kernel-reader.test.ts`, "camunda:jobPriority is read on a flow node and a process, camunda:taskPriority on a Service Task and a process".
+
+**Boundary:** Admission of a priority-bearing model; no evaluated priority, no job acquisition order and no external task fetch order is claimed.
 
 ## Extension register
 

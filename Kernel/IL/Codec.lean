@@ -35,11 +35,13 @@ instance : ToJson JuelCall where
     | .listed method => toJson method
     | .other name => toJson name
 
+deriving instance FromJson, ToJson for JobDefinitionKind, JobSubject, JobDefinitionKey, JobPriorityOverride
+
 deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelComputedCallNode, JuelBinaryNode,
   JuelChoiceNode, JuelNode, ResourceExpression, UnreadExpression, ScriptSource, Expression, ValueSource, MappingDialect, ParameterScript, ParameterEntry,
   ParameterNode, MappingSource, Mapping, VariableCopy, QName, CycleDialect,
   TimerSchedule, TimerTrigger, ItemRef, CorrelationCriterion, MessageTrigger, DataStoreRef, ItemDecl, SignalTrigger, ConditionTrigger, ErrorTrigger,
-  EscalationTrigger, UnlistedTrigger, Trigger, Subscription, EventEnvelope, Boundary, EffectBinding, ExecutionListener, FieldInjection, ExtensionProperty, MessageThrow, SignalThrow, ErrorThrow,
+  EscalationTrigger, UnlistedTrigger, Trigger, Subscription, Priorities, EventEnvelope, Boundary, EffectBinding, ExecutionListener, FieldInjection, ExtensionProperty, MessageThrow, SignalThrow, ErrorThrow,
   EscalationThrow, CompensationThrow, UnlistedThrow, Throw, FormRef, FormMetadata, UserWork, ReceiveWork, ImplementationFamily, ExternalErrorDefinition, DeclaredImplementation, ServiceWork, SendWork, ScriptWork, CallBinding,
   DecisionResultMapping, RuleWork, CallWork, Work, MultiInstanceMode, InstanceCount, MultiInstanceBehavior, ComplexBehavior, MultiInstance,
   StandardLoop, AssociationContainer, CompensationAssociation, Envelope, ActivityPayload, TransactionMethod, TransactionScope, ScopeKind, ScopePayload, Placement, EventRole,

@@ -45,6 +45,7 @@ import {
   elementIncoming,
   BranchSchedule,
   type Element,
+  type Priorities,
   multiInstanceCounterNames,
   candidateSplit,
   taskPriority,
@@ -201,6 +202,18 @@ export function jobs(admits: (text: string) => boolean, fields: Envelope): strin
   if (cycles.some((list) => list.length > 1)) return "job.retryCycleRepeated";
   if (fields.exclusive !== null || (loop !== null && loop.exclusive !== null)) return "job.exclusive";
   if (cycles.some((list) => list.some((text) => !admits(text)))) return "job.retryCycle";
+  return priorities(fields.priorities);
+}
+
+/**
+ * Lean's `priorities`: an element's or a process's `camunda:jobPriority` and `camunda:taskPriority`, which CIB evaluates
+ * when it creates a job or an external task (`DefaultJobPriorityProvider.java:38-46`,
+ * `DefaultPriorityProvider.java:106-131`), are refused while carried (S15): the kernel evaluates no priority, and its
+ * job, Timer and effect details hold none yet.
+ */
+export function priorities(carried: Priorities): string | null {
+  if (carried.job !== null) return "job.priority";
+  if (carried.task !== null) return "work.taskPriority";
   return null;
 }
 
@@ -280,6 +293,8 @@ export function eventEnvelope(
   if (envelope.retryCycles.length > 1) return "job.retryCycleRepeated";
   if (envelope.exclusive !== null) return "job.exclusive";
   if (envelope.retryCycles.some((text) => !admits(text))) return "job.retryCycle";
+  const priority = priorities(envelope.priorities);
+  if (priority !== null) return priority;
   if (envelope.asyncBefore || envelope.asyncAfter) return asynchronous;
   return null;
 }

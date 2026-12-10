@@ -390,8 +390,8 @@ def startTriggerJson (start : Host.StartCapability) : Json :=
     Json.mkObj [("kind", Json.str (if start.schedule.isSome then "timer" else if start.signal then "signal"
       else if start.condition then "condition" else "none"))]
 
-def jobDefinitionJson (definition : Host.JobDefinition) : Json :=
-  Json.mkObj [("elementId", Json.str definition.element.value),
+def jobDefinitionJson (definition : JobDefinitionKey) : Json :=
+  Json.mkObj [("elementId", Json.str definition.element),
     ("subject", Json.str (match definition.subject with | .element => "element" | .multiInstanceBody => "multiInstanceBody")),
     ("kind", Json.str (match definition.kind with
       | .asyncBefore => "asyncBefore" | .asyncAfter => "asyncAfter" | .timer => "timer"))]

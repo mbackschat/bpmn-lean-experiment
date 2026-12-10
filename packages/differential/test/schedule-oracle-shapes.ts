@@ -166,7 +166,7 @@ function generator(seed: number): () => Shape {
           elements: [call, start(`${id}s`), body, end(`${id}e`)],
           flows: [flow(`${id}f1`, `${id}s`, `${id}u`), flow(`${id}f2`, `${id}u`, `${id}e`)],
           entry: id, exit: id, nodes: 1, tag: `Call{${waits ? "U" : "SigCatch"}}->W(${m})`,
-          processes: [{ definition: definitionRef(key), children: [`${id}s`, `${id}u`, `${id}e`], variables: [], executable: true, declarations: [] }],
+          processes: [{ definition: definitionRef(key), children: [`${id}s`, `${id}u`, `${id}e`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
         };
       }
       default: {

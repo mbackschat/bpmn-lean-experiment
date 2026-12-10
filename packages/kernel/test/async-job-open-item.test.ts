@@ -64,7 +64,7 @@ const beforeCall = (): Json => {
     flow("CS_out", "CS", "CT"), flow("CE_in", "CT", "CE"));
   return wired({
     ...called,
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   });
 };
 

@@ -19,7 +19,7 @@ type Json = Record<string, unknown>;
 const slice = JSON.parse(readFileSync(new URL("./fixtures/simple-boolean.program.json", import.meta.url), "utf8")) as Json;
 
 const header = (id: string, sourceType: string): Json => ({ id, origin: { definition: null, sourceId: id }, sourceType, parent: null });
-const eventEnvelope: Json = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] };
+const eventEnvelope: Json = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } };
 const end = (id: string, incoming: string): Json => ({
   event: { header: header(id, "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: eventEnvelope } },
 });
@@ -37,7 +37,7 @@ const check = (incoming: string): Json[] => [
         work: "none",
         envelope: {
           incoming: [incoming], outgoing: ["To_Go", "To_Never"], inputs: [], outputs: [], boundaries: [], multiInstance: null,
-          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
+          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null },
         },
       },
     },

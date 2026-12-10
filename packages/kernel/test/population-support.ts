@@ -30,7 +30,7 @@ export const model = (key: string, elements: Json[], flows: Json[], options: Jso
 export const echo = (key: string, relayCondition: Json, options: Json = {}): Json => {
   const header = { id: "Th", origin: { definition: null, sourceId: "Th" }, sourceType: "intermediateThrowEvent", parent: null };
   const role = { throw: { record: throwOf("Sig") } };
-  const rethrow = { event: { header, payload: { role, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } };
+  const rethrow = { event: { header, payload: { role, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } };
   return model(key, [start("S"), catchEvent("C", signal()), gateway("G", { exclusive: { candidates: ["g1"], default: "gd" } }), rethrow, end("E")],
     [flow("f1", "S", "C"), flow("f2", "C", "G"), flow("g1", "G", "Th", relayCondition), flow("gd", "G", "E"), flow("f3", "Th", "C")], options);
 };

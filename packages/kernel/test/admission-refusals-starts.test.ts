@@ -74,7 +74,7 @@ const twoNamed = (first: string, second: string) => (program: Json): Json =>
  */
 const calledStarter = (over: Json) => (program: Json): Json => ({
   ...withFlows(append(task(activity("T", callWork()))(program), initiated(start("CS"), over), end("CE")), flow("CS_out", "CS", "CE")),
-  processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [] }],
+  processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
 });
 
 /** The profile selection that evaluates a Conditional root start over submitted variables (CIB-EXT-0044). */

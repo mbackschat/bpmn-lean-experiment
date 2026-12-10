@@ -10,6 +10,7 @@ public import Kernel.IL.Types.MultiInstance
 public import Kernel.IL.Types.Message
 public import Kernel.IL.Types.Work
 public import Kernel.IL.Types.Recurrence
+public import Kernel.IL.Types.Jobs
 
 /-! # Kernel IL
 
@@ -132,6 +133,14 @@ structure Subscription where
   definitionRefs : List String := []
   dataOutputs : List ItemDecl := []
 
+/-- An element's or a process's `camunda:jobPriority` (`job`), read on every flow node and process
+(`BpmnParse.java:1915`, `:631`), and `camunda:taskPriority` (`task`), read on an external task's element and process
+(`BpmnParse.java:2559`, `:632`): a literal or an expression CIB evaluates when it creates the job or task, `none` when
+absent. Admission refuses either until priorities are admitted (`job.priority`, `work.taskPriority`). -/
+structure Priorities where
+  job : Option ValueSource := none
+  task : Option ValueSource := none
+
 /-- What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
 (`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
 intermediate throw's `:1628`, an End's `:3220`, a boundary's `:3281`, a Gateway's `:2069`, `:2086`, `:2101`, `:2155`),
@@ -150,6 +159,8 @@ structure EventEnvelope where
   retryCycles : List String := []
   inputs : List Mapping := []
   outputs : List Mapping := []
+  /-- The Event's or Gateway's `camunda:jobPriority`; admission refuses it (`job.priority`). -/
+  priorities : Priorities := {}
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows; `id` is unique in the program, as
 `Header.id` is. -/
@@ -297,6 +308,9 @@ structure Envelope where
   retryCycles : List String := []
   /-- The element's Standard Loop, beside which `multiInstance` is `none`. -/
   standardLoop : Option StandardLoop := none
+  /-- The element's `camunda:jobPriority` and, on an external task's element, its `camunda:taskPriority`; admission
+  refuses both (`job.priority`, `work.taskPriority`). -/
+  priorities : Priorities := {}
 
 /-! ## Elements -/
 
@@ -429,6 +443,9 @@ structure CalledProcess where
   specifications and of its Multi-Instance loops. A catch Event's and a Receive Task's Data Outputs are carried by
   their records (`Subscription.dataOutputs`, `ReceiveWork.dataOutputs`). -/
   declarations : List ItemDecl := []
+  /-- The process's `camunda:jobPriority` and `camunda:taskPriority`, its jobs' and external tasks' fallback; admission
+  refuses both (`job.priority`, `work.taskPriority`). -/
+  priorities : Priorities := {}
 
 /-- An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
 `elementType` it sits on, the source identifier of that `element` (a process's own included) and its `form`. Only an
@@ -528,6 +545,11 @@ structure Program where
   declarations : List ItemDecl := []
   /-- The source forms CIB refuses deploying that the IL carries nothing else of, in source order. -/
   deploymentFacts : List DeploymentFact := []
+  /-- The root process's priorities, as `CalledProcess.priorities`. -/
+  priorities : Priorities := {}
+  /-- The overriding priorities the population's job-definition command set on the program's job definitions, read
+  before an element's or a process's when a job is created; admission refuses one (`job.priorityOverride`). -/
+  jobPriorityOverrides : List JobPriorityOverride := []
 
 /-! ## Queries
 

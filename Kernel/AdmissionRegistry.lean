@@ -480,7 +480,9 @@ def calledProcessBinding (process : CalledProcess) : Option String :=
   if process.definition.tenant.isSome then some "process.definition.binding" else none
 
 /-- A process not marked executable (BPMN 2.0.2 Table 10.1 `isExecutable`) has no execution meaning; pinned
-`BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04). -/
+`BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04). The process-level check also refuses a process's
+priorities (`Admission.Work.priorities`) and a job definition's overriding priority (`job.priorityOverride`), which the
+kernel reads nowhere yet (S15). -/
 def executable (marked : Bool) : Option String :=
   if marked then none else some "process.notExecutable"
 
@@ -603,7 +605,12 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
         loopedHandler := loopedHandler program
         defaultRetryCycleOutside := !program.options.defaultRetryCycle.all Admission.Subscriptions.retryCycleAdmitted }
       program.options)
-  | .executable => levelRefusals program fun _ marked => AdmissionRegistry.executable marked
+  | .executable => levelRefusals program (fun _ marked => AdmissionRegistry.executable marked) ++
+      ((program.identity.processId, program.priorities) :: program.processes.map fun process =>
+        (process.definition.key, process.priorities)).filterMap (fun (id, carried) =>
+          (Admission.Work.priorities carried).map ({ code := ·, element := some id })) ++
+      (program.jobPriorityOverrides.head?.map fun override =>
+        { code := "job.priorityOverride", element := some override.definition.element }).toList
   | .declarations => located (program.declarations ++ program.processes.flatMap (·.declarations)) (·.id) Admission.Data.declaration
   | .retainedExtensions => program.retainedExtensions.filterMap fun extension =>
       (retainedExtension program.options extension).map

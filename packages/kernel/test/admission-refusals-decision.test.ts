@@ -50,7 +50,7 @@ const inCalled = (copied: boolean) => (program: Json): Json => {
       copy(activity(`CT${suffix}`, ruleWork(), { incoming: [], outgoing: [] }), "CT"), copy(end(`CE${suffix}`), "CE")),
     flow(`cs${suffix}`, `CS${suffix}`, `CT${suffix}`), flow(`ce${suffix}`, `CT${suffix}`, `CE${suffix}`)),
     processes: [{ definition: definitionRef("Called", { deployment: copied ? 2 : null }),
-      children: [`CS${suffix}`, `CT${suffix}`, `CE${suffix}`], variables: [], executable: true, declarations: [] }],
+      children: [`CS${suffix}`, `CT${suffix}`, `CE${suffix}`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   };
 };
 

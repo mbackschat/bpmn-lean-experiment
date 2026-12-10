@@ -63,6 +63,10 @@ const rows: Row[] = [
   },
   { code: "job.exclusive", description: "a start Event declaring camunda:exclusive", mutate: startWith({ exclusive: false }), control: startWith({}) },
   {
+    code: "job.priority", description: "a Gateway with a camunda:jobPriority, which the kernel does not evaluate",
+    mutate: gatewayWith({ priorities: { job: { literal: { value: "1" } }, task: null } }), control: gatewayWith({}),
+  },
+  {
     code: "job.retryCycle", description: "an End Event whose camunda:failedJobRetryTimeCycle repeats a calendar period",
     mutate: endWith({ retryCycles: ["R3/P1M"] }), control: endWith({ retryCycles: ["R3/PT1M"] }),
   },

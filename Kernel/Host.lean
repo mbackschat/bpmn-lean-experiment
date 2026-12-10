@@ -78,36 +78,11 @@ structure CorrelatedChannel where
   channel : MessageChannel
   catches : List CorrelatedCatch
 
-/-- What a job definition's jobs do, as CIB's job type and configuration name it (`JobDefinition.xml:164-226`): an
-asynchronous continuation before or after its element (`async-continuation`, configured `async-before` or
-`async-after`), or a Timer's firing (`timer-start-event`, `timer-intermediate-transition`, `timer-transition` and their
-Event Sub-Process kin). -/
-inductive JobDefinitionKind where
-  | asyncBefore
-  | asyncAfter
-  | timer
-  deriving DecidableEq
-
-/-- The activity a job definition sits on: its element, or the Multi-Instance body CIB parses around a looping one
-(`BpmnParse.java:185`, `X#multiInstanceBody`). The kernel stands no job on a looping element (`Element.jobStanding`), so
-no definition it publishes has the body as its subject until a looping element's marks stand jobs. -/
-inductive JobSubject where
-  | element
-  | multiInstanceBody
-  deriving DecidableEq
-
-/-- One job definition of a deployed definition, identified at definition level by its element's public identifier,
-its subject and its kind (S14): CIB's `JobDefinition` without its database identity. -/
-structure JobDefinition where
-  element : ElementId
-  subject : JobSubject
-  kind : JobDefinitionKind
-
 /-- `relations` are the profile's register entries, as provenance a host can show. -/
 structure Capabilities where
   starts : List StartCapability
   correlatedChannels : List CorrelatedChannel
-  jobDefinitions : List JobDefinition
+  jobDefinitions : List JobDefinitionKey
   relations : List String
 
 /-- The job definitions of the root process, in document order and per element its `asyncBefore` job, its `asyncAfter`
@@ -116,10 +91,11 @@ job, then each Timer it declares, a boundary's under the boundary: every positio
 the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
 its own deployed definition. An Event Sub-Process's Timer start is published under the Event Sub-Process, which holds
 its start (`ScopeKind.eventSubProcess`). -/
-def jobDefinitions (program : Program) : List JobDefinition :=
+def jobDefinitions (program : Program) : List JobDefinitionKey :=
   (program.elements.filter fun element => (program.processOf element.header).isNone).flatMap fun element =>
-    let job (id : ElementId) (kind : JobDefinitionKind) : JobDefinition :=
-      { element := program.publicId id, subject := .element, kind }
+    -- No looping element stands a job (`Element.jobStanding`), so no definition has the Multi-Instance body subject yet.
+    let job (id : ElementId) (kind : JobDefinitionKind) : JobDefinitionKey :=
+      { element := (program.publicId id).value, subject := .element, kind }
     let timed (subscription : Subscription) : Bool := subscription.trigger.timer?.isSome
     let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList ++
       (element.scope?.bind fun (_, scope) => scope.kind.start?).toList

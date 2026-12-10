@@ -22,6 +22,7 @@ import {
   type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,
   type ProgramIdentity,
 } from "./types/reference.js";
+import type { JobPriorityOverride } from "./types/jobs.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
 import type { EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger } from "./types/message.js";
@@ -56,6 +57,9 @@ export {
 export { assertNever };
 export type { CorrelationCriterion, DataStoreRef, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
 export { itemRefEquals } from "./types/message.js";
+export {
+  JobDefinitionKind, JobSubject, type JobDefinitionKey, type JobPriorityOverride,
+} from "./types/jobs.js";
 export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {
   DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
@@ -248,6 +252,20 @@ export interface Subscription {
 }
 
 /**
+ * Lean's `Priorities`: an element's or a process's `camunda:jobPriority` (`job`), read on every flow node and process
+ * (`BpmnParse.java:1915`, `:631`), and `camunda:taskPriority` (`task`), read on an external task's element and process
+ * (`BpmnParse.java:2559`, `:632`): a literal or an expression CIB evaluates when it creates the job or task, `null` when
+ * absent. Admission refuses either until priorities are admitted (`job.priority`, `work.taskPriority`).
+ */
+export interface Priorities {
+  readonly job: ValueSource | null;
+  readonly task: ValueSource | null;
+}
+
+/** The empty priorities, every element's and process's without either attribute. */
+export const noPriorities: Priorities = { job: null, task: null };
+
+/**
  * What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
  * (`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
  * intermediate throw's `:1628`, an End's `:3220`, a boundary's `:3281`, a Gateway's `:2069`, `:2086`, `:2101`, `:2155`),
@@ -267,6 +285,8 @@ export interface EventEnvelope {
   readonly retryCycles: readonly string[];
   readonly inputs: readonly Mapping[];
   readonly outputs: readonly Mapping[];
+  /** The Event's or Gateway's `camunda:jobPriority`; admission refuses it (`job.priority`). */
+  readonly priorities: Priorities;
 }
 
 /** `sourceId` as `ElementOrigin.sourceId`: the identifier the author wrote; `id` is unique in the program. */
@@ -436,6 +456,11 @@ export interface Envelope {
   readonly retryCycles: readonly string[];
   /** The element's Standard Loop, beside which `multiInstance` is `null`. */
   readonly standardLoop: StandardLoop | null;
+  /**
+   * The element's `camunda:jobPriority` and, on an external task's element, its `camunda:taskPriority`; admission refuses
+   * both (`job.priority`, `work.taskPriority`).
+   */
+  readonly priorities: Priorities;
 }
 
 // Elements
@@ -599,6 +624,11 @@ export interface CalledProcess {
    * their records (`Subscription.dataOutputs`, `ReceiveWork.dataOutputs`).
    */
   readonly declarations: readonly ItemDecl[];
+  /**
+   * The process's `camunda:jobPriority` and `camunda:taskPriority`, its jobs' and external tasks' fallback; admission
+   * refuses both (`job.priority`, `work.taskPriority`).
+   */
+  readonly priorities: Priorities;
 }
 
 /**
@@ -719,6 +749,13 @@ export interface Program {
   readonly declarations: readonly ItemDecl[];
   /** The source forms CIB refuses deploying that the IL carries nothing else of, in source order. */
   readonly deploymentFacts: readonly DeploymentFact[];
+  /** The root process's priorities, as `CalledProcess.priorities`. */
+  readonly priorities: Priorities;
+  /**
+   * The overriding priorities the population's job-definition command set on the program's job definitions, read before
+   * an element's or a process's when a job is created; admission refuses one (`job.priorityOverride`).
+   */
+  readonly jobPriorityOverrides: readonly JobPriorityOverride[];
 }
 
 // Queries: read-only projections of a `Program`, in this module so that no module beyond the three hubs has more than

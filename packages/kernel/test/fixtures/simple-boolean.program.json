@@ -126,7 +126,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -161,7 +165,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -196,7 +204,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -231,7 +243,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -264,7 +280,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -323,7 +343,11 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "boundaries": []
+            "boundaries": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -382,7 +406,11 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "boundaries": []
+            "boundaries": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -441,7 +469,11 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "boundaries": []
+            "boundaries": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -521,5 +553,10 @@
   "scriptResources": [],
   "retainedExtensions": [],
   "declarations": [],
-  "deploymentFacts": []
+  "deploymentFacts": [],
+  "priorities": {
+    "job": null,
+    "task": null
+  },
+  "jobPriorityOverrides": []
 }

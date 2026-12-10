@@ -30,7 +30,7 @@ const throwing = (id: string): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent: null },
     payload: { role: { throw: { record: { escalation: { payload: { code: "X" } } } } }, placement: "intermediate", incoming: [],
-      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
+      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } },
   },
 });
 
@@ -49,7 +49,7 @@ function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "root
     ? [flow("cf1", "CS", "CG"), flow("cf2", "CG", "CX"), flow("cf3", "CG", "CW"), flow("cf4", "CX", "CE"), flow("cf5", "CW", "CE2")]
     : [flow("cf1", "CS", "CX"), flow("cf2", "CX", "CE")];
   const caught = catcher === "callBoundary" ? [flow("fb", "B", "W"), flow("fw", "W", "E")] : [flow("ch1", "CHS", "CHU"), flow("ch2", "CHU", "CHE")];
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [] }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
     ...caught, ...flows);
   return withOptions(program, catcher === "rootEventSubProcess" ? { ...cib, abnormalScopeEnd: "completesNormally" } : cib);
 }
@@ -88,7 +88,7 @@ function failingAtBusyRoot(env: Json, extra: Json[] = []): Json {
     end("CE"), end("CE2"), scope("CH", eventSubProcess(errorTrigger({ code: "PART_FAILED" }), true)),
     start("CHS", errorTrigger({ code: "PART_FAILED" }), [], "CH"), activity("CHU", userWork(), {}, "CH"), end("CHE", "none", "CH"), ...extra);
   const children = ["CS", "CG", "CT", "CW", "CE", "CE2", "CH", ...extra.map((element) => ((Object.values(element)[0] as Json).header as Json).id as string)];
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [] }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
     flow("cf1", "CS", "CG"), flow("cf2", "CG", "CT"), flow("cf3", "CG", "CW"), flow("cf4", "CT", "CE"), flow("cf5", "CW", "CE2"), flow("ch1", "CHS", "CHU"),
     flow("ch2", "CHU", "CHE"));
   return withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally", errorPathOutputs: "mapped" });
@@ -147,7 +147,7 @@ test("an arrival parked at a called root's join makes the root busy, and a throw
     scope("CH", eventSubProcess(escalationTrigger({ code: "X" }), true)), start("CHS", escalationTrigger({ code: "X" }), [], "CH"),
     activity("CHU", userWork(), {}, "CH"), end("CHE", "none", "CH"));
   const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"),
-    children: ["CS", "CG", "CJ", "CX", "CE", "CH"], variables: [], executable: true, declarations: [] }] },
+    children: ["CS", "CG", "CJ", "CX", "CE", "CH"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
   flow("cf1", "CS", "CG"), flow("cf2", "CG", "CJ"), flow("cf3", "CG", "CX"), flow("cf4", "CX", "CJ"), flow("cf5", "CJ", "CE"),
   flow("ch1", "CHS", "CHU"), flow("ch2", "CHU", "CHE"));
   const outcome = started(withOptions(program, { ...cib, abnormalScopeEnd: "completesNormally" }));
@@ -194,7 +194,7 @@ test("a Call boundary's catch variables are written in the caller, not in the ca
     boundaries: [boundary("B", errorTrigger({ code: "FAIL", codeVariable: "code", messageVariable: "message" }))],
   }))(base()), activity("W", userWork()));
   const called = append(caller, start("CS"), end("CE", { error: { payload: { code: "FAIL", message: { literal: { value: "boom" } } } } }));
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [] }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] },
     flow("fb", "B", "W"), flow("fw", "W", "E"), flow("cf1", "CS", "CE"));
   const outcome = started(withOptions(program, { errorCatchVariables: "eventScope", undeclaredWrite: "atInstanceRoot" }));
   assert.ok(outcome.ok, JSON.stringify(outcome));

@@ -8,6 +8,7 @@
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
+import { priorities } from "./build.js";
 import { indexCompensation } from "./compensation.js";
 import { flowCondition, processDeclarations } from "./data.js";
 import { isEventDefinition, readEvent } from "./events.js";
@@ -346,11 +347,12 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     // Read before the classification check, which refuses what no reading consumed (a condition's `camunda:resource`).
     const flows = ctx.flows.map((flow) => readFlow(ctx, flow));
     const versionTag = ctx.attribute(ctx.rootProcess, "versionTag");
+    const rootPriorities = priorities(ctx, ctx.rootProcess, true);
     const calledProcesses = processes.filter((process) => process !== ctx.rootProcess)
       .sort((left, right) => compareIds(requireId(left), requireId(right)))
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
-        declarations: processDeclarations(process) }));
+        declarations: processDeclarations(process), priorities: priorities(ctx, process, true) }));
     const retainedExtensions = requireClassified({
       definitions: ctx.definitions, consumedBy: ctx.consumedBy, standardReadBy: ctx.standardReadBy, inertAttributes: ctx.inertAttributes,
       extensionNamespaces,
@@ -373,6 +375,9 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       retainedExtensions: retainedExtensions.map((extension) => ({ ...extension, name: { ...extension.name } })),
       declarations: processDeclarations(ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
+      priorities: rootPriorities,
+      // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
+      jobPriorityOverrides: [],
     };
     return { kind: "read", program };
   } catch (error: unknown) {

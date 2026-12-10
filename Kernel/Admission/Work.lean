@@ -85,6 +85,14 @@ def workEnvelope (options : ProfileOptions) (work : Traits) (envelope : Envelope
   else if !envelope.compensationHandlers.isEmpty && !work.compensable then some "activity.compensationHandler"
   else none
 
+/-- An element's or a process's `camunda:jobPriority` and `camunda:taskPriority`, which CIB evaluates when it creates a
+job or an external task (`DefaultJobPriorityProvider.java:38-46`, `DefaultPriorityProvider.java:106-131`), are refused
+while carried (S15): the kernel evaluates no priority, and its job, Timer and effect details hold none yet. -/
+def priorities (carried : Priorities) : Option String :=
+  if carried.job.isSome then some "job.priority"
+  else if carried.task.isSome then some "work.taskPriority"
+  else none
+
 /-- An Activity or Scope compensates through one handler. BPMN 2.0.2 states no limit; CIB keeps one per Activity or
 scope (`BpmnParse.java:913-920`, `:1199-1201`, `:1754`). -/
 def handlerCount (envelope : Envelope) : Option String :=
@@ -94,14 +102,15 @@ def handlerCount (envelope : Envelope) : Option String :=
 `camunda:exclusive` (`BpmnParse.java:4750-4752`), which the kernel does not read and so refuses while carried (AD3), and
 `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`), refused where `admits` does not read it
 (`Admission.Subscriptions.retryCycleAdmitted`, which `Kernel.AdmissionRegistry` passes, as no admission module imports
-another); a second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first. -/
+another); a second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first; then a
+priority, which the kernel neither evaluates nor publishes yet (`priorities`). -/
 def jobs (admits : String → Bool) (envelope : Envelope) : Option String :=
   let loopExclusive := (envelope.multiInstance.bind (·.exclusive)).isSome
   let cycles := [envelope.retryCycles, (envelope.multiInstance.map (·.retryCycles)).getD []]
   if cycles.any (·.length > 1) then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome || loopExclusive then some "job.exclusive"
   else if cycles.any (·.any (!admits ·)) then some "job.retryCycle"
-  else none
+  else priorities envelope.priorities
 
 /-- The first position of the element whose mark no job stands for (`marks` in `Kernel.State.Crossing`), except, where
 `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the job (`Element.effectHost`), and a
@@ -159,6 +168,7 @@ def eventEnvelope (admits : String → Bool) (asynchronous : String) (finish : B
   else if envelope.retryCycles.length > 1 then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome then some "job.exclusive"
   else if envelope.retryCycles.any (!admits ·) then some "job.retryCycle"
+  else if let some code := priorities envelope.priorities then some code
   else if envelope.asyncBefore || envelope.asyncAfter then some asynchronous
   else none
 
