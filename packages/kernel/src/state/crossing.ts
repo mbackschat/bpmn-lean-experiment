@@ -13,51 +13,69 @@ import {
 } from "../state.js";
 
 /**
- * Lean's `marks`: the `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses: a
- * Multi-Instance Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
- * `BpmnParse#parseMultiInstanceLoopCharacteristics`). A mark a job stands for (PLAN:J design D) is none, as the job's run
- * is a transaction of its own; an element with no incoming flow begins without a job, and one with no outgoing flow
- * leaves none, so their marks stay.
+ * Lean's `BoundaryMarks`: what a transaction boundary does to an occurrence: its `asyncBefore` (`before`) and
+ * `asyncAfter` (`after`) marks no job stands for, and whether it is an instance its Multi-Instance body's job begins
+ * (`bodyJob`).
  */
-export function marks(program: Program, key: OccurrenceKey): readonly [boolean, boolean] {
-  const found = programElement(program, key.element);
-  const envelope = found === null ? null : elementEnvelope(found);
-  // A job's anchor carries no asynchronous mark of its element.
-  if (found === null || envelope === null || activationRoleIsJob(key.role)) return [false, false];
-  // CIB skips loop marks on a compensation handler (`BpmnParse.java:2416`); admission refuses a Multi-Instance handler.
-  const loop = activationRoleIsElement(key.role) ? envelope.multiInstance : null;
-  if (loop !== null) return [loop.asyncBefore, loop.asyncAfter];
-  // Only a looping element has a body; a body key naming another names no mark.
-  if (!activationRoleIsElement(key.role)) {
-    return envelope.multiInstance === null ? [false, false] : [envelope.asyncBefore, envelope.asyncAfter];
-  }
-  return [
-    envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
-    envelope.asyncAfter && !(elementJobAfter(found) && elementOutgoing(found).length > 0),
-  ];
+export interface BoundaryMarks {
+  readonly before: boolean;
+  readonly after: boolean;
+  readonly bodyJob: boolean;
 }
 
+const untouched: BoundaryMarks = { before: false, after: false, bodyJob: false };
+
 /**
- * Lean's `bodyJobInstance`: whether the occurrence `key` is an instance of a Multi-Instance body marked `asyncBefore`
- * whose loop marks no instance `asyncBefore`: CIB begins the body and its instances in the body's job, which runs the
- * instance's delegate and fails when it fails (`ExecuteJobHelper.java:56-64`). The kernel crosses the body's mark, so
+ * Lean's `boundaryMarks`: the one reading of the occurrence `key`'s boundaries by its role and its element's loop
+ * (guard 18's single dispatch owner). The marks its closure crosses: a Multi-Instance Activity's envelope marks its body,
+ * and its loop characteristics mark each instance (CIB-EXT-0027, `BpmnParse#parseMultiInstanceLoopCharacteristics`). A
+ * mark a job stands for (PLAN:J design D) is none, as the job's run is a transaction of its own; an element with no
+ * incoming flow begins without a job, and one with no outgoing flow leaves none, so their marks stay. An instance's
+ * `bodyJob`: its body is marked `asyncBefore` and its loop marks no instance `asyncBefore`, so CIB begins the body and its
+ * instances in the body's job, which runs the instance's delegate and fails when it fails (`ExecuteJobHelper.java:56-64`);
  * such an instance's effect records no issuer (`behind`) and its failure is `unsupported` (`effectResult` in
  * `feature/work.ts`, PLAN:J's body job).
  */
-export function bodyJobInstance(program: Program, key: OccurrenceKey): boolean {
+export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMarks {
   const found = programElement(program, key.element);
   const envelope = found === null ? null : elementEnvelope(found);
-  if (envelope === null || !activationRoleIsElement(key.role) || envelope.multiInstance === null) return false;
-  return envelope.asyncBefore && !envelope.multiInstance.asyncBefore;
+  // A job's anchor carries no asynchronous mark of its element.
+  if (found === null || envelope === null || activationRoleIsJob(key.role)) return untouched;
+  const loop = envelope.multiInstance;
+  if (!activationRoleIsElement(key.role)) {
+    // Only a looping element has a body; a body key naming another names no mark.
+    return loop === null ? untouched : { before: envelope.asyncBefore, after: envelope.asyncAfter, bodyJob: false };
+  }
+  // CIB skips loop marks on a compensation handler (`BpmnParse.java:2416`); admission refuses a Multi-Instance handler.
+  if (loop !== null) {
+    return { before: loop.asyncBefore, after: loop.asyncAfter, bodyJob: envelope.asyncBefore && !loop.asyncBefore };
+  }
+  return {
+    before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
+    after: envelope.asyncAfter && !(elementJobAfter(found) && elementOutgoing(found).length > 0),
+    bodyJob: false,
+  };
+}
+
+/** Lean's `marks`: the `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses. */
+export function marks(program: Program, key: OccurrenceKey): readonly [boolean, boolean] {
+  const read = boundaryMarks(program, key);
+  return [read.before, read.after];
+}
+
+/** Lean's `bodyJobInstance`: whether the occurrence `key` is an instance its Multi-Instance body's job begins. */
+export function bodyJobInstance(program: Program, key: OccurrenceKey): boolean {
+  return boundaryMarks(program, key).bodyJob;
 }
 
 /**
- * Lean's `behind`: whether the occurrence `key` runs past an `asyncBefore` boundary that begins it: its own mark
- * (`marks`), or its body's when it is an instance (`bodyJobInstance`). An effect it opens records no issuer
- * (`recordedIssuer`), as CIB's job runs unauthenticated (`ExecuteJobsCmd.java:92-101`).
+ * Lean's `behind`: whether the occurrence `key` runs past an `asyncBefore` boundary that begins it: its own mark, or its
+ * body's when it is an instance its body's job begins. An effect it opens records no issuer (`recordedIssuer`), as CIB's
+ * job runs unauthenticated (`ExecuteJobsCmd.java:92-101`).
  */
 export function behind(program: Program, key: OccurrenceKey): boolean {
-  return marks(program, key)[0] || bodyJobInstance(program, key);
+  const read = boundaryMarks(program, key);
+  return read.before || read.bodyJob;
 }
 
 /**
