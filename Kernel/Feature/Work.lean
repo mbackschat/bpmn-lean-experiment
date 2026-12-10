@@ -448,6 +448,8 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
       | some (retries, dueMs) =>
       let detail := { detail with retries := some retries, dueMs := dueMs.or detail.dueMs }
       if retries != 0 then .ok (state.rekindItem item.id (.effect detail)) else
+      -- dynamic-only(mechanism PLAN:P2): the message is the host's input, known only with the failure it reports
+      if !message.all causeWithinBound then .error (.unsupported "incident-cause-bound") else
       let effect := { detail with failures := detail.failures + 1 }
       .ok (state.rekindItem item.id
         (.incident { subject := .effect effect, generation := effect.failures

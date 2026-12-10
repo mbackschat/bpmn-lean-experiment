@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 117 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 118 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2502,6 +2502,16 @@ CIB Seven `2.2.0` reads a script's text from a resource when a Script Task, a `c
 The reader receives the deployment's resources beside the BPMN bytes (`KernelSource.resources`, each a name, exact bytes and their SHA-256) and carries each one a script site names under `deployment://` in `Program.scriptResources`: its name, digest and UTF-8 text, so the bytes enter at import, admission keeps refusing and no evaluation reads them. A name no deployed resource carries binds none, as CIB deploys it. The reader refuses bytes that do not match their digest or two resources of one name (`source.identityMismatch`), a resource beyond the source size bound (`source.tooLarge`), and bytes that are not UTF-8 (`source.encoding`) rather than reproduce Java's replacement; a class-path name has no bytes the deployment carries, so a class-path script stays refused for good unless a host binds class-path resources, and a dynamic name has no single resource to bind. No Product 2 deployment route passes resources yet: Product 2 deploys one BPMN document, so a deployment resource reaches the reader only through `KernelSource.resources` until the platform's deployment intake carries them (a P1 surface choice). The census models (2026-12-10: 964 retained and 109 third-party) name one resource, a class-path name of an XSLT Script Task in a third-party example.
 
 **Evidence:** The cited source (**H**: read from the source; no probe). The reader cases in `packages/bpmn-source/test/kernel-reader-script-resources.test.ts`; the `work.script.resource` row with a carried resource in `packages/kernel/test/admission-refusals-work.test.ts`.
+
+### CIB-LIM-0171 — an incident cause past 666 UTF-16 units is `unsupported`; the cause and a Message wait's resolved name are published but not claimed
+
+**Status:** Profile limitation under `TechnicalFailure.incident`; not a deviation; `unsupported` `incident-cause-bound`, a forward-compatible restriction
+
+CIB Seven `2.2.0` keeps a failed job's exception message, and an external task's error message, to its first 666 Java `char`s (`StringUtil.java:47,178`, `JobEntity.java:523`, `ExternalTaskEntity.java:67,306`) and makes it the `failedJob` incident's message. The kernel keeps the message a host reports with an effect's last failure as the incident's `cause` and publishes it in the incident's detail; a message past 666 UTF-16 code units is answered `unsupported` where the incident would open (`Hooks.causeWithinBound`), since cutting it as CIB does may split a surrogate pair, which no kernel text can hold. A Message wait publishes the name its subscription resolved (`messageName`, under CIB-LIM-0022's addresses, at most 255 characters by CIB-LIM-0142), CIB's `EventSubscription.getEventName`. A job's or a Timer's incident publishes no cause: its failure is the model's own, whose Java exception text the kernel does not model. The CIB runner projects neither the incident message nor a Message subscription's event name, so both members are `not-claimed` in the [observation policy](CIB-OBSERVATION-POLICY.md) and dropped at the CIB boundary until a runner change and a re-answer of the affected evidence claim them.
+
+**Evidence:** The cited pinned source; `packages/kernel/test/work-effect-incident.test.ts`, "an incident publishes its cause, and a cause past CIB's 666 UTF-16 units is unsupported", and `packages/kernel/test/event-expression-results.test.ts`, "a Message wait publishes the name its subscription resolved, and none where names describe", both kernels.
+
+**Boundary:** An effect incident's message and a Message wait's resolved name. Trimming a longer message as CIB does is outside the claim.
 
 ## Extension register
 

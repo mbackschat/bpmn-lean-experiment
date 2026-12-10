@@ -99,7 +99,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
-  behind, ctxNestedInJob, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, type Ctx,
+  behind, causeWithinBound, ctxNestedInJob, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
@@ -824,6 +824,8 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
       const [retries, dueMs] = run;
       const next = { ...detail, retries, dueMs: dueMs ?? detail.dueMs };
       if (retries !== 0) return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: next }));
+      // dynamic-only(mechanism PLAN:P2): the message is the host's input, known only with the failure it reports
+      if (message !== null && !causeWithinBound(message)) return failed(FailureTag.Unsupported, "incident-cause-bound");
       const effect = { ...next, failures: detail.failures + 1 };
       const cancellable = ctx.program.options.incidentProcessCancellation;
       return committed(rekindItem(state, item.id, {

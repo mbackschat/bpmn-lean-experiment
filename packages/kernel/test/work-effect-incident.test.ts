@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import { activity, base, serviceWork, task, withOptions, wired } from "./admission-refusal-support.ts";
@@ -112,4 +112,25 @@ test("an incident keeps the message its host reported with the technical failure
   };
   assert.equal(causeOf(run(start, fail, fail, { ...fail, outcome: { kind: "technicalFailure", message: "connection refused" } })), "connection refused");
   assert.equal(causeOf(run(start, ...exhausted)), null);
+});
+
+/** The last command's outcome and `T`'s published detail after three failures, the last reporting `message`. */
+function published(message?: string): unknown {
+  const json = wired(withOptions(task(activity("T", serviceWork()))(base()), { technicalFailure: "incident", incidentProcessCancellation: true }));
+  const last = { ...fail, outcome: message === undefined ? { kind: "technicalFailure" } : { kind: "technicalFailure", message } };
+  const stimuli = [start, fail, fail, last].map((stimulus, index) => ({ commandId: `c${index}`, ...stimulus }));
+  const trace = (runScenario(json, { kind: "scenario", id: "incident-cause", stimuli }) as { trace: Record<string, unknown>[] }).trace;
+  const command = trace.findLast((entry) => entry["kind"] === "command")!;
+  const state = trace.findLast((entry) => entry["kind"] === "state")!;
+  const waits = (state["openWaits"] as Record<string, unknown>[]).filter((wait) => (wait["id"] as Record<string, unknown>)["elementId"] === "T");
+  return [command["outcome"], command["code"] ?? null, (waits[0]?.["detail"] as Record<string, unknown> | undefined)?.["cause"] ?? null];
+}
+
+test("an incident publishes its cause, and a cause past CIB's 666 UTF-16 units is unsupported", () => {
+  assert.deepEqual(published("connection refused"), ["committed", null, "connection refused"]);
+  assert.deepEqual(published(), ["committed", null, null]);
+  assert.deepEqual(published("x".repeat(666)), ["committed", null, "x".repeat(666)]);
+  assert.deepEqual(published("😀".repeat(333)), ["committed", null, "😀".repeat(333)]);
+  assert.equal((published("x".repeat(667)) as unknown[])[1], "incident-cause-bound");
+  assert.equal((published(`${"😀".repeat(333)}x`) as unknown[])[1], "incident-cause-bound", "two UTF-16 units per astral character");
 });

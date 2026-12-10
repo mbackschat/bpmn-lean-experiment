@@ -97,12 +97,14 @@ def subjectFields : IncidentSubject → List (String × Json)
   | .effect effect => [("effect", Json.mkObj (effectFields effect))]
 
 /-- An open incident's record (`WaitView.openIncident?`), built alike for an incident item and for a job or a Timer
-whose incident is open, which publishes its job under `job` and its Timer under `timer`: what failed, the generation
-and whether it publishes `cancelIncidentProcess`. -/
+whose incident is open, which publishes its job under `job` and its Timer under `timer`: what failed, the generation,
+whether it publishes `cancelIncidentProcess` and, when its host reported one, the failure's message as `cause`. A job's
+or a Timer's incident has none: its failure is the model's own, whose Java exception text the kernel does not model. -/
 def incidentFields (view : WaitView) (generation : Nat) (cancellable : Bool) : List (String × Json) :=
   ((view.incident.map (subjectFields ·.subject)) <|> (view.job.map fun job => [("job", Json.mkObj (jobFields job))]) <|>
     (view.timer.map fun timer => [("timer", Json.mkObj (timerFields timer.deadlineMs timer.recurrence))])).getD [] ++
-    [("generation", toJson generation), ("cancellable", toJson cancellable)]
+    [("generation", toJson generation), ("cancellable", toJson cancellable)] ++
+    ((view.incident.bind (·.cause)).map fun cause => ("cause", Json.str cause)).toList
 
 def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
   [("name", nullable task.name Json.str)] ++ (task.description.map fun text => ("description", Json.str text)).toList ++
@@ -126,8 +128,10 @@ def detail (view : WaitView) : Option (String × List (String × Json)) :=
   (view.conditional.map fun condition => ("conditional", [("variableName", nullable condition.variableName Json.str),
     ("variableEvents", toJson condition.variableEvents), ("lastValue", nullable condition.lastValue toJson)])) <|>
   (view.deadlineMs.map fun deadline => ("timer", timerFields deadline view.recurrence)) <|>
+  -- The resolved name is `messageName`, not `name`: the observation policy classifies a path for every kind writing it.
   (view.channel.map fun channel => ("message", [("channel", Codec.channelToJson channel),
-    ("payload", toJson view.payload), ("criteria", toJson view.criteria)]))
+    ("payload", toJson view.payload), ("criteria", toJson view.criteria)] ++
+    (view.name.map fun name => ("messageName", Json.str name)).toList))
 
 /-- One rendered open wait with the key of the canonical order. -/
 structure PublishedWait where

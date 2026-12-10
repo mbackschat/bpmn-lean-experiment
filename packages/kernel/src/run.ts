@@ -174,13 +174,16 @@ function subjectFields(subject: IncidentSubject): Record<string, JsonValue> {
 /**
  * Lean's `incidentFields`: an open incident's record (`openIncident`), built alike for an incident item and for a job or
  * a Timer whose incident is open, which publishes its job under `job` and its Timer under `timer`: what failed, the
- * generation and whether it publishes `cancelIncidentProcess`.
+ * generation, whether it publishes `cancelIncidentProcess` and, when its host reported one, the failure's message as
+ * `cause`. A job's or a Timer's incident has none: its failure is the model's own, whose Java exception text the kernel
+ * does not model.
  */
 function incidentFields(view: WaitView, generation: number, cancellable: boolean): Record<string, JsonValue> {
   const subject = view.incident !== null ? subjectFields(view.incident.subject)
     : view.job !== null ? { job: jobFields(view.job) }
     : view.timer !== null ? { timer: timerFields(view.timer.deadlineMs, view.timer.recurrence) } : {};
-  return { ...subject, generation, cancellable };
+  const cause = view.incident?.cause ?? null;
+  return { ...subject, generation, cancellable, ...(cause === null ? {} : { cause }) };
 }
 
 /** A wait's detail kind and fields, read from the one view field its kind sets (`openKindView`). */
@@ -201,7 +204,11 @@ function detail(view: WaitView): readonly [string, Record<string, JsonValue>] | 
   }
   if (view.deadlineMs !== null) return ["timer", timerFields(view.deadlineMs, view.recurrence)];
   if (view.channel !== null) {
-    return ["message", { channel: channelToJson(view.channel), payload: view.payload, criteria: [...view.criteria] }];
+    // The resolved name is `messageName`, not `name`: the observation policy classifies a path for every kind writing it.
+    return ["message", {
+      channel: channelToJson(view.channel), payload: view.payload, criteria: [...view.criteria],
+      ...(view.name === null ? {} : { messageName: view.name }),
+    }];
   }
   return null;
 }

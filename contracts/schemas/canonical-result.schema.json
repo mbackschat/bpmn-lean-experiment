@@ -727,6 +727,10 @@
           "items": {
             "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
           }
+        },
+        "messageName": {
+          "description": "Present exactly when the subscription resolved its Message name as it opened, under a profile whose Message names are addresses (CIB-LIM-0022), at most 255 characters (CIB-LIM-0142).",
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
         }
       }
     },
@@ -1058,6 +1062,10 @@
         },
         "cancellable": {
           "type": "boolean"
+        },
+        "cause": {
+          "description": "Present exactly when the failed effect's host reported a message with its last failure, CIB's incident message, at most 666 UTF-16 code units (CIB-LIM-0171).",
+          "type": "string"
         }
       },
       "oneOf": [

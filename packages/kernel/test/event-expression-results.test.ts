@@ -80,3 +80,16 @@ for (const row of rows) {
     assert.deepEqual(startOutcome(row.program, row.variables ?? []), [["committed", null], [...row.expect]]);
   });
 }
+
+/** The published detail of `T`'s open wait after the Start. */
+function waitDetail(program: Json, variables: ReadonlyArray<[string, Json]>): Json {
+  const stimuli = [{ kind: "start", commandId: "start", instanceId: "I", variables: variables.map(([name, value]) => ({ name, value })) }];
+  const { trace } = runScenario(wired(program), { kind: "scenario", id: "site", profile: "p", stimuli }) as { trace: Json[] };
+  const state = trace.findLast((entry) => entry["kind"] === "state")!;
+  return (state["openWaits"] as Json[]).find((wait) => (wait["id"] as Json)["elementId"] === "T")!["detail"] as Json;
+}
+
+test("a Message wait publishes the name its subscription resolved, and none where names describe", () => {
+  assert.equal(waitDetail(messageCatch(read("x")), [["x", str("Order-42")]])["messageName"], "Order-42");
+  assert.equal("messageName" in waitDetail(catching(message(channel())), []), false);
+});

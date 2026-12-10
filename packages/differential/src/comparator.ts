@@ -154,8 +154,8 @@ const unobservedValueMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new 
  * subscription does not expose; and an incident's Timer subject, which no projected wait has.
  */
 const unobservedDetailMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
-  ["effect", ["arguments", "send"]], ["signal", ["signalRef"]], ["message", ["criteria"]], ["conditional", ["lastValue"]],
-  ["incident", ["timer"]],
+  ["effect", ["arguments", "send"]], ["signal", ["signalRef"]], ["message", ["criteria", "messageName"]],
+  ["conditional", ["lastValue"]], ["incident", ["timer", "cause"]],
 ]);
 
 /** A value tree, at every depth, without the members of each value its kind lists in `unobservedValueMembers`. */

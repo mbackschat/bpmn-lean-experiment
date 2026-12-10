@@ -99,6 +99,7 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.channel.messageId` | `adapter-decided` | ID of the referenced Message, else the Operation's in-Message, absent from the unspecified arm: read from the deployed model; CIB's subscription API exposes only the event name (`CIB-OP-0005`) |
 | `openWaits[].detail.payload` | `adapter-decided` | Message: `CibSevenOpenWaitProjector.writesPayload` is true when the catching element declares a data output association in the deployed model; Signal and addressless Receive Task: constant `false`; no CIB fact in any arm |
 | `openWaits[].detail.criteria` | `not-claimed` | The runner writes the empty list; CIB's subscription exposes no correlation criteria |
+| `openWaits[].detail.messageName` | `not-claimed` | The runner omits it: `EventSubscription.getEventName` holds the resolved name, which the runner does not yet project for a Message wait, so retained evidence carries none (CIB-LIM-0171) |
 | `openWaits[].detail.variableName` | `adapter-derived` | `camunda:variableName` of the deployed model's conditional event definition (`CibSevenOpenWaitProjector.conditionalDetail`) |
 | `openWaits[].detail.variableEvents` | `adapter-derived` | `camunda:variableEvents` list of the deployed model's conditional event definition (`CibSevenOpenWaitProjector.conditionalDetail`) |
 | `openWaits[].detail.lastValue` | `not-claimed` | The runner writes null; CIB exposes no last evaluated condition value |
@@ -185,6 +186,7 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.timer.recurrence.remaining` | `adapter-derived` | The failed Timer's remaining repetitions, as `openWaits[].detail.recurrence.remaining` counts them over the chain's earlier firings ([CIB-OP-0018](CIB-BPMN-RELATION-REGISTER.md#cib-op-0018--cib-attached-subscriptions-numbered-by-counting-the-kernels-reservations)); a failure is no firing (`CibSevenOccurrences.timerFailed`) |
 | `openWaits[].detail.generation` | `adapter-derived` | The count of distinct public failed-job incidents seen for the job in this scenario (`CibSevenOpenWaitProjector.projectEffect`), not an engine field |
 | `openWaits[].detail.cancellable` | `adapter-decided` | The scenario's declared `incidents.cancellable` option (`ScenarioProtocol.Options.incidentsCancellable`), passed through by `CibSevenOpenWaitProjector.projectEffect`; no CIB fact |
+| `openWaits[].detail.cause` | `not-claimed` | The runner omits it: `Incident.getIncidentMessage` holds the failed job's exception message, which the runner does not yet project, so retained evidence carries none (CIB-LIM-0171) |
 | `failure` | `not-claimed` | `CibSevenStateProjector.observe` passes a null failure, and `status` never projects `failed` |
 | `failure.code` | `not-claimed` | Instance-failure code; `CibSevenStateProjector.observe` passes a null failure, and `status` never projects `failed` |
 | `failure.message` | `not-claimed` | Instance-failure message; `CibSevenStateProjector.observe` passes a null failure, and `status` never projects `failed` |

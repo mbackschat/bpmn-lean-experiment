@@ -526,6 +526,19 @@ export function nameWithinBound(text: string): boolean {
 }
 
 /**
+ * Lean's `incidentCauseUnits`: the UTF-16 code units of an incident's cause at most. CIB keeps a failed job's or external
+ * task's message to its first 666 Java `char`s (`StringUtil.java:47,178`, `JobEntity.java:523`,
+ * `ExternalTaskEntity.java:67,306`), and the kernel, which cannot cut a text inside a surrogate pair, answers a longer
+ * one `unsupported` (`incident-cause-bound`, CIB-LIM-0171) rather than keep a prefix.
+ */
+export const incidentCauseUnits = 666;
+
+/** Lean's `causeWithinBound`: a JavaScript string's length counts UTF-16 units, as Java's `String.length` does. */
+export function causeWithinBound(text: string): boolean {
+  return text.length <= incidentCauseUnits;
+}
+
+/**
  * Lean's `lowered`: one retry fewer than `retries`, the profile's `defaultJobRetries` before a first failure: what one
  * failed run of a job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident
  * opens at none.
