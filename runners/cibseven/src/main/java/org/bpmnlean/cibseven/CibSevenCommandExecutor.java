@@ -36,6 +36,10 @@ import org.bpmnlean.cibseven.ScenarioProtocol.UnspecifiedMessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.UserTaskDetail;
 import org.cibseven.bpm.engine.MismatchingMessageCorrelationException;
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.impl.ProcessEngineImpl;
+import org.cibseven.bpm.engine.impl.bpmn.parser.DefaultFailedJobParseListener;
+import org.cibseven.bpm.engine.impl.bpmn.parser.FailedJobRetryConfiguration;
+import org.cibseven.bpm.engine.impl.persistence.entity.JobEntity;
 import org.cibseven.bpm.engine.impl.util.ClockUtil;
 import org.cibseven.bpm.engine.runtime.MessageCorrelationResult;
 
@@ -489,12 +493,37 @@ final class CibSevenCommandExecutor {
   }
 
   /**
-   * Whether a failed run lowered the job's retries as CIB's `DefaultJobRetryCmd` does (`DefaultJobRetryCmd.java:94-123`):
-   * by one, or, on the job's first failure (no exception recorded before it) under a `camunda:failedJobRetryTimeCycle`,
-   * from the cycle's retries, which the model states and the canonical comparison holds the kernel's answer against.
+   * Whether a failed run lowered the job's retries exactly as CIB's `DefaultJobRetryCmd` does
+   * (`DefaultJobRetryCmd.java:94-123`): by one, or, on the job's first failure (no exception recorded before it) under a
+   * `camunda:failedJobRetryTimeCycle`, to the cycle's retries less one, read from CIB's parsed configuration of the job's
+   * activity (`DefaultFailedJobParseListener.FAILED_JOB_CONFIGURATION`).
    */
-  private static boolean lowered(org.cibseven.bpm.engine.runtime.Job failed, int before, boolean first) {
-    return failed != null && (failed.getRetries() == before - 1 || first && failed.getRetries() >= 0);
+  private boolean lowered(org.cibseven.bpm.engine.runtime.Job failed, int before, boolean first) {
+    return failed != null && decremented(failed.getRetries(), before, first, cycleRetries(failed));
+  }
+
+  /** The retries a failed run leaves, as `DefaultJobRetryCmd` sets them, against the run's `retries`. */
+  static boolean decremented(Integer retries, int before, boolean first, Integer cycleRetries) {
+    return retries != null && retries == (first && cycleRetries != null ? cycleRetries : before) - 1;
+  }
+
+  /** The retries of the retry cycle CIB parsed for the job's activity, or null when it has none. */
+  private Integer cycleRetries(org.cibseven.bpm.engine.runtime.Job job) {
+    var configuration = ((ProcessEngineImpl) engine).getProcessEngineConfiguration().getCommandExecutorTxRequired()
+        .execute(context -> {
+          var definition = context.getProcessEngineConfiguration().getDeploymentCache()
+              .findDeployedProcessDefinitionById(job.getProcessDefinitionId());
+          var activity = definition.findActivity(((JobEntity) job).getActivityId());
+          return activity == null ? null
+              : activity.getProperties().get(DefaultFailedJobParseListener.FAILED_JOB_CONFIGURATION);
+        });
+    if (configuration == null) {
+      return null;
+    }
+    if (configuration.getExpression() != null) {
+      throw new IllegalStateException("A retry cycle expression has no count the runner can check");
+    }
+    return configuration.getRetries();
   }
 
   /** A failed job without retries left carries exactly one failed-job incident, and one with retries left none. */
