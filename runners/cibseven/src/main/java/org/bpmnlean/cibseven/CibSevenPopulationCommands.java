@@ -73,6 +73,7 @@ final class CibSevenPopulationCommands {
   private record Waiting(String engineInstance, ProjectedWait projected) {}
 
   private final ProcessEngine engine;
+  private final CibSevenJobRuns jobRuns;
   private final CibSevenPopulationRegistry registry;
   private final CibSevenStateProjector projector;
   private final CibSevenStarts starts;
@@ -83,6 +84,7 @@ final class CibSevenPopulationCommands {
 
   CibSevenPopulationCommands(
       ProcessEngine engine,
+      CibSevenJobRuns jobRuns,
       CibSevenPopulationRegistry registry,
       CibSevenStateProjector projector,
       CibSevenStarts starts,
@@ -90,6 +92,7 @@ final class CibSevenPopulationCommands {
       Date logicalEpoch,
       Map<String, String> roots) {
     this.engine = engine;
+    this.jobRuns = jobRuns;
     this.registry = registry;
     this.projector = projector;
     this.starts = starts;
@@ -290,7 +293,7 @@ final class CibSevenPopulationCommands {
       return Answer.of(REJECTED);
     }
     var before = starts.rootInstances();
-    CibSevenAuthentication.executeJob(engine, jobs.getFirst().getId());
+    jobRuns.execute(jobs.getFirst().getId());
     var started = starts.startedSince(before).stream()
         .filter(instance -> timer.startEvent().equals(instance.getStartActivityId()))
         .toList();

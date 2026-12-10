@@ -51,6 +51,7 @@ final class CibSevenCommandExecutor {
   private static final int MAX_RELEASES = 1000;
 
   private final ProcessEngine engine;
+  private final CibSevenJobRuns jobs;
   private final CibSevenStateProjector projector;
   private final CibSevenScriptedEffect effects;
   private final CibEffectExecutionSchedule schedule;
@@ -60,12 +61,14 @@ final class CibSevenCommandExecutor {
 
   CibSevenCommandExecutor(
       ProcessEngine engine,
+      CibSevenJobRuns jobs,
       CibSevenStateProjector projector,
       CibSevenScriptedEffect effects,
       CibEffectExecutionSchedule schedule,
       ScenarioProtocol.Options options,
       Date logicalEpoch) {
     this.engine = engine;
+    this.jobs = jobs;
     this.projector = projector;
     this.effects = effects;
     this.schedule = schedule;
@@ -91,7 +94,7 @@ final class CibSevenCommandExecutor {
         throw new IllegalStateException("More than " + MAX_RELEASES + " crossed marks' jobs in one command");
       }
       try {
-        CibSevenAuthentication.executeJob(engine, crossed.getFirst());
+        jobs.execute(crossed.getFirst());
       } catch (RuntimeException failed) {
         throw new IllegalStateException(
             "The released job " + crossed.getFirst() + " of a crossed mark failed (CIB-LIM-0139)", failed);
@@ -323,7 +326,7 @@ final class CibSevenCommandExecutor {
     var retries = unfired.getRetries();
     var first = unfired.getExceptionMessage() == null;
     try {
-      CibSevenAuthentication.executeJob(engine, job.jobId());
+      jobs.execute(job.jobId());
     } catch (RuntimeException failure) {
       CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
       // Without the profile's incident creation the failing job's lifecycle is not CIB-EXT-0026's, so the scenario
@@ -362,7 +365,7 @@ final class CibSevenCommandExecutor {
     var before = unrun.getRetries();
     var first = unrun.getExceptionMessage() == null;
     try {
-      CibSevenAuthentication.executeJob(engine, job.jobId());
+      jobs.execute(job.jobId());
     } catch (RuntimeException failure) {
       CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
       if (!incidentsEnabled) {
@@ -435,37 +438,28 @@ final class CibSevenCommandExecutor {
 
   private Long executeToCompletion(JobHandle job, int initialRetries, boolean first) {
     var management = engine.getManagementService();
-    Long retriesAfterFirstFailure = null;
     try {
-      CibSevenAuthentication.executeJob(engine, job.jobId());
+      jobs.execute(job.jobId());
     } catch (RuntimeException failure) {
-      if (schedule != CibEffectExecutionSchedule.FAIL_AFTER_MUTATION_ONCE) {
-        // The continuation a delivered result reaches failed inside the job, which CIB retains with one retry fewer:
-        // CIB-EXT-0026's reading, one failed run as a technical failure's, whose incident opens at zero.
-        CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
-        // Without the profile's incident creation the failing job's lifecycle is not CIB-EXT-0026's, so the scenario
-        // must declare it rather than answer a rollback no cibseven profile selects.
-        if (!incidentsEnabled) {
-          throw new IllegalStateException("A delivered result's failing continuation needs the scenario's options.incidents", failure);
-        }
-        var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
-        if (!lowered(failed, initialRetries, first)) {
-          throw failure;
-        }
-        requireIncidentAtZero(job, failed.getRetries());
-        return (long) failed.getRetries();
+      // The continuation a delivered result reaches failed inside the job, which CIB retains with one retry fewer:
+      // CIB-EXT-0026's reading, one failed run as a technical failure's, whose incident opens at zero.
+      CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+      // Without the profile's incident creation the failing job's lifecycle is not CIB-EXT-0026's, so the scenario
+      // must declare it rather than answer a rollback no cibseven profile selects.
+      if (!incidentsEnabled) {
+        throw new IllegalStateException("A delivered result's failing continuation needs the scenario's options.incidents", failure);
       }
       var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
       if (!lowered(failed, initialRetries, first)) {
-        throw new IllegalStateException("CIB did not retain and decrement the failed Service Task job", failure);
+        throw failure;
       }
-      retriesAfterFirstFailure = (long) failed.getRetries();
-      CibSevenAuthentication.executeJob(engine, job.jobId());
+      requireIncidentAtZero(job, failed.getRetries());
+      return (long) failed.getRetries();
     }
     if (management.createJobQuery().jobId(job.jobId()).count() != 0) {
       throw new IllegalStateException("CIB retained the Service Task job after its result");
     }
-    return retriesAfterFirstFailure;
+    return null;
   }
 
   /**
@@ -476,7 +470,7 @@ final class CibSevenCommandExecutor {
   private Long failOnce(JobHandle job, int before, boolean first) {
     var management = engine.getManagementService();
     try {
-      CibSevenAuthentication.executeJob(engine, job.jobId());
+      jobs.execute(job.jobId());
     } catch (RuntimeException expected) {
       CibSevenEngineScenarioRunner.requireNoIntegrityViolation(expected);
       var failed = management.createJobQuery().jobId(job.jobId()).singleResult();

@@ -54,7 +54,6 @@ final class CibSevenScriptedEffect {
    * `BeansResolverFactory.java:34-44`), so a token bound for one scenario resolves in no later one.
    */
   private final Map<Object, Object> beans = new HashMap<>();
-  private CibEffectExecutionSchedule schedule = CibEffectExecutionSchedule.PLAIN_SUCCESS;
   private List<EffectResult> pending = new ArrayList<>();
   private final List<String> consumed = new ArrayList<>();
   private final List<MappingExecutionSnapshot> mappings = new ArrayList<>();
@@ -63,7 +62,6 @@ final class CibSevenScriptedEffect {
   private String currentCommandId;
   private int invocations;
   private int mutations;
-  private int failedOnce;
 
   CibSevenScriptedEffect() {
     bind(CibSevenEffectBindings.BUILT_IN);
@@ -82,8 +80,7 @@ final class CibSevenScriptedEffect {
     }
   }
 
-  void beginScenario(CibEffectExecutionSchedule nextSchedule, List<EffectResult> results) {
-    schedule = nextSchedule;
+  void beginScenario(List<EffectResult> results) {
     pending = new ArrayList<>(results);
     consumed.clear();
     mappings.clear();
@@ -91,7 +88,6 @@ final class CibSevenScriptedEffect {
     currentCommandId = null;
     invocations = 0;
     mutations = 0;
-    failedOnce = 0;
   }
 
   void beginCommand(String commandId) {
@@ -153,10 +149,6 @@ final class CibSevenScriptedEffect {
     if (armed != null && execution.getCurrentActivityId().equals(armedElement)) {
       invocations += 1;
       mutations = 1;
-      if (schedule == CibEffectExecutionSchedule.FAIL_AFTER_MUTATION_ONCE && failedOnce == 0) {
-        failedOnce = 1;
-        throw new IllegalStateException("scripted failure after test-local external mutation");
-      }
       apply(armed, execution);
       disarm();
       return;

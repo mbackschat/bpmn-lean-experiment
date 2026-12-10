@@ -68,6 +68,7 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
   private final CibSevenStarts starts;
   private final CibSevenScriptedEffect effects;
   private final CibSevenEngineBundleFactory.ScenarioIds ids;
+  private final CibSevenJobRuns jobRuns;
   private final boolean incidentCreationEnabled;
   private final long startupNanos;
   private final Map<String, Long> bootTables;
@@ -79,7 +80,8 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
     this.scenarioValidator = new CibSevenScenarioValidator(release);
     this.configuration = bundle.configuration();
     this.pvmProjector = new PvmDefinitionProjector();
-    this.starts = new CibSevenStarts(processEngine, LOGICAL_EPOCH);
+    this.jobRuns = new CibSevenJobRuns(processEngine);
+    this.starts = new CibSevenStarts(processEngine, jobRuns, LOGICAL_EPOCH);
     this.effects = bundle.effects();
     this.ids = bundle.ids();
     this.incidentCreationEnabled = bundle.incidentCreationEnabled();
@@ -102,7 +104,6 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
         throw new IllegalStateException("Scenario options do not match the engine environment");
       }
       effects.beginScenario(
-          effectSchedule,
           scenario.stimuli().stream()
               .filter(EffectResult.class::isInstance)
               .map(EffectResult.class::cast)
@@ -140,7 +141,7 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
       if (instancesByElement.values().stream().anyMatch(instances -> instances.size() > 1)) {
         throw new IllegalStateException("Effect results of one element in several instances have no realization");
       }
-      effects.beginScenario(CibEffectExecutionSchedule.PLAIN_SUCCESS, results);
+      effects.beginScenario(results);
       var effectBindings = CibSevenEffectBindings.shared(
           resources.values().stream().map(CibSevenScenarioValidator.ValidatedResource::effectBindings).toList());
       effects.bind(effectBindings);
@@ -195,7 +196,7 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
             validated.effectBindings(),
             CibSevenOccurrences::keyAndVersionTag);
     var executor =
-        new CibSevenCommandExecutor(processEngine, projector, effects, effectSchedule, options, LOGICAL_EPOCH);
+        new CibSevenCommandExecutor(processEngine, jobRuns, projector, effects, effectSchedule, options, LOGICAL_EPOCH);
     requireEmptyEngine(projector.observeCleanup());
     var totalStartedAt = System.nanoTime();
     var timings = new MutableTimings();
@@ -247,6 +248,7 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
         for (var index = 0; index < stimuli.size(); index++) {
           var stimulus = stimuli.get(index);
           effects.beginCommand(stimulus.commandId());
+          jobRuns.beginInput();
           if (stimulus instanceof EffectResult && effects.consumedSynchronously(stimulus.commandId())) {
             continue;
           }

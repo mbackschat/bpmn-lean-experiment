@@ -3476,7 +3476,7 @@ This is a profile constraint, not evidence that CIB differs from BPMN. It does n
 
 **Status:** Reviewed configuration dependency
 
-Under `CIB-CFG-0001`, automatic job execution is disabled. Starting the exact `CIB-EXT-0001` Process creates one immediately executable async-before continuation job with no due date. The harness deliberately leaves that job waiting until the explicit Service Task effect schedule releases it through the public job API. Plain success executes it once; the fail-after-mutation schedule observes public retry decrement from three to two and executes the same durable job again without administrative retry changes.
+Under `CIB-CFG-0001`, automatic job execution is disabled. Starting the exact `CIB-EXT-0001` Process creates one immediately executable async-before continuation job with no due date. The harness deliberately leaves that job waiting until the explicit Service Task effect schedule releases it through the public job API. Each input executes it at most once (`CibSevenJobRuns`, 2026-12-10): a technical failure is an input of its own that observes the public retry decrement, and a later result's input executes the same durable job again without administrative retry changes. The fail-after-mutation schedule, which executed the job twice inside one success input, was removed: it broke the kernel's reading of each run as one input (AD8), and no retained evidence used it.
 
 The waiting interval is a harness scheduling input and the job is a CIB host construct. Neither is BPMN logical time, effect intent, or caller interaction. The content-bound retained result uses plain success; retry and re-execution details remain raw producer evidence.
 
