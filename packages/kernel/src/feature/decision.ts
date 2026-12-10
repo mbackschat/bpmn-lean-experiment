@@ -93,8 +93,10 @@ function convertScalar(ref: TypeRef, value: Value): Result<Value> {
       return toBoolean(value);
     case TypeRefTag.String:
       return toTextValue(value);
-    // admission refuses a `double` typeRef until A3 converts to it (`decision.typeRef`)
+    // admission refuses a `double`, `long` or `date` typeRef until a level converts to it (`decision.typeRef`)
     case TypeRefTag.Double:
+    case TypeRefTag.Long:
+    case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return failed(FailureTag.Unsupported, "decision-type-ref");
   }

@@ -16,11 +16,15 @@ public section
 namespace Kernel
 
 /-- A `typeRef` CIB matches ignoring case (`DefaultDataTypeTransformerRegistry.java:41-61`); the reader keeps every
-spelling but the three lower-case names as `foreign`, which admission refuses (`decision.typeRef`). -/
+spelling but the six lower-case names CIB registers a transformer for as `foreign`, which admission refuses
+(`decision.typeRef`). -/
 inductive TypeRef where
   | string | integer | boolean
   /-- DMN `double`: carried for A3, which converts to `Value.double`; admission refuses it (`decision.typeRef`). -/
   | double
+  /-- DMN `long` and `date` (`LongDataTypeTransformer`, `DateDataTypeTransformer`): carried so a later level converts to
+  a Java Long `Value.int` and to `Value.date` without another shape; admission refuses both (`decision.typeRef`). -/
+  | long | date
   | foreign (name : String)
 
 inductive Comparison where
@@ -99,8 +103,20 @@ structure DecisionTable where
   outputs : List DecisionOutput
   rules : List DecisionRule
 
+/-- A decision whose logic is a `literalExpression` (`DefaultDmnTransform.java:420-435`): the decision's `variable`, whose
+name and `typeRef` name and convert its one result as a table's output does, `none` when absent, which CIB refuses at
+deployment (`decisionVariableIsMissing`); and the expression's `expressionLanguage`, `none` when absent, and its text,
+as written. Admission refuses it (`decision.literalExpression`). -/
+-- guard-exception(19): refused whole with its holder (`decision.literalExpression`), so no field is read.
+structure LiteralDecision where
+  «variable» : Option DecisionOutput
+  language : Option String
+  text : String
+
+/-- `foreign` names the element a decision has instead of a table or a literal expression, `none` when it has none. -/
 inductive DecisionLogic where
   | table (value : DecisionTable)
+  | literalExpression (value : LiteralDecision)
   | foreign (element : String)
 
 /-- `requires` lists the decisions its information requirements name. -/

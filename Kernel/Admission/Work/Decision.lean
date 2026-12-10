@@ -29,7 +29,7 @@ def typeRef : TypeRef → Option String
   | .string => none
   | .integer => none
   | .boolean => none
-  | .double | .foreign _ => some "decision.typeRef"
+  | .double | .long | .date | .foreign _ => some "decision.typeRef"
 
 /-- A literal a test of an input with `typeRef` may name (item 3): numbers under `integer`, Strings under `string`,
 `true` and `false` under `boolean`, `null` under every one. -/
@@ -40,19 +40,19 @@ def testLiteral (typeRef : TypeRef) : FeelLiteral → Option String
     | .integer => if portableNumber coefficient scale then none else some "decision.number"
     | .string => some "decision.testKind"
     | .boolean => some "decision.testKind"
-    | .double | .foreign _ => some "decision.typeRef"
+    | .double | .long | .date | .foreign _ => some "decision.typeRef"
   | .string _ =>
     match typeRef with
     | .string => none
     | .integer => some "decision.testKind"
     | .boolean => some "decision.testKind"
-    | .double | .foreign _ => some "decision.typeRef"
+    | .double | .long | .date | .foreign _ => some "decision.typeRef"
   | .bool _ =>
     match typeRef with
     | .boolean => none
     | .integer => some "decision.testKind"
     | .string => some "decision.testKind"
-    | .double | .foreign _ => some "decision.typeRef"
+    | .double | .long | .date | .foreign _ => some "decision.typeRef"
 
 /-- A number bound, the only one a comparison or an interval has in the grammar; under `integer` only. -/
 def bound (typeRef : TypeRef) : FeelLiteral → Option String
@@ -80,7 +80,7 @@ def textOutput (bounds : Bounds) (typeRef : Option TypeRef) (text : String) : Op
     match parseJavaInt? text with
     | some value => if value < 0 then some "decision.negativeInteger" else none
     | none => none
-  | some .boolean | some .double | some (.foreign _) => none
+  | some .boolean | some .double | some .long | some .date | some (.foreign _) => none
 
 /-- An output entry is a non-blank literal; a number is an `int` and only under `integer` or `string`, since CIB holds
 an untyped number as a `Long` or `Double` and `boolean` refuses every number (item 3); under `integer` it is not
@@ -96,7 +96,7 @@ def outputEntry (bounds : Bounds) (typeRef : Option TypeRef) : OutputEntry → O
       | some .integer => if coefficient < 0 then some "decision.negativeInteger" else none
       | some .string => none
       | some .boolean => some "decision.number"
-      | some .double | some (.foreign _) => some "decision.typeRef"
+      | some .double | some .long | some .date | some (.foreign _) => some "decision.typeRef"
       | none => some "decision.number"
   | .literal .null => none
   | .literal (.bool _) => none
@@ -142,6 +142,7 @@ def decision (bounds : Bounds) (entry : Decision) : Option String :=
   else
     match entry.logic with
     | .foreign _ => some "decision.logic"
+    | .literalExpression _ => some "decision.literalExpression"
     | .table table =>
       hitPolicy table <|> table.inputs.findSome? input <|> declaredOutputs table.outputs <|> table.rules.findSome? (rule bounds table)
 

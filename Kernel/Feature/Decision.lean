@@ -65,9 +65,11 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   | _, .stringList _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
   -- dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
   | _, .double _ | _, .date _ => .error (.unsupported "decision-input-kind")
-  -- admission refuses a `double` typeRef until A3 converts to it (`decision.typeRef`)
+  -- admission refuses a `double`, `long` or `date` typeRef until a level converts to it (`decision.typeRef`)
   | .foreign _, .bool _ | .foreign _, .int _ _ | .foreign _, .decimal _ _ | .foreign _, .string _
-  | .double, .bool _ | .double, .int _ _ | .double, .decimal _ _ | .double, .string _ =>
+  | .double, .bool _ | .double, .int _ _ | .double, .decimal _ _ | .double, .string _
+  | .long, .bool _ | .long, .int _ _ | .long, .decimal _ _ | .long, .string _
+  | .date, .bool _ | .date, .int _ _ | .date, .decimal _ _ | .date, .string _ =>
     .error (.unsupported "decision-type-ref")
 
 /-- An input's value: the visible binding nearest its scope occurrence, converted by its `typeRef`. An absent variable

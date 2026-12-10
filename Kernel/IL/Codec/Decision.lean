@@ -43,6 +43,6 @@ instance : FromJson FeelLiteral := ⟨feelLiteralFromJson⟩
 
 deriving instance FromJson, ToJson for TypeRef, Comparison, Interval, UnaryTest, TestList, ForeignText, InputEntry,
   OutputEntry, InputExpression, DecisionInput, DecisionOutput, DecisionRule, HitPolicy, CollectAggregator,
-  DecisionTable, DecisionLogic, Decision, DecisionResource
+  DecisionTable, LiteralDecision, DecisionLogic, Decision, DecisionResource
 
 end Kernel.Codec

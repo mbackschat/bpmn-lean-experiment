@@ -104,7 +104,7 @@ export const mappingReads = (mappings: readonly Mapping[]): NameSet =>
  * The variable inputs of the decision table a Business Rule Task's work names, or `null` where a name cannot be told: a
  * decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
  * Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
- * `decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation.
+ * `decision.literalExpression`, `decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation.
  */
 export function decisionInputs(program: Program, work: RuleWork): readonly string[] | null {
   const key = valueSourceLiteral(work.decision);
@@ -115,6 +115,7 @@ export function decisionInputs(program: Program, work: RuleWork): readonly strin
       const names = decision.logic.value.inputs.map((input) => inputVariable(input.expression));
       return names.every((name) => name !== null) ? names : null;
     }
+    case DecisionLogicTag.LiteralExpression: return null;
     case DecisionLogicTag.Foreign: return null;
   }
   return assertNever(decision.logic);

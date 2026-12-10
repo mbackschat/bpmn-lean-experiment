@@ -30,7 +30,8 @@ const hitPolicies: ReadonlyMap<string, string> = new Map([
   ["PRIORITY", "priority"], ["OUTPUT ORDER", "outputOrder"],
 ]);
 const aggregators: ReadonlyMap<string, string> = new Map([["SUM", "sum"], ["MIN", "min"], ["MAX", "max"], ["COUNT", "count"]]);
-const typeRefs: ReadonlySet<string> = new Set(["string", "integer", "boolean"]);
+/** The `typeRef` names CIB registers a transformer for (`DefaultDataTypeTransformerRegistry.java:41-49`). */
+const typeRefs: ReadonlySet<string> = new Set(["string", "integer", "boolean", "long", "double", "date"]);
 
 const schema = (element: ElementRecord | undefined, evidence: string): never => {
   throw new ReadRefusal(ReadRefusalCode.DecisionSchema, typeof element?.id === "string" ? element.id : null, evidence);
@@ -101,14 +102,34 @@ function table(element: ElementRecord): KernelJson {
   };
 }
 
-/** A decision's logic: a decision table, or the element it is instead (`literalExpression`, or `none`). */
+/**
+ * A literal-expression decision as CIB transforms it (`DefaultDmnTransform.java:420-435`): the decision's `variable`,
+ * which names and converts its result, and the expression's language and text; the expression's own `typeRef` CIB does
+ * not read for the decision, so it stays unread.
+ */
+function literalDecision(decision: ElementRecord, expression: ElementRecord): KernelJson {
+  const variable = asElement(decision.variable);
+  return ctor("literalExpression", { value: {
+    variable: variable === undefined ? null : { name: textOf(variable, "name"), typeRef: typeRef(textOf(variable, "typeRef")) },
+    language: textOf(expression, "expressionLanguage"),
+    text: textOf(expression, "text") ?? "",
+  } });
+}
+
+/**
+ * A decision's logic: a decision table, a literal expression, or the element it is instead (`none`). CIB reads a
+ * decision's `variable` only beside a literal expression, so beside a table it is refused as unread.
+ */
 function logic(decision: ElementRecord): KernelJson {
   const element = asElement(decision.decisionLogic);
+  if (element?.$type !== "dmn:LiteralExpression" && asElement(decision.variable) !== undefined) {
+    throw new ReadRefusal(ReadRefusalCode.UnknownElement, textOf(decision, "id"), "variable, which CIB reads only beside a literal expression");
+  }
   switch (element?.$type) {
     case "dmn:DecisionTable":
       return ctor("table", { value: table(element!) });
     case "dmn:LiteralExpression":
-      return ctor("foreign", { element: "literalExpression" });
+      return literalDecision(decision, element!);
     default:
       return ctor("foreign", { element: "none" });
   }

@@ -53,6 +53,8 @@ function typeRef(ref: TypeRef): string | null {
     case TypeRefTag.Boolean:
       return null;
     case TypeRefTag.Double:
+    case TypeRefTag.Long:
+    case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return "decision.typeRef";
   }
@@ -67,6 +69,8 @@ function testLiteral(ref: TypeRef, literal: FeelLiteral): string | null {
   const kindOf = (admitted: TypeRefTag): string | null => {
     switch (ref.tag) {
       case TypeRefTag.Double:
+      case TypeRefTag.Long:
+      case TypeRefTag.Date:
       case TypeRefTag.Foreign:
         return "decision.typeRef";
       case TypeRefTag.String:
@@ -140,6 +144,8 @@ function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): 
     case TypeRefTag.Boolean:
       return "decision.number";
     case TypeRefTag.Double:
+    case TypeRefTag.Long:
+    case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return "decision.typeRef";
   }
@@ -190,6 +196,8 @@ function textOutput(bounds: Bounds, ref: TypeRef | null, text: string): string |
     }
     case TypeRefTag.Boolean:
     case TypeRefTag.Double:
+    case TypeRefTag.Long:
+    case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return null;
   }
@@ -250,6 +258,8 @@ function decision(bounds: Bounds, entry: Decision): string | null {
   switch (entry.logic.tag) {
     case DecisionLogicTag.Foreign:
       return "decision.logic";
+    case DecisionLogicTag.LiteralExpression:
+      return "decision.literalExpression";
     case DecisionLogicTag.Table: {
       const table = entry.logic.value;
       return hitPolicy(table) ?? firstOf(table.inputs, input) ?? declaredOutputs(table.outputs) ?? firstOf(table.rules, (each) => rule(bounds, table, each));

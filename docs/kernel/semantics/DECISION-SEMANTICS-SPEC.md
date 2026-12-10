@@ -214,6 +214,7 @@ Every field outside the subset stays in the shape and is refused, so a later lev
 inductive TypeRef where
   | string | integer | boolean
   | double                                       -- carried for A3, refused `decision.typeRef`
+  | long | date                                  -- carried for a later level, refused `decision.typeRef`
   | foreign (name : String)                      -- refused `decision.typeRef`, also any other spelling
 inductive Comparison where
   | lt | le | gt | ge
@@ -267,9 +268,14 @@ structure DecisionTable where
   inputs : List DecisionInput
   outputs : List DecisionOutput
   rules : List DecisionRule
+structure LiteralDecision where                  -- refused `decision.literalExpression`
+  «variable» : Option DecisionOutput             -- the decision's `variable`; none is a CIB deployment error
+  language : Option String                       -- the expression's `expressionLanguage`
+  text : String
 inductive DecisionLogic where
   | table (value : DecisionTable)
-  | foreign (element : String)                   -- e.g. `literalExpression`; refused `decision.logic`
+  | literalExpression (value : LiteralDecision)
+  | foreign (element : String)                   -- `none`; refused `decision.logic`
 structure Decision where
   id : String
   logic : DecisionLogic
@@ -296,12 +302,14 @@ structure DecisionResource where
 | `reader.unknownAttributeValue` (existing) | an unknown `mapDecisionResult`, which is a deployment error in CIB |
 | `reader.unknownExtension` (existing) | `resultVariableName` |
 | `reader.unknownAttribute` (existing) | an attribute in a foreign namespace on a DMN element; an undeclared unprefixed one is a parser warning |
+| `reader.unknownElement` (existing) | a decision table's `variable`, which CIB reads only beside a literal expression |
 | `decision.namespace`, `decision.expressionLanguage` | a DMN namespace other than 1.3; any `expressionLanguage` other than FEEL 1.3 on `definitions` |
 | `decision.duplicateId` | one decision id in two carried resources |
-| `decision.logic`, `decision.requirements` | a decision that is not a table; information requirements |
+| `decision.logic`, `decision.requirements` | a decision with neither a table nor a literal expression; information requirements |
+| `decision.literalExpression` | a literal-expression decision, carried with its `variable`, language and text until a level admits it |
 | `decision.hitPolicy` | PRIORITY, OUTPUT ORDER, or an aggregator |
 | `decision.inputExpression`, `decision.inputType` | an input expression other than a bare name; an input without a `typeRef` |
-| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `boolean` |
+| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `boolean`; the IL carries `double`, `long` and `date` for a later level |
 | `decision.outputName` | a nameless or duplicate output name |
 | `decision.feel` | an entry outside the grammar, or with an element-level language |
 | `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef` |
@@ -321,7 +329,7 @@ The DMN parser is a project-authored moddle package descriptor for the subset's 
 
 - It is passed as an extra package in the `BpmnModdle` constructor's `packages` argument, and a resource is read with `fromXML(xml, "dmn:Definitions")`.
 - This adds no import of `moddle` and no `package.json` change.
-- The descriptor also declares `literalExpression` and `informationRequirement`, so those reach their stable refusal codes.
+- The descriptor also declares `literalExpression`, a decision's `variable` and `informationRequirement`, so those reach their stable refusal codes.
 
 Every other DMN element or attribute is a parser warning, and every parser warning blocks admission. CIB also validates against the DMN 1.3 XSD at deployment. Within the declared types, the reader checks the XSD's required attributes and cardinalities for those types, and refuses a violation as `decision.schema`. A failure of a type outside the subset is already a warning.
 

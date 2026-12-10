@@ -586,6 +586,7 @@
         "decision.hitPolicy",
         "decision.inputExpression",
         "decision.inputType",
+        "decision.literalExpression",
         "decision.logic",
         "decision.namespace",
         "decision.negativeInteger",
