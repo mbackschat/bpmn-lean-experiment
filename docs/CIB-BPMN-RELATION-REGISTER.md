@@ -8,6 +8,8 @@ This document owns the classification of CIB Seven behavior relative to BPMN 2.0
 
 This register is the CIB compatibility overlay, not the BPMN coverage ledger or the A12 adoption ledger. Add an entry only when a selected CIB behavior contributes a distinct classified fact. An A12 model may trigger the investigation, but its handler name, business data, façade, and adoption status remain outside the relationship proposition.
 
+**Identifiers on parallel branches.** The root assigns each parallel delivery branch its own block of identifiers per lane before work starts, and an entry takes the next free identifier in its branch's block: two branches that each took the next free identifier collided twice (2026-12-09 and 2026-12-10). A block's unused identifiers stay unused.
+
 ## Working presumption
 
 CIB Seven is treated as a mature, compliance-oriented BPMN execution reference. The default expectation is that it implements BPMN 2.0.2 faithfully, makes underspecified or inconsistent parts operational, and adds explicit engine capabilities around the standard.
