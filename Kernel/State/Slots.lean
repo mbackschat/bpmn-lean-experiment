@@ -626,6 +626,7 @@ def FeatureSlots.clear (slots : FeatureSlots) (owner : ScopeOccurrenceId → Opt
     multiInstanceMap := clearRuns owner slots.multiInstanceMap inside
     touchedBodies := slots.touchedBodies
     compensation := { slots.compensation.dropScopes inside with
+      -- Linear in the retained records, once per scope removal: priced debt in docs/PLAN.md#k0-landing-ledger.
       retained := slots.compensation.retained.filter fun _ record => !children.contains record.scope }
     instances := nested.foldl (·.erase ·) slots.instances }
 

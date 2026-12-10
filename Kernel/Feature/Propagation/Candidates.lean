@@ -140,6 +140,7 @@ retained `escalation-interrupted-scope-handler-raises`). -/
 def jumpCandidates (ctx : Ctx) (state : State) (occurrence : ScopeOccurrence) :
     List (ElementId × Subscription × Bool) :=
   let handlers := eventSubProcesses ctx state occurrence
+  -- Linear in the scope occurrences, once per interrupting handler: priced debt in docs/PLAN.md#k0-landing-ledger.
   let interrupted := handlers.any fun (element, _, interrupting) =>
     interrupting && state.scopes.any fun entry => entry.parent == some occurrence.id && entry.element == some element
   if interrupted then [] else handlers

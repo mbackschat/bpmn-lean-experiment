@@ -198,6 +198,7 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
       ...cleared.slots,
       compensation: {
         ...cleared.slots.compensation,
+        // Linear in the retained records, once per scope removal: priced debt in docs/PLAN.md#k0-landing-ledger.
         retained: orderedFilter(cleared.slots.compensation.retained, (record) => record.scope !== scope),
       },
       instances: orderedErase(cleared.slots.instances, scope, compareScopeOccurrenceId),

@@ -225,6 +225,7 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
  * exact there, under `orderInvariant` by its name (KD1's structural key, P09), which no schedule changes.
  */
 function ownReceivers(ctx: Ctx, state: State, address: SignalAddress): readonly OpenItem[] {
+  // Linear in the open items, once per throw: priced debt in docs/PLAN.md#k0-landing-ledger.
   const reached = orderedSelect(state.openItems, (item) => {
     const detail = openKindView(item.kind).signal;
     return detail !== null && signalAddressMatches(address, detail.address);

@@ -693,6 +693,7 @@ export function featureSlotsClear(
     touchedBodies: slots.touchedBodies,
     compensation: {
       ...compensationsDropScopes(slots.compensation, inside),
+      // Linear in the retained records, once per scope removal: priced debt in docs/PLAN.md#k0-landing-ledger.
       retained: orderedFilter(slots.compensation.retained, (record) => !orderedHas(children, record.scope, compareScopeOccurrenceId)),
     },
     instances: nested.reduce((instances, child) => orderedErase(instances, child, compareScopeOccurrenceId), slots.instances),

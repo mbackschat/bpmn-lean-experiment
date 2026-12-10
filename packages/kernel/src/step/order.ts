@@ -134,6 +134,7 @@ function least<T>(before: (a: UnitKey, b: UnitKey) => boolean, entries: readonly
 
 /** Lean's `firstBreadth`: the queued signal first in breadth-first key order, which reads no log. */
 export function firstBreadth(queued: OrderedMap<UnitKey, Signal>): readonly [UnitKey, Signal] | undefined {
+  // Linear in the queued signals, once per micro-step: priced debt in docs/PLAN.md#k0-landing-ledger.
   return least((a, b) => breadthUnitKey(a, b) < 0, orderedEntries(queued));
 }
 

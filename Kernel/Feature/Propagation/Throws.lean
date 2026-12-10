@@ -100,6 +100,7 @@ linearization of the population fixes for CIB's unordered `HashSet` (`EventSubsc
 Call of the closure entered, which is exact there; under `orderInvariant` by its name (KD1's structural key, P09), which
 no schedule changes, where a prospective identifier is only a lower bound a unit yet to run may raise. -/
 def ownReceivers (ctx : Ctx) (state : State) (address : SignalAddress) : List OpenItem :=
+  -- Linear in the open items, once per throw: priced debt in docs/PLAN.md#k0-landing-ledger.
   let reached := (itemList state.openItems).filter fun item => item.kind.view.signal.any (address.matches ·.address)
   let (before, same) : (InstanceName → InstanceName → Bool) × (InstanceName → InstanceName → Bool) :=
     match ctx.program.options.branchSchedule with

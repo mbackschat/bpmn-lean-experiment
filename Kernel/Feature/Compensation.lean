@@ -99,6 +99,7 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
   | some (handler, target) =>
     let owned := ownedScope? ctx occurrence state
     let compensation := state.slots.compensation
+    -- Linear in the retained records, once per completion: priced debt in docs/PLAN.md#k0-landing-ledger.
     let inner := (compensation.retained.values.filter fun record => owned.any (·.id == record.scope)).mergeSort
       (retainedBefore ctx)
     -- Moving no record leaves the retained records unwritten, so the commit renames none of them (`State.retain`'s mark).
@@ -334,6 +335,7 @@ def compensate (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option Elemen
     (leave : Option OccurrenceId) (resume : Option Resume) (state : State) : Outcome :=
   let compensation := state.slots.compensation
   let covered := visibleScopes ctx state scope
+  -- Linear in the retained records, once per compensation throw: priced debt in docs/PLAN.md#k0-landing-ledger.
   let selected := (compensation.retained.values.filter fun record =>
     covered.contains record.scope && activity.all (· == record.subject)).mergeSort (retainedBefore ctx)
   advance ctx scope trigger

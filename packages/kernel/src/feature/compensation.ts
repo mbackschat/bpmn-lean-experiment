@@ -183,6 +183,7 @@ export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outco
   const owned = ownedScope(ctx, occurrence, state);
   const compensation = state.slots.compensation;
   const isInner = (record: Compensable): boolean => owned !== null && owned.id === record.scope;
+  // Linear in the retained records, once per completion: priced debt in docs/PLAN.md#k0-landing-ledger.
   const inner = mergeSort(orderedValues(compensation.retained).filter(isInner), retainedBefore(ctx, state));
   // Moving no record leaves the retained records unwritten, so the commit renames none of them (`retain`'s mark).
   if (handler === null && inner.length === 0) return committed(state);
@@ -499,6 +500,7 @@ export function compensate(
   const compensation = state.slots.compensation;
   const covered = visibleScopes(ctx, state, scope);
   const selects = (record: Compensable): boolean => covered.includes(record.scope) && (activity === null || activity === record.subject);
+  // Linear in the retained records, once per compensation throw: priced debt in docs/PLAN.md#k0-landing-ledger.
   const selected = mergeSort(orderedValues(compensation.retained).filter(selects), retainedBefore(ctx, state));
   return advance(ctx, scope, trigger,
     startRun(state, { trigger, scope, pending: recordsOf(selected), running: null, leave, resume, joins: joinsOf(ctx, state, selected), readied: null }),

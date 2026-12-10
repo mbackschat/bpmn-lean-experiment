@@ -221,6 +221,7 @@ and a compensation readiness are keyed under a group root instead (`Step.groupKe
 batch that queued them; that this order still keeps every batch whole is what `Proofs.Concurrency.SettleRuns`, open,
 needs, which a probe found so on every retained single-instance scenario (2026-12-06, CIB-LIM-0061). -/
 def firstBreadth (queued : TreeMap UnitKey Signal compare) : Option (UnitKey × Signal) :=
+  -- Linear in the queued signals, once per micro-step: priced debt in docs/PLAN.md#k0-landing-ledger.
   least (fun a b => UnitKey.breadth.val a b == .lt) queued.toList
 
 /-- An Activity's local-variable scope occurrence: owned by an Activity that is no Multi-Instance body and calls no

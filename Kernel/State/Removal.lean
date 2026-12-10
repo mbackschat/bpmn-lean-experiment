@@ -174,6 +174,7 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
       variables := cleared.variables.erase scope
       slots := { cleared.slots with
         compensation := { cleared.slots.compensation with
+          -- Linear in the retained records, once per scope removal: priced debt in docs/PLAN.md#k0-landing-ledger.
           retained := cleared.slots.compensation.retained.filter fun _ record => record.scope != scope }
         instances := cleared.slots.instances.erase scope } }
 
