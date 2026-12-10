@@ -512,10 +512,12 @@ theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compac
 
 /-! ## One shape for both commits -/
 
-/-- The feature slots a commit leaves but the compensation (`compact_compensation`): the settled state's, renamed. -/
+/-- The feature slots a commit leaves but the compensation (`compact_compensation`) and the called instances, which it
+renames at the scope occurrences the closure issued (`State.renameInstances`): the settled state's, renamed. -/
 theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
     t.slots = { renameSlots (commitRenaming schedule start log s) s.slots with
-      parkedIndex := t.slots.parkedIndex, touchedBodies := t.slots.touchedBodies, compensation := t.slots.compensation } := by
+      parkedIndex := t.slots.parkedIndex, touchedBodies := t.slots.touchedBodies, compensation := t.slots.compensation
+      instances := t.slots.instances } := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
   · rw [renameSlots_id (commitRenaming_empty empty)]
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)

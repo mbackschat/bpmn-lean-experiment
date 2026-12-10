@@ -194,7 +194,8 @@ theorem renameState_openItems (r p : Issue → Issue) (c : Continuation → Cont
 theorem renameState_slots (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : (renameState r p c s).slots =
     { renameSlots r s.slots with
       parkedIndex := if s.slots.parkedMap.isEmpty then s.slots.parkedIndex
-        else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedArrivals s.slots.parkedMap s.issued) } := by
+        else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedArrivals s.slots.parkedMap s.issued)
+      instances := renameInstances r (touchedScopes s.issued) s.slots.instances } := by
   unfold renameState; split <;> rfl
 
 theorem renameState_journal (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
@@ -216,7 +217,8 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
       renamed.insert item.id item) ∅
     slots := { renameSlots r s.slots with
       parkedIndex := if s.slots.parkedMap.isEmpty then s.slots.parkedIndex
-        else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedArrivals s.slots.parkedMap s.issued) }
+        else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedArrivals s.slots.parkedMap s.issued)
+      instances := renameInstances r (touchedScopes s.issued) s.slots.instances }
     offerSeed := s.offerSeed.map (renameScope r)
     journal := s.journal.map (renameTransition r)
     intents := s.intents.map fun intent => { intent with origin := renameName r intent.origin }
@@ -430,7 +432,7 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
           ((touchedRunsOf slots.compensation).map (renameRun r)) with
         retained := renameRetained r slots.compensation
         touchedRuns := ∅, touchedRetained := ∅ }
-      instances := slots.instances.foldl (fun renamed root data => renamed.insert (renameScope r root) data) ∅
+      instances := slots.instances
       touchedBodies := ∅ } := by
   unfold renameSlots; rfl
 
@@ -953,6 +955,14 @@ theorem TouchedFound.renameFound_eq (r p : Issue → Issue) (c : Continuation �
       parked := found.parked.map fun e => (renameId r e.1, e.2)
       held := found.held.map fun e => (renameId r e.1, renameScope r e.2) } := by
   unfold TouchedFound.renameFound; rfl
+
+theorem renameInstances_eq (r : Issue → Issue) (scopes : List ScopeOccurrenceId)
+    (instances : TreeMap ScopeOccurrenceId InstanceData compare) :
+    renameInstances r scopes instances =
+      moveFound (touchedFound ScopeOccurrenceId.fresh scopes.length (fun _ => scopes) instances)
+        ((touchedFound ScopeOccurrenceId.fresh scopes.length (fun _ => scopes) instances).map fun e =>
+          (renameScope r e.1, e.2)) instances := by
+  unfold renameInstances; rfl
 
 theorem renameRecordAt_eq (r : Issue → Issue) (scopes : List ScopeOccurrenceId) (record : MultiInstanceRecord) :
     renameRecordAt r scopes record =

@@ -185,16 +185,23 @@ function renameRetained(rename: Rename, compensation: Compensations): Records<Co
     compensation.retained, compareIssue);
 }
 
-/** Lean's `renameSlots`' walk of the families no index bounds: the compensation slot's marked part and the called instances. */
-function renameWalked(rename: Rename, slots: FeatureSlots): Pick<FeatureSlots, "compensation" | "instances"> {
-  return {
-    compensation: renameCompensations(rename, slots.compensation),
-    instances: orderedEntries(slots.instances).reduce<OrderedMap<ScopeOccurrenceId, InstanceData>>(
-      (renamed, [root, data]) => orderedInsert(renamed, renameScope(rename, root), data, compareScopeOccurrenceId), null),
-  };
+/**
+ * Lean's `renameInstances`: the called instances renamed at the scope occurrences `scopes` the closure issued
+ * (`touchedScopes`), found from the smaller of the instances and `scopes` (`touchedFound`). A called instance's root is the
+ * scope occurrence its Call entered (`enterCalled`), so only a root the closure issued holds a fresh issue, and the commit
+ * never passes over the instances, whose count no index bounds.
+ */
+function renameInstances(
+  rename: Rename, scopes: readonly ScopeOccurrenceId[], instances: OrderedMap<ScopeOccurrenceId, InstanceData>,
+): OrderedMap<ScopeOccurrenceId, InstanceData> {
+  const found = touchedFound(scopeFresh, scopes.length, () => scopes, instances, compareScopeOccurrenceId);
+  return moveFound(found, found.map(([root, data]) => [renameScope(rename, root), data] as const), instances, compareScopeOccurrenceId);
 }
 
-/** Lean's `renameSlots`: every slot family renamed, each walked but the compensation slot's unmarked part; the marks emptied. */
+/**
+ * Lean's `renameSlots`: every slot family renamed, each walked but the compensation slot's unmarked part and the called
+ * instances; the marks emptied.
+ */
 function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
@@ -215,7 +222,9 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
       ...run, scope: scope(run.scope), occurrence: id(run.occurrence), iterations: orderedMapValues(run.iterations, (iteration) => renameIteration(rename, iteration)),
       active: orderedEntries(run.active).reduce<ActiveIndex>((renamed, [key, items]) => activeMerge(renamed, scope(key), items), null),
     }), null),
-    ...renameWalked(rename, slots),
+    compensation: renameCompensations(rename, slots.compensation),
+    // Renamed at the scope occurrences the closure issued, which `renameState` reads off the issue table (`renameInstances`).
+    instances: slots.instances,
     touchedBodies: null,
   };
 }
@@ -497,6 +506,7 @@ function renameState(
       // With no arrival parked there is nothing to move, and the issue table is not walked.
       parkedIndex: state.slots.parked === null ? state.slots.parkedIndex
         : renameParkedIndex(rename, state.issued, state.slots.parked, state.slots.parkedIndex, touchedArrivals(state.slots.parked, state.issued)),
+      instances: renameInstances(rename, touchedScopes(state.issued), state.slots.instances),
     },
     offerSeed: renameSeed(state.offerSeed, scope),
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
@@ -524,8 +534,8 @@ function touchedBodiesOf(issued: IssueTable, occurrences: number, slots: Feature
  * Lean's `renameTouched`: `rename` applied to every identity a committed state holds, whole when the closure issued at
  * least as much as the state holds (`bulkRename`), else at the entries the closure touched (`touchedFoundOf`): each
  * family moved there (`moveFound`) and every index shifted there, so an issuing commit pays for the fewer of the
- * closure's issues and the state's entries. The compensation records and runs and the called instances
- * are walked (`renameWalked`). The counters are keyed by committed keys already (`advanceCounters` inserts renamed ones),
+ * closure's issues and the state's entries. The compensation records and runs the closure wrote move
+ * (`renameCompensations`), and the called instances rooted in the scope occurrences it issued (`renameInstances`). The counters are keyed by committed keys already (`advanceCounters` inserts renamed ones),
  * and the families keyed by unit keys are empty (`orderJournal`) but the idle reports' seed unit (`State.idleSeed`).
  */
 export function renameTouched(
@@ -585,7 +595,8 @@ export function renameTouched(
       compareScopeOccurrenceId),
     openItems: moveFound(items, movedItems, state.openItems, compareItemKey),
     slots: {
-      ...slots, ...renameWalked(rename, slots),
+      ...slots, compensation: renameCompensations(rename, slots.compensation),
+      instances: renameInstances(rename, touchedScopes(issued), slots.instances),
       parked: moveFound(parked, movedParked, slots.parked, compareOccurrenceId),
       // With no arrival parked there is nothing to move, and the issue table is not walked.
       parkedIndex: slots.parked === null ? slots.parkedIndex : renameParkedIndex(rename, issued, slots.parked, slots.parkedIndex, arrivals),
