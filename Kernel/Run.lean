@@ -76,9 +76,13 @@ def effectFields (effect : EffectDetail) : List (String × Json) :=
     ("send", nullable effect.send fun send => Json.mkObj [("recipient", nullable send.recipient Json.str),
       ("correlation", Codec.bindingsToJson send.correlation)])]
 
-/-- A job publishes its due time, as CIB exposes a job's due date; its retries and failures are not observed (AD8). -/
+/-- A job publishes its side of its element, an `asyncAfter` job its flow, and its due time, as CIB's job definition,
+handler configuration and due date expose them; its retries and failures are not observed (AD8). A `before` job
+publishes no flow: CIB keeps no arrival flow for an `asyncBefore` job (`MessageJobDeclaration.java:74-81`). -/
 def jobFields (job : JobDetail) : List (String × Json) :=
-  [("dueMs", toJson job.dueMs)]
+  match job.phase with
+  | .before _ => [("phase", Json.str "before"), ("flow", Json.null), ("dueMs", toJson job.dueMs)]
+  | .after flow => [("phase", Json.str "after"), ("flow", Json.str flow.value), ("dueMs", toJson job.dueMs)]
 
 /-- A Timer wait's due time and, for a cycle, its recurrence. -/
 def timerFields (deadlineMs : Nat) (recurrence : Option TimerRecurrence) : List (String × Json) :=

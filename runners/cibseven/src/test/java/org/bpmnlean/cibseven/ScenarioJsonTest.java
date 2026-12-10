@@ -276,8 +276,11 @@ public class ScenarioJsonTest {
   public void roundTripsAJobsWaitAndIncidentWithTheJobRole() throws Exception {
     var id = new OccurrenceId("Instance_1", "Element_1", 2, ScenarioProtocol.ActivationRole.JOB);
     var waits = List.of(
-        new OpenWait(id, null, new ScenarioProtocol.JobDetail(0)),
-        new OpenWait(id, null, new IncidentDetail(new ScenarioProtocol.IncidentJobSubject(0), 1, true)),
+        new OpenWait(id, null, new ScenarioProtocol.JobDetail(ScenarioProtocol.JobPhase.BEFORE, null, 0)),
+        new OpenWait(
+            id, null,
+            new IncidentDetail(
+                new ScenarioProtocol.IncidentJobSubject(ScenarioProtocol.JobPhase.AFTER, "Flow_1", 0), 1, true)),
         new OpenWait(
             new OccurrenceId("Instance_1", "Timer_1", 1), null,
             new IncidentDetail(new ScenarioProtocol.IncidentTimerSubject(2000, null), 2, false)));
@@ -291,14 +294,19 @@ public class ScenarioJsonTest {
     var tree = new ObjectMapper().readTree(json).at("/trace/0/openWaits");
     assertEquals("job", tree.get(0).get("id").get("role").asText());
     assertEquals("timerFire", tree.get(0).get("input").asText());
-    assertEquals("{\"kind\":\"job\",\"dueMs\":0}", tree.get(0).get("detail").toString());
-    assertEquals("{\"kind\":\"incident\",\"job\":{\"dueMs\":0},\"generation\":1,\"cancellable\":true}",
+    assertEquals(
+        "{\"kind\":\"job\",\"phase\":\"before\",\"flow\":null,\"dueMs\":0}", tree.get(0).get("detail").toString());
+    assertEquals(
+        "{\"kind\":\"incident\",\"job\":{\"phase\":\"after\",\"flow\":\"Flow_1\",\"dueMs\":0},\"generation\":1,"
+            + "\"cancellable\":true}",
         tree.get(1).get("detail").toString());
     assertEquals(
         "{\"kind\":\"incident\",\"timer\":{\"deadlineMs\":2000,\"recurrence\":null},\"generation\":2,\"cancellable\":false}",
         tree.get(2).get("detail").toString());
     assertEquals(false, new ObjectMapper().valueToTree(new OccurrenceId("I", "E", 1)).has("role"));
     assertThrows(IllegalArgumentException.class, () -> new IncidentDetail(null, null, null, 1, true));
+    assertThrows(IllegalArgumentException.class, () -> new ScenarioProtocol.JobDetail(ScenarioProtocol.JobPhase.BEFORE, "F", 0));
+    assertThrows(IllegalArgumentException.class, () -> new ScenarioProtocol.JobDetail(ScenarioProtocol.JobPhase.AFTER, null, 0));
   }
 
   @Test

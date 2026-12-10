@@ -193,20 +193,26 @@ test("compares an effect wait's arguments only when neither side is retained CIB
     DisagreementKind.ObservationValue);
 });
 
-test("compares a continuation job's role, due time and incident subject against retained CIB evidence (CIB-OP-0008)", () => {
-  const job = (role: string | null, dueMs: number, incident: boolean) => recut([{
+test("compares a continuation job's role, side, flow, due time and incident subject against retained CIB evidence (CIB-OP-0008)", () => {
+  type Side = Readonly<{ phase: "before" | "after"; flow: string | null }>;
+  const after: Side = { phase: "after", flow: "Flow_1" };
+  const job = (role: string | null, dueMs: number, incident: boolean, side: Side = after) => recut([{
     id: { processInstanceId: "Instance_1", elementId: "Prepare", activation: 1, ...(role === null ? {} : { role }) },
     definition: null,
     input: incident ? "command" : "timerFire",
-    detail: incident ? { kind: "incident", job: { dueMs }, generation: 1, cancellable: true } : { kind: "job", dueMs },
+    detail: incident ? { kind: "incident", job: { ...side, dueMs }, generation: 1, cancellable: true } : { kind: "job", ...side, dueMs },
   }], null);
   for (const incident of [false, true]) {
     assert.equal(compareTargetResults(evidence(job("job", 5, incident)), [kernel(job("job", 5, incident))]).kind, ComparisonKind.Agreement);
-    // Seeded mutants: the job read as its element's own occurrence or as a Multi-Instance body's, or opened at another time.
+    const detail = `trace[2].openWaits[0].detail.${incident ? "job." : ""}`;
+    // Seeded mutants: the job read as its element's own occurrence or as a Multi-Instance body's, opened at another time,
+    // on the other side of its element, or for another outgoing flow.
     for (const [mutant, path] of [
       [job(null, 5, incident), "trace[2].openWaits[0].id.role"],
       [job("multiInstanceBody", 5, incident), "trace[2].openWaits[0].id.role"],
-      [job("job", 6, incident), `trace[2].openWaits[0].detail.${incident ? "job." : ""}dueMs`],
+      [job("job", 6, incident), `${detail}dueMs`],
+      [job("job", 5, incident, { phase: "before", flow: null }), `${detail}flow`],
+      [job("job", 5, incident, { phase: "after", flow: "Flow_2" }), `${detail}flow`],
     ] as const) {
       assert.equal(disagreementLocation(requireDisagreement(compareTargetResults(evidence(job("job", 5, incident)), [kernel(mutant)]))), path);
     }

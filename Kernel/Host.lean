@@ -199,13 +199,36 @@ as a search of `FeatureSlots.instances` would: built once per view, so an open w
 def definitionsByRoot (state : State) : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare :=
   state.slots.instances.foldl (fun byRoot data => byRoot.insertIfNew data.root data.definition) ∅
 
+/-- A flow's identifier as its author wrote it, read against `element`, an element of its process. A copy of another
+deployment's process renames its flows as its elements, `<id>@<deploymentId>` (`Admission.Data.origin`; `carriedId` in
+`packages/bpmn-source/src/kernel-reader/assembly.ts`), so the suffix the element's identifier carries past its authored
+one is dropped. -/
+def publicFlow (program : Program) (element : ElementId) (flow : FlowId) : FlowId :=
+  match program.element? element with
+  | none => flow
+  | some found =>
+    let id := found.header.id.value.toList
+    let source := found.header.origin.sourceId.toList
+    let suffix := id.drop source.length
+    let chars := flow.value.toList
+    if source.isPrefixOf id && !suffix.isEmpty && suffix.isSuffixOf chars then
+      ⟨String.ofList (chars.take (chars.length - suffix.length))⟩
+    else flow
+
+/-- A job wait's view with its phase's flow as its author wrote it (`publicFlow`), as `publicRef` publishes its element. -/
+def publicJob (program : Program) (element : ElementId) (view : WaitView) : WaitView :=
+  { view with job := view.job.map fun job => { job with phase :=
+      match job.phase with
+      | .before incoming => .before (publicFlow program element incoming)
+      | .after flow => .after (publicFlow program element flow) } }
+
 def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
     (item : OpenItem) : OpenWait :=
   { id := publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
                               activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
                               role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
     definition := (definitions.get? (state.instanceRoot item.scope)).join
-    view := currentInputs state item item.kind.view }
+    view := publicJob program item.element (currentInputs state item item.kind.view) }
 
 /-- The journal as published: no fact of an occurrence publication does not carry (`publicFact`), and no transition
 acting on an element that publishes no occurrences once nothing is left in it. -/

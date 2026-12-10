@@ -13,7 +13,7 @@ import { test } from "node:test";
 import {
   activity, base, loop, mapping, replace, serviceWork, simpleBoolean, wired, withOptions,
 } from "./admission-refusal-support.ts";
-import { decodeProgram, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, hostView, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
 
 type Json = Record<string, unknown>;
 
@@ -186,7 +186,7 @@ test("a job's failed run fails the job, whose third failure opens its incident i
     ["run-3", "committed", "incident", "command"],
   ]);
   assert.deepEqual(rows[2]![2], {
-    id: job, definition: null, input: "command", detail: { kind: "incident", job: { dueMs: 0 }, generation: 1, cancellable: true },
+    id: job, definition: null, input: "command", detail: { kind: "incident", job: { phase: "before", flow: null, dueMs: 0 }, generation: 1, cancellable: true },
   });
 });
 
@@ -343,4 +343,36 @@ test("an instance's effect failing behind an asyncBefore Multi-Instance body is 
   };
   assert.deepEqual(answers(false), ["committed", "committed", { tag: "unsupported", code: "job.multiInstanceBody" }]);
   assert.deepEqual(answers(true), ["committed", "committed", "committed"]);
+});
+
+/** `Task`'s open wait as the host view publishes it once the start committed. */
+function startedWait(json: Json): Json | undefined {
+  const trace = (runScenario(json, startOnly) as { trace: Json[] }).trace;
+  const state = trace.findLast((entry) => entry["kind"] === "state");
+  return (state?.["openWaits"] as Json[] | undefined)?.find((wait) => (wait["id"] as Json)["elementId"] === "Task");
+}
+
+test("a job wait publishes its side and an asyncAfter job's flow, as CIB's job definition and configuration name them", () => {
+  // CIB keeps no arrival flow for an `asyncBefore` job (`MessageJobDeclaration.java:74-81` stores a transition only for
+  // `asyncAfter`), so a `before` job publishes none.
+  assert.deepEqual(detailOf(startedWait(program(["Task", "Choice"], { before: true, after: false }))),
+    { kind: "job", phase: "before", flow: null, dueMs: 0 });
+  assert.deepEqual(detailOf(startedWait(program(["Task", "Choice"], { before: false, after: true }))),
+    { kind: "job", phase: "after", flow: "To_Choice", dueMs: 0 });
+});
+
+test("a copied element's job publishes the flow its author wrote, as its wait publishes the element", () => {
+  // A called process's copy renames its elements and flows alike, `<id>@<deploymentId>` (`carriedId`, `assembly.ts`;
+  // `Admission.Data.origin`); the element keeps its author's identifier in `origin.sourceId`.
+  const copied = JSON.parse(JSON.stringify(program(["Task", "Choice"], { before: false, after: true }))
+    .replaceAll('"Task"', '"Task@2"').replaceAll('"To_Choice"', '"To_Choice@2"')
+    .replace('"sourceId":"Task@2"', '"sourceId":"Task"')) as Json;
+  const decoded = decodeProgram(copied);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const start = stimulusFromJson(scenario.stimuli[0]);
+  assert.ok(start.ok);
+  const started = step(decoded.value, null, start.value[1]);
+  assert.ok(started.ok, JSON.stringify(started));
+  const wait = hostView(decoded.value, started.value).openWaits.find((open) => open.id.element === "Task");
+  assert.deepEqual(wait?.view.job?.phase, { tag: "after", flow: "To_Choice" });
 });

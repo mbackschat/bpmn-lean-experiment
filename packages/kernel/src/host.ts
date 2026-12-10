@@ -16,6 +16,7 @@ import {
   eventPayloadCatch,
   eventPayloadThrow,
   programChildren,
+  programElement,
   programPublicId,
   scopeKindStart,
   SignalPayload,
@@ -31,6 +32,7 @@ import {
   type CorrelationCriterion,
   type DefinitionRef,
   type ElementId,
+  type FlowId,
   type Program,
   type Subscription,
   type Throw,
@@ -62,6 +64,7 @@ import {
   compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedInsertIfNew, type ScopeOccurrenceId,
   roleMember,
   activationRolePublished,
+  type JobPhase, JobPhaseTag,
 } from "./state.js";
 import { messageTriggerChannel } from "./hooks.js";
 
@@ -329,6 +332,30 @@ function definitionsByRoot(state: State): OrderedMap<ScopeOccurrenceId, Definiti
     (byRoot, data) => orderedInsertIfNew(byRoot, data.root, data.definition, compareScopeOccurrenceId), null);
 }
 
+/**
+ * Lean's `Host.publicFlow`: a flow's identifier as its author wrote it, read against `element`, an element of its
+ * process. A copy of another deployment's process renames its flows as its elements, `<id>@<deploymentId>`
+ * (`Admission.Data.origin`; `carriedId` in `packages/bpmn-source/src/kernel-reader/assembly.ts`), so the suffix the
+ * element's identifier carries past its authored one is dropped.
+ */
+function publicFlow(program: Program, element: ElementId, flow: FlowId): FlowId {
+  const found = programElement(program, element);
+  if (found === null) return flow;
+  const { id, origin } = elementHeader(found);
+  if (!id.startsWith(origin.sourceId)) return flow;
+  const suffix = id.slice(origin.sourceId.length);
+  return suffix !== "" && flow.endsWith(suffix) ? flow.slice(0, flow.length - suffix.length) : flow;
+}
+
+/** Lean's `Host.publicJob`: a job wait's view with its phase's flow as its author wrote it, as `publicRef` publishes its element. */
+function publicJob(program: Program, element: ElementId, view: WaitView): WaitView {
+  if (view.job === null) return view;
+  const phase: JobPhase = view.job.phase.tag === JobPhaseTag.Before
+    ? { tag: JobPhaseTag.Before, incoming: publicFlow(program, element, view.job.phase.incoming) }
+    : { tag: JobPhaseTag.After, flow: publicFlow(program, element, view.job.phase.flow) };
+  return { ...view, job: { ...view.job, phase } };
+}
+
 function openWait(program: Program, state: State, definitions: OrderedMap<ScopeOccurrenceId, DefinitionRef | null>, item: OpenItem): OpenWait {
   return {
     id: publicRef(program, {
@@ -338,7 +365,7 @@ function openWait(program: Program, state: State, definitions: OrderedMap<ScopeO
       ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
     }),
     definition: orderedGet(definitions, instanceRoot(state, item.scope), compareScopeOccurrenceId) ?? null,
-    view: currentInputs(state, item, openKindView(item.kind)),
+    view: publicJob(program, item.element, currentInputs(state, item, openKindView(item.kind))),
   };
 }
 

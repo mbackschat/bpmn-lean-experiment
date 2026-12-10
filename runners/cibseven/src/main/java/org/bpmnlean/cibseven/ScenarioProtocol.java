@@ -976,8 +976,21 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** The failed job an incident replaces: only its due time is observed. */
-  public record IncidentJobSubject(long dueMs) {}
+  /** The failed job an incident replaces: what its job wait publishes (`JobDetail`). */
+  public record IncidentJobSubject(JobPhase phase, String flow, long dueMs) {
+    public IncidentJobSubject {
+      requireJob(phase, flow, dueMs);
+    }
+  }
+
+  private static void requireJob(JobPhase phase, String flow, long dueMs) {
+    if (phase == null || (phase == JobPhase.BEFORE) != (flow == null) || flow != null && flow.isEmpty()) {
+      throw new IllegalArgumentException("a before job has no flow and an after job a non-empty one");
+    }
+    if (dueMs < 0 || dueMs > MAX_SAFE_WIRE_INTEGER) {
+      throw new IllegalArgumentException("dueMs must be a non-negative safe wire integer");
+    }
+  }
 
   /** The Timer whose failed job an incident replaces: its due time and, for a cycle, its recurrence. */
   public record IncidentTimerSubject(long deadlineMs, Recurrence recurrence) {}
@@ -1022,12 +1035,36 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** An asynchronous continuation's job, run by a `timerFire`; only its due time is observed. */
-  public record JobDetail(long dueMs) implements WaitDetail {
+  /** Which side of its element a job stands on: in place of an arrival (`asyncBefore`) or after its completion. */
+  public enum JobPhase implements ScenarioWireValue {
+    BEFORE("before"),
+    AFTER("after");
+
+    private final String wireValue;
+
+    JobPhase(String wireValue) {
+      this.wireValue = wireValue;
+    }
+
+    @Override
+    @JsonValue
+    public String wireValue() {
+      return wireValue;
+    }
+
+    @JsonCreator
+    public static JobPhase fromWireValue(String value) {
+      return ScenarioWireValue.parse(JobPhase.class, value);
+    }
+  }
+
+  /**
+   * An asynchronous continuation's job, run by a `timerFire`: its side, an `asyncAfter` job's flow and its due time. A
+   * `before` job has no flow, as CIB keeps none for it (`MessageJobDeclaration.java:74-81`).
+   */
+  public record JobDetail(JobPhase phase, String flow, long dueMs) implements WaitDetail {
     public JobDetail {
-      if (dueMs < 0 || dueMs > MAX_SAFE_WIRE_INTEGER) {
-        throw new IllegalArgumentException("dueMs must be a non-negative safe wire integer");
-      }
+      requireJob(phase, flow, dueMs);
     }
 
     @Override

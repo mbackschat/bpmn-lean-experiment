@@ -31,6 +31,7 @@ import org.bpmnlean.cibseven.ScenarioProtocol.IncidentDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.IncidentJobSubject;
 import org.bpmnlean.cibseven.ScenarioProtocol.IncidentTimerSubject;
 import org.bpmnlean.cibseven.ScenarioProtocol.JobDetail;
+import org.bpmnlean.cibseven.ScenarioProtocol.JobPhase;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.OccurrenceId;
@@ -43,7 +44,9 @@ import org.bpmnlean.cibseven.ScenarioProtocol.UnspecifiedMessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.UserTaskDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.VariableBinding;
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.impl.jobexecutor.AsyncContinuationJobHandler;
 import org.cibseven.bpm.engine.impl.jobexecutor.MessageJobDeclaration;
+import org.cibseven.bpm.engine.impl.persistence.entity.JobEntity;
 import org.cibseven.bpm.engine.impl.persistence.entity.TimerEntity;
 import org.cibseven.bpm.engine.runtime.EventSubscription;
 import org.cibseven.bpm.engine.runtime.Job;
@@ -403,7 +406,8 @@ final class CibSevenOpenWaitProjector {
             executable, handle);
       } else {
         switch (continuation(instance.model(), elementId, definition.getJobConfiguration())) {
-          case JOB -> projectContinuation(instance, occurrences, projection, job, elementId, executable, handle);
+          case JOB -> projectContinuation(
+              instance, occurrences, projection, job, definition.getJobConfiguration(), elementId, executable, handle);
           case CROSSED -> throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId
               + ": the kernel crosses the mark inside the input, where CIB stands a job (CIB-LIM-0139)");
           case UNREAD -> throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId);
@@ -505,16 +509,30 @@ final class CibSevenOpenWaitProjector {
   /**
    * An asynchronous continuation's job that stands no effect: the kernel's job wait (`ActivationRole.job`), numbered on
    * its element's job counter, due when CIB created it (`JobManager.java:77`; CIB gives it no due date,
-   * `JobDeclaration.java:233`), and an incident with the job as subject once its retries are spent.
+   * `JobDeclaration.java:233`), and an incident with the job as subject once its retries are spent. Its side is its job
+   * definition's configuration (`MessageJobDeclaration.ASYNC_BEFORE`, `ASYNC_AFTER`), and an `asyncAfter` job's flow the
+   * transition its handler configuration stores (`MessageJobDeclaration.java:74-81`), which it keeps for no
+   * `asyncBefore` job.
    */
   private void projectContinuation(
       Instance instance,
       CibSevenOccurrences occurrences,
       Projection projection,
       Job job,
+      String configuration,
       String elementId,
       boolean executable,
       JobHandle handle) {
+    var phase = MessageJobDeclaration.ASYNC_AFTER.equals(configuration) ? JobPhase.AFTER : JobPhase.BEFORE;
+    String flow = null;
+    if (phase == JobPhase.AFTER) {
+      flow = new AsyncContinuationJobHandler()
+          .newConfiguration(((JobEntity) job).getJobHandlerConfigurationRaw())
+          .getTransitionId();
+      if (flow == null) {
+        throw new IllegalStateException("The asyncAfter job " + job.getId() + " at " + elementId + " names no flow");
+      }
+    }
     var activation = occurrences.jobActivation(instance, elementId, job);
     var due = job.getDuedate() != null ? job.getDuedate() : job.getCreateTime();
     var dueMs = due.getTime() - logicalEpoch.getTime();
@@ -529,7 +547,8 @@ final class CibSevenOpenWaitProjector {
     incidents.forEach(incident -> seen.add(incident.getId()));
     FailedJobIncident raw = null;
     if (incidents.isEmpty()) {
-      projection.waits().add(wait(instance, elementId, activation, ActivationRole.JOB, new JobDetail(dueMs), handle));
+      projection.waits().add(
+          wait(instance, elementId, activation, ActivationRole.JOB, new JobDetail(phase, flow, dueMs), handle));
     } else {
       var incident = incidents.getFirst();
       raw =
@@ -540,7 +559,8 @@ final class CibSevenOpenWaitProjector {
       projection.waits().add(
           wait(
               instance, elementId, activation, ActivationRole.JOB,
-              new IncidentDetail(new IncidentJobSubject(dueMs), seen.size(), incidentsCancellable), handle));
+              new IncidentDetail(new IncidentJobSubject(phase, flow, dueMs), seen.size(), incidentsCancellable),
+              handle));
     }
     projection.incidents().add(
         new IncidentJob(
