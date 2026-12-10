@@ -106,7 +106,7 @@ export function pendingTags(tsv: string): Set<string> {
 const subsetPrefix = /^subset=(?:exec|desc|nocib)(?:; |$)/u;
 const withoutSubset = (reason: string): string => reason.replace(subsetPrefix, "");
 /** The current classification: a reason's text before the history it keeps under "Prior classification". */
-const currentReason = (reason: string): string => withoutSubset(reason).split("Prior classification")[0] ?? "";
+export const currentReason = (reason: string): string => withoutSubset(reason).split("Prior classification")[0] ?? "";
 
 /** The exclusion class a reason starts with (`<class>:` or `<class> [Dnn]:`), or null. */
 export function exclusionClassOf(reason: string): string | null {
