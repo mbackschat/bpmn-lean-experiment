@@ -64,6 +64,8 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "slots.held": by(kernel.compareOccurrenceId),
   "slots.multiInstances": by(kernel.compareOccurrenceId),
   "slots.touchedBodies": by(kernel.compareOccurrenceId),
+  "slots.instances": by(kernel.compareScopeOccurrenceId),
+  "slots.compensation.retained": by(kernel.compareIssue),
   "slots.compensation.runs": by(slots.compareRunKey),
   "slots.compensation.holders": by(kernel.compareScopeOccurrenceId),
   "slots.compensation.holders[]": by(slots.compareRunKey),
@@ -71,6 +73,7 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "slots.compensation.resumes[]": by(types.compareStrings),
   "slots.compensation.triggers": by(kernel.compareInstanceName),
   "slots.compensation.touchedRuns": by(slots.compareRunKey),
+  "slots.compensation.touchedRetained": by(kernel.compareIssue),
 };
 
 function keyOrderAt(path: string): Order {
