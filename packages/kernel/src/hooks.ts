@@ -506,13 +506,6 @@ export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Resu
 }
 
 /**
- * Lean's `defaultJobRetries`: the retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), an
- * effect's included (`EffectDetail.retries`), under the default failed-job handling the profile environment pins
- * (CIB-CFG-0008), where no retry cycle sets them (`failedRun`).
- */
-export const defaultJobRetries = 3;
-
-/**
  * Lean's `publishedNameCharacters`: the characters (Unicode code points) of a Message or Signal name, or a Signal
  * reference's namespace, at most. CIB persists a subscription's name in `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255)
  * (`activiti.postgres.create.engine.sql:250`), which PostgreSQL counts in characters, and the Temporal host publishes
@@ -533,12 +526,12 @@ export function nameWithinBound(text: string): boolean {
 }
 
 /**
- * Lean's `lowered`: one retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure: what one failed
- * run of a job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens
- * at none.
+ * Lean's `lowered`: one retry fewer than `retries`, the profile's `defaultJobRetries` before a first failure: what one
+ * failed run of a job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident
+ * opens at none.
  */
-export function lowered(retries: number | null): number {
-  return Math.max((retries ?? defaultJobRetries) - 1, 0);
+export function lowered(defaultRetries: number, retries: number | null): number {
+  return Math.max((retries ?? defaultRetries) - 1, 0);
 }
 
 /**
@@ -578,9 +571,9 @@ export function retryCycleOf(program: Program, element: ElementId): RetryCycle |
  * cycle's retries, and the next run waits `retryDue`; `null` when that time is past `maxDeadlineMs`.
  */
 export function failedRun(
-  cycle: RetryCycle | null, retries: number | null, nowMs: number,
+  defaultRetries: number, cycle: RetryCycle | null, retries: number | null, nowMs: number,
 ): readonly [number, number | null] | null {
-  if (cycle === null) return [lowered(retries), null];
+  if (cycle === null) return [lowered(defaultRetries, retries), null];
   const left = retries ?? cycle.retries;
   const dueMs = retryDue(cycle, left, nowMs);
   return dueMs === null ? null : [Math.max(left - 1, 0), dueMs];

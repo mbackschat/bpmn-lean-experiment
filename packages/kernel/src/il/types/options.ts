@@ -768,6 +768,11 @@ export interface ProfileOptions {
    */
   readonly defaultRetryCycle: string | null;
   /**
+   * The runs a job has before its incident opens where no retry cycle sets them (`failedRun` in `hooks.ts`): the retries
+   * CIB gives every job it creates, an effect's included (`JobEntity.java:69`, `DEFAULT_RETRIES`, CIB-CFG-0022).
+   */
+  readonly defaultJobRetries: number;
+  /**
    * AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass, each on every
    * element type outside its entry's `readOn`; every other is refused (`extension.retained`). The reader derives it from
    * the selected relations, each stating why the item has no effect at the observation boundary where it passes:

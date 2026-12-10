@@ -664,6 +664,9 @@ structure ProfileOptions where
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none or an empty
   one (AD8, `Hooks.retryCycleOf`); admission refuses one outside what the kernel reads (`profile.defaultRetryCycle`). -/
   defaultRetryCycle : Option String := none
+  /-- The runs a job has before its incident opens where no retry cycle sets them (`Hooks.failedRun`): the retries CIB
+  gives every job it creates, an effect's included (`JobEntity.java:69`, `DEFAULT_RETRIES`, CIB-CFG-0022). -/
+  defaultJobRetries : Nat := 3
   /-- AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass, each on every
   element type outside its entry's `readOn`; every other is refused (`extension.retained`). The reader derives it from
   the selected relations, each stating why the item has no effect at the observation boundary where it passes: CIB-AGR-0034

@@ -57,7 +57,7 @@ const everyOption: Json = {
   handlerEscalation: "reentersHandler", taskDescription: "published", soleConditionalOutflow: "evaluated",
   startOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
   implementationKeys: "opaque", calledBusinessKey: "evaluated", startForm: "initialMetadata",
-  initiator: "installsActor", structuredParameters: "built", defaultRetryCycle: "R3/PT5M",
+  initiator: "installsActor", structuredParameters: "built", defaultRetryCycle: "R3/PT5M", defaultJobRetries: 5,
   inertExtensions: [
     { name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), form: "attribute", readOn: ["bpmn:ServiceTask"] },
   ],

@@ -165,3 +165,17 @@ test("an effect's result before its moved run is due is refused as a job's early
   assert.deepEqual(answer(60999), { tag: "rejected", code: "job-not-due" });
   assert.equal(answer(61000), "committed");
 });
+
+test("without a retry cycle a job's runs are the profile's default job retries, CIB's three", () => {
+  const once = (program: Json): Json => ({ ...program, options: { ...(program.options as Json), defaultJobRetries: 1 } });
+  assert.deepEqual(firings(once(timerProgram([])), [fire("f1", 2000)]), [["f1", "committed", ["incident", 2000]]]);
+  const effect = (options: Json): Program => {
+    const decoded = decodeProgram(wired(withOptions(task(activity("T", serviceWork()))(base()), {
+      technicalFailure: "incident", incidentProcessCancellation: true, branchSchedule: "declarationDepthFirst", ...options,
+    })));
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    return decoded.value;
+  };
+  assert.deepEqual(effectRuns(effect({ defaultJobRetries: 2 }), [0, 0]), [[1, null], "incident"]);
+  assert.deepEqual(effectRuns(effect({}), [0, 0, 0]), [[2, null], [1, null], "incident"]);
+});

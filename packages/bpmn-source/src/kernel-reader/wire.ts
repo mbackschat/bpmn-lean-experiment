@@ -152,6 +152,7 @@ export type KernelProfileOptions = Readonly<{
   initiator: "refused" | "installsActor";
   structuredParameters: "refused" | "built";
   defaultRetryCycle: string | null;
+  defaultJobRetries: number;
   inertExtensions: { name: { namespace: string | null; localName: string }; form: "attribute" | "element"; readOn: string[] }[];
 }>;
 
@@ -398,6 +399,8 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     // No relation selects the engine-wide default cycle yet: the job model's stage does (AD8), and until then its
     // alternative is refused at admission.
     defaultRetryCycle: null,
+    // CIB-CFG-0022 owns this value under every profile: BPMN states no job retries, and CIB's are its engine default.
+    defaultJobRetries: 3,
     inertExtensions: inertExtensions(selects),
   };
 }

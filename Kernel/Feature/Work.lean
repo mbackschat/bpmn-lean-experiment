@@ -441,7 +441,8 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
       -- for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
       -- a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
       -- publishes generation 2).
-      match failedRun (retryCycleOf ctx.program item.element) detail.retries state.logicalTimeMs with
+      match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item.element) detail.retries
+        state.logicalTimeMs with
       -- dynamic-only(mechanism PLAN:J): the run's due time counts from the input's logical time
       | none => .error (.unsupported "job-retry-due")
       | some (retries, dueMs) =>

@@ -27,7 +27,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | Confirmed normative deviations | 1 | 12 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
-| Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
+| Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
 | Known CIB limitations within reviewed scope | 117 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
@@ -3645,6 +3645,16 @@ CIB Seven `2.2.0`'s engine module has GraalJS in test scope only (`engine/pom.xm
 **Evidence:** The cited source; [SOURCES](SOURCES.md) records the dependency.
 
 **Boundary:** The pinned GraalJS `21.3.12` and its default host access; another JavaScript engine is outside the claim.
+
+### CIB-CFG-0022 — CIB's job defaults are profile data
+
+**Status:** Configuration-specific realization; carried by every profile as `ProfileOptions.defaultJobRetries`
+
+CIB Seven `2.2.0` gives every job it creates three retries (`JobEntity.java:69,78`, `DEFAULT_RETRIES`) and, under its default `legacyJobRetryBehaviorEnabled = false` (`ProcessEngineConfigurationImpl.java:1082`), replaces them only by a retry cycle's (`JobDeclaration.java:116-140`, `DefaultJobRetryCmd.java:94-123`). The kernel reads the count from the program's profile options (`Hooks.failedRun`), not from a kernel constant, so the job a continuation, a Timer or an effect stands for loses one run per failure from the profile's figure and opens its incident at none; the reader writes CIB's three under every profile, since BPMN states no job retries.
+
+**Evidence:** The cited source; the retained failed-job witnesses of CIB-EXT-0013 and CIB-EXT-0026, whose third failure opens the incident; `packages/kernel/test/job-retry-cycle.test.ts` runs one and two default retries in both kernels.
+
+**Boundary:** The default retry count of a job without a retry cycle. CIB's legacy retry behaviour and an engine whose `DEFAULT_RETRIES` differs are outside every claim.
 
 ## Audit of previously visited findings
 

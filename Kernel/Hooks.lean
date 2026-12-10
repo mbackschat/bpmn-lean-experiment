@@ -268,11 +268,6 @@ committed the job's run up to the effect's wait, cannot restore the job's pre-st
 def Ctx.nestedInJob (ctx : Ctx) (key : OccurrenceKey) : Bool :=
   ctx.inJob && !behind ctx.program key
 
-/-- The retries CIB gives a job it creates (`JobEntity.java:69`, `DEFAULT_RETRIES`), an effect's included
-(`EffectDetail.retries`), under the default failed-job handling the profile environment pins (CIB-CFG-0008), where no
-retry cycle sets them (`failedRun`). -/
-def defaultJobRetries : Nat := 3
-
 /-- The characters (Unicode code points) of a Message or Signal name, or a Signal reference's namespace, at most: CIB
 persists a subscription's name in `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255)
 (`activiti.postgres.create.engine.sql:250`), which PostgreSQL counts in characters, and the Temporal host publishes every
@@ -284,9 +279,9 @@ def publishedNameCharacters : Nat := 255
 /-- Whether the name `text` is within `publishedNameCharacters`; a `String`'s length counts its code points. -/
 def nameWithinBound (text : String) : Bool := text.length ≤ publishedNameCharacters
 
-/-- One retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure: what one failed run of a job, a
-Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
-def lowered (retries : Option Nat) : Nat := retries.getD defaultJobRetries - 1
+/-- One retry fewer than `retries`, the profile's `defaultJobRetries` before a first failure: what one failed run of a
+job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
+def lowered (defaultRetries : Nat) (retries : Option Nat) : Nat := retries.getD defaultRetries - 1
 
 /-- The retry cycle of the job an item on `element` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
 `DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own, a
@@ -321,9 +316,10 @@ of its next run, as CIB's `DefaultJobRetryCmd` (`DefaultJobRetryCmd.java:94-123`
 retry and keeps its due time (`lowered`). With one, its first failure, where no run failed before (`retries = none`,
 CIB's `isFirstJobExecution`), starts from the cycle's retries, and the next run waits `Timer.retryDue`; `none` when that
 time is past `Timer.maxDeadlineMs`. -/
-def failedRun (cycle : Option Timer.RetryCycle) (retries : Option Nat) (nowMs : Nat) : Option (Nat × Option Nat) :=
+def failedRun (defaultRetries : Nat) (cycle : Option Timer.RetryCycle) (retries : Option Nat) (nowMs : Nat) :
+    Option (Nat × Option Nat) :=
   match cycle with
-  | none => some (lowered retries, none)
+  | none => some (lowered defaultRetries retries, none)
   | some cycle =>
     let left := retries.getD cycle.retries
     (Timer.retryDue cycle left nowMs).map fun dueMs => (left - 1, some dueMs)

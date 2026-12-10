@@ -705,6 +705,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   initiator: members("Initiator", Initiator),
   structuredParameters: members("StructuredParameters", StructuredParameters),
   defaultRetryCycle: option(string),
+  defaultJobRetries: nat,
   inertExtensions: list(struct("InertExtension", { name: qName, form: members("ExtensionForm", ExtensionForm), readOn: list(string) })),
 });
 

@@ -248,6 +248,7 @@
     "initiator": "installsActor",
     "structuredParameters": "built",
     "defaultRetryCycle": null,
+    "defaultJobRetries": 3,
     "inertExtensions": [
       {
         "name": {

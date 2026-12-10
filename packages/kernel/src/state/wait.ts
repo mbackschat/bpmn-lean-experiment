@@ -138,7 +138,7 @@ export interface Issuer {
  * is the issuer of the unit that opened it (`ctxRecordedIssuer`), as CIB runs a synchronous delegate and its
  * continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
  * `retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, `null` before the first
- * failure, when the job has `defaultJobRetries` or its retry cycle's (`effectResult` in `feature/work.ts`), and `dueMs`
+ * failure, when the job has the profile's `defaultJobRetries` or its retry cycle's (`effectResult` in `feature/work.ts`), and `dueMs`
  * the time its next run is due once a retry cycle moved it (`failedRun`): the host starts that run no earlier, and a
  * result before it is refused (`deliverEffectResult` in `step/inputs.ts`). `inJob` says the input that opened it ran it
  * nested in a job's run (`ctxNestedInJob` in `hooks.ts`), whose run its failure fails in CIB; it is never published.

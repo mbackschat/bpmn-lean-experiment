@@ -497,6 +497,7 @@ test("the profile options are the full record, each non-default selected by the 
     initiator: "refused",
     structuredParameters: "refused",
     defaultRetryCycle: null,
+    defaultJobRetries: 3,
     inertExtensions: [],
   });
   const relations = ["CIB-EXT-0010", "CIB-EXT-0020", "CIB-EXT-0016", "CIB-CFG-0008", "CIB-OP-0009", "CIB-EXT-0026",
@@ -568,6 +569,7 @@ test("the profile options are the full record, each non-default selected by the 
     initiator: "refused",
     structuredParameters: "refused",
     defaultRetryCycle: null,
+    defaultJobRetries: 3,
     inertExtensions: [],
   });
   assert.equal(kernelProfileOptions(["CIB-EXT-0031"]).outputContext, "activityScope");
