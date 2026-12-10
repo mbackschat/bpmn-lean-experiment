@@ -121,13 +121,16 @@ omit [Std.LawfulEqOrd κ] in
 omit [Std.LawfulEqOrd κ] in
 theorem values_empty : values (∅ : TreeMap κ ν compare) = [] := by simp [values]
 
+omit [Std.LawfulEqOrd κ] in
 /-- The empty map holds no value. -/
 theorem empty_values : (∅ : TreeMap κ ν compare).values = [] := by rw [values_eq, values_empty]
 
+omit [Std.LawfulEqOrd κ] in
 /-- A map is empty exactly when it holds no value. -/
 theorem values_eq_nil {m : TreeMap κ ν compare} : m.values = [] ↔ m = ∅ := by
   rw [values_eq, values, List.map_eq_nil_iff, Std.ExtTreeMap.toList_eq_nil_iff]
 
+omit [Std.LawfulEqOrd κ] in
 /-- The empty map has no key. -/
 theorem empty_keys : (∅ : TreeMap κ ν compare).keys = [] := Std.ExtTreeMap.keys_eq_nil_iff.mpr rfl
 
