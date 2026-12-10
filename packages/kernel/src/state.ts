@@ -21,7 +21,7 @@ export {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type Issuer, type MessageChannel,
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
-  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, openIncident, timerIncidentOpen,
+  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, jobSuspension, openIncident, timerIncidentOpen,
   type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag, inJobMember,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";

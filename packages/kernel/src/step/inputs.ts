@@ -13,7 +13,7 @@ import {
   ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, localScope, ownScope,
   semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
-  type OpenItem, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
+  type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
   spelledRole,
 } from "../state.js";
 import { admitThen, itemDetailOf, itemOf, ownItems, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
@@ -36,8 +36,8 @@ function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence
  * (`variable-local`), which writes the occurrence's own scope occurrence (`localScope`), refused for good where the
  * occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
  * refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
- * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job`; a job no open item holds is
- * `unknown-job`).
+ * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
+ * for, `jobSuspension`; a job no open item holds is `unknown-job`).
  */
 export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: State): Outcome {
   const subject = input.subject;
@@ -70,7 +70,7 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
   const suspension = (): Outcome => {
     // dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
     if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "suspension-instance");
-    if (itemOf(ctx, state, subject.ref, (view) => view.job) === null) return failed(FailureTag.Rejected, "unknown-job");
+    if (itemOf(ctx, state, subject.ref, jobSuspension) === null) return failed(FailureTag.Rejected, "unknown-job");
     // dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
     return failed(FailureTag.Unsupported, "suspension-job");
   };

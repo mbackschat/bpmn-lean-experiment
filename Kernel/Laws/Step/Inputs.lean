@@ -53,7 +53,7 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
         match data.subject with
         | .processInstance _ => .error (.unsupported "suspension-instance")
         | .occurrence ref =>
-          match item? ctx state ref (·.job) with
+          match item? ctx state ref (·.jobSuspension?) with
           | none => .error (.rejected "unknown-job")
           | some _ => .error (.unsupported "suspension-job")
       match data.action with

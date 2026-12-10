@@ -113,8 +113,8 @@ its other forms are refused until H3: one addressed to a process instance (`vari
 (`variable-local`), which writes the occurrence's own scope occurrence (`State.localScope?`), refused for good where the
 occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
 refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
-is refused until the owner scopes suspension (`suspension-instance`, `suspension-job`; a job no open item holds is
-`unknown-job`). -/
+is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
+for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). -/
 def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) : Outcome :=
   let atOccurrence (act : OccurrenceRef → Outcome) : Outcome :=
     match input.subject with
@@ -152,7 +152,7 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
     -- dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
     | .processInstance _ => .error (.unsupported "suspension-instance")
     | .occurrence ref =>
-      match item? ctx state ref (·.job) with
+      match item? ctx state ref (·.jobSuspension?) with
       | none => .error (.rejected "unknown-job")
       -- dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
       | some _ => .error (.unsupported "suspension-job")

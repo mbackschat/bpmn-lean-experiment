@@ -10,7 +10,9 @@ import { test } from "node:test";
 
 import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
-import { activity, base, literalValue, mapping, task, userWork, wired } from "./admission-refusal-support.ts";
+import {
+  activity, base, catchEvent, duration, literalValue, mapping, serviceWork, task, userWork, wired,
+} from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
 const occurrence = { processInstanceId: "I", elementId: "T", activation: 1 };
@@ -66,8 +68,17 @@ test("suspending or activating an instance is unsupported until the owner scopes
   for (const kind of ["suspend", "activate"]) {
     assert.deepEqual(outcomes(plainTask, command({ kind }, { processInstanceId: "I" })),
       [["committed", null], ["unsupported", "suspension-instance"]]);
-    // No feature opens a job item before the job model's stage, so `suspension-job` has no reachable case yet.
     assert.deepEqual(outcomes(plainTask, command({ kind })), [["committed", null], ["rejected", "unknown-job"]]);
+  }
+});
+
+test("suspending or activating a Timer's or an effect's job is unsupported until the owner scopes it, as a continuation job's is", () => {
+  const timerWait = task(catchEvent("T", duration("PT1M")))(base());
+  const effectWait = task(activity("T", serviceWork()))(base());
+  for (const kind of ["suspend", "activate"]) {
+    for (const program of [timerWait, effectWait]) {
+      assert.deepEqual(outcomes(program, command({ kind })), [["committed", null], ["unsupported", "suspension-job"]]);
+    }
   }
 });
 

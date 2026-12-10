@@ -99,8 +99,9 @@ export interface ConditionalWaitDetail {
 /**
  * A Timer, which CIB fires in a job of its own (`TimerEntity` is a `JobEntity`), so a firing that fails fails that job
  * (`step/jobs.ts#jobRun`): `retries` the executions left once one failed (`null` before the first failure, CIB's default
- * of three then counting down, `setJobRetries` in `feature/subscriptions.ts`), `failures` its incidents, and
- * `cancellable` fixed when its incident opens, as a job's (`JobDetail`). A failed Timer stays this item, at its deadline,
+ * of three then counting down, `setJobRetries` in `feature/subscriptions.ts`), `failures` its incidents, `suspension`
+ * whether its job is suspended, absent when active, as a job's (`suspensionOf`), and `cancellable` fixed when its incident
+ * opens, as a job's (`JobDetail`). A failed Timer stays this item, at its deadline,
  * and its incident is read from it (`timerIncidentOpen`). A cycle's next occurrence is armed once per Timer
  * (`followUp` in `feature/subscriptions.ts`): by its first failure, or else by its firing.
  */
@@ -109,6 +110,7 @@ export interface TimerDetail {
   readonly recurrence: TimerRecurrence | null;
   readonly retries: number | null;
   readonly failures: number;
+  readonly suspension?: StoredSuspension;
   readonly cancellable: boolean;
 }
 
@@ -140,9 +142,9 @@ export interface Issuer {
  * the time its next run is due once a retry cycle moved it (`failedRun`): the host starts that run no earlier, and a
  * result before it is refused (`deliverEffectResult` in `step/inputs.ts`). `inJob` says the input that opened it ran it
  * nested in a job's run (`ctxNestedInJob` in `hooks.ts`), whose run its failure fails in CIB; it is never published.
- * Lean's field is
- * required, but here `false` is the absent member, as for `suspension`, since the Temporal host stores committed state
- * whole.
+ * Lean's field is required, but here `false` is the absent member, as for `suspension`, since the Temporal host stores
+ * committed state whole. `suspension` is whether its job or external task is suspended, as CIB keeps a suspension state on both
+ * (`JobEntity`, `ExternalTaskEntity`), absent when active (`suspensionOf`).
  */
 export interface EffectDetail {
   readonly protocol: string;
@@ -154,6 +156,7 @@ export interface EffectDetail {
   readonly retries: number | null;
   readonly dueMs: number | null;
   readonly inJob?: true;
+  readonly suspension?: StoredSuspension;
 }
 
 /** The `inJob` member an effect's record stores: `true`, or absent for `false` (`EffectDetail`). */
@@ -365,6 +368,17 @@ export function openKindView(kind: OpenKind): WaitView {
         : { ...emptyView, input: InputTag.TimerFire, published: ["job", 5], job: kind.detail };
   }
   return assertNever(kind);
+}
+
+/**
+ * Lean's `WaitView.jobSuspension?`: the suspension state of the job a wait stands for, `null` for a wait no job stands
+ * for: an asynchronous continuation's, a Timer's, an effect's, or the failed effect's an incident item holds, since CIB
+ * suspends a job and an external task alike (`JobEntity`, `ExternalTaskEntity`). The one reading of a job's suspension;
+ * the suspension commands address a job through it.
+ */
+export function jobSuspension(view: WaitView): SuspensionState | null {
+  const held = view.job ?? view.timer ?? view.effect ?? view.incident?.subject.detail ?? null;
+  return held === null ? null : suspensionOf(held);
 }
 
 /**
