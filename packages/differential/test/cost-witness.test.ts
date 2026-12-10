@@ -1,7 +1,7 @@
 /**
  * The cost witnesses of the TypeScript kernel: one deterministic operation count per mechanism of DC21 (promise register
  * row "Every per-micro-step operation costs O((created + removed) · log S)", `docs/REWRITE-2-PROPOSAL.md`), beside the
- * checked-cache build (`checked-cache.test.ts`), which checks that the indexes stay coherent where this test checks that
+ * checked-cache build (`checked-cache.invariance-test.ts`), which checks that the indexes stay coherent where this test checks that
  * they stay cheap. Lean proves the coherence and states no cost, so this test is the cost's only enforcer.
  *
  * Loading `cost-witness.ts` first puts `cost-witness-map.ts` in place of the kernel's ordered-map module, which counts every
@@ -71,7 +71,7 @@ const here = (file: string): string => fileURLToPath(new URL(file, import.meta.u
 /** The most a doubling of the family may grow a probe's count. */
 const bound = 1.5;
 
-/** The old-space cap of a witness process, as `checked-cache.test.ts`'s; a process peaks at about 200 MiB of physical footprint (2026-12-05). */
+/** The old-space cap of a witness process, as `checked-cache.invariance-test.ts`'s; a process peaks at about 200 MiB of physical footprint (2026-12-05). */
 const oldSpaceMiB = 768;
 
 /** How many witness processes run at once: three peak at about 600 MiB, well inside the lane's 2,048 MiB memory brake. */

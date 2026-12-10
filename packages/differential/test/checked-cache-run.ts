@@ -1,5 +1,5 @@
 /**
- * The programs of the checked-cache test (`checked-cache.test.ts`), each in its own process, in the normal build or, with
+ * The programs of the checked-cache test (`checked-cache.invariance-test.ts`), each in its own process, in the normal build or, with
  * `--import ./checked-cache.ts`, the checked one (and with `--import ./checked-cache-mutant.ts`, a mutant of it):
  * - `checked-cache-run.ts answers <cases.json> <out.json> [<scenario>...]` runs the cases of `key-order-cases.ts` (the
  *   named scenarios' only, when given) through the TypeScript kernel and writes a `CheckedRun`;

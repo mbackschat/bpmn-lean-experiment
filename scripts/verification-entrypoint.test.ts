@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -294,6 +294,32 @@ test("guard 15's timed builds run in a bounded job of their own that verify-comp
   assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_budget\n[\s\S]*?test "\$\{\{ needs\.verify_lean_budget\.result \}\}" = "success"/u);
   const checks = source.match(/^verify_lean_checks\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
   assert.doesNotMatch(checks, /kernel-build-budget\.ts/u);
+});
+
+// The differential suite held its job at 656 s of its 20 minutes, 806 s on a slower runner (Verify run 48639758713), so the
+// metamorphic and build-equivalence contracts run in a job of their own; each test file runs in exactly one of the two.
+test("the differential invariance contracts run in a bounded job of their own that verify-complete requires", async () => {
+  const [workflow, source, manifest] = await Promise.all([
+    readFile(verificationWorkflowPath, "utf8"),
+    readFile(verifyScriptPath, "utf8"),
+    readFile(rootPackageManifestPath, "utf8"),
+  ]);
+  assert.match(workflow, /verify_differential_invariance:[\s\S]*?needs:\n      - changes\n      - replace_cib_evidence\n[\s\S]*?timeout-minutes: 20[\s\S]*?run: \.\/scripts\/verify\.sh differential-invariance/u);
+  assert.match(workflow, /verify-complete:[\s\S]*?- verify_differential_invariance\n[\s\S]*?test "\$\{\{ needs\.verify_differential_invariance\.result \}\}" = "success"/u);
+  assert.match(source, /differential-invariance\) build_verification_typescript; verify_differential_invariance ;;/u);
+  assert.match(manifest, /"test:differential:built": "[^"]*packages\/differential\/test\/\*\.test\.ts"/u);
+  assert.match(manifest, /"test:differential-invariance:built": "[^"]*packages\/differential\/test\/\*\.invariance-test\.ts"/u);
+});
+
+// `node --test` has no exclusion pattern, so the two lanes are disjoint by suffix: `*.test.ts` runs in the main job and
+// `*.invariance-test.ts` in the invariance job, and a new file lands in exactly one by its ending.
+test("the differential invariance lane holds exactly the two invariance contracts and none of the main lane's files", () => {
+  const names = readdirSync("packages/differential/test");
+  const main = names.filter((name) => /\.test\.ts$/u.test(name));
+  const invariance = names.filter((name) => /\.invariance-test\.ts$/u.test(name));
+  assert.deepEqual(main.filter((name) => invariance.includes(name)), []);
+  assert.deepEqual(invariance, ["checked-cache.invariance-test.ts", "rename-permutation-invariance.invariance-test.ts"]);
+  assert.ok(main.length > 0);
 });
 
 test("the growth probe runs in a bounded job of its own that verify-complete requires", async () => {

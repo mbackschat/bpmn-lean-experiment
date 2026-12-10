@@ -95,6 +95,7 @@
     "test:differential": "pnpm build:differential && pnpm test:differential:built && pnpm test:kernel-behavior-oracle:built",
     "test:kernel-behavior-oracle:built": "node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/kernel-behavior-oracle.integration-test.ts packages/differential/test/row-fixtures.integration-test.ts packages/differential/test/closure-reach.integration-test.ts packages/differential/test/walk-checker-corpus.integration-test.ts packages/differential/test/kernel-unit-pairing.integration-test.ts packages/differential/test/opposite-key-order.integration-test.ts packages/differential/test/schedule-sweep.integration-test.ts",
     "test:differential:built": "node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/*.test.ts",
+    "test:differential-invariance:built": "node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/*.invariance-test.ts",
     "test:differential:hosted": "pnpm build:differential && pnpm test:differential:hosted:built",
     "test:differential:hosted:built": "node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-timeout=180000 --test-force-exit packages/differential/test/*.temporal-test.ts",
     "test:schedule-oracle:hosted": "pnpm build:differential && pnpm test:schedule-oracle:hosted:built",

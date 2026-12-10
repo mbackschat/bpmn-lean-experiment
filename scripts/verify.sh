@@ -107,6 +107,12 @@ verify_differential() {
   ./scripts/pnpm.sh run test:differential:built
 }
 
+# The metamorphic and build-equivalence contracts (`*.invariance-test.ts`) split from `differential`: the two
+# held that job at 656 s of its 20 minutes, 806 s on a slower runner (Verify run 48639758713).
+verify_differential_invariance() {
+  ./scripts/pnpm.sh run test:differential-invariance:built
+}
+
 # The schedule oracle's seeded hunt, its own hosted slice; `all` leaves it out, since `differential` already runs its
 # fixed rows and seed, and the hunt's value is a seed no earlier run drew.
 verify_schedule_oracle() {
@@ -137,6 +143,7 @@ case "${1:-all}" in
     verify_lean_measured
     verify_runtime
     verify_differential
+    verify_differential_invariance
     verify_temporal
     verify_pipeline
     ;;
@@ -146,8 +153,9 @@ case "${1:-all}" in
   lean-growth) verify_lean_growth ;;
   runtime) verify_common; verify_runtime ;;
   differential) build_verification_typescript; verify_differential ;;
+  differential-invariance) build_verification_typescript; verify_differential_invariance ;;
   schedule-oracle) build_verification_typescript; verify_schedule_oracle ;;
   temporal) verify_temporal ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-budget|lean-growth|runtime|differential|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-budget|lean-growth|runtime|differential|differential-invariance|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
 esac
