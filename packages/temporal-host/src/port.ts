@@ -411,8 +411,8 @@ export interface PopulationPort<P, S, M> {
   readonly skippedEntry: (target: Wire) => Wire;
   readonly failedEntry: (receiver: Wire, failure: Wire) => Wire;
   readonly startedEntry: (summary: Wire, instanceId: string, startEvent: string) => Wire;
-  /** `entries` with the stop of a fan-out the host's `budget` cut short coded as the host's capacity. */
-  readonly hostCapacityEntries: (entries: readonly Wire[], stopped: boolean, budget: number) => readonly Wire[];
+  /** `entries` with the stop of a fan-out the host's `budget` cut short coded as the host's `code`. */
+  readonly hostCapacityEntries: (entries: readonly Wire[], stopped: boolean, budget: number, code: string) => readonly Wire[];
   readonly renderResolution: (parts: ResolutionParts) => JsonValue;
   readonly renderEntries: (entries: readonly Wire[]) => JsonValue;
   /** The Message delivery of `command`, a publication, to `target` on `channel`. */

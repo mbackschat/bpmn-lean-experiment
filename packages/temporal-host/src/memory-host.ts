@@ -39,6 +39,7 @@ import type {
   RegisteredDeployment,
 } from "./population-contract.js";
 import { continuationBound } from "./population-carry.js";
+import { historyBudget } from "./population-history.js";
 import { MemoryPopulation, type PopulationChain, type PopulationChains } from "./population-memory.js";
 import { populationPort } from "./population-port.js";
 import {
@@ -288,7 +289,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       driver: new MemoryPopulation(this.populationPort, this.port.hostView, populationCapacity.receivers, this.#store(name, config),
         {
           population: name, config, rolloverEvents: null, continuationBytes: continuationBound(this.populationContinuationBytes),
-          queryBytes: chainCapacity.queryBytes,
+          historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes,
         },
         (instanceId) => processInstanceWorkflowId(name, instanceId)),
       programs: new Map<number, JsonValue>(),

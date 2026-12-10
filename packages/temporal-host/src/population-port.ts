@@ -239,13 +239,13 @@ function commandView(command: Command): CommandView {
 
 /**
  * `entries` as the host answers them: when the fan-out stopped at its budget and that budget, the host's, is below the
- * kernel's cascade bound, the stop entry's code is the host's capacity, since the kernel would have gone on; a stop at
+ * kernel's cascade bound, the stop entry's code is the host's `code`, since the kernel would have gone on; a stop at
  * the kernel's own bound keeps the kernel's code.
  */
-export function hostCapacityEntries(entries: readonly FanOutEntry[], stopped: boolean, budget: number): readonly FanOutEntry[] {
+export function hostCapacityEntries(entries: readonly FanOutEntry[], stopped: boolean, budget: number, code: string): readonly FanOutEntry[] {
   const last = entries.at(-1);
   if (!stopped || budget >= cascadeBound || last === undefined || last.tag !== FanOutEntryTag.Failed) return entries;
-  return [...entries.slice(0, -1), { ...last, failure: { tag: FailureTag.Unsupported, code: fanOutCapacityCode } }];
+  return [...entries.slice(0, -1), { ...last, failure: { tag: FailureTag.Unsupported, code } }];
 }
 
 /** Whether a finished fan-out stopped at its bound: its last entry is the stop `machineStop` records. */
@@ -456,8 +456,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     if (version === undefined) throw new TypeError(`deployment ${String(registered.deploymentId)} has no version of its key`);
     return toWire({ tag: FanOutEntryTag.Started, instanceId, deploymentId: registered.deploymentId, version, startEvent } satisfies FanOutEntry);
   },
-  hostCapacityEntries: (entries, stopped, budget) =>
-    hostCapacityEntries(entries.map((wire) => decode<FanOutEntry>(wire)), stopped, budget).map(toWire),
+  hostCapacityEntries: (entries, stopped, budget, code) =>
+    hostCapacityEntries(entries.map((wire) => decode<FanOutEntry>(wire)), stopped, budget, code).map(toWire),
   renderResolution: (resolution) => resolutionJson(parts(resolution)) as JsonValue,
   renderEntries: (entries) => entries.map((wire) => fanOutEntryJson(decode<FanOutEntry>(wire)) as JsonValue),
   messageDelivery: (command, target, channel) => {

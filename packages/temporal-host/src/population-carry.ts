@@ -6,6 +6,7 @@
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, objectBytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
+import { loweredHistory } from "./population-history.js";
 import type { IngressState, Phase, Queued } from "./population.js";
 import type { PopulationPort, Wire } from "./port.js";
 import { registryCapacity } from "./population-registry.js";
@@ -51,6 +52,8 @@ export interface IngressFrame {
   readonly config: HostConfig;
   readonly rolloverEvents: number | null;
   readonly continuationBytes: number;
+  /** The Event History byte budget of each Run (`population-history.ts`): `historyBudget.bytes` on Temporal. */
+  readonly historyBytes: number;
   /** The Query bound an answer must fit, `populationResult` being unpaged: `chainCapacity.queryBytes` on Temporal. */
   readonly queryBytes: number;
 }
@@ -98,6 +101,7 @@ function argumentBytes(frame: IngressFrame, carriedBytes: number): number {
     config: canonicalBytes(frame.config),
     rolloverEvents: canonicalBytes(frame.rolloverEvents),
     continuationBytes: canonicalBytes(loweredContinuation(frame)),
+    historyBytes: canonicalBytes(loweredHistory(frame.historyBytes)),
     carried: carriedBytes,
   });
 }

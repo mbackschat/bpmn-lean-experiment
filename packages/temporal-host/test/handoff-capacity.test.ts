@@ -166,7 +166,7 @@ test("while the ingress rolls over, an admission is refused once the whole carry
   const machinePort = port({ machineWire: (machine: Wire) => machine });
   const window: IngressState = { ...population.emptyIngress, tickets: 1, current: { item, ordinal: 0, atMs: 0, command: null, view: null,
     phase: { kind: "fanOut", machine: "m".repeat(300_000), budget: 1, finish: { kind: "emit" },
-      answer: { growth: 0, entries: 0, listBytes: 0 }, spent: false }, routes: [], reached: 0, summaries: [], named: null } };
+      answer: { growth: 0, entries: 0, listBytes: 0 }, stop: null }, routes: [], reached: 0, summaries: [], named: null } };
   assert.notEqual(carry.fittedIngress(machinePort, frame, window), null, "the carry fits as the rollover begins");
   const command = { kind: "broadcast", payload: "p".repeat(50_000) };
   const fill = (admits: (candidate: IngressState) => boolean) => {

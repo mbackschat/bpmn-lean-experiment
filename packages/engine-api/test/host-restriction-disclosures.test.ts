@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { engineCrossDeploymentCallCode, engineHostRefusalCodes } from "@bpmn-lean/engine-api";
 import {
   CapacityBound, capacityCode, chainCapacity, configurationConflictCode, deploymentRequestConflictCode, handOffsWaitingCode,
-  keyShardCapacity, populationCapacity, queueFullCode, registryCapacity,
+  historyBudget, keyShardCapacity, populationCapacity, queueFullCode, registryCapacity,
 } from "@bpmn-lean/temporal-host/host";
 
 import { HostLimitTable, HostRestrictionKind, hostRestrictions } from "../../../model-corpus/host-restrictions.ts";
@@ -134,6 +134,7 @@ const tables: Readonly<Record<HostLimitTable, Readonly<Record<string, number>>>>
   [HostLimitTable.Population]: populationCapacity,
   [HostLimitTable.RegistryShard]: registryCapacity,
   [HostLimitTable.KeyShard]: keyShardCapacity,
+  [HostLimitTable.History]: historyBudget,
 };
 
 test("every disclosed limit equals the host's capacity table", () => {

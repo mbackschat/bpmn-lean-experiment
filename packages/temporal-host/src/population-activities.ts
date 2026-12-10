@@ -13,6 +13,8 @@ import {
   type Client,
 } from "@temporalio/client";
 
+import { compareStrings } from "@bpmn-lean/kernel";
+
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
 import {
   deliveryUpdateId,
@@ -43,7 +45,7 @@ import {
 import { emptyKeyShard, keyShardOf, keyShardRoom, noRecords } from "./population-keys.js";
 import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
 import { expandStrings } from "./wire-codec.js";
-import { PageFill, type ScanCursor, type ScanPage } from "./population-scan.js";
+import { PageFill, type PackedChainSignals, type PackedScanAnswer, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { readPages } from "./capacity.js";
 import { drainingCodes } from "./population.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
@@ -161,6 +163,62 @@ async function deploymentPage<E>(deployments: readonly number[], from: number, f
   return [entries, null];
 }
 
+type SignalScanAction = Extract<ScanAction, { readonly kind: "scanSignal" }>;
+
+/** A chain's answer to a Signal scan, `null` when it is gone or reaches no receiver. */
+async function chainSignals(client: Client, action: SignalScanAction, workflowId: string): Promise<PackedChainSignals | null> {
+  const question = { address: action.address, emitter: action.emitter };
+  const answered = await unlessGone(() => client.workflow.getHandle(workflowId).query(populationSignalQuery, question));
+  return answered === null || answered.instanceId === null || answered.receivers.count === 0 ? null : { workflowId, ...answered };
+}
+
+/** A deployment's answer to a Signal scan; only a deployment whose starts the Signal reaches is read for the summary a start reads. */
+async function deploymentSignals(client: Client, population: string, action: SignalScanAction, deploymentId: number) {
+  const handle = client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
+  const answered = await handle.query(deploymentSignalStartsQuery, action.address, action.variables);
+  const summary = answered.receivers.length === 0 ? null : await handle.query(deploymentSummaryQuery);
+  return { deploymentId, ...answered, summary };
+}
+
+/**
+ * The chains one least page queries at most. Its answer holds one chain whatever it queries, so this bounds the
+ * Activity's work within its minute, not its result; at the registration count a least scan reads four pages.
+ */
+export const leastPageChains = 2_048;
+
+/**
+ * A page of the least answer to a cascade snapshot's Signal scan from `at` on (`leastScanPages`): of the chains it
+ * queries, the one reaching a receiver whose instance identity is least in the kernel's order (`compareStrings`, as
+ * `linearizeReceivers` orders occurrences); and on the page that ends the chains, the deployment of least ordinal whose
+ * starts the Signal reaches, which the snapshot reaches first when no chain is reached.
+ */
+async function leastSignalPage(client: Client, population: string, action: SignalScanAction, at: ScanCursor): Promise<ScanPage> {
+  let least: PackedChainSignals | null = null;
+  const page = (starts: Extract<PackedScanAnswer, { kind: "signalScan" }>["starts"], next: ScanCursor | null): ScanPage =>
+    ({ answer: { kind: "signalScan", chains: least === null ? [] : [least], starts }, next });
+  const keyed = keyedLookup(action.lookup);
+  let queried = 0;
+  for (let shard = at.shard; shard < registryCapacity.shards; shard += 1) {
+    const handle = shardHandle(client, population, shard);
+    for (let from: number | null = shard === at.shard ? at.sequence : 0; from !== null;) {
+      if (queried >= leastPageChains) return page([], { shard, sequence: from, deployment: 0 });
+      const sequence: number = from;
+      const found = await unlessGone(() => handle.query(registryLookupQuery, keyed, sequence));
+      if (found === null) break;
+      queried += found.chains.length;
+      for (const answer of await Promise.all(found.chains.map(([workflowId]) => chainSignals(client, action, workflowId)))) {
+        if (answer !== null && (least === null || compareStrings(answer.instanceId!, least.instanceId!) < 0)) least = answer;
+      }
+      from = found.next;
+    }
+  }
+  for (const deploymentId of [...action.deployments].sort((left, right) => left - right)) {
+    const answered = await deploymentSignals(client, population, action, deploymentId);
+    if (answered.receivers.length > 0) return page([answered], null);
+  }
+  return page([], null);
+}
+
 /** The page of `action`'s answer from `from` on, the first page when `null`: the chains first, then the deployments. */
 async function scan(client: Client, population: string, action: ScanAction, from: ScanCursor | null): Promise<ScanPage> {
   const at = from ?? { shard: 0, sequence: 0, deployment: 0 };
@@ -169,18 +227,10 @@ async function scan(client: Client, population: string, action: ScanAction, from
   const deployment = (deploymentId: number) => client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
   switch (action.kind) {
     case "scanSignal": {
-      const question = { address: action.address, emitter: action.emitter };
-      const [chains, rest] = await chainPage(client, population, action.lookup, at, fill, async (workflowId) => {
-        const answered = await unlessGone(() => chain(workflowId).query(populationSignalQuery, question));
-        return answered === null || answered.instanceId === null || answered.receivers.count === 0 ? null : { workflowId, ...answered };
-      });
+      const [chains, rest] = await chainPage(client, population, action.lookup, at, fill, (workflowId) => chainSignals(client, action, workflowId));
       if (rest !== null) return { answer: { kind: "signalScan", chains, starts: [] }, next: rest };
-      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill, async (deploymentId) => {
-        const answered = await deployment(deploymentId).query(deploymentSignalStartsQuery, action.address, action.variables);
-        // Only a deployment whose starts the Signal reaches is read for the summary a start reads.
-        const summary = answered.receivers.length === 0 ? null : await deployment(deploymentId).query(deploymentSummaryQuery);
-        return { deploymentId, ...answered, summary };
-      });
+      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill,
+        (deploymentId) => deploymentSignals(client, population, action, deploymentId));
       return { answer: { kind: "signalScan", chains, starts }, next };
     }
     case "scanMessage": {
@@ -242,6 +292,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     (request: Request): Promise<Result> => Promise.race([activity(request).catch(failingForGood), Context.current().cancelled]);
   return {
     scanPopulation: settling(activities.scanPopulation),
+    scanLeastSignal: settling(activities.scanLeastSignal),
     deliverPopulation: settling(activities.deliverPopulation),
     startPopulation: settling(activities.startPopulation),
     readPopulationIntents: settling(activities.readPopulationIntents),
@@ -263,6 +314,8 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
 export function createPopulationActivities(): PopulationActivities {
   return settlingOnCancellation({
     scanPopulation: async (request) => scan(Context.current().client, request.population, request.action, request.from),
+    scanLeastSignal: async (request) => leastSignalPage(Context.current().client, request.population, request.action,
+      request.from ?? { shard: 0, sequence: 0, deployment: 0 }),
     deliverPopulation: async (request) => {
       const { client } = Context.current();
       const delivery = { deliveryId: request.deliveryId, delivery: request.delivery };

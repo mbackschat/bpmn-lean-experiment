@@ -63,7 +63,8 @@ async function refusing<T>(call: () => Promise<T>): Promise<T | PopulationRefusa
 export class PopulationClient implements PopulationHost {
   /**
    * `config` is the configuration of the chains the ingress starts for the population's receivers; `rolloverEvents`
-   * forces the ingress to continue as new, and `continuationBytes` lowers its continuation bound, for tests.
+   * forces the ingress to continue as new, `continuationBytes` lowers its continuation bound and `historyBytes` its
+   * Event History byte budget, for tests.
    */
   constructor(
     private readonly client: Client,
@@ -72,6 +73,7 @@ export class PopulationClient implements PopulationHost {
     private readonly config: HostConfig,
     private readonly rolloverEvents: number | null = null,
     private readonly continuationBytes: number | null = null,
+    private readonly historyBytes: number | null = null,
     private readonly pollMs = 200,
   ) {}
 
@@ -157,7 +159,7 @@ export class PopulationClient implements PopulationHost {
       workflowIdConflictPolicy: "USE_EXISTING",
       args: [{
         population: this.population, config: this.config, rolloverEvents: this.rolloverEvents,
-        continuationBytes: this.continuationBytes, carried: null,
+        continuationBytes: this.continuationBytes, historyBytes: this.historyBytes, carried: null,
       }],
     });
   }

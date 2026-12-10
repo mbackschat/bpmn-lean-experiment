@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  FailureTag, FanOutEntryTag, ReceiverTag, SignalAddressTag, cascadeBound, fanOutBegin, PendingTag, timerInstanceId, type FanOutEntry,
+  FailureTag, FanOutEntryTag, ReceiverTag, SignalAddressTag, cascadeBound, compareStrings, fanOutBegin, PendingTag, timerInstanceId, type FanOutEntry,
   type FanOutMachine, type Program, type State,
 } from "@bpmn-lean/kernel";
 
@@ -87,9 +87,10 @@ test("a fan-out stopped at the host's budget answers the host's capacity, and at
     const last = entries.at(-1);
     return last?.tag === FanOutEntryTag.Failed ? last.failure.code : null;
   };
-  assert.equal(code(binding.hostCapacityEntries([delivered, stop], true, populationCapacity.receivers)), population.fanOutCapacityCode);
-  assert.equal(code(binding.hostCapacityEntries([delivered, stop], true, cascadeBound)), "population-cascade-bound");
-  assert.deepEqual(binding.hostCapacityEntries([delivered], false, populationCapacity.receivers), [delivered]);
+  const host = population.fanOutCapacityCode;
+  assert.equal(code(binding.hostCapacityEntries([delivered, stop], true, populationCapacity.receivers, host)), host);
+  assert.equal(code(binding.hostCapacityEntries([delivered, stop], true, cascadeBound, host)), "population-cascade-bound");
+  assert.deepEqual(binding.hostCapacityEntries([delivered], false, populationCapacity.receivers, host), [delivered]);
 });
 
 test("a fan-out machine of 10,000 pending items crosses the wire flat and comes back equal", () => {
@@ -218,6 +219,20 @@ test("a broadcast scan beyond the receivers one command may reach is refused for
   const answered = answerWith(kernel, scanning, { kind: "signalScan", starts: [],
     chains: [{ workflowId: "w", instanceId: "i", receivers, refusesVariables: true }] } as never);
   assert.deepEqual(takeAnswer(answered, ticket)?.[1], { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "rejected", code: population.fanOutCapacityCode }, chain: null });
+});
+
+// CIB-LIM-0158: a scan whose next page the ingress's Run could not record within its Event History budget, where
+// rolling over gives it no more room, answers `historyBudget` (`budgetedScan` in `population-ingress.ts`).
+test("a publication whose scan passed the Run's history budget is refused with the budget's code, before any receiver", () => {
+  const view: CommandView = { kind: "publish", commandId: "m", definition: null, executions: true, starts: true, channel: null, name: "M" };
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "publish" }), publicationRefusal: () => null, publication: () => null });
+  const [state, ticket] = enqueueCommand(emptyIngress, "m", "publish", {}, "d");
+  assert.ok(ticket !== null);
+  const [scanning, scan] = advance(kernel, state, 0);
+  assert.equal(scan?.kind, "scanMessage");
+  const answered = answerWith(kernel, scanning, { kind: "historyBudget", least: null });
+  assert.deepEqual(takeAnswer(answered, ticket)?.[1], { commandId: "m", ordinal: 1, atMs: 0, resolution: { kind: "rejected", code: population.historyBudgetCode }, chain: null });
+  assert.deepEqual(advance(kernel, answered, 0)[1], null, "nothing is delivered or started after the refusal");
 });
 
 test("a publication two chains refuse answers the least refusal code, not the first registered chain's", () => {
@@ -471,6 +486,52 @@ test("a cascade whose delivery the host refuses midway ends there and settles wi
   assert.ok(entries.length <= 12, `the refused chains throw no further echo (${String(entries.length)} entries)`);
   assert.deepEqual(entries[10], { kind: "failed", target: entries[10]?.target, outcome: "unsupported", code: "host.capacity.state" });
   assert.ok(entries.slice(11).every((entry) => entry.kind !== "delivered"), "nothing is delivered after the refusal");
+});
+
+// CIB-LIM-0158: a cascade snapshot its Run could not record within the history budget, once rolling over gives it no
+// more room, stops the cascade as a spent fan-out does, at the receiver the whole snapshot would reach first. The
+// ingress reads only the snapshot's least chain for it (`scanLeastSignal`), which must linearize to that same receiver.
+test("a cascade whose snapshot passed the Run's history budget stops at the receiver it would reach first, its earlier receivers committed", async () => {
+  class AtSnapshot extends Error {}
+  const kernel: PopulationPort<Program, State, FanOutMachine> = {
+    ...binding.populationPort,
+    fanOutNext: (machine) => {
+      const next = binding.populationPort.fanOutNext(machine);
+      if (next.kind === "snapshot") throw new AtSnapshot();
+      return next;
+    },
+  };
+  let held = new Map<string, PopulationChain<Program, State>>();
+  const { memory, broadcast } = await echoPopulation(kernel, populationCapacity.receivers, (chains) => {
+    held = chains;
+    return heldChains(chains);
+  });
+  // The broadcast reaches Echo_A first, whose echo is the cascade's first snapshot; the driver stops before it.
+  assert.throws(broadcast, AtSnapshot);
+  const real = binding.populationPort;
+  const [scanning, action] = population.advance(real, frame, memory.ingress, 10);
+  assert.ok(action?.kind === "scanSignal" && !action.capped, "a cascade's snapshot is next");
+  const answers = [...held].map(([workflowId, chain]) => ({ workflowId, instanceId: real.instanceIdOf(chain.state), refusesVariables: false,
+    receivers: real.signalReceivers(chain.program, chain.state, action.address, action.emitter) })).reverse();
+  // Echo_A's own echo does not reach it: the snapshot holds Echo_B only.
+  assert.deepEqual(answers.map((chain) => [chain.instanceId, chain.receivers.length]), [["Echo_B", 1], ["Echo_A", 0]]);
+  const first = real.receiverView(real.linearize(answers.map((chain) => [chain.instanceId, chain.receivers] as const), [])[0]!);
+  assert.ok(first.kind === "occurrence" && first.occurrence.processInstanceId === "Echo_B", "the whole snapshot reaches Echo_B first");
+  const reaching = answers.filter((chain) => chain.receivers.length > 0);
+  const least = reaching.filter((chain) => reaching.every((other) => compareStrings(chain.instanceId, other.instanceId) <= 0));
+  const stopped = population.answer(real, frame, scanning, { kind: "historyBudget", least: { kind: "signalScan", chains: least, starts: [] } },
+    populationCapacity.receivers);
+  const [settled, next] = population.advance(real, frame, stopped, 10);
+  assert.equal(next, null, "the cascade reaches no receiver after its stop");
+  const answer = settled.ledger.find((entry) => entry.kind === "command" && entry.commandId === "echo");
+  type Reference = { readonly processInstanceId?: string };
+  const entries = (answer?.kind === "command" ? answer.answer.resolution : null) as { kind: string; entries: { kind: string;
+    target?: Reference & { readonly occurrence?: Reference }; outcome?: string; code?: string }[] } | null;
+  assert.equal(entries?.kind, "fanOut");
+  assert.deepEqual(entries?.entries.map((entry) => [entry.kind,
+    entry.target?.processInstanceId ?? entry.target?.occurrence?.processInstanceId, entry.outcome ?? null, entry.code ?? null]), [
+    ["delivered", "Echo_A", null, null], ["failed", "Echo_B", "unsupported", population.historyBudgetCode]],
+  "Echo_A's delivery stays committed, Echo_B is never reached, and the stop names the receiver the snapshot reaches first");
 });
 
 /**

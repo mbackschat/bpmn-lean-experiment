@@ -30,7 +30,7 @@ export function fanningOut<P, S, M>(port: PopulationPort<P, S, M>, current: InFl
     if (item.kind !== "emit") throw new TypeError("only an emit cascades its hand-off");
     const { workflowId, commandId } = item.reference;
     const growth = canonicalBytes({ kind: "emit", workflowId, commandId, entries: [] }) - canonicalBytes(workflowId) - canonicalBytes(commandId);
-    return { kind: "fanOut", machine, budget, finish, spent: false, answer: { growth, entries: 0, listBytes: 0 } };
+    return { kind: "fanOut", machine, budget, finish, stop: null, answer: { growth, entries: 0, listBytes: 0 } };
   }
   if (item.kind !== "command" || current.view === null) throw new TypeError("only a command resolves");
   const parts: ResolutionParts = finish.kind === "fanOut"
@@ -42,7 +42,7 @@ export function fanningOut<P, S, M>(port: PopulationPort<P, S, M>, current: InFl
   const growth = canonicalBytes({ kind: "command", commandId: answer.commandId, digest: item.digest, answer }) -
     canonicalBytes(item.commandId) - canonicalBytes(item.digest);
   const entries = finish.kind === "fanOut" ? finish.prefix.length : 0;
-  return { kind: "fanOut", machine, budget, finish, spent: false,
+  return { kind: "fanOut", machine, budget, finish, stop: null,
     answer: { growth, entries, listBytes: finish.kind === "committed" ? cascadeListBytes : 0 } };
 }
 
@@ -88,9 +88,10 @@ export function stoppable<P, S, M>(port: PopulationPort<P, S, M>, state: Ingress
   return withEntry(phase.answer, stopRoom(port, state)).growth <= limit;
 }
 
-/** The fan-out with no receiver left to spend, so it stops at the receiver it was about to reach, by the answer's bytes. */
-export function spent<P, S, M>(port: PopulationPort<P, S, M>, phase: Extract<Phase<M>, { kind: "fanOut" }>): Phase<M> {
-  return { ...phase, machine: port.fanOutSpent(phase.machine), spent: true };
+/** The fan-out with no receiver left to spend, so it stops at the receiver it was about to reach, recording `code`. */
+export function spent<P, S, M>(port: PopulationPort<P, S, M>, phase: Extract<Phase<M>, { kind: "fanOut" }>,
+  code: string): Extract<Phase<M>, { kind: "fanOut" }> {
+  return { ...phase, machine: port.fanOutSpent(phase.machine), stop: code };
 }
 
 /** The phase with the entry `entry` recorded for the receiver it reached, measured once. */

@@ -55,6 +55,7 @@ const refinementFrame = {
   config: { scheduling: Scheduling.External, effectStartToCloseMs: 60_000, historyEventBudget: null },
   rolloverEvents: null,
   continuationBytes: Number.POSITIVE_INFINITY,
+  historyBytes: Number.POSITIVE_INFINITY,
   queryBytes: Number.POSITIVE_INFINITY,
 };
 

@@ -8,8 +8,9 @@
  * Activities, forced across Runs mid-Multi-Instance; an emitted hand-off the full population ingress defers, delivered
  * once room appears; a Run draining while a hand-off is deferred, which still registers a commit made during the
  * drain and continues as new; a start whose Signal is deferred, whose caller's next population command waits behind it;
- * and an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
- * exactly once. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
+ * an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
+ * exactly once; and, under a lowered Event History budget, a broadcast rolling over before its scan and a publication
+ * refused uncommitted before it. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
  */
 import assert from "node:assert/strict";
@@ -410,4 +411,56 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   assert.ok(handBacks.every(({ wake }) => closed.includes(wake.run)), "only a Run that continued as new hands back");
   assert.equal(new Set(handBacks.map(({ wake }) => wake.run)).size, handBacks.length, "no Run hands one back twice");
   await replayClosedRuns(populationIngressWorkflowId(population), runs.slice(1));
+});
+
+/** The ingress's lowered Event History budgets: one below a capped scan's widest answer, one below a single page. */
+const roomyHistory = 4 * 1_048_576;
+const crampedHistory = 256 * 1_024;
+
+/** A population whose ingress budgets `historyBytes`, with `program` deployed and one chain of it started as `instanceId`. */
+async function budgetedPopulation(label: string, historyBytes: number, program: JsonValue, instanceId: string) {
+  const population = `capacity-history-${label}-${randomUUID()}`;
+  const config = external(null);
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, null, historyBytes);
+  const deployed = await ingress.registerDeployment({ deploymentRequestId: label, digest: label, program });
+  assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
+  const chain = workflowId(`history-${label}`);
+  const started = await client.start({ workflowId: chain, program, config, population: { population, deploymentId: deployed.deploymentId },
+    start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+  assert.equal(started.outcome, "committed");
+  return { population, ingress, chain };
+}
+
+// CIB-LIM-0158: below a capped scan's widest answer, a Run that acted always has less room than a scan needs, so the
+// second broadcast rolls over before its scan, and the fresh Run reads every page it fits.
+test("history budget: a broadcast rolls over before its scan once its Run acted and has less room than a capped scan's widest answer", async () => {
+  const programs = await fx.handoffPrograms();
+  const { population, ingress, chain } = await budgetedPopulation("rollover", roomyHistory, programs.collector, "Collector_1");
+  for (const commandId of ["first", "second"]) {
+    const answer = await within(commandId, ingress.command("broadcast", { kind: "broadcast", commandId, address: { name: "go" }, variables: [] }));
+    assert.ok(!("refused" in answer), JSON.stringify(answer));
+    assert.equal((answer.resolution as { readonly kind: string }).kind, "fanOut", JSON.stringify(answer));
+  }
+  await until("both Signals at the collector", () => client.hostView(chain),
+    (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Catch" && wait.id.activation === 3) ?? false);
+  const id = populationIngressWorkflowId(population);
+  const runs = await chainHistories(environment.client, id);
+  assert.ok(runs.length >= 2, `the ingress continued as new (${String(runs.length)} Runs)`);
+  assert.deepEqual(scheduled([runs.at(-1)!], "scanPopulation").length, 1, "the first Run scanned for the first broadcast only");
+  assert.deepEqual(scheduled(runs, "scanPopulation").length, 2, "each broadcast scanned once, the second in a later Run");
+  await replayClosedRuns(id, runs.slice(1));
+});
+
+// CIB-LIM-0158: below one page, no Run of the ingress holds the publication's scan, so it is refused at the scan action,
+// before any receiver, and its receiver still waits.
+test("history budget: a publication whose scan no Run of the budget holds is refused uncommitted, its receiver still waiting", async () => {
+  const programs = await fx.handoffPrograms();
+  const { population, ingress, chain } = await budgetedPopulation("publication", crampedHistory, programs.watcher, fx.instanceId);
+  const answer = await within("the publication", ingress.command("publish", { kind: "publish", commandId: "watch", address: { name: "watch" },
+    variables: [], criteria: [], mode: "executionsOnly" }));
+  assert.ok(!("refused" in answer), JSON.stringify(answer));
+  assert.deepEqual(answer.resolution, { kind: "rejected", code: "host.population.historyBudget" });
+  assert.ok((await client.hostView(chain)).view?.openWaits.some((wait) => wait.id.elementId === "Watch"), "the Message wait still waits");
+  const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
+  assert.deepEqual([scheduled(runs, "scanPopulation").length, scheduled(runs, "deliverPopulation").length], [0, 0], "no page read, nothing delivered");
 });

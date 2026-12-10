@@ -131,13 +131,16 @@ export interface ScannedPages {
 /**
  * The answer the pages `read` returns join to, read from the first; with a `cap`, the reading stops at the first page
  * after which the answer holds more receivers than it, since such an answer is refused for the cap whatever the pages
- * left would add (`answered`), and each page read enters the Event History.
+ * left would add (`answered`), and each page read enters the Event History. A page is read only while `room` admits
+ * the page from its cursor; `null` when it did not, the pages read so far being of no use (`population-history.ts`).
  */
-export async function scanPages(read: (from: ScanCursor | null) => Promise<ScanPage>, cap: number | null): Promise<ScannedPages> {
+export async function scanPages(read: (from: ScanCursor | null) => Promise<ScanPage>, cap: number | null,
+  room: (from: ScanCursor | null) => boolean): Promise<ScannedPages | null> {
   const pages: ScanAnswer[] = [];
   let recordedBytes = 0;
   let from: ScanCursor | null = null;
   do {
+    if (!room(from)) return null;
     const page: ScanPage = await read(from);
     recordedBytes += canonicalBytes(page);
     pages.push(unpackScanAnswer(page.answer));

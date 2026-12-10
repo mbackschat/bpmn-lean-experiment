@@ -39,13 +39,15 @@ export interface PopulationScope {
  * `config` is the configuration of the chains the ingress starts; `rolloverEvents` overrides the history length at which
  * it continues as new, so a test can force a rollover; `continuationBytes` lowers the bound its argument stays within,
  * so a test fills the ingress with few inputs, since nothing it holds at rest grows with its inputs' identifiers;
- * `carried` is its state across Continue-As-New.
+ * `historyBytes` lowers its Event History byte budget (`population-history.ts`), so a test reaches it with small
+ * populations; `carried` is its state across Continue-As-New.
  */
 export interface PopulationIngressArgs {
   readonly population: string;
   readonly config: HostConfig;
   readonly rolloverEvents: number | null;
   readonly continuationBytes: number | null;
+  readonly historyBytes: number | null;
   readonly carried: IngressState<Wire> | null;
 }
 
@@ -155,6 +157,13 @@ export interface PopulationStartArgs {
 export interface ScanRequest {
   readonly population: string;
   readonly action: Extract<Action, { readonly kind: "scanSignal" | "scanMessage" | "scanMessageStarts" | "scanConditionalStarts" }>;
+  readonly from: ScanCursor | null;
+}
+
+/** A cascade snapshot's Signal scan, read for its least receiver only (`scanLeastSignal`). */
+export interface LeastScanRequest {
+  readonly population: string;
+  readonly action: Extract<Action, { readonly kind: "scanSignal" }>;
   readonly from: ScanCursor | null;
 }
 
@@ -279,6 +288,8 @@ export interface KeyShardWrite {
 
 export interface PopulationActivities {
   readonly scanPopulation: (request: ScanRequest) => Promise<ScanPage>;
+  /** The page of a cascade snapshot's least answer from `from` on, holding at most one chain and one deployment. */
+  readonly scanLeastSignal: (request: LeastScanRequest) => Promise<ScanPage>;
   readonly deliverPopulation: (request: DeliverRequest) => Promise<ReachOutcome | { readonly kind: "gone" }>;
   readonly startPopulation: (request: PopulationStartRequest) => Promise<PopulationStartAnswer>;
   readonly readPopulationIntents: (request: IntentsRequest) => Promise<HeldIntents | null>;

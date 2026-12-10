@@ -34,6 +34,7 @@ export {
 } from "./population.js";
 export { keyShardCapacity } from "./population-keys.js";
 export { registryCapacity } from "./population-registry.js";
+export { historyBudget } from "./population-history.js";
 export { processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";
 export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime } from "./host-runtime.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";

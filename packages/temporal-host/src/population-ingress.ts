@@ -104,6 +104,7 @@ import {
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { emptyShard, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
+import { budgetedScan, historyBound, historyRoom, loweredHistory, type ScanRun } from "./population-history.js";
 import { scanPages } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
 import {
@@ -168,16 +169,7 @@ async function keysRoom(population: string, writes: KeyWrites | null): Promise<s
   return rooms.find((room) => room !== null) ?? null;
 }
 
-/**
- * A scan's answer, its pages joined inside one action, so the driver decides over the whole answer as before; a capped
- * scan stops past the receivers one command may reach, which the driver refuses (`scanPages`).
- */
-async function scanned(population: string, action: ScanRequest["action"]): Promise<Answer> {
-  const capped = (action.kind === "scanSignal" || action.kind === "scanConditionalStarts") && action.capped;
-  return (await scanPages((from) => activities.scanPopulation({ population, action, from }), capped ? populationCapacity.receivers : null)).answer;
-}
-
-async function perform(population: PopulationIngressArgs, action: Action): Promise<Answer> {
+async function perform(population: PopulationIngressArgs, action: Action, run: ScanRun): Promise<Answer | null> {
   switch (action.kind) {
     case "readIntents": {
       const held = await activities.readPopulationIntents({ workflowId: action.workflowId, commandId: action.commandId });
@@ -190,7 +182,10 @@ async function perform(population: PopulationIngressArgs, action: Action): Promi
     case "scanMessage":
     case "scanMessageStarts":
     case "scanConditionalStarts":
-      return scanned(population.population, action);
+      return budgetedScan(population.population, action, run, {
+        page: (from) => activities.scanPopulation({ population: population.population, action, from }),
+        least: (signal, from) => activities.scanLeastSignal({ population: population.population, action: signal, from }),
+      });
     case "readDeployment":
       return { kind: "deployment", summary: await activities.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
     case "readRegistry":
@@ -219,7 +214,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   let state: IngressState<M> = args.carried === null ? emptyIngress : resumedState(port, args.carried);
   const frame = {
     population: args.population, config: args.config, rolloverEvents: args.rolloverEvents,
-    continuationBytes: continuationBound(args.continuationBytes), queryBytes: chainCapacity.queryBytes,
+    continuationBytes: continuationBound(args.continuationBytes), historyBytes: historyBound(args.historyBytes),
+    queryBytes: chainCapacity.queryBytes,
   };
   let rolling = false;
   /**
@@ -414,10 +410,17 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       throw error;
     }
   };
+  const scanRun: ScanRun = {
+    room: (bytes, events) => historyRoom(frame.historyBytes, { bytes: workflowInfo().historySize, events: workflowInfo().historyLength },
+      bytes, events),
+    mayRoll: () => acted && carriable(),
+  };
+  /** A scan asked for more room than this Run's history leaves (`budgetedScan`); its action runs again in the next Run. */
+  let scanRollover = false;
   for (;;) {
     // An item in flight that the ingress could not carry holds the rollover until it settles; with none, nothing left
     // could shrink the state, which admission should have made impossible, so the ingress fails closed.
-    if (rolloverDue() && carriable()) {
+    if ((scanRollover || rolloverDue()) && carriable()) {
       rolling = true;
       // Hands the waiting emits back before the Run ends; no emit is deferred again while it rolls (the validator).
       await handBack();
@@ -427,7 +430,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
       // The released handlers' commands answer through the ledger, which `populationResult` reads.
       return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
-        ...args, continuationBytes: loweredContinuation(frame), carried: carriedState(port, fitted),
+        ...args, continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes), carried: carriedState(port, fitted),
       });
     }
     const [next, action] = closed(() => advance(port, frame, state, Date.now()));
@@ -439,7 +442,12 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
     // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
     // the records read agree with the current deployments the ingress holds when it applies them.
-    const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action)) : perform(args, action));
+    const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action, scanRun)) : perform(args, action, scanRun));
+    // The unanswered action leaves the state as `advance` left it, so the next Run's driver asks for it again.
+    if (answered === null) {
+      scanRollover = true;
+      continue;
+    }
     state = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
     admitNow();
     acted = true;
