@@ -9,13 +9,14 @@ import { externalRoot } from "./external-root.ts";
 import { repositoryRoot } from "./kernel-guard-scan.ts";
 import { extractApi, extractJobs, extractParse, extractState, extractXsd, type Item } from "./shape-ledger-extract.ts";
 import {
-  fixtureFindings, keyFindings, ledgerDirectory, ledgerFiles, loadLedger, parseLedgerFile, pendingTags, planStages, readmeRules,
+  fixtureFindings, landedStages, keyFindings, ledgerDirectory, ledgerFiles, loadLedger, parseLedgerFile, pendingTags, planStages, readmeRules,
   registerIds, repositoryView, rowFindings, targetFindings, type Denominator, type Row, type RowContext,
 } from "./shape-ledger.ts";
 
 const read = (file: string): string => readFileSync(path.join(repositoryRoot, file), "utf8");
 const context: RowContext = {
   stages: planStages(read("docs/PLAN.md")),
+  landedStages: landedStages(read("docs/PLAN.md")),
   registerIds: registerIds(read("docs/CIB-BPMN-RELATION-REGISTER.md")),
   pendingTags: pendingTags(read(`${ledgerDirectory}/pending-register-entries.tsv`)),
   rules: readmeRules(read(`${ledgerDirectory}/README.md`)),
@@ -53,6 +54,7 @@ test("a malformed file, an unknown verdict, stage, class, register entry or rule
   const seeded: Row[] = [
     { ...gap, verdict: "open" },
     { ...gap, stage: "S9" },
+    { ...gap, stage: "H2" },
     { ...excluded, stage: "P2" },
     { ...excluded, reason: "tenant selector (BPM-PLATFORM-PROPOSAL.md:205)" },
     { ...excluded, reason: "register-classified: CIB-LIM-0999 classifies it" },
@@ -66,6 +68,7 @@ test("a malformed file, an unknown verdict, stage, class, register entry or rule
     `${at(gap)}: verdict open is not one of mapped, derived, excluded, gap`,
     `${at(gap)}: stage S on a row that is no gap`,
     `${at(gap)}: stage S9 is not a stage of PLAN's stage table`,
+    `${at(gap)}: stage H2 has landed, so no gap may name it`,
     `${at(excluded)}: stage P2 on a row that is no gap`,
     `${at(excluded)}: excluded without a class of the closed list`,
     `${at(excluded)}: register-classified without a register entry it cites`,

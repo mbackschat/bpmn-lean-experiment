@@ -69,7 +69,17 @@ export function loadLedger(root: string = repositoryRoot): { rows: Row[]; findin
 
 /** The stage identifiers of PLAN's stage table (the first word of each row's first cell). */
 export function planStages(plan: string): Set<string> {
-  const section = plan.split(/^## /mu).find((s) => s.startsWith("Mechanism tracks, then rows")) ?? "";
+  return stageColumn(plan, "Mechanism tracks, then rows");
+}
+
+/** The stage identifiers of PLAN's landed stages table: a landed stage owes nothing, so a gap or a deferred mark that
+still names one is a promise no plan carries. */
+export function landedStages(plan: string): Set<string> {
+  return stageColumn(plan, "Landed stages");
+}
+
+function stageColumn(plan: string, heading: string): Set<string> {
+  const section = plan.split(/^## /mu).find((s) => s.startsWith(heading)) ?? "";
   const stages = new Set<string>();
   for (const line of section.split("\n")) {
     const first = /^\| ([^|\s]+)[^|]*\|/u.exec(line)?.[1];
@@ -105,7 +115,8 @@ export function exclusionClassOf(reason: string): string | null {
 }
 
 export type RowContext = Readonly<{
-  stages: ReadonlySet<string>; registerIds: ReadonlySet<string>; pendingTags: ReadonlySet<string>; rules: ReadonlySet<string>;
+  stages: ReadonlySet<string>; landedStages: ReadonlySet<string>; registerIds: ReadonlySet<string>; pendingTags: ReadonlySet<string>;
+  rules: ReadonlySet<string>;
 }>;
 
 /** Check (a): verdicts, stages, exclusion classes, register and rule citations, the d2 fixture cell, the d5 subset, no open scope question. */
@@ -118,6 +129,7 @@ export function rowFindings(rows: readonly Row[], ctx: RowContext): string[] {
     if (row.verdict === "gap" ? !ctx.stages.has(row.stage) : row.stage !== "-") {
       findings.push(`${at}: stage ${row.stage} ${row.verdict === "gap" ? "is not a stage of PLAN's stage table" : "on a row that is no gap"}`);
     }
+    if (row.verdict === "gap" && ctx.landedStages.has(row.stage)) findings.push(`${at}: stage ${row.stage} has landed, so no gap may name it`);
     if ((row.verdict === "mapped" || row.verdict === "derived") && row.target === "-") findings.push(`${at}: ${row.verdict} without a target`);
     if (row.denominator === "d2" && (row.verdict === "mapped" || row.verdict === "derived") && row.fixture === "-") {
       findings.push(`${at}: runtime state ${row.verdict} without a fixture cell`);

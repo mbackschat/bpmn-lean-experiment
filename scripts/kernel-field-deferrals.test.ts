@@ -11,21 +11,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { planStages } from "./shape-ledger.ts";
+import { landedStages, planStages } from "./shape-ledger.ts";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const fieldsPath = "Kernel/Laws/State/Fields.lean";
-
-/** The stage identifiers of PLAN's landed stages table (the first word of each row's first cell). */
-export function landedStages(plan: string): Set<string> {
-  const section = plan.split(/^## /mu).find((s) => s.startsWith("Landed stages")) ?? "";
-  const stages = new Set<string>();
-  for (const line of section.split("\n")) {
-    const first = /^\| ([^|\s]+)[^|]*\|/u.exec(line)?.[1];
-    if (first !== undefined && first !== "Stage" && !first.startsWith("-")) stages.add(first);
-  }
-  return stages;
-}
 
 /** The deferred marks of a field table: each `keyedLater` row's or `.container` order's change text, with its line. */
 export function deferredMarks(fields: string): Array<{ line: number; change: string }> {
