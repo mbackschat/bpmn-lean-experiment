@@ -86,7 +86,7 @@ A reason citing `DECISIONS-S` or `DECISIONS-J` cites the root's stage S or J dec
 | S13 | each occurrence's published parent and each process instance's published record (landed `552172166`); an incident's cause message and a wait's resolved Message name, landed (`aa1a9e35f`, CIB-LIM-0171) |
 | S14 | a deployed definition's job definitions, identified at definition level (element, subject, kind), published with J and P1; landed (`a6cc44568`, CIB-LIM-0172) |
 | S15 | priority: an evaluated priority slot on job, timer and effect details and a job definition's override value, read at creation (`JobDeclaration.java:150-155`, `DefaultJobPriorityProvider.java:42`), and `camunda:jobPriority` and `taskPriority` as value sources refused until admitted; found by the S-gap triage (2026-12-09); carrier (carrier spike, 2026-12-09, no hub by the census): the override as a `Program` list the population's job-definition command writes into every program carrying the definition, read at job creation, since it decides inside the step whether the `jobPriority` expression is evaluated at all (`DefaultJobPriorityProvider.java:38-46`); its writer is an arm of the guarded `Population.Command`; landed (`bcf464023`, `57329ff09`, CIB-LIM-0173) |
-| S16 | `camunda:failedJobRetryTimeCycle` as a value source, which J's retries read (`DefaultJobRetryCmd.java:148-186`); open |
+| S16 | `camunda:failedJobRetryTimeCycle` as a value source, which J's retries read (`DefaultJobRetryCmd.java:148-186`); moved to stage C at S's closure, since the expression slot is an IL shape change owed before K5b |
 | S17 | an external-task topic as a value source (`BpmnParse.java:2468-2476`): `DeclaredImplementation.topic`, an expression refused `work.service.topicExpression`; landed |
 | S18 | a script body named by `camunda:resource`, carried in the program (`BpmnParse.java:2210`): `Program.scriptResources`, bound from the deployment's resources the reader receives beside the BPMN bytes, every resource script still refused (CIB-LIM-0168); landed |
 | S19 | a Send Task's `camunda:resultVariable`, which CIB parses as a Service Task's (`BpmnParse.java:2514`): `SendWork.resultVariable` beside `SendWork.declared`, the Send Task still refused `work.send`; landed |
@@ -96,10 +96,10 @@ A reason citing `DECISIONS-S` or `DECISIONS-J` cites the root's stage S or J dec
 | formData | Product 2 converts, validates and defaults form data before the engine command; its gaps are P stages |
 | Cascade delete | composed in P2 (cancel each root instance, then withdraw); a called instance inside another deployment's caller is refused with a register entry |
 | Excluded | running-instance migration and standalone DMN execution (product exclusions), task-local variables, application-defined incidents, `skipSubprocesses` deletion (H3) |
-| O-S-1 | owner park: instance modification, start at activities, restart; recommendation exclude |
-| O-S-2 | owner park: suspension behaviour; recommendation P2 operate intervention |
-| O-S-3 | owner park: task reassignment and delegation; recommendation P2, platform-only |
-| O-S-4 | owner park: task attachments and comments; recommendation product exclusion, platform-only if added |
+| O-S-1 | owner decision 2026-12-09: instance modification, start at activities and restart stay out of Product 2's first subset; under the conformance goal (owner, 2026-12-10) the shape lands in stage C (register N1), the handler after K5b |
+| O-S-2 | owner decision 2026-12-09: suspension behaviour is a P2 operate intervention |
+| O-S-3 | owner decision 2026-12-09: task reassignment and delegation are P2, platform-only; standalone tasks and subtasks out |
+| O-S-4 | owner decision 2026-12-09: task attachments and comments stay out until the owner adds them, platform-only |
 
 | Rule | Decision it writes |
 |---|---|

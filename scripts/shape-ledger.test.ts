@@ -66,7 +66,7 @@ test("a malformed file, an unknown verdict, stage, class, register entry or rule
   const at = (row: Row): string => `${row.file}:${row.line} ${row.key}`;
   assert.deepEqual(rowFindings(seeded, context), [
     `${at(gap)}: verdict open is not one of mapped, derived, excluded, gap`,
-    `${at(gap)}: stage S on a row that is no gap`,
+    `${at(gap)}: stage ${gap.stage} on a row that is no gap`,
     `${at(gap)}: stage S9 is not a stage of PLAN's stage table`,
     `${at(gap)}: stage H2 has landed, so no gap may name it`,
     `${at(excluded)}: stage P2 on a row that is no gap`,
