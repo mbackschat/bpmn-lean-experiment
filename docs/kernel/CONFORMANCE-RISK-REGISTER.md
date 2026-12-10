@@ -39,12 +39,19 @@ Status: in progress on branch `risk-analysis` (2026-12-10). Rows below are the v
 | Abnormal end of a compensation handler (1 scenario) | Under the standards profile the compensation run would stall | Needs an interpretation | Open: interpretation before K5b |
 | Interrupting work that fires before an earlier handler reaches its wait (`interrupted-before-wait`) | Finishing it inside the signal batch breaks per-unit keys and the L0 layer; dropping it makes the stale arm a settling no-op that L1/L2 must prove schedule-independent; CIB's form needs a new `Token` case | Standards: drop with a journal record (about 2–4 h). CIB (runs the earlier handler to its first wait, CIB-LIM-0055): a deferred work-stack token, over one agent-day, unmeasured; needs a spike reading CIB's conditional dispatch plus one probe | Before K5b (both forms' statements) |
 | Input/output mappings on Events (`event.inputOutput`, `throw.message.ioMapping`) | Thought to need a new `ActivationRole` | No new case: an Event's local scope uses the Task mechanism; `Step.activityLocal` widens to Events (rename it); the published `ScopeRole.activity` is renamed atomically | After K5b, about 4–8 h |
-| Execution and task listeners in TypeScript form | Lifecycle points inside hook bodies K5b unfolds | Design per tier in progress | Open |
+| Listeners, notification only after commit (tier 1) | None in the kernel | Derived on the platform from the published journal (start, end, cancel, take); task assignment, update and timeout are platform events | After K5b |
+| Listeners writing variables in the transaction (tier 2), TypeScript handlers | Call points inside about 20 hook bodies K5b's footprint lemmas unfold; the end point precedes output mappings in CIB (`PvmAtomicOperationTransitionNotifyListenerEnd.java:40-58`, then `ExecutionEntity.java:518-525`) | `HostRequest.listener` answered as content-keyed input, writes through the outward writer, declared write sets for the concurrent-write analysis; one start site sketched and built (94 lines, 2 theorems break, census: no hub). Placement of end listeners and the cancellation snapshot is being calibrated | Before K5b (shape and every call site; admission keeps refusing until needed; K5b proves arbitrary answers within declared writes) |
+| Listeners raising a BPMN error (tier 3) | About 6 new raise paths for K5b's L1 layer | The existing `.raise` signal from the begun, completing or flow-scope occurrence; process start and end, cancellation and delete roll back as in CIB | Before K5b, with tier 2 |
 
 ## Constraints on K5b's statements
 
 - K5b's L1 statement for a `.raised` completion is generic over occurrences that own a scope occurrence, so abnormal scope end lands after K5b as an admission change.
 - K5b's idle discharge covers the Multi-Instance completion route through `Hooks.instanceIdle` (loop `asyncAfter`).
+
+## Disclosed costs
+
+- Listener tiers 2 and 3 before K5b (2026-12-10): 20–55 h raw for the shape and call sites (unmeasured, extrapolated from one site; 50–140 h at the project's historical factor), 5–13 h added to K5b, and the host request loop, which does not exist yet for scripts either, 1–2 agent-days unpriced. The end-before-outputs placement and the cancellation snapshot are calibrated first.
+- The CIB form of `interrupted-before-wait`: over one agent-day, unmeasured.
 
 ## Open work
 
