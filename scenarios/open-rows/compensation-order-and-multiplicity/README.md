@@ -30,3 +30,5 @@ This directory serves [PC-COMPENSATION-01](../../../docs/PRACTICAL-CIB7-COVERAGE
 | [depth-first-completion](depth-first-completion.scenario.json) | depth-first-completion | The start runs both branches to the join; `UserTask_Wait` completes, so the throw runs both handlers in its command; then `UserTask_Inspect`. | Do the handlers of records completed in one command run in reverse of the order the records completed in (the handler that runs last leaves `undone`), or in reverse of a breadth-first order? |
 
 The schedules carry no expected handler count, order or Process state; the retained CIB evidence is the answer. The `-standards` schedules select no CIB oracle.
+
+CIB's evidence cannot answer `depth-first-completion`'s question under any redesign of the model: CIB drops the handlers' output parameters (CIB-LIM-0050), and a write from inside a handler would show only CIB's order for records of equal `created` time, which is the iteration order of a `HashSet` over subscription ids (CIB-DEV-0011). The kernel's order for records completed in one command rests on BPMN 2.0.2 §13.5.5 and its Lean statement, not on this witness.
