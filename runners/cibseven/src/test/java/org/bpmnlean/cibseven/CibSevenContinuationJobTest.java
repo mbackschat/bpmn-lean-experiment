@@ -40,11 +40,15 @@ public class CibSevenContinuationJobTest {
     assertEquals(List.of("userTask", "job", "job", "job", "incident:1"), details(result, "Review"));
   }
 
-  /** The second successful result reaches the same job, whose second incident is the effect's second failure. */
+  /**
+   * Each input runs the job at most once (`CibSevenJobRuns`), so the effect stands through each of the three results
+   * until the job's retries run out in the first incident; the retry's failure is the second, as the kernel answers.
+   */
   @Test
   public void failsAnEffectsJobWhenTheContinuationItsResultReachesFails() throws Exception {
     var result = run(WITNESSES + "after-effect.scenario.json", CibEffectExecutionSchedule.INCIDENT_REPORT_RETRY_SUCCESS);
-    assertEquals(List.of("effect", "incident:1", "effect", "incident:2"), details(result, "Charge"));
+    assertEquals(
+        List.of("effect", "effect", "effect", "incident:1", "effect", "incident:2"), details(result, "Charge"));
     var last = waits(result, "Charge").getLast();
     assertEquals(2L, last.get("detail").get("effect").get("failures").asLong());
   }
