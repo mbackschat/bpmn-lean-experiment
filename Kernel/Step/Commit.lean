@@ -321,7 +321,7 @@ def idleCandidates (state : State) : List ScopeOccurrenceId :=
 /-- The scope occurrences a commit leaves the next closure's offer queue (`State.offerSeed`), before its renaming, none
 while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), or every parked arrival's when
 the closure journalled the instance's completion, after which its hooks may have parked arrivals that no read refused
-(`Laws.Step.Rested`). A held occurrence's or a compensation run's resume reach entry needs no seed: the one stands in its
+(`Laws.Step.Rested`), a pass made once in the instance's life. A held occurrence's or a compensation run's resume reach entry needs no seed: the one stands in its
 own scope occurrence (`Laws.State.RenameCovered.held`), the other in an issued one (`Laws.State.ResumesIssued`), which
 the renaming moves onto no standing one but itself. -/
 def commitSeed (state : State) : List ScopeOccurrenceId :=

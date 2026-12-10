@@ -421,6 +421,8 @@ def failCompensation (_ : Ctx) (handler : ScopeOccurrenceId) (code : String) (me
     | none => .error (.semanticFailure .invariant "compensation-handler-without-element")
   let (handlerActivation, handlerRole) ←
     if origin.element == element then .ok (origin.activation, ActivationRole.element)
+    -- A pass over every occurrence, linear by necessity: the failure this queues ends the instance, whose clearing
+    -- removes every occurrence anyway (`Step.endInstance`).
     else match state.occurrences.find? (fun candidate => candidate.scope == handler && candidate.element == element) with
       | some occurrence => .ok (occurrence.activation, occurrence.role)
       | none => .error (.semanticFailure .invariant "compensation-handler-not-started")

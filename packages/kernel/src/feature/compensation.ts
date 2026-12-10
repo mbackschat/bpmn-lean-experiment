@@ -616,6 +616,8 @@ export function failCompensation(
   let handlerActivation = origin.activation;
   let handlerRole = ActivationRole.Element;
   if (origin.element !== element) {
+    // A pass over every occurrence, linear by necessity: the failure this queues ends the instance, whose clearing
+    // removes every occurrence anyway (`endInstance`).
     const started = orderedFind(state.occurrences, (candidate) => candidate.scope === handler && candidate.element === element);
     if (started === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-not-started");
     handlerActivation = started.activation;

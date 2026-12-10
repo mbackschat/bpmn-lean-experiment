@@ -232,7 +232,9 @@ def activityLocal (ctx : Ctx) (state : State) (scope : ScopeOccurrence) : Bool :
 /-- The scope occurrences an idle check may complete through their owners: idle by the busy index (`State.idle`), other
 than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is queued
 (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one inside
-it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). -/
+it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). It passes over every
+scope occurrence, which only a `choose` schedule and the law's `idleScope?` read; the kernel's closure reads the idle
+index (`settleIndexed`). -/
 def idleChecks (ctx : Ctx) (state : State) : List ScopeOccurrence :=
   state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope
 
@@ -270,7 +272,9 @@ left only its next signal is enabled, otherwise the next signal of every batch. 
 token and every idle scope occurrence of `idleScopes` is enabled. A token moved past a queued signal can start work the
 signal then cancels, which the journal publishes (K3's sweep: a Conditional boundary enabled at its host's start), and
 an idle check beside a queued signal completes a scope the signal still needs. Re-offers and the finish come only once
-none is enabled. Each family is listed in its key's own order, never a map's iteration order (KD7). -/
+none is enabled. Each family is listed in its key's own order, never a map's iteration order (KD7). The passes over
+every queued signal and token are linear by necessity: a `choose` schedule is offered every enabled unit, and no host
+runs one. -/
 def enabledUnits (state : State) (batch : Option UnitKey) (idleScopes : List ScopeOccurrence) : List Enabled :=
   let heads := state.queuedSignals.toList.foldl (init := ([] : List (UnitKey × Signal))) fun heads (unit, signal) =>
     if heads.any (fun (head, _) => batchOf head == batchOf unit) then

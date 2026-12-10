@@ -497,7 +497,7 @@ function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): Sc
 /**
  * Lean's `commitSeed`: the scope occurrences a commit leaves the next closure's offer queue, before its renaming, none
  * while nothing is parked: those of the arrivals the renaming may move, or every parked arrival's when the closure
- * journalled the instance's completion. A held occurrence's reach entry stands in its own scope occurrence and a
+ * journalled the instance's completion, a pass made once in the instance's life. A held occurrence's reach entry stands in its own scope occurrence and a
  * compensation run's resume in an issued one, which the renaming moves onto no standing one but itself, so neither
  * needs a seed.
  */

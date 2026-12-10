@@ -287,7 +287,8 @@ export function batchOf(unit: UnitKey): UnitKey {
  * signal can start work the signal then cancels, which the journal publishes (K3's sweep: a Conditional boundary
  * enabled at its host's start), and an idle check beside a queued signal completes a scope the signal still needs.
  * Re-offers and the finish come only once none is enabled. Each family is listed in its key's own order, never a
- * map's iteration order.
+ * map's iteration order. The passes over every queued signal and token are linear by necessity: a `choose` schedule is
+ * offered every enabled unit, and no host runs one.
  */
 export function enabledUnits(state: State, batch: UnitKey | null, idleScopes: readonly ScopeOccurrence[]): readonly Enabled[] {
   const heads: Array<readonly [UnitKey, Signal]> = [];
@@ -318,7 +319,9 @@ export function activityLocal(ctx: Ctx, state: State, scope: ScopeOccurrence): b
  * Lean's `idleChecks`: the scope occurrences an idle check may complete through their owners, idle by the busy index
  * (`idle`), other than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is
  * queued (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one
- * inside it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep).
+ * inside it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). It passes
+ * over every scope occurrence, which only a `choose` schedule reads (`chosenUnit` asks it lazily); the kernel's own order
+ * reads the idle index (`idleIndexed`).
  */
 export function idleChecks(ctx: Ctx, state: State): readonly ScopeOccurrence[] {
   return scopeList(state.scopes).filter((scope) =>
