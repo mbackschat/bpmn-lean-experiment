@@ -275,6 +275,9 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
           } catch (RuntimeException failed) {
             outcome = rolledBack(failed);
           }
+          if (engineRootId != null && outcome == COMMITTED) {
+            executor.releaseCrossed(engineRootId, stableRootId);
+          }
           var commandNanos = positiveElapsedSince(startedAt);
           trace.add(new CommandObservation(stimulus.commandId(), outcome));
           var projectionNanos = 0L;

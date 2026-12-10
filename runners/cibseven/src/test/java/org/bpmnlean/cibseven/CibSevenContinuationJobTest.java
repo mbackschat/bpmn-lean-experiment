@@ -1,8 +1,6 @@
 package org.bpmnlean.cibseven;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertThrows;
-import static org.junit.Assert.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -14,8 +12,8 @@ import org.junit.Test;
 /**
  * An asynchronous continuation's job the kernel stands as a job of its own is an open wait on its element's job counter
  * (`ActivationRole.job`, CIB-OP-0008): a `timerFire` runs it, a failing run lowers its retries until its incident opens,
- * and a retry reopens it. The witnesses are `scenarios/open-rows/continuation-job-failure`; a mark the kernel crosses
- * inside the input is refused (CIB-LIM-0139).
+ * and a retry reopens it. The witnesses are `scenarios/open-rows/continuation-job-failure`; the job of a mark the kernel
+ * crosses inside the input runs inside the command that left it (CIB-LIM-0139).
  */
 public class CibSevenContinuationJobTest {
 
@@ -70,20 +68,22 @@ public class CibSevenContinuationJobTest {
     assertEquals(List.of("TaskA:1", "TaskB:1"), names(states.get(2)));
   }
 
+  /**
+   * The start releases the body's job (CIB-LIM-0139), whose run begins both instances, so the start's state holds both
+   * User Tasks, as the kernel's start does once it crossed the mark.
+   */
   @Test
-  public void refusesAMultiInstanceBodysMarkTheKernelCrosses() {
-    var failure = assertThrows(IllegalStateException.class,
-        () -> run(RESOURCES + "CibSevenContinuationJobTest.mi-body.json", CibEffectExecutionSchedule.PLAIN_SUCCESS));
-    assertTrue(failure.getMessage(), failure.getMessage().contains(
-        "Unsupported asynchronous continuation at Each#multiInstanceBody: the kernel crosses the mark"));
+  public void releasesAMultiInstanceBodysJobInsideTheCommandThatLeftIt() throws Exception {
+    var result = run(RESOURCES + "CibSevenContinuationJobTest.mi-body.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    assertEquals(List.of("Each:1", "Each:2"), names(states(result).getFirst()));
   }
 
+  /** The start releases each instance's job in creation order, so both instances' User Tasks open in it. */
   @Test
-  public void refusesAMultiInstanceInstancesMarkTheKernelCrosses() {
-    var failure = assertThrows(IllegalStateException.class,
-        () -> run(RESOURCES + "CibSevenContinuationJobTest.mi-instance.json", CibEffectExecutionSchedule.PLAIN_SUCCESS));
-    assertTrue(failure.getMessage(), failure.getMessage().contains(
-        "Unsupported asynchronous continuation at Each: the kernel crosses the mark"));
+  public void releasesAMultiInstanceInstancesJobsInsideTheCommandThatLeftThem() throws Exception {
+    var result =
+        run(RESOURCES + "CibSevenContinuationJobTest.mi-instance.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    assertEquals(List.of("Each:1", "Each:2"), names(states(result).getFirst()));
   }
 
   private static JsonNode run(String scenario, CibEffectExecutionSchedule schedule) throws Exception {

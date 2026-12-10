@@ -48,6 +48,7 @@ import org.cibseven.bpm.engine.runtime.MessageCorrelationResult;
 final class CibSevenCommandExecutor {
 
   private static final String DELETE_REASON = "bpmn-lean-incident-root-cancellation";
+  private static final int MAX_RELEASES = 1000;
 
   private final ProcessEngine engine;
   private final CibSevenStateProjector projector;
@@ -71,6 +72,31 @@ final class CibSevenCommandExecutor {
     this.incidentsEnabled = options.incidentsEnabled();
     this.incidentsCancellable = options.incidentsCancellable();
     this.logicalEpoch = logicalEpoch;
+  }
+
+  /**
+   * Runs the job of every mark the kernel crosses inside the input (CIB-LIM-0139), as part of the command that left it:
+   * CIB stands each such mark as a job (CIB-EXT-0027) no stimulus names, and the kernel's committed state is CIB's once
+   * those jobs have run, unauthenticated as CIB's job executor runs them. A job a release leaves is released in turn,
+   * at most `MAX_RELEASES` in one command, a bound no reviewed model reaches. A failed release is a harness failure, not
+   * the command's outcome: the kernel answers a failure past a crossed mark `unsupported` (`async-boundary-failure`).
+   */
+  void releaseCrossed(String engineRootId, String stableRootId) {
+    for (var released = 0; ; released++) {
+      var crossed = projector.crossedJobs(engineRootId, stableRootId);
+      if (crossed.isEmpty()) {
+        return;
+      }
+      if (released == MAX_RELEASES) {
+        throw new IllegalStateException("More than " + MAX_RELEASES + " crossed marks' jobs in one command");
+      }
+      try {
+        CibSevenAuthentication.executeJob(engine, crossed.getFirst());
+      } catch (RuntimeException failed) {
+        throw new IllegalStateException(
+            "The released job " + crossed.getFirst() + " of a crossed mark failed (CIB-LIM-0139)", failed);
+      }
+    }
   }
 
   record Execution(CommandOutcome outcome, EffectExecutionSnapshot evidence) {

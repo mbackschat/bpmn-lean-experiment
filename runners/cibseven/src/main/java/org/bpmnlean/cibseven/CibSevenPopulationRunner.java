@@ -135,6 +135,8 @@ final class CibSevenPopulationRunner {
           adopt(before, activities, answer.started(), command.commandId());
         }
       }
+      // A step's command releases the jobs of the marks the kernel crosses inside it (CIB-LIM-0139).
+      roots.forEach(executor::releaseCrossed);
       numberActivations();
     }
     if (starts.rootInstances().size() != roots.size()) {

@@ -388,32 +388,66 @@ final class CibSevenOpenWaitProjector {
       var elementId = definition.getActivityId();
       var executable = management.createJobQuery().jobId(job.getId()).executable().count() == 1;
       var handle = new JobHandle(job.getId(), instance.engineId(), elementId);
+      var effect = effectTask(instance, elementId, definition.getJobConfiguration());
       if (job instanceof TimerEntity timer) {
         projectTimer(instance, occurrences, projection, timer, elementId, executable, handle);
-      } else if (MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
-          && instance.model().getModelElementById(elementId) instanceof ServiceTask task) {
-        projectEffect(instance, occurrences, projection, job,
-            new DelegatedTask(
-                task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
-                task.getCamundaDelegateExpression()),
-            executable, handle);
-      } else if (MessageJobDeclaration.ASYNC_BEFORE.equals(definition.getJobConfiguration())
-          && instance.model().getModelElementById(elementId) instanceof SendTask task) {
-        projectEffect(instance, occurrences, projection, job,
-            new DelegatedTask(
-                task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
-                task.getCamundaDelegateExpression()),
-            executable, handle);
+      } else if (effect != null) {
+        projectEffect(instance, occurrences, projection, job, effect, executable, handle);
       } else {
         switch (continuation(instance.model(), elementId, definition.getJobConfiguration())) {
           case JOB -> projectContinuation(
               instance, occurrences, projection, job, definition.getJobConfiguration(), elementId, executable, handle);
-          case CROSSED -> throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId
-              + ": the kernel crosses the mark inside the input, where CIB stands a job (CIB-LIM-0139)");
+          case CROSSED -> throw new IllegalStateException("Unreleased asynchronous continuation at " + elementId
+              + ": the kernel crosses the mark inside the input, whose command releases CIB's job (CIB-LIM-0139)");
           case UNREAD -> throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId);
         }
       }
     }
+  }
+
+  /**
+   * The jobs of marks the kernel crosses inside the input (`Continuation.CROSSED`, CIB-LIM-0139), in the order CIB
+   * created them: read as `projectJobs` reads a job, so a job is released exactly where its projection would refuse it.
+   * The runner's identifiers count up (`CibSevenEngineBundleFactory.ScenarioIds`), so their numeric order is creation
+   * order.
+   */
+  List<String> crossedJobs(List<Instance> instances) {
+    var management = engine.getManagementService();
+    var crossed = new ArrayList<String>();
+    for (var instance : instances) {
+      for (var job : management.createJobQuery().processInstanceId(instance.engineId()).list()) {
+        var definition =
+            management.createJobDefinitionQuery().jobDefinitionId(job.getJobDefinitionId()).singleResult();
+        if (definition == null) {
+          throw new IllegalStateException("Job has no public JobDefinition " + job.getJobDefinitionId());
+        }
+        var elementId = definition.getActivityId();
+        var configuration = definition.getJobConfiguration();
+        if (!(job instanceof TimerEntity)
+            && effectTask(instance, elementId, configuration) == null
+            && continuation(instance.model(), elementId, configuration) == Continuation.CROSSED) {
+          crossed.add(job.getId());
+        }
+      }
+    }
+    crossed.sort(Comparator.comparingLong(Long::parseLong));
+    return crossed;
+  }
+
+  /** The delegated task an `asyncBefore` Service or Send Task job stands for, the kernel's effect; null otherwise. */
+  private static DelegatedTask effectTask(Instance instance, String elementId, String configuration) {
+    if (!MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)) {
+      return null;
+    }
+    return switch (instance.model().getModelElementById(elementId)) {
+      case ServiceTask task -> new DelegatedTask(
+          task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
+          task.getCamundaDelegateExpression());
+      case SendTask task -> new DelegatedTask(
+          task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
+          task.getCamundaDelegateExpression());
+      case null, default -> null;
+    };
   }
 
   /**
