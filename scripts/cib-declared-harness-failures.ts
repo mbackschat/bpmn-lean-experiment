@@ -25,6 +25,10 @@ const twoConditionalStarts = {
   failure: "java.lang.IllegalStateException: A conditional start created 2 instances, not one",
 } as const;
 
+// CIB writes a decision result outside the value domain (CIB-LIM-0140), which the runner's value projection cannot
+// encode (`ScenarioVariableValueProjection.requireMembers`, `.requireInteger`).
+const decisionResultOutsideDomain = (failure: string) => ({ kind: "register", entry: "CIB-LIM-0140", failure }) as const;
+
 const finiteCycleChain = {
   kind: "register",
   entry: "CIB-DEV-0006",
@@ -51,6 +55,12 @@ const doubleResult = {
 } as const;
 
 export const declaredCibHarnessFailures: ReadonlyMap<string, DeclaredHarnessFailure> = new Map<string, DeclaredHarnessFailure>([
+  ["scenarios/open-rows/business-rule-hit-policies/collect-beyond-members-entries.scenario.json",
+    decisionResultOutsideDomain("java.lang.IllegalArgumentException: structured container has at most 32 members")],
+  ["scenarios/open-rows/business-rule-hit-policies/collect-beyond-members-list.scenario.json",
+    decisionResultOutsideDomain("java.lang.IllegalArgumentException: structured container has at most 32 members")],
+  ["scenarios/open-rows/business-rule-hit-policies/negative-integer-output.scenario.json",
+    decisionResultOutsideDomain("java.lang.IllegalArgumentException: integer must be a non-negative safe wire integer")],
   ["scenarios/open-rows/conditional-start-compositions/layout-only-conditions-start.scenario.json", twoConditionalStarts],
   ["scenarios/open-rows/conditional-start-compositions/lexeme-differing-conditions-start.scenario.json", twoConditionalStarts],
   ["scenarios/open-rows/conditional-start-compositions/operator-differing-conditions-start.scenario.json", twoConditionalStarts],
