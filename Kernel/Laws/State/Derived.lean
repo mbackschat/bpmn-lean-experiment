@@ -72,13 +72,13 @@ theorem clearInside_shrinks (s : State) (scope : ScopeOccurrenceId) (keep : List
 own included, and keeps the others in order, the indexes moved with the runs it drops (`Compensations.dropScopes`). -/
 theorem clearInside_compensation (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le scope keep).slots.compensation =
-      { retained := s.slots.compensation.retained.filter fun _ record =>
-          !((s.subtree le scope).filter (· != scope)).contains record.scope
+      { retained := (s.slots.compensation.dropRetainedIn ((s.subtree le scope).filter (· != scope))).retained
         runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope
         holders := (s.slots.compensation.dropScopes (s.subtree le scope)).holders
         resumes := (s.slots.compensation.dropScopes (s.subtree le scope)).resumes
         triggers := (s.slots.compensation.dropScopes (s.subtree le scope)).triggers
-        touchedRuns := s.slots.compensation.touchedRuns, touchedRetained := s.slots.compensation.touchedRetained } := by
+        touchedRuns := s.slots.compensation.touchedRuns, touchedRetained := s.slots.compensation.touchedRetained
+        retainedIn := (s.slots.compensation.dropRetainedIn ((s.subtree le scope).filter (· != scope))).retainedIn } := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made, dropScopes_eq]
 
@@ -89,18 +89,20 @@ theorem clearInside_runs (s : State) (scope : ScopeOccurrenceId) (keep : List Oc
   rw [clearInside_compensation]
   simp only [runs_mk, runList_filter, key_scope]
 
-theorem clearInside_retained (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+theorem clearInside_retained {s : State} (indexed : RetainedIndexed s.slots.compensation) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) :
     (s.clearInside le scope keep).slots.compensation.retained =
       s.slots.compensation.retained.filter fun _ record =>
         !((s.subtree le scope).filter (· != scope)).contains record.scope := by
   rw [clearInside_compensation]
+  exact dropRetainedIn_retained indexed _
 
 /-- Leaving a scope occurrence keeps the slots its clearing leaves but the retained compensation records. -/
 theorem leaveScope_slots (s : State) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).slots.parked = (s.clearInside le scope).slots.parked ∧
       (s.leaveScope le scope).slots.multiInstances = (s.clearInside le scope).slots.multiInstances ∧
       (s.leaveScope le scope).slots.compensation.runs = (s.clearInside le scope).slots.compensation.runs := by
-  rw [leaveScope_slots_eq]
+  rw [leaveScope_slots_eq, dropRetainedIn_eq]
   exact ⟨rfl, rfl, rfl⟩
 
 /-- Leaving a scope occurrence keeps only instance entries the state had, and none rooted at it, so a completed called
@@ -135,28 +137,34 @@ theorem allSignals_leaveScope (s : State) (scope : ScopeOccurrenceId) :
   rw [(leaveScope_eq s scope).1]
   exact allSignals_clearInside s scope []
 
-/-- Leaving a scope occurrence removes it and the scope occurrences below it, with the records they retain and the runs
-in its subtree, and keeps the counters: what a compensation run's release changes, read under the scope occurrences'
-keyed invariant alone. -/
-theorem leaveScope_compensation {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
+/-- Leaving a scope occurrence removes the records retained in it and below it, read off the retained-record index
+(`Compensations.dropRetainedIn`), so the filter by scope occurrence wherever the index indexes the records. -/
+theorem leaveScope_retained {s : State} (indexed : RetainedIndexed s.slots.compensation) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).slots.compensation.retained =
       (s.slots.compensation.retained.filter fun _ record =>
-        !((s.subtree le scope).filter (· != scope)).contains record.scope).filter (fun _ record => record.scope != scope) ∧
+        !((s.subtree le scope).filter (· != scope)).contains record.scope).filter (fun _ record => record.scope != scope) := by
+  have cleared := clearInside_retainedIn (le := le) indexed scope []
+  rw [leaveScope_slots_eq, dropRetainedIn_retained cleared, clearInside_retained indexed]
+  congr 1; funext _ record; by_cases h : record.scope = scope
+  · simp [h]
+  · simp [h]
+
+/-- Leaving a scope occurrence removes it and the scope occurrences below it and the runs in its subtree, and keeps the
+counters: what a compensation run's release changes, read under the scope occurrences' keyed invariant alone; the
+records it drops are `leaveScope_retained`'s. -/
+theorem leaveScope_compensation {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).slots.compensation.runs = s.slots.compensation.runs.filter (!(s.subtree le scope).contains ·.scope) ∧
     (s.leaveScope le scope).scopes = (s.scopes.filter fun entry =>
       !((s.subtree le scope).filter (· != scope)).contains entry.id).filter (·.id != scope) ∧
     (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextOrder = s.nextOrder := by
-  have rest : (s.leaveScope le scope).slots.compensation.retained =
-      (s.slots.compensation.retained.filter fun _ record =>
-        !((s.subtree le scope).filter (· != scope)).contains record.scope).filter (fun _ record => record.scope != scope) ∧
-      (s.leaveScope le scope).slots.compensation.runs = s.slots.compensation.runs.filter (!(s.subtree le scope).contains ·.scope) ∧
+  have rest : (s.leaveScope le scope).slots.compensation.runs = s.slots.compensation.runs.filter (!(s.subtree le scope).contains ·.scope) ∧
       (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextOrder = s.nextOrder := by
     obtain ⟨_, made⟩ := clearInside_eq s scope []
-    rw [leaveScope_slots_eq, (leaveScope_eq s scope).1, made, dropScopes_eq]
-    refine ⟨rfl, ?_, rfl, rfl⟩
+    rw [leaveScope_slots_eq, dropRetainedIn_eq, (leaveScope_eq s scope).1, made, dropScopes_eq]
+    refine ⟨?_, rfl, rfl⟩
     show runList (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) = _
     simp only [runList_filter, key_scope]
-  exact ⟨rest.1, rest.2.1, by rw [leaveScope_scopes keyed, clearInside_scopes keyed], rest.2.2⟩
+  exact ⟨rest.1, by rw [leaveScope_scopes keyed, clearInside_scopes keyed], rest.2⟩
 
 /-! ## The elements a scope occurrence declares -/
 

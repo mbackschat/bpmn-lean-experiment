@@ -143,23 +143,6 @@ theorem keyed_eraseScopes {ν : Type} (inside : List ScopeOccurrenceId) : ∀ m 
     | none => rfl
     | some flow => by_cases here : k.scope = scope <;> by_cases later : k.scope ∈ rest <;> simp [Option.filter, here, later]
 
-/-- The keyed set `scopeSet` holds exactly the scope occurrences it was built from. -/
-theorem scopeSet_contains (scopes : List ScopeOccurrenceId) (x : ScopeOccurrenceId) :
-    (scopeSet scopes).contains x = scopes.contains x := by
-  suffices built : ∀ set : TreeMap ScopeOccurrenceId Unit compare,
-      (scopes.foldl (fun set scope => set.insert scope ()) set).contains x = (set.contains x || scopes.contains x) by
-    simp [scopeSet, built]
-  induction scopes with
-  | nil => intro set; simp
-  | cons scope rest ih =>
-    intro set
-    rw [List.foldl_cons, ih, Std.ExtTreeMap.contains_insert]
-    by_cases same : x = scope
-    · subst same; simp
-    · have differs : (compare scope x == Ordering.eq) = false :=
-        beq_false_of_ne fun equal => same (Std.LawfulEqCmp.eq_of_compare equal).symm
-      simp [same, differs]
-
 /-- The run keys of one scope occurrence are one interval with its anchor. -/
 theorem runAt_interval (scope : ScopeOccurrenceId) : Range.Interval (RunKey.scopeAnchor scope) (·.scope == scope) := by
   intro a b c ha hc hab hbc
@@ -243,6 +226,10 @@ theorem dropScopes_getElem? (inside : List ScopeOccurrenceId) : ∀ (compensatio
     (compensation.dropScopes inside).touchedRuns = compensation.touchedRuns :=
   dropScopes_induct (·.touchedRuns = compensation.touchedRuns) (fun _ _ same => same) inside compensation rfl
 
+@[simp] theorem dropScopes_retainedIn (compensation : Compensations) (inside : List ScopeOccurrenceId) :
+    (compensation.dropScopes inside).retainedIn = compensation.retainedIn :=
+  dropScopes_induct (·.retainedIn = compensation.retainedIn) (fun _ _ same => same) inside compensation rfl
+
 @[simp] theorem dropScopes_touchedRetained (compensation : Compensations) (inside : List ScopeOccurrenceId) :
     (compensation.dropScopes inside).touchedRetained = compensation.touchedRetained :=
   dropScopes_induct (·.touchedRetained = compensation.touchedRetained) (fun _ _ same => same) inside compensation rfl
@@ -260,11 +247,12 @@ theorem dropScopes_eq (compensation : Compensations) (inside : List ScopeOccurre
   have runs := dropScopes_runMap compensation inside
   have marks := dropScopes_touchedRuns compensation inside
   have marked := dropScopes_touchedRetained compensation inside
-  generalize compensation.dropScopes inside = dropped at retained runs marks marked ⊢
+  have indexed := dropScopes_retainedIn compensation inside
+  generalize compensation.dropScopes inside = dropped at retained runs marks marked indexed ⊢
   cases dropped
   cases compensation
-  simp only at retained runs marks marked
-  subst retained runs marks marked
+  simp only at retained runs marks marked indexed
+  subst retained runs marks marked indexed
   rfl
 
 /-- Runs each keyed by the occurrence `owner` names for its body's scope occurrence: what reading a scope occurrence's
@@ -348,6 +336,44 @@ theorem clearRuns_sub {owner : ScopeOccurrenceId → Option OccurrenceId} :
         · exact kept
       · exact kept
 
+/-! ## The retained-record index's definitions, for `Kernel.Laws.State.Retained`, which may not open them (guard 5) -/
+
+theorem retainedMark_def (index : RetainedIndex) (key : Issue) (record : Compensable) :
+    retainedMark index key record = index.insert record.scope ((index.getD record.scope ∅).insert key ()) := by
+  unfold retainedMark; rfl
+
+theorem retainedUnmark_def (index : RetainedIndex) (key : Issue) (record : Compensable) :
+    retainedUnmark index key record = (let rest := (index.getD record.scope ∅).erase key
+      if rest.isEmpty then index.erase record.scope else index.insert record.scope rest) := by
+  unfold retainedUnmark; rfl
+
+theorem retainedReindex_def (index : RetainedIndex) (before after : Records Compensable) (keys : List Issue) :
+    retainedReindex index before after keys =
+      (let unmarked := keys.foldl (fun index key => (before[key]?).elim index (retainedUnmark index key)) index
+      keys.foldl (fun index key => (after[key]?).elim index (retainedMark index key)) unmarked) := by
+  unfold retainedReindex; rfl
+
+theorem retainedOf_def (records : Records Compensable) :
+    retainedOf records = records.foldl (fun index key record => retainedMark index key record) ∅ := by
+  unfold retainedOf; rfl
+
+theorem retainedWithin_def (compensation : Compensations) (scopes : List ScopeOccurrenceId) :
+    compensation.retainedWithin scopes =
+      (let keys := scopes.foldl (fun keys scope => (compensation.retainedIn.getD scope ∅).foldl
+          (fun keys key _ => keys.insert key ()) keys) (∅ : TreeMap Issue Unit compare)
+      keys.keys.filterMap fun key => (compensation.retained[key]?).filter (scopes.contains ·.scope)) := by
+  unfold Compensations.retainedWithin; rfl
+
+/-- `dropRetainedIn` as the structure it builds, for a law that reads its other fields. -/
+theorem dropRetainedIn_eq (compensation : Compensations) (scopes : List ScopeOccurrenceId) :
+    compensation.dropRetainedIn scopes = { compensation with
+      retained := (scopes.flatMap fun scope => (compensation.retainedIn.getD scope ∅).keys).foldl (·.erase ·)
+        compensation.retained
+      retainedIn := retainedReindex compensation.retainedIn compensation.retained
+        ((scopes.flatMap fun scope => (compensation.retainedIn.getD scope ∅).keys).foldl (·.erase ·) compensation.retained)
+        (scopes.flatMap fun scope => (compensation.retainedIn.getD scope ∅).keys) } := by
+  unfold Compensations.dropRetainedIn; rfl
+
 /-- `FeatureSlots.clear` filters each slot by the scope occurrences it removes, the Multi-Instance runs by key range
 (`clearRuns`, read as the filter it replaces by `clearRuns_eq`): what `Kernel.Laws.State.Removal` reads of
 the slots when it clears a scope occurrence. -/
@@ -361,15 +387,16 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (owner : ScopeOccurrenceId �
       multiInstanceMap := clearRuns owner slots.multiInstanceMap inside
       touchedBodies := slots.touchedBodies
       compensation := {
-        retained := slots.compensation.retained.filter fun _ record => !nested.contains record.scope
+        retained := (slots.compensation.dropRetainedIn nested).retained
         runMap := slots.compensation.runMap.filter fun key _ => !inside.contains key.scope
         holders := (slots.compensation.dropScopes inside).holders
         resumes := (slots.compensation.dropScopes inside).resumes
         triggers := (slots.compensation.dropScopes inside).triggers
-        touchedRuns := slots.compensation.touchedRuns, touchedRetained := slots.compensation.touchedRetained }
+        touchedRuns := slots.compensation.touchedRuns, touchedRetained := slots.compensation.touchedRetained
+        retainedIn := (slots.compensation.dropRetainedIn nested).retainedIn }
       instances := slots.instances.filter fun root _ => !nested.contains root } := by
-  simp only [FeatureSlots.clear, keyed_eraseScopes, index_eraseScopes, scopeSet_contains, Range.foldl_erase_eq_filter]
-  rw [dropScopes_eq]
+  simp only [FeatureSlots.clear, keyed_eraseScopes, index_eraseScopes, Range.foldl_erase_eq_filter]
+  rw [dropRetainedIn_eq, dropRetainedIn_eq, dropScopes_eq]
 
 /-- Held occurrences whose scope occurrence is the one their key leads with (`RenameCovered.held`): what reading the
 held family by key range needs (`heldFilter_eq`, `heldWithin_eq`). -/
@@ -523,8 +550,9 @@ theorem key_eq_iff {run other : CompensationRun} : run.key = other.key ↔ run.s
 /-- The list view of a literal's map. -/
 @[simp] theorem runs_mk (retained : Records Compensable) (runMap : RunMap) (holders : Holders) (resumes : ReachIndex)
     (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare)
-    (touchedRetained : Records Unit) :
-    ({ retained, runMap, holders, resumes, triggers, touchedRuns, touchedRetained } : Compensations).runs = runList runMap := rfl
+    (touchedRetained : Records Unit) (retainedIn : RetainedIndex) :
+    ({ retained, runMap, holders, resumes, triggers, touchedRuns, touchedRetained, retainedIn } : Compensations).runs =
+      runList runMap := rfl
 
 theorem mem_runList {m : RunMap} {run : CompensationRun} : run ∈ runList m ↔ m[run.key]? = some run.toRecord := by
   simp only [runList, List.mem_map]
@@ -1090,6 +1118,10 @@ theorem mem_holdersUnmark (holders : Holders) (key : RunKey) (contexts : List Sc
     (compensation.putRun run).retained = compensation.retained := by
   unfold Compensations.putRun; rfl
 
+@[simp] theorem putRun_retainedIn (compensation : Compensations) (run : CompensationRun) :
+    (compensation.putRun run).retainedIn = compensation.retainedIn := by
+  unfold Compensations.putRun; rfl
+
 @[simp] theorem putRun_touchedRuns (compensation : Compensations) (run : CompensationRun) :
     (compensation.putRun run).touchedRuns = compensation.touchedRuns.insert run.key () := by
   unfold Compensations.putRun; rfl
@@ -1132,6 +1164,10 @@ theorem mem_putRun_old {c : Compensations} {next run : CompensationRun} (inside 
     (compensation.removeRun key).retained = compensation.retained := by
   unfold Compensations.removeRun; rfl
 
+@[simp] theorem removeRun_retainedIn (compensation : Compensations) (key : RunKey) :
+    (compensation.removeRun key).retainedIn = compensation.retainedIn := by
+  unfold Compensations.removeRun; rfl
+
 @[simp] theorem removeRun_touchedRuns (compensation : Compensations) (key : RunKey) :
     (compensation.removeRun key).touchedRuns = compensation.touchedRuns := by
   unfold Compensations.removeRun; rfl
@@ -1158,6 +1194,10 @@ theorem mem_putRun_old {c : Compensations} {next run : CompensationRun} (inside 
     (compensation.unholdContext key context).retained = compensation.retained := by
   unfold Compensations.unholdContext; rfl
 
+@[simp] theorem unholdContext_retainedIn (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) :
+    (compensation.unholdContext key context).retainedIn = compensation.retainedIn := by
+  unfold Compensations.unholdContext; rfl
+
 /-- Replacing the retained records keeps the index: it summarizes the runs alone. -/
 theorem retained_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation)
     (retained : Records Compensable) :
@@ -1182,8 +1222,8 @@ theorem putRun_indexed {compensation : Compensations} (indexed : HoldersIndexed 
     simp only [apart, ite_false, Ne.symm same, false_and, not_false_eq_true, and_true, or_false]
 
 theorem startRun_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation) (run : CompensationRun)
-    (kept : Records Compensable) {marked : Records Unit} :
-    HoldersIndexed { compensation.putRun run with retained := kept, touchedRetained := marked } :=
+    (kept : Records Compensable) {marked : Records Unit} {index : RetainedIndex} :
+    HoldersIndexed { compensation.putRun run with retained := kept, touchedRetained := marked, retainedIn := index } :=
   putRun_indexed indexed run
 
 theorem removeRun_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation) (key : RunKey) :

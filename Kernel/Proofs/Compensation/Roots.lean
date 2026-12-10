@@ -109,7 +109,7 @@ theorem ReadyRoots.leaveScope (le : Issue → Issue → Bool) {program : Program
     (roots : ReadyRoots s) (well : WellFormed program s) (present : scope ∈ Laws.State.scopeIds s) :
     ReadyRoots (s.leaveScope le scope) := by
   have left := Laws.State.leaveScope_left (le := le) well present
-  obtain ⟨-, runs, -⟩ := Laws.State.leaveScope_compensation (le := le) well.distinct.scopesKeyed scope
+  obtain ⟨runs, -⟩ := Laws.State.leaveScope_compensation (le := le) well.distinct.scopesKeyed scope
   exact roots.kept left.queues (fun run inside => by rw [runs] at inside; exact (List.mem_filter.mp inside).1)
     (by rw [left.signals]; exact .refl _)
 

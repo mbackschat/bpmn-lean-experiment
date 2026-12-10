@@ -169,6 +169,7 @@ public import Kernel.Laws.State.Rename
 public import Kernel.Laws.State.Request
 public import Kernel.Laws.State.Reserve
 public import Kernel.Laws.State.Resumes
+public import Kernel.Laws.State.Retained
 public import Kernel.Laws.State.Root
 public import Kernel.Laws.State.Rounds
 public import Kernel.Laws.State.Sample

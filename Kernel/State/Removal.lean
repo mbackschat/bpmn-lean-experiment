@@ -173,9 +173,7 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
       occurrenceOrdinals := eraseCounters cleared.occurrenceOrdinals scope
       variables := cleared.variables.erase scope
       slots := { cleared.slots with
-        compensation := { cleared.slots.compensation with
-          -- Linear in the retained records, once per scope removal: priced debt in docs/PLAN.md#k0-landing-ledger.
-          retained := cleared.slots.compensation.retained.filter fun _ record => record.scope != scope }
+        compensation := cleared.slots.compensation.dropRetainedIn [scope]
         instances := cleared.slots.instances.erase scope } }
 
 /-- Remove the occurrence record `id` and its item counter, each by key, what `removeOccurrence` removes first. Its

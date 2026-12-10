@@ -218,6 +218,8 @@ def slotRows : List Field := [
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with resumes := ∅ } } }⟩,
   ⟨``Kernel.Compensations.triggers, .index [``Kernel.Compensations.runMap]
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with triggers := ∅ } } }⟩,
+  ⟨``Kernel.Compensations.retainedIn, .index [``Kernel.Compensations.retained]
+    fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with retainedIn := ∅ } } }⟩,
   -- `InstanceData`
   content ``Kernel.InstanceData.businessKey,
   content ``Kernel.InstanceData.definition,

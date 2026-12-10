@@ -203,7 +203,7 @@ theorem PlacedLane.left (formed : WellFormed program s) (lane : PlacedLane progr
     (fun _ member => left.signals ▸ member) left.slots.runs (fun record member => ?_) left.slots.bodies
     left.slots.parked
   obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp member
-  rw [slots, cleared] at found
+  rw [Laws.State.leaveScope_retained formed.retainedIn scope] at found
   exact Laws.State.Keyed.mem_values_iff.mpr ⟨k, Laws.State.getElem?_of_filter (Laws.State.getElem?_of_filter found)⟩
 
 /-- Clearing a standing scope occurrence, keeping only occurrences outside the scope occurrences strictly within it,
@@ -227,7 +227,7 @@ theorem PlacedLane.cleared (formed : WellFormed program s) (lane : PlacedLane pr
   · obtain ⟨old, outside⟩ := (cleared.tokens token).mp member
     exact ⟨old, fun within => outside within.1⟩
   · obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp member
-    rw [shape] at found
+    rw [Laws.State.clearInside_retained formed.retainedIn] at found
     exact Laws.State.Keyed.mem_values_iff.mpr ⟨k, Laws.State.getElem?_of_filter found⟩
 
 /-- Entering a scope occurrence of an element anchored where it is entered keeps the lane (`Laws.Flow.Anchored`). -/

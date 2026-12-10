@@ -357,6 +357,32 @@ def holdersUnmark (holders : Holders) (key : RunKey) (contexts : List ScopeOccur
     let rest := (holders.getD context ∅).erase key
     if rest.isEmpty then holders.erase context else holders.insert context rest) holders
 
+/-- The retained records' index (DC21): under each scope occurrence that holds one, the keys of the records retained
+in it, so a reader finds a scope occurrence's records by one lookup instead of passing over every record, which a
+closure may do at every completion (measured 2026-12-10: 5.4 s against 3.8 s for 14,000 completions beside 640
+records). Absent and empty buckets read alike; `retainedUnmark` erases a bucket it empties. It summarizes
+`Compensations.retained`, and `Laws.State.RetainedIndexed` is its coherence law. -/
+abbrev RetainedIndex := TreeMap ScopeOccurrenceId (TreeMap Issue Unit compare) compare
+
+/-- `index` with the record `record` under its scope occurrence, at `key`. -/
+def retainedMark (index : RetainedIndex) (key : Issue) (record : Compensable) : RetainedIndex :=
+  index.insert record.scope ((index.getD record.scope ∅).insert key ())
+
+/-- `index` without the record `record` at `key`, a bucket left empty erased. -/
+def retainedUnmark (index : RetainedIndex) (key : Issue) (record : Compensable) : RetainedIndex :=
+  let rest := (index.getD record.scope ∅).erase key
+  if rest.isEmpty then index.erase record.scope else index.insert record.scope rest
+
+/-- `index` moved from the records `before` to the records `after` at the keys `keys` alone: every record `before`
+holds at one of them unmarked, then every record `after` holds there marked, so a key named twice moves once. -/
+def retainedReindex (index : RetainedIndex) (before after : Records Compensable) (keys : List Issue) : RetainedIndex :=
+  let unmarked := keys.foldl (fun index key => (before[key]?).elim index (retainedUnmark index key)) index
+  keys.foldl (fun index key => (after[key]?).elim index (retainedMark index key)) unmarked
+
+/-- The index of `records`, built in one pass: what a host restores a decoded state's index to. -/
+def retainedOf (records : Records Compensable) : RetainedIndex :=
+  records.foldl (fun index key record => retainedMark index key record) ∅
+
 /-- `Kernel.Feature.Compensation`'s data: the retained records and the triggers in progress, with the running-context
 index `holders` of the runs, their resume index `resumes` (DC21): under each scope occurrence, how many of the
 occurrences the runs' resumes hold suspended there are positions of each key (`RunRecord.reach`), which an Inclusive
@@ -366,7 +392,7 @@ whether a closure still names an instance (`Step.instanceLive`, `Laws.State.Trig
 as the runs do, so a compensation primitive writes the slot alone. `touchedRuns` names the runs a closure wrote and
 `touchedRetained` names the retained records it wrote, by key (`State.retain`); these are the only ones that may hold
 an identity it issued, so the commit renames only them (`State.renameSlots`, `Laws.State.TouchedCommitted`); both are empty in every committed state
-(`Step.orderJournal`, `Step.compact`). -/
+(`Step.orderJournal`, `Step.compact`). `retainedIn` indexes the retained records by scope occurrence (`RetainedIndex`). -/
 structure Compensations where
   retained : Records Compensable := ∅
   runMap : RunMap := ∅
@@ -375,6 +401,7 @@ structure Compensations where
   triggers : TreeMap InstanceName Nat compare := ∅
   touchedRuns : TreeMap RunKey Unit compare := ∅
   touchedRetained : Records Unit := ∅
+  retainedIn : RetainedIndex := ∅
 
 /-- The runs in key order (`runList`). -/
 abbrev Compensations.runs (compensation : Compensations) : List CompensationRun := runList compensation.runMap
@@ -427,10 +454,20 @@ def Compensations.dropReach (compensation : Compensations) (inside : List ScopeO
   inside.flatMap fun scope =>
     ((rangeValues compensation.runMap (RunKey.scopeAnchor scope) (·.scope == scope)).flatMap RunRecord.reach).map (·.1)
 
-/-- The scope occurrences `scopes` as a keyed set, built once, so that asking whether a scope occurrence is one of them
-is one lookup, never a pass over the list (DC21). -/
-def scopeSet (scopes : List ScopeOccurrenceId) : TreeMap ScopeOccurrenceId Unit compare :=
-  scopes.foldl (fun set scope => set.insert scope ()) ∅
+/-- The records retained in one of the scope occurrences `scopes`, in key order: each scope occurrence's keys read off
+the index (`retainedIn`), each record looked up by key and kept only if it lies in one of them, so what it reads needs
+no invariant (DC29: read as the retained records in `scopes`, `Laws.State.retainedWithin_eq`). -/
+def Compensations.retainedWithin (compensation : Compensations) (scopes : List ScopeOccurrenceId) : List Compensable :=
+  let keys := scopes.foldl (fun keys scope => (compensation.retainedIn.getD scope ∅).foldl (fun keys key _ => keys.insert key ()) keys)
+    (∅ : TreeMap Issue Unit compare)
+  keys.keys.filterMap fun key => (compensation.retained[key]?).filter (scopes.contains ·.scope)
+
+/-- The records retained in the scope occurrences `scopes` gone, each scope occurrence's keys read off the index and
+each record erased by key, the index moved at them alone (DC21). -/
+def Compensations.dropRetainedIn (compensation : Compensations) (scopes : List ScopeOccurrenceId) : Compensations :=
+  let keys := scopes.flatMap fun scope => (compensation.retainedIn.getD scope ∅).keys
+  let retained := keys.foldl (·.erase ·) compensation.retained
+  { compensation with retained, retainedIn := retainedReindex compensation.retainedIn compensation.retained retained keys }
 
 /-- The runs whose scope occurrence lies in `inside` gone, each through `removeRun`, so every index shifts at the runs
 it drops alone: a scope occurrence's runs are one key range (`RunKey.scopeAnchor`), read in O((runs + 1) · log size)
@@ -613,11 +650,10 @@ def FeatureSlots.keptAlive (slots : FeatureSlots) : List ScopeOccurrenceId :=
 /-- The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
 arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
 occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs by the owner of each (`owner`,
-`clearRuns`), the called instances by the key of each child, and the retained compensation records ask each record's
-scope occurrence of a keyed set (`scopeSet`), one lookup. One of the three places that enumerate the slots. -/
+`clearRuns`), the called instances by the key of each child, and the retained compensation records of each child as
+the keys the index lists there (`Compensations.dropRetainedIn`). One of the three places that enumerate the slots. -/
 def FeatureSlots.clear (slots : FeatureSlots) (owner : ScopeOccurrenceId → Option OccurrenceId)
     (inside nested : List ScopeOccurrenceId) : FeatureSlots :=
-  let children := scopeSet nested
   { parkedMap := inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope))
       slots.parkedMap
     parkedIndex := inside.foldl ParkedIndex.clearScope slots.parkedIndex
@@ -625,9 +661,7 @@ def FeatureSlots.clear (slots : FeatureSlots) (owner : ScopeOccurrenceId → Opt
     heldMap := inside.foldl (fun held scope => eraseRange held (OccurrenceId.anchor scope) (·.scope == scope)) slots.heldMap
     multiInstanceMap := clearRuns owner slots.multiInstanceMap inside
     touchedBodies := slots.touchedBodies
-    compensation := { slots.compensation.dropScopes inside with
-      -- Linear in the retained records, once per scope removal: priced debt in docs/PLAN.md#k0-landing-ledger.
-      retained := slots.compensation.retained.filter fun _ record => !children.contains record.scope }
+    compensation := (slots.compensation.dropScopes inside).dropRetainedIn nested
     instances := nested.foldl (·.erase ·) slots.instances }
 
 end Kernel

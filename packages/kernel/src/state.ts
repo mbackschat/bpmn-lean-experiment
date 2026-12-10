@@ -34,6 +34,7 @@ export {
 import {
   type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
+  compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
@@ -53,6 +54,7 @@ export {
 export {
   type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
+  compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
@@ -428,7 +430,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       parked: null, parkedIndex: null, parkedBy: null, touchedBodies: null,
       held: null,
       multiInstances: null,
-      compensation: { retained: null, runs: null, holders: null, resumes: null, triggers: null, touchedRuns: null, touchedRetained: null },
+      compensation: { retained: null, runs: null, holders: null, resumes: null, triggers: null, touchedRuns: null, touchedRetained: null, retainedIn: null },
       instances: orderedInsert(null, root, { businessKey, definition: null }, compareScopeOccurrenceId),
     },
     failure: null,

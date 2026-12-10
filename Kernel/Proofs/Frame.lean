@@ -712,7 +712,10 @@ theorem reported_leave {s : State} (le : Issue → Issue → Bool) (held : Repor
   (reported_clear le held scope []).kept
     (by rw [Laws.State.leaveScope_issuing, Laws.State.clearInside_issuing])
     (.same (by rw [Laws.State.leaveScope_slots_eq]) (by rw [Laws.State.leaveScope_slots_eq]))
-    (by rw [(Laws.State.leaveScope_eq (le := le) s scope).1]; exact .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)
+    (by
+      rw [(Laws.State.leaveScope_eq (le := le) s scope).1]
+      exact .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl
+        (by simp only [Laws.State.dropRetainedIn_resumes]))
 
 variable {b} in
 theorem reported_withoutRecord {t : State} (id : OccurrenceId) (held : Reported b t) :

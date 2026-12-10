@@ -41,6 +41,7 @@ export const witnesses = {
   rekind: { mechanisms: ["item rekinding by key"], families: ["openItems"], per: "probe", n: 1024 },
   elements: { mechanisms: ["element index"], families: ["elementItems", "openItems", "scopes"], per: "probe", n: 1024 },
   reach: { mechanisms: ["reach index"], families: ["reachPositions", "openItems"], per: "probe", n: 1024 },
+  retained: { mechanisms: ["retained-record index"], families: ["retained"], per: "probe", n: 1024 },
 } as const satisfies Record<string, Witness>;
 
 export type WitnessId = keyof typeof witnesses;
@@ -162,6 +163,21 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   reach: {
     mechanism: "reach index", witness: "reach",
     edits: [answered("reach", "feature/flow/reach.js", "reachKeys(state.reachIn, scope)", "__cw.reachKeysWhole(state, scope)")],
+  },
+  "retained-completed": {
+    mechanism: "retained-record index", witness: "retained",
+    edits: [answered("retained-completed", "feature/compensation.js", "compensationsRetainedWithin(compensation, [owned.id])",
+      "__cw.selectByScope(compensation.retained, [owned.id])")],
+  },
+  "retained-clear": {
+    mechanism: "retained-record index", witness: "retained",
+    edits: [answered("retained-clear", "state/slots.js", "compensationsDropRetainedIn(compensationsDropScopes(slots.compensation, inside), nested)",
+      "{ ...compensationsDropScopes(slots.compensation, inside), retained: __cw.filterByScope(slots.compensation.retained, nested) }")],
+  },
+  "retained-leave": {
+    mechanism: "retained-record index", witness: "retained",
+    edits: [answered("retained-leave", "state/removal.js", "compensationsDropRetainedIn(cleared.slots.compensation, [scope])",
+      "{ ...cleared.slots.compensation, retained: __cw.filterByScope(cleared.slots.compensation.retained, [scope]) }")],
   },
   refs: {
     mechanism: "reference index", witness: "items",

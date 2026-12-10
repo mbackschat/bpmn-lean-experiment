@@ -187,6 +187,8 @@ theorem putHeld_eq (state : State) (occurrence : Occurrence) :
 theorem retain_eq (state : State) (taken : List Issue) (added : List Compensable) :
     state.retain taken added = { state with slots := { state.slots with compensation := { state.slots.compensation with
       retained := (state.slots.compensation.retained.without taken).adding (·.completion) id added
+      retainedIn := retainedReindex state.slots.compensation.retainedIn state.slots.compensation.retained
+        ((state.slots.compensation.retained.without taken).adding (·.completion) id added) (taken ++ added.map (·.completion))
       touchedRetained := (state.slots.compensation.touchedRetained.without taken).adding (·.completion) (fun _ => ()) added } } } := by
   unfold State.retain; rfl
 
@@ -200,6 +202,8 @@ theorem startRun_eq (state : State) (run : CompensationRun) :
       { state with slots := { state.slots with
           compensation := { state.slots.compensation.putRun run with
             retained := state.slots.compensation.retained.without run.pending.keys
+            retainedIn := retainedReindex state.slots.compensation.retainedIn state.slots.compensation.retained
+              (state.slots.compensation.retained.without run.pending.keys) run.pending.keys
             touchedRetained := state.slots.compensation.touchedRetained.without run.pending.keys } }
                    reporting := state.reachReported (state.slots.compensation.putReach run) } := by
   unfold State.startRun; rfl

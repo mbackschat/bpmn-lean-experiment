@@ -2,6 +2,7 @@ module
 
 public import Kernel.State.Tree
 public import Kernel.Laws.State.Items
+public import Kernel.Laws.State.Retained
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.TokenIndex
@@ -728,6 +729,13 @@ theorem MarksKept.filter {before after : Compensations} (kept : MarksKept before
     fun k marked held => kept.marks k marked (Std.ExtTreeMap.contains_of_contains_filter held),
     kept.runs⟩
 
+/-- Dropping the records retained in scope occurrences by the index keeps the marks a filter keeps. -/
+theorem MarksKept.dropRetainedIn {before after : Compensations} (kept : MarksKept before after)
+    (scopes : List ScopeOccurrenceId) : MarksKept before (after.dropRetainedIn scopes) := by
+  rw [dropRetainedIn_eq, Range.foldl_erase_eq_filter]
+  have filtered := kept.filter fun key _ => !(scopes.flatMap fun scope => (after.retainedIn.getD scope ∅).keys).contains key
+  exact ⟨filtered.retained, filtered.marks, filtered.runs⟩
+
 /-- Runs kept from a state whose standing scope occurrences stay keep standing. -/
 theorem RunsStanding.keep {s t : State} (standing : RunsStanding s)
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs)
@@ -1081,6 +1089,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   attached : AttachedIndexed s
   elements : ElementsIndexed s
   holders : HoldersIndexed s.slots.compensation
+  retainedIn : RetainedIndexed s.slots.compensation
   resumes : ResumesCounted s.slots.compensation
   reach : ReachCounted s
   called : CalledIndexed s

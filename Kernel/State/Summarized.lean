@@ -106,8 +106,10 @@ def putHeld (state : State) (occurrence : Occurrence) : State :=
 kept; the mark names the records the closure wrote, for the commit's renaming. -/
 def retain (state : State) (taken : List Issue) (added : List Compensable) : State :=
   let compensation := state.slots.compensation
+  let retained := (compensation.retained.without taken).adding (·.completion) id added
   { state with slots := { state.slots with compensation := { compensation with
-      retained := (compensation.retained.without taken).adding (·.completion) id added
+      retained
+      retainedIn := retainedReindex compensation.retainedIn compensation.retained retained (taken ++ added.map (·.completion))
       touchedRetained := (compensation.touchedRetained.without taken).adding (·.completion) (fun _ => ()) added } } }
 
 /-- `run` in place of the compensation run under its key (`Compensations.putRun`). -/
@@ -120,6 +122,8 @@ def startRun (state : State) (run : CompensationRun) : State :=
   { state with slots := { state.slots with
       compensation := { state.slots.compensation.putRun run with
         retained := state.slots.compensation.retained.without run.pending.keys
+        retainedIn := retainedReindex state.slots.compensation.retainedIn state.slots.compensation.retained
+          (state.slots.compensation.retained.without run.pending.keys) run.pending.keys
         touchedRetained := state.slots.compensation.touchedRetained.without run.pending.keys } }
                reporting := state.reachReported (state.slots.compensation.putReach run) }
 

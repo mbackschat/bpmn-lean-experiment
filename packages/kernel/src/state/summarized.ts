@@ -18,6 +18,7 @@ import {
   compensationsRemoveReach,
   compensationsRemoveRun,
   compensationsPutRun,
+  retainedReindex,
   compensationsUnholdContext,
   insertHeld,
   parkedEquals,
@@ -181,7 +182,9 @@ export function retain(state: State, taken: readonly Issue[], added: readonly Co
     taken.reduce((records, key) => orderedErase(records, key, compareIssue), compensation.retained));
   const touchedRetained = added.reduce((touched, record) => orderedInsert(touched, record.completion, true as const, compareIssue),
     taken.reduce((touched, key) => orderedErase(touched, key, compareIssue), compensation.touchedRetained));
-  return { ...state, slots: { ...state.slots, compensation: { ...compensation, retained, touchedRetained } } };
+  const retainedIn = retainedReindex(compensation.retainedIn, compensation.retained, retained,
+    [...taken, ...added.map((record) => record.completion)]);
+  return { ...state, slots: { ...state.slots, compensation: { ...compensation, retained, retainedIn, touchedRetained } } };
 }
 
 /** `run` in place of the compensation run under its key (`compensationsPutRun`), reporting the resumes it moves. */
@@ -195,10 +198,13 @@ export function storeRun(state: State, run: CompensationRun): State {
 /** A new compensation run `run`, which took its records out of the retained ones, each by its key; Lean's `State.startRun`. */
 export function startRun(state: State, run: CompensationRun): State {
   const compensation = state.slots.compensation;
+  const keys = orderedEntries(run.pending).map(([key]) => key);
   const without = <V>(map: OrderedMap<Issue, V>): OrderedMap<Issue, V> =>
-    orderedEntries(run.pending).reduce((records, [key]) => orderedErase(records, key, compareIssue), map);
+    keys.reduce((records, key) => orderedErase(records, key, compareIssue), map);
+  const retained = without(compensation.retained);
   return {
-    ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(compensation, run), retained: without(compensation.retained),
+    ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(compensation, run), retained,
+      retainedIn: retainedReindex(compensation.retainedIn, compensation.retained, retained, keys),
       touchedRetained: without(compensation.touchedRetained) } },
     reporting: reachReported(state, () => compensationsPutReach(state.slots.compensation, run)),
   };

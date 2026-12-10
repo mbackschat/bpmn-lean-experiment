@@ -286,7 +286,7 @@ theorem clearInside_wellFormed {s : State} (formed : WellFormed program s) {scop
         ¬ Within s occurrence.scope scope ∨ host ∈ keep) :
     WellFormed program (s.clearInside le scope keep) :=
   (clearInside_cleared formed present keep).wellFormed formed present kept attached (clearInside_busy formed.busy formed.tokensIn formed.rangeKeyed scope keep)
-    (clearInside_indexed formed.holders scope keep) (clearInside_tokensIn formed.tokensIn scope keep)
+    (clearInside_indexed formed.holders scope keep) (clearInside_retainedIn formed.retainedIn scope keep) (clearInside_tokensIn formed.tokensIn scope keep)
     (clearInside_owners formed.rangeKeyed formed.owners scope keep)
     (clearInside_attached formed.rangeKeyed formed.attached scope keep)
     (clearInside_elements formed.rangeKeyed formed.elements scope keep) (clearInside_resumes formed.resumes scope keep)

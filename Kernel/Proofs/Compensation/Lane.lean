@@ -130,6 +130,9 @@ structure Tame (s : State) : Prop where
   scopesKeyed : Laws.State.ScopesKeyed s.scopeMap
   recordsKeyed : RecordsKeyed s
   children : RunningChildren s
+  /-- The retained-record index indexes the retained records, so leaving a scope occurrence drops exactly those
+  retained in it (`Laws.State.leaveScope_compensation`). -/
+  retainedIn : Laws.State.RetainedIndexed s.slots.compensation
 
 /-- The triggers of the runs that are no group's nested run. -/
 def ungroupedTriggers (s : State) : List OccurrenceName :=
@@ -184,7 +187,7 @@ theorem moves_signal (s : State) {signal : Signal} (quiet : Untriggered signal) 
 theorem tame_signal {s : State} (tame : Tame s) (signal : Signal) : Tame (s.signal signal) := by
   rw [Laws.State.signal_eq]
   exact ⟨tame.1, tame.2, tame.3, tame.4, tame.5, tame.6, tame.7, tame.8, tame.9.same rfl rfl rfl rfl, tame.groupsStanding,
-    tame.scopesKeyed, tame.recordsKeyed, tame.children⟩
+    tame.scopesKeyed, tame.recordsKeyed, tame.children, tame.retainedIn⟩
 
 theorem flatMap_sublist_of {α β : Type} {f g : α → List β} {l : List α} (each : ∀ x ∈ l, (f x).Sublist (g x)) :
     (l.flatMap f).Sublist (l.flatMap g) := by
@@ -345,7 +348,7 @@ theorem left_mem {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) {
       · exact ⟨other, below⟩
     · rintro ⟨other, below⟩
       exact ⟨.inr ⟨entry, member, rfl, below⟩, other⟩
-  rw [(Laws.State.leaveScope_compensation scopesKeyed context).2.2.1, List.mem_filter, List.mem_filter]
+  rw [(Laws.State.leaveScope_compensation scopesKeyed context).2.1, List.mem_filter, List.mem_filter]
   constructor
   · rintro ⟨⟨-, outside⟩, other⟩
     have other' : entry.id ≠ context := by simpa using other
@@ -420,6 +423,8 @@ theorem withRun_runs {s : State} {run : CompensationRun}
 def withRetained (s : State) (records : List Compensable) : State :=
   stored s { s.slots.compensation with
     retained := (s.slots.compensation.retained.without []).adding (·.completion) id records
+    retainedIn := retainedReindex s.slots.compensation.retainedIn s.slots.compensation.retained
+      ((s.slots.compensation.retained.without []).adding (·.completion) id records) ([] ++ records.map (·.completion))
     touchedRetained := (s.slots.compensation.touchedRetained.without []).adding (·.completion) (fun _ => ()) records }
 
 /-- A group's nested run in a context entered afresh keeps a tame state tame. -/
@@ -443,7 +448,8 @@ theorem tame_withRun {s : State} (tame : Tame s) (element : ElementId) {parent :
       simp only [withRun, stored, slots, Laws.State.putRun_runs] at inside
       rcases Laws.State.mem_put_or inside with old | rfl
       · exact .inl old
-      · exact .inr pendingKeyed, fun other inside context running => ?_⟩
+      · exact .inr pendingKeyed, fun other inside context running => ?_,
+    Laws.State.putRun_retainedIndexed (by rw [slots]; exact tame.retainedIn) run⟩
   · simp only [withRun, stored, slots, Laws.State.putRun_retained] at inside
     exact (ids _).mpr (.inl (tame.retained record inside))
   · exact runsKeyed _
@@ -555,7 +561,8 @@ theorem tame_withRetained {s : State} (tame : Tame s) (element : ElementId) {par
       simp only [withRetained, stored, slots] at inside
       exact tame.recordsKeyed.2 other inside⟩, fun other inside => by
       simp only [withRetained, stored, slots] at inside
-      exact tame.children other inside⟩
+      exact tame.children other inside,
+    Laws.State.retain_retainedIn (by rw [slots]; exact tame.retainedIn) [] records⟩
   · simp only [withRetained, stored, slots] at inside
     rcases Laws.Compensation.mem_adding inside with old | new
     · rw [Laws.State.without_nil] at old
@@ -610,7 +617,7 @@ theorem tame_fewer {s : State} (tame : Tame s) {runs : RunMap} {holders : Holder
     fun run inside => tame.runningIn run (fewer.subset inside), tame.issuer.same rfl rfl rfl rfl,
     fun run inside => tame.groupsStanding run (fewer.subset inside), tame.scopesKeyed,
     ⟨tame.recordsKeyed.1, fun run inside => tame.recordsKeyed.2 run (fewer.subset inside)⟩,
-    fun run inside => tame.children run (fewer.subset inside)⟩
+    fun run inside => tame.children run (fewer.subset inside), tame.retainedIn⟩
 
 theorem moves_fewer (s : State) {runs : RunMap} {holders : Holders} {resumes : ReachIndex}
     {triggers : TreeMap InstanceName Nat compare} {reporting : List ScopeOccurrenceId}
@@ -709,8 +716,11 @@ theorem left_keyed {s : State} (keyed : Laws.State.ScopesKeyed s.scopeMap) (cont
 
 theorem left_retained (s : State) (context : ScopeOccurrenceId) :
     Laws.State.Keyed.Sub (s.leaveScope le context).slots.compensation.retained s.slots.compensation.retained := by
-  simp only [Laws.State.leaveScope_slots_eq, Laws.State.clearInside_retained]
-  exact (Laws.State.Keyed.Sub.filter _ _).trans (Laws.State.Keyed.Sub.filter _ _)
+  have cleared : Laws.State.Keyed.Sub (s.clearInside le context).slots.compensation.retained
+      s.slots.compensation.retained := by
+    rw [Laws.State.clearInside_compensation]; exact Laws.State.dropRetainedIn_sub _ _
+  rw [Laws.State.leaveScope_slots_eq]
+  exact cleared.trans (Laws.State.dropRetainedIn_sub (s.clearInside le context).slots.compensation [context])
 
 theorem trims_ungrouped {f : CompensationRun → CompensationRun} (trims : Trims f) (runs : List CompensationRun) :
     ((runs.map f).filter (!resumesGroup ·.resume)).map (·.trigger) =
@@ -723,8 +733,8 @@ theorem trims_ungrouped {f : CompensationRun → CompensationRun} (trims : Trims
 /-- Leaving a scope occurrence keeps what a hook keeps: a run holding the context left as running keeps it issued, and
 lies in its run's scope occurrence only while it stands. -/
 theorem tame_left {s : State} (tame : Tame s) (context : ScopeOccurrenceId) : Tame (s.leaveScope le context) := by
-  have retainedEq := (Laws.State.leaveScope_compensation (le := le) tame.scopesKeyed context).1
-  have scopesEq := (Laws.State.leaveScope_compensation (le := le) tame.scopesKeyed context).2.2.1
+  have retainedEq := Laws.State.leaveScope_retained (le := le) tame.retainedIn context
+  have scopesEq := (Laws.State.leaveScope_compensation (le := le) tame.scopesKeyed context).2.1
   have grows := Laws.State.leaveScope_grows (le := le) tame.scopesKeyed context
   have runsSub := left_runs (le := le) s context
   refine ⟨fun record inside => ?_, runsKeyed _,
@@ -737,7 +747,7 @@ theorem tame_left {s : State} (tame : Tame s) (context : ScopeOccurrenceId) : Ta
     Laws.State.leaveScope_issuerFresh tame.issuer context, fun run inside grouped => ?_,
     left_keyed tame.scopesKeyed context,
     tame.recordsKeyed.of (left_retained s context) fun run inside => .inl (runsSub.subset inside),
-    fun run inside => tame.children run (runsSub.subset inside)⟩
+    fun run inside => tame.children run (runsSub.subset inside), Laws.State.leaveScope_retainedIn tame.retainedIn context⟩
   · rw [retainedEq, Laws.State.Keyed.values_eq] at inside
     obtain ⟨inner, other⟩ := Laws.State.Keyed.mem_values_filter_val.mp inside
     obtain ⟨kept, outside⟩ := Laws.State.Keyed.mem_values_filter_val.mp inner
@@ -748,7 +758,7 @@ theorem tame_left {s : State} (tame : Tame s) (context : ScopeOccurrenceId) : Ta
     · simpa only [named] using outside
     · simpa only [named] using other
   · have kept := inside
-    rw [(Laws.State.leaveScope_compensation tame.scopesKeyed context).2.1, List.mem_filter] at kept
+    rw [(Laws.State.leaveScope_compensation tame.scopesKeyed context).1, List.mem_filter] at kept
     obtain ⟨old, outside⟩ := kept
     have out : run.scope ∉ s.subtree le context := by simpa using outside
     obtain ⟨entry, present, named⟩ := List.mem_map.mp (tame.groupsStanding run old grouped)
@@ -764,7 +774,7 @@ theorem tame_mapped {holders : Holders × TreeMap RunKey Unit compare} {s : Stat
   refine ⟨tame.retained, ?_, fun run inside => ?_, fun run inside held running => ?_, tame.scopes,
     fun run inside held resumed => ?_, tame.parents, fun run inside held running entry present named => ?_,
     tame.issuer.same rfl rfl rfl rfl, fun run inside grouped => ?_, tame.scopesKeyed,
-    ⟨tame.recordsKeyed.1, fun run inside => ?_⟩, fun run inside held running => ?_⟩
+    ⟨tame.recordsKeyed.1, fun run inside => ?_⟩, fun run inside held running => ?_, tame.retainedIn⟩
   · exact runsKeyed _
   all_goals
     simp only [mapped_runs s trims, List.mem_map] at inside
@@ -793,7 +803,7 @@ theorem moves_left {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap)
     Moves s (s.leaveScope le context) := by
   have runsSub := left_runs (le := le) s context
   refine ⟨Laws.State.leaveScope_grows scopesKeyed context, fun entry inside => .inl ((left_scopes s context).subset inside),
-    (Laws.State.leaveScope_compensation scopesKeyed context).2.2.2.1,
+    (Laws.State.leaveScope_compensation scopesKeyed context).2.2.1,
     (Laws.State.leaveScope_eq s context).2, ⟨[], ?_, by simp⟩, fun trigger => ((runsSub.filter _).map _).count_le _,
     fun run inside => ⟨run, runsSub.subset inside, rfl⟩,
     fun _ inside => (Laws.State.leaveScope_occurrences s context).subset inside,
@@ -966,7 +976,8 @@ theorem tame_of {program : Program} {s : State} (wf : WellFormed program s) (ret
     wf.issued.scopes, fun run inside => (wf.settled.runsPlaced run inside).1,
     fun _ inside _ _ keyed => Laws.State.parent_stands wf inside keyed,
     fun run inside context running => ((wf.settled.runsPlaced run inside).2 context running).2, wf.issuer,
-    fun run inside _ => wf.covered.runsStanding run inside, wf.distinct.scopesKeyed, recordsKeyed, children⟩
+    fun run inside _ => wf.covered.runsStanding run inside, wf.distinct.scopesKeyed, recordsKeyed, children,
+    wf.retainedIn⟩
 
 theorem completion_mem {record : Compensable} {records : List Compensable} (member : record ∈ records) :
     record.completion ∈ completionsIn records :=

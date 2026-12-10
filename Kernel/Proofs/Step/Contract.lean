@@ -206,7 +206,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
     (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
     inv after ∧ after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧ after.openItems = state.openItems ∧
       after.slots.instances = state.slots.instances := by
-  rcases Laws.Compensation.completed_spec ran with ⟨-, rfl⟩ | ⟨handler, target, inner, rest⟩
+  rcases Laws.Compensation.completed_spec (ops.retainedIndexed state holds) ran with ⟨-, rfl⟩ | ⟨handler, target, inner, rest⟩
   · exact ⟨holds, rfl, rfl, rfl, rfl⟩
   obtain ⟨placed, -, chosen, retained⟩ := rest
   have linked : Laws.Compensation.InstanceLinked ctx.program state occurrence.scope target := by
@@ -245,8 +245,8 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
   have issuedTarget := ops.linkedIssued state holds occurrence member target linked
   rcases retained with ⟨-, rfl⟩ | ⟨record, retains, subject, rest⟩
   · rw [Laws.State.retain_eq]
-    refine ⟨ops.store _ _ _ holds (fun _ member => member) ⟨fun record held => ?_, runs⟩ id id id
-      (tabled.retain (fun k record found => ?_) _) (·.retain _ _) (.same _ rfl), rfl, rfl, rfl, rfl⟩
+    refine ⟨ops.store _ _ _ holds (fun _ member => member) ⟨fun record held => ?_, runs⟩ id
+      (fun formed => Laws.State.retain_retainedIn formed _ _) id id (tabled.retain (fun k record found => ?_) _) (·.retain _ _) (.same _ rfl), rfl, rfl, rfl, rfl⟩
     · rcases Laws.Compensation.mem_adding held with old | new
       · exact .inl (.retained (kept old))
       obtain ⟨original, inner', rfl⟩ := List.mem_map.mp new
@@ -299,7 +299,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
         rw [← Laws.Compensation.keptRecords_elements]; exact List.mem_flatMap.mpr ⟨child, kept, named⟩) (.refl _)
   rw [Laws.State.retain_eq]
   refine ⟨ops.store _ _ _ fresh (fun _ member => slots ▸ member) (by rw [congrArg (·.compensation) slots]; exact stored)
-      id id id (tabledAfter.retain (fun k r found => ?_) _) (·.retain _ _) (.same _ rfl), scopes, occurrences, items,
+      id (fun formed => Laws.State.retain_retainedIn formed _ _) id id (tabledAfter.retain (fun k r found => ?_) _) (·.retain _ _) (.same _ rfl), scopes, occurrences, items,
     show state.issuePosition.1.slots.instances = _ by rw [slots]⟩
   rcases Laws.State.adding_getElem?_cases found with old | ⟨entry, inside, named, rfl⟩
   · rw [slots] at old
@@ -326,7 +326,7 @@ theorem dropWithin_keeps {inv : State → Prop} {program : Program} (ops : Laws.
      exact ⟨ops.store _ _ _ holds runs
        (.held (fun _ member => by rw [Laws.State.dropScopes_retained] at member; exact member)
          fun run member => ⟨run, runs run member, rfl, rfl, fun _ => id⟩)
-       (fun indexed => Laws.State.dropScopes_indexed indexed _) (fun counted => Laws.State.dropScopes_resumes counted _)
+       (fun indexed => Laws.State.dropScopes_indexed indexed _) (fun formed => Laws.State.dropScopes_retainedIndexed formed _) (fun counted => Laws.State.dropScopes_resumes counted _)
        (fun counted => Laws.State.dropScopes_triggers counted _) ((ops.tabled state holds).sub runs retained)
        (fun committed => committed.keep runs ⟨retained, fun _ mark _ => by
          rw [Laws.State.dropScopes_touchedRetained]; exact mark, fun _ mark => by
@@ -393,7 +393,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (pending : ∀ element at_ resumed, resume = some (.occur element at_ resumed) → Laws.Step.PendingIn inv element)
     (queued : ∀ next, resume = some next → Laws.Compensation.ResumeQueued inv state next)
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) : inv after := by
-  obtain ⟨taken, perm, advanced⟩ := Laws.Compensation.compensate_spec ran
+  obtain ⟨taken, perm, advanced⟩ := Laws.Compensation.compensate_spec (ops.retainedIndexed state holds) ran
   have chosen : ∀ record ∈ taken, record ∈ state.slots.compensation.retained.values ∧
       record.scope ∈ Feature.Compensation.visibleScopes ctx state scope := fun record member => by
     obtain ⟨present, test⟩ := List.mem_filter.mp (perm.subset member)
@@ -416,7 +416,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (.startRun (c := state.slots.compensation) (.held
       (fun record kept => ?_) fun run member => ⟨run, member, rfl, rfl, fun _ => id⟩)
       (fun record selected => ?_) fun next same => .inr (queued next same))
-    (fun indexed => Laws.State.startRun_indexed indexed _ _) (fun counted => Laws.State.startRun_resumes counted _ _)
+    (fun indexed => Laws.State.startRun_indexed indexed _ _) (fun formed => Laws.State.startRun_retainedIn formed _) (fun counted => Laws.State.startRun_resumes counted _ _)
     (fun counted => Laws.State.startRun_triggers counted _ _)
     ((tabled.put (fun k held found => by
         obtain ⟨member, rfl⟩ := listed k held found

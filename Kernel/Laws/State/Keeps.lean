@@ -251,7 +251,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [(keeps _).2.2.2],
     formed.elements.same fun key => by
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [Laws.State.byElement_def, keeps],
-    formed.holders, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
+    formed.holders, formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.reitem fun item member => by
       obtain ⟨old, inside, rfl⟩ := back item member
       rw [kept old]; exact ⟨old, inside, rfl, rfl, rfl⟩⟩
@@ -380,7 +380,7 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
       · exact raisable raised origin (List.mem_singleton.mp new).symm
     exact carried
   issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
+  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders, retainedIn := formed.retainedIn
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
   refs := by unfold RefsIndexed; rw [keys]; exact formed.refs
   triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedArrived := formed.parkedArrived,
@@ -584,7 +584,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
     formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders,
-    formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
+    formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.putItem formed.distinct.items fresh positioned committed rfl⟩
   case itemRoles =>
     intro found inside
@@ -807,12 +807,12 @@ theorem Settled.signal {s : State} {id : OccurrenceId} (settled : Settled s id) 
 no other clause reads them, and `t` keeps every field one reads (`SlotsOnly`), so an index added to `State` leaves this
 law as it is (DC29). -/
 theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled : SlotsSettled t) (busy : BusyCounted t)
-    (reach : ReachCounted t) (holders : HoldersIndexed t.slots.compensation) (resumes : ResumesCounted t.slots.compensation)
-    (triggers : TriggersCounted t.slots.compensation) (parked : ∀ waiting ∈ t.slots.parked, waiting.occurrence.scope ∈ scopeIds s)
+    (reach : ReachCounted t) (holders : HoldersIndexed t.slots.compensation) (retainedIn : RetainedIndexed t.slots.compensation)
+    (resumes : ResumesCounted t.slots.compensation) (triggers : TriggersCounted t.slots.compensation) (parked : ∀ waiting ∈ t.slots.parked, waiting.occurrence.scope ∈ scopeIds s)
     (targets : ParkedTargets program t.slots.parkedMap) (arrived : ParkedArrived t) (indexed : ParkedIndexed t)
     (slots : SlotsCovered s t.slots) (same : SlotsOnly s t := by exact {})
     (order : s.nextOrder ≤ t.nextOrder := by exact Nat.le_refl _) : WellFormed program t := by
-  rw [same.eq] at settled busy reach holders resumes triggers parked targets arrived indexed ⊢
+  rw [same.eq] at settled busy reach holders retainedIn resumes triggers parked targets arrived indexed ⊢
   have keys : key (SlotsOnly.onto s t) = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList (SlotsOnly.onto s t).openItems) = itemList s.openItems := items_congr rfl
   exact {
@@ -848,7 +848,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := busy
-  tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := holders
+  tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := holders, retainedIn := retainedIn
   resumes := resumes, reach := reach, called := formed.called, refs := by unfold RefsIndexed; rw [keys]; exact formed.refs, triggers := triggers, parkedTargets := targets,
   parkedArrived := arrived,
   parkedIndexed := indexed
@@ -872,7 +872,7 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) {occurren
     formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced, formed.settled.grouped,
     formed.settled.raised⟩
     (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b)
-    (by have r := putHeld_reach formed.reach occurrence; rw [putHeld_eq] at r; exact r) formed.holders formed.resumes
+    (by have r := putHeld_reach formed.reach occurrence; rw [putHeld_eq] at r; exact r) formed.holders formed.retainedIn formed.resumes
     formed.triggers formed.owned.parkedScopes formed.parkedTargets formed.parkedArrived formed.parkedIndexed slots
 
 /-- `State.emit` queues its flow tokens after the queued ones. -/
@@ -924,7 +924,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩), (fun item member => formed.worked item (items_same member rfl)),
     formed.roles, formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, (fun item member => formed.itemRoles item (items_same member rfl)),
     formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached, formed.elements, formed.holders,
-    formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
+    formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl) (.refl _)
       (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) queuedOld fun _ => id⟩
   · rcases List.mem_append.mp (tokens ▸ member) with old | new

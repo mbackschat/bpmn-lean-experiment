@@ -6,6 +6,7 @@ public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Touched
+public import Kernel.Laws.State.Retained
 import all Kernel.State.Rename
 import Kernel.Laws.State.Busy
 import Kernel.Laws.State.Parked
@@ -431,6 +432,8 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
       compensation := { slots.compensation.moveRuns (touchedRunsOf slots.compensation)
           ((touchedRunsOf slots.compensation).map (renameRun r)) with
         retained := renameRetained r slots.compensation
+        retainedIn := retainedReindex slots.compensation.retainedIn slots.compensation.retained (renameRetained r slots.compensation)
+          ((touchedRetainedOf slots.compensation).map (·.1) ++ (touchedRetainedOf slots.compensation).map (r ·.1))
         touchedRuns := ∅, touchedRetained := ∅ }
       instances := slots.instances
       touchedBodies := ∅ } := by
@@ -642,6 +645,18 @@ theorem renameSlots_retained {r : Issue → Issue} {slots : FeatureSlots} (moved
   dsimp only
   unfold renameRetained touchedRetainedOf
   exact (moved.retained.movedAt (bound := slots.compensation.touchedRetained.size)).moveFound_eq rfl
+
+/-- Renaming keeps the retained-record index coherent: the records move only at the keys it names
+(`Keyed.moveFound_getElem?_outside`), where it moves the index. -/
+theorem renameSlots_retainedIn {r : Issue → Issue} {slots : FeatureSlots} (indexed : RetainedIndexed slots.compensation) :
+    RetainedIndexed (renameSlots r slots).compensation := by
+  rw [renameSlots_eq]
+  refine retainedReindex_indexed indexed fun key outside => ?_
+  simp only [List.mem_append, not_or] at outside
+  unfold renameRetained
+  refine Keyed.moveFound_getElem?_outside _ _ _ outside.1 ?_
+  rw [List.map_map]
+  exact outside.2
 
 /-- Every compensation run of the renamed slots is one of `slots`, renamed. -/
 theorem renameSlots_runs_of {r : Issue → Issue} {slots : FeatureSlots} {run : CompensationRun}

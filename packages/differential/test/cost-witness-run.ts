@@ -64,6 +64,7 @@ const scripts: Readonly<Record<WitnessId, Script>> = {
   rekind: { model: models.rekindModel, perAdd: 1, probe: fail("probe", "Instance_1", "Cell", 1) },
   elements: { model: models.elementsModel, perAdd: 16, probe: setValue("probe", "Instance_1", "SWait", 1, "loopCounter", 5) },
   reach: { model: models.reachModel, perAdd: 1, probe: complete("probe", "Instance_1", "Cell", 1) },
+  retained: { model: models.retainedModel, perAdd: 1, probe: complete("probe", "Instance_1", "CWork", 1) },
   queue: null,
 };
 
@@ -85,6 +86,7 @@ const familySizes: Readonly<Record<string, (state: State) => number>> = {
   attached: (state) => orderedEntries(state.attached).length,
   refs: (state) => orderedEntries(state.refs).length,
   elementItems: (state) => Math.max(0, ...orderedEntries(state.elements).map(([, items]) => orderedEntries(items).length)),
+  retained: (state) => orderedEntries(state.slots.compensation.retained).length,
   reachPositions: (state) => Math.max(0, ...orderedEntries(state.reachIn).map(([, keys]) => orderedEntries(keys).reduce((total, [, count]) => total + count, 0))),
 };
 

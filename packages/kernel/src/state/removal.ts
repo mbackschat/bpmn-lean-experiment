@@ -14,7 +14,7 @@ import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDr
 import { below, clearedItems, clearedOccurrences, heldWithin, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
-import { compensationsDropReach, featureSlotsClear, parkedReport, type Held, type ScopeOccurrenceId } from "./slots.js";
+import { compensationsDropReach, compensationsDropRetainedIn, featureSlotsClear, parkedReport, type Held, type ScopeOccurrenceId } from "./slots.js";
 
 /** The closure's order of positions (`ctxPositionLe`), which orders the scope occurrences a removal leaves (DC25). */
 type PositionLe = (left: Issue, right: Issue) => boolean;
@@ -196,11 +196,7 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
     variables: orderedErase(cleared.variables, scope, compareScopeOccurrenceId),
     slots: {
       ...cleared.slots,
-      compensation: {
-        ...cleared.slots.compensation,
-        // Linear in the retained records, once per scope removal: priced debt in docs/PLAN.md#k0-landing-ledger.
-        retained: orderedFilter(cleared.slots.compensation.retained, (record) => record.scope !== scope),
-      },
+      compensation: compensationsDropRetainedIn(cleared.slots.compensation, [scope]),
       instances: orderedErase(cleared.slots.instances, scope, compareScopeOccurrenceId),
     },
   };

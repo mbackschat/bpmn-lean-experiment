@@ -40,6 +40,12 @@
  * occurrence, parked arrival and held occurrence instead (`reachEntries`), as the kernel did before the indexes, measured
  * 1.79 (2026-12-06).
  *
+ * The retained-record index is read by a completion for the records retained in the scope occurrence it owns
+ * (`completed`, `feature/compensation.ts`), and the clearing and the leaving of a scope occurrence drop the records
+ * retained there by it (`featureSlotsClear`, `leaveScope`). Its witness (`retained`) holds N records retained in the
+ * process root, and the probe completes a Sub-Process; answering any one of the three by a pass over every record, as the
+ * kernel did before the index, measured 1.65, and the kernel before the index 1.92, against 1.00 (2026-12-10).
+ *
  * Not witnessed: the Multi-Instance run lookup (`lookupRun`). A scan in its place adds one pass over the runs to each
  * lookup, and a probe that looks a run up completes a Multi-Instance instance, whose micro-steps carry about 5,000
  * operations of their own, so the mutant grows 1.25, 1.34 and 1.48 from 1,024, 2,048 and 4,096 runs to twice as many,

@@ -103,8 +103,8 @@ state well-formed. -/
 theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
     (formed : WellFormed program s) (enters : Enters s after entry locals) (busy : BusyCounted after)
     (reach : ReachCounted after) (indexed : TokensIndexed after) (owners : OwnersIndexed after)
-    (holders : HoldersIndexed after.slots.compensation) (resumes : ResumesCounted after.slots.compensation)
-    (called : CalledIndexed after) (triggers : TriggersCounted after.slots.compensation) {parent : ScopeOccurrenceId}
+    (holders : HoldersIndexed after.slots.compensation) (retainedIn : RetainedIndexed after.slots.compensation)
+    (resumes : ResumesCounted after.slots.compensation) (called : CalledIndexed after) (triggers : TriggersCounted after.slots.compensation) {parent : ScopeOccurrenceId}
     (stands : parent ∈ scopeIds s) (entryParent : entry.parent = some parent)
     (ownerBegun : ∀ id, entry.occurrence = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧
       occurrence.begun = true ∧ occurrence.scope = parent)
@@ -331,7 +331,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     formed.itemRoles.shrink (fun _ member => enters.items ▸ member) fun _ member => hOcc ▸ member,
     enters.issuer formed.issuer, busy, indexed, owners,
     by rw [AttachedIndexed, enters.attachedIndex, enters.itemMap.1]; exact formed.attached,
-    by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, resumes, reach, called,
+    by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, retainedIn, resumes, reach, called,
     formed.refs.frame enters.refsIndex enters.occurrenceMap keys, triggers, formed.parkedTargets.sub enters.slots.parked,
     formed.parkedArrived.sub enters.slots.parked (fun _ member => hOcc ▸ member), enters.slots.indexed formed.parkedIndexed,
     formed.rounds.frame enters.offerRounds enters.transitions, enters.queues formed.queues,
@@ -397,7 +397,7 @@ theorem enterScope_wellFormed {s : State} (formed : WellFormed program s) (eleme
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
       slotsFrom := fun _ _ held => entered_slots held,
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
-      instanceId := rfl, slots := .same rfl } busy reach formed.tokensIn owners formed.holders formed.resumes
+      instanceId := rfl, slots := .same rfl } busy reach formed.tokensIn owners formed.holders formed.retainedIn formed.resumes
     called formed.triggers stands (ScopeOccurrenceId.parent?_child _ _ _) ownerBegun fun _ none => nomatch none
 
 /-- A well-formed state has an issue history: its root's key was issued. -/
@@ -511,7 +511,7 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed,
         fun _ _ found => found⟩ } busy reach formed.tokensIn owners formed.holders
-      formed.resumes indexed formed.triggers stands
+      formed.retainedIn formed.resumes indexed formed.triggers stands
     (ScopeOccurrenceId.parent?_child _ _ _) (fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩)
     fun name same => by
       obtain rfl := Option.some.inj same
@@ -770,6 +770,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   attached := formed.attached
   elements := formed.elements
   holders := formed.holders
+  retainedIn := formed.retainedIn
   resumes := formed.resumes
   reach := reach
   called := formed.called

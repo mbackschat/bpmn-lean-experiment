@@ -112,7 +112,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     (attached : ∀ item ∈ itemList before.openItems, (¬ Within before item.scope scope ∨ item.id.occurrence ∈ keep) → ∀ host,
       item.attachedTo = some host → ∀ occurrence ∈ before.occurrences, occurrence.id = host →
         ¬ Within before occurrence.scope scope ∨ host ∈ keep) (busy : BusyCounted after)
-    (holders : HoldersIndexed after.slots.compensation) (tokensIn : TokensIndexed after) (owners : OwnersIndexed after)
+    (holders : HoldersIndexed after.slots.compensation) (retainedIn : RetainedIndexed after.slots.compensation) (tokensIn : TokensIndexed after) (owners : OwnersIndexed after)
     (attachedIndex : AttachedIndexed after) (elementsIndex : ElementsIndexed after)
     (resumes : ResumesCounted after.slots.compensation) (reach : ReachCounted after) (called : CalledIndexed after)
     (refs : RefsBy (key before) after.refs after.occurrenceMap)
@@ -288,6 +288,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
   · exact attachedIndex
   · exact elementsIndex
   · exact holders
+  · exact retainedIn
   · exact resumes
   · exact reach
   · exact called
@@ -361,7 +362,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
   case queues =>
     exact formed.queues.kept (fun _ inside => prunes.queued ▸ inside) (fun _ inside => prunes.queuedSignals ▸ inside)
       (fun _ inside => prunes.outboxes ▸ inside) fun _ held => prunes.transitions ▸ held
@@ -456,6 +457,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case itemRoles => exact formed.itemRoles.shrink (fun _ member => items member) fun _ member => kept member
   case issuer => exact formed.issuer.same prunes.issued prunes.issuing prunes.issueNext prunes.transitions
   case holders => exact prunes.slots ▸ formed.holders
+  case retainedIn => exact prunes.slots ▸ formed.retainedIn
   case resumes => exact prunes.slots ▸ formed.resumes
   case called => exact formed.called.frame prunes.calledIn prunes.scopeMap
   case refs => exact refs.congr (fun _ => rfl) fun _ o _ => keys o
@@ -549,7 +551,8 @@ for, hangs on and is owned by occurrences outside it, since an item hangs on an 
 and a scope occurrence lies directly below its owner's. -/
 theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (formed : WellFormed program before)
     (left : Left before after scope) (present : scope ∈ scopeIds before) (notRoot : scope ≠ State.root)
-    (busy : BusyCounted after) (holders : HoldersIndexed after.slots.compensation) (tokensIn : TokensIndexed after)
+    (busy : BusyCounted after) (holders : HoldersIndexed after.slots.compensation)
+    (retainedIn : RetainedIndexed after.slots.compensation) (tokensIn : TokensIndexed after)
     (owners : OwnersIndexed after) (attached : AttachedIndexed after) (elements : ElementsIndexed after)
     (resumes : ResumesCounted after.slots.compensation) (reach : ReachCounted after) (called : CalledIndexed after)
     (refs : RefsBy (key before) after.refs after.occurrenceMap)
@@ -570,7 +573,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
   case queues => exact formed.queues.ofKept left.queues left.outboxes left.transitions
   case covered =>
     exact formed.covered.shrink (order := Nat.le_of_eq left.nextOrder.symm) (fun _ member => left.scopesSubset member) (fun _ member => kept member)
@@ -691,6 +694,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     exact formed.raises.transport (fun _ _ queued => left.signals ▸ queued) grows left.occurrenceGrows fun _ member _ => kept member
   case issuer => exact formed.issuer.same left.issued left.issuing left.issueNext left.transitions
   case holders => exact holders
+  case retainedIn => exact retainedIn
   case resumes => exact resumes
   case called => exact called
   case refs => exact refs.congr (fun _ => rfl) fun id o at_ => keys o (mem_occurrenceList.mpr ⟨id, at_⟩)

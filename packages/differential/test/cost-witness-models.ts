@@ -310,3 +310,29 @@ export const reachModel = growing("Reach", `<bpmn:userTask id="Spawn" />`, `<bpm
     ${flow("g7", "Split", "Rival")}
     ${flow("g8", "Rival", "Join")}
     ${flow("g9", "Join", "CellEnd")}`);
+
+/**
+ * Members: compensation records retained in the process root, one per `Add`, each of a completed Sub-Process `Spawn`
+ * holding a compensable Task whose handler never runs (a Sub-Process, as an association must follow its flow elements). The cell is a Sub-Process waiting at `CWork`; the probe completes it, so the cell
+ * completes and is left: the completion reads the records retained in the cell (`completed`) and the clearing and the
+ * leaving drop them (`FeatureSlots.clear`, `State.leaveScope`), each by the retained-record index, among N records of
+ * the root.
+ */
+export const retainedModel = growing("Retained",
+  `<bpmn:subProcess id="Spawn">
+      <bpmn:startEvent id="SStart" />
+      <bpmn:task id="SDo" />
+      <bpmn:endEvent id="SEnd" />
+      <bpmn:boundaryEvent id="SDoUndo" attachedToRef="SDo"><bpmn:compensateEventDefinition /></bpmn:boundaryEvent>
+      <bpmn:task id="SUndo" isForCompensation="true" />
+      ${flow("s0", "SStart", "SDo")}
+      ${flow("s1", "SDo", "SEnd")}
+      <bpmn:association id="SDoHandler" associationDirection="One" sourceRef="SDoUndo" targetRef="SUndo" />
+    </bpmn:subProcess>`,
+  `<bpmn:subProcess id="Cell">
+      <bpmn:startEvent id="CStart" />
+      <bpmn:userTask id="CWork" />
+      <bpmn:endEvent id="CEnd" />
+      ${flow("c0", "CStart", "CWork")}
+      ${flow("c1", "CWork", "CEnd")}
+    </bpmn:subProcess>`);

@@ -494,7 +494,7 @@ theorem clearInside_resumes {s : State} (counted : ResumesCounted s.slots.compen
 /-- Leaving a scope occurrence keeps the resume index its clearing keeps. -/
 theorem leaveScope_resumes {s : State} (counted : ResumesCounted s.slots.compensation) (scope : ScopeOccurrenceId) :
     ResumesCounted (s.leaveScope le scope).slots.compensation := by
-  rw [leaveScope_slots_eq]
+  rw [leaveScope_slots_eq, dropRetainedIn_eq]
   exact clearInside_resumes counted scope []
 
 end Clearing

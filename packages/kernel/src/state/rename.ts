@@ -14,7 +14,7 @@ import {
   orderedInsert, occurrenceList, heldList, type ReportList, type RunMap, runList, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
   scopeList, itemList, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
   parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach, compareInstanceName, runTriggersOf,
-  type CompensableChild, type InstanceData, type Records, compareIssue, type CompensationRun, type Compensations, compareRunKey, compensationsMoveRuns, compareOccurrenceKey, keyOf, refsOf,
+  type CompensableChild, type InstanceData, type Records, compareIssue, type CompensationRun, type Compensations, compareRunKey, compensationsMoveRuns, retainedOf, retainedReindex, compareOccurrenceKey, keyOf, refsOf,
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
 import { calledNames, countMark, countUnmark, idleSeedOf, itemByElement, itemsDrop, itemsOf, itemsPut, ownersDrop, ownersOf, ownersPut } from "./busy.js";
@@ -165,11 +165,25 @@ function renameCompensations(rename: Rename, compensation: Compensations): Compe
   const marks = compensation.touchedRuns;
   const found = touchedFound((key) => orderedHas(marks, key, compareRunKey), orderedSize(marks),
     () => orderedEntries(marks).map(([key]) => key), compensation.runs, compareRunKey).map(([, run]) => run);
+  const retained = renameRetained(rename, compensation);
+  const moved = touchedRetainedOf(compensation);
   return {
     ...compensationsMoveRuns(found, found.map((run) => renameRun(rename, run)), compensation),
-    retained: renameRetained(rename, compensation),
+    retained,
+    retainedIn: retainedReindex(compensation.retainedIn, compensation.retained, retained,
+      [...moved.map(([completion]) => completion), ...moved.map(([completion]) => rename(completion))]),
     touchedRuns: null, touchedRetained: null,
   };
+}
+
+/**
+ * Lean's `touchedRetainedOf`: the retained records a commit may move, from the smaller of the records and the closure's
+ * marks: those it wrote (`Compensations.touchedRetained`).
+ */
+function touchedRetainedOf(compensation: Compensations): (readonly [Issue, Compensable])[] {
+  const marks = compensation.touchedRetained;
+  return touchedFound((completion) => orderedHas(marks, completion, compareIssue), orderedSize(marks),
+    () => orderedEntries(marks).map(([completion]) => completion), compensation.retained, compareIssue);
 }
 
 /**
@@ -178,9 +192,7 @@ function renameCompensations(rename: Rename, compensation: Compensations): Compe
  * every other record keeps its committed key.
  */
 function renameRetained(rename: Rename, compensation: Compensations): Records<Compensable> {
-  const marks = compensation.touchedRetained;
-  const found = touchedFound((completion) => orderedHas(marks, completion, compareIssue), orderedSize(marks),
-    () => orderedEntries(marks).map(([completion]) => completion), compensation.retained, compareIssue);
+  const found = touchedRetainedOf(compensation);
   return moveFound(found, found.map(([completion, record]) => [rename(completion), renameCompensable(rename, record)] as const),
     compensation.retained, compareIssue);
 }
@@ -306,7 +318,8 @@ export function recountBusy(state: State): State {
  * Every derived index of `state` rebuilt from the content it summarizes: the busy and reach indexes recounted
  * (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`), as the bulk rename
  * (`renameState`) rebuilds them, the running-context, resume and trigger indexes built afresh (`holdersOf`, `resumesOf`,
- * `runTriggersOf`), which `renameState` moves at the runs it renames instead (`compensationsMoveRuns`), and the parking
+ * `runTriggersOf`), which `renameState` moves at the runs it renames instead (`compensationsMoveRuns`), the retained-record
+ * index built afresh (`retainedOf`), which `renameState` moves at the records it renames instead, and the parking
  * order index built afresh (`parkedIndexOf`), which `renameState` renames at the closure's arrivals instead.
  * What the host restores a decoded state to, since the wire carries no derived index. The wire carries no commit's
  * renamed arrivals either, so the offer seed holds every parked arrival's scope occurrence, which offers every join slot.
@@ -321,6 +334,7 @@ export function restoreIndexes(state: State): State {
       parkedIndex: parkedIndexOf(parkedList(state.slots.parked), (issue) => positionUnit(state.issued, issue)),
       compensation: {
         ...compensation, holders: holdersOf(compensation.runs), resumes: resumesOf(compensation.runs), triggers: runTriggersOf(compensation.runs),
+        retainedIn: retainedOf(compensation.retained),
       },
     },
   });

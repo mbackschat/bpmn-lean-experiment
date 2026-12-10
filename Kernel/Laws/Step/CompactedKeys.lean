@@ -802,6 +802,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     attached := compact_attached ran covers distinct.items formed.attached
     elements := compact_elements ran covers distinct.items formed.elements
     holders := compact_holders ran formed.holders
+    retainedIn := compact_retainedIn ran formed.retainedIn
     resumes := compact_resumes ran formed.resumes
     reach := compact_reachCounted ran covers (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl)
     called := compact_called ran covers formed.called

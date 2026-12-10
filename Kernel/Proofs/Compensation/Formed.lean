@@ -314,7 +314,8 @@ theorem Formed.leaveScope (le : Issue → Issue → Bool) {precedes : Compensabl
     {scope : ScopeOccurrenceId} (formed : Formed precedes s) (well : WellFormed program s)
     (present : scope ∈ scopeIds s) : Formed precedes (s.leaveScope le scope) := by
   have left := Laws.State.leaveScope_left (le := le) well present
-  obtain ⟨retained, runs, -⟩ := Laws.State.leaveScope_compensation well.distinct.scopesKeyed scope
+  obtain ⟨runs, -⟩ := Laws.State.leaveScope_compensation (le := le) well.distinct.scopesKeyed scope
+  have retained := Laws.State.leaveScope_retained (le := le) well.retainedIn scope
   have kept : ∀ x ∈ scopeIds (s.leaveScope le scope), x ∈ scopeIds s := fun x inside => by
     obtain ⟨entry, member, rfl⟩ := List.mem_map.mp inside
     exact List.mem_map.mpr ⟨entry, ((left.scopes entry).mp member).1, rfl⟩
@@ -349,7 +350,7 @@ theorem Formed.clearInside (le : Issue → Issue → Bool) {precedes : Compensab
     (housed : ∀ o ∈ s.occurrences, o.id ∈ keep → ¬ Laws.State.StrictlyWithin s o.scope scope) :
     Formed precedes (s.clearInside le scope keep) := by
   have cleared := Laws.State.clearInside_cleared (le := le) well present keep
-  have retainedSlot := Laws.State.clearInside_retained (le := le) s scope keep
+  have retainedSlot := Laws.State.clearInside_retained (le := le) well.retainedIn scope keep
   have runsSlot := Laws.State.clearInside_runs (le := le) s scope keep
   have kept : ∀ x ∈ scopeIds (s.clearInside le scope keep), x ∈ scopeIds s := fun x inside => by
     obtain ⟨entry, member, rfl⟩ := List.mem_map.mp inside

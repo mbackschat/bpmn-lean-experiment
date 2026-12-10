@@ -220,8 +220,8 @@ theorem SlotsCovered.runs {s : State} {slots : FeatureSlots} (covered : SlotsCov
 /-- Retained records replaced by tabled ones keep the compensation tabled. -/
 theorem RecordsTabled.retain {s : State} {c : Compensations} (tabled : RecordsTabled s c) {retained : Records Compensable}
     (records : ∀ (k : Issue) (record : Compensable), retained[k]? = some record → PositionTabled s k ∧ RecordTabled s record)
-    (flag : Records Unit) :
-    RecordsTabled s { c with retained, touchedRetained := flag } :=
+    (flag : Records Unit) {index : RetainedIndex} :
+    RecordsTabled s { c with retained, touchedRetained := flag, retainedIn := index } :=
   ⟨records, tabled.pending, tabled.running, tabled.joins, tabled.readied, tabled.leaves⟩
 
 /-- A run stored with tabled records, joins and readied marks and an issued leave keeps the compensation tabled. -/
@@ -310,8 +310,12 @@ theorem TouchedCommitted.remove {c : Compensations} (committed : TouchedCommitte
 
 /-- The retained records without the ones keyed `taken`, and their marks, keep what the closure did not write
 committed. -/
-theorem TouchedCommitted.without {c : Compensations} (committed : TouchedCommitted c) (taken : List Issue) :
-    TouchedCommitted { c with retained := c.retained.without taken, touchedRetained := c.touchedRetained.without taken } :=
+theorem TouchedCommitted.without {c : Compensations} (committed : TouchedCommitted c) (taken : List Issue)
+    {index : RetainedIndex} :
+    TouchedCommitted { c with
+      retained := c.retained.without taken
+      touchedRetained := c.touchedRetained.without taken
+      retainedIn := index } :=
   ⟨committed.1, fun k record found unmarked => by
     simp only [without_getElem?] at found
     simp only [without_contains] at unmarked
@@ -322,21 +326,24 @@ theorem TouchedCommitted.without {c : Compensations} (committed : TouchedCommitt
 
 /-- A run put and its records taken out of the retained ones, as `State.startRun` writes them, keep what the closure did
 not write committed. -/
-theorem TouchedCommitted.startRun {c : Compensations} (committed : TouchedCommitted c) (run : CompensationRun) :
+theorem TouchedCommitted.startRun {c : Compensations} (committed : TouchedCommitted c) (run : CompensationRun)
+    {index : RetainedIndex} :
     TouchedCommitted { c.putRun run with
       retained := c.retained.without run.pending.keys
-      touchedRetained := c.touchedRetained.without run.pending.keys } := by
-  have taken := (committed.put run).without run.pending.keys
+      touchedRetained := c.touchedRetained.without run.pending.keys
+      retainedIn := index } := by
+  have taken := (committed.put run).without run.pending.keys (index := index)
   rwa [putRun_retained, putRun_touchedRetained] at taken
 
 /-- Retained records taken out and added ones put under their completions, the added marked, as `State.retain` writes
 them, keep what the closure did not write committed. -/
 theorem TouchedCommitted.retain {c : Compensations} (committed : TouchedCommitted c) (taken : List Issue)
-    (added : List Compensable) :
+    (added : List Compensable) {index : RetainedIndex} :
     TouchedCommitted { c with
       retained := (c.retained.without taken).adding (·.completion) id added
+      retainedIn := index
       touchedRetained := (c.touchedRetained.without taken).adding (·.completion) (fun _ => ()) added } := by
-  have base := committed.without taken
+  have base := committed.without taken (index := c.retainedIn)
   refine ⟨committed.1, fun k record found unmarked => ?_⟩
   by_cases absent : ∀ entry ∈ added, entry.completion ≠ k
   · rw [adding_getElem?_of_absent _ _ _ _ absent] at found
@@ -880,6 +887,8 @@ structure Narrows (before after : State) : Prop where
   resumes : ResumesCounted before.slots.compensation → ResumesCounted after.slots.compensation := by exact id
   /-- The trigger index stays counted (`TriggersCounted`), by default as the running-context index does. -/
   triggers : TriggersCounted before.slots.compensation → TriggersCounted after.slots.compensation := by exact id
+  /-- The retained-record index stays coherent (`RetainedIndexed`), by default as the running-context index does. -/
+  retainedIn : RetainedIndexed before.slots.compensation → RetainedIndexed after.slots.compensation := by exact id
   /-- The called-instance index is kept with the scope map (`CalledIndexed`); a change that leaves it alone proves it
   by default. -/
   calledIn : after.calledIn = before.calledIn := by rfl
@@ -988,7 +997,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   owners := by rw [OwnersIndexed, narrows.owners, narrows.scopeMap]; exact formed.owners
   attached := narrows.attached formed.attached
   elements := narrows.elements formed.elements
-  holders := narrows.holders formed.holders
+  holders := narrows.holders formed.holders, retainedIn := narrows.retainedIn formed.retainedIn
   resumes := narrows.resumes formed.resumes
   reach := reach
   called := formed.called.frame narrows.calledIn narrows.scopeMap
@@ -1119,7 +1128,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       compensationMarks := by rw [same.slots]; exact .same _, issued := same.issued, issuing := same.issuing,
       issueNext := same.issueNext, nextOrder := same.nextOrder,
       ran := fun _ held => same.transitions ▸ held, rounds := fun held => held.frame same.offerRounds same.transitions,
-      holders := fun held => same.slots ▸ held,
+      holders := fun held => same.slots ▸ held, retainedIn := fun held => same.slots ▸ held,
       resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn, refs := same.refs,
       tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners,
       attached := fun held => by rw [same.attached, same.items]; exact held,

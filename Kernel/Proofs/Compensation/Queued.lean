@@ -162,7 +162,7 @@ theorem ReadinessFits.leaveScope (le : Issue → Issue → Bool) {program : Prog
     (fits : ReadinessFits s) (well : WellFormed program s) (present : scope ∈ scopeIds s) :
     ReadinessFits (s.leaveScope le scope) := by
   have left := Laws.State.leaveScope_left (le := le) well present
-  obtain ⟨-, runs, -⟩ := Laws.State.leaveScope_compensation (le := le) well.distinct.scopesKeyed scope
+  obtain ⟨runs, -⟩ := Laws.State.leaveScope_compensation (le := le) well.distinct.scopesKeyed scope
   have kept : ∀ x ∈ scopeIds (s.leaveScope le scope), x ∈ scopeIds s := fun x inside => by
     obtain ⟨entry, member, rfl⟩ := List.mem_map.mp inside
     exact List.mem_map.mpr ⟨entry, ((left.scopes entry).mp member).1, rfl⟩

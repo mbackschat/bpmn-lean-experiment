@@ -160,6 +160,8 @@ theorem storeRun_stored (s : State) (run : CompensationRun) :
 theorem retain_stored (s : State) (taken : List Issue) (added : List Compensable) :
     s.retain taken added = stored s { s.slots.compensation with
       retained := (s.slots.compensation.retained.without taken).adding (·.completion) id added
+      retainedIn := retainedReindex s.slots.compensation.retainedIn s.slots.compensation.retained
+        ((s.slots.compensation.retained.without taken).adding (·.completion) id added) (taken ++ added.map (·.completion))
       touchedRetained := (s.slots.compensation.touchedRetained.without taken).adding (·.completion) (fun _ => ()) added } :=
   Laws.State.retain_eq s taken added
 
@@ -677,7 +679,7 @@ theorem stored_formed {precedes : Compensable → Compensable → Prop} {scope :
       · exact post.tame.groupsStanding other (List.mem_filter.mp old).1 grouped
       · rw [List.mem_singleton.mp new] at grouped ⊢; exact post.tame.groupsStanding run member grouped,
     post.tame.scopesKeyed, ⟨by rw [stored_putRun_retained]; exact post.tame.recordsKeyed.1, fun other inside => ?_⟩,
-    fun other inside context running => ?_⟩,
+    fun other inside context running => ?_, Laws.State.putRun_retainedIndexed post.tame.retainedIn _⟩,
     ?_, fun n => ?_, fun other inside => ?_,
     fun _ other inside differs => ?_, fun other inside keyed' => ?_, fun other inside differs' => ?_,
     fun _ => ⟨fun record below => by rw [stored_putRun_retained]; exact post.retained record below,

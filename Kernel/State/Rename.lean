@@ -114,8 +114,12 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
     -- primitives, which shift the indexes at them alone
     compensation :=
       let found := touchedRunsOf slots.compensation
+      let retained := renameRetained r slots.compensation
+      let moved := touchedRetainedOf slots.compensation
       { slots.compensation.moveRuns found (found.map (renameRun r)) with
-        retained := renameRetained r slots.compensation
+        retained
+        retainedIn := retainedReindex slots.compensation.retainedIn slots.compensation.retained retained
+          (moved.map (·.1) ++ moved.map (r ·.1))
         touchedRuns := ∅, touchedRetained := ∅ }
     -- renamed at the scope occurrences the closure issued, which `renameState` reads off the issue table
     -- (`renameInstances`)

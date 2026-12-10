@@ -484,12 +484,16 @@ structure CompensationOps (program : Program) (inv : State → Prop) : Prop wher
   store : ∀ state compensation reporting, inv state → (∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs) →
     StoredFrom program state (fun _ => False) compensation →
     (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
+    (Laws.State.RetainedIndexed state.slots.compensation → Laws.State.RetainedIndexed compensation) →
     (Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) →
     (Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation) →
     Laws.State.RecordsTabled state compensation →
     (Laws.State.TouchedCommitted state.slots.compensation → Laws.State.TouchedCommitted compensation) →
     Laws.State.ResumesReported state compensation reporting →
     inv { state with slots := { state.slots with compensation }, reporting }
+  /-- The retained-record index indexes the retained records, so the hooks may read records off it
+  (`Laws.State.retainedWithin_eq`). -/
+  retainedIndexed : ∀ state, inv state → Laws.State.RetainedIndexed state.slots.compensation
   /-- The records retained and claimed are tabled and the runs leave issued occurrences (`Laws.State.RecordsTabled`). -/
   tabled : ∀ state, inv state → Laws.State.RecordsTabled state state.slots.compensation
   /-- A standing occurrence's key is tabled, so a record of its completion is. -/

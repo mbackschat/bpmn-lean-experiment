@@ -140,8 +140,9 @@ theorem failCompensation_formed (hooks : Hooks) {ctx : Ctx} {handler : ScopeOccu
 /-- Retaining other records in place of `s`'s, the issue table grown by `table`, moves nothing else. -/
 theorem moves_retained (s : State) {next : Nat} {issued : TreeMap Issue ClaimSlot compare}
     (table : Laws.State.TableGrows s { s with issueNext := next, issued }) (retained : Records Compensable)
-    (marked : Records Unit) :
-    Moves s (stored { s with issueNext := next, issued } { s.slots.compensation with retained, touchedRetained := marked }) :=
+    (marked : Records Unit) {index : RetainedIndex} :
+    Moves s (stored { s with issueNext := next, issued }
+      { s.slots.compensation with retained, touchedRetained := marked, retainedIn := index }) :=
   ⟨.of_same rfl rfl table, fun _ inside => .inl inside, rfl, rfl, ⟨[], by simp [stored, Laws.State.allSignals], by simp⟩,
     fun _ => Nat.le_refl _, fun run inside => ⟨run, inside, rfl⟩, fun _ inside => inside, table⟩
 
@@ -181,7 +182,7 @@ theorem completed_formed (hooks : Hooks) {ctx : Ctx} {occurrence : Occurrence} {
     (member : occurrence ∈ s.occurrences) (after : WellFormed ctx.program t)
     (ran : Feature.Compensation.completed ctx occurrence s = .ok t) :
     Formed (DependsIn hooks footprintReads footprintWrites ctx.program) t := by
-  rcases Laws.Compensation.completed_spec ran with ⟨_, rfl⟩ | ⟨handler, target, inner, rest⟩
+  rcases Laws.Compensation.completed_spec before.retainedIn ran with ⟨_, rfl⟩ | ⟨handler, target, inner, rest⟩
   · exact formed
   obtain ⟨placed, perm, chosen, retains⟩ := rest
   have standing : target ∈ scopeIds s := by
@@ -299,7 +300,7 @@ theorem compensate_formed (hooks : Hooks) {ctx : Ctx}
   obtain ⟨found, shape⟩ := rest₁
   have fresh := compensationsFresh _ _ _ _ _ _ _ _ _ queueFormed queueRelation found
   rw [← shape] at fresh
-  obtain ⟨taken, perm, advanced⟩ := Laws.Compensation.compensate_spec ran
+  obtain ⟨taken, perm, advanced⟩ := Laws.Compensation.compensate_spec before.retainedIn ran
   rw [startRun_opened] at advanced
   obtain ⟨less, _, fuel, _⟩ := Laws.Compensation.advance_spec advanced
   rw [fuel] at advanced
@@ -451,7 +452,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
                 joins := Feature.Compensation.joinsOf ctx taken }) begun ∧
           after = stored begun (begun.slots.compensation.putRun next)
             (begun.reachReported (begun.slots.compensation.putReach next))) := by
-  obtain ⟨taken, selected, advanced⟩ := Laws.Compensation.compensate_spec ran
+  obtain ⟨taken, selected, advanced⟩ := Laws.Compensation.compensate_spec before.retainedIn ran
   let run : CompensationRun :=
     { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, resume,
       joins := Feature.Compensation.joinsOf ctx taken }

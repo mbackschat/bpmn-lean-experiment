@@ -99,12 +99,12 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       journal := by rw [shape]; exact cleared.journal, transitions := by rw [shape]; exact cleared.transitions, started := by rw [shape]; exact cleared.started, slots := ?_,
       parkedOutside := fun waiting member =>
         cleared.parkedOutside waiting ((leaveScope_slots s scope).1 ▸ member),
-      marks := fun k mark => by rw [leaveScope_slots_eq]; exact cleared.marks k mark,
+      marks := fun k mark => by rw [leaveScope_slots_eq, dropRetainedIn_eq]; exact cleared.marks k mark,
       compensationMarks := by
         rw [leaveScope_slots_eq]
-        exact cleared.compensationMarks.filter _,
-      heldOutside := fun k v found => cleared.heldOutside k v (by rw [leaveScope_slots_eq] at found; exact found),
-      recordsOutside := fun k v found => cleared.recordsOutside k v (by rw [leaveScope_slots_eq] at found; exact found),
+        exact cleared.compensationMarks.dropRetainedIn _,
+      heldOutside := fun k v found => cleared.heldOutside k v (by rw [leaveScope_slots_eq, dropRetainedIn_eq] at found; exact found),
+      recordsOutside := fun k v found => cleared.recordsOutside k v (by rw [leaveScope_slots_eq, dropRetainedIn_eq] at found; exact found),
       runsOutside := fun run member => cleared.runsOutside run ((leaveScope_slots s scope).2.2 ▸ member) }
   rotate_right
   · obtain ⟨parked, bodies, runs⟩ := leaveScope_slots s scope
@@ -113,9 +113,9 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       fun indexed => by
         have kept := cleared.slots.indexed indexed
         unfold ParkedIndexed at kept ⊢
-        rw [leaveScope_slots_eq]
+        rw [leaveScope_slots_eq, dropRetainedIn_eq]
         exact kept,
-      fun k v found => cleared.slots.held k v (by rw [leaveScope_slots_eq] at found; exact found)⟩
+      fun k v found => cleared.slots.held k v (by rw [leaveScope_slots_eq, dropRetainedIn_eq] at found; exact found)⟩
   · rw [shape]
     simpa only [ScopeOccurrence.parent_eq, List.not_mem_nil, or_false] using cleared.occurrences occurrence
   · rw [shape]
@@ -169,7 +169,7 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
   obtain ⟨n, depth⟩ := (formed.rooted.2.2 child member).depth
   obtain ⟨_, _, parentDepth⟩ := Depth.parent formed member link depth
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (parentDepth.present formed)
-  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_indexed formed.holders child.id)
+  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_indexed formed.holders child.id) (leaveScope_retainedIn formed.retainedIn child.id)
         (leaveScope_tokensIn formed.tokensIn child.id) (leaveScope_owners formed.rangeKeyed formed.owners child.id)
         (leaveScope_attached formed.rangeKeyed formed.attached child.id)
         (leaveScope_elements formed.rangeKeyed formed.elements child.id) (leaveScope_resumes formed.resumes child.id)
@@ -270,7 +270,7 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         · exact absurd (.refl _) away
         · exact later
     obtain ⟨commutes, kept, stands, rest⟩ := ih (t.leaveScope le first.id)
-      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_indexed formed.holders first.id)
+      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_indexed formed.holders first.id) (leaveScope_retainedIn formed.retainedIn first.id)
         (leaveScope_tokensIn formed.tokensIn first.id) (leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (leaveScope_elements formed.rangeKeyed formed.elements first.id) (leaveScope_resumes formed.resumes first.id)
@@ -383,7 +383,7 @@ theorem removeOccurrence_kept {P : State → Prop} {s : State} {id : OccurrenceI
           · exact later
       obtain ⟨commutes, kept, none⟩ := ih (t.leaveScope le first.id)
         (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id)
-        (leaveScope_indexed formed.holders first.id) (leaveScope_tokensIn formed.tokensIn first.id)
+        (leaveScope_indexed formed.holders first.id) (leaveScope_retainedIn formed.retainedIn first.id) (leaveScope_tokensIn formed.tokensIn first.id)
         (leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (leaveScope_elements formed.rangeKeyed formed.elements first.id) (leaveScope_resumes formed.resumes first.id)

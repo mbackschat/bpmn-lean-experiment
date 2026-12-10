@@ -214,7 +214,7 @@ type WireState = Omit<
     readonly parked: readonly Parked[];
     readonly held: readonly Held[];
     readonly multiInstances: readonly WireMultiInstanceRun[];
-    readonly compensation: Omit<Compensations, "retained" | "runs" | "holders" | "resumes" | "triggers" | "touchedRuns" | "touchedRetained"> & {
+    readonly compensation: Omit<Compensations, "retained" | "runs" | "holders" | "resumes" | "triggers" | "touchedRuns" | "touchedRetained" | "retainedIn"> & {
       readonly retained: readonly WireCompensable[];
       readonly runs: readonly WireRun[];
     };
@@ -354,7 +354,8 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // and a unit key is never a wire value. Nor the busy and reach indexes, which `busyScopes` and `reachEntries` derive
   // (DC21), nor the owner, attachment and element indexes, which the scope occurrences and the open items determine (DC21),
   // nor the called-instance index and the committed idle reports, which the scope occurrences and the busy index determine
-  // (`idleSeed`), nor the running-context, resume and trigger indexes, which the runs determine (DC29), nor the parking order
+  // (`idleSeed`), nor the running-context, resume and trigger indexes, which the runs determine (DC29), nor the retained-record index,
+  // which the retained records determine, nor the parking order
   // index, which the parked arrivals determine at rank 0, a run rank living only in a settle record (DC4): decoding rebuilds them
   // (`restoreIndexes`). Nor the offer seed, which decoding widens to every parked arrival's scope occurrence (`restoreIndexes`). Nor the idle reports, the token index, the offer index, the reach reports and the instances the closure left, empty at commit (`orderJournal`), nor the closure's marks of the compensation runs and records and of the Multi-Instance runs it touched (`touchedRuns`, `touchedRetained`, `touchedBodies`), which the commit clears: the encoder refuses a state that still holds one, and the decode sets them empty. Every keyed family travels as its list view in key order, the decode
   // rebuilding its map (`keyed`).
@@ -372,7 +373,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     }
     if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
     if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
-    const { holders, resumes, triggers, touchedRuns, touchedRetained, ...compensation } = committed.slots.compensation;
+    const { holders, resumes, triggers, touchedRuns, touchedRetained, retainedIn, ...compensation } = committed.slots.compensation;
     if (touchedRuns !== null || touchedRetained !== null) throw new Error("a committed state holds a closure's compensation mark");
     const { parkedIndex, parkedBy, touchedBodies, ...kept } = committed.slots;
     if (orderedEntries(parkedIndex).some(([place]) => place.tie.rank !== 0)) throw new Error("a committed state holds a run rank");
@@ -415,7 +416,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
       ...wire.slots.compensation,
       retained: keyed("slots.compensation.retained", recordsOfSorted(wire.slots.compensation.retained.map((record) => [record.completion, stateRecord(record)] as const))),
       runs: keyed("slots.compensation.runs", runMapOf(wire.slots.compensation.runs.map(stateRun))), holders: null, resumes: null,
-      triggers: null, touchedRuns: null, touchedRetained: null,
+      triggers: null, touchedRuns: null, touchedRetained: null, retainedIn: null,
     };
     const slots: FeatureSlots = {
       ...wire.slots, instances: keyed("slots.instances", instancesOfList(wire.slots.instances)), parked: parkedMapOf(wire.slots.parked), parkedIndex: null, parkedBy: null, touchedBodies: null, held: keyed("slots.held", heldMapOf(wire.slots.held)),

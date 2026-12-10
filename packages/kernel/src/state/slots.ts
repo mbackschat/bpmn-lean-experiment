@@ -16,7 +16,7 @@ import {
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
   scopeParent, compareScopeOccurrenceId, compareUnitKey, countMark, countUnmark, type UnitKey,
   type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedGetD, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
-  orderedFilter, orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
+  orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
   reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark,
 } from "./reach.js";
 /** Re-exported for `items.ts`, `raise.ts` and `journal.ts`, as Lean's `Kernel.State.Items`, `Kernel.State.Raise` and
@@ -336,6 +336,49 @@ export function runTriggersOf(runs: RunMap): TriggerIndex {
 export type TriggerIndex = OrderedMap<InstanceName, number>;
 
 /**
+ * Lean's `RetainedIndex`, the retained records' index (DC21): under each scope occurrence that holds one, the keys of the
+ * records retained in it, so a reader finds a scope occurrence's records by one lookup instead of passing over every
+ * record. It summarizes `retained` and is no wire content: the host strips it and rebuilds it on decode (`retainedOf`).
+ */
+export type RetainedIndex = OrderedMap<ScopeOccurrenceId, OrderedMap<Issue, true>>;
+
+/** Lean's `retainedMark`: `index` with the record `record` under its scope occurrence, at `key`. */
+function retainedMark(index: RetainedIndex, key: Issue, record: Compensable): RetainedIndex {
+  return orderedInsert(index, record.scope,
+    orderedInsert(orderedGet(index, record.scope, compareScopeOccurrenceId) ?? null, key, true, compareIssue), compareScopeOccurrenceId);
+}
+
+/** Lean's `retainedUnmark`: `index` without the record `record` at `key`, a bucket left empty erased. */
+function retainedUnmark(index: RetainedIndex, key: Issue, record: Compensable): RetainedIndex {
+  const rest = orderedErase(orderedGet(index, record.scope, compareScopeOccurrenceId) ?? null, key, compareIssue);
+  return orderedSize(rest) === 0
+    ? orderedErase(index, record.scope, compareScopeOccurrenceId)
+    : orderedInsert(index, record.scope, rest, compareScopeOccurrenceId);
+}
+
+/**
+ * Lean's `retainedReindex`: `index` moved from the records `before` to the records `after` at the keys `keys` alone,
+ * every record `before` holds at one of them unmarked, then every record `after` holds there marked.
+ */
+export function retainedReindex(
+  index: RetainedIndex, before: Records<Compensable>, after: Records<Compensable>, keys: readonly Issue[],
+): RetainedIndex {
+  const unmarked = keys.reduce((moved, key) => {
+    const record = orderedGet(before, key, compareIssue);
+    return record === undefined ? moved : retainedUnmark(moved, key, record);
+  }, index);
+  return keys.reduce((moved, key) => {
+    const record = orderedGet(after, key, compareIssue);
+    return record === undefined ? moved : retainedMark(moved, key, record);
+  }, unmarked);
+}
+
+/** Lean's `retainedOf`: the index of `records` built in one pass, the host decode's rebuild (`Laws.State.RetainedIndexed`). */
+export function retainedOf(records: Records<Compensable>): RetainedIndex {
+  return orderedEntries(records).reduce<RetainedIndex>((index, [key, record]) => retainedMark(index, key, record), null);
+}
+
+/**
  * `feature/compensation.ts`'s data: the retained records and the triggers in progress, `runs` Lean's `runMap`;
  * `holders` is the running-context index of `runs`.
  */
@@ -356,6 +399,8 @@ export interface Compensations {
    */
   readonly touchedRuns: OrderedMap<RunKey, true>;
   readonly touchedRetained: Records<true>;
+  /** Lean's `Compensations.retainedIn`: the retained records by scope occurrence (`RetainedIndex`), rebuilt on decode. */
+  readonly retainedIn: RetainedIndex;
 }
 
 /** Lean's `runMap.get?`: the run of key `key`, found by its key. */
@@ -433,11 +478,28 @@ export function compensationsUnholdContext(compensation: Compensations, key: Run
 }
 
 /**
- * Lean's `scopeSet`: the scope occurrences `scopes` as a keyed set, built once, so that asking whether a scope occurrence is
- * one of them is one lookup, never a pass over the list (DC21).
+ * Lean's `Compensations.retainedWithin`: the records retained in one of the scope occurrences `scopes`, in key order, each
+ * scope occurrence's keys read off the index, each record looked up by key and kept only if it lies in one of them.
  */
-export function scopeSet(scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, true> {
-  return scopes.reduce<OrderedMap<ScopeOccurrenceId, true>>((set, scope) => orderedInsert(set, scope, true, compareScopeOccurrenceId), null);
+export function compensationsRetainedWithin(compensation: Compensations, scopes: readonly ScopeOccurrenceId[]): Compensable[] {
+  const keys = scopes.reduce<OrderedMap<Issue, true>>((found, scope) =>
+    orderedEntries(orderedGet(compensation.retainedIn, scope, compareScopeOccurrenceId) ?? null)
+      .reduce((more, [key]) => orderedInsert(more, key, true, compareIssue), found), null);
+  return orderedEntries(keys).flatMap(([key]) => {
+    const record = orderedGet(compensation.retained, key, compareIssue);
+    return record !== undefined && scopes.includes(record.scope) ? [record] : [];
+  });
+}
+
+/**
+ * Lean's `Compensations.dropRetainedIn`: the records retained in the scope occurrences `scopes` gone, each scope
+ * occurrence's keys read off the index and each record erased by key, the index moved at them alone (DC21).
+ */
+export function compensationsDropRetainedIn(compensation: Compensations, scopes: readonly ScopeOccurrenceId[]): Compensations {
+  const keys = scopes.flatMap((scope) =>
+    orderedEntries(orderedGet(compensation.retainedIn, scope, compareScopeOccurrenceId) ?? null).map(([key]) => key));
+  const retained = keys.reduce((records, key) => orderedErase(records, key, compareIssue), compensation.retained);
+  return { ...compensation, retained, retainedIn: retainedReindex(compensation.retainedIn, compensation.retained, retained, keys) };
 }
 
 /** Lean's `RunKey.scopeAnchor`: the key that anchors the run keys of `scope`, which lead with it. */
@@ -672,8 +734,8 @@ export function featureSlotsKeptAlive(slots: FeatureSlots): readonly ScopeOccurr
  * The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
  * arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
  * occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs by the owner of each (`owner`,
- * `clearRuns`), the called instances by the key of each child, and the retained compensation records ask each record's
- * scope occurrence of a keyed set (`scopeSet`), one lookup. One of the three places that enumerate the slots.
+ * `clearRuns`), the called instances by the key of each child, and the retained compensation records of each child as
+ * the keys the index lists there (`compensationsDropRetainedIn`). One of the three places that enumerate the slots.
  */
 export function featureSlotsClear(
   slots: FeatureSlots,
@@ -681,7 +743,6 @@ export function featureSlotsClear(
   inside: readonly ScopeOccurrenceId[],
   nested: readonly ScopeOccurrenceId[],
 ): FeatureSlots {
-  const children = scopeSet(nested);
   return {
     parked: inside.reduce((parked, scope) =>
       eraseRange(parked, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.parked),
@@ -691,11 +752,7 @@ export function featureSlotsClear(
       eraseRange(held, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.held),
     multiInstances: clearRuns(owner, slots.multiInstances, inside),
     touchedBodies: slots.touchedBodies,
-    compensation: {
-      ...compensationsDropScopes(slots.compensation, inside),
-      // Linear in the retained records, once per scope removal: priced debt in docs/PLAN.md#k0-landing-ledger.
-      retained: orderedFilter(slots.compensation.retained, (record) => !orderedHas(children, record.scope, compareScopeOccurrenceId)),
-    },
+    compensation: compensationsDropRetainedIn(compensationsDropScopes(slots.compensation, inside), nested),
     instances: nested.reduce((instances, child) => orderedErase(instances, child, compareScopeOccurrenceId), slots.instances),
   };
 }

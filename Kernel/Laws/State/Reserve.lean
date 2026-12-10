@@ -209,7 +209,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
   case queues => exact formed.queues.ofKept reserves.queues reserves.outboxes reserves.transitions
   case covered =>
     have table := reserves.table formed.issuer
@@ -425,6 +425,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   case issuer => exact reserves.issuer formed.issuer
   case busy => exact busy
   case holders => exact reserves.slots ▸ formed.holders
+  case retainedIn => exact reserves.slots ▸ formed.retainedIn
   case resumes => exact reserves.slots ▸ formed.resumes
   case called => exact formed.called.frame reserves.calledIndex reserves.scopeMap
   case triggers => exact reserves.slots ▸ formed.triggers
@@ -583,7 +584,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
   case queues => exact formed.queues.ofKept starts_.queues starts_.outboxes starts_.transitions
   case covered =>
     have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, starts_.scopes]
@@ -825,6 +826,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   case issuer => exact formed.issuer.same starts_.issued starts_.issuing starts_.issueNext starts_.transitions
   case busy => exact busy
   case holders => exact starts_.slots ▸ formed.holders
+  case retainedIn => exact starts_.slots ▸ formed.retainedIn
   case resumes => exact starts_.slots ▸ formed.resumes
   case called => exact formed.called.frame starts_.calledIndex starts_.scopeMap
   case triggers => exact starts_.slots ▸ formed.triggers

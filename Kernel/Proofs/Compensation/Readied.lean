@@ -165,7 +165,7 @@ theorem ReadiedQueued.leaveScope (le : Issue → Issue → Bool) {program : Prog
     (held : ReadiedQueued s) (well : WellFormed program s) (present : scope ∈ Laws.State.scopeIds s) :
     ReadiedQueued (s.leaveScope le scope) :=
   have left := Laws.State.leaveScope_left (le := le) well present
-  have runs := (Laws.State.leaveScope_compensation (le := le) well.distinct.scopesKeyed scope).2.1
+  have runs := (Laws.State.leaveScope_compensation (le := le) well.distinct.scopesKeyed scope).1
   held.kept left.queues left.signals (fun run inside => by rw [runs] at inside; exact (List.mem_filter.mp inside).1)
     left.issuing left.transitions
 

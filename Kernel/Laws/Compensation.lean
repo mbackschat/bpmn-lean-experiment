@@ -162,6 +162,7 @@ handler running, under their completion positions, put the run under its key wit
 (`State.startRun`; `startRun_takesOut` reads it as `TakesOut`) and advanced it. -/
 theorem compensate_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Option ElementId}
     {trigger : OccurrenceName} {leave : Option OccurrenceId} {resume : Option Resume} {state after : State}
+    (indexed : Laws.State.RetainedIndexed state.slots.compensation)
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) :
     ∃ taken : List Compensable,
       taken.Perm (state.slots.compensation.retained.values.filter fun record =>
@@ -170,7 +171,9 @@ theorem compensate_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opti
         { trigger, scope, pending := Feature.Compensation.recordsOf taken, leave, resume,
           joins := Feature.Compensation.joinsOf ctx taken }) (Feature.Compensation.runBound ctx scope) = .ok after := by
   unfold Feature.Compensation.compensate at ran
-  exact ⟨_, List.mergeSort_perm _ _, ran⟩
+  refine ⟨_, (List.mergeSort_perm _ _).trans (.of_eq ?_), ran⟩
+  rw [Laws.State.retainedWithin_eq indexed, List.filter_filter]
+  congr 1; funext record; exact Bool.and_comm _ _
 
 /-- The records `Hooks.compensate` selects are those in a scope occurrence it sees, the named Activity's only when it
 names one. -/
@@ -754,6 +757,7 @@ with the records retained in the occurrence's owned scope occurrence (`ownedScop
 to the target scope occurrence `placement` gives (`placement_target`), or retained there one record of the subject,
 numbered by a fresh issue, holding them as its children. -/
 theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : State}
+    (indexed : Laws.State.RetainedIndexed state.slots.compensation)
     (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
     ((Feature.Compensation.placement ctx occurrence state).all (·.1.isNone) ∧ after = state) ∨
       ∃ (handler : Option ElementId) (target : ScopeOccurrenceId) (inner : List Compensable), Feature.Compensation.placement ctx occurrence state = some (handler, target) ∧
@@ -777,6 +781,7 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
     exact .inl ⟨by simp [none], rfl⟩
   · rename_i handler target placed
     dsimp only at ran
+    rw [Laws.State.retainedWithin_owned indexed] at ran
     split at ran
     · cases ran
       exact .inl ⟨by simp_all, rfl⟩
@@ -958,7 +963,7 @@ theorem unhold_keeps {inv : State → Prop} {settled : State → OccurrenceId �
       obtain ⟨candidate, inState, rfl⟩ := unfolded run held
       refine ⟨candidate, inState, ?_⟩
       split <;> exact ⟨rfl, rfl, fun _ => id⟩)
-    (fun indexed => Laws.State.unholdContext_indexed indexed owner.key context)
+    (fun indexed => Laws.State.unholdContext_indexed indexed owner.key context) (fun formed => Laws.State.unholdContext_retainedIndexed formed owner.key context)
     (fun counted => Laws.State.unholdContext_resumes counted owner.key context)
     (fun counted => Laws.State.unholdContext_triggers counted owner.key context)
     ((ops.tabled state holds).unhold owner.key context) (fun committed => committed.unhold owner.key context) (.same state (Laws.State.resumes_unholdContext ..))
@@ -1085,9 +1090,9 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
             Laws.State.TriggersCounted (state.slots.compensation.removeRun { scope, trigger }) :=
           fun counted => Laws.State.removeRun_triggers counted { scope, trigger }
         have endedStore := ended_store ops holds scope (state.slots.compensation.removeRun { scope, trigger })
-          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) erasedIndexed erasedCounted erasedTriggered (·.remove _) _ (.removeRun _ _)
+          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) (Laws.State.removeRun_retainedIn _ _) erasedIndexed erasedCounted erasedTriggered (·.remove _) _ (.removeRun _ _)
         have endedCancel := ended_cancel ops holds scope (state.slots.compensation.removeRun { scope, trigger })
-          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) erasedIndexed erasedCounted erasedTriggered (·.remove _) _ (.removeRun _ _)
+          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) (Laws.State.removeRun_retainedIn _ _) erasedIndexed erasedCounted erasedTriggered (·.remove _) _ (.removeRun _ _)
         split at ran
         · simp only [Feature.Compensation.marked] at ran
           rcases resumed : run.resume with _ | (⟨occurrence, leave⟩ | ⟨element, at_, leave⟩ | context) <;>
@@ -1180,10 +1185,10 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
               have stood := keptRuns run member (own ▸ stands)
               refine (Advanced.readies ops _ (fun _ => ⟨_, _, _, rfl⟩) _ ?_)
               refine ⟨(ops.store started.1 _ _ keptHolds ?fit ?contexts ?resumes ?stored
-                  (fun indexed => Laws.State.putRun_indexed indexed _) (fun counted => Laws.State.putRun_resumes counted _)
+                  (fun indexed => Laws.State.putRun_indexed indexed _) (fun formed => Laws.State.putRun_retainedIndexed formed _) (fun counted => Laws.State.putRun_resumes counted _)
                   (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).1, keptFollows.trans
                 (.same (ops.store started.1 _ _ keptHolds ?fit ?contexts ?resumes ?stored
-                  (fun indexed => Laws.State.putRun_indexed indexed _) (fun counted => Laws.State.putRun_resumes counted _)
+                  (fun indexed => Laws.State.putRun_indexed indexed _) (fun formed => Laws.State.putRun_retainedIndexed formed _) (fun counted => Laws.State.putRun_resumes counted _)
                   (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).2 rfl (.refl _) rfl
                   (.refl _)), fun _ =>
                 ⟨fun entry member =>
@@ -1344,7 +1349,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                   (fun record member => by
                     obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp member
                     exact from_ record (listed k record found).1) fun _ same => .inl ⟨_, (Option.some.inj same).symm⟩)
-                (fun indexed => Laws.State.putRun_indexed indexed _) (fun counted => Laws.State.putRun_resumes counted _)
+                (fun indexed => Laws.State.putRun_indexed indexed _) (fun formed => Laws.State.putRun_retainedIndexed formed _) (fun counted => Laws.State.putRun_resumes counted _)
                   (fun counted => Laws.State.putRun_triggers counted _)
                 ((ops.tabled entered enter.1).put (fun k held found => by
                     obtain ⟨member, rfl⟩ := listed k held found
@@ -1428,9 +1433,12 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
             refine handler_keeps ops holds stands handler anchor (let entered := state.enterScope handler scope record.snapshot.toList none
               let children := Feature.Compensation.begunChildren record entered.2; let before := entered.1.slots.compensation
               { before with retained := (before.retained.without []).adding (·.completion) id children,
+                            retainedIn := retainedReindex before.retainedIn before.retained
+                              ((before.retained.without []).adding (·.completion) id children) ([] ++ children.map (·.completion)),
                             touchedRetained := (before.touchedRetained.without []).adding (·.completion) (fun _ => ()) children })
               rfl ⟨fun child member => ?_, fun run member =>
-                ⟨fun record pending => .inl (.pending member pending), fun _ same => .inl ⟨run, member, same⟩⟩⟩ id id id
+                ⟨fun record pending => .inl (.pending member pending), fun _ same => .inl ⟨run, member, same⟩⟩⟩ id
+              (fun formed => Laws.State.retain_retainedIn formed _ _) id id
               (enteredTabled.retain (fun k child member => ?_) _) (·.retain [] _) (.same _ rfl)
             · rcases mem_adding member with old | new
               · exact .inl (.retained (by rwa [Laws.State.without_nil] at old))

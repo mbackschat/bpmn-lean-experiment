@@ -129,6 +129,7 @@ test("the field table orders the compensation records' keyed families", async ()
   const tree = (key: unknown, value: unknown): unknown => kernel.orderedInsert(null, key, value, () => 0);
   const holding = { ...state, slots: { ...state.slots, compensation: {
     ...state.slots.compensation, retained: tree(1, { completion: 1 }), touchedRetained: tree(1, true),
+    retainedIn: tree("s", tree(1, true)),
   } } } as State;
   assert.deepEqual(fieldTableGaps(holding, await readFile(fieldsLeanPath, "utf8")), []);
 });
@@ -183,6 +184,7 @@ const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.Compensations.holders": null,
   "Kernel.Compensations.resumes": null,
   "Kernel.Compensations.triggers": null,
+  "Kernel.Compensations.retainedIn": "scenarios/open-rows/transaction-and-error-exits/error-end-in-subprocess.scenario.json",
   "Kernel.State.reporting": "scenarios/root-parallel-forks/onboarding-documents-first.scenario.json",
   "Kernel.Step.reofferIndexed": "offer-witness",
   "Kernel.Compensations.removeReach": "resume-witness",

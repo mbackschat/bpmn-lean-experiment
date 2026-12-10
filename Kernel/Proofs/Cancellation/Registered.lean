@@ -317,10 +317,12 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   keyed s holds := ops.keyed s holds.1
   slotsIssued s holds := ops.slotsIssued s holds.1
   tabled s holds := ops.tabled s holds.1
-  store s compensation reporting holds kept contexts resumes provenance indexed counted triggered tabled committed reported :=
+  retainedIndexed s holds := ops.retainedIndexed s holds.1
+  store s compensation reporting holds kept contexts resumes provenance indexed retainedIn counted triggered tabled committed
+      reported :=
     have stored := ops.store s compensation reporting holds.1 kept contexts (fun run member element at_ leave resumed =>
       (resumes run member element at_ leave resumed).imp fun _ => And.imp_left And.left)
-      (provenance.weaken fun _ => And.left) indexed counted triggered tabled committed reported
+      (provenance.weaken fun _ => And.left) indexed retainedIn counted triggered tabled committed reported
     ⟨⟨stored.1, side.storeRuns s compensation holds.1 (fun run member context running =>
       (contexts run member context running).imp_right fun none ⟨body, inside, active⟩ => none body inside active)
       (fun run member element at_ leave resumed => .inr ((resumes run member element at_ leave resumed).imp
@@ -580,10 +582,11 @@ theorem compensationOps_alongside {program : Program} (side : StoresAlongside pr
     (ops : Laws.Compensation.CompensationOps program (WellFormed program)) :
     Laws.Compensation.CompensationOps program fun s => WellFormed program s ∧ rel s where
   tabled s holds := ops.tabled s holds.1
+  retainedIndexed s holds := ops.retainedIndexed s holds.1
   keyTabled s holds := ops.keyTabled s holds.1
   linkedIssued s holds := ops.linkedIssued s holds.1
-  store s compensation reporting holds runs provenance indexed counted triggered tabled committed reported :=
-    ⟨ops.store s compensation reporting holds.1 runs provenance indexed counted triggered tabled committed reported,
+  store s compensation reporting holds runs provenance indexed retainedIn counted triggered tabled committed reported :=
+    ⟨ops.store s compensation reporting holds.1 runs provenance indexed retainedIn counted triggered tabled committed reported,
       side.storeRuns s compensation holds.1
       (fun run member _ inside => .inl ⟨run, runs run member, inside⟩)
       (fun run member _ at_ leave resumed => .inl (.inr (.inr ⟨run, runs run member, at_, leave, resumed⟩)))

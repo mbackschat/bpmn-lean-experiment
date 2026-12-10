@@ -86,6 +86,11 @@ export function filterByScope<K, V extends { readonly scope: string }>(entries: 
   return map.orderedFilter(entries, (value) => !inside.includes(value.scope));
 }
 
+/** The values whose `scope` is one of `inside`, in key order, every entry visited: the filter an index lookup replaced. */
+export function selectByScope<K, V extends { readonly scope: string }>(entries: RealMap.OrderedMap<K, V>, inside: readonly string[]): V[] {
+  return map.orderedSelect(entries, (value) => inside.includes(value.scope));
+}
+
 /** `entries` without the keys `gone` names: the filter of every entry that per-key erases replaced. */
 export function filterKeys<K, V>(entries: RealMap.OrderedMap<K, V>, gone: readonly K[]): RealMap.OrderedMap<K, V> {
   return map.orderedFilter(entries, (_value, key) => !gone.includes(key));

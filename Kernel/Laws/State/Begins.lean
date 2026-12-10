@@ -593,7 +593,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
   case queues => exact formed.queues.ofKept begins.queues begins.outboxes begins.transitions
   case covered =>
     have table := begins.table formed.issuer
@@ -863,6 +863,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case issuer => exact begins.issuer formed.issuer
   case busy => exact busy
   case holders => exact begins.slots ▸ formed.holders
+  case retainedIn => exact begins.slots ▸ formed.retainedIn
   case resumes => exact begins.slots ▸ formed.resumes
   case called => exact formed.called.frame begins.calledIndex begins.scopeMap
   case triggers => exact begins.slots ▸ formed.triggers

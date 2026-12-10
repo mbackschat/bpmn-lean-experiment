@@ -49,6 +49,34 @@ theorem moveFound_def (found moved : List (κ × ν)) (m : TreeMap κ ν compare
       moved.foldl (fun map entry => map.insert entry.1 entry.2) (found.foldl (fun kept entry => kept.erase entry.1) m) := by
   unfold moveFound; rfl
 
+/-- Moving found entries leaves every key that neither list names as it was. -/
+theorem moveFound_getElem?_outside (found moved : List (κ × ν)) (m : TreeMap κ ν compare) {key : κ}
+    (notFound : key ∉ found.map (·.1)) (notMoved : key ∉ moved.map (·.1)) :
+    (moveFound found moved m)[key]? = m[key]? := by
+  have inserts : ∀ (l : List (κ × ν)) (acc : TreeMap κ ν compare), key ∉ l.map (·.1) →
+      (l.foldl (fun map entry => map.insert entry.1 entry.2) acc)[key]? = acc[key]? := by
+    intro l
+    induction l with
+    | nil => intros; rfl
+    | cons entry rest ih =>
+      intro acc outside
+      simp only [List.map_cons, List.mem_cons, not_or] at outside
+      have apart : ¬ compare entry.1 key = .eq := fun h => outside.1 (Std.LawfulEqCmp.eq_of_compare h).symm
+      rw [List.foldl_cons, ih _ outside.2, Std.ExtTreeMap.getElem?_insert]
+      simp [apart]
+  have erases : ∀ (l : List (κ × ν)) (acc : TreeMap κ ν compare), key ∉ l.map (·.1) →
+      (l.foldl (fun kept entry => kept.erase entry.1) acc)[key]? = acc[key]? := by
+    intro l
+    induction l with
+    | nil => intros; rfl
+    | cons entry rest ih =>
+      intro acc outside
+      simp only [List.map_cons, List.mem_cons, not_or] at outside
+      have apart : ¬ compare entry.1 key = .eq := fun h => outside.1 (Std.LawfulEqCmp.eq_of_compare h).symm
+      rw [List.foldl_cons, ih _ outside.2, Std.ExtTreeMap.getElem?_erase]
+      simp [apart]
+  rw [moveFound_def, inserts _ _ notMoved, erases _ _ notFound]
+
 omit [Std.LawfulEqOrd κ] in
 theorem mem_foundEntries {touched : List κ} {m : TreeMap κ ν compare} {e : κ × ν} :
     e ∈ foundEntries touched m ↔ e.1 ∈ touched ∧ m[e.1]? = some e.2 := by

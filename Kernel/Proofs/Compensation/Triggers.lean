@@ -208,6 +208,8 @@ trigger's new run advances from. -/
 def opened (s : State) (run : CompensationRun) : State :=
   stored s { s.slots.compensation.putRun run with
     retained := s.slots.compensation.retained.without run.pending.keys
+    retainedIn := retainedReindex s.slots.compensation.retainedIn s.slots.compensation.retained
+      (s.slots.compensation.retained.without run.pending.keys) run.pending.keys
     touchedRetained := s.slots.compensation.touchedRetained.without run.pending.keys }
     (s.reachReported (s.slots.compensation.putReach run))
 
@@ -250,7 +252,8 @@ theorem tame_opened {s : State} (tame : Tame s) {run : CompensationRun}
     fun other inside context running => ?_, tame.scopes, fun other inside context resumed => ?_, tame.parents,
     fun other inside context running => ?_, tame.issuer.same rfl rfl rfl rfl, fun other inside grouped => ?_,
     tame.scopesKeyed, tame.recordsKeyed.of (without_sub s.slots.compensation.retained run.pending.keys)
-      fun other inside => ?_, fun other inside context running => ?_⟩
+      fun other inside => ?_, fun other inside context running => ?_,
+    Laws.State.startRun_retainedIn tame.retainedIn run.pending.keys⟩
   · exact runsKeyed _
   · simp only [opened, stored] at inside
     rcases Laws.State.mem_putRun_or inside with old | rfl
