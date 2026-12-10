@@ -833,7 +833,7 @@ theorem input_carries (contract : HookContract hooks inv) (phases : ClosurePhase
     (runs : RunsTransition hooks ctx transition) {cause : Cause} {start moved : State} {settled : State × RunLog}
     (started : inv ctx.program start) (between : Between start)
     (stepped : microStep hooks ctx (.ofRoot .input) cause none State.root transition start = .ok moved)
-    (settling : settle hooks ctx closureBound closureWorkBound (RunLog.record {} (.ofRoot .input)) moved = .ok settled) :
+    (settling : settle hooks ctx (closureBound ctx) (closureWorkBound ctx) (RunLog.record {} (.ofRoot .input)) moved = .ok settled) :
     inv ctx.program settled.1 ∧ Between settled.1 :=
   have movedHolds := microStep_carries contract phases pipeline framing based started between
     (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped

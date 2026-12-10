@@ -13,9 +13,9 @@ public section
 
 namespace Kernel.Population
 
-/-- `Step.closureBound`'s value (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): how many
-receivers one stimulus reaches, its cascades included; a semantic limit, not a guard bound. -/
-def cascadeBound : Nat := Step.closureBound
+/-- The default closure budget's value, `Bounds.closureSteps` (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts):
+how many receivers one stimulus reaches, its cascades included; a semantic limit, not a guard bound. -/
+def cascadeBound : Nat := ({} : Bounds).closureSteps
 
 /-- Whether two receivers are one. -/
 def Receiver.same : Receiver → Receiver → Bool
@@ -276,7 +276,7 @@ def signalsOnly (_instances : List Instance) (_receiver : Receiver) : Except Str
 /-- Enough items for any fan-out: it takes at most `cascadeBound + 1` receivers, the last stopping it, of which at most
 `cascadeBound` commit, and each committed step, the one that began the fan-out included, leaves at most one intent per
 micro-step, so at most `Step.closureBound + 1`. -/
-def pendingFuel : Nat := (cascadeBound + 1) * (Step.closureBound + 2)
+def pendingFuel : Nat := (cascadeBound + 1) * (({} : Bounds).closureSteps + 2)
 
 /-- Run the fan-out's machine to its end at `atMs`, each receiver its own unit of commitment
 (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): a committed receiver's intents go first,

@@ -559,6 +559,17 @@ structure Bounds where
   (`script-answer-bound`), so the host's reruns of one input stay bounded and one kernel run of the recorded input
   reproduces the outcome (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 7). -/
   scriptAnswers : Nat := 64
+  /-- Micro-steps one input's closure runs at most (`Step.closureBound`): a closure that does not settle within them is
+  `unsupported "closure-bound"`, committing nothing, never truncated (CIB-LIM-0016). The closure budget is a host
+  capacity (O-T65) a program carries, so an instance keeps the budget it started with. -/
+  closureSteps : Nat := 100000
+  /-- State entries (`State.entryCount`) one closure's micro-steps may run over together at most
+  (`Step.closureWorkBound`), refused as `closureSteps` is. A micro-step scans the state's lists, and a closure can grow
+  them at every micro-step (a split whose one branch loops back while the other waits), so `closureSteps` alone lets a
+  closure cost time quadratic in its length: 100000 such steps took 77 s to 200 s in the TypeScript kernel (measured
+  2026-11-10). The longest closure of the retained scenarios runs over 12008 entries (`automatic-loop-long-burst`); a
+  closure of constant small size still meets `closureSteps` first. -/
+  closureWork : Nat := 10000000
 
 /-- An XML QName as the reader resolved it: the namespace its prefix is bound to (the Definitions' `targetNamespace`
 for an unprefixed name), and its local part, which names an element by its id (BPMN 2.0.2 §15.3.2). -/

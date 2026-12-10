@@ -511,7 +511,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           admitHead hooks ctx .start
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
-            (settleFrom hooks ctx closureBound closureWorkBound unit initial (← microStep hooks ctx unit
+            (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit initial (← microStep hooks ctx unit
             (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
             initial))
       | .command data => onRunning hooks ctx input before (command hooks ctx data)
@@ -552,7 +552,7 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
           admitHead hooks ctx tag
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
-            (settleFrom hooks ctx closureBound closureWorkBound unit start
+            (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit start
             (← microStep hooks ctx unit (.input tag) none State.root transition start))) := by
   unfold onRunning; rfl
 

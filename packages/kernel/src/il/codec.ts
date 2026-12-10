@@ -643,7 +643,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   scopeChainSubmissionBytes: option(nat),
   bounds: struct<Bounds>("Bounds", {
     containerLevels: nat, containerMembers: nat, valueNodes: nat, canonicalBytes: nat, textBytes: nat, instanceIdentityBytes: nat,
-    scriptAnswers: nat,
+    scriptAnswers: nat, closureSteps: nat, closureWork: nat,
   }),
   undeclaredWrite: members("UndeclaredWrite", UndeclaredWrite),
   errorPathOutputs: members("ErrorPathOutputs", ErrorPathOutputs),

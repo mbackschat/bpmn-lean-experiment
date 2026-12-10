@@ -35,7 +35,7 @@ const everyOption: Json = {
   relations: ["CIB-EXT-0063"], evaluator: "juel", submission: "installsVariables", scopeChainSubmissionBytes: 4096,
   bounds: {
     containerLevels: 5, containerMembers: 33, valueNodes: 257, canonicalBytes: 16385, textBytes: 1025,
-    instanceIdentityBytes: 1025, scriptAnswers: 65,
+    instanceIdentityBytes: 1025, scriptAnswers: 65, closureSteps: 100001, closureWork: 10000001,
   },
   undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot",
   technicalFailure: "incident", incidentProcessCancellation: true, continuationFailure: "incident",

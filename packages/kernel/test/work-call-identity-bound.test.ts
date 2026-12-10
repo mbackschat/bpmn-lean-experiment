@@ -17,7 +17,7 @@ import type { Json } from "./admission-refusal-support.ts";
 
 const bounds = (instanceIdentityBytes: number): Json => ({
   bounds: { containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes,
-    scriptAnswers: 64 },
+    scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000 },
 });
 
 function started(instanceIdentityBytes: number) {

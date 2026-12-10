@@ -197,7 +197,8 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
           keep (inputCtx hooks program none (.start payload)).program next) ∧
       microStep hooks (inputCtx hooks program none (.start payload)) (.ofRoot .input) (.input .start) element State.root body
         start = .ok moved ∧
-      settleFrom hooks (inputCtx hooks program none (.start payload)) closureBound closureWorkBound
+      settleFrom hooks (inputCtx hooks program none (.start payload))
+        (closureBound (inputCtx hooks program none (.start payload))) (closureWorkBound (inputCtx hooks program none (.start payload)))
         (.ofRoot .input) start moved = .ok settled ∧ orderJournal (inputCtx hooks program none (.start payload)).program.options.branchSchedule start (.ok settled) = .ok after := by
   obtain ⟨element, start, moved, rest⟩ := ran.ran
   obtain ⟨settled, clocked, stepped, rest⟩ := rest

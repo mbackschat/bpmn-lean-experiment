@@ -457,7 +457,7 @@ theorem logged_settles {ctx : Ctx} {unit issuer : UnitKey} {cause : Cause} {elem
       Laws.Step.BodyPhases keep pick → keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
     (stepped : microStep hooks ctx unit cause element State.root body start = .ok moved)
-    (settling : settle hooks ctx closureBound closureWorkBound (RunLog.record {} unit) moved =
+    (settling : settle hooks ctx (closureBound ctx) (closureWorkBound ctx) (RunLog.record {} unit) moved =
       .ok settled) :
     Logged ctx.program settled.2 settled.1 ∧ carried settled.2 ctx.program settled.1 := by
   have logged : Logged ctx.program {} start := ⟨started.1, fun apart => by

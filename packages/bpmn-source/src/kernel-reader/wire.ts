@@ -164,16 +164,18 @@ export type KernelBounds = Readonly<{
   textBytes: number;
   instanceIdentityBytes: number;
   scriptAnswers: number;
+  closureSteps: number;
+  closureWork: number;
 }>;
 
 /**
- * The value bounds every profile carries: the kernel's `Bounds` defaults, which this package may not import, so the
+ * The value bounds and the closure budget every profile carries: the kernel's `Bounds` defaults, which this package may not import, so the
  * bound-agreement guard (`scripts/kernel-guards-bounds.ts`) fails when the two disagree. One portable value's
  * canonical bytes also bound a scope-chain submission (`NSD-TASK-01`).
  */
 const valueBounds: KernelBounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-  scriptAnswers: 64,
+  scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000,
 };
 
 /** The BPMN 2.0.2 model namespace (`Semantic.xsd`'s target namespace). */

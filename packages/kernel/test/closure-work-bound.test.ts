@@ -119,9 +119,9 @@ function growingLoop(): Json {
   }, { evaluator: "juel", outputContext: "activityScope" });
 }
 
-const loopOutcome = (limit: number): Json => {
+const loopOutcome = (limit: number, program: Json = growingLoop()): Json => {
   const integer = (value: number): Json => ({ kind: "integer", value });
-  const result = runScenario(growingLoop(), { stimuli: [{ kind: "start", commandId: "s", instanceId: "I",
+  const result = runScenario(program, { stimuli: [{ kind: "start", commandId: "s", instanceId: "I",
     variables: [{ name: "limit", value: integer(limit) }, { name: "n", value: integer(0) }] }] }) as Json;
   return result.trace.find((entry: Json) => entry.kind === "command");
 };
@@ -133,4 +133,16 @@ test("a finite closure inside closureBound micro-steps but beyond closureWorkBou
 test("the same closure that opens 500 waits commits", () => {
   const outcome = loopOutcome(500);
   assert.equal(outcome.outcome, "committed", JSON.stringify(outcome));
+});
+
+/** `growingLoop` under its program's own closure budget (O-T65): its `Bounds` with `over` in place. */
+const budgeted = (over: Json): Json => {
+  const program = growingLoop();
+  return withOptions(program, { bounds: { ...program.options.bounds, ...over } });
+};
+
+test("the closure budget is the program's: lowered step or work bounds refuse the closure the defaults commit", () => {
+  assert.deepEqual(loopOutcome(500, budgeted({ closureSteps: 100 })), refused, "about 2500 micro-steps past 100");
+  assert.deepEqual(loopOutcome(500, budgeted({ closureWork: 1000 })), refused, "far more than 1000 state entries");
+  assert.equal(loopOutcome(500, budgeted({})).outcome, "committed");
 });

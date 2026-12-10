@@ -114,7 +114,7 @@ test("an answer to other bindings or another source answers nothing, so the scri
 test("a run that needs more answers than Bounds.scriptAnswers ends unsupported as script-answer-bound", () => {
   const bounds = {
     containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-    scriptAnswers: 1,
+    scriptAnswers: 1, closureSteps: 100000, closureWork: 10000000,
   };
   const keyed = program({ inputs: [structuredMapping("x", [script()]), structuredMapping("y", [script("a * b")])] }, { bounds });
   assert.deepEqual(step(keyed, null, stimulus(startJson([answer(seen, { kind: "value", value: integer(3) })]))),

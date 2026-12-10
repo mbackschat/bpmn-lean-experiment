@@ -391,14 +391,11 @@ function completeIdleScope(hooks: Hooks, ctx: Ctx, scope: ScopeOccurrence, state
   return assertNever(element);
 }
 
-export const closureBound = 100000;
+/** Lean's `closureBound`: the micro-steps an input's closure runs at most, its program's `Bounds.closureSteps` (O-T65). */
+export const closureBound = (ctx: Ctx): number => ctx.program.options.bounds.closureSteps;
 
-/**
- * The most state entries (`entryCount`) a closure's micro-steps may scan together: a closure that grows the state at every
- * micro-step costs time quadratic in its length (100000 such steps took 77 s to 200 s, measured 2026-11-10), while the
- * longest retained closure scans 12008 (`automatic-loop-long-burst`).
- */
-export const closureWorkBound = 10000000;
+/** Lean's `closureWorkBound`: the state entries (`entryCount`) a closure may run over together, `Bounds.closureWork`. */
+export const closureWorkBound = (ctx: Ctx): number => ctx.program.options.bounds.closureWork;
 
 /**
  * Lean's `nextIndexed`: the token the closure moves next, read off the token schedule index `queue` (DC21), and the index
@@ -470,7 +467,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   let queue = tokenQueueOf(log, state.queuedTokens);
   let idleIndex = idleRankedSeeded(ctx.program.options.branchSchedule, log, state);
   let runs = seededRuns(ctx.program.options.branchSchedule, log, state);
-  let work = closureWorkBound;
+  let work = closureWorkBound(ctx);
   let batch: UnitKey | null = null;
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
@@ -553,7 +550,7 @@ function onRunning(
   if (!advanced.ok) return advanced;
   const unit = unitRoot({ tag: UnitRootTag.Input });
   const started = admitHeadThen(hooks, ctx, issuerAdmitted, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: tag }, null, root, transition, advanced.value));
-  return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound, advanced.value, started.value, unit, choice)) : started;
+  return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), advanced.value, started.value, unit, choice)) : started;
 }
 
 /**
@@ -595,7 +592,7 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       const unit = unitRoot({ tag: UnitRootTag.Input });
       const started = admitHeadThen(hooks, ctx, true, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: InputTag.Start }, start.value, root,
         (state) => begin(hooks, ctx, beginRequest({ element: start.value, scope: root, trigger: payload.trigger }), state), fresh.value));
-      return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound, fresh.value, started.value, unit, choice)) : started;
+      return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), fresh.value, started.value, unit, choice)) : started;
     }
     case InputTag.Command:
       return onRunning(hooks, ctx, input.tag, true, input.payload.atMs, before, (state) => command(hooks, ctx, input.payload, state), choice);

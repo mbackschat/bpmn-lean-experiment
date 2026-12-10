@@ -649,12 +649,25 @@ export interface Bounds {
    * reproduces the outcome (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 7).
    */
   readonly scriptAnswers: number;
+  /**
+   * Micro-steps one input's closure runs at most (`closureBound` in `step.ts`): a closure that does not settle within
+   * them is `unsupported "closure-bound"`, committing nothing (CIB-LIM-0016). The closure budget is a host capacity
+   * (O-T65) a program carries, so an instance keeps the budget it started with.
+   */
+  readonly closureSteps: number;
+  /**
+   * State entries (`entryCount`) one closure's micro-steps may run over together at most (`closureWorkBound` in
+   * `step.ts`), refused as `closureSteps` is: a closure that grows the state at every micro-step costs time quadratic in
+   * its length (100000 such steps took 77 s to 200 s, measured 2026-11-10), while the longest retained closure scans 12008
+   * (`automatic-loop-long-burst`).
+   */
+  readonly closureWork: number;
 }
 
 /** Lean's `Bounds` defaults, the one place TypeScript writes their figures. */
 export const defaultBounds: Bounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-  scriptAnswers: 64,
+  scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000,
 };
 
 /**

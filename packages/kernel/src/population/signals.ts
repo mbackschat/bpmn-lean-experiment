@@ -4,7 +4,7 @@
  * leaves, which cascades depth-first (PC-SIGNAL-04,
  * [specification](../../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts)).
  */
-import { SignalPayload, assertNever, compareStrings, elementStart, mergeSort, programChildren, programPublicId, type Header, type Program } from "../il/types.js";
+import { SignalPayload, assertNever, defaultBounds, compareStrings, elementStart, mergeSort, programChildren, programPublicId, type Header, type Program } from "../il/types.js";
 import type { Hooks } from "../hooks.js";
 import {
   DeliveryTriggerTag,
@@ -30,7 +30,7 @@ import {
   itemList,
   spelledRole,
 } from "../state.js";
-import { closureBound, step } from "../step.js";
+import { step } from "../step.js";
 import { context } from "../step/context.js";
 import {
   FanOutEntryTag,
@@ -69,10 +69,11 @@ export {
 } from "./messages.js";
 
 /**
- * `step.ts`'s `closureBound` (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): how many
- * receivers one stimulus reaches, its cascades included; a semantic limit, not a guard bound.
+ * The default closure budget's value, `Bounds.closureSteps`
+ * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): how many receivers one stimulus reaches, its
+ * cascades included; a semantic limit, not a guard bound.
  */
-export const cascadeBound = closureBound;
+export const cascadeBound = defaultBounds.closureSteps;
 
 function sameOccurrence(left: OccurrenceRef, right: OccurrenceRef): boolean {
   return left.processInstanceId === right.processInstanceId && left.element === right.element && left.activation === right.activation &&
@@ -493,7 +494,7 @@ export function reachReceiver(
  * `cascadeBound` commit, and each committed step, the one that began the fan-out included, leaves at most one intent per
  * micro-step, so at most `closureBound + 1`.
  */
-export const pendingFuel = (cascadeBound + 1) * (closureBound + 2);
+export const pendingFuel = (cascadeBound + 1) * (defaultBounds.closureSteps + 2);
 
 /**
  * The reach of a receiver the command names itself, in a fan-out whose every receiver is a Signal's: there is none, so

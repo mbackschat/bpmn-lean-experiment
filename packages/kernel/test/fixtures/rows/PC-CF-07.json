@@ -57,7 +57,9 @@
       "canonicalBytes": 16384,
       "textBytes": 1024,
       "instanceIdentityBytes": 1024,
-      "scriptAnswers": 64
+      "scriptAnswers": 64,
+      "closureSteps": 100000,
+      "closureWork": 10000000
     },
     "undeclaredWrite": "refused",
     "errorPathOutputs": "none",

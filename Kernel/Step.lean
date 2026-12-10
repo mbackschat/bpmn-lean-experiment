@@ -294,14 +294,12 @@ def completeIdleScope (hooks : Hooks) (ctx : Ctx) (scope : ScopeOccurrence) (sta
       | some (envelope, loop) => hooks.completeBody ctx element.header envelope loop occurrence state
       | none => toElement element occurrence
 
-def closureBound : Nat := 100000
+/-- The micro-steps an input's closure runs at most: its program's `Bounds.closureSteps` (O-T65). -/
+def closureBound (ctx : Ctx) : Nat := ctx.program.options.bounds.closureSteps
 
-/-- The most state entries (`State.entryCount`) a closure's micro-steps may run over together. A micro-step scans the
-state's lists, and a closure can grow them at every micro-step (a split whose one branch loops back while the other
-waits), so `closureBound` alone lets a closure cost time quadratic in its length: 100000 such steps took 77 s to 200 s
-in the TypeScript kernel (measured 2026-11-10). The longest closure of the retained scenarios runs over 12008 entries
-(`automatic-loop-long-burst`); a closure of constant small size still meets `closureBound` first. -/
-def closureWorkBound : Nat := 10000000
+/-- The state entries (`State.entryCount`) an input's closure's micro-steps may run over together: its program's
+`Bounds.closureWork`. -/
+def closureWorkBound (ctx : Ctx) : Nat := ctx.program.options.bounds.closureWork
 
 /-- The scope occurrence of least order position among `scopes` under `le`, the first of those tied (`mergeSort` is
 stable), in the order `State.removeOccurrence` leaves owned scope occurrences in. -/
@@ -565,7 +563,7 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
       admitHead hooks ctx tag
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
-        (settleFrom hooks ctx closureBound closureWorkBound unit start (← microStep hooks ctx unit (.input tag) none
+        (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit start (← microStep hooks ctx unit (.input tag) none
           State.root transition start))
 
 /-- The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first: values are admitted
@@ -597,7 +595,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
       admitHead hooks ctx .start
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
-        (settleFrom hooks ctx closureBound closureWorkBound
+        (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx)
         unit initial (← microStep hooks ctx unit
         (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
         initial))
