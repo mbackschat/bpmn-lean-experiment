@@ -268,15 +268,17 @@ def arriveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
       occurrence state)
   | .service work => do
     let issuer ← ctx.recordedIssuer state (asyncBefore ctx state occurrence)
-    .ok (openWork (.effect { protocol := work.protocol, operation := work.operation, arguments := inputs, issuer })
-      header payload occurrence state)
+    let run := crossedRun ctx.program state (state.keyOf occurrence)
+    .ok (openWork (.effect { protocol := work.protocol, operation := work.operation, arguments := inputs, issuer
+                             crossedRun := run }) header payload occurrence state)
   -- Admission refuses it (`work.send`).
   | .send _ => .error (.unsupported "work-send")
   | .script _ => do
     let issuer ← ctx.recordedIssuer state (asyncBefore ctx state occurrence)
+    let run := crossedRun ctx.program state (state.keyOf occurrence)
     let detail : EffectDetail :=
       { protocol := scriptProtocol, operation := "javascript", arguments := scriptSnapshot ctx.program state occurrence.scope
-        issuer }
+        issuer, crossedRun := run }
     .ok (openWork (.effect detail) header payload occurrence state)
   | .rule work => evaluateDecision hooks ctx payload work occurrence state
   | .call work =>
@@ -398,7 +400,7 @@ which is written to the nearest scope holding each name before the Activity leav
 occurrence as host, which leaves only once its catcher is known (`mappedErrorOutputs`): it writes no outputs (BPMN 2.0.2
 §13.3.2) unless the profile maps them on the error path (CIB-EXT-0004, -0009, -0016). A technical failure has no BPMN
 meaning (§13.3.3 defines only a fault) and refuses unless the profile opens an incident (CIB-EXT-0013, CIB-CFG-0008),
-which an instance whose body's job CIB would fail does not (`bodyJobInstance`). An unsupported result ends the input as
+which an effect a crossed mark's job runs does not (`EffectDetail.crossedRun`). An unsupported result ends the input as
 `unsupported` with the host's code. -/
 def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state : State) : Outcome :=
   -- A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09).
@@ -431,9 +433,9 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     | .hostFailure, _ => .error (.unsupported "effect-technical-failure")
     | .incident, none => .error (.semanticFailure .invariant "effect-result-without-effect")
     | .incident, some detail =>
-      if (state.occurrence? item.id.occurrence).any (bodyJobInstance ctx.program <| state.keyOf ·) then
-        -- dynamic-only(mechanism PLAN:J): CIB fails the Multi-Instance body's job, which the kernel crosses (CIB-LIM-0145)
-        .error (.unsupported "job.multiInstanceBody")
+      if detail.crossedRun then
+        -- dynamic-only(mechanism PLAN:J): CIB fails the job of a mark the kernel crosses, which ran the effect (CIB-LIM-0145)
+        .error (.unsupported "job.crossedRun")
       else
       -- One failed run of the effect's job lowers its retries and may move its next run (`failedRun`); the effect waits
       -- for that run until none is left, when its incident opens as the next incident generation of the occurrence, so

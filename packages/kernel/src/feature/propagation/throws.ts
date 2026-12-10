@@ -52,6 +52,8 @@ import {
   leaveOutgoing,
   openItem,
   openKindView,
+  crossedRunMember,
+  keyOf,
   OpenKindTag,
   semanticFailure,
   signal,
@@ -76,7 +78,7 @@ import {
   requested,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
+  EvaluationTag, clearInside, crossedRun, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
   type Ctx,
 } from "../../hooks.js";
 
@@ -279,7 +281,7 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
  * `IntermediateThrowNoneEventActivityBehavior` does (CIB-INT-0027); bound, it opens one effect item, as CIB runs its
  * delegate as a Service Task's (CIB-EXT-0039), and `feature/work.ts#effectResult` answers it: a throw Event has no
  * envelope, so a success leaves with no outputs and a business failure raises from the throw's occurrence. The effect
- * records the thrower's issuer (`ctxRecordedIssuer`); admission refuses the throw's asynchronous continuations
+ * records the thrower's issuer (`ctxRecordedIssuer`) and whether a crossed mark's job runs it (`crossedRun`); admission refuses the throw's asynchronous continuations
  * (`throw.message.asynchronous`).
  */
 function throwMessage(ctx: Ctx, record: MessageThrow, occurrence: Occurrence, leave: (current: State) => State, state: State): Outcome {
@@ -288,7 +290,10 @@ function throwMessage(ctx: Ctx, record: MessageThrow, occurrence: Occurrence, le
   if (!issuer.ok) return failedWith(issuer.failure);
   return committed(openItem(state, {
     tag: OpenKindTag.Effect,
-    detail: { protocol: record.binding.protocol, operation: record.binding.operation, arguments: [], failures: 0, send: null, issuer: issuer.value, retries: null, dueMs: null },
+    detail: {
+      protocol: record.binding.protocol, operation: record.binding.operation, arguments: [], failures: 0, send: null, issuer: issuer.value, retries: null, dueMs: null,
+      ...crossedRunMember(crossedRun(ctx.program, state, keyOf(state, occurrence))),
+    },
   }, occurrence));
 }
 

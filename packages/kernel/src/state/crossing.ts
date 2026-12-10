@@ -2,7 +2,7 @@
  * Crossing a transaction boundary inside an input, transcribed from `Kernel/State/Crossing.lean`: the `asyncBefore` and
  * `asyncAfter` marks no job stands for (`marks`) and whether the input in progress crossed one (`crossed`), which the
  * kernel reads where a failure or an issuer meets such a boundary (`deferred` in `step/jobs.ts`, `recordedIssuer` in
- * `hooks.ts`). Part of the State layer, above `state.ts`; `hooks.ts` re-exports it. Under `BranchSchedule.OrderInvariant`
+ * `hooks.ts`), and where an effect records whether a crossed mark's job runs it (`crossedRun`). Part of the State layer, above `state.ts`; `hooks.ts` re-exports it. Under `BranchSchedule.OrderInvariant`
  * no admitted program carries such a mark (`Laws.AdmissionRegistry.unmarked_of_admit`).
  */
 import {
@@ -27,14 +27,13 @@ const untouched: BoundaryMarks = { before: false, after: false, bodyJob: false }
 
 /**
  * Lean's `boundaryMarks`: the one reading of the occurrence `key`'s boundaries by its role and its element's loop
- * (guard 18's single dispatch owner). The marks its closure crosses: a Multi-Instance Activity's envelope marks its body,
+ * (guard 18's single dispatch owner; `marks`, `behind` and `crossedRun` read its fields). The marks its closure crosses: a Multi-Instance Activity's envelope marks its body,
  * and its loop characteristics mark each instance (CIB-EXT-0027, `BpmnParse#parseMultiInstanceLoopCharacteristics`). A
  * mark a job stands for (PLAN:J design D) is none, as the job's run is a transaction of its own; an element with no
  * incoming flow begins without a job, and one with no outgoing flow leaves none, so their marks stay. An instance's
  * `bodyJob`: its body is marked `asyncBefore` and its loop marks no instance `asyncBefore`, so CIB begins the body and its
  * instances in the body's job, which runs the instance's delegate and fails when it fails (`ExecuteJobHelper.java:56-64`);
- * such an instance's effect records no issuer (`behind`) and its failure is `unsupported` (`effectResult` in
- * `feature/work.ts`, PLAN:J's body job).
+ * such an instance's effect records no issuer (`behind`) and runs in a crossed mark's job (`crossedRun`).
  */
 export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMarks {
   const found = programElement(program, key.element);
@@ -63,11 +62,6 @@ export function marks(program: Program, key: OccurrenceKey): readonly [boolean, 
   return [read.before, read.after];
 }
 
-/** Lean's `bodyJobInstance`: whether the occurrence `key` is an instance its Multi-Instance body's job begins. */
-export function bodyJobInstance(program: Program, key: OccurrenceKey): boolean {
-  return boundaryMarks(program, key).bodyJob;
-}
-
 /**
  * Lean's `behind`: whether the occurrence `key` runs past an `asyncBefore` boundary that begins it: its own mark, or its
  * body's when it is an instance its body's job begins. An effect it opens records no issuer (`recordedIssuer`), as CIB's
@@ -81,7 +75,8 @@ export function behind(program: Program, key: OccurrenceKey): boolean {
 /**
  * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
  * completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
- * micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`behind`).
+ * micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`behind`) or its run
+ * (`crossedRun`).
  */
 export function crossed(program: Program, state: State): boolean {
   const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>
@@ -89,4 +84,17 @@ export function crossed(program: Program, state: State): boolean {
       ended.some(([key, terminal]) => terminal === Terminal.Completed && marks(program, key)[1]);
   return orderedAny(state.transitions, (_, transition) => marked(transition.started, transition.ended)) ||
     marked(state.draft.started, state.draft.ended);
+}
+
+/**
+ * Lean's `crossedRun`: whether CIB runs the occurrence `key`, which the input in progress reaches, inside the job of a
+ * mark the kernel crosses other than its own `asyncBefore`: its Multi-Instance body's (`bodyJob`), or one the input
+ * crossed before it (`crossed`), on its path or on a parallel one, which the kernel does not tell apart. A synchronous
+ * failure there fails that job in CIB, so an effect records it (`EffectDetail.crossedRun`) and its failure is
+ * `unsupported` (`effectResult` in `feature/work.ts`, CIB-LIM-0145). Its own `asyncBefore` begins a job of its own,
+ * whose run a failure fails alone, as the kernel's effect incident does.
+ */
+export function crossedRun(program: Program, state: State, key: OccurrenceKey): boolean {
+  const read = boundaryMarks(program, key);
+  return !read.before && (read.bodyJob || crossed(program, state));
 }

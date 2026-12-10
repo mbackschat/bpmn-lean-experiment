@@ -94,12 +94,12 @@ import {
   type UserTaskDetail,
   SemanticCause,
   semanticFailure,
-  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf,
+  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf, crossedRunMember,
   requested,
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
-  behind, bodyJobInstance, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, type Ctx,
+  behind, crossedRun, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
@@ -502,6 +502,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
         tag: OpenKindTag.Effect,
         detail: {
           protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null, dueMs: null,
+          ...crossedRunMember(crossedRun(ctx.program, entered, keyOf(entered, occurrence))),
         },
       }, header, payload, occurrence, entered));
     }
@@ -516,6 +517,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
         detail: {
           protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0,
           send: null, issuer: issuer.value, retries: null, dueMs: null,
+          ...crossedRunMember(crossedRun(ctx.program, entered, keyOf(entered, occurrence))),
         },
       }, header, payload, occurrence, entered));
     }
@@ -807,10 +809,9 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
       return failed(FailureTag.Unsupported, "effect-technical-failure");
     case TechnicalFailure.Incident: {
       if (detail === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-effect");
-      const owner = occurrenceOf(state, item.id.occurrence);
-      if (owner !== null && bodyJobInstance(ctx.program, keyOf(state, owner))) {
-        // dynamic-only(mechanism PLAN:J): CIB fails the Multi-Instance body's job, which the kernel crosses (CIB-LIM-0145)
-        return failed(FailureTag.Unsupported, "job.multiInstanceBody");
+      if (detail.crossedRun === true) {
+        // dynamic-only(mechanism PLAN:J): CIB fails the job of a mark the kernel crosses, which ran the effect (CIB-LIM-0145)
+        return failed(FailureTag.Unsupported, "job.crossedRun");
       }
       // One failed run of the effect's job lowers its retries and may move its next run (`failedRun`); the effect waits
       // for that run until none is left, when its incident opens as the next incident generation of the occurrence, so

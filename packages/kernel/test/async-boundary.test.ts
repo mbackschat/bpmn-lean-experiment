@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
-  activity, base, loop, mapping, replace, serviceWork, simpleBoolean, wired, withOptions,
+  activity, base, end, flow, loop, mapping, model, replace, scope, serviceWork, simpleBoolean, start, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import { decodeProgram, hostView, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
 
@@ -341,8 +341,48 @@ test("an instance's effect failing behind an asyncBefore Multi-Instance body is 
     }
     return out;
   };
-  assert.deepEqual(answers(false), ["committed", "committed", { tag: "unsupported", code: "job.multiInstanceBody" }]);
+  assert.deepEqual(answers(false), ["committed", "committed", { tag: "unsupported", code: "job.crossedRun" }]);
   assert.deepEqual(answers(true), ["committed", "committed", "committed"]);
+});
+
+/** The answers of `json`'s start and then a technical failure of `T`'s effect, activation 1. */
+function failingRun(json: Json): unknown[] {
+  const decoded = decodeProgram(wired(withOptions(json,
+    { branchSchedule: "declarationDepthFirst", technicalFailure: "incident", continuationFailure: "incident" })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  let state = null;
+  const out: unknown[] = [];
+  for (const stimulus of [
+    { kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a"] } }] },
+    { kind: "effectResult", commandId: "fails", outcome: { kind: "technicalFailure" }, occurrence: { processInstanceId: "I", elementId: "T", activation: 1 } },
+  ]) {
+    const input = stimulusFromJson(stimulus);
+    assert.ok(input.ok, input.ok ? "" : input.refusal);
+    const outcome = step(decoded.value, state, input.value[1]);
+    out.push(outcome.ok ? "committed" : outcome.failure);
+    if (outcome.ok) state = outcome.value;
+  }
+  return out;
+}
+
+test("an effect nested in an instance of an asyncBefore Multi-Instance Sub-Process fails the body's job in CIB, so its failure is unsupported", () => {
+  // CIB's body job begins the instance Sub-Process and runs `T`'s delegate in the same run; the control marks nothing.
+  const nested = (marked: boolean): Json => model([
+    start("S"), scope("P", "embedded", {}, { asyncBefore: marked, multiInstance: loop({ outputDataItem: null }) }),
+    start("PS", null, [], "P"), activity("T", serviceWork(), {}, "P"), end("PE", "none", "P"), end("E"),
+  ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("g1", "PS", "T"), flow("g2", "T", "PE")])(base());
+  assert.deepEqual(failingRun(nested(true)), ["committed", { tag: "unsupported", code: "job.crossedRun" }]);
+  assert.deepEqual(failingRun(nested(false)), ["committed", "committed"]);
+});
+
+test("an effect a crossed asyncAfter job's run reaches later fails that job in CIB, so its failure is unsupported", () => {
+  // The body's `asyncAfter` job leaves the Multi-Instance Task and runs on into `T`'s delegate; the control marks nothing.
+  const later = (marked: boolean): Json => model([
+    start("S"), activity("M", "manual", { asyncAfter: marked, multiInstance: loop({ outputDataItem: null }) }),
+    activity("T", serviceWork()), end("E"),
+  ], [flow("f1", "S", "M"), flow("f2", "M", "T"), flow("f3", "T", "E")])(base());
+  assert.deepEqual(failingRun(later(true)), ["committed", { tag: "unsupported", code: "job.crossedRun" }]);
+  assert.deepEqual(failingRun(later(false)), ["committed", "committed"]);
 });
 
 /** `Task`'s open wait as the host view publishes it once the start committed. */

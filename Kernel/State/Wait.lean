@@ -108,6 +108,8 @@ continuation in the command that reached it (CIB-OP-0002), while the kernel comm
 `retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, none before the first
 failure, when the job has `defaultJobRetries` or its retry cycle's (`Feature.Work.effectResult`), and `dueMs` the time
 its next run is due once a retry cycle moved it (`failedRun`), which only the host reads, to start that run no earlier.
+`crossedRun` says the input that opened it reached it inside the job of a mark the kernel crosses (`crossedRun`), whose
+run its failure fails in CIB; it is never published.
 -/
 structure EffectDetail where
   protocol : String
@@ -118,6 +120,7 @@ structure EffectDetail where
   issuer : Option Issuer := none
   retries : Option Nat := none
   dueMs : Option Nat := none
+  crossedRun : Bool := false
 
 /-- Whether a process instance or a job is suspended: CIB excludes a suspended execution from Signal broadcast and
 Message correlation and acquires no suspended job (`EventSubscription.xml:144,155,170`,
