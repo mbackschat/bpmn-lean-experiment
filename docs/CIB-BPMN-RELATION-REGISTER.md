@@ -2651,7 +2651,7 @@ This is a CIB generated-form extension, not standard BPMN rendering content. BPM
 
 ### CIB-EXT-0013: failed-job Service Task incident and retry
 
-**Status:** Selected bounded extension; implemented and evidence-closed
+**Status:** Selected bounded extension; implemented; evidence-closed for the default retry strategy of an effect's and a continuation's job, evidence-open for Timer jobs and retry cycles, whose witnesses await the hosted answers (the paragraphs below)
 
 CIB Seven `2.2.0` decrements the selected async-before Service Task job after failed public execution, creates one `failedJob` incident when retries reach zero, and removes that incident when public Management Service resets the same job to a positive retry count. The `cibseven-2.2.0` and `cibseven-2.2.0-scope-chain` profiles list it, which sets `ProfileOptions.technicalFailure = incident` ([`wire.ts`](../packages/bpmn-source/src/kernel-reader/wire.ts)): a payload-free technical failure of an effect is one failed run of its job, one kernel input per CIB execution (J-06, 2026-12-09): it lowers the effect's retries from CIB's three (`EffectDetail.retries`, `lowered`), the effect waits for its next run while any are left, the run that leaves none opens an incident on the same occurrence, and a retry reopens that occurrence with one run left. The CIB runner executes the job once per input (`CibSevenCommandExecutor#failOnce`), and a delivered result whose continuation fails under CIB-EXT-0026 is likewise one failed run.
 
