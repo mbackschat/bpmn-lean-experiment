@@ -12,7 +12,7 @@ import { assertNever, BranchSchedule, elementActivity, programElement } from "..
 import { type Ctx, unranked } from "../hooks.js";
 import {
   breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, occurrenceOf, root, scopeList, freshIssue, type Issue, type IssueTable, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
-  orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked, parkedList,
+  orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked,
   parkedReported, positionUnit, type Signal, type State, type Token, tokenUnit, type UnitKey, compareParkedPlace, type ParkedIndex,
   type ParkedPlace, placeOfArrival, type ScopeOccurrence,
   activationRoleIsElement,
@@ -184,17 +184,6 @@ function parkedRank(log: RunLog, state: State, issue: Issue): number {
 function runPlace(log: RunLog, state: State, waiting: Parked): ParkedPlace {
   const rank = parkedRank(log, state, occurrenceIdParts(waiting.occurrence).ordinal);
   return placeOfArrival(rank, waiting.occurrence, waiting.flow, (issue) => positionUnit(state.issued, issue));
-}
-
-/**
- * Lean's `runsOf`: the settle record of the fresh arrivals `state` parks under `log` (DC14, DC21), each at its place
- * ranked by its issuing unit's run position (`parkedRank`). It lives beside the log, never in the state (DC4); only the
- * law's `settle` builds it whole, and `settle` here carries it, re-reading each micro-step's reports (`rereadRuns`).
- */
-export function runsOf(log: RunLog, state: State): ParkedIndex {
-  return parkedList(state.slots.parked).reduce<ParkedIndex>((runs, waiting) =>
-    freshIssue(occurrenceIdParts(waiting.occurrence).ordinal) === null ? runs
-      : orderedInsert(runs, runPlace(log, state, waiting), true, compareParkedPlace), null);
 }
 
 /**
