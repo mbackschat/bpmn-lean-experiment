@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
-  activity, base, end, flow, loop, mapping, model, replace, scope, serviceWork, simpleBoolean, start, wired, withOptions,
+  activity, base, catchEvent, end, flow, gateway, loop, mapping, model, replace, scope, serviceWork, signal, signalThrow, simpleBoolean,
+  start, throwing, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import { decodeProgram, hostView, runScenario, step, stimulusFromJson } from "./lean-paired.ts";
 
@@ -383,6 +384,30 @@ test("an effect a crossed asyncAfter job's run reaches later fails that job in C
   ], [flow("f1", "S", "M"), flow("f2", "M", "T"), flow("f3", "T", "E")])(base());
   assert.deepEqual(failingRun(later(true)), ["committed", { tag: "unsupported", code: "job.crossedRun" }]);
   assert.deepEqual(failingRun(later(false)), ["committed", "committed"]);
+});
+
+test("a Signal thrown after the input crossed a mark is unsupported, as CIB throws it before the crossed mark's job runs", () => {
+  // The parallel split runs the Multi-Instance Sub-Process first, whose instances subscribe to the Signal the second
+  // branch throws; CIB begins them only in the body's job, after the start's command threw the Signal to no receiver
+  // (CIB-LIM-0139). The control marks nothing, and its instances catch the Signal in both engines.
+  const split = (marked: boolean): unknown => {
+    const json = model([
+      start("S"), gateway("P", "parallel"),
+      scope("M", "embedded", {}, { asyncBefore: marked, multiInstance: loop({ outputDataItem: null }) }),
+      start("MS", null, [], "M"), catchEvent("C", signal(), [], "M"), end("ME", "none", "M"), end("E1"),
+      throwing("X", signalThrow), end("E2"),
+    ], [flow("f1", "S", "P"), flow("f2", "P", "M"), flow("f3", "P", "X"), flow("f4", "M", "E1"), flow("f5", "X", "E2"),
+      flow("g1", "MS", "C"), flow("g2", "C", "ME")])(base());
+    const decoded = decodeProgram(wired(withOptions(json, { branchSchedule: "declarationDepthFirst" })));
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    const input = stimulusFromJson(
+      { kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] });
+    assert.ok(input.ok, input.ok ? "" : input.refusal);
+    const outcome = step(decoded.value, null, input.value[1]);
+    return outcome.ok ? "committed" : outcome.failure;
+  };
+  assert.deepEqual(split(true), { tag: "unsupported", code: "signal-after-async-boundary" });
+  assert.equal(split(false), "committed");
 });
 
 /** `Task`'s open wait as the host view publishes it once the start committed. */

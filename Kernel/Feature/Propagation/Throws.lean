@@ -112,12 +112,18 @@ def ownReceivers (ctx : Ctx) (state : State) (address : SignalAddress) : List Op
 def thrownFiring (address : SignalAddress) (variables : List (String × Value)) : SignalFiring :=
   { trigger := .signal address .broadcast, variables }
 
+/-- A Signal throw fires its receivers in the thrower's own State and hands the population its broadcast. Past a mark the
+input crossed (`crossed`) it is `unsupported`: CIB throws it in the input's command or in the crossed mark's job, which
+runs after that command, so which receivers exist when it is thrown depends on which side of the job each lies, and the
+branch schedule runs the crossed side first when it is declared first (CIB-LIM-0139). -/
 def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (origin : Origin) (occurrence : Occurrence)
     (state : State) : Outcome := do
   let context := state.evalContext ctx.program occurrence.scope
   let businessKey ← ctx.evaluateBusinessKey context "signal-business-key-type" record.businessKey
   let variables ← signalPayload ctx context (state.visible ctx.program occurrence.scope) record
   let address ← thrownAddress ctx context record
+  -- dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the throw depends on the run's data and order
+  if crossed ctx.program state then .error (.unsupported "signal-after-async-boundary")
   let issuer ← ctx.recordedIssuer state record.asynchronous
   let fired := (ownReceivers ctx state address).foldl (fun state item =>
     state.signal (.fire item.id (.signal (thrownFiring address variables)))) state

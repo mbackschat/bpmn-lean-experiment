@@ -78,7 +78,7 @@ import {
   requested,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, crossedRun, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
+  EvaluationTag, clearInside, crossed, crossedRun, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
   type Ctx,
 } from "../../hooks.js";
 
@@ -251,6 +251,12 @@ function thrownFiring(address: SignalAddress, variables: readonly Binding[]): Si
   return { trigger: { tag: DeliveryTriggerTag.Signal, address, reach: SignalReach.Broadcast }, payload: null, variables };
 }
 
+/**
+ * Lean's `throwSignal`: a Signal throw fires its receivers in the thrower's own State and hands the population its
+ * broadcast. Past a mark the input crossed (`crossed`) it is `unsupported`: CIB throws it in the input's command or in the
+ * crossed mark's job, which runs after that command, so which receivers exist when it is thrown depends on which side of
+ * the job each lies, and the branch schedule runs the crossed side first when it is declared first (CIB-LIM-0139).
+ */
 function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origin: Origin, occurrence: Occurrence, state: State): Outcome {
   const context = evalContext(state, ctx.program, occurrence.scope);
   const businessKey = ctxEvaluateBusinessKey(ctx, context, "signal-business-key-type", record.businessKey);
@@ -259,6 +265,8 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
   if (!variables.ok) return failedWith(variables.failure);
   const address = thrownAddress(ctx, context, record);
   if (!address.ok) return failedWith(address.failure);
+  // dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the throw depends on the run's data and order
+  if (crossed(ctx.program, state)) return failed(FailureTag.Unsupported, "signal-after-async-boundary");
   const issuer = ctxRecordedIssuer(ctx, state, record.asynchronous);
   if (!issuer.ok) return failedWith(issuer.failure);
   let fired = state;
