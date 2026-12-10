@@ -424,11 +424,16 @@ theorem findIdx?_of {α : Type} {p : α → Bool} {l : List α} {k : Nat} {x : �
   have := only j _ (List.getElem?_eq_getElem (by omega)) held
   omega
 
-/-- An instance's activation names its body and its slot's index (`Step.instanceItem?`): the occurrence carrying it
-continues into the body and stands in the scope occurrence of one active slot. -/
+/-- The public key an activation claim names, as a structure. -/
+theorem claimKey_eq (claim : Issue × ActivationSlot) :
+    claimKey claim = ⟨claim.2.processInstance, claim.2.element, claim.1, .element⟩ := by
+  unfold claimKey; rfl
+
+/-- An instance's activation names its body and its slot's index (`Step.instanceItem?`): the occurrence the reference
+index finds carrying it continues into the body and stands in the scope occurrence of one active slot. -/
 theorem instanceItem?_of {state : State} {issue : Issue} {slot : ActivationSlot} {o : Occurrence} {body : OccurrenceId}
     {record : MultiInstanceRecord} {k : Nat} (role : slot.role = .element)
-    (found : state.occurrences.find? (·.activation == issue) = some o) (on : o.continuation = .multiInstance body)
+    (found : (state.refs[claimKey (issue, slot)]?).bind state.occurrence? = some o) (on : o.continuation = .multiInstance body)
     (run : state.slots.multiInstanceMap[body]? = some record) (at_ : record.instances[k]? = some (.active o.scope))
     (own : ∀ j, record.instances[j]? = some (.active o.scope) → j = k) :
     instanceItem? state (issue, slot) = some (body, k) := by
@@ -805,11 +810,14 @@ theorem commitPositioning_empty {start : State} {log : RunLog} {s : State} (empt
     (issue : Issue) : commitPositioning schedule start log s issue = issue := by
   cases issue <;> simp [commitPositioning, renameBy, positionsOf, issueOrder_empty empty]
 
-/-- Under `orderInvariant` the assignment reads no run log, and only the end state's issues, occurrences and slots. -/
+/-- Under `orderInvariant` the assignment reads no run log, and only the end state's issues, occurrences, slots and reference index. -/
 theorem assign_orderInvariant_congr (start : State) (log log' : RunLog) {s t : State} (issued : s.issued = t.issued)
-    (occurrences : s.occurrenceMap = t.occurrenceMap) (slots : s.slots = t.slots) : assign .orderInvariant start log s = assign .orderInvariant start log' t := by
+    (occurrences : s.occurrenceMap = t.occurrenceMap) (slots : s.slots = t.slots) (refs : s.refs = t.refs) :
+    assign .orderInvariant start log s = assign .orderInvariant start log' t := by
   have rank : issueRank .orderInvariant log = issueRank .orderInvariant log' := funext fun issue => by cases issue <;> rfl
-  simp only [assign, issueOrder, rank, taggedActivations, instanceItem?, State.occurrences, issued, occurrences, slots]
+  have found : s.occurrence? = t.occurrence? := funext fun id => by
+    rw [Laws.State.occurrence?_def, Laws.State.occurrence?_def, occurrences]
+  simp only [assign, issueOrder, rank, taggedActivations, instanceItem?, found, issued, slots, refs]
 
 /-- `t` is `s` with its counters alone changed. -/
 def CountersOnly (s t : State) : Prop :=

@@ -23,7 +23,6 @@ import {
   parkedEquals,
   parkedReport,
   parkedList,
-  sameItemKey,
   type Compensable,
   type CompensationRun,
   type ItemKey,
@@ -46,7 +45,8 @@ import {
   orderedGet,
   type Token,
   tokensReplaced,
-  orderedMapValues,
+  orderedModify,
+  compareItemKey,
   reachMark,
   reachUnmark,
   tokenReach,
@@ -93,9 +93,12 @@ export function tokensOf(state: State, scope: ScopeOccurrenceId): readonly Token
   return [...queued, ...state.batchTokens.filter((token) => token.scope === scope)];
 }
 
-/** Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. */
+/**
+ * Lean's `State.rekindItem`: replace the kind of the open item `id`, keeping its identity, its scope occurrence and its
+ * attachments, as the item under its key, one lookup and one write (DC21).
+ */
 export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {
-  return { ...state, openItems: orderedMapValues(state.openItems, (item) => (sameItemKey(item.id, id) ? { ...item, kind } : item)) };
+  return { ...state, openItems: orderedModify(state.openItems, id, compareItemKey, (item) => ({ ...item, kind })) };
 }
 
 /**

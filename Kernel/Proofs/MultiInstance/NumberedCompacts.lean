@@ -40,24 +40,19 @@ theorem pending_tabled (formed : WellFormed program state) {o : Occurrence} (oIn
     obtain ⟨rfl, rfl⟩ := Issue.fresh.inj heq
     rw [pending]; exact counted
 
-/-- The occurrence that carries a pending activation is the first the occurrences list with it. -/
+/-- The occurrence that carries an activation of the element role is the one the reference index holds under the
+activation's claim (`Step.claimKey`). -/
 theorem pending_found (formed : WellFormed program state) {o : Occurrence} (oIn : o ∈ state.occurrences)
-    {unit : UnitKey} {k : Nat} (pending : o.activation = .fresh unit k) :
-    state.occurrences.find? (·.activation == o.activation) = some o := by
-  cases found : state.occurrences.find? (·.activation == o.activation) with
-  | none => exact absurd (List.find?_eq_none.mp found o oIn) (by simp)
-  | some other =>
-    have same : other.activation = o.activation := by simpa using List.find?_some found
-    have otherIn := List.mem_of_find?_eq_some found
-    have tabledO := pending_tabled formed oIn pending
-    have tabledOther := pending_tabled formed otherIn (same.trans pending)
-    rw [same, tabledO] at tabledOther
-    have slots := (ClaimSlot.activation.inj (Option.some.inj tabledOther)).symm
-    have keys : key state other = key state o := by
-      simp only [slotOf, ActivationSlot.mk.injEq] at slots
-      simp only [key] at slots ⊢
-      rw [same, slots.1, slots.2.1, slots.2.2]
-    rw [nodup_map_eq formed.distinct.keys otherIn oIn keys]
+    (role : o.role = .element) :
+    (state.refs[claimKey (o.activation, slotOf (key state o))]?).bind state.occurrence? = some o := by
+  have found := occurrence?_of_mem formed.distinct.occurrencesKeyed oIn
+  have stored : state.occurrenceMap[o.id]? = some o := by
+    rw [occurrence?_def] at found
+    exact (Option.filter_eq_some_iff.mp found).1
+  have named : claimKey (o.activation, slotOf (key state o)) = key state o := by
+    simp only [claimKey_eq, slotOf, key, role]
+  rw [named, (formed.refs (key state o) o.id).mpr ⟨o, stored, rfl⟩]
+  exact found
 
 /-- Under `orderInvariant` a pending instance's activation stands in the tagging with its body and slot index. -/
 theorem instance_tagged (formed : WellFormed program state) (owns : SlotsOwned state)
@@ -72,7 +67,10 @@ theorem instance_tagged (formed : WellFormed program state) (owns : SlotsOwned s
     (issueOrder_mem.mpr (pending_tabled formed oIn pending))
   refine ⟨p, at_.trans ?_⟩
   rw [instanceItem?_of (state := ordered log state) (o := o) (record := run.toRecord) (by simp only [key]; exact oRole)
-    (pending_found formed oIn pending) oOn (mem_multiInstanceList.mp runIn)
+    (by
+      have lookup : (ordered log state).occurrence? = state.occurrence? := funext fun id => by
+        rw [occurrence?_def, occurrence?_def]
+      rw [lookup]; exact pending_found formed oIn oRole) oOn (mem_multiInstanceList.mp runIn)
     (by rw [record_instances, oAt]; exact slot) fun j held =>
       (owns.owned run runIn).ownScopes j index scope (by rw [record_instances, oAt] at held; exact held) slot]
 

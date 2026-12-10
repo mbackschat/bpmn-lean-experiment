@@ -368,7 +368,7 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (owner : ScopeOccurrenceId â
         triggers := (slots.compensation.dropScopes inside).triggers
         touchedRuns := slots.compensation.touchedRuns, touchedRetained := slots.compensation.touchedRetained }
       instances := slots.instances.filter fun root _ => !nested.contains root } := by
-  simp only [FeatureSlots.clear, keyed_eraseScopes, index_eraseScopes, scopeSet_contains]
+  simp only [FeatureSlots.clear, keyed_eraseScopes, index_eraseScopes, scopeSet_contains, Range.foldl_erase_eq_filter]
   rw [dropScopes_eq]
 
 /-- Held occurrences whose scope occurrence is the one their key leads with (`RenameCovered.held`): what reading the

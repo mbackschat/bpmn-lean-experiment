@@ -110,12 +110,17 @@ def identityClaims (claims : List (Issue × ClaimSlot)) : List (Issue × ClaimSl
     | .activation _ => false
     | .scope _ | .occurrence _ | .item _ | .position => true
 
+/-- The public key an activation claim names: its slot's process instance and element, the issue, the element role. -/
+def claimKey (claim : Issue × ActivationSlot) : OccurrenceKey :=
+  { processInstanceId := claim.2.processInstance, element := claim.2.element, activation := claim.1, role := .element }
+
 /-- The Multi-Instance body and item an activation numbers an instance of: the body its occurrence continues into and the
-index of the active slot it stands in, `none` for every other activation. -/
+index of the active slot it stands in, `none` for every other activation. The occurrence carrying the activation is
+found under its public key in the reference index (`State.refs`), one lookup. -/
 def instanceItem? (state : State) (claim : Issue × ActivationSlot) : Option (OccurrenceId × Nat) :=
   match claim.2.role with
   | .multiInstanceBody | .job => none
-  | .element => (state.occurrences.find? (·.activation == claim.1)).bind fun occurrence =>
+  | .element => ((state.refs[claimKey claim]?).bind state.occurrence?).bind fun occurrence =>
     occurrence.continuation.body?.bind fun body => (state.slots.multiInstanceMap[body]?).bind fun record =>
       (record.instances.findIdx? fun
         | .active scope => scope == occurrence.scope

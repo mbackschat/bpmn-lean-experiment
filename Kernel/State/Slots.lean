@@ -613,8 +613,8 @@ def FeatureSlots.keptAlive (slots : FeatureSlots) : List ScopeOccurrenceId :=
 /-- The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
 arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
 occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs by the owner of each (`owner`,
-`clearRuns`); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a
-pass over the list. One of the three places that enumerate the slots. -/
+`clearRuns`), the called instances by the key of each child, and the retained compensation records ask each record's
+scope occurrence of a keyed set (`scopeSet`), one lookup. One of the three places that enumerate the slots. -/
 def FeatureSlots.clear (slots : FeatureSlots) (owner : ScopeOccurrenceId → Option OccurrenceId)
     (inside nested : List ScopeOccurrenceId) : FeatureSlots :=
   let children := scopeSet nested
@@ -627,6 +627,6 @@ def FeatureSlots.clear (slots : FeatureSlots) (owner : ScopeOccurrenceId → Opt
     touchedBodies := slots.touchedBodies
     compensation := { slots.compensation.dropScopes inside with
       retained := slots.compensation.retained.filter fun _ record => !children.contains record.scope }
-    instances := slots.instances.filter fun root _ => !children.contains root }
+    instances := nested.foldl (·.erase ·) slots.instances }
 
 end Kernel

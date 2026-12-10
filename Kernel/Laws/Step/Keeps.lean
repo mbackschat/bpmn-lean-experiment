@@ -228,8 +228,9 @@ theorem releaseHeld_keeps (contract : HookContract hooks inv) (phases : BodyPhas
     (ran : releaseHeld hooks ctx id state = .ok after) : inv ctx.program after := by
   rcases releaseHeld_ok ran with rfl | ⟨occurrence, next, found, rest⟩
   · exact holds
-  obtain ⟨begun, role, unowned, rest⟩ := rest
+  obtain ⟨begun, role, listed, rest⟩ := rest
   obtain ⟨arrived, rfl⟩ := rest
+  have unowned := phases.ownsListed _ _ id holds listed
   have taken := phases.takeHeld _ _ id holds
   have steady := Laws.State.takeHeld_steady state id
   obtain ⟨member, named⟩ := facts.found _ _ _ found

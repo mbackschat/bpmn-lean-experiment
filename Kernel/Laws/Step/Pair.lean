@@ -59,17 +59,30 @@ private theorem beginBy_begun {request : BeginRequest} (fresh : request.reserved
       request.scope, .fresh unit 1, .fresh unit 0, role, request.continuation, request.incoming, true⟩ :=
   (beginOccurrence_issues fresh role sourceType).1
 
+/-- What a fresh begin by `unit` indexes, under a key `s` holds no record under: its occurrence under its public key. -/
+private theorem beginBy_refs {unit : UnitKey} {request : BeginRequest} (fresh : request.reserved = none)
+    (role : ActivationRole) (sourceType : String) {s : State}
+    (absent : s.occurrenceMap[(⟨request.scope, request.element, .fresh unit 0⟩ : OccurrenceId)]? = none) :
+    (beginBy unit request role sourceType s).1.refs =
+      s.refs.insert (key s (beginBy unit request role sourceType s).2) (beginBy unit request role sourceType s).2.id := by
+  have erased := refsErase_none (s := { s with issuing := unit, issueNext := 0 }) absent s.refs
+  simp only [beginBy, beginOccurrence_eq fresh] at erased ⊢
+  rw [erased, keyOf_eq_key]
+  simp only [key, instanceOf_issuer]
+
 private theorem issues_apart {u v : UnitKey} (distinct : u ≠ v) (i j : Nat) : Issue.fresh u i ≠ Issue.fresh v j :=
   fun same => distinct (Issue.fresh.inj same).1
 
 /-- **Exact content, part 1.** Two units each beginning a fresh occurrence, in either order: the same issue table,
 occurrences, counters and slots, and `u`'s occurrence (key, activation, position) the same. -/
 theorem begins_commute {u v : UnitKey} (distinct : u ≠ v) {r r' : BeginRequest} (freshR : r.reserved = none)
-    (freshR' : r'.reserved = none) (role role' : ActivationRole) (st st' : String) {s : State} (keyed : ActivationsKeyed s) :
+    (freshR' : r'.reserved = none) (role role' : ActivationRole) (st st' : String) {s : State} (keyed : ActivationsKeyed s)
+    (absentU : s.occurrenceMap[(⟨r.scope, r.element, .fresh u 0⟩ : OccurrenceId)]? = none)
+    (absentV : s.occurrenceMap[(⟨r'.scope, r'.element, .fresh v 0⟩ : OccurrenceId)]? = none) :
     let ab := beginBy v r' role' st' (beginBy u r role st s).1
     let ba := beginBy u r role st (beginBy v r' role' st' s).1
     ab.1.issued = ba.1.issued ∧ ab.1.occurrenceMap = ba.1.occurrenceMap ∧ ab.1.activations = ba.1.activations ∧
-      ab.1.slots = ba.1.slots ∧ (beginBy u r role st s).2 = ba.2 := by
+      ab.1.slots = ba.1.slots ∧ (beginBy u r role st s).2 = ba.2 ∧ ab.1.refs = ba.1.refs := by
   intro ab ba
   obtain ⟨mapU, countsU, slotsU, ⟨instancesU, keyedU⟩⟩ := beginBy_keeps (unit := u) freshR role st keyed
   obtain ⟨mapV, countsV, slotsV, ⟨instancesV, keyedV⟩⟩ := beginBy_keeps (unit := v) freshR' role' st' keyed
@@ -78,7 +91,7 @@ theorem begins_commute {u v : UnitKey} (distinct : u ≠ v) {r r' : BeginRequest
   have keys : (⟨r.scope, r.element, .fresh u 0⟩ : OccurrenceId) ≠ ⟨r'.scope, r'.element, .fresh v 0⟩ :=
     fun same => issues_apart distinct 0 0 (congrArg OccurrenceId.ordinal same)
   refine ⟨?_, ?_, countsAB.trans (countsU.trans (countsBA.trans countsV).symm), slotsAB.trans
-    (slotsU.trans (slotsBA.trans slotsV).symm), ?_⟩
+    (slotsU.trans (slotsBA.trans slotsV).symm), ?_, ?_⟩
   · rw [beginBy_issued freshR' role' st' v, beginBy_issued freshR role st u, beginBy_issued freshR role st u,
       beginBy_issued freshR' role' st' v, instancesU, instancesV]
     exact Keyed.insert_pairs_comm _ _ _ _ _ (issues_apart distinct 0 0) (issues_apart distinct 0 1)
@@ -87,28 +100,48 @@ theorem begins_commute {u v : UnitKey} (distinct : u ≠ v) {r r' : BeginRequest
       beginBy_begun freshR role st u, beginBy_begun freshR' role' st' v]
     exact Keyed.insert_comm_ne _ _ _ keys
   · rw [beginBy_begun freshR role st u, beginBy_begun freshR role st u]
+  · have afterU : (beginBy u r role st s).1.occurrenceMap[(⟨r'.scope, r'.element, .fresh v 0⟩ : OccurrenceId)]? = none := by
+      rw [mapU, beginBy_begun freshR role st u, Std.ExtTreeMap.getElem?_insert, if_neg (fun same => keys
+        (Std.LawfulEqCmp.eq_of_compare same))]
+      exact absentV
+    have afterV : (beginBy v r' role' st' s).1.occurrenceMap[(⟨r.scope, r.element, .fresh u 0⟩ : OccurrenceId)]? = none := by
+      rw [mapV, beginBy_begun freshR' role' st' v, Std.ExtTreeMap.getElem?_insert, if_neg (fun same => keys
+        (Std.LawfulEqCmp.eq_of_compare same).symm)]
+      exact absentU
+    show (beginBy v r' role' st' (beginBy u r role st s).1).1.refs = (beginBy u r role st (beginBy v r' role' st' s).1).1.refs
+    rw [beginBy_refs (s := (beginBy u r role st s).1) freshR' role' st' afterU,
+      beginBy_refs (s := (beginBy v r' role' st' s).1) freshR role st afterV, beginBy_refs freshR role st absentU,
+      beginBy_refs freshR' role' st' absentV]
+    have kU : ∀ x, key (beginBy v r' role' st' s).1 x = key s x := fun x => by simp only [key, instancesV]
+    have kV : ∀ x, key (beginBy u r role st s).1 x = key s x := fun x => by simp only [key, instancesU]
+    rw [kU, kV, beginBy_begun freshR' role' st' v, beginBy_begun freshR role st u, beginBy_begun freshR role st u,
+      beginBy_begun freshR' role' st' v]
+    exact Keyed.insert_comm_ne _ _ _ fun same => issues_apart distinct 1 1 (congrArg OccurrenceKey.activation same)
 
 /-- Under `orderInvariant` the commit numbers every activation of the pair alike in either order, whatever the two runs'
 logs: `u`'s activation (`fresh u 1`) takes one committed number, and so does every identity derived from it. -/
 theorem pair_numbered_alike {u v : UnitKey} (distinct : u ≠ v) {r r' : BeginRequest} (freshR : r.reserved = none)
     (freshR' : r'.reserved = none) (role role' : ActivationRole) (st st' : String) {s : State} (keyed : ActivationsKeyed s)
-    (start : State) (log log' : RunLog) :
+    (absentU : s.occurrenceMap[(⟨r.scope, r.element, .fresh u 0⟩ : OccurrenceId)]? = none)
+    (absentV : s.occurrenceMap[(⟨r'.scope, r'.element, .fresh v 0⟩ : OccurrenceId)]? = none) (start : State) (log log' : RunLog) :
     let ab := (beginBy v r' role' st' (beginBy u r role st s).1).1
     let ba := (beginBy u r role st (beginBy v r' role' st' s).1).1
     assign .orderInvariant start log ab = assign .orderInvariant start log' ba := by
   intro ab ba
-  have same := begins_commute distinct freshR freshR' role role' st st' keyed
-  exact assign_orderInvariant_congr start log log' same.1 same.2.1 same.2.2.2.1
+  have same := begins_commute distinct freshR freshR' role role' st st' keyed absentU absentV
+  exact assign_orderInvariant_congr start log log' same.1 same.2.1 same.2.2.2.1 same.2.2.2.2.2
 
 /-- The called instance a Call's activation names, once the commit numbers it: the same in either order. -/
 theorem called_alike {u v : UnitKey} (distinct : u ≠ v) {r r' : BeginRequest} (freshR : r.reserved = none)
     (freshR' : r'.reserved = none) (role role' : ActivationRole) (st st' : String) {s : State} (keyed : ActivationsKeyed s)
+    (absentU : s.occurrenceMap[(⟨r.scope, r.element, .fresh u 0⟩ : OccurrenceId)]? = none)
+    (absentV : s.occurrenceMap[(⟨r'.scope, r'.element, .fresh v 0⟩ : OccurrenceId)]? = none)
     (start : State) (log log' : RunLog) (caller : String) (call : ElementId) :
     let ab := (beginBy v r' role' st' (beginBy u r role st s).1).1
     let ba := (beginBy u r role st (beginBy v r' role' st' s).1).1
     State.calledInstanceId caller call (renameBy (assign .orderInvariant start log ab).1 (.fresh u 1)).number =
       State.calledInstanceId caller call (renameBy (assign .orderInvariant start log' ba).1 (.fresh u 1)).number := by
   intro ab ba
-  rw [pair_numbered_alike distinct freshR freshR' role role' st st' keyed start log log']
+  rw [pair_numbered_alike distinct freshR freshR' role role' st st' keyed absentU absentV start log log']
 
 end Kernel.Laws.Step

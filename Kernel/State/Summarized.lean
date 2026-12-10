@@ -45,9 +45,11 @@ of `State.allTokens` that keep it busy (`Laws.State.tokensOf_mem`), with no pass
 def tokensOf (state : State) (scope : ScopeOccurrenceId) : List Token :=
   (state.tokensIn.getD scope ∅).keys.filterMap (state.queuedTokens[·]?) ++ state.batchTokens.filter (·.busyScope == scope)
 
-/-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. -/
+/-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments: the item
+under its key, one lookup and one write (DC21), which is the item naming `id` wherever every item sits under its own
+identifier (`Laws.State.rekindItem_map`). -/
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
-  { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item }
+  { state with openItems := state.openItems.modify id fun item => { item with kind } }
 
 /-- Park `waiting` at its join, under its occurrence's key (`FeatureSlots.parkedMap`), reported under the issuer with the
 entry it replaces (`FeatureSlots.parkedBy`). A join parks an occurrence parked nowhere yet (`Feature.Flow.join`); one

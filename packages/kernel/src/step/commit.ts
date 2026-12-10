@@ -18,7 +18,7 @@ import {
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
   ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
-  occurrenceOf, orderedFind,
+  occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
   occurrenceIdScope,
 } from "../state.js";
@@ -229,15 +229,20 @@ function counterEntry(next: [ClaimSlot, number][], slot: ClaimSlot, base: () => 
   return entry;
 }
 
-/** Lean's `instanceItem?`: the body and the active slot's index of the instance an activation numbers, else null. */
+/**
+ * Lean's `instanceItem?`: the body and the active slot's index of the instance an activation numbers, else null. The
+ * occurrence carrying the activation is found under its public key in the reference index (`refs`), one lookup.
+ */
 function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonly [OccurrenceId, number] | null {
   switch (slot.role) {
     case ActivationRole.MultiInstanceBody:
     case ActivationRole.Job:
       return null;
     case ActivationRole.Element: {
-      const occurrence = orderedFind(state.occurrences, (candidate) => compareIssue(candidate.activation, issue) === 0);
-      if (occurrence === undefined) return null;
+      const id = orderedGet(state.refs, { processInstanceId: slot.processInstance, element: slot.element, activation: issue, role: ActivationRole.Element },
+        compareOccurrenceKey);
+      const occurrence = id === undefined ? null : occurrenceOf(state, id);
+      if (occurrence === null) return null;
       const body = continuationBody(occurrence.continuation);
       if (body === null) return null;
       const run = lookupRun(state.slots.multiInstances, body);

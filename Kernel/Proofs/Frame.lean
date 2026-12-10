@@ -45,6 +45,7 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
     ⟨phases.recordActivation _ _ occurrence holds.1, (side _).toFrameAlongside.recordActivation holds.2 occurrence⟩
   armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
   armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
+  ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
   armGatewayIssued _ _ occurrence gateway scope holds :=
     phases.armGatewayIssued _ _ occurrence gateway scope holds.1
   endRecorded _ _ status failure holds := phases.endRecorded _ _ status failure holds.1

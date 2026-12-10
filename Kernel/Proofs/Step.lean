@@ -138,6 +138,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     queueRelease := fun _ _ occurrence formed => queueRelease_wellFormed formed occurrence
     takeHeld := fun _ _ id formed => Laws.State.takeHeld_wellFormed formed id
     recordActivation := fun _ _ occurrence formed => recordActivation_wellFormed formed occurrence
+    ownsListed := fun _ _ _ formed listed => Laws.State.ownedBy_nil formed.owners listed
     armIssued := fun _ _ host element scope formed queued => formed.queue.arm host element scope queued
     armScopeIssued := fun _ _ scope formed queued => formed.queue.armScope scope queued
     armGatewayIssued := fun _ _ occurrence gateway scope formed => formed.queue.armGateway occurrence gateway scope
@@ -154,8 +155,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     keyed := fun _ _ formed => formed.distinct.items
     bodied := fun _ _ occurrence formed member => (formed.bodyRoles occurrence member).1
     newest := fun _ s request role sourceType formed => by
-      rw [(Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).started]
-      simp
+      rw [(Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).started]; simp
     unrun := fun _ s request role sourceType formed stands admitted run member same => by
       have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
       rw [begins.slots] at member
@@ -216,7 +216,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
     effectRaise_wellFormed formed member effect (.error code message) (Laws.State.isCancel_error _ _) patch found
   cancel _ formed := queue_wellFormed formed (by simp [Queueable])
   rekind state id kind formed only := by
-    rw [Laws.State.rekindItem_eq]
+    rw [Laws.State.rekindItem_map formed.distinct.items]
     have still : ∀ item ∈ itemList state.openItems, Laws.State.AwaitsTrigger item.kind →
         Laws.State.AwaitsTrigger (if item.id == id then { item with kind } else item).kind :=
       fun item member waits => by
@@ -225,8 +225,8 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
           rcases only item member (beq_iff_eq.mp same) with work | work <;> simp [waits.1, waits.2] at work
         · exact waits
     exact Laws.State.rekind_wellFormed formed (fun _ => by split <;> rfl) (fun item member start =>
-      still item member (formed.typed item member start).2.2.2) still (by have b := Laws.State.rekindItem_busy formed.busy id kind; rw [Laws.State.rekindItem_eq] at b; exact b)
-      (by have r := Laws.State.rekindItem_reach formed.reach id kind; rw [Laws.State.rekindItem_eq] at r; exact r)
+      still item member (formed.typed item member start).2.2.2) still (by have b := Laws.State.rekindItem_busy formed.busy formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at b; exact b)
+      (by have r := Laws.State.rekindItem_reach formed.reach formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at r; exact r)
   workKind _ item formed member waits := by
     cases start : (program.element? item.element).bind (·.start?) with
     | none => rfl
@@ -580,7 +580,7 @@ theorem fired_hangs {state : State} (formed : Laws.State.WellFormed program stat
 theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.State.WellFormed program) where
   fire _ _ _ formed := queue_wellFormed formed trivial
   rekind _ id kind formed waits := by
-    rw [Laws.State.rekindItem_eq]
+    rw [Laws.State.rekindItem_map formed.distinct.items]
     have still : ∀ item : OpenItem, Laws.State.AwaitsTrigger item.kind →
         Laws.State.AwaitsTrigger (if item.id == id then { item with kind } else item).kind := fun item awaits => by
       split
@@ -588,8 +588,8 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       · exact awaits
     exact Laws.State.rekind_wellFormed formed (fun _ => by split <;> rfl)
       (fun item member start => still item (formed.typed item member start).2.2.2) (fun item _ => still item)
-      (by have b := Laws.State.rekindItem_busy formed.busy id kind; rw [Laws.State.rekindItem_eq] at b; exact b)
-      (by have r := Laws.State.rekindItem_reach formed.reach id kind; rw [Laws.State.rekindItem_eq] at r; exact r)
+      (by have b := Laws.State.rekindItem_busy formed.busy formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at b; exact b)
+      (by have r := Laws.State.rekindItem_reach formed.reach formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at r; exact r)
   awaits := Laws.State.triggers_await
   disarm _ host formed := Laws.State.disarm_wellFormed formed host
   openItem _ kind _ formed member begun unstarted role :=

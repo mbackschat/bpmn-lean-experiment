@@ -672,8 +672,8 @@ export function featureSlotsKeptAlive(slots: FeatureSlots): readonly ScopeOccurr
  * The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
  * arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
  * occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs by the owner of each (`owner`,
- * `clearRuns`); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a
- * pass over the list. One of the three places that enumerate the slots.
+ * `clearRuns`), the called instances by the key of each child, and the retained compensation records ask each record's
+ * scope occurrence of a keyed set (`scopeSet`), one lookup. One of the three places that enumerate the slots.
  */
 export function featureSlotsClear(
   slots: FeatureSlots,
@@ -695,7 +695,7 @@ export function featureSlotsClear(
       ...compensationsDropScopes(slots.compensation, inside),
       retained: orderedFilter(slots.compensation.retained, (record) => !orderedHas(children, record.scope, compareScopeOccurrenceId)),
     },
-    instances: orderedFilter(slots.instances, (_, root) => !orderedHas(children, root, compareScopeOccurrenceId)),
+    instances: nested.reduce((instances, child) => orderedErase(instances, child, compareScopeOccurrenceId), slots.instances),
   };
 }
 

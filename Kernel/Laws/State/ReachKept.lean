@@ -158,11 +158,11 @@ theorem flatMap_reach_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey
     split <;> simp only [Laws.State.openItem_elementReach_def]
 
 /-- Changing an open item's kind keeps its scope occurrence, element and passivity, so its position. -/
-theorem rekindItem_reach {s : State} (counted : ReachCounted s) (id : ItemKey) (kind : OpenKind) :
+theorem rekindItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (id : ItemKey) (kind : OpenKind) :
     ReachCounted (s.rekindItem id kind) := by
-  refine counted.shift [] [] (by rw [rekindItem_eq]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
+  refine counted.shift [] [] (by rw [rekindItem_map keyed]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have := congrArg (List.count x) (flatMap_reach_rekind id kind s.openItems.toList)
-  rw [reachEntries_count, reachEntries_count, rekindItem_eq]
+  rw [reachEntries_count, reachEntries_count, rekindItem_map keyed]
   simp only [allQueuedTokens, itemList_toList, List.count_nil] at *
   simp only [Std.ExtTreeMap.toList_map, List.map_map, Function.comp_def] at *
   omega

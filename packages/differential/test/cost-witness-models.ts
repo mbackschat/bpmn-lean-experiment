@@ -129,6 +129,42 @@ const subtree = (id: string, parts: readonly Part[], multiInstanceCell: boolean)
     </bpmn:subProcess>`);
 
 export const subtreeModel = subtree("Subtree", ["work"], false);
+
+/**
+ * Members: Parallel Multi-Instance Sub-Process instances, each waiting at `SWork`, run under `orderInvariant`. Completing
+ * one runs three Tasks that complete at once, three activations the commit numbers whose occurrences are gone by then,
+ * so asking which instance each belongs to finds none: under a pass, each would visit every occurrence.
+ */
+export const orderedModel = growing("Ordered",
+  `<bpmn:subProcess id="Spawn">
+      ${parallel(members)}
+      <bpmn:startEvent id="SStart" />
+      <bpmn:userTask id="SWork" />
+      <bpmn:task id="SPass1" />
+      <bpmn:task id="SPass2" />
+      <bpmn:task id="SPass3" />
+      <bpmn:endEvent id="SEnd" />
+      ${flow("s0", "SStart", "SWork")}
+      ${flow("s1", "SWork", "SPass1")}
+      ${flow("s2", "SPass1", "SPass2")}
+      ${flow("s3", "SPass2", "SPass3")}
+      ${flow("s4", "SPass3", "SEnd")}
+    </bpmn:subProcess>`,
+  `<bpmn:userTask id="Cell" />`);
+
+/**
+ * Members: Parallel Multi-Instance Sub-Process instances, each holding a User Task, as `subtreeModel`'s; the cell is a
+ * Sub-Process holding a held User Task and `CWork`, so writing the property its InputSet reads releases one held
+ * occurrence beside N scope occurrences.
+ */
+export const releaseModel = growing("Release",
+  `<bpmn:subProcess id="Spawn">
+      ${parallel(members)}
+      ${inside("S", ["work"], "")}
+    </bpmn:subProcess>`,
+  `<bpmn:subProcess id="Cell">
+      ${inside("C", ["held", "work"], "")}
+    </bpmn:subProcess>`);
 export const heldModel = subtree("Held", ["held"], false);
 export const parkedModel = subtree("Parked", ["parked"], false);
 export const recordModel = subtree("Record", ["record"], true);
@@ -153,6 +189,28 @@ export const calledModel = growing("Called",
     <bpmn:endEvent id="QEnd" />
     ${flow("Qg0", "QStart", "Sign")}
     ${flow("Qg1", "Sign", "QEnd")}
+  </bpmn:process>
+`);
+
+/**
+ * Members: Parallel Multi-Instance Call Activity instances of a process that parks at a join, as `calledModel`'s; the cell
+ * is a Sub-Process whose `CKill` ends it in a terminate End Event, so its probe clears one subtree beside N called
+ * instances, which the clearing reads only under the scope occurrences it removes.
+ */
+export const clearedModel = growing("Cleared",
+  `<bpmn:callActivity id="Spawn" calledElement="Process_Parker">${parallel(members)}</bpmn:callActivity>`,
+  `<bpmn:subProcess id="Cell">
+      ${inside("C", ["work"], killing)}
+    </bpmn:subProcess>`,
+  `  <bpmn:process id="Process_Parker" isExecutable="true">
+    <bpmn:startEvent id="PStart" />
+    <bpmn:exclusiveGateway id="PGate" default="Pgd" />
+    <bpmn:parallelGateway id="PJoin" />
+    <bpmn:endEvent id="PEnd" />
+    ${flow("Pg0", "PStart", "PGate")}
+    ${flow("Pgd", "PGate", "PJoin")}
+    ${never("Pgx", "PGate", "PJoin")}
+    ${flow("Pg1", "PJoin", "PEnd")}
   </bpmn:process>
 `);
 
@@ -230,6 +288,13 @@ export const elementsModel = growing("Elements",
       ${flow("s1", "SWait", "SEnd")}
     </bpmn:subProcess>`,
   `<bpmn:userTask id="Cell" />`);
+
+/**
+ * Members: occurrences of the User Task `Spawn`, one per `Add`, each with its open item, as `itemsModel`'s; the cell is a
+ * Service Task whose effect the probe fails, so its item becomes an incident beside N open items of other occurrences.
+ */
+export const rekindModel = growing("Rekind", `<bpmn:userTask id="Spawn" />`,
+  `<bpmn:serviceTask id="Cell" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="\${bpmnLeanEffectHandler}" />`);
 
 /**
  * Members: occurrences of the User Task `Spawn`, one per `Add`, each with its open item, as `itemsModel`'s, so the process

@@ -296,6 +296,12 @@ theorem ownedBy_eq {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (
   rw [State.ownedBy, ownedIn_eq indexed, scopes_eq, scopeList_eq]
   rfl
 
+/-- An occurrence the owner index lists as owning nothing owns no scope occurrence, wherever the index indexes them. -/
+theorem ownedBy_nil {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) {owner : OccurrenceId}
+    (listed : s.ownedBy owner = []) : ∀ scope ∈ s.scopes, scope.occurrence ≠ some owner := fun scope member same => by
+  rw [ownedBy_eq indexed, List.filter_eq_nil_iff] at listed
+  exact absurd (by simp [same]) (listed scope member)
+
 /-- The first owned scope occurrence `p` selects is the first scope occurrence of the owner that `p` selects. -/
 theorem ownedBy_find? {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (owner : OccurrenceId)
     (p : ScopeOccurrence → Bool) :

@@ -91,6 +91,16 @@ export function filterKeys<K, V>(entries: RealMap.OrderedMap<K, V>, gone: readon
   return map.orderedFilter(entries, (_value, key) => !gone.includes(key));
 }
 
+/** `entries` with the value under `key` changed, every value visited: the map over the whole family a keyed write replaced. */
+export function modifyWhole<K, V>(entries: RealMap.OrderedMap<K, V>, key: K, cmp: (left: K, right: K) => number, change: (value: V) => V): RealMap.OrderedMap<K, V> {
+  return map.orderedMapValues(entries, (value, at) => (cmp(key, at) === 0 ? change(value) : value));
+}
+
+/** The first value `test` selects, asked of the values in key order until one does: the pass a keyed lookup replaced. */
+export function findValue<K, V>(entries: RealMap.OrderedMap<K, V>, test: (value: V) => boolean): V | undefined {
+  return map.orderedFind(entries, test);
+}
+
 /** The values whose keys `inside` selects, in key order, read off the whole list view: `rangeValues`' answer. */
 export function valuesWhere<K, V>(entries: RealMap.OrderedMap<K, V>, inside: (key: K) => boolean): V[] {
   return map.orderedEntries(entries).filter(([key]) => inside(key)).map(([, value]) => value);

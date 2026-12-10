@@ -698,6 +698,7 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).recordActivation holds.2.2 occurrence⟩
   armIssued _ _ host element scope holds := Proofs.Step.phases.armIssued _ _ host element scope holds.1
   armScopeIssued _ _ scope holds := Proofs.Step.phases.armScopeIssued _ _ scope holds.1
+  ownsListed _ _ id holds := Proofs.Step.phases.ownsListed _ _ id holds.1
   armGatewayIssued _ _ host gateway scope holds := Proofs.Step.phases.armGatewayIssued _ _ host gateway scope holds.1
   endRecorded _ _ status failure holds := Proofs.Step.phases.endRecorded _ _ status failure holds.1
   admittedSignal _ _ request rest holds := Proofs.Step.phases.admittedSignal _ _ request rest holds.1

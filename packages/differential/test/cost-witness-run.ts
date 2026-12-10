@@ -31,12 +31,15 @@ export type Probe = Readonly<{ n: number; sizes: Readonly<Record<string, number>
 
 export type Run = Readonly<{ witness: WitnessId; probes: readonly Probe[] }>;
 
-const profile = "cibseven-2.2.0";
+const defaultProfile = "cibseven-2.2.0";
 
 const integer = (name: string, value: number): unknown => ({ name, value: { kind: "integer", value } });
 const start = (n: number): unknown => ({ kind: "start", commandId: "start", instanceId: "Instance_1", variables: [integer("n", n)] });
 const complete = (commandId: string, processInstanceId: string, elementId: string, activation: number): unknown => (
   { kind: "command", commandId, occurrence: { processInstanceId, elementId, activation }, action: { kind: "completeUserTask", values: [] } });
+
+const fail = (commandId: string, processInstanceId: string, elementId: string, activation: number): unknown => (
+  { kind: "effectResult", commandId, occurrence: { processInstanceId, elementId, activation }, outcome: { kind: "technicalFailure" } });
 
 const setValue = (commandId: string, processInstanceId: string, elementId: string, activation: number, name: string, value: number): unknown => (
   { kind: "command", commandId, occurrence: { processInstanceId, elementId, activation }, action: { kind: "setVariables", values: [integer(name, value)] } });
@@ -45,7 +48,7 @@ const setValue = (commandId: string, processInstanceId: string, elementId: strin
  * A witness's script: its model, the members each `Add` makes (the start variable `n`), and its probe. `null` for `queue`,
  * whose probe is the start itself and whose family is the queue the start's closure fills.
  */
-type Script = Readonly<{ model: string; perAdd: number; probe: unknown }> | null;
+type Script = Readonly<{ model: string; perAdd: number; probe: unknown; profile?: string }> | null;
 
 const scripts: Readonly<Record<WitnessId, Script>> = {
   subtree: { model: models.subtreeModel, perAdd: 16, probe: complete("probe", "Instance_1", "CKill", 1) },
@@ -53,8 +56,12 @@ const scripts: Readonly<Record<WitnessId, Script>> = {
   parked: { model: models.parkedModel, perAdd: 32, probe: complete("probe", "Instance_1", "CKill", 1) },
   record: { model: models.recordModel, perAdd: 8, probe: complete("probe", "Instance_1", "CKill", 1) },
   called: { model: models.calledModel, perAdd: 16, probe: complete("probe", "call:10:Instance_1:4:Cell:1", "Sign", 1) },
+  cleared: { model: models.clearedModel, perAdd: 16, probe: complete("probe", "Instance_1", "CKill", 1) },
   attached: { model: models.attachedModel, perAdd: 16, probe: complete("probe", "Instance_1", "Work", 1) },
   items: { model: models.itemsModel, perAdd: 1, probe: complete("probe", "Instance_1", "Spawn", 1) },
+  release: { model: models.releaseModel, perAdd: 16, probe: setValue("probe", "Instance_1", "CWork", 1, "Property_Ctx", 1) },
+  ordered: { model: models.orderedModel, perAdd: 16, probe: complete("probe", "Instance_1", "SWork", 1), profile: "bpmn-2.0.2" },
+  rekind: { model: models.rekindModel, perAdd: 1, probe: fail("probe", "Instance_1", "Cell", 1) },
   elements: { model: models.elementsModel, perAdd: 16, probe: setValue("probe", "Instance_1", "SWait", 1, "loopCounter", 5) },
   reach: { model: models.reachModel, perAdd: 1, probe: complete("probe", "Instance_1", "Cell", 1) },
   queue: null,
@@ -73,6 +80,7 @@ const familySizes: Readonly<Record<string, (state: State) => number>> = {
   occurrenceOrdinals: (state) => orderedEntries(state.occurrenceOrdinals).length,
   busyCount: (state) => orderedEntries(state.busyCount).length,
   calledIn: (state) => orderedEntries(state.calledIn).length,
+  instances: (state) => orderedEntries(state.slots.instances).length,
   activations: (state) => orderedEntries(state.activations).length,
   attached: (state) => orderedEntries(state.attached).length,
   refs: (state) => orderedEntries(state.refs).length,
@@ -80,7 +88,7 @@ const familySizes: Readonly<Record<string, (state: State) => number>> = {
   reachPositions: (state) => Math.max(0, ...orderedEntries(state.reachIn).map(([, keys]) => orderedEntries(keys).reduce((total, [, count]) => total + count, 0))),
 };
 
-async function programOf(model: string, id: WitnessId): Promise<Program> {
+async function programOf(model: string, id: WitnessId, profile = defaultProfile): Promise<Program> {
   const bytes = new TextEncoder().encode(model);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const read = JSON.parse(JSON.stringify(await readCaseKernelProgram({ relativePath: `cost-witness-${id}.bpmn`, bytes, sha256, overlay: null }, profile))) as unknown;
@@ -126,7 +134,7 @@ async function run(id: WitnessId, sizes: readonly number[]): Promise<Run> {
     }
     return { witness: id, probes };
   }
-  const program = await programOf(script.model, id);
+  const program = await programOf(script.model, id, script.profile);
   let state = commit(program, null, start(script.perAdd));
   let [added, warmed] = [0, 0];
   for (const n of sizes) {

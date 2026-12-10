@@ -211,11 +211,11 @@ theorem flatMap_busy_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey 
     split <;> simp only [Laws.State.openItem_busy_def]
 
 /-- Changing an open item's kind keeps its scope occurrence and passivity, so the busy list and the index. -/
-theorem rekindItem_busy {s : State} (counted : BusyCounted s) (id : ItemKey) (kind : OpenKind) :
+theorem rekindItem_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.openItems) (id : ItemKey) (kind : OpenKind) :
     BusyCounted (s.rekindItem id kind) := by
-  refine counted.shift [] [] (by rw [rekindItem_eq, busyMark_nil, busyUnmark_nil]) fun x => ?_
+  refine counted.shift [] [] (by rw [rekindItem_map keyed, busyMark_nil, busyUnmark_nil]) fun x => ?_
   have := congrArg (List.count x) (flatMap_busy_rekind id kind s.openItems.toList)
-  rw [busyScopes_count, busyScopes_count, rekindItem_eq]
+  rw [busyScopes_count, busyScopes_count, rekindItem_map keyed]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, List.map_append,
     List.count_append, List.count_nil] at *
   simp only [Std.ExtTreeMap.toList_map, List.map_map, Function.comp_def] at *

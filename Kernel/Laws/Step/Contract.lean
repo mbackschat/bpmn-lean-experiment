@@ -616,6 +616,9 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   takeHeld : ∀ program state id, inv program state → inv program (state.takeHeld id)
   /-- A release that proceeds records its occurrence's activation (`Step.recordActivation`). -/
   recordActivation : ∀ program state occurrence, inv program state → inv program (recordActivation state occurrence)
+  /-- An occurrence the owner index lists as owning nothing owns no scope occurrence: what a release reads of
+  `State.ownedBy` (`Step.releaseHeld`). -/
+  ownsListed : ∀ program state id, inv program state → state.ownedBy id = [] → ∀ scope ∈ state.scopes, scope.occurrence ≠ some id
   armIssued : ∀ program state host element scope, inv program state → Signal.arm host element scope ∈ Laws.State.allSignals state →
     Laws.State.OccurrenceIssued state host ∧ Laws.State.ScopeIssued state scope ∧
       ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope

@@ -5,6 +5,7 @@ import all Kernel.State.Summarized
 import Kernel.Laws.State
 public import Kernel.Laws.State.Parked
 public import Kernel.Laws.State.Rounds
+public import Kernel.Laws.State.Items
 
 /-! # Laws of the kernel state: the owner primitives of the summarized fields
 
@@ -50,9 +51,38 @@ theorem takeToken_issuing (state : State) (unit issuing : UnitKey) (next : Nat) 
   simp only [State.takeToken, reachReported_def]
 
 theorem rekindItem_eq (state : State) (id : ItemKey) (kind : OpenKind) :
+    state.rekindItem id kind = { state with openItems := state.openItems.modify id fun item => { item with kind } } := by
+  unfold State.rekindItem; rfl
+
+/-- **Rekinding the item under `id` is rekinding every item naming `id`** wherever every item sits under its own
+identifier (`KeyedBy`). -/
+theorem rekindItem_map {state : State} (keyed : KeyedBy state.openItems) (id : ItemKey) (kind : OpenKind) :
     state.rekindItem id kind =
       { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item } := by
-  unfold State.rekindItem; rfl
+  rw [rekindItem_eq]
+  congr 1
+  refine Std.ExtTreeMap.ext_getElem? fun x => ?_
+  rw [Std.ExtTreeMap.getElem?_modify, Std.ExtTreeMap.getElem?_map]
+  cases found : state.openItems[x]? with
+  | none =>
+    split
+    · rename_i same
+      rw [Std.LawfulEqCmp.eq_of_compare same, found]; rfl
+    · rfl
+  | some item =>
+    have named := keyed x item found
+    split
+    · rename_i same
+      have equal := Std.LawfulEqCmp.eq_of_compare same
+      subst equal
+      simp [found, named]
+    · rename_i differ
+      have other : (item.id == id) = false := by
+        rw [named]
+        cases h : (x == id)
+        · rfl
+        · exact absurd (by rw [beq_iff_eq.mp h]; exact Std.ReflCmp.compare_self) differ
+      simp only [Option.map_some, other, Bool.false_eq_true, ↓reduceIte]
 
 theorem park_eq (state : State) (waiting : Parked) :
     state.park waiting = { state with

@@ -62,11 +62,12 @@ def rearrive (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state : Stat
 nothing. A held one, begun, of the element role and owning no scope occurrence as every hold leaves it, runs its
 arrival again (`rearrive`) from the state without its held entry, past the boundary its begin crossed (`deferred`, as
 `Step.begin`): an arrival that holds it again leaves the state the unit started from, so no second Ready is journalled;
-otherwise it is activated. -/
+otherwise it is activated. Ownership is asked of the owner index (`State.ownedBy`), one lookup, never a pass over the
+scope occurrences. -/
 def releaseHeld (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (state : State) : Outcome := do
   let some _ := state.slots.heldMap[id]? | .ok state
   let some occurrence := state.occurrence? id | .error (.semanticFailure .invariant "held-occurrence-gone")
-  if !occurrence.begun || occurrence.role != .element || state.scopes.any (·.occurrence == some id) then
+  if !occurrence.begun || occurrence.role != .element || !(state.ownedBy id).isEmpty then
     .error (.semanticFailure .invariant "held-occurrence-unready")
   else
     let next ← deferred ctx.program state (rearrive hooks ctx occurrence (state.takeHeld id))
