@@ -58,6 +58,8 @@ test("a Message start publishes its channel and a Timer start the schedule the k
   assert.equal(timer.status, EngineDefinitionCompilationStatus.Accepted);
   if (timer.status !== EngineDefinitionCompilationStatus.Accepted) return;
   assert.deepEqual(timer.capabilities.starts, [{ startEventId: "TimerStart_PT1S", trigger: { kind: "timer" }, schedule: { durationMs: 1_000 } }]);
+  assert.deepEqual(timer.capabilities.jobDefinitions, [{ elementId: "TimerStart_PT1S", subject: "element", kind: "timer" }],
+    "the kernel's job definitions, which a host shows without re-deriving them from the BPMN");
 });
 
 /** One line per schedule form, so that a form the type does not declare fails the type check. */
@@ -82,8 +84,8 @@ test("a Timer start publishes a date as its instant, a cycle as its period and a
 
 test("a capability rendering outside the contract is a fault, never a capability", () => {
   const channel = { kind: "operationMessage", interfaceId: "I", interfaceOperationId: "O", messageId: "M" };
-  const of = (starts: unknown[], correlatedChannels: unknown[] = []) =>
-    engineDefinitionCapabilitiesFromJson({ starts, correlatedChannels, relations: [] });
+  const of = (starts: unknown[], correlatedChannels: unknown[] = [], jobDefinitions: unknown[] = []) =>
+    engineDefinitionCapabilitiesFromJson({ starts, correlatedChannels, jobDefinitions, relations: [] });
   assert.deepEqual(of([{ startEventId: "S", trigger: { kind: "signal" } }, { startEventId: "C", trigger: { kind: "condition" } }]).starts, [
     { startEventId: "S", trigger: { kind: "signal" }, schedule: null },
     { startEventId: "C", trigger: { kind: "condition" }, schedule: null },
@@ -92,6 +94,12 @@ test("a capability rendering outside the contract is a fault, never a capability
     [{ startEventId: "M", trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" }, messageName: null }, schedule: null }]);
   const correlated = { channel, catches: [{ elementId: "T", criteria: [{ key: "K", value: { variable: { name: "k" } } }] }] };
   assert.deepEqual(of([], [correlated]).correlatedChannels, [correlated]);
+  const jobs = [{ elementId: "T", subject: "element", kind: "asyncBefore" }, { elementId: "B", subject: "multiInstanceBody", kind: "timer" }];
+  assert.deepEqual(of([], [], jobs).jobDefinitions, jobs);
+  for (const job of [{ elementId: "T", subject: "element" }, { elementId: "T", subject: "body", kind: "timer" },
+    { elementId: "T", subject: "element", kind: "event" }, { elementId: "", subject: "element", kind: "timer" }]) {
+    assert.throws(() => of([], [], [job]), TypeError, JSON.stringify(job));
+  }
   for (const [starts, correlatedChannels] of [
     [[{ startEventId: "S", trigger: { kind: "timer" } }], []],
     [[{ startEventId: "S", trigger: { kind: "none" }, schedule: { durationMs: 1 } }], []],
@@ -107,7 +115,7 @@ test("a capability rendering outside the contract is a fault, never a capability
   ] as const) {
     assert.throws(() => of([...starts], [...correlatedChannels]), TypeError, JSON.stringify([starts, correlatedChannels]));
   }
-  assert.throws(() => engineDefinitionCapabilitiesFromJson({ starts: [], correlatedChannels: [] }), TypeError);
+  assert.throws(() => engineDefinitionCapabilitiesFromJson({ starts: [], correlatedChannels: [], relations: [] }), TypeError);
 });
 
 test("a schedule rendering outside the contract is a fault, never a schedule", () => {

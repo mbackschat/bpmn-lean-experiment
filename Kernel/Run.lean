@@ -390,11 +390,18 @@ def startTriggerJson (start : Host.StartCapability) : Json :=
     Json.mkObj [("kind", Json.str (if start.schedule.isSome then "timer" else if start.signal then "signal"
       else if start.condition then "condition" else "none"))]
 
+def jobDefinitionJson (definition : Host.JobDefinition) : Json :=
+  Json.mkObj [("elementId", Json.str definition.element.value),
+    ("subject", Json.str (match definition.subject with | .element => "element" | .multiInstanceBody => "multiInstanceBody")),
+    ("kind", Json.str (match definition.kind with
+      | .asyncBefore => "asyncBefore" | .asyncAfter => "asyncAfter" | .timer => "timer"))]
+
 def capabilitiesJson (capabilities : Host.Capabilities) : Json :=
   Json.mkObj [("starts", Json.arr (capabilities.starts.map fun start =>
       Json.mkObj ([("startEventId", Json.str start.startEventId.value), ("trigger", startTriggerJson start)] ++
         (start.schedule.map fun schedule => ("schedule", resolvedTimerJson schedule)).toList)).toArray),
     ("correlatedChannels", Json.arr (capabilities.correlatedChannels.map correlatedChannelJson).toArray),
+    ("jobDefinitions", Json.arr (capabilities.jobDefinitions.map jobDefinitionJson).toArray),
     ("relations", Json.arr (capabilities.relations.map Json.str).toArray)]
 
 /-- The host-view run of `stimuli` over `program`: its result, host requirements, definition capabilities and the host

@@ -1,7 +1,7 @@
 /**
  * What an accepted definition offers before any instance runs (`Kernel.Host.definitionCapabilities`), in the engine
- * API's form: one start list of `{startEventId, trigger, schedule}` and the correlated Message channels
- * ([Contracts](../../../docs/kernel/ARCHITECTURE-SPEC.md#contracts)). The kernel renders them (`Kernel.Run.capabilitiesJson`);
+ * API's form: one start list of `{startEventId, trigger, schedule}`, the correlated Message channels and the job
+ * definitions ([Contracts](../../../docs/kernel/ARCHITECTURE-SPEC.md#contracts)). The kernel renders them (`Kernel.Run.capabilitiesJson`);
  * this module decodes that rendering member by member, so a rendering outside the contract is a Product 1 defect that
  * throws `TypeError`, never a capability.
  */
@@ -54,9 +54,21 @@ export type EngineCorrelatedChannel = Readonly<{
   catches: readonly Readonly<{ elementId: string; criteria: readonly EngineCorrelationCriterion[] }>[];
 }>;
 
+/**
+ * One job definition of the definition (`Kernel.Host.JobDefinition`), identified by its element's public identifier, the
+ * activity it sits on (the element or its Multi-Instance body) and what its jobs do: an asynchronous continuation before
+ * or after the element, or a Timer's firing. Which positions stand jobs is the kernel's compiled decision.
+ */
+export type EngineJobDefinition = Readonly<{
+  elementId: string;
+  subject: "element" | "multiInstanceBody";
+  kind: "asyncBefore" | "asyncAfter" | "timer";
+}>;
+
 export type EngineDefinitionCapabilities = Readonly<{
   starts: readonly EngineStartCapability[];
   correlatedChannels: readonly EngineCorrelatedChannel[];
+  jobDefinitions: readonly EngineJobDefinition[];
 }>;
 
 /** `json` as an object with exactly the `required` members and at most the `optional` ones. */
@@ -199,12 +211,22 @@ function correlatedChannelFromJson(json: unknown, name: string): EngineCorrelate
   };
 }
 
+function jobDefinitionFromJson(json: unknown, name: string): EngineJobDefinition {
+  const definition = exactObject(json, ["elementId", "subject", "kind"], [], name);
+  const subject = member(definition, "subject");
+  const kind = member(definition, "kind");
+  if (subject !== "element" && subject !== "multiInstanceBody") throw new TypeError(`${name}.subject must name a job subject`);
+  if (kind !== "asyncBefore" && kind !== "asyncAfter" && kind !== "timer") throw new TypeError(`${name}.kind must name a job kind`);
+  return { elementId: requireWireString(member(definition, "elementId"), `${name}.elementId`), subject, kind };
+}
+
 /** The capabilities from the kernel's rendering; `relations` is provenance the engine API does not offer. */
 export function engineDefinitionCapabilitiesFromJson(json: unknown): EngineDefinitionCapabilities {
   const name = "definition capabilities";
-  const capabilities = exactObject(json, ["starts", "correlatedChannels", "relations"], [], name);
+  const capabilities = exactObject(json, ["starts", "correlatedChannels", "jobDefinitions", "relations"], [], name);
   return {
     starts: arrayOf(member(capabilities, "starts"), `${name}.starts`, startFromJson),
     correlatedChannels: arrayOf(member(capabilities, "correlatedChannels"), `${name}.correlatedChannels`, correlatedChannelFromJson),
+    jobDefinitions: arrayOf(member(capabilities, "jobDefinitions"), `${name}.jobDefinitions`, jobDefinitionFromJson),
   };
 }

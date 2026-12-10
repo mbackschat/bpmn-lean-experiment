@@ -26,6 +26,7 @@ import {
   activity,
   append,
   base,
+  boundary,
   callWork,
   catchEvent,
   channel,
@@ -47,6 +48,7 @@ import {
   signal,
   signalThrow,
   start,
+  task,
   text,
   throwing,
   userWork,
@@ -120,6 +122,7 @@ test("a Timer start offers the duration the kernel resolves from its schedule", 
   assert.deepEqual(definitionCapabilities(program), {
     starts: [{ startEventId: "S", trigger: { kind: "timer" }, schedule: { durationMs: 90_000 } }],
     correlatedChannels: [],
+    jobDefinitions: [{ elementId: "S", subject: "element", kind: "timer" }],
     relations: program.options.relations,
   });
 });
@@ -177,6 +180,7 @@ test("a correlated catch publishes its channel, its element and the criteria the
       channel: { kind: "operationMessage", interfaceId: "I", interfaceOperationId: "O", messageId: "M" },
       catches: [{ elementId: "T", criteria: [{ key: "OrderKey", value: { variable: { name: "orderId" } } }] }],
     }],
+    jobDefinitions: [],
     relations: program.options.relations,
   });
 });
@@ -248,4 +252,17 @@ test("an incident command naming another generation than the open incident's is 
   }
   committed(run(program, failed, command("retryIncident", 1)));
   committed(run(program, failed, command("cancelIncidentProcess", 1)));
+});
+
+test("a definition publishes a job definition per asynchronous mark the kernel stands as a job and per Timer", () => {
+  const after = end("E2") as { event: { payload: Json } };
+  after.event.payload["incoming"] = ["f3"];
+  const program = admitted(withOptions(withFlows(task(activity("T", userWork(), {
+    asyncBefore: true, asyncAfter: true, boundaries: [boundary("B", duration("PT1M"), { outgoing: ["f3"] })],
+  }))(append(base(), after)), flow("f3", "B", "E2")), { branchSchedule: "declarationDepthFirst" }));
+  assert.deepEqual((definitionCapabilities(program) as Json).jobDefinitions, [
+    { elementId: "T", subject: "element", kind: "asyncBefore" },
+    { elementId: "T", subject: "element", kind: "asyncAfter" },
+    { elementId: "B", subject: "element", kind: "timer" },
+  ]);
 });

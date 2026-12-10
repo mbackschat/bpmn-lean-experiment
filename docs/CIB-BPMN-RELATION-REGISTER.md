@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 118 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 119 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2512,6 +2512,16 @@ CIB Seven `2.2.0` keeps a failed job's exception message, and an external task's
 **Evidence:** The cited pinned source; `packages/kernel/test/work-effect-incident.test.ts`, "an incident publishes its cause, and a cause past CIB's 666 UTF-16 units is unsupported", and `packages/kernel/test/event-expression-results.test.ts`, "a Message wait publishes the name its subscription resolved, and none where names describe", both kernels.
 
 **Boundary:** An effect incident's message and a Message wait's resolved name. Trimming a longer message as CIB does is outside the claim.
+
+### CIB-LIM-0172 — a deployed definition publishes the job definitions of the positions where the kernel stands jobs, none of a looping element's
+
+**Status:** Profile limitation; not a deviation; a forward-compatible restriction of the published `JobSubject`
+
+CIB Seven `2.2.0` creates one job definition per asynchronous position and Timer of a deployed definition, keyed by activity, job type and configuration (`JobDefinition.xml:164-226`), a looping element's marks on its Multi-Instance body (`X#multiInstanceBody`, `BpmnParse.java:185`). The kernel publishes with the definition's capabilities one job definition per `asyncBefore` and `asyncAfter` position where it stands a job (`Element.jobBefore`, `Element.jobAfter`) and per Timer, each by its element's public identifier, subject and kind (`Host.jobDefinitions`), so a host shows them without re-deriving the profile's compiled decision from the BPMN. A looping element stands no job (`Element.jobStanding`), so no published definition has the `multiInstanceBody` subject, which the contract carries for the goal; an asynchronous Signal throw, CIB's `event` job, is refused at admission (`throw.signal.asynchronous`), and the kernel runs no Timer task listener. An Event Sub-Process's Timer start is published under the Event Sub-Process, which holds the start in the program. Job definition suspension and priority are separate (O-S-2, S15).
+
+**Evidence:** The cited pinned source; `packages/kernel/test/host-interface.test.ts`, "a definition publishes a job definition per asynchronous mark the kernel stands as a job and per Timer", both kernels; `packages/engine-api/test/definition-compilation.test.ts`, the decoder's job definitions.
+
+**Boundary:** The definition-level identity of job definitions, without CIB's database identity, suspension state or priority override.
 
 ## Extension register
 

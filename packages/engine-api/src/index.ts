@@ -39,6 +39,7 @@ export type {
   EngineCorrelatedChannel,
   EngineCorrelationCriterion,
   EngineDefinitionCapabilities,
+  EngineJobDefinition,
   EngineMessageChannel,
   EngineStartCapability,
   EngineStartTrigger,

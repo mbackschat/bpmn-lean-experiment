@@ -594,6 +594,8 @@ export function capabilitiesJson(capabilities: Capabilities): JsonValue {
       ...(start.schedule === null ? {} : { schedule: resolvedTimerJson(start.schedule) }),
     })),
     correlatedChannels: capabilities.correlatedChannels.map(correlatedChannelJson),
+    jobDefinitions: capabilities.jobDefinitions.map((definition) =>
+      ({ elementId: definition.element, subject: definition.subject, kind: definition.kind })),
     relations: [...capabilities.relations],
   };
 }

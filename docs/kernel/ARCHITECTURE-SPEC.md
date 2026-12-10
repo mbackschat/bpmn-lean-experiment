@@ -97,7 +97,7 @@ Mechanisms across process instances live in one layer, `Kernel.Population`, whic
 
 ### Host interface
 
-The host sees the kernel only through `hostRequirements(program)` (timers, concurrent waits, effect frontier, subscription lifetimes), `definitionCapabilities(program)` (start list and correlation addresses, for the engine API) and `hostView(state)` (open items with input kind, address, deadline and typed detail; effect requests; enabled interactions; occurrence start and end facts). State is opaque to the host apart from its codec. A program the kernel admits but the host cannot schedule is refused before a Workflow starts, with a host refusal code keyed by a `hostRequirements` field.
+The host sees the kernel only through `hostRequirements(program)` (timers, concurrent waits, effect frontier, subscription lifetimes), `definitionCapabilities(program)` (start list, correlation addresses and job definitions, for the engine API) and `hostView(state)` (open items with input kind, address, deadline and typed detail; effect requests; enabled interactions; occurrence start and end facts). State is opaque to the host apart from its codec. A program the kernel admits but the host cannot schedule is refused before a Workflow starts, with a host refusal code keyed by a `hostRequirements` field.
 
 ### Modules and build shape
 
