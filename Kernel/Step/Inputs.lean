@@ -182,9 +182,14 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
   | .suspend | .activate => suspension
 
+/-- An effect result on the open effect it names. A retry cycle moves a failed effect's next run (`EffectDetail.dueMs`),
+which CIB's job executor acquires only once due, so a result before then is refused as a job's early firing is
+(`Feature.Subscriptions.jobDue`). -/
 def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state : State) : Outcome :=
   match item? ctx state input.occurrence (·.effect) with
   | none => .error (.rejected "unknown-effect")
-  | some item => hooks.effectResult ctx item input.outcome state
+  | some item =>
+    if ((item.kind.view.effect.bind (·.dueMs)).any (state.logicalTimeMs < ·)) then .error (.rejected "job-not-due")
+    else hooks.effectResult ctx item input.outcome state
 
 end Kernel.Step

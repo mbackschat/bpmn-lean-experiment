@@ -135,3 +135,26 @@ test("an effect's job under a retry cycle takes its retries and publishes its ne
   assert.deepEqual(effectRuns(effectProgram(["PT1M"]), [1000, 61000]), [[1, 61000], "incident"]);
   assert.deepEqual(effectRuns(effectProgram([]), [1000, 2000]), [[2, null], [1, null]]);
 });
+
+test("an effect's result before its moved run is due is refused as a job's early firing is, and accepted once it is due", () => {
+  // CIB's job executor acquires the effect's job only once due (`DefaultJobRetryCmd` sets its due date), so no result
+  // can exist earlier; the oracle is `jobDue`'s refusal of a Timer or job firing before its due time.
+  const program = effectProgram(["PT1M"]);
+  const answer = (at: number): unknown => {
+    let state: State | null = null;
+    for (const raw of [
+      { kind: "start", instanceId: "I", variables: [] },
+      { kind: "effectResult", occurrence, outcome: { kind: "technicalFailure" }, at: 1000 },
+      { kind: "effectResult", occurrence, outcome: { kind: "success", outputs: [] }, at },
+    ]) {
+      const stimulus = stimulusFromJson({ commandId: "c", ...raw });
+      assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+      const outcome = step(program, state, stimulus.value[1]);
+      if (!outcome.ok) return outcome.failure;
+      state = outcome.value;
+    }
+    return "committed";
+  };
+  assert.deepEqual(answer(60999), { tag: "rejected", code: "job-not-due" });
+  assert.equal(answer(61000), "committed");
+});

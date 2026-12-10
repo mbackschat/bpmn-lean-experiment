@@ -106,6 +106,23 @@ public class CibSevenContinuationJobTest {
     assertEquals("job", waits(result, "Notify").getFirst().get("id").get("role").asText());
   }
 
+  /**
+   * The retry cycle moves the effect's job a minute past its failed run, so a result half way there names a job CIB's
+   * executor cannot acquire yet: the runner rejects it, as the kernel refuses it (`job-not-due`), and runs the job never.
+   */
+  @Test
+  public void rejectsAnEffectResultBeforeItsJobIsDue() throws Exception {
+    var result =
+        run(RESOURCES + "CibSevenContinuationJobTest.early-effect-result.json", CibEffectExecutionSchedule.INCIDENT_REPORT_RETRY_SUCCESS);
+    var early = new ArrayList<String>();
+    for (var observation : result.get("trace")) {
+      if ("charge-succeeds-1-early".equals(observation.path("commandId").asText())) {
+        early.add(observation.get("outcome").asText());
+      }
+    }
+    assertEquals(List.of("rejected"), early);
+  }
+
   private static JsonNode run(String scenario, CibEffectExecutionSchedule schedule) throws Exception {
     try (var runner = CibSevenScenarioRunner.create()) {
       var result = runner.run(ScenarioJson.read(PROJECT_ROOT.resolve(scenario)), PROJECT_ROOT, schedule);

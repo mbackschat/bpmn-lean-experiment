@@ -429,6 +429,11 @@ final class CibSevenCommandExecutor {
     }
     var management = engine.getManagementService();
     var unrun = management.createJobQuery().jobId(job.jobId()).singleResult();
+    // A retry cycle moves a failed run's job (`DefaultJobRetryCmd.java:119`), which CIB's job executor acquires only
+    // once due, so no result for it exists earlier; the kernel refuses one too (`job-not-due`).
+    if (unrun.getDuedate() != null && unrun.getDuedate().after(ClockUtil.getCurrentTime())) {
+      return Execution.of(REJECTED);
+    }
     var initialRetries = unrun.getRetries();
     var first = unrun.getExceptionMessage() == null;
     Long retriesAfterFirstFailure = null;

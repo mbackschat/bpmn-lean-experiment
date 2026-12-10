@@ -137,8 +137,8 @@ export interface Issuer {
  * continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
  * `retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, `null` before the first
  * failure, when the job has `defaultJobRetries` or its retry cycle's (`effectResult` in `feature/work.ts`), and `dueMs`
- * the time its next run is due once a retry cycle moved it (`failedRun`), which only the host reads, to start that run
- * no earlier. `crossedRun` says the input that opened it reached it inside the job of a mark the kernel crosses
+ * the time its next run is due once a retry cycle moved it (`failedRun`): the host starts that run no earlier, and a
+ * result before it is refused (`deliverEffectResult` in `step/inputs.ts`). `crossedRun` says the input that opened it reached it inside the job of a mark the kernel crosses
  * (`crossedRun` in `state/crossing.ts`), whose run its failure fails in CIB; it is never published. Lean's field is
  * required, but here `false` is the absent member, as for `suspension`, since the Temporal host stores committed state
  * whole.

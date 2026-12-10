@@ -120,9 +120,17 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
   return assertNever(action);
 }
 
+/**
+ * Lean's `deliverEffectResult`: an effect result on the open effect it names. A retry cycle moves a failed effect's next
+ * run (`EffectDetail.dueMs`), which CIB's job executor acquires only once due, so a result before then is refused as a
+ * job's early firing is (`jobDue` in `feature/subscriptions.ts`).
+ */
 export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, state: State): Outcome {
   const item = itemOf(ctx, state, input.occurrence, (view) => view.effect);
-  return item === null ? failed(FailureTag.Rejected, "unknown-effect") : hooks.effectResult(ctx, item, input.outcome, state);
+  if (item === null) return failed(FailureTag.Rejected, "unknown-effect");
+  const dueMs = openKindView(item.kind).effect?.dueMs ?? null;
+  if (dueMs !== null && state.logicalTimeMs < dueMs) return failed(FailureTag.Rejected, "job-not-due");
+  return hooks.effectResult(ctx, item, input.outcome, state);
 }
 
 /**

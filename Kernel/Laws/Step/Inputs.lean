@@ -85,7 +85,9 @@ theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} 
     deliverEffectResult hooks ctx data state =
       match item? ctx state data.occurrence (·.effect) with
       | none => .error (.rejected "unknown-effect")
-      | some item => hooks.effectResult ctx item data.outcome state := by
+      | some item =>
+        if ((item.kind.view.effect.bind (·.dueMs)).any (state.logicalTimeMs < ·)) then .error (.rejected "job-not-due")
+        else hooks.effectResult ctx item data.outcome state := by
   unfold deliverEffectResult; rfl
 
 /-- An item one of a Timer firing's three lookups finds is open. -/
@@ -429,6 +431,8 @@ theorem deliverEffectResult_ok {hooks : Hooks} {ctx : Ctx} {data : EffectInput} 
   rw [deliverEffectResult_eq] at ran
   split at ran
   · simp at ran
-  · exact ⟨_, Laws.Hooks.item?_mem ‹_›, Laws.Hooks.item?_view ‹_›, ran⟩
+  · split at ran
+    · simp at ran
+    · exact ⟨_, Laws.Hooks.item?_mem ‹_›, Laws.Hooks.item?_view ‹_›, ran⟩
 
 end Kernel.Laws.Step

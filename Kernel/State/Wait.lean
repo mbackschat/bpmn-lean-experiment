@@ -107,7 +107,8 @@ structure Issuer where
 continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
 `retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, none before the first
 failure, when the job has `defaultJobRetries` or its retry cycle's (`Feature.Work.effectResult`), and `dueMs` the time
-its next run is due once a retry cycle moved it (`failedRun`), which only the host reads, to start that run no earlier.
+its next run is due once a retry cycle moved it (`failedRun`): the host starts that run no earlier, and a result before
+it is refused (`Step.deliverEffectResult`).
 `crossedRun` says the input that opened it reached it inside the job of a mark the kernel crosses (`crossedRun`), whose
 run its failure fails in CIB; it is never published.
 -/
