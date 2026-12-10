@@ -1298,7 +1298,9 @@
                 "keyed": false,
                 "declared": {
                   "family": "delegateExpression",
-                  "text": "${bpmnLeanEffectHandler}"
+                  "text": "${bpmnLeanEffectHandler}",
+                  "topic": null,
+                  "errorDefinitions": []
                 },
                 "delegateRoot": "bpmnLeanEffectHandler",
                 "resultVariable": null,
@@ -1831,7 +1833,9 @@
                 "keyed": false,
                 "declared": {
                   "family": "delegateExpression",
-                  "text": "${bpmnLeanEffectHandler}"
+                  "text": "${bpmnLeanEffectHandler}",
+                  "topic": null,
+                  "errorDefinitions": []
                 },
                 "delegateRoot": "bpmnLeanEffectHandler",
                 "resultVariable": null,

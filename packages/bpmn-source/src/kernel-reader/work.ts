@@ -197,12 +197,22 @@ function receiveWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   } });
 }
 
+/**
+ * Send work. A Send Task declaring a CIB implementation is parsed as a Service Task (`BpmnParse#parseSendTask`,
+ * `BpmnParse.java:2505-2521`), so its declaration and result variable are read as `serviceWork` reads them; without one
+ * CIB reads no result variable, so it stays unread and retained.
+ */
 function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   const message = reference(element, "messageRef", "bpmn:Message");
   const operation = operationOf(ctx, element, message);
+  const serviceLike = declaredImplementation(ctx, element) !== null;
+  const resultVariable = serviceLike ? ctx.attribute(element, "resultVariable") : null;
+  const legacyResultVariable = serviceLike ? ctx.attribute(element, "resultVariableName") : null;
   return ctor("send", { payload: {
     binding: effectBinding(ctx, element),
+    declared: declaredJson(ctx, element),
     delegateRoot: delegateRoot(ctx, element),
+    resultVariable: resultVariable ?? legacyResultVariable,
     fields: fieldInjections(ctx, element),
     recipient: null,
     correlation: [],

@@ -997,7 +997,9 @@ test("a Send Task without an implementation is read as Send work, a declared one
   const p = await program(model(`<bpmn:sendTask id="Plain" messageRef="M"/><bpmn:sendTask id="Delegate" camunda:delegateExpression="\${d}"/>`, `<bpmn:message id="M"/>`));
   assert.deepEqual(element(p, "Plain").activity.payload.work, { send: { payload: {
     binding: { protocol: "##WebService", operation: "" },
+    declared: null,
     delegateRoot: null,
+    resultVariable: null,
     fields: [],
     recipient: null,
     correlation: [],
@@ -1007,7 +1009,7 @@ test("a Send Task without an implementation is read as Send work, a declared one
   } } });
   assert.equal(element(p, "Plain").activity.header.sourceType, "sendTask");
   assert.deepEqual(element(p, "Delegate").activity.payload.work, { service: { payload: {
-    protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${d}", keyed: true, declared: { family: "delegateExpression", text: "\${d}" },
+    protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${d}", keyed: true, declared: { family: "delegateExpression", text: "\${d}", topic: null, errorDefinitions: [] },
     delegateRoot: "d", resultVariable: null, fields: [], taskDefinition: false, properties: [],
   } } });
   // CIB records the tag name as the activity type (`BpmnParse.java:1912`), whichever behaviour performs the task.

@@ -1,7 +1,9 @@
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
+import { valueExpression, valueSource } from "./data.js";
+import { declaredCode } from "./events.js";
 import { classify, content } from "./form.js";
-import { extensionNamespaceOf, optionalId, reference, text } from "./model.js";
+import { ReadRefusal, ReadRefusalCode, extensionNamespaceOf, namespaceOf, optionalId, reference, text } from "./model.js";
 import type { EffectBinding, ReadContext } from "./model.js";
 import type { KernelJson } from "./wire.js";
 
@@ -60,10 +62,66 @@ export function declaredImplementation(ctx: ReadContext, element: ElementRecord)
   return null;
 }
 
-/** The IL's `DeclaredImplementation` of the element, `null` where its declaration names no family. */
+/** The attributes CIB reads on a `camunda:errorEventDefinition` without a namespace (`BpmnParse.java:3369-3374`). */
+const errorDefinitionAttributes: ReadonlySet<string> = new Set(["id", "errorRef", "expression"]);
+/** The ones it reads only `camunda:`-qualified (`BpmnParse.java:1236-1258`, `util/xml/Element.java:130-136`). */
+const qualifiedErrorDefinitionAttributes: ReadonlySet<string> = new Set(["errorCodeVariable", "errorMessageVariable"]);
+
+/**
+ * An external task's `camunda:errorEventDefinition`s (the IL's `ExternalErrorDefinition`), in document order, as
+ * `BpmnParse#parseCamundaErrorEventDefinitions` reads them: the code is the `errorCode` of the root Error whose id is
+ * `errorRef`, or else the `errorRef` text itself, and the `expression` a JUEL value expression. An unqualified
+ * `errorCodeVariable` or `errorMessageVariable`, any other attribute, a child and text CIB ignores, so each is refused
+ * (`reader.unknownAttribute`, `reader.unknownExtension`) rather than dropped.
+ */
+function errorDefinitions(ctx: ReadContext, element: ElementRecord): KernelJson[] {
+  const owner = optionalId(element);
+  const errors = (asElementArray(ctx.definitions.rootElements) ?? []).filter((root) => root.$type === "bpmn:Error");
+  return ctx.extensions(element, "errorEventDefinition").map((definition) => {
+    const namespace = extensionNamespaceOf(definition, ctx.definitions);
+    const qualified = new Map<string, string>();
+    for (const [name, value] of Object.entries(definition)) {
+      if (name.startsWith("$") || name === "xmlns" || name.startsWith("xmlns:") || value === undefined) continue;
+      const colon = name.indexOf(":");
+      const local = name.slice(colon + 1);
+      if (colon < 0 && errorDefinitionAttributes.has(name)) continue;
+      if (colon >= 0 && qualifiedErrorDefinitionAttributes.has(local) && namespaceOf(definition, ctx.definitions, name.slice(0, colon)) === namespace) {
+        qualified.set(local, String(value));
+        continue;
+      }
+      throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, owner, `${String(definition.$type)} ${name}`);
+    }
+    if ((asElementArray(definition.$children) ?? []).length > 0 || (typeof definition.$body === "string" && definition.$body.trim() !== "")) {
+      throw new ReadRefusal(ReadRefusalCode.UnknownExtension, owner, `${String(definition.$type)} content`);
+    }
+    const errorRef = text(definition, "errorRef");
+    const error = errors.find((root) => root.id === errorRef);
+    const expression = text(definition, "expression");
+    return {
+      errorRef,
+      code: errorRef === null ? null : error === undefined ? errorRef : declaredCode(ctx, error),
+      expression: expression === null ? null : valueExpression(expression),
+      codeVariable: qualified.get("errorCodeVariable") ?? null,
+      messageVariable: qualified.get("errorMessageVariable") ?? null,
+    };
+  });
+}
+
+/**
+ * The IL's `DeclaredImplementation` of the element, `null` where its declaration names no family. An external task's
+ * topic is read as CIB's `createParameterValueProvider` reads it, an expression wherever it holds a marker
+ * (`BpmnParse.java:4870-4876`), and its error definitions with it; every other family reads neither.
+ */
 export function declaredJson(ctx: ReadContext, element: ElementRecord): KernelJson {
   const declared = declaredImplementation(ctx, element);
-  return declared === null || declared.family === null || declared.text === null ? null : { family: declared.family, text: declared.text };
+  if (declared === null || declared.family === null || declared.text === null) return null;
+  const external = declared.family === "externalTask";
+  return {
+    family: declared.family,
+    text: declared.text,
+    topic: external ? valueSource(declared.text) : null,
+    errorDefinitions: external ? errorDefinitions(ctx, element) : [],
+  };
 }
 
 /**

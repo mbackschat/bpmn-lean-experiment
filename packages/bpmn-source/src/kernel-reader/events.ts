@@ -201,7 +201,7 @@ function timerExclusive(ctx: ReadContext, definition: ElementRecord): boolean | 
  * Error "matches". A profile selecting `EmptyCodeReading` reads it as pinned CIB parses it, an Error's as the code `""`
  * (`BpmnParse.java:510-513`) and an Escalation's as none (`:547-549`); any other refuses it as unreadable source.
  */
-function declaredCode(ctx: ReadContext, declaration: ElementRecord): string | null {
+export function declaredCode(ctx: ReadContext, declaration: ElementRecord): string | null {
   const attribute = declaration.$type === "bpmn:Error" ? "errorCode" : "escalationCode";
   const code = text(declaration, attribute);
   if (code !== "") return code;

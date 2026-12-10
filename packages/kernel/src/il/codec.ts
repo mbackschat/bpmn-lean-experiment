@@ -412,6 +412,15 @@ const callBinding = inductive<CallBinding>("CallBinding", {
 const formRef = struct<FormRef>("FormRef", { key: string, binding: option(string), version: option(string) });
 const formMetadata = struct<FormMetadata>("FormMetadata", { key: option(valueSource), fields: list(pair(string, string)), ref: option(formRef) });
 
+const declaredImplementation = struct("DeclaredImplementation", {
+  family: members("ImplementationFamily", ImplementationFamily),
+  text: string,
+  topic: option(valueSource),
+  errorDefinitions: list(struct("ExternalErrorDefinition", {
+    errorRef: option(string), code: option(string), expression: option(expression), codeVariable: option(string), messageVariable: option(string),
+  })),
+});
+
 const work = inductive<Work>("Work", {
   [WorkTag.None]: {},
   [WorkTag.Manual]: {},
@@ -436,9 +445,7 @@ const work = inductive<Work>("Work", {
       protocol: string,
       operation: string,
       keyed: bool,
-      declared: option(struct("DeclaredImplementation", {
-        family: members("ImplementationFamily", ImplementationFamily), text: string,
-      })),
+      declared: option(declaredImplementation),
       delegateRoot: option(string),
       resultVariable: option(string),
       fields: list(fieldInjection),
@@ -449,7 +456,9 @@ const work = inductive<Work>("Work", {
   [WorkTag.Send]: {
     payload: struct("SendWork", {
       binding: effectBinding,
+      declared: option(declaredImplementation),
       delegateRoot: option(string),
+      resultVariable: option(string),
       fields: list(fieldInjection),
       recipient: option(valueSource),
       correlation: list(correlationCriterion),

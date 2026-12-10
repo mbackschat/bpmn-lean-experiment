@@ -1816,7 +1816,9 @@
                 "keyed": false,
                 "declared": {
                   "family": "delegateExpression",
-                  "text": "${verifyIdentityDocument}"
+                  "text": "${verifyIdentityDocument}",
+                  "topic": null,
+                  "errorDefinitions": []
                 },
                 "delegateRoot": "verifyIdentityDocument",
                 "resultVariable": null,

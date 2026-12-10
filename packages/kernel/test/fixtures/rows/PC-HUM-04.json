@@ -1536,7 +1536,9 @@
                 "keyed": false,
                 "declared": {
                   "family": "delegateExpression",
-                  "text": "${refundDeposit}"
+                  "text": "${refundDeposit}",
+                  "topic": null,
+                  "errorDefinitions": []
                 },
                 "delegateRoot": "refundDeposit",
                 "resultVariable": null,

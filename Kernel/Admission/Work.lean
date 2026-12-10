@@ -451,13 +451,17 @@ def script (options : ProfileOptions) (work : ScriptWork) : Option String :=
 
 /-- A declared implementation's text, which OD1 makes the opaque handler key: one Java's `trim` leaves empty names no
 handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when it
-runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; a topic written as
-an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`, `StringUtil.java:58-61`), a routing the host does
-not model, a forward-compatible restriction. -/
+runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; an external task
+whose topic is not the literal its text keys, an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`,
+`:4870-4876`), a routing the host does not model, a forward-compatible restriction; and an external task's error
+definitions, which CIB evaluates on the worker's completion and failure (`ExternalTaskEntity.java:519-545`), a raise the
+effect contract does not carry until H1. -/
 def declaredImplementation (bounds : Bounds) (declared : DeclaredImplementation) : Option String :=
   if declared.text.toList.all (· ≤ ' ') then some "work.service.blankImplementation"
   else if declared.text.utf8ByteSize > bounds.textBytes then some "work.service.implementationTooLong"
-  else if declared.family == .externalTask && sourceExpression declared.text then some "work.service.topicExpression"
+  else if declared.family == .externalTask && (declared.topic.bind (·.literal?)) != some declared.text then
+    some "work.service.topicExpression"
+  else if !declared.errorDefinitions.isEmpty then some "work.service.externalErrorDefinition"
   else none
 
 /-- A declared implementation's `camunda:properties`, read only by an external task's worker. -/

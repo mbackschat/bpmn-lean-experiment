@@ -142,18 +142,64 @@ test("camunda:resultVariableName names the result variable only where camunda:re
 
 test("a declared implementation no binding matches reads as its family's protocol keyed by its exact text (OD1)", async () => {
   const protocol = (family: string): string => `urn:bpmn-lean:effect-protocol:camunda-${family}-v1`;
+  const declared = (family: string, text: string, topic: unknown = null) => ({ family, text, topic, errorDefinitions: [] });
   const cases: ReadonlyArray<readonly [string, unknown]> = [
     [`implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="\${noSuchHandler}"`,
-      [protocol("delegate-expression"), "${noSuchHandler}", { family: "delegateExpression", text: "${noSuchHandler}" }]],
-    [`camunda:class="org.example.Notify"`, [protocol("class"), "org.example.Notify", { family: "javaClass", text: "org.example.Notify" }]],
+      [protocol("delegate-expression"), "${noSuchHandler}", declared("delegateExpression", "${noSuchHandler}")]],
+    [`camunda:class="org.example.Notify"`, [protocol("class"), "org.example.Notify", declared("javaClass", "org.example.Notify")]],
     [`camunda:expression=" #{notifier.send()} "`,
-      [protocol("expression"), " #{notifier.send()} ", { family: "expression", text: " #{notifier.send()} " }]],
-    [`camunda:type="External" camunda:topic="invoices"`, [protocol("external-task"), "invoices", { family: "externalTask", text: "invoices" }]],
+      [protocol("expression"), " #{notifier.send()} ", declared("expression", " #{notifier.send()} ")]],
+    [`camunda:type="External" camunda:topic="invoices"`,
+      [protocol("external-task"), "invoices", declared("externalTask", "invoices", { literal: { value: "invoices" } })]],
   ];
   for (const [declared, expected] of cases) {
     const work = await workOf(`<bpmn:serviceTask id="U" ${declared}/>`);
     assert.deepEqual([work.service.payload.protocol, work.service.payload.operation, work.service.payload.declared], expected, declared);
   }
+});
+
+test("an external task's topic is a value source: CIB makes an expression of any text with a marker, not only a leading one", async () => {
+  const topicOf = async (topic: string): Promise<Json> =>
+    (await workOf(`<bpmn:serviceTask id="U" camunda:type="external" camunda:topic="${topic}"/>`)).service.payload.declared.topic;
+  assert.deepEqual(await topicOf("invoices"), { literal: { value: "invoices" } });
+  for (const topic of ["\${route}", "orders-\${kind}", " #{route}"]) assert.deepEqual(Object.keys(await topicOf(topic)), ["expression"], topic);
+});
+
+/** An external Service Task holding the extension elements `extensions`. */
+const externalTask = (extensions: string, declared = `camunda:type="external" camunda:topic="invoices"`): string =>
+  `<bpmn:serviceTask id="U" ${declared}><bpmn:extensionElements>${extensions}</bpmn:extensionElements></bpmn:serviceTask>`;
+
+test("an external task's camunda:errorEventDefinitions are carried in order, the code resolved as CIB resolves it", async () => {
+  const result = await readOf(externalTask(`<camunda:errorEventDefinition id="E1" errorRef="Err" expression="\${failed}"
+    camunda:errorCodeVariable="code" camunda:errorMessageVariable="message"/>
+    <camunda:errorEventDefinition id="E2" errorRef="NoSuchError"/><camunda:errorEventDefinition id="E3" expression="\${x}"/>`)
+    .replace(`<bpmn:serviceTask`, `</bpmn:process><bpmn:error id="Err" errorCode="E-42"/><bpmn:process id="Q" isExecutable="false"><bpmn:serviceTask`));
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+  const work = program.elements.find((entry: Json) => entry.activity?.header.id === "U")?.activity.payload.work;
+  assert.ok(work !== undefined, JSON.stringify(program.elements).slice(0, 300));
+  const [first, second, third] = work.service.payload.declared.errorDefinitions;
+  assert.deepEqual([first.errorRef, first.code, Object.keys(first.expression), first.codeVariable, first.messageVariable],
+    ["Err", "E-42", ["variable"], "code", "message"]);
+  assert.deepEqual(second, { errorRef: "NoSuchError", code: "NoSuchError", expression: null, codeVariable: null, messageVariable: null });
+  assert.deepEqual([third.errorRef, third.code], [null, null]);
+  assert.deepEqual(program.retainedExtensions, []);
+});
+
+test("an errorEventDefinition attribute CIB does not read is refused, and beside another family the element stays retained", async () => {
+  const unqualified = await readOf(externalTask(`<camunda:errorEventDefinition id="E1" errorRef="Err" errorCodeVariable="code"/>`));
+  assert.deepEqual(unqualified.kind === "refused" ? unqualified.code : unqualified.kind, "reader.unknownAttribute");
+  const javaClass = await readOf(externalTask(`<camunda:errorEventDefinition id="E1" errorRef="Err"/>`, `camunda:class="org.example.Notify"`));
+  assert.equal(javaClass.kind, "read", JSON.stringify(javaClass));
+  const program = (javaClass as Extract<typeof javaClass, { kind: "read" }>).program as Json;
+  assert.deepEqual(program.retainedExtensions.map((entry: Json) => entry.name.localName), ["errorEventDefinition"]);
+});
+
+test("a Send Task carries its declared implementation and its result variable, as CIB's service-like parse reads them", async () => {
+  const send = await workOf(`<bpmn:sendTask id="U" camunda:expression="\${mailer.send()}" camunda:resultVariableName="receipt"/>`);
+  assert.deepEqual([send.send.payload.resultVariable, send.send.payload.declared.family], ["receipt", "expression"]);
+  const external = await workOf(`<bpmn:sendTask id="U" camunda:type="external" camunda:topic="mails"/>`);
+  assert.deepEqual([external.send.payload.resultVariable, external.send.payload.declared.topic], [null, { literal: { value: "mails" } }]);
 });
 
 test("a Call carries each nonempty business key in order, and reads an empty one as the ordinary copy CIB reads", async () => {

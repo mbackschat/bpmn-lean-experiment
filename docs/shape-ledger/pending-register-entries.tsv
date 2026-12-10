@@ -1,3 +1,2 @@
 tag	stage	items	decision
 H3	H3	deleteProcessInstance(s) with skipSubprocesses=true (CoreExecution.skipSubprocesses): called instances left without their caller, refused at the engine API	Stage S decisions, excluded or classified: the entry lands with H3's instance deletion
-S12	S	legacy camunda:formProperty (id, name, type, expression, variable, default, readable, writable, required) and the fox-namespace failedJobRetryTimeCycle: classified, no IL field, no alias	Stage S decision S12: the entry lands with S12

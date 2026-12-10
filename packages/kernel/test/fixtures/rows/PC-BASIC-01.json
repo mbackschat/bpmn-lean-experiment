@@ -1268,7 +1268,9 @@
                 "keyed": false,
                 "declared": {
                   "family": "delegateExpression",
-                  "text": "${reserveEquipment}"
+                  "text": "${reserveEquipment}",
+                  "topic": null,
+                  "errorDefinitions": []
                 },
                 "delegateRoot": "reserveEquipment",
                 "resultVariable": null,

@@ -71,11 +71,32 @@ inductive ImplementationFamily where
   | expression
   deriving DecidableEq
 
+/-- One `camunda:errorEventDefinition` of an external task (`BpmnParse#parseCamundaErrorEventDefinitions`,
+`BpmnParse.java:3365-3386`), which CIB evaluates when the task completes or fails and, on `true`, raises as a BPMN Error
+(`ExternalTaskEntity.java:519-545`): its `errorRef` as written, `none` when absent, for which CIB skips the definition;
+its `code`, the `errorCode` of the Error with that id, or else the `errorRef` text itself, as CIB resolves it; its
+`expression`, `none` when absent, which never matches; and its `camunda:`-qualified `errorCodeVariable` and
+`errorMessageVariable`. Admission refuses every one (`work.service.externalErrorDefinition`) until H1. -/
+-- guard-exception(19): refused whole with its holder (`work.service.externalErrorDefinition`), so no field is read.
+structure ExternalErrorDefinition where
+  errorRef : Option String
+  code : Option String
+  expression : Option Expression
+  codeVariable : Option String := none
+  messageVariable : Option String := none
+
 /-- A declared CIB implementation: its family and the exact text that names it, the attribute's own or, for an external
-task, its `camunda:topic` (OD1). -/
+task, its `camunda:topic` (OD1). For an external task, `topic` is that topic as CIB reads it: CIB makes an expression of
+every topic (`BpmnParse#parseTopic`, `createParameterValueProvider`, `BpmnParse.java:4870-4876`), so a text with an
+expression marker anywhere is an `expression` evaluated per execution, which admission refuses
+(`work.service.topicExpression`) until admitted, and any other one a `literal` equal to `text`, the handler key; and
+`errorDefinitions` are its `camunda:errorEventDefinition`s, which CIB reads for no other family. Both stay empty for every
+other family. -/
 structure DeclaredImplementation where
   family : ImplementationFamily
   text : String
+  topic : Option ValueSource := none
+  errorDefinitions : List ExternalErrorDefinition := []
 
 /-- `(protocol, operation)` is the effect descriptor: an overlay's or built-in binding's, or else the family's protocol
 and the declared text (OD1), which `keyed` marks and admission admits only under `ImplementationKeys.opaque`. `declared`
@@ -99,11 +120,17 @@ structure ServiceWork where
   taskDefinition : Bool := false
   properties : List ExtensionProperty := []
 
+/-- A Send Task. CIB parses one that declares a CIB implementation as a Service Task (`BpmnParse#parseSendTask`,
+`BpmnParse.java:2505-2521`), so it carries that implementation (`declared`) and the `camunda:resultVariable` (or
+`resultVariableName`) its `camunda:expression`'s value is written to, as `ServiceWork` does; admission refuses the
+Send Task whole (`work.send`). -/
 -- guard-exception(19): a Send Task is refused whole (`work.send`), so only admission's `delegateRoot` check reads one.
 structure SendWork where
   binding : EffectBinding
+  declared : Option DeclaredImplementation := none
   /-- As `ServiceWork.delegateRoot`. -/
   delegateRoot : Option String := none
+  resultVariable : Option String := none
   fields : List FieldInjection := []
   recipient : Option ValueSource := none
   correlation : List CorrelationCriterion := []

@@ -1710,7 +1710,9 @@
                 "keyed": false,
                 "declared": {
                   "family": "delegateExpression",
-                  "text": "${orderLaptop}"
+                  "text": "${orderLaptop}",
+                  "topic": null,
+                  "errorDefinitions": []
                 },
                 "delegateRoot": "orderLaptop",
                 "resultVariable": null,

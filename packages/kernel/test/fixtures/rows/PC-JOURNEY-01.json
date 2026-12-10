@@ -1513,7 +1513,9 @@
                 "keyed": false,
                 "declared": {
                   "family": "delegateExpression",
-                  "text": "${bpmnLeanEffectHandler}"
+                  "text": "${bpmnLeanEffectHandler}",
+                  "topic": null,
+                  "errorDefinitions": []
                 },
                 "delegateRoot": "bpmnLeanEffectHandler",
                 "resultVariable": null,
@@ -1567,7 +1569,14 @@
                   "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
                   "operation": "urn:bpmn-lean:effect-operation:probe-v1"
                 },
+                "declared": {
+                  "family": "delegateExpression",
+                  "text": "${bpmnLeanEffectHandler}",
+                  "topic": null,
+                  "errorDefinitions": []
+                },
                 "delegateRoot": "bpmnLeanEffectHandler",
+                "resultVariable": null,
                 "fields": [],
                 "recipient": null,
                 "correlation": [],

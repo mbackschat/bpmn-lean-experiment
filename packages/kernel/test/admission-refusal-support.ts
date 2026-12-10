@@ -134,7 +134,7 @@ export const callWork = (over: Json = {}): Json => {
   };
 };
 
-export const sendWork = (): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, delegateRoot: null, fields: [], recipient: null, correlation: [], messageRef: null, operationRef: null, properties: [] } } });
+export const sendWork = (over: Json = {}): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, declared: null, delegateRoot: null, resultVariable: null, fields: [], recipient: null, correlation: [], messageRef: null, operationRef: null, properties: [], ...over } } });
 export const scriptWork = (over: Json = {}): Json =>
   ({ script: { payload: { format: "js", source: "1", resultVariable: null, resource: null, ...over } } });
 export const ruleWork = (over: Json = {}): Json =>

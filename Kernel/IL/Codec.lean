@@ -40,7 +40,7 @@ deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelCompu
   ParameterNode, MappingSource, Mapping, VariableCopy, QName, CycleDialect,
   TimerSchedule, TimerTrigger, ItemRef, CorrelationCriterion, MessageTrigger, DataStoreRef, ItemDecl, SignalTrigger, ConditionTrigger, ErrorTrigger,
   EscalationTrigger, UnlistedTrigger, Trigger, Subscription, EventEnvelope, Boundary, EffectBinding, ExecutionListener, FieldInjection, ExtensionProperty, MessageThrow, SignalThrow, ErrorThrow,
-  EscalationThrow, CompensationThrow, UnlistedThrow, Throw, FormRef, FormMetadata, UserWork, ReceiveWork, ImplementationFamily, DeclaredImplementation, ServiceWork, SendWork, ScriptWork, CallBinding,
+  EscalationThrow, CompensationThrow, UnlistedThrow, Throw, FormRef, FormMetadata, UserWork, ReceiveWork, ImplementationFamily, ExternalErrorDefinition, DeclaredImplementation, ServiceWork, SendWork, ScriptWork, CallBinding,
   DecisionResultMapping, RuleWork, CallWork, Work, MultiInstanceMode, InstanceCount, MultiInstanceBehavior, ComplexBehavior, MultiInstance,
   StandardLoop, AssociationContainer, CompensationAssociation, Envelope, ActivityPayload, TransactionMethod, TransactionScope, ScopeKind, ScopePayload, Placement, EventRole,
   EventPayload, EventGatewayInstantiation, GatewayKind, GatewayPayload, StartPayload, DefinitionRef, ElementOrigin, Header, Element,

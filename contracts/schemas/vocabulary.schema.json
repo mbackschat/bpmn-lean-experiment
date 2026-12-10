@@ -912,6 +912,7 @@
         "work.script.sourceExpression",
         "work.send",
         "work.service.blankImplementation",
+        "work.service.externalErrorDefinition",
         "work.service.externalProperties",
         "work.service.implementationTooLong",
         "work.service.resultVariable",

@@ -1266,7 +1266,9 @@
                   "protocol": "##WebService",
                   "operation": ""
                 },
+                "declared": null,
                 "delegateRoot": null,
+                "resultVariable": null,
                 "fields": [],
                 "recipient": null,
                 "correlation": [],

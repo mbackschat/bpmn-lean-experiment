@@ -185,6 +185,12 @@ const service = (fields: Json): Json => {
   const work = serviceWork() as { service: { payload: Json } };
   return { service: { payload: { ...work.service.payload, ...fields } } };
 };
+/**
+ * A declared implementation of `family` named by `text`; an external task's topic is `text` read as a literal unless
+ * `extra` gives it, as the reader reads a topic without an expression marker.
+ */
+const declaring = (family: string, text: string, extra: Json = {}): Json =>
+  ({ family, text, topic: family === "externalTask" ? { literal: { value: text } } : null, errorDefinitions: [], ...extra });
 
 const rows: readonly Row[] = [
   {
@@ -627,41 +633,51 @@ const rows: readonly Row[] = [
     control: (program) => withOptions(withTask(serviceWork())(program), { configuredTask: "refused" }),
   },
   ...([
-    ["work.service.blankImplementation", "a Service Task whose class Java's trim leaves empty", { family: "javaClass", text: " \t" }],
+    ["work.service.blankImplementation", "a Service Task whose class Java's trim leaves empty", declaring("javaClass", " \t")],
     ["work.service.implementationTooLong", "a Service Task whose delegate expression exceeds the text bound",
-      { family: "delegateExpression", text: `\${${"h".repeat(1022)}}` }],
-    ["work.service.topicExpression", "an external Service Task whose topic is an expression", { family: "externalTask", text: " ${topic}" }],
+      declaring("delegateExpression", `\${${"h".repeat(1022)}}`)],
+    ["work.service.topicExpression", "an external Service Task whose topic is an expression",
+      declaring("externalTask", " ${topic}", { topic: { expression: { body: { variable: { name: "topic" } } } } })],
+    // CIB makes an expression of every topic (`BpmnParse.java:4870-4876`), so a marker inside the text evaluates too.
+    ["work.service.topicExpression", "an external Service Task whose topic composes text and an expression",
+      declaring("externalTask", "orders-${kind}", { topic: { expression: { body: { variable: { name: "kind" } } } } })],
+    ["work.service.topicExpression", "an external Service Task without its topic's reading",
+      declaring("externalTask", "invoices", { topic: null })],
+    ["work.service.externalErrorDefinition", "an external Service Task with a camunda:errorEventDefinition",
+      declaring("externalTask", "invoices", { errorDefinitions: [
+        { errorRef: "Err", code: "E-42", expression: { literal: { value: { kind: "boolean", value: true } } }, codeVariable: null, messageVariable: null },
+      ] })],
   ] as const).map(([code, description, declared]): Row => ({
     code, description,
     mutate: withTask(service({ declared })),
-    control: withTask(service({ declared: { family: declared.family, text: "invoices" } })),
+    control: withTask(service({ declared: declaring(declared["family"] as string, "invoices") })),
   })),
   {
     code: "work.service.unboundImplementation",
     description: "a Service Task its declared class keys, under a profile that selects no handler keys",
-    mutate: withTask(service({ keyed: true, declared: { family: "javaClass", text: "org.example.Notify" } })),
-    control: (program) => withOptions(withTask(service({ keyed: true, declared: { family: "javaClass", text: "org.example.Notify" } }))(program),
+    mutate: withTask(service({ keyed: true, declared: declaring("javaClass", "org.example.Notify") })),
+    control: (program) => withOptions(withTask(service({ keyed: true, declared: declaring("javaClass", "org.example.Notify") }))(program),
       { implementationKeys: "opaque" }),
   },
   {
     code: "work.service.resultVariable",
     description: "a Service Task writing its delegate's result to a variable, which CIB refuses beside a delegate expression",
-    mutate: withTask(service({ declared: { family: "delegateExpression", text: "${notifier}" }, resultVariable: "r" })),
-    control: withTask(service({ declared: { family: "expression", text: "${calc.total()}" }, resultVariable: "r" })),
+    mutate: withTask(service({ declared: declaring("delegateExpression", "${notifier}"), resultVariable: "r" })),
+    control: withTask(service({ declared: declaring("expression", "${calc.total()}"), resultVariable: "r" })),
   },
   // CIB hands `camunda:properties` only to an external task's worker (`BpmnParse.java:2553-2561`); beside any other
   // family it reads them nowhere, so they are admitted there and run nothing.
   ...(["javaClass", "delegateExpression", "expression"] as const).map((family): Row => ({
     code: "work.service.externalProperties",
     description: `an external Service Task with camunda:properties, against a ${family} one with the same properties`,
-    mutate: withTask(service({ declared: { family: "externalTask", text: "invoices" }, properties: [{ name: "k", value: "v" }] })),
-    control: withTask(service({ declared: { family, text: "${notifier}" }, properties: [{ name: "k", value: "v" }, { name: "k", value: null }] })),
+    mutate: withTask(service({ declared: declaring("externalTask", "invoices"), properties: [{ name: "k", value: "v" }] })),
+    control: withTask(service({ declared: declaring(family, "${notifier}"), properties: [{ name: "k", value: "v" }, { name: "k", value: null }] })),
   })),
   {
     code: "work.service.externalProperties",
     description: "an external Service Task with one camunda:property, against one with none",
-    mutate: withTask(service({ declared: { family: "externalTask", text: "invoices" }, properties: [{ name: null, value: null }] })),
-    control: withTask(service({ declared: { family: "externalTask", text: "invoices" } })),
+    mutate: withTask(service({ declared: declaring("externalTask", "invoices"), properties: [{ name: null, value: null }] })),
+    control: withTask(service({ declared: declaring("externalTask", "invoices") })),
   },
   {
     code: "work.field",
@@ -670,6 +686,9 @@ const rows: readonly Row[] = [
     control: withTask(service({})),
   },
   { code: "work.send", description: "a Send Task", mutate: withTask(sendWork()) },
+  // The IL carries a service-like Send Task's declared implementation and result variable (`BpmnParse.java:2505-2521`).
+  { code: "work.send", description: "a Send Task writing its expression's value to a result variable",
+    mutate: withTask(sendWork({ declared: declaring("expression", "${mailer.send()}"), resultVariable: "receipt" })) },
   {
     code: "work.script", description: "a Script Task under the standards reading",
     mutate: withTask(scriptWork()),

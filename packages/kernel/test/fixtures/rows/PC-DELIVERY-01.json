@@ -1360,7 +1360,9 @@
                 "keyed": false,
                 "declared": {
                   "family": "delegateExpression",
-                  "text": "${invoiceValidator}"
+                  "text": "${invoiceValidator}",
+                  "topic": null,
+                  "errorDefinitions": []
                 },
                 "delegateRoot": "invoiceValidator",
                 "resultVariable": null,

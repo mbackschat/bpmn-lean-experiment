@@ -1458,7 +1458,9 @@
                 "keyed": false,
                 "declared": {
                   "family": "delegateExpression",
-                  "text": "${recordClaim}"
+                  "text": "${recordClaim}",
+                  "topic": null,
+                  "errorDefinitions": []
                 },
                 "delegateRoot": "recordClaim",
                 "resultVariable": null,
