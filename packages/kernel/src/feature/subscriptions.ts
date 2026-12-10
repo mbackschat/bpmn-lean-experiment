@@ -115,7 +115,7 @@ import {
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
   messageTriggerChannel, ctxPositionLe, disarm, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
-  ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, successor,
+  ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound, successor,
 } from "../hooks.js";
 import { armed, conditionOf, evaluateItem, fireAll, predicateHolds, resolveContests } from "./subscriptions/conditions.js";
 import { payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
@@ -155,9 +155,11 @@ function resolveName(ctx: Ctx, context: EvalContext, name: ValueSource | null): 
               // dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
               return failed(FailureTag.Unsupported, "message-name-empty");
             case ValueTag.String:
-              if (evaluation.result.value !== "") return committed(evaluation.result.value);
               // dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
-              return failed(FailureTag.Unsupported, "message-name-empty");
+              if (evaluation.result.value === "") return failed(FailureTag.Unsupported, "message-name-empty");
+              // dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
+              if (!nameWithinBound(evaluation.result.value)) return failed(FailureTag.Unsupported, "message-name-bound");
+              return committed(evaluation.result.value);
             case ValueTag.Double:
             case ValueTag.Date:
               // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
@@ -213,9 +215,11 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
                   // dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
                   return failed(FailureTag.Unsupported, "signal-name-empty");
                 case ValueTag.String:
-                  if (evaluation.result.value !== "") return committed({ tag: SignalAddressTag.Named, name: evaluation.result.value });
                   // dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
-                  return failed(FailureTag.Unsupported, "signal-name-empty");
+                  if (evaluation.result.value === "") return failed(FailureTag.Unsupported, "signal-name-empty");
+                  // dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
+                  if (!nameWithinBound(evaluation.result.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
+                  return committed({ tag: SignalAddressTag.Named, name: evaluation.result.value });
                 case ValueTag.Double:
                 case ValueTag.Date:
                   // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)

@@ -484,6 +484,20 @@ export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Resu
 export const defaultJobRetries = 3;
 
 /**
+ * Lean's `publishedNameBytes`: the UTF-8 bytes of a Message or Signal name at most. CIB persists a subscription's name in
+ * `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255) (`activiti.postgres.create.engine.sql:250`), and the Temporal host
+ * publishes every name, bounding a literal one at deployment (CIB-LIM-0142). A name an expression evaluates to past it is
+ * `unsupported` where it is evaluated (`resolveName` and `signalAddress` in `feature/subscriptions.ts`, `thrownAddress`
+ * in `feature/propagation/throws.ts`).
+ */
+export const publishedNameBytes = 255;
+
+/** Lean's `nameWithinBound`: whether the name `text` is within `publishedNameBytes`. */
+export function nameWithinBound(text: string): boolean {
+  return utf8ByteSize(text) <= publishedNameBytes;
+}
+
+/**
  * Lean's `lowered`: one retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure: what one failed
  * run of a job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens
  * at none.

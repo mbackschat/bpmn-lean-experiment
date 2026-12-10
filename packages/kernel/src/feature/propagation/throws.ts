@@ -78,7 +78,7 @@ import {
   requested,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, crossed, crossedRun, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
+  EvaluationTag, clearInside, crossed, crossedRun, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
   type Ctx,
 } from "../../hooks.js";
 
@@ -182,6 +182,8 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
               const result = evaluation.result;
               switch (result.tag) {
                 case ValueTag.String:
+                  // dynamic-only(capacity CIB-LIM-0142): the evaluated name is the run's data.
+                  if (!nameWithinBound(result.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
                   return committed({ tag: SignalAddressTag.Named, name: result.value });
                 case ValueTag.Null:
                   // dynamic-only(interpretation CIB-EXT-0040): the evaluated name is the run's data.

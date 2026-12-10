@@ -55,7 +55,9 @@ def resolveName (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
       match value with
       -- dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
       | .string "" | .null _ => .error (.unsupported "message-name-empty")
-      | .string text => .ok (some text)
+      | .string text =>
+        -- dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
+        if nameWithinBound text then .ok (some text) else .error (.unsupported "message-name-bound")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
@@ -77,7 +79,9 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
       match value with
       -- dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
       | .string "" | .null _ => .error (.unsupported "signal-name-empty")
-      | .string text => .ok (.named text)
+      | .string text =>
+        -- dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
+        if nameWithinBound text then .ok (.named text) else .error (.unsupported "signal-name-bound")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")

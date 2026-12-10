@@ -257,6 +257,16 @@ def Ctx.recordedIssuer (ctx : Ctx) (state : State) (behind : Bool) : Except Fail
 retry cycle sets them (`failedRun`). -/
 def defaultJobRetries : Nat := 3
 
+/-- The UTF-8 bytes of a Message or Signal name at most: CIB persists a subscription's name in
+`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255) (`activiti.postgres.create.engine.sql:250`), and the Temporal host
+publishes every name, bounding a literal one at deployment (CIB-LIM-0142). A name an expression evaluates to past it is
+`unsupported` where it is evaluated (`Feature.Subscriptions.resolveName`, `signalAddress`,
+`Feature.Propagation.Throws.thrownAddress`). -/
+def publishedNameBytes : Nat := 255
+
+/-- Whether the name `text` is within `publishedNameBytes`. -/
+def nameWithinBound (text : String) : Bool := text.utf8ByteSize ≤ publishedNameBytes
+
 /-- One retry fewer than `retries`, CIB's `defaultJobRetries` before a first failure: what one failed run of a job, a
 Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
 def lowered (retries : Option Nat) : Nat := retries.getD defaultJobRetries - 1

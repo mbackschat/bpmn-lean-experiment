@@ -79,7 +79,9 @@ def thrownAddress (ctx : Ctx) (context : EvalContext) (record : SignalThrow) : E
     match ctx.evaluate context body with
     | .value value =>
       match value with
-      | .string text => .ok (.named text)
+      | .string text =>
+        -- dynamic-only(capacity CIB-LIM-0142): the evaluated name is the run's data.
+        if nameWithinBound text then .ok (.named text) else .error (.unsupported "signal-name-bound")
       -- dynamic-only(interpretation CIB-EXT-0040): the evaluated name is the run's data.
       | .null _ => .error (.unsupported "signal-name-null")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
