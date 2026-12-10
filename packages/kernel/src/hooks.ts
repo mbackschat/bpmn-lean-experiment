@@ -528,14 +528,24 @@ export function nameWithinBound(text: string): boolean {
 /**
  * Lean's `incidentCauseUnits`: the UTF-16 code units of an incident's cause at most. CIB keeps a failed job's or external
  * task's message to its first 666 Java `char`s (`StringUtil.java:47,178`, `JobEntity.java:523`,
- * `ExternalTaskEntity.java:67,306`), and the kernel, which cannot cut a text inside a surrogate pair, answers a longer
- * one `unsupported` (`incident-cause-bound`, CIB-LIM-0171) rather than keep a prefix.
+ * `ExternalTaskEntity.java:67,306`).
  */
 export const incidentCauseUnits = 666;
 
-/** Lean's `causeWithinBound`: a JavaScript string's length counts UTF-16 units, as Java's `String.length` does. */
-export function causeWithinBound(text: string): boolean {
-  return text.length <= incidentCauseUnits;
+/**
+ * Lean's `cutCause`: the incident cause `text` cut to the longest prefix of whole characters within `incidentCauseUnits`,
+ * an astral character counting its two UTF-16 units as a JavaScript string's and Java's lengths do. Where CIB's cut
+ * splits a surrogate pair, keeping its first unit, the kernel drops the character, as Lean's text holds only whole
+ * characters (CIB-LIM-0171).
+ */
+export function cutCause(text: string): string {
+  if (text.length <= incidentCauseUnits) return text;
+  let kept = 0;
+  for (const character of text) {
+    if (kept + character.length > incidentCauseUnits) break;
+    kept += character.length;
+  }
+  return text.slice(0, kept);
 }
 
 /**

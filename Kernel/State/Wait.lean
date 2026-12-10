@@ -186,7 +186,7 @@ inductive IncidentSubject where
 
 /-- `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's
 message as its host reported it (`EffectOutcome.technicalFailure`), CIB's incident message, published as the incident's
-`cause` (`Run.incidentFields`) and bounded by `Hooks.causeWithinBound`. -/
+`cause` (`Run.incidentFields`) and cut to CIB's length by `Hooks.cutCause`. -/
 structure IncidentDetail where
   subject : IncidentSubject
   generation : Nat := 1

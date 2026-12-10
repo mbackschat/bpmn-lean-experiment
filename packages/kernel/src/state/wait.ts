@@ -259,7 +259,7 @@ export type IncidentSubject = { readonly tag: IncidentSubjectTag.Effect; readonl
 /**
  * `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's message
  * as its host reported it (`EffectOutcome` technical failure), CIB's incident message, published as the incident's
- * `cause` (`incidentFields` in `run.ts`) and bounded by `causeWithinBound` in `hooks.ts`.
+ * `cause` (`incidentFields` in `run.ts`) and cut to CIB's length by `cutCause` in `hooks.ts`.
  */
 export interface IncidentDetail {
   readonly subject: IncidentSubject;

@@ -280,15 +280,22 @@ def publishedNameCharacters : Nat := 255
 def nameWithinBound (text : String) : Bool := text.length ≤ publishedNameCharacters
 
 /-- The UTF-16 code units of an incident's cause at most: CIB keeps a failed job's or external task's message to its
-first 666 Java `char`s (`StringUtil.java:47,178`, `JobEntity.java:523`, `ExternalTaskEntity.java:67,306`), and the
-kernel, which cannot cut a text inside a surrogate pair, answers a longer one `unsupported` (`incident-cause-bound`,
-CIB-LIM-0171) rather than keep a prefix. -/
+first 666 Java `char`s (`StringUtil.java:47,178`, `JobEntity.java:523`, `ExternalTaskEntity.java:67,306`). -/
 def incidentCauseUnits : Nat := 666
 
-/-- Whether the incident cause `text` is within `incidentCauseUnits`: a character outside the Basic Multilingual Plane
-counts two UTF-16 units, as Java's `String.length` does. -/
-def causeWithinBound (text : String) : Bool :=
-  text.foldl (fun units char => units + if char.val < 0x10000 then 1 else 2) 0 ≤ incidentCauseUnits
+/-- The incident cause `text` cut as CIB cuts it, to the longest prefix of whole characters within `incidentCauseUnits`,
+a character outside the Basic Multilingual Plane counting two UTF-16 units as Java's `String.length` does. Where CIB's
+cut splits a surrogate pair, keeping its first unit, the kernel's text, which holds only whole characters, drops the
+character (CIB-LIM-0171). -/
+def cutCause (text : String) : String :=
+  String.mk (kept text.toList incidentCauseUnits)
+where
+  /-- The leading characters of `chars` whose UTF-16 units fit in `room`. -/
+  kept : List Char → Nat → List Char
+    | [], _ => []
+    | char :: rest, room =>
+      let width := if char.val < 0x10000 then 1 else 2
+      if width ≤ room then char :: kept rest (room - width) else []
 
 /-- One retry fewer than `retries`, the profile's `defaultJobRetries` before a first failure: what one failed run of a
 job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
