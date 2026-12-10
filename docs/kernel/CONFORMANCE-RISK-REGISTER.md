@@ -94,7 +94,6 @@ Status: in progress on branch `risk-analysis` (2026-12-10). The complete invento
 
 ## Open work
 
-- Pre-existing smell: `Kernel.Step` is said to own matching on `Fired`, but guard 1's owner table does not list `Fired`, so nothing enforces it.
 
 - Smell (pre-existing): four value-equality functions (`Value.identical`, `sameKindAndValue`, `Decision.sameValue`, JUEL `valueEquals`) each pay one arm per `Value` case; review whether they share one owner when N6's shape lands.
 
@@ -105,5 +104,4 @@ Status: in progress on branch `risk-analysis` (2026-12-10). The complete invento
 - A completeness guard: a maintained generator that rebuilds the inventory from the shape ledger's denominators and fails when a row has no register family.
 - The start-Event restatement spike (`Fired`'s start clause for non-job items), before the start rows build.
 - A calibration spike choosing the trigger design of an Error-started compensation run, (a) counting Error raises or (b) a fresh-trigger invariant.
-- `scripts/hub-census.ts` decides a type's owner family by its defining file's group, not by guard 1's dispatch owners table, and its guarded-types list lacks `ActivationRole` and `Population.Command`: a census can miss a hub or report a false one.
 - One cold review of the completed register.
