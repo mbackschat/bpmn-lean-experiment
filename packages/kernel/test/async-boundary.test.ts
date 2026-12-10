@@ -418,8 +418,9 @@ function startedWait(json: Json): Json | undefined {
 }
 
 test("a job wait publishes its side and an asyncAfter job's flow, as CIB's job definition and configuration name them", () => {
-  // CIB keeps no arrival flow for an `asyncBefore` job (`MessageJobDeclaration.java:74-81` stores a transition only for
-  // `asyncAfter`), so a `before` job publishes none.
+  // CIB stores an arrival transition only on the `asyncBefore` job of an element also marked `asyncAfter`
+  // (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the runner does not read, so a `before` job
+  // publishes none.
   assert.deepEqual(detailOf(startedWait(program(["Task", "Choice"], { before: true, after: false }))),
     { kind: "job", phase: "before", flow: null, dueMs: 0 });
   assert.deepEqual(detailOf(startedWait(program(["Task", "Choice"], { before: false, after: true }))),

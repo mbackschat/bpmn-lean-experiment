@@ -141,7 +141,8 @@ function userTaskFields(task: UserTaskDetail): Record<string, JsonValue> {
 /**
  * Lean's `Run.jobFields`: a job publishes its side of its element, an `asyncAfter` job its flow, and its due time, as
  * CIB's job definition, handler configuration and due date expose them; its retries and failures are not observed (AD8).
- * A `before` job publishes no flow: CIB keeps no arrival flow for an `asyncBefore` job (`MessageJobDeclaration.java:74-81`).
+ * A `before` job publishes no flow: CIB stores the arrival transition only on the `asyncBefore` job of an element also
+ * marked `asyncAfter` (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the CIB runner does not read.
  */
 function jobFields(job: JobDetail): Record<string, JsonValue> {
   return job.phase.tag === JobPhaseTag.Before
