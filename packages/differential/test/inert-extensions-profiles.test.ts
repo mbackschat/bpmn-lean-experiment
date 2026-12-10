@@ -69,8 +69,6 @@ const misplaced: ReadonlyArray<readonly [description: string, refused: Form, con
   ["a None throw's camunda:properties, which CIB ignores but the table cannot tell from a Message throw's",
     { body: through(`<bpmn:intermediateThrowEvent id="X">${properties}</bpmn:intermediateThrowEvent>`) },
     { body: through(`<bpmn:intermediateThrowEvent id="X"/>`) }],
-  ["a Process's taskPriority, CIB's default priority of its external tasks",
-    { process: `camunda:taskPriority="5"`, body: userTask() }, { body: userTask() }],
   ["a Process's candidateStarterUsers, which CIB authorizes its starters by",
     { process: `camunda:candidateStarterUsers="alice"`, body: userTask() }, { body: userTask() }],
   ["a historyTimeToLive written as an extension element",
@@ -86,6 +84,13 @@ for (const [description, refused, control] of misplaced) {
     }
   });
 }
+
+test("a Process's taskPriority, CIB's default priority of its external tasks, is carried and refused as work.taskPriority under every profile", async () => {
+  // CIB-LIM-0173: the reader carries it in the program's priorities, so it is no longer retained for the inert table.
+  for (const profile of profiles) {
+    assert.deepEqual(await admission({ process: `camunda:taskPriority="5"`, body: userTask() }, profile), { status: "rejected", refusal: "work.taskPriority" }, profile);
+  }
+});
 
 /** A misplaced item on an element type CIB never reads it on, inert there under every profile. */
 const misplacedInert: ReadonlyArray<readonly [description: string, form: Form]> = [
