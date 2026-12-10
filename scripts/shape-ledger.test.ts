@@ -50,7 +50,7 @@ test("a malformed file, an unknown verdict, stage, class, register entry or rule
     "x.tsv:4: denominator d3 in the d4 file",
   ]);
   const gap = rowOf("RuntimeService.createIncidentQuery()");
-  const excluded = rowOf("DecisionEvaluationBuilder.decisionDefinitionTenantId(String)");
+  const excluded = rowOf("ManagementService.suspendBatchById(String)");
   const seeded: Row[] = [
     { ...gap, verdict: "open" },
     { ...gap, stage: "S9" },
