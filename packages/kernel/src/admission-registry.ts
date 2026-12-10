@@ -50,6 +50,7 @@ import {
   type QName,
   type RetainedExtension,
   type SignalTrigger,
+  valueSourceLiteral,
   type Subscription,
   type ThrowView,
   copiedMappings,
@@ -423,16 +424,30 @@ const signalTriggers: Picks<SignalTrigger> = {
 };
 
 /**
- * The Message, Interface, Operation and Signal identifiers the program's subscriptions and Signal throws reference, with
- * repeats: what a host publishes of them beside an occurrence or start waiting on them and in a throw's broadcast. A
- * Message throw's references reach no runtime output, so they are not listed.
+ * Lean's `signalReferences`: what a Signal trigger publishes of its Signal: the referenced identifier, its namespace, and
+ * a literal name, absent ones as `null`.
+ */
+function signalReferences(trigger: SignalTrigger): readonly (string | null)[] {
+  return [trigger.signalRef?.localName ?? null, trigger.signalRef?.namespace ?? null, trigger.name === null ? null : valueSourceLiteral(trigger.name)];
+}
+
+/**
+ * Lean's `publishedReferences`: the Message, Interface, Operation and Signal identifiers, a Signal reference's namespace,
+ * and the literal Message and Signal names the program's subscriptions and Signal throws carry, with repeats: what a host
+ * publishes of them beside an occurrence or start waiting on them and in a throw's broadcast. A Message throw's
+ * references reach no runtime output, so they are not listed; a name an expression evaluates to is bounded where it is
+ * evaluated (`publishedNameBytes` in `hooks.ts`). A pure query: the host applies its own bound to the answer.
  */
 export function publishedReferences(program: Program): readonly string[] {
-  const subscribed = program.elements.flatMap((entry) => [
-    ...sites(program, messages, entry).flatMap(({ trigger }) => [trigger.messageRef, trigger.interfaceRef, trigger.operationRef]),
-    ...sites(program, signalTriggers, entry).map(({ trigger }) => trigger.signalRef?.localName ?? null),
-    thrown(entry)?.[1].signal?.signalRef?.localName ?? null,
-  ]);
+  const subscribed = program.elements.flatMap((entry) => {
+    const thrownSignal = thrown(entry)?.[1].signal ?? null;
+    return [
+      ...sites(program, messages, entry).flatMap(({ trigger }) =>
+        [trigger.messageRef, trigger.interfaceRef, trigger.operationRef, trigger.name === null ? null : valueSourceLiteral(trigger.name)]),
+      ...sites(program, signalTriggers, entry).flatMap(({ trigger }) => signalReferences(trigger)),
+      ...(thrownSignal === null ? [] : signalReferences(thrownSignal)),
+    ];
+  });
   return subscribed.filter((id): id is string => id !== null);
 }
 

@@ -85,7 +85,7 @@ import { compactRegistryWith, deploymentSummary, emptyCompactRegistry, registerS
 import { signalStartReceivers } from "./population/signals.js";
 import { EvaluationTag } from "./hooks.js";
 import { hooks } from "./registry.js";
-import { admit, admitAll, admitLocated, checkSequence, type AdmissionRefusal } from "./admission-registry.js";
+import { admit, admitAll, admitLocated, checkSequence, publishedReferences, type AdmissionRefusal } from "./admission-registry.js";
 import { arrayField, field, nullable, referenceJson, requiredString, stimulusOf } from "./run/wire.js";
 import {
   definitionRefFromJson, deploymentSourceFromJson, failureText, harnessRecorded, populationResultJson, receiverJson, stimuliOfPopulation,
@@ -757,6 +757,7 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
   admitAll: (fixture) => admitAllAnswer(fixture),
   rootStarts: (fixture) => rootStarts(onlyProgram(fixturePrograms(fixture))).map(([publicId, own]) => [publicId, own]),
   refusesSignalVariables: (fixture) => refusesSignalVariables(onlyProgram(fixturePrograms(fixture))),
+  publishedReferences: (fixture) => [...publishedReferences(onlyProgram(fixturePrograms(fixture)))],
   registerSummary: (fixture, input) => registrations(fixturePrograms(fixture), arrayField(input, "deploymentIds", "fixture"),
     nullableAt(input, "projected", boolFlag) ?? false),
   definitionCapabilities: (fixture) => capabilitiesJson(definitionCapabilities(onlyProgram(fixturePrograms(fixture)))),
