@@ -400,7 +400,7 @@ final class CibSevenOpenWaitProjector {
               instance, occurrences, projection, job, definition.getJobConfiguration(), elementId, executable, handle);
           case CROSSED -> {
             // A crossed mark's job whose release failed stands as CIB keeps it (CIB-EXT-0026): its job wait, or its
-            // incident once its retries are spent; the kernel answered that input `unsupported` (CIB-LIM-0145).
+            // incident once its retries are spent, where the kernel failed the effect on its own wait (CIB-EXT-0049).
             // `crossedJobs` releases no such job again.
             if (job.getExceptionMessage() == null) {
               throw new IllegalStateException("Unreleased asynchronous continuation at " + elementId

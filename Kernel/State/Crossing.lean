@@ -6,9 +6,8 @@ public import Kernel.State
 
 The `asyncBefore` and `asyncAfter` marks no job stands for (`marks`), whether an occurrence begins behind its own
 (`behind`) and whether the input in progress crossed one (`crossed`), which the kernel reads where a failure or an issuer
-meets such a boundary (`Kernel.Step.deferred`, `Kernel.Ctx.recordedIssuer`), where a Signal is thrown
-(`Kernel.Feature.Propagation.Throws.throwSignal`) and where an effect records whether it runs nested in a job's run
-(`Kernel.Ctx.nestedInJob`). Part of the State layer, above `Kernel.State`; `Kernel.Hooks` re-exports it. Under every
+meets such a boundary (`Kernel.Step.deferred`, `Kernel.Ctx.recordedIssuer`) and where a Signal is thrown
+(`Kernel.Feature.Propagation.Throws.throwSignal`). Part of the State layer, above `Kernel.State`; `Kernel.Hooks` re-exports it. Under every
 profile the only such mark an admitted program carries is an effect host's `asyncBefore`
 (`Laws.AdmissionRegistry.effectHostMarked_of_admit`), and under `BranchSchedule.orderInvariant` none
 (`Laws.AdmissionRegistry.unmarked_of_admit`).
@@ -66,7 +65,7 @@ def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=
 /-- Whether the occurrence `key` runs past an `asyncBefore` boundary of its own that no job of the kernel stands for: in
 an admitted program an effect host's, its own or its loop's, whose effect's wait stands for CIB's job (CIB-EXT-0001).
 An effect it opens records no issuer (`Ctx.recordedIssuer`), as CIB's job runs unauthenticated
-(`ExecuteJobsCmd.java:92-101`), and its failure is its job's own (`Ctx.nestedInJob`). -/
+(`ExecuteJobsCmd.java:92-101`). -/
 def behind (program : Program) (key : OccurrenceKey) : Bool :=
   (boundaryMarks program key).before
 

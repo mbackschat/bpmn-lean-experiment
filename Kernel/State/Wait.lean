@@ -123,8 +123,7 @@ continuation in the command that reached it (CIB-OP-0002), while the kernel comm
 failure, when the job has `defaultJobRetries` or its retry cycle's (`Feature.Work.effectResult`), and `dueMs` the time
 its next run is due once a retry cycle moved it (`failedRun`): the host starts that run no earlier, and a result before
 it is refused (`Step.deliverEffectResult`).
-`inJob` says the input that opened it ran it nested in a job's run (`Ctx.nestedInJob`), whose run its failure fails in
-CIB; it is never published. `suspension` is whether its job or external task is suspended, as CIB keeps a suspension
+`suspension` is whether its job or external task is suspended, as CIB keeps a suspension
 state on both (`JobEntity`, `ExternalTaskEntity`).
 -/
 structure EffectDetail where
@@ -136,7 +135,6 @@ structure EffectDetail where
   issuer : Option Issuer := none
   retries : Option Nat := none
   dueMs : Option Nat := none
-  inJob : Bool := false
   suspension : SuspensionState := .active
   /-- The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), `none` until
   admission admits a priority (`job.priority`, S15). -/

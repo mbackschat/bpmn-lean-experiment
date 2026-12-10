@@ -96,8 +96,8 @@ public class CibSevenContinuationJobTest {
 
   /**
    * The body's job runs both instances' delegates; the second's technical failure fails the job, which CIB records
-   * (CIB-EXT-0026): the job stands after its failed run, one retry fewer, where the kernel answers the failure
-   * `unsupported` (CIB-LIM-0145).
+   * (CIB-EXT-0026): the job stands after its failed run, one retry fewer, where the kernel keeps the second instance's
+   * effect wait, one retry fewer (CIB-EXT-0049).
    */
   @Test
   public void failsABodysJobWhenADelegateItsRunReachesFails() throws Exception {

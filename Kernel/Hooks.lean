@@ -240,10 +240,6 @@ structure Ctx where
   its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
   parkedRuns : ParkedIndex := ∅
-  /-- `Step`: whether CIB runs the input's closure inside a job's run (`Step.step`): a firing of a job or a Timer, or
-  an effect result whose effect's own job, or the job it ran nested in, runs its continuation. Only `Ctx.nestedInJob`
-  reads it. -/
-  inJob : Bool := false
 
 /-- The issuer an effect or a thrown Signal's intent records (`EffectDetail.issuer`, `BroadcastIntent.issuer`): the
 running input's, or `none` when `behind` says its own unit runs past a transaction boundary (an `asyncBefore` on the
@@ -259,14 +255,6 @@ def Ctx.recordedIssuer (ctx : Ctx) (state : State) (behind : Bool) : Except Fail
     -- dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the unit depends on the run's data and order
     else if crossed ctx.program state then .error (.unsupported "issuer-after-async-boundary")
     else .ok (some issuer)
-
-/-- Whether CIB runs the occurrence `key`, which the input in progress reaches, synchronously nested in a job's run: the
-input runs inside one (`Ctx.inJob`) and the occurrence has no job boundary of its own (`behind`). A synchronous failure
-there fails that job in CIB, its retries and incident the job's (`ExecuteJobHelper.java:56-64`), and the kernel, which
-committed the job's run up to the effect's wait, cannot restore the job's pre-state, so an effect records it
-(`EffectDetail.inJob`) and its technical failure is `unsupported` (`job.synchronousEffect`, CIB-LIM-0145). -/
-def Ctx.nestedInJob (ctx : Ctx) (key : OccurrenceKey) : Bool :=
-  ctx.inJob && !behind ctx.program key
 
 /-- The characters (Unicode code points) of a Message or Signal name, or a Signal reference's namespace, at most: CIB
 persists a subscription's name in `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255)

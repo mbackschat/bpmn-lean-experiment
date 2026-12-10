@@ -145,10 +145,7 @@ export interface Issuer {
  * `retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, `null` before the first
  * failure, when the job has the profile's `defaultJobRetries` or its retry cycle's (`effectResult` in `feature/work.ts`), and `dueMs`
  * the time its next run is due once a retry cycle moved it (`failedRun`): the host starts that run no earlier, and a
- * result before it is refused (`deliverEffectResult` in `step/inputs.ts`). `inJob` says the input that opened it ran it
- * nested in a job's run (`ctxNestedInJob` in `hooks.ts`), whose run its failure fails in CIB; it is never published.
- * Lean's field is required, but here `false` is the absent member, as for `suspension`, since the Temporal host stores
- * committed state whole. `suspension` is whether its job or external task is suspended, as CIB keeps a suspension state on both
+ * result before it is refused (`deliverEffectResult` in `step/inputs.ts`). `suspension` is whether its job or external task is suspended, as CIB keeps a suspension state on both
  * (`JobEntity`, `ExternalTaskEntity`), absent when active (`suspensionOf`).
  */
 export interface EffectDetail {
@@ -160,18 +157,12 @@ export interface EffectDetail {
   readonly issuer: Issuer | null;
   readonly retries: number | null;
   readonly dueMs: number | null;
-  readonly inJob?: true;
   readonly suspension?: StoredSuspension;
   /**
    * The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), the decimal text of a
    * Java `long`, absent until admission admits a priority (`job.priority`, S15).
    */
   readonly priority?: string;
-}
-
-/** The `inJob` member an effect's record stores: `true`, or absent for `false` (`EffectDetail`). */
-export function inJobMember(inJob: boolean): { readonly inJob?: true } {
-  return inJob ? { inJob: true } : {};
 }
 
 /**

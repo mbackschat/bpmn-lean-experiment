@@ -726,9 +726,9 @@ theorem registered_dequeued {ctx : Ctx}
 
 /-- The context `Step.step` hands every hook answers the queries as `Step`'s does (`StepQueries`), so the statements
 that read it hold of every hook call `Step` makes. -/
-theorem stepQueries_inputCtx (hooks : Hooks) (program : Program) (before : Option State) (input : Input) :
-    StepQueries hooks (Laws.Step.inputCtx hooks program before input) :=
-  Laws.Step.inputCtx_queries hooks program before input
+theorem stepQueries_inputCtx (hooks : Hooks) (program : Program) (input : Input) :
+    StepQueries hooks (Laws.Step.inputCtx hooks program input) :=
+  Laws.Step.inputCtx_queries hooks program input
 
 /-! ## Cancel and failure -/
 

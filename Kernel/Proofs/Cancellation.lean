@@ -507,10 +507,10 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
   obtain ⟨settled, present, running, rest⟩ := rest
   obtain ⟨clocked, stepped, settling, made⟩ := rest
   obtain rfl := Option.some.inj present
-  have entered : WellFormed (Laws.Step.inputCtx hooks program (some before) input).program before := by
+  have entered : WellFormed (Laws.Step.inputCtx hooks program input).program before := by
     rw [Laws.Step.inputCtx_program]
     exact formed
-  have startFormed : WellFormed (Laws.Step.inputCtx hooks program (some before) input).program start := by
+  have startFormed : WellFormed (Laws.Step.inputCtx hooks program input).program start := by
     rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩
     · exact Laws.State.reset_wellFormed entered committed
     · exact Laws.State.clock_wellFormed (Laws.State.reset_wellFormed entered committed) _
@@ -528,7 +528,7 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
     (Laws.Step.rested_seeded stable Laws.Step.inputCtx_program (Laws.Step.tagged_of_covers formed.parkedIndexed)
       committed.keyed running rested clocked) stepped] at settling
   obtain ⟨⟨⟨settledFormed, settledKept⟩, _⟩, settledDraft⟩ := Laws.Step.settle_induction
-    (fun s => (Laws.Step.EndsInv start none (Laws.Step.inputCtx hooks program (some before) input).program s ∧ Laws.Step.Between s) ∧
+    (fun s => (Laws.Step.EndsInv start none (Laws.Step.inputCtx hooks program input).program s ∧ Laws.Step.Between s) ∧
       s.draft.ended = [])
     (fun log unit s s' holds closure => kept.2 _ log unit start s s' holds.1.1 holds.1.2 closure)
     (fun s holds => ⟨⟨⟨Laws.State.reports_wellFormed holds.1.1.1 [], Laws.Step.EndsKept.unreport s holds.1.1.2⟩,
@@ -573,7 +573,7 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
         rw [startCount]; exact Nat.le_trans bound up⟩
     · rw [committed.issued] at counted; simp at counted
   have onto : ∀ k ∈ Laws.Step.endKeys settled.1, renameKey
-      (Laws.Step.commitRenaming (Laws.Step.inputCtx hooks program (some before) input).program.options.branchSchedule start settled.2
+      (Laws.Step.commitRenaming (Laws.Step.inputCtx hooks program input).program.options.branchSchedule start settled.2
         (Laws.Step.ordered settled.2 settled.1)) k = before.keyOf occurrence → k = before.keyOf occurrence :=
     fun k inside same => Laws.Step.renameKey_onto_committed (s := Laws.Step.ordered settled.2 settled.1)
       settledFormed.activations rfl
@@ -581,7 +581,7 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
         (fun _ _ found => found) (settledFormed.issued.slots issue slot inside))
       (settledKept.counted k inside) fixedActivation resolvedName below same
   have fixed : renameKey
-      (Laws.Step.commitRenaming (Laws.Step.inputCtx hooks program (some before) input).program.options.branchSchedule start settled.2
+      (Laws.Step.commitRenaming (Laws.Step.inputCtx hooks program input).program.options.branchSchedule start settled.2
         (Laws.Step.ordered settled.2 settled.1)) (before.keyOf occurrence) = before.keyOf occurrence := by
     rw [Laws.State.renameKey_eq, Laws.State.rename_resolved _ resolvedName, fixedActivation]
     simp only [Laws.Step.commitRenaming, Laws.Step.renameBy_committed]

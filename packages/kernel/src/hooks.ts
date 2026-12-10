@@ -106,7 +106,7 @@ import {
   type WriteEvent,
   SemanticCause,
   semanticFailure,
-  issueNotAfter, type Issue, type IssueTable, type OccurrenceId, type OccurrenceKey, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
+  issueNotAfter, type Issue, type IssueTable, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
   spelledRole,
@@ -123,7 +123,7 @@ import { putHeld } from "./state/summarized.js";
 // (guard 15).
 export { offerCounted, rekindItem, takeToken } from "./state/summarized.js";
 export { behind, crossed } from "./state/crossing.js";
-import { behind, crossed } from "./state/crossing.js";
+import { crossed } from "./state/crossing.js";
 export { heldWithin, inSubtree, inside, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 
@@ -465,24 +465,6 @@ export interface Ctx {
    * `orderInvariant` (`unitCtx`). A read checks each place against the parked map.
    */
   readonly parkedRuns: ParkedIndex;
-  /**
-   * `step.ts`: whether CIB runs the input's closure inside a job's run, set in `stepUnder`'s firing and effect-result
-   * arms: a firing of a job or a Timer, or an effect result whose effect's own job, or the job it ran nested in, runs its
-   * continuation. Only `ctxNestedInJob` reads it.
-   */
-  readonly inJob: boolean;
-}
-
-/**
- * Lean's `Ctx.nestedInJob`: whether CIB runs the occurrence `key`, which the input in progress reaches, synchronously
- * nested in a job's run: the input runs inside one (`Ctx.inJob`) and the occurrence has no job boundary of its own
- * (`behind`). A synchronous failure there fails that job in CIB, its retries and incident the job's
- * (`ExecuteJobHelper.java:56-64`), and the kernel, which committed the job's run up to the effect's wait, cannot restore
- * the job's pre-state, so an effect records it (`EffectDetail.inJob`) and its technical failure is `unsupported`
- * (`job.synchronousEffect`, CIB-LIM-0145).
- */
-export function ctxNestedInJob(ctx: Ctx, key: OccurrenceKey): boolean {
-  return ctx.inJob && !behind(ctx.program, key);
 }
 
 /** Lean's default `Ctx.issueRank`: no place in a run order, `[0, 0]`. */

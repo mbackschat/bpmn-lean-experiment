@@ -137,7 +137,7 @@ def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (ori
 `IntermediateThrowNoneEventActivityBehavior` does (CIB-INT-0027); bound, it opens one effect item, as CIB runs its
 delegate as a Service Task's (CIB-EXT-0039), and `Kernel.Feature.Work.effectResult` answers it: a throw Event has no
 envelope, so a success leaves with no outputs and a business failure raises from the throw's occurrence. The effect
-records the thrower's issuer (`Ctx.recordedIssuer`) and whether it runs nested in a job's run (`Ctx.nestedInJob`);
+records the thrower's issuer (`Ctx.recordedIssuer`);
 admission refuses the throw's asynchronous continuations
 (`throw.message.asynchronous`). -/
 def throwMessage (ctx : Ctx) (record : MessageThrow) (occurrence : Occurrence) (leave : State → State) (state : State) :
@@ -146,8 +146,7 @@ def throwMessage (ctx : Ctx) (record : MessageThrow) (occurrence : Occurrence) (
   | none => .ok (leave state)
   | some binding => do
     let issuer ← ctx.recordedIssuer state false
-    let inJob := ctx.nestedInJob (state.keyOf occurrence)
-    .ok (state.openItem (.effect { protocol := binding.protocol, operation := binding.operation, issuer, inJob })
+    .ok (state.openItem (.effect { protocol := binding.protocol, operation := binding.operation, issuer })
       occurrence)
 
 def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown : Throw) (occurrence : Occurrence)

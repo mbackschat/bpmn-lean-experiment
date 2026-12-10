@@ -310,10 +310,10 @@ test("a job fires only at its due time, as a Timer does: another time is not due
   assert.deepEqual(outcomes(at(0, 5)), ["committed"]);
 });
 
-test("an instance's effect failing in its asyncBefore Multi-Instance body's job is unsupported, where CIB fails the body's job", () => {
-  // The body's job stands at the arrival, and its run begins the instances, whose delegates CIB runs inside it, so a
-  // failure fails the body's job, which the kernel does not answer; an instance marked `asyncBefore` has its own job,
-  // whose failure is the instance's incident (the control).
+test("an instance's effect failing in its asyncBefore Multi-Instance body's job fails on the effect's own wait, where CIB fails the body's job", () => {
+  // The body's job stands at the arrival, and its run begins the instances, whose delegates CIB runs inside it, so CIB
+  // fails the body's job; the kernel keeps the first instance's completion and the second's effect wait, one retry
+  // fewer (CIB-EXT-0049), as for an instance marked `asyncBefore` with its own job (the control).
   const looped = (instanceMarked: boolean) => {
     const json = withOptions(replace(base(), "T", activity("T", serviceWork(), {
       asyncBefore: true, multiInstance: loop({ outputDataItem: null, asyncBefore: instanceMarked }),
@@ -342,10 +342,10 @@ test("an instance's effect failing in its asyncBefore Multi-Instance body's job 
       out.push(outcome.ok ? "committed" : outcome.failure);
       if (outcome.ok) state = outcome.value;
     }
-    return out;
+    return [...out, effectWaits(program, state)];
   };
-  assert.deepEqual(answers(false), ["committed", "committed", "committed", { tag: "unsupported", code: "job.synchronousEffect" }]);
-  assert.deepEqual(answers(true), ["committed", "committed", "committed", "committed"]);
+  assert.deepEqual(answers(false), ["committed", "committed", "committed", "committed", [[2, 2, false]]]);
+  assert.deepEqual(answers(true), ["committed", "committed", "committed", "committed", [[2, 2, false]]]);
 });
 
 /** The answers of `json`'s start, the job of `job` when named, and then a technical failure of `T`'s effect, activation 1. */
@@ -373,7 +373,14 @@ function failingRunAfter(json: Json, between: readonly Json[]): unknown[] {
     out.push(outcome.ok ? "committed" : outcome.failure);
     if (outcome.ok) state = outcome.value;
   }
-  return out;
+  return [...out, effectWaits(decoded.value, state)];
+}
+
+/** `T`'s open waits after the run: activation, the effect's retries left and whether an incident stands. */
+function effectWaits(program: Parameters<typeof hostView>[0], state: Parameters<typeof hostView>[1] | null): unknown[] {
+  if (state === null) return [];
+  return [...hostView(program, state).openWaits].filter((wait) => wait.id.element === "T")
+    .map((wait) => [wait.id.activation, wait.view.effect?.retries ?? null, wait.view.incident !== null]);
 }
 
 /** `T`, a Service Task, inside the Sub-Process `P` whose envelope `env` sets, between the start `S` and the End `E`. */
@@ -382,35 +389,33 @@ const nestedIn = (env: Json): Json => model([
   end("PE", "none", "P"), end("E"),
 ], [flow("f1", "S", "P"), flow("f2", "P", "E"), flow("g1", "PS", "T"), flow("g2", "T", "PE")])(base());
 
-const nestedInJob = { tag: "unsupported", code: "job.synchronousEffect" };
-
-test("an effect nested in an instance of an asyncBefore Multi-Instance Sub-Process fails the body's job in CIB, so its failure is unsupported", () => {
+test("an effect nested in an instance of an asyncBefore Multi-Instance Sub-Process fails on its own wait as unmarked, where CIB fails the body's job", () => {
   // CIB's body job begins the instance Sub-Process and runs `T`'s delegate in the same run, so `T`'s failure fails the
-  // job, which the kernel, having committed the run up to `T`'s wait, cannot answer; the control marks nothing.
+  // job; the kernel, having committed the run up to `T`'s wait, answers as the unmarked control does.
   const looped = (marked: boolean): Json => nestedIn({ asyncBefore: marked, multiInstance: loop({ outputDataItem: null }) });
-  assert.deepEqual(failingRun(looped(true), "P"), ["committed", "committed", nestedInJob]);
-  assert.deepEqual(failingRun(looped(false)), ["committed", "committed"]);
+  assert.deepEqual(failingRun(looped(true), "P"), ["committed", "committed", "committed", [[1, 2, false]]]);
+  assert.deepEqual(failingRun(looped(false)), ["committed", "committed", [[1, 2, false]]]);
 });
 
-test("an effect nested in an asyncBefore Sub-Process fails the Sub-Process's job in CIB, so its failure is unsupported", () => {
+test("an effect nested in an asyncBefore Sub-Process fails on its own wait as unmarked, where CIB fails the Sub-Process's job", () => {
   // The Sub-Process stands its own job (PLAN:J design D), whose run reaches `T`'s delegate; the control marks nothing,
   // and its failure is CIB-EXT-0049's, outside any job's run.
-  assert.deepEqual(failingRun(nestedIn({ asyncBefore: true }), "P"), ["committed", "committed", nestedInJob]);
-  assert.deepEqual(failingRun(nestedIn({})), ["committed", "committed"]);
+  assert.deepEqual(failingRun(nestedIn({ asyncBefore: true }), "P"), ["committed", "committed", "committed", [[1, 2, false]]]);
+  assert.deepEqual(failingRun(nestedIn({})), ["committed", "committed", [[1, 2, false]]]);
 });
 
-test("an effect an asyncAfter job's run reaches fails that job in CIB, so its failure is unsupported", () => {
+test("an effect an asyncAfter job's run reaches fails on its own wait as unmarked, where CIB fails that job", () => {
   // `M`'s `asyncAfter` job leaves it and runs on into `T`'s delegate; the control marks nothing.
   const later = (marked: boolean): Json => model([
     start("S"), activity("M", "manual", { asyncAfter: marked }), activity("T", serviceWork()), end("E"),
   ], [flow("f1", "S", "M"), flow("f2", "M", "T"), flow("f3", "T", "E")])(base());
-  assert.deepEqual(failingRun(later(true), "M"), ["committed", "committed", nestedInJob]);
-  assert.deepEqual(failingRun(later(false)), ["committed", "committed"]);
+  assert.deepEqual(failingRun(later(true), "M"), ["committed", "committed", "committed", [[1, 2, false]]]);
+  assert.deepEqual(failingRun(later(false)), ["committed", "committed", [[1, 2, false]]]);
 });
 
-test("an effect a Timer's firing or an asynchronous effect's continuation reaches fails that job in CIB, so its failure is unsupported", () => {
+test("an effect a Timer's firing or an asynchronous effect's continuation reaches fails on its own wait, where CIB fails that job", () => {
   // A Timer fires in CIB's job executor, and an effect host's `asyncBefore` job runs its delegate and what follows it,
-  // so `T`'s failure fails the Timer's job or `A`'s; `A`'s own failure is its job's (CIB-EXT-0013).
+  // so CIB fails the Timer's job or `A`'s; the kernel answers as the unmarked control does.
   const timed = model([
     start("S"), catchEvent("W", duration("PT1M")), activity("T", serviceWork()), end("E"),
   ], [flow("f1", "S", "W"), flow("f2", "W", "T"), flow("f3", "T", "E")])(base());
@@ -419,9 +424,9 @@ test("an effect a Timer's firing or an asynchronous effect's continuation reache
     start("S"), activity("A", serviceWork(), { asyncBefore: marked }), activity("T", serviceWork()), end("E"),
   ], [flow("f1", "S", "A"), flow("f2", "A", "T"), flow("f3", "T", "E")])(base());
   const succeedA = { kind: "effectResult", commandId: "a", outcome: { kind: "success", outputs: [] }, occurrence: { processInstanceId: "I", elementId: "A", activation: 1 } };
-  assert.deepEqual(failingRunAfter(timed, [fireTimer]), ["committed", "committed", nestedInJob]);
-  assert.deepEqual(failingRunAfter(chained(true), [succeedA]), ["committed", "committed", nestedInJob]);
-  assert.deepEqual(failingRunAfter(chained(false), [succeedA]), ["committed", "committed", "committed"]);
+  assert.deepEqual(failingRunAfter(timed, [fireTimer]), ["committed", "committed", "committed", [[1, 2, false]]]);
+  assert.deepEqual(failingRunAfter(chained(true), [succeedA]), ["committed", "committed", "committed", [[1, 2, false]]]);
+  assert.deepEqual(failingRunAfter(chained(false), [succeedA]), ["committed", "committed", "committed", [[1, 2, false]]]);
 });
 
 test("under orderInvariant a nested effect's technical failure keeps CIB-EXT-0049's answer, the profile's effect-technical-failure", () => {

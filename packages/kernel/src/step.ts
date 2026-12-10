@@ -50,13 +50,13 @@ import {
   activityLocal, batchOf, chosenUnit, defaultSchedule, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
-import { deferred, effectContinuation, jobFailure, jobRun, resultInJob } from "./step/jobs.js";
+import { deferred, effectContinuation, jobFailure, jobRun } from "./step/jobs.js";
 import { advanceClock, admitHeadThen, command, deliverEffectResult, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
-import { context, issuerContext } from "./step/context.js";
+import { issuerContext } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
@@ -602,23 +602,21 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
         return target.ok ? fireItem(hooks, ctx, target.value[0], target.value[1], state) : target;
       }, choice);
     case InputTag.TimerFire: {
-      const fireCtx: Ctx = { ...ctx, inJob: true }; // Lean's `Step.step` arm
       const data = input.payload;
-      const fired = onRunning(hooks, fireCtx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
+      const fired = onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
         // A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
         const item = itemOf(ctx, state, data.occurrence, (view) => view.deadlineMs) ??
           itemOf(ctx, state, data.occurrence, (view) => view.job) ?? itemOf(ctx, state, data.occurrence, (view) => view.timer);
         return item === null
           ? failed(FailureTag.Rejected, "unknown-timer")
-          : fireItem(hooks, fireCtx, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
+          : fireItem(hooks, ctx, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
       }, choice);
       return jobRun(ctx.program.options.continuationFailure, fired, () =>
-        onRunning(hooks, fireCtx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, fireCtx, data, state), choice));
+        onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, ctx, data, state), choice));
     }
     case InputTag.EffectResult: {
-      const resultCtx: Ctx = { ...ctx, inJob: before !== null && resultInJob(context(hooks, program), before, input.payload.occurrence) };
-      return effectContinuation(resultCtx, input.payload, (data) =>
-        onRunning(hooks, resultCtx, InputTag.EffectResult, false, data.atMs, before, (state) => deliverEffectResult(hooks, resultCtx, data, state), choice));
+      return effectContinuation(ctx, input.payload, (data) =>
+        onRunning(hooks, ctx, InputTag.EffectResult, false, data.atMs, before, (state) => deliverEffectResult(hooks, ctx, data, state), choice));
     }
     case InputTag.CancelInstance:
       // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it

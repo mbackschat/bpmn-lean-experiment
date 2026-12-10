@@ -519,7 +519,6 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
         let (item, fired) ← hooks.delivered ctx data state
         fireItem hooks ctx item fired state
       | .timerFire data =>
-        let ctx := { ctx with inJob := true }
         let fired := onRunning hooks ctx input before fun state =>
           match (item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job)) <|>
               item? ctx state data.occurrence (·.timer) with
@@ -527,7 +526,6 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
         jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
       | .effectResult data =>
-        let ctx := { ctx with inJob := before.any fun state => resultInJob (context hooks program) state data.occurrence }
         effectContinuation ctx data fun data =>
           onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
       | .cancelInstance _ => .error (.unsupported "cancel-instance") := by
@@ -1104,8 +1102,8 @@ passes through the closure; and an occurrence that a dispatch hands to an Activi
 of an element the program declares no start Event, which `Laws.State.Typed` reads, and is no body of an element with a
 Multi-Instance envelope, which with `Laws.State.BodyRoles` makes it one of the element role. -/
 
-theorem inputCtx_program {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
-    (inputCtx hooks program before input).program = program := by
+theorem inputCtx_program {hooks : Hooks} {program : Program} {input : Input} :
+    (inputCtx hooks program input).program = program := by
   cases input <;> simp only [inputCtx, issuerContext, context]
 
 theorem context_program (hooks : Hooks) (program : Program) : (context hooks program).program = program := by
@@ -1117,10 +1115,10 @@ theorem issuerContext_program (hooks : Hooks) (program : Program) (issuer : Opti
 
 /-- The context `Step.step` gives every hook answers how a catch trigger catches, an Event Sub-Process's start and what
 a scope occurrence is as the hooks record and `Step.scopeRole` do. -/
-theorem inputCtx_queries (hooks : Hooks) (program : Program) (before : Option State) (input : Input) :
-    (inputCtx hooks program before input).catches = hooks.catches ∧
-      (inputCtx hooks program before input).eventStart = hooks.eventStart ∧
-      (inputCtx hooks program before input).scopeRole = scopeRole := by
+theorem inputCtx_queries (hooks : Hooks) (program : Program) (input : Input) :
+    (inputCtx hooks program input).catches = hooks.catches ∧
+      (inputCtx hooks program input).eventStart = hooks.eventStart ∧
+      (inputCtx hooks program input).scopeRole = scopeRole := by
   cases input <;> simp only [inputCtx, issuerContext, context, and_self]
 
 /-- A committed dispatch ran a start Event's or a Multi-Instance body's hook, or the hook of its element (`Arrives`),

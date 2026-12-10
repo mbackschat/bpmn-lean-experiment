@@ -88,8 +88,8 @@ final class CibSevenCommandExecutor {
    * at most `MAX_RELEASES` in one command, a bound no reviewed model reaches. A release that fails is recorded as CIB's
    * job executor records it (CIB-EXT-0026): CIB rolls the run back and lowers the job's retries in a command of its own,
    * opening the failed-job incident at zero, and the command commits; the failed job then stands as a job wait a
-   * scenario's stimulus runs, never released again (`CibSevenOpenWaitProjector#crossedJobs`). The kernel answers such a
-   * failure `unsupported` (CIB-LIM-0145), a classified disagreement.
+   * scenario's stimulus runs, never released again (`CibSevenOpenWaitProjector#crossedJobs`). The kernel fails the effect on
+   * its own wait instead (CIB-EXT-0049), a classified disagreement.
    */
   void releaseCrossed(String engineRootId, String stableRootId) {
     var management = engine.getManagementService();

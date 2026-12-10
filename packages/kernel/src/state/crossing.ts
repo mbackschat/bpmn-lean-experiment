@@ -3,8 +3,7 @@
  * `asyncAfter` marks no job stands for (`marks`), whether an occurrence begins behind its own (`behind`) and whether the
  * input in progress crossed one (`crossed`), which the kernel reads where a failure or an issuer meets such a boundary
  * (`deferred` in `step/jobs.ts`, `ctxRecordedIssuer` in `hooks.ts`), where a Signal is thrown (`throwSignal` in
- * `feature/propagation/throws.ts`) and where an effect records whether it runs nested in a job's run (`ctxNestedInJob`
- * in `hooks.ts`). Part of the State layer, above `state.ts`; `hooks.ts` re-exports it. Under every profile the only such
+ * `feature/propagation/throws.ts`). Part of the State layer, above `state.ts`; `hooks.ts` re-exports it. Under every profile the only such
  * mark an admitted program carries is an effect host's `asyncBefore` (`Laws.AdmissionRegistry.effectHostMarked_of_admit`),
  * and under `BranchSchedule.OrderInvariant` none (`Laws.AdmissionRegistry.unmarked_of_admit`).
  */
@@ -67,7 +66,7 @@ export function marks(program: Program, key: OccurrenceKey): readonly [boolean, 
  * Lean's `behind`: whether the occurrence `key` runs past an `asyncBefore` boundary of its own that no job of the kernel
  * stands for: in an admitted program an effect host's, its own or its loop's, whose effect's wait stands for CIB's job
  * (CIB-EXT-0001). An effect it opens records no issuer (`ctxRecordedIssuer`), as CIB's job runs unauthenticated
- * (`ExecuteJobsCmd.java:92-101`), and its failure is its job's own (`ctxNestedInJob`).
+ * (`ExecuteJobsCmd.java:92-101`).
  */
 export function behind(program: Program, key: OccurrenceKey): boolean {
   return boundaryMarks(program, key).before;
