@@ -822,7 +822,7 @@
   },
   {
     "evidence": "scenarios/open-rows/continuation-job-failure/multi-instance-body-failure.cibseven-evidence.json",
-    "firstDifference": "trace[4].openWaits[0].detail.failures",
+    "firstDifference": "trace[4].openWaits[0].detail.dueMs",
     "owners": [
       "CIB-EXT-0049"
     ]
