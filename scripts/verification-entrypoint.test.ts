@@ -285,16 +285,27 @@ test("hosted Lean checks consume the completed library output in a separate boun
   );
 });
 
+// Guard 15's timed builds left the executable checks job at 446 s of its 10 minutes on a runner whose reference build ran
+// 1.6 times slower than the run before (Verify run 48574303689, 33.0 s against 20.6 s), so they run in a job of their own.
+test("guard 15's timed builds run in a bounded job of their own that verify-complete requires", async () => {
+  const workflow = await readFile(verificationWorkflowPath, "utf8");
+  const source = await readFile(verifyScriptPath, "utf8");
+  assert.match(workflow, /verify_lean_budget:[\s\S]*?needs:\n      - changes\n[\s\S]*?timeout-minutes: 10[\s\S]*?run: \.\/scripts\/verify\.sh lean-budget/u);
+  assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_budget\n[\s\S]*?test "\$\{\{ needs\.verify_lean_budget\.result \}\}" = "success"/u);
+  const checks = source.match(/^verify_lean_checks\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  assert.doesNotMatch(checks, /kernel-build-budget\.ts/u);
+});
+
 test("the growth probe runs in a bounded job of its own that verify-complete requires", async () => {
   const workflow = await readFile(verificationWorkflowPath, "utf8");
   const source = await readFile(verifyScriptPath, "utf8");
   assert.match(workflow, /verify_lean_growth:[\s\S]*?needs:\n      - changes\n[\s\S]*?timeout-minutes: 10[\s\S]*?run: \.\/scripts\/verify\.sh lean-growth/u);
   assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_growth\n[\s\S]*?test "\$\{\{ needs\.verify_lean_growth\.result \}\}" = "success"/u);
-  const checks = source.match(/^verify_lean_checks\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  const budget = source.match(/^verify_lean_budget\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
   const growth = source.match(/^verify_lean_growth\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
-  assert.doesNotMatch(checks, /kernel-build-budget\.ts growth/u);
+  assert.doesNotMatch(budget, /kernel-build-budget\.ts growth/u);
   // Each job calibrates on its own runner before it times a build.
-  for (const [body, mode] of [[checks, "lean"], [growth, "growth"]] as const) {
+  for (const [body, mode] of [[budget, "lean"], [growth, "growth"]] as const) {
     assert.match(body, new RegExp(`kernel-build-budget\\.ts calibrate\\)[\\s\\S]*?kernel-build-budget\\.ts ${mode}$`, "mu"));
   }
 });

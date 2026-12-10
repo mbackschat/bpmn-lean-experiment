@@ -52,7 +52,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.match(showcaseWorkflow, /test:pre-push:showcase/u);
   assert.match(uiWorkflow, /test:pre-push:ui/u);
   assert.match(verifyWorkflow, /node scripts\/ci-change-selection\.ts/u);
-  assert.equal(matches(verifyWorkflow, /if: needs\.changes\.outputs\.product1 == 'true'/gu), 9);
+  assert.equal(matches(verifyWorkflow, /if: needs\.changes\.outputs\.product1 == 'true'/gu), 10);
   assert.match(verifyWorkflow, /^  verify_lean:$/mu);
   assert.match(verifyWorkflow, /^  verify_differential:$/mu);
   assert.match(verifyWorkflow, /^  verify_schedule_oracle:$/mu);
@@ -60,8 +60,11 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   // Guard 22's growth probe builds its own clone, so it waits for no other Lean job.
   assert.match(verifyWorkflow, /^  verify_lean_growth:$/mu);
   assert.match(verifyWorkflow, /verify_lean_growth:[\s\S]*?needs:\n      - changes\n    if:/u);
-  // Guard 15 bounds the mean of the two Lean jobs' calibrated clean builds, so its job waits for both.
-  assert.match(verifyWorkflow, /^  verify_lean_bound:\n[\s\S]*?needs:\n      - changes\n      - verify_lean_checks\n      - verify_lean_growth\n    if:/mu);
+  // Guard 15's timed builds build their own clone too, so they wait for no other Lean job.
+  assert.match(verifyWorkflow, /^  verify_lean_budget:$/mu);
+  assert.match(verifyWorkflow, /verify_lean_budget:[\s\S]*?needs:\n      - changes\n    if:/u);
+  // Guard 15 bounds the mean of the two timed jobs' calibrated clean builds, so its job waits for both.
+  assert.match(verifyWorkflow, /^  verify_lean_bound:\n[\s\S]*?needs:\n      - changes\n      - verify_lean_budget\n      - verify_lean_growth\n    if:/mu);
   assert.match(verifyWorkflow, /^  verify_runtime:$/mu);
   assert.match(verifyWorkflow, /^  verify_temporal:$/mu);
   assert.match(verifyWorkflow, /verify_temporal:[\s\S]*?needs:\n      - changes\n      - verify_runtime\n/u);
@@ -77,7 +80,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.match(verifyWorkflow, /run: \.\/scripts\/verify\.sh temporal\n/u);
   assert.match(verifyWorkflow, /run: \.\/scripts\/verify\.sh pipeline\n/u);
   assert.match(verifyWorkflow, /name: verify-complete/u);
-  assert.match(verifyWorkflow, /test "\$\{\{ needs\.changes\.outputs\.product1 \}\}" = "false" \|\| \{\n            test "\$\{\{ needs\.verify_lean\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_checks\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_growth\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_bound\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_runtime\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_schedule_oracle\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_pipeline\.result \}\}" = "success"\n          \}/u);
+  assert.match(verifyWorkflow, /test "\$\{\{ needs\.changes\.outputs\.product1 \}\}" = "false" \|\| \{\n            test "\$\{\{ needs\.verify_lean\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_checks\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_budget\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_growth\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_bound\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_runtime\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_schedule_oracle\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_pipeline\.result \}\}" = "success"\n          \}/u);
   assert.doesNotMatch(uiWorkflow, /test:platform-operations-checkpoint/u);
   assert.doesNotMatch(platformWorkflow, /playwright|chromium|test:ui-quality/iu);
   assert.doesNotMatch(platformWorkflow, /postgres(?:ql)?:18\.4|BPMN_TEST_POSTGRES_URL/iu);
@@ -192,7 +195,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   }
   assert.doesNotMatch(verifyScript, /test:contracts|check:source-hygiene|test:infrastructure:runtime/u);
   assert.doesNotMatch(verifyScript, /lake\.sh build checkCheckedSourceRelationExperiment/u);
-  for (const stage of ["verify_common", "verify_lean_library", "verify_lean_checks", "verify_lean_growth", "verify_lean_measured", "verify_runtime", "verify_temporal", "verify_pipeline"]) {
+  for (const stage of ["verify_common", "verify_lean_library", "verify_lean_checks", "verify_lean_budget", "verify_lean_growth", "verify_lean_measured", "verify_runtime", "verify_temporal", "verify_pipeline"]) {
     assert.notEqual(shellFunction(verifyScript, stage), null, `${stage} must own one verification stage`);
   }
   // Guard 6's axiom scan and the cross-cone compositions run after the library build, in the lane that owns it; guard
@@ -205,13 +208,14 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
     shellFunction(verifyScript, "verify_lean_library") ?? "",
     /lake\.sh build Kernel kernelRun\n[\s\S]*\n\s+\.\/scripts\/lake\.sh env lean scripts\/kernel-compositions\.lean\n/u,
   );
-  for (const stage of ["verify_lean_checks", "verify_lean_growth", "verify_lean_measured"]) {
+  for (const stage of ["verify_lean_checks", "verify_lean_budget", "verify_lean_growth", "verify_lean_measured"]) {
     assert.doesNotMatch(shellFunction(verifyScript, stage) ?? "", /kernel-axioms|kernel-compositions/u, `${stage} is a guard 15 lane`);
   }
   assert.match(verifyScript, /all\)\n\s+verify_common\n\s+verify_lean_library\n\s+verify_lean_measured\n\s+verify_runtime\n\s+verify_differential\n\s+verify_temporal\n\s+verify_pipeline\n\s+;;/u);
-  assert.match(shellFunction(verifyScript, "verify_lean_measured") ?? "", /verify_lean_checks\n\s+verify_lean_growth\n\s+node scripts\/kernel-build-budget\.ts bound /u);
+  assert.match(shellFunction(verifyScript, "verify_lean_measured") ?? "", /verify_lean_checks\n\s+verify_lean_budget\n\s+verify_lean_growth\n\s+node scripts\/kernel-build-budget\.ts bound /u);
   assert.match(verifyScript, /lean-library\) verify_lean_library ;;/u);
   assert.match(verifyScript, /lean-checks\) verify_lean_checks ;;/u);
+  assert.match(verifyScript, /lean-budget\) verify_lean_budget ;;/u);
   assert.match(verifyScript, /lean-growth\) verify_lean_growth ;;/u);
   assert.match(verifyScript, /runtime\) verify_common; verify_runtime ;;/u);
   assert.match(verifyScript, /temporal\) verify_temporal ;;/u);

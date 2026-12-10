@@ -49,6 +49,9 @@ verify_lean_library() {
 # The integration lane restores this stage's output, so it builds every native driver a package test runs.
 verify_lean_checks() {
   ./scripts/lake.sh build kernelRun
+}
+
+verify_lean_budget() {
   # Guard 15 builds a fresh clone of HEAD, so it never touches this checkout. A reference build timed first on the same
   # runner turns its timings into seconds on the reference runner.
   KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
@@ -71,6 +74,7 @@ verify_lean_measured() {
   KERNEL_BUILD_CLEAN_RECORD=$(mktemp)
   export KERNEL_BUILD_CLEAN_RECORD
   verify_lean_checks
+  verify_lean_budget
   verify_lean_growth
   node scripts/kernel-build-budget.ts bound $(cat "$KERNEL_BUILD_CLEAN_RECORD")
   rm -f "$KERNEL_BUILD_CLEAN_RECORD"
@@ -138,11 +142,12 @@ case "${1:-all}" in
     ;;
   lean-library) verify_lean_library ;;
   lean-checks) verify_lean_checks ;;
+  lean-budget) verify_lean_budget ;;
   lean-growth) verify_lean_growth ;;
   runtime) verify_common; verify_runtime ;;
   differential) build_verification_typescript; verify_differential ;;
   schedule-oracle) build_verification_typescript; verify_schedule_oracle ;;
   temporal) verify_temporal ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-growth|runtime|differential|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-budget|lean-growth|runtime|differential|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
 esac
