@@ -5,6 +5,9 @@
   "addressless-receive-compositions": [
     "PC-HUM-06"
   ],
+  "after-flow-order": [
+    "PC-AUTO-03"
+  ],
   "automation-business-error-non-ancestor": [
     "PC-AUTO-02"
   ],
