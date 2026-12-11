@@ -225,9 +225,11 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
     (kind : OpenKind) (element : ElementId) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {host : Option OccurrenceId}
     (hangs : ∀ id, host = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope) (passive : Bool)
-    (waits : AwaitsTrigger kind) : WellFormed program (s.openSubscription kind element scope host passive).1 ∧
+    (waits : AwaitsTrigger kind) (sited : Sited program kind element) (unjobbed : kind.view.job = none) :
+    WellFormed program (s.openSubscription kind element scope host passive).1 ∧
       Fired program (s.openSubscription kind element scope host passive).1 item := by
-  refine ⟨openSubscription_wellFormed formed kind element stands hangs passive waits, ?_⟩
+  refine ⟨openSubscription_wellFormed formed kind element stands hangs passive waits sited
+    (jobRole := fun _ found => by simp only [unjobbed, reduceCtorEq] at found), ?_⟩
   have reserves := reserve_reserves s element scope
   rw [openSubscription_eq, putItem_eq]
   generalize s.reserve element scope = pair at reserves

@@ -2,7 +2,6 @@ module
 
 public import Kernel.Hooks
 public import Kernel.Laws.State.Frames
-public import Kernel.Laws.IL.Types
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Hooks
 import Kernel.Laws.State.Counters
@@ -173,11 +172,12 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   terminate : ∀ le state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     inv (state.clearInside le occurrence.scope [occurrence.id]) ∧
       occurrence ∈ (state.clearInside le occurrence.scope [occurrence.id]).occurrences
-  /-- An item for a begun occurrence of an element the program declares no start Event, numbered under its element's
-  counter. -/
-  openItem : ∀ state kind occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
-    (program.element? occurrence.element).bind (·.start?) = none → occurrence.role = .element →
-    inv (state.openItem kind occurrence)
+  /-- A Message throw's effect item for a begun occurrence of an element the program declares no start Event, numbered
+  under its element's counter: quantified over the effect's payload, the one kind Propagation opens
+  (`Feature.Propagation.throwMessage`), so a fact indexed by any other kind holds of it by its kind alone. -/
+  openEffect : ∀ state (detail : EffectDetail) occurrence, inv state → occurrence ∈ state.occurrences →
+    occurrence.begun = true → (program.element? occurrence.element).bind (·.start?) = none → occurrence.role = .element →
+    ((program.element? occurrence.element).bind (·.event?)).isSome = true → inv (state.openItem (.effect detail) occurrence)
   /-- A queued signal keeps the occurrences. -/
   signalOccurrences : ∀ (state : State) signal, (state.signal signal).occurrences = state.occurrences
   /-- A queued signal keeps the scope occurrences and the instance entries. -/

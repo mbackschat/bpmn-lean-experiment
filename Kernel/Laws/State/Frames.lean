@@ -709,6 +709,20 @@ theorem Worked.shrink {before after : State} (worked : Worked before)
   · simpa only [Bool.false_eq_true, flag] using worked item (items item member) working occurrence (occurrences occurrence present flag) named
   · rfl
 
+/-- Where every item stands holds through a change that adds no open item and keeps, unchanged, each occurrence an
+open item waits on. -/
+theorem ItemsSited.transport {program : Program} {before after : State} (sited : ItemsSited program before)
+    (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
+    (kept : ∀ item ∈ itemList after.openItems, ∀ occurrence ∈ after.occurrences, occurrence.id = item.id.occurrence →
+      occurrence ∈ before.occurrences) : ItemsSited program after := fun item member =>
+  have ⟨placed, anchored⟩ := sited item (items item member)
+  ⟨placed, fun job found occurrence present named => anchored job found occurrence (kept item member occurrence present named) named⟩
+
+theorem ItemsSited.shrink {program : Program} {before after : State} (sited : ItemsSited program before)
+    (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
+    (kept : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences) : ItemsSited program after :=
+  sited.transport items fun _ _ occurrence present _ => kept occurrence present
+
 /-- An Event's occurrences keep their role through a change each of whose occurrences, an Event's, numbers under the
 element role, or carries the element and role of one before. -/
 theorem EventRoles.transport {program : Program} {before after : State} (roles : EventRoles program before)
@@ -1033,7 +1047,8 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   roles := formed.roles.shrink fun _ member => narrows.occurrences ▸ member
   raises := raises
   bodyRoles := formed.bodyRoles.shrink fun _ member => narrows.occurrences ▸ member
-  itemRoles := formed.itemRoles.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member }
+  itemRoles := formed.itemRoles.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member
+  sited := formed.sited.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member }
   case covered =>
     exact formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
       (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)

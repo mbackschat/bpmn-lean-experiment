@@ -58,17 +58,20 @@ withdraw and rekind items and disarm hosts, and a subscription reserves its occu
 theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap UnitKey Transition compare → Prop) :
     Laws.Subscriptions.SubscriptionsOps program fun s => keeps (journalOf s) where
   fire s _ _ same := by rw [signal_journal]; exact same
-  rekind _ _ _ same _ := by rw [Laws.State.rekindItem_eq]; exact same
-  awaits := Laws.State.triggers_await
+  rekindJob _ _ _ same _ _ := by rw [Laws.State.rekindItem_eq]; exact same
+  rekindTimer _ _ _ same _ _ := by rw [Laws.State.rekindItem_eq]; exact same
+  rekindConditional _ _ _ same := by rw [Laws.State.rekindItem_eq]; exact same
   disarm s host same := by rw [disarm_journal]; exact same
-  openItem s kind occurrence same _ _ _ _ := by
-    rw [Laws.State.openItem_eq, Laws.State.putItem_eq]
-    exact same
-  openSubscription s kind element scope host passive same _ _ _ _ _ := by
-    rw [openSubscription_journal]
-    exact same
-  follow s _ _ same _ _ := by
-    rw [openSubscription_journal]
+  openTimer s _ occurrence same _ _ _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
+  openMessage s _ occurrence same _ _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
+  openSignal s _ occurrence same _ _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
+  openConditional s _ occurrence same _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
+  subscribeTimer s _ _ _ _ _ same _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeMessage s _ _ _ _ _ same _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeSignal s _ _ _ _ _ same _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeConditional s _ _ _ _ _ same _ _ _ _ := by rw [openSubscription_journal]; exact same
+  follow s _ _ _ same _ _ _ := by
+    rw [Laws.State.rekindItem_eq, openSubscription_journal]
     exact same
   subscribed s kind element scope host passive _ := by
     have reserves := Laws.State.reserve_reserves s element scope
@@ -80,7 +83,7 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   interruptComplete s _ _ _ _ same _ _ := by
     rw [signal_journal, signal_journal, withdrawHeldOf_journal, withdrawOccurrence_journal, closeItem_journal]
     exact same
-  reopenComplete s _ _ _ _ same _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
+  reopenComplete s _ _ _ _ same _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   occur s _ _ _ _ same _ _ _ _ := by rw [signal_journal]; exact same
   insideBegin s item _ _ same _ _ _ := by
     rw [signal_journal, withdrawHeld_journal, withdrawInside_journal]
@@ -88,7 +91,7 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
     · rw [closeItem_journal]; exact same
     · rw [disarm_journal, closeItem_journal]; exact same
   closeBegin s _ _ _ same _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
-  reopenBegin s _ _ _ _ same _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
+  reopenBegin s _ _ _ _ same _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   bareBegin s _ _ _ same _ _ := by rw [signal_journal]; exact same
   jobBegin s _ _ same _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
 

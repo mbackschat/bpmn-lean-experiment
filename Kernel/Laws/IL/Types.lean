@@ -61,6 +61,15 @@ theorem event?_event (header : Header) (payload : EventPayload) :
     (Element.event header payload).event? = some (header, payload) := by
   simp only [Element.event?]
 
+/-- A catch Event's subscription is the one its role names, which `Laws.IL.Catches` reads. -/
+theorem catch?_catch {payload : EventPayload} {subscription : Subscription} (role : payload.role = .catch subscription) :
+    payload.catch? = some subscription := by
+  -- Closed by `subst` and definitional unfolding, never by `simp` on `catch?`'s match: a proof term holding the
+  -- matcher would match the guarded `EventRole` here, outside its owners (`scripts/kernel-dispatch.lean`).
+  cases payload
+  subst role
+  rfl
+
 theorem header_event (header : Header) (payload : EventPayload) : (Element.event header payload).header = header := by
   simp only [Element.header]
 

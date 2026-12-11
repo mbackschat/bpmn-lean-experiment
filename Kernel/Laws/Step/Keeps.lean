@@ -180,8 +180,9 @@ theorem dispatch_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurren
   | atGateway named ran =>
     obtain ⟨element, found, gateway⟩ := Option.bind_eq_some_iff.mp named
     exact contract.arriveGateway _ _ _ _ _ _ holds member begun ⟨element, gateway, .inl found⟩ ran
-  | atCatch ran => exact contract.arriveCatch _ _ _ _ _ _ _ holds member begun unstarted role ran
-  | atThrow named ran => exact contract.arriveThrow _ _ _ _ _ _ _ holds member begun unstarted role named (begunFrom role) ran
+  | atCatch reservable ran => exact contract.arriveCatch _ _ _ _ _ _ _ holds member begun unstarted role reservable ran
+  | atThrow named event ran =>
+    exact contract.arriveThrow _ _ _ _ _ _ _ holds member begun unstarted role named event (begunFrom role) ran
   | atLink named ran => exact contract.arriveLink _ _ _ _ _ _ holds member begun named ran
 
 /-- A begin keeps `inv`: it begins only in a scope occurrence that stands, hands the begun occurrence on and writes its

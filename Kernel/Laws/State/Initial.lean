@@ -146,6 +146,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
       false_implies, implies_true]
   itemRoles := by simp only [ItemRoles, initial_eq, itemList_empty, List.not_mem_nil, occurrences_eq,
       occurrenceList_empty, false_implies, implies_true]
+  sited := by simp only [ItemsSited, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true]
   raises := by simp only [RaisesSound, allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
       List.not_mem_nil, false_implies, implies_true]
   busy := initial_busy instanceId variables businessKey

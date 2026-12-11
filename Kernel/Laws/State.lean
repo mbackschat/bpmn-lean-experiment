@@ -8,10 +8,10 @@ public import Kernel.State.Variables
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Tree
 public import Kernel.Laws.State.Subtree
+public import Kernel.Laws.State.Wait
 import all Kernel.State
 import all Kernel.State.Variables
 import all Kernel.State.Raise
-import all Kernel.State.Wait
 
 /-! # Laws of the kernel state: the operations
 
@@ -777,31 +777,6 @@ theorem closeItem_eq (state : State) (id : ItemKey) : state.closeItem id = { sta
 theorem startReserved_openItems (state : State) (occurrence : Occurrence) (sourceType : String) :
     (state.startReserved occurrence sourceType).1.openItems = state.openItems := by
   cases begun : occurrence.begun <;> simp only [State.startReserved, begun, State.recordStart] <;> rfl
-
-/-- A subscription's item waits for a trigger: no effect result or incident command closes it. -/
-theorem triggers_await : (∀ detail, AwaitsTrigger (.timer detail)) ∧ (∀ detail, AwaitsTrigger (.message detail)) ∧
-    (∀ detail, AwaitsTrigger (.signal detail)) ∧ ∀ detail, AwaitsTrigger (.conditional detail) :=
-  ⟨fun detail => by cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_], fun _ => ⟨rfl, rfl⟩,
-    fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩⟩
-
-/-- `JobDetail.incidentOpen` restated: a job's incident is open at no retries, or held. -/
-theorem incidentOpen_eq (job : JobDetail) : job.incidentOpen = (job.retries == some 0 || job.incidentHeld) := by
-  simp only [JobDetail.incidentOpen]
-
-/-- `TimerDetail.incidentOpen` restated: a Timer's incident is open at no retries. -/
-theorem timerIncidentOpen_eq (timer : TimerDetail) : timer.incidentOpen = (timer.retries == some 0) := by
-  simp only [TimerDetail.incidentOpen]
-
-/-- A Timer whose incident is open names no due time, publishes an incident command and stays a Timer, so a firing that
-names it is refused as out of retries (`Feature.Subscriptions.retriesExhausted`), as CIB acquires no such job (R3). -/
-theorem timer_incident_unfired {detail : TimerDetail} (open_ : detail.incidentOpen = true) :
-    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.input = some .command ∧
-      (OpenKind.timer detail).view.timer = some detail := by
-  simp [OpenKind.view, open_]
-
-/-- An asynchronous continuation's job awaits its job input. -/
-theorem job_awaits (detail : JobDetail) : AwaitsTrigger (.job detail) := by
-  cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_]
 
 theorem removeVariable_variables (state : State) (target : ScopeOccurrenceId) (name : String) :
     (state.removeVariable target name).variables = state.variables.modify target (·.erase name) := by

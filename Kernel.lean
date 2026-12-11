@@ -185,6 +185,7 @@ public import Kernel.Laws.State.Touched
 public import Kernel.Laws.State.Transitions
 public import Kernel.Laws.State.Tree
 public import Kernel.Laws.State.Variables
+public import Kernel.Laws.State.Wait
 public import Kernel.Laws.State.Witnesses
 public import Kernel.Laws.Step
 public import Kernel.Laws.Step.Activations

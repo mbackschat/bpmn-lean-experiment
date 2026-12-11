@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Invariant
+public import Kernel.Laws.State.Wait
 
 /-! # Laws of subscriptions: the rules
 

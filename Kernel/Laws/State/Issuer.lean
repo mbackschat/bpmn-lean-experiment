@@ -73,6 +73,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   worked := by unfold Worked; rw [sameItems]; exact formed.worked
   roles := formed.roles, bodyRoles := formed.bodyRoles
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
+  sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
   raises := formed.raises.transport (fun _ _ queued => queued) grows issuedGrows fun _ member _ => member
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders, retainedIn := formed.retainedIn
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called

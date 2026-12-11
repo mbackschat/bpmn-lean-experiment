@@ -209,7 +209,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited⟩
   case queues => exact formed.queues.ofKept reserves.queues reserves.outboxes reserves.transitions
   case covered =>
     have table := reserves.table formed.issuer
@@ -406,6 +406,11 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     first
       | exact formed.attachedReserved.shrink (fun _ member => reserves.items ▸ member) begun
       | exact formed.typed.shrink (fun _ member => reserves.items ▸ member) begun fun _ member => reserves.signals ▸ member
+  case sited =>
+    refine formed.sited.transport (fun _ member => reserves.items ▸ member) fun item member found inside named => ?_
+    rcases members found inside with rfl | old
+    · exact absurd (named ▸ formed.waited item (reserves.items ▸ member)) fresh
+    · exact old
   case worked =>
     exact formed.worked.transport (fun _ member => reserves.items ▸ member) formed.waited fun found inside _ => by
       rcases members found inside with rfl | old
@@ -584,7 +589,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited⟩
   case queues => exact formed.queues.ofKept starts_.queues starts_.outboxes starts_.transitions
   case covered =>
     have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, starts_.scopes]
@@ -799,6 +804,11 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
         · simp only [Bool.true_eq_false] at unbegun
         · exact .inl old)
       queuedBefore (fun _ member => starts_.signals ▸ member) (fun _ member => .inl (starts_.scopes ▸ member))
+  case sited =>
+    refine formed.sited.transport (fun _ member => starts_.items ▸ member) fun item inside found present named => ?_
+    rcases members found present with rfl | ⟨old, _⟩
+    · exact absurd named.symm (waitless item (starts_.items ▸ inside))
+    · exact old
   case attachedReserved | typed =>
     have waited : ∀ item ∈ itemList after.openItems, ∀ found ∈ after.occurrences, found.id = item.id.occurrence →
         found.begun = true → found ∈ before.occurrences := fun item inside found present named _ => by

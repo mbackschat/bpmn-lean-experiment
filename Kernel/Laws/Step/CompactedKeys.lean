@@ -791,10 +791,10 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     attachedReserved := compact_attachedReserved ran counted issued owned rooted keys formed.attachedReserved
     typed := compact_typed ran counted issued owned rooted keys quiet.1 typed
     worked := compact_worked ran counted issued owned rooted keys formed.worked
-    roles := compact_eventRoles ran formed.roles
-    raises := quiet_raisesSound quiet.1
+    roles := compact_eventRoles ran formed.roles, raises := quiet_raisesSound quiet.1
     bodyRoles := compact_bodyRoles ran formed.bodyRoles
     itemRoles := compact_itemRoles' ran counted issued owned rooted keys formed.itemRoles
+    sited := compact_sited ran counted issued owned rooted keys formed.sited
     issuer := compact_issuerFresh ran
     busy := compact_busy ran covers (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
     tokensIn := compact_tokensIn ran fun _ _ => by simp

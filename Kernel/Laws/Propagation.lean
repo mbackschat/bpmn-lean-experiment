@@ -65,7 +65,8 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     {payload : EventPayload} {thrown : Throw} {occurrence : Occurrence} {state after : State} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
-    (named : header.id = occurrence.element) (begunFrom : BegunFrom inv state occurrence)
+    (named : header.id = occurrence.element) (event : ((ctx.program.element? occurrence.element).bind (·.event?)).isSome = true)
+    (begunFrom : BegunFrom inv state occurrence)
     (ran : Feature.Propagation.arriveThrow ctx header payload thrown occurrence state = .ok after) : inv after := by
   have complete := ops.complete state occurrence (Feature.Propagation.throwLeave payload) [] .outward holds member begun
     (throwLeave_unnamed payload)
@@ -93,7 +94,7 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     repeat' split at ran
     all_goals try cases ran
     · exact complete
-    · exact ops.openItem _ _ _ holds member begun unstarted role
+    · exact ops.openEffect _ _ _ holds member begun unstarted role event
   | signal record =>
     dsimp only at ran
     unfold Feature.Propagation.throwSignal at ran

@@ -215,18 +215,16 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   raise _ _ _ code message patch formed member effect found :=
     effectRaise_wellFormed formed member effect (.error code message) (Laws.State.isCancel_error _ _) patch found
   cancel _ formed := queue_wellFormed formed (by simp [Queueable])
-  rekind state id kind formed only := by
-    rw [Laws.State.rekindItem_map formed.distinct.items]
-    have still : ∀ item ∈ itemList state.openItems, Laws.State.AwaitsTrigger item.kind →
-        Laws.State.AwaitsTrigger (if item.id == id then { item with kind } else item).kind :=
-      fun item member waits => by
-        split
-        · rename_i same
-          rcases only item member (beq_iff_eq.mp same) with work | work <;> simp [waits.1, waits.2] at work
-        · exact waits
-    exact Laws.State.rekind_wellFormed formed (fun _ => by split <;> rfl) (fun item member start =>
-      still item member (formed.typed item member start).2.2.2) still (by have b := Laws.State.rekindItem_busy formed.busy formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at b; exact b)
-      (by have r := Laws.State.rekindItem_reach formed.reach formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at r; exact r)
+  rekindEffect _ id detail formed only := Laws.State.rekindItem_wellFormed formed id (.effect detail)
+    (fun item member same waits => by rcases only item member same with work | work <;> simp [waits.1, waits.2] at work)
+    fun item member same =>
+      have sited := Laws.State.effect_sited detail ((formed.sited item member).1.work (only item member same))
+      ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩
+  rekindIncident _ id detail formed only := Laws.State.rekindItem_wellFormed formed id (.incident detail)
+    (fun item member same waits => by rcases only item member same with work | work <;> simp [waits.1, waits.2] at work)
+    fun item member same =>
+      have sited := Laws.State.incident_sited detail ((formed.sited item member).1.work (only item member same))
+      ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩
   workKind _ item formed member waits := by
     cases start : (program.element? item.element).bind (·.start?) with
     | none => rfl
@@ -260,8 +258,18 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
         rcases Laws.State.mem_scopeList_insert_cases inside with old | rfl
         · exact old
         · cases called⟩
-  openItem _ kind _ formed member begun unstarted role :=
-    ⟨Laws.State.openItem_wellFormed formed kind member begun unstarted role, by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]⟩
+  openUserTask _ detail _ formed member begun unstarted role activity :=
+    have sited := Laws.State.userTask_sited detail activity
+    ⟨Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2,
+      by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]⟩
+  openMessage _ detail _ formed member begun unstarted role activity :=
+    have sited := Laws.State.message_sited detail (.inl activity)
+    ⟨Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2,
+      by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]⟩
+  openEffect _ detail _ formed member begun unstarted role activity :=
+    have sited := Laws.State.effect_sited detail (.inl activity)
+    ⟨Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2,
+      by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]⟩
   arm _ _ element formed member begun _ := queueArm_wellFormed formed member begun element
   enterCalled _ _ variables definition businessKey formed member begun _ _ _ := by
     refine ⟨Laws.State.enterCalled_wellFormed formed program member begun variables definition businessKey, ?_, ?_⟩ <;>
@@ -278,11 +286,24 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.emit_wellFormed formed flows (List.mem_map.mpr ⟨entry, inside, named⟩)
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
-  openJob _ element _ detail formed stands _ anchorable := by
+  openBefore _ element _ incoming dueMs formed stands _ anchorable ends := by
     obtain ⟨entry, inside, named⟩ := stands
-    exact Laws.State.openSubscription_wellFormed formed (.job detail) element (List.mem_map.mpr ⟨entry, inside, named⟩)
-      (fun _ none => by cases none) false (Laws.State.job_awaits detail) .job
-      (fun _ => .inr rfl) nofun fun _ => anchorable.unstarted
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (fun _ none => by cases none) false (Laws.State.job_awaits _)
+      (Laws.State.job_sited _ anchorable (fun _ same => by cases same; exact ends) fun same => by cases same) .job
+      (fun _ _ => rfl) (fun _ => .inr rfl) nofun fun _ => anchorable.unstarted
+  openAfter _ element _ _ dueMs formed stands _ anchorable := by
+    obtain ⟨entry, inside, named⟩ := stands
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (fun _ none => by cases none) false (Laws.State.job_awaits _)
+      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) fun same => by cases same) .job
+      (fun _ _ => rfl) (fun _ => .inr rfl) nofun fun _ => anchorable.unstarted
+  openFinish _ element _ dueMs formed stands _ anchorable outflowless := by
+    obtain ⟨entry, inside, named⟩ := stands
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩)
+      (fun _ none => by cases none) false (Laws.State.job_awaits _)
+      (Laws.State.job_sited _ anchorable (fun _ same => by cases same) fun _ => outflowless) .job
+      (fun _ _ => rfl) (fun _ => .inr rfl) nofun fun _ => anchorable.unstarted
 
 /-- Flow's join operations record (`Laws.Flow.JoinOps`) of `WellFormed`, what a join completes having settled. -/
 theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws.State.Settled where
@@ -535,8 +556,9 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   terminate le _ _ formed member begun :=
     have cleared := Laws.State.clearInside_inner formed member begun (inner := none) (by simp)
     ⟨cleared.1, cleared.2.1⟩
-  openItem _ kind _ formed member begun unstarted role :=
-    Laws.State.openItem_wellFormed formed kind member begun unstarted role
+  openEffect _ detail _ formed member begun unstarted role event :=
+    have sited := Laws.State.effect_sited detail (.inr event)
+    Laws.State.openItem_wellFormed formed (.effect detail) member begun unstarted role sited.1 sited.2
   signalOccurrences _ _ := by rw [Laws.State.signal_eq]
   signalFrame _ _ := by rw [Laws.State.signal_eq]; exact ⟨rfl, rfl⟩
   begin _ _ _ formed stands _ := by
@@ -579,28 +601,76 @@ theorem fired_hangs {state : State} (formed : Laws.State.WellFormed program stat
 /-- The subscription hooks' operations record (`Laws.Subscriptions.SubscriptionsOps`) of `WellFormed`. -/
 theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.State.WellFormed program) where
   fire _ _ _ formed := queue_wellFormed formed trivial
-  rekind _ id kind formed waits := by
-    rw [Laws.State.rekindItem_map formed.distinct.items]
-    have still : ∀ item : OpenItem, Laws.State.AwaitsTrigger item.kind →
-        Laws.State.AwaitsTrigger (if item.id == id then { item with kind } else item).kind := fun item awaits => by
-      split
-      · exact waits item (beq_iff_eq.mp ‹_›) awaits
-      · exact awaits
-    exact Laws.State.rekind_wellFormed formed (fun _ => by split <;> rfl)
-      (fun item member start => still item (formed.typed item member start).2.2.2) (fun item _ => still item)
-      (by have b := Laws.State.rekindItem_busy formed.busy formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at b; exact b)
-      (by have r := Laws.State.rekindItem_reach formed.reach formed.distinct.items id kind; rw [Laws.State.rekindItem_map formed.distinct.items] at r; exact r)
-  awaits := Laws.State.triggers_await
+  rekindJob _ item detail formed member phased :=
+    Laws.State.rekindItem_wellFormed formed item.id (.job detail) (fun _ _ _ _ => Laws.State.job_awaits detail)
+      fun other inside same => by
+        rw [formed.distinct.items.eq_of_id inside member same]
+        obtain ⟨was, held, kept⟩ := phased
+        obtain ⟨anchorable, before, finish⟩ := (formed.sited item member).1.job held
+        refine ⟨Laws.State.job_sited detail anchorable (fun incoming phase => before incoming (kept.trans phase))
+          (fun phase => finish (kept.trans phase)), fun job found => ?_⟩
+        rw [Laws.State.job_view] at found
+        cases found
+        exact ⟨was, held, kept⟩
+  rekindTimer _ item detail formed member kept :=
+    Laws.State.rekindItem_wellFormed formed item.id (.timer detail) (fun _ _ _ _ => Laws.State.triggers_await.1 detail)
+      fun other inside same => by
+        rw [formed.distinct.items.eq_of_id inside member same]
+        obtain ⟨was, held, recurrence⟩ := kept
+        obtain ⟨reservable, repeating⟩ := (formed.sited item member).1.timer held
+        have sited := Laws.State.timer_sited detail reservable fun recurs => repeating (recurrence ▸ recurs)
+        exact ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩
+  rekindConditional _ id detail formed :=
+    Laws.State.rekindItem_wellFormed formed id (.conditional detail) (fun _ _ _ _ => Laws.State.triggers_await.2.2.2 detail)
+      fun item _ _ =>
+        have sited := Laws.State.conditional_sited (program := program) item.element detail
+        ⟨sited.1, fun _ found => by rw [sited.2] at found; cases found⟩
   disarm _ host formed := Laws.State.disarm_wellFormed formed host
-  openItem _ kind _ formed member begun unstarted role :=
-    Laws.State.openItem_wellFormed formed kind member begun unstarted role
-  openSubscription _ kind element _ _ passive formed stands hangs waits _ _ := by
+  openTimer _ detail _ formed member begun unstarted role reservable repeating :=
+    have sited := Laws.State.timer_sited detail reservable repeating
+    Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2
+  openMessage _ detail _ formed member begun unstarted role reservable :=
+    have sited := Laws.State.message_sited detail (.inr reservable)
+    Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2
+  openSignal _ detail _ formed member begun unstarted role reservable :=
+    have sited := Laws.State.signal_sited detail reservable
+    Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2
+  openConditional _ detail occurrence formed member begun unstarted role :=
+    have sited := Laws.State.conditional_sited (program := program) occurrence.element detail
+    Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2
+  subscribeTimer _ detail element _ _ passive formed stands hangs reservable repeating _ := by
     obtain ⟨entry, inside, named⟩ := stands
-    exact Laws.State.openSubscription_wellFormed formed kind element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs passive
-      waits
-  follow _ item detail formed member _ :=
-    Laws.State.openSubscription_wellFormed formed (.timer detail) item.element (formed.owned.itemScopes item member)
-      (formed.owned.attachments item member) item.passive (Laws.State.triggers_await.1 detail)
+    have sited := Laws.State.timer_sited detail reservable repeating
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs passive
+      (Laws.State.triggers_await.1 detail) sited.1 (jobRole := fun _ found => by rw [sited.2] at found; cases found)
+  subscribeMessage _ detail element _ _ passive formed stands hangs reservable _ := by
+    obtain ⟨entry, inside, named⟩ := stands
+    have sited := Laws.State.message_sited detail (.inr reservable)
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs passive
+      (Laws.State.triggers_await.2.1 detail) sited.1 (jobRole := fun _ found => by rw [sited.2] at found; cases found)
+  subscribeSignal _ detail element _ _ passive formed stands hangs reservable _ := by
+    obtain ⟨entry, inside, named⟩ := stands
+    have sited := Laws.State.signal_sited detail reservable
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs passive
+      (Laws.State.triggers_await.2.2.1 detail) sited.1 (jobRole := fun _ found => by rw [sited.2] at found; cases found)
+  subscribeConditional _ detail element _ _ passive formed stands hangs _ _ := by
+    obtain ⟨entry, inside, named⟩ := stands
+    have sited := Laws.State.conditional_sited (program := program) element detail
+    exact Laws.State.openSubscription_wellFormed formed _ element (List.mem_map.mpr ⟨entry, inside, named⟩) hangs passive
+      (Laws.State.triggers_await.2.2.2 detail) sited.1 (jobRole := fun _ found => by rw [sited.2] at found; cases found)
+  follow _ item next failed formed member reservable repeatable := by
+    have sited := Laws.State.timer_sited next reservable fun _ => repeatable
+    have stands := formed.owned.itemScopes item member
+    have opened := Laws.State.openSubscription_wellFormed formed (.timer next) item.element stands
+      (formed.owned.attachments item member) item.passive (Laws.State.triggers_await.1 next) sited.1
+      (jobRole := fun _ found => by rw [sited.2] at found; cases found)
+    have inside := Laws.State.openSubscription_mem formed member (.timer next) item.element stands item.attachedTo
+      item.passive .element
+    have kept := Laws.State.timer_sited failed reservable fun _ => repeatable
+    exact Laws.State.rekindItem_wellFormed opened item.id (.timer failed)
+      (fun _ _ _ _ => Laws.State.triggers_await.1 failed) fun other present same => by
+        rw [opened.distinct.items.eq_of_id present inside same]
+        exact ⟨kept.1, fun _ found => by rw [kept.2] at found; cases found⟩
   subscribed state kind element scope host passive _ := by
     have reserves := Laws.State.reserve_reserves state element scope
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
@@ -629,10 +699,11 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     exact fired_complete (queue_wellFormed (signal := .cancel host) withdrawn trivial) (kept.signal (fun _ same => by simp at same)
       (fun _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same) leave
       writes .outward
-  reopenComplete _ item detail leave writes formed member _ _ := by
+  reopenComplete _ item detail leave writes formed member reservable repeatable _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+    have sited := Laws.State.timer_sited detail reservable fun _ => repeatable
     obtain ⟨reopened, kept⟩ := Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
-      (fired_hangs formed member) item.passive (Laws.State.triggers_await.1 detail)
+      (fired_hangs formed member) item.passive (Laws.State.triggers_await.1 detail) sited.1 sited.2
     exact fired_complete reopened kept leave writes .outward
   occur _ _ _ _ _ formed _ _ _ _ := queue_wellFormed formed trivial
   insideBegin state item element writes formed member start _ := by
@@ -648,10 +719,11 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
   closeBegin _ _ element writes formed member start _ :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
     fired_begin closed fired start element writes
-  reopenBegin _ item detail element writes formed member start _ _ := by
+  reopenBegin _ item detail element writes formed member start reservable repeatable _ := by
     obtain ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
+    have sited := Laws.State.timer_sited detail reservable fun _ => repeatable
     obtain ⟨reopened, kept⟩ := Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
-      (fired_hangs formed member) item.passive (Laws.State.triggers_await.1 detail)
+      (fired_hangs formed member) item.passive (Laws.State.triggers_await.1 detail) sited.1 sited.2
     exact fired_begin reopened kept start element writes
   bareBegin _ item _ _ formed member _ := bareBegin_wellFormed formed rfl (formed.owned.itemScopes item member) .flow
   jobBegin _ item _ formed member _ :=

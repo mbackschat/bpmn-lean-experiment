@@ -1,0 +1,131 @@
+module
+
+public import Kernel.Laws.State.Invariant
+import all Kernel.State.Wait
+
+/-! # Laws of the kernel state: what each wait kind's view says
+
+`Kernel.State.Wait`'s view (`OpenKind.view`) read per kind, the one module that opens its body: whether a kind awaits a
+trigger (`Kernel.Laws.State.AwaitsTrigger`), a job's and a Timer's incident, and where an item of each kind stands
+(`Kernel.Laws.State.Sited`). An opener law field stated over one kind's payload discharges a kind-indexed clause from
+that kind through one lemma here, and never matches `OpenKind`, whose owners are `Kernel.State.Wait` and
+`Kernel.Proofs.Step`; each lemma names one kind (KD8). Nothing executable imports this module.
+-/
+
+@[expose] public section
+
+namespace Kernel.Laws.State
+
+variable {program : Program}
+
+open Kernel
+
+/-- A subscription's item waits for a trigger: no effect result or incident command closes it. -/
+theorem triggers_await : (∀ detail, AwaitsTrigger (.timer detail)) ∧ (∀ detail, AwaitsTrigger (.message detail)) ∧
+    (∀ detail, AwaitsTrigger (.signal detail)) ∧ ∀ detail, AwaitsTrigger (.conditional detail) :=
+  ⟨fun detail => by cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_], fun _ => ⟨rfl, rfl⟩,
+    fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩⟩
+
+/-- `JobDetail.incidentOpen` restated: a job's incident is open at no retries, or held. -/
+theorem incidentOpen_eq (job : JobDetail) : job.incidentOpen = (job.retries == some 0 || job.incidentHeld) := by
+  simp only [JobDetail.incidentOpen]
+
+/-- `TimerDetail.incidentOpen` restated: a Timer's incident is open at no retries. -/
+theorem timerIncidentOpen_eq (timer : TimerDetail) : timer.incidentOpen = (timer.retries == some 0) := by
+  simp only [TimerDetail.incidentOpen]
+
+/-- A Timer whose incident is open names no due time, publishes an incident command and stays a Timer, so a firing that
+names it is refused as out of retries (`Feature.Subscriptions.retriesExhausted`), as CIB acquires no such job (R3). -/
+theorem timer_incident_unfired {detail : TimerDetail} (open_ : detail.incidentOpen = true) :
+    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.input = some .command ∧
+      (OpenKind.timer detail).view.timer = some detail := by
+  simp [OpenKind.view, open_]
+
+/-- An asynchronous continuation's job awaits its job input. -/
+theorem job_awaits (detail : JobDetail) : AwaitsTrigger (.job detail) := by
+  cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_]
+
+/-- A User Task's item stands at an Activity and is no job. -/
+theorem userTask_sited {element : ElementId} (detail : UserTaskDetail)
+    (activity : ((program.element? element).bind (·.activity?)).isSome = true) :
+    Sited program (.userTask detail) element ∧ (OpenKind.userTask detail).view.job = none := by
+  simp [Sited, OpenKind.view, activity]
+
+/-- A Message's item stands at an Activity, a Receive Task's, or at a subscription's element, and is no job. -/
+theorem message_sited {element : ElementId} (detail : MessageWaitDetail)
+    (placed : ((program.element? element).bind (·.activity?)).isSome = true ∨ Laws.IL.Reservable program element) :
+    Sited program (.message detail) element ∧ (OpenKind.message detail).view.job = none := by
+  simp [Sited, OpenKind.view, placed]
+
+/-- A Signal's item stands at a subscription's element and is no job. -/
+theorem signal_sited {element : ElementId} (detail : SignalWaitDetail) (reservable : Laws.IL.Reservable program element) :
+    Sited program (.signal detail) element ∧ (OpenKind.signal detail).view.job = none := by
+  simp [Sited, OpenKind.view, reservable]
+
+/-- A Conditional's item stands anywhere `Sited` says nothing of, and is no job. -/
+theorem conditional_sited (element : ElementId) (detail : ConditionalWaitDetail) :
+    Sited program (.conditional detail) element ∧ (OpenKind.conditional detail).view.job = none := by
+  simp [Sited, OpenKind.view]
+
+/-- A Timer's item stands at a subscription's element, a repeating one at a boundary or a start, and is no job. -/
+theorem timer_sited {element : ElementId} (detail : TimerDetail) (reservable : Laws.IL.Reservable program element)
+    (repeating : detail.recurrence.isSome = true → Repeatable program element) :
+    Sited program (.timer detail) element ∧ (OpenKind.timer detail).view.job = none := by
+  cases open_ : detail.incidentOpen <;> simp [Sited, OpenKind.view, open_, reservable] <;> exact repeating
+
+/-- An effect's item stands at an Activity or an Event and is no job. -/
+theorem effect_sited {element : ElementId} (detail : EffectDetail)
+    (placed : ((program.element? element).bind (·.activity?)).isSome = true ∨
+      ((program.element? element).bind (·.event?)).isSome = true) :
+    Sited program (.effect detail) element ∧ (OpenKind.effect detail).view.job = none := by
+  simp [Sited, OpenKind.view, placed]
+
+/-- An incident's item stands at an Activity or an Event and is no job. -/
+theorem incident_sited {element : ElementId} (detail : IncidentDetail)
+    (placed : ((program.element? element).bind (·.activity?)).isSome = true ∨
+      ((program.element? element).bind (·.event?)).isSome = true) :
+    Sited program (.incident detail) element ∧ (OpenKind.incident detail).view.job = none := by
+  simp [Sited, OpenKind.view, placed]
+
+/-- A job's item stands at an element that may anchor one, where its phase fits. -/
+theorem job_sited {element : ElementId} (detail : JobDetail) (anchorable : Laws.IL.JobAnchorable program element)
+    (before : ∀ incoming, detail.phase = .before incoming → program.target? incoming = some element)
+    (finish : detail.phase = .finish → (program.outgoing? element).any (·.isEmpty) = true) :
+    Sited program (.job detail) element := by
+  cases open_ : detail.incidentOpen <;> simp [Sited, OpenKind.view, open_, anchorable] <;> exact ⟨before, finish⟩
+
+/-- Where a User Task's item stands: at an Activity. -/
+theorem Sited.userTask {kind : OpenKind} {element : ElementId} (placed : Sited program kind element)
+    (found : kind.view.userTask.isSome = true) : ((program.element? element).bind (·.activity?)).isSome = true :=
+  placed.1 found
+
+/-- Where a Timer's item stands: at a subscription's element, where a Timer may repeat if it does. -/
+theorem Sited.timer {kind : OpenKind} {element : ElementId} {timer : TimerDetail} (placed : Sited program kind element)
+    (found : kind.view.timer = some timer) :
+    Laws.IL.Reservable program element ∧ (timer.recurrence.isSome = true → Repeatable program element) :=
+  ⟨placed.2.2.1 (.inr (by rw [found]; rfl)), placed.2.2.2.2.1 timer found⟩
+
+/-- Where an effect's or an incident's item stands: at an Activity or an Event. -/
+theorem Sited.work {kind : OpenKind} {element : ElementId} (placed : Sited program kind element)
+    (waits : kind.view.effect.isSome = true ∨ kind.view.incident.isSome = true) :
+    ((program.element? element).bind (·.activity?)).isSome = true ∨
+      ((program.element? element).bind (·.event?)).isSome = true :=
+  placed.2.2.2.1 waits
+
+/-- Where a job's item stands: where a job may anchor, a `before` job where its flow ends, a `finish` job where none
+leaves. -/
+theorem Sited.job {kind : OpenKind} {element : ElementId} {job : JobDetail} (placed : Sited program kind element)
+    (found : kind.view.job = some job) : Laws.IL.JobAnchorable program element ∧
+      (∀ incoming, job.phase = .before incoming → program.target? incoming = some element) ∧
+      (job.phase = .finish → (program.outgoing? element).any (·.isEmpty) = true) :=
+  placed.2.2.2.2.2 job found
+
+/-- What a job's view reads is the job. -/
+theorem job_view (detail : JobDetail) : (OpenKind.job detail).view.job = some detail := by
+  cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
+
+/-- What a Timer's view reads is the Timer. -/
+theorem timer_view (detail : TimerDetail) : (OpenKind.timer detail).view.timer = some detail := by
+  cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]
+
+end Kernel.Laws.State

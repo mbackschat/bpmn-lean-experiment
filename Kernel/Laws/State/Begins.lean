@@ -593,7 +593,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered, ?sited⟩
   case queues => exact formed.queues.ofKept begins.queues begins.outboxes begins.transitions
   case covered =>
     have table := begins.table formed.issuer
@@ -828,7 +828,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       (fun _ queued => by simpa only [Queued, begins.signals, begins.tokens] using queued)
       (fun _ member => begins.signals ▸ member) (fun _ member => .inl (begins.scopes ▸ member))
   -- No open item waits on the begun occurrence: a reservation's item went before it began, a fresh one has none.
-  case attachedReserved | typed =>
+  case attachedReserved | typed | sited =>
     have waited : ∀ item ∈ itemList after.openItems, ∀ occurrence ∈ after.occurrences, occurrence.id = item.id.occurrence →
         occurrence.begun = true → occurrence ∈ before.occurrences := fun item member occurrence inside named _ => by
       rcases members occurrence inside with rfl | ⟨old, _⟩
@@ -837,6 +837,10 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     first
       | exact formed.attachedReserved.transport (fun _ member => begins.items ▸ member) waited
       | exact formed.typed.transport (fun _ member => begins.items ▸ member) waited fun _ member => begins.signals ▸ member
+      | exact formed.sited.transport (fun _ member => begins.items ▸ member) fun item member occurrence inside named => by
+          rcases members occurrence inside with rfl | ⟨old, _⟩
+          · exact absurd named.symm (itemsFree item (begins.items ▸ member)).1
+          · exact old
   case worked =>
     exact formed.worked.shrink (fun _ member => begins.items ▸ member) fun found inside unbegun => by
       rcases members found inside with rfl | ⟨old, _⟩

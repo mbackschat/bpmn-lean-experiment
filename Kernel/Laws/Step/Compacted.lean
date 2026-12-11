@@ -753,6 +753,22 @@ theorem compact_worked (ran : compactSpec schedule start log s = .ok t) (counted
   exact renamed_begun ran counted issued owned rooted keys (item_issued issued owned inside) (worked old inside waits)
     occurrence present same
 
+/-- **`ItemsSited` across the commit** (`sited`): an item keeps its kind and element, and its anchor its role and
+whether it has begun. -/
+theorem compact_sited {program : Program} (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
+    (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
+    (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) (sited : ItemsSited program s) :
+    ItemsSited program t := by
+  intro item member
+  obtain ⟨old, inside, rfl⟩ := compact_item ran member
+  obtain ⟨placed, anchored⟩ := sited old inside
+  refine ⟨by simpa [renamedItem] using placed, fun job found occurrence present same => ?_⟩
+  obtain ⟨original, originalIn, mapped⟩ := compact_occurrence_of ran present
+  rw [renamedItem_occurrence, mapped.id] at same
+  rw [mapped.begun, mapped.role]
+  exact anchored job (by simpa [renamedItem] using found) original originalIn
+    (renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn same.symm).symm
+
 /-- **`ItemRoles` across the commit** (`itemRoles`). -/
 theorem compact_itemRoles' (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
     (owned : Owned s) (rooted : Rooted s) (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)

@@ -343,7 +343,8 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       (fun k v found => let was := enters.slots.held k v found; ⟨was, idsGrow _ (formed.covered.held k v was).2.1⟩)
       (fun k v found => let was := enters.slots.records found; ⟨was, idsGrow _ (formed.covered.bodies k v was).1⟩)
       enters.marks (fun request queued => formed.covered.begins request ((queuedEq request).mp queued)) countedEq
-      enters.compensationMarks (Nat.le_of_eq enters.nextOrder.symm)⟩
+      enters.compensationMarks (Nat.le_of_eq enters.nextOrder.symm),
+    formed.sited.shrink (fun _ member => enters.items ▸ member) fun _ member => hOcc ▸ member⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -759,9 +760,9 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   typed := (fun item member started => (formed.typed item (items_same member rfl) started).imp id fun rest =>
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩)
   worked := (fun item member => formed.worked item (items_same member rfl))
-  roles := formed.roles
-  bodyRoles := formed.bodyRoles
+  roles := formed.roles, bodyRoles := formed.bodyRoles
   itemRoles := (fun item member => formed.itemRoles item (items_same member rfl))
+  sited := formed.sited.shrink (fun _ member => items_same member rfl) fun _ member => member
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := busy
