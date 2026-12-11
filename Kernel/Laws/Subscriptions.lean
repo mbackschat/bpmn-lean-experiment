@@ -901,6 +901,68 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
           · exact ops.reopenBegin _ _ _ _ _ holds member start reservable repeatable linked
     · cases ran
 
+/-! ## Checks a well-formed state never reaches
+
+What `Laws.State.Sited` says of an open item makes some of `Feature.Subscriptions`' invariant failures unreachable; the
+code keeps each check. -/
+
+/-- A `before` job's flow ends at its element (`Laws.State.Sited`), so its run begins the element afresh:
+`job-arrival-elsewhere` is unreachable from a well-formed state. -/
+theorem fireJob_before {ctx : Ctx} {state : State} {item : OpenItem} {job : JobDetail} {incoming : FlowId}
+    (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
+    (found : item.kind.view.job = some job) (phase : job.phase = .before incoming) :
+    Feature.Subscriptions.fireJob ctx item job state =
+      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+        (.begin { element := item.element, scope := item.scope, incoming := some incoming })) := by
+  unfold Feature.Subscriptions.fireJob
+  rw [phase]
+  simp [((formed.sited item member).1.job found).2.1 incoming phase]
+
+/-- A `finish` job's element has no outgoing flow (`Laws.State.Sited`), so its run completes its anchor by none:
+`job-finish-with-outflow` is unreachable from a well-formed state. -/
+theorem fireJob_finish {ctx : Ctx} {state : State} {item : OpenItem} {job : JobDetail}
+    (formed : Laws.State.WellFormed ctx.program state) (member : item ∈ itemList state.openItems)
+    (found : item.kind.view.job = some job) (phase : job.phase = .finish) :
+    Feature.Subscriptions.fireJob ctx item job state =
+      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)) := by
+  unfold Feature.Subscriptions.fireJob
+  rw [phase]
+  simp [((formed.sited item member).1.job found).2.2 phase]
+
+/-- A cycle Timer stands where a Timer may repeat (`Laws.State.Repeatable`): a boundary, or a start Event that
+`Program.element?` finds under identifiers the program keeps distinct (`Laws.MultiInstance.IdsUnique.headers`, the model
+premise), so its first failure arms its next occurrence: `timer-follow-up-without-subscription` is unreachable from a
+well-formed state. -/
+theorem setJobRetries_follows {ctx : Ctx} {state : State} {item : OpenItem} {timer next : TimerDetail} {retries : Nat}
+    {dueMs : Option Nat} (formed : Laws.State.WellFormed ctx.program state)
+    (headers : (ctx.program.elements.map (·.header.id)).Nodup) (member : item ∈ itemList state.openItems)
+    (unjobbed : item.kind.view.job = none) (found : item.kind.view.timer = some timer)
+    (follows : Feature.Subscriptions.followUp timer = some next) :
+    ∃ after, Feature.Subscriptions.setJobRetries ctx item retries dueMs state = .ok after := by
+  have recurs : timer.recurrence.isSome = true := by
+    unfold Feature.Subscriptions.followUp at follows
+    split at follows <;> simp_all
+  have repeatable := ((formed.sited item member).1.timer found).2 recurs
+  unfold Feature.Subscriptions.setJobRetries
+  rw [unjobbed, found]
+  dsimp only
+  rw [follows]
+  dsimp only
+  cases bounded : ctx.program.boundary? item.element with
+  | some _ => exact ⟨_, rfl⟩
+  | none =>
+    have started : ((ctx.program.element? item.element).bind (·.start?)).isSome = true := by
+      rcases repeatable with ⟨host, hostIn, envelope, declared⟩ | ⟨start, startIn, named, isStart⟩
+      · obtain ⟨has, boundary, inside, named⟩ := declared
+        have boundaryFound := Laws.IL.boundary?_isSome hostIn has inside
+        simp [named, bounded] at boundaryFound
+      · rw [Laws.IL.element?_unique startIn named fun other otherIn same =>
+          Laws.State.nodup_map_eq headers otherIn startIn (same.trans named.symm)]
+        exact isStart
+    obtain ⟨_, start⟩ := Option.isSome_iff_exists.mp started
+    rw [start]
+    exact ⟨_, rfl⟩
+
 /-- Only a Cancel trigger catches a raised Cancel (`Feature.Subscriptions.catches`). -/
 theorem catches_cancel {trigger : Trigger} (caught : (Feature.Subscriptions.catches .cancel trigger).isSome = true) :
     trigger = .cancel := by

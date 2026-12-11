@@ -81,6 +81,18 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
       | .suspend | .activate => suspension := by
   unfold command atActivity; rfl
 
+/-- A User Task's item a command finds stands at an Activity (`Laws.State.Sited`), so `Step.atActivity` runs on it:
+its `activity-item-without-activity` failure is unreachable from a well-formed state, though the code keeps the check. -/
+theorem atActivity_found {ctx : Ctx} {state : State} {ref : OccurrenceRef} {item : OpenItem}
+    (formed : Laws.State.WellFormed ctx.program state) (found : item? ctx state ref (·.userTask) = some item)
+    (onActivity : Header → ActivityPayload → Outcome) :
+    ∃ header payload, atActivity ctx item onActivity = onActivity header payload := by
+  obtain ⟨⟨header, payload⟩, typed⟩ := Option.isSome_iff_exists.mp
+    (((formed.sited item (Laws.Hooks.item?_mem found)).1.userTask (Laws.Hooks.item?_view found)))
+  unfold atActivity
+  rw [typed]
+  exact ⟨header, payload, rfl⟩
+
 theorem deliverEffectResult_eq {hooks : Hooks} {ctx : Ctx} {data : EffectInput} {state : State} :
     deliverEffectResult hooks ctx data state =
       match item? ctx state data.occurrence (·.effect) with
