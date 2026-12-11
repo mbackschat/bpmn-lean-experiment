@@ -17,7 +17,7 @@ a second trigger over a run in progress takes only what is still retained, so tw
 handler's completion advances only the run holding its context; a handler starts only once every handler that must
 complete before it has (§13.5.5's dependency order: a Sequence Flow from its subject, or from a boundary Event of it, to
 the other subject, a data dependency, or a later record of the same subject); a run that an interruption drops begins
-nothing; leaving a scope occurrence drops its records ("presumed abort"); the thrower, and a Transaction's one Cancel
+nothing; leaving a scope occurrence drops its records (`drops`, §10.3.5); the thrower, and a Transaction's one Cancel
 boundary continuation, go on only once the last handler has completed; and a handler failure fails the instance.
 `Kernel.Laws.Compensation` proves what the feature's hooks keep and do, in this module's vocabulary of the run a search
 finds (`Keyed`, `Holds`, `FirstOf`) and of the handlers an advance begins (`BeginsEach`).

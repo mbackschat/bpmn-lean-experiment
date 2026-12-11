@@ -84,7 +84,7 @@ def ClaimsStayApart (hooks : Hooks) (reads writes : Ctx → ElementId → List S
     ClaimsApart after.slots.compensation
 
 /-- Retention: every record still retained after a committed input lies in a present scope occurrence, so a scope
-occurrence left without completing keeps none (§13.5.5, "presumed abort"; the drop side of
+occurrence left without completing keeps none (§10.3.5 under `drops`; the drop side of
 `Laws.Compensation.LeaveDrops`). That every other record is kept, and what a completion retains
 (`Laws.Compensation.Retains`), stay witness-only. -/
 def RetainedInPresentScopes (hooks : Hooks) (reads writes : Ctx → ElementId → List String) : Prop :=

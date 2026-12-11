@@ -113,7 +113,7 @@ inductive ImplicitCompensation where
 
 /-- What an Error leaving a Sub-Process does to the compensable work completed inside it. -/
 inductive ErrorExitCompensation where
-  /-- BPMN 2.0.2 §10.3.5 and presumed abort: the records end with the Sub-Process, as in CIB
+  /-- BPMN 2.0.2 §10.3.5, outcome 2 (an Error causes no compensation): the records end with the Sub-Process, as in CIB
   (`SubProcessActivityBehavior.java:61-66` retains only on completion). -/
   | drops
   /-- BPMN 2.0.2 §10.7.3, §13.5.5: compensation of all contained Activities runs by default. -/
