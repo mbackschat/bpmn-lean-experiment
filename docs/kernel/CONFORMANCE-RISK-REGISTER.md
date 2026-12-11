@@ -307,7 +307,7 @@ Each Placement cell leads with a tag naming the PLAN stages its work lies in: `C
 
 | Key | Feature | Risk mechanism | Design and evidence | Placement |
 |---|---|---|---|---|
-| R-01 | Multi-Instance loop `asyncBefore` (per-instance job) | New job phase; instance numbering at generation | Async-kinds spike (2026-12-10), `JobPhase.instance` | [C] Before K5b; unpriced, PLAN C's first calibration (K1–K3), which measures the sketch-to-production factor |
+| R-01 | Multi-Instance loop `asyncBefore` (per-instance job) | New job phase; instance numbering at generation | Async-kinds spike (2026-12-10), `JobPhase.instance` | [C] Before K5b, not adopted: its own sketch and hub census first, since the begin from a job run meets the Multi-Instance ordering laws (`FrameAlongside.signalBegin`, `BeginFits`) and the job anchor must stand inside the body; about 1.5–3 agent-days, **costly**, unmeasured (2026-12-11, `a2/k1-work`). The cold review (2026-12-11) leaves three choices to settle at adoption: numbering at generation (CIB numbers the job when created and the inner activity instance at its run); the runner's union of instance and body jobs filtered to its `JOB` classification and covering R-04; and an amendment to CIB-OP-0008 recording the shared counter, one counter per BPMN element recommended (no state change) over a body-role counter (new state, a hub census) |
 | R-02 | Multi-Instance body `asyncAfter` | Body finish as a job | Async-kinds spike | [C] Before K5b; unpriced, in K1–K3's calibration |
 | R-03 | `asyncAfter` on an element with no outgoing flow | Finish as a job | Async-kinds spike, `JobPhase.finish` | [C] Before K5b; unpriced, in K1–K3's calibration |
 | R-04 | Multi-Instance loop `asyncAfter` (per instance) | Counting deferred to a job; adds a Multi-Instance completion route that K5b's idle discharge enumerates (`Kernel/Proofs/Concurrency/Idle.lean:230-238`) | Design (d): the instance completes, an anchor job stands in its scope, the ownerless idle scope routes to a new `Hooks.instanceIdle` that counts; sketch built green with placeholders (22 min), census: new sites only in the Multi-Instance family | [C] Before K5b, about 1 agent-day (unmeasured) |
@@ -414,7 +414,8 @@ Every **costly** item of the verdicts, all unmeasured unless a measurement is na
 - The Script Task's write path (R-48) and DMN's required-decision read set (R-47) before K5b, unpriced; whether full FEEL is out is an owner question.
 - The local-scope frame rule (R-49): unpriced, **costly**, calibrated first among C's scope rows.
 - The begin pipeline (R-69): about 8–16 h before K5b, overlapping R-18's, R-51's and R-49's entry work; **costly**, unmeasured, unspiked; spike and hub census first.
-- C's priced total is about 210–348 h (2026-12-11), up from the 112–204 h disclosed on 2026-12-10 (PLAN C).
+- A Multi-Instance loop's per-instance `asyncBefore` jobs (R-01): about 1.5–3 agent-days before K5b, its own sketch and hub census first; **costly**, unmeasured.
+- C's priced total is about 228–384 h (2026-12-11), up from the 112–204 h disclosed on 2026-12-10 (PLAN C).
 - Transition `take` listeners (R-65): about 5–9 h before K5b, moving the `before` job's opening to the arrival and re-recording the retained `asyncBefore` journals; **costly** at its upper bound, unmeasured, unspiked.
 - Deletion detaching called instances (R-66): a state split with re-keying after K5b; unpriced, possibly **costly** (N5's re-key law is 25–60 h raw); spike first.
 - A User Task property's outward entry write (R-51): 1–2 agent-days before K5b with an immediate write capability, after its hub census; the Call's own-scope I/O (R-56 with R-50) 0.5–1 agent-day.
