@@ -1,44 +1,72 @@
 /**
- * The conformance risk register's completeness against the shape ledger: every `gap` and `excluded` ledger row
- * resolves to one disposition the register declares (its Ledger dispositions section), and the register's Inventory is
- * this module's rendering of the ledger. `node scripts/shape-ledger-register.ts --write` rewrites the inventory;
- * `scripts/shape-ledger-register.test.ts` checks both in the fast suite.
+ * The conformance risk register's completeness against two denominators: every `gap`, `excluded` and refused `mapped`
+ * ledger row, and every admission refusal code, resolves to one disposition the register declares (its Ledger
+ * dispositions and Admission code dispositions sections), and the register's Inventory is this module's rendering of
+ * both. `node scripts/shape-ledger-register.ts --write` rewrites the inventory; `scripts/shape-ledger-register.test.ts`
+ * checks both in the fast suite.
  *
  * A row names its family by a stable key in its current reason (`[R-N3]`), never by the register row's wording: the
  * quoted names the rows first carried had already drifted from the register's Feature cells before this guard existed.
+ * The two denominators meet in the refused `mapped` rows: a refusal the kernel carries in a shape is an admission code,
+ * which the code table resolves, while a refusal with no carried shape is the reader's (`reader.unknownProperty`), which
+ * no admission code names, so its ledger row resolves it.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { repositoryRoot } from "./kernel-guard-scan.ts";
+import { loadTree, repositoryRoot, type KernelTree } from "./kernel-guard-scan.ts";
+import { admissionCodes, isAdmissionRegistry, readerCodes } from "./kernel-guards-refusal.ts";
 import { currentReason, exclusionClasses, exclusionClassOf, ledgerFiles, loadLedger, verdicts, type Row } from "./shape-ledger.ts";
 
 export const registerFile = "docs/kernel/CONFORMANCE-RISK-REGISTER.md";
 
-const familyTables = ["Out", "Verdicts"] as const;
+const familyTables = ["Out", "Permanent classes", "Verdicts"] as const;
 type FamilyTable = (typeof familyTables)[number];
 const dispositionsHeading = "Ledger dispositions";
+const codesHeading = "Admission code dispositions";
 const keyText = "R-[0-9A-Z]{2}";
 const keyShape = new RegExp(`^${keyText}$`, "u");
 const keyLead = new RegExp(String.raw`^(${keyText})\b`, "u");
+const keysLead = new RegExp(String.raw`^(${keyText}(?:,\s*${keyText})*)(?![\w-])`, "u");
 const keyCitation = new RegExp(String.raw`\[(${keyText})\]`, "gu");
+const codeSelector = /^[a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*(?:\.\*)?$/u;
+const codeToken = /[A-Za-z][\w-]*(?:\.[\w-]+)+/gu;
+const limCitation = /CIB-LIM-\d{4}/u;
+/** The evidence a permanent class's code disposition names: CIB's own line or entry, or the kernel's refusing rule. */
+const evidenceOf = { CIB: /\.java:\d|CIB-[A-Z]{3}-\d{4}/u, kernel: /\.lean:\d/u } as const;
+const evidenceText = { CIB: "its CIB evidence (a .java line or a CIB-… entry)", kernel: "its kernel evidence (a .lean line)" } as const;
+type Evidence = keyof typeof evidenceOf;
 
-export type Family = Readonly<{ key: string; table: FamilyTable; line: number }>;
-/** How the rows a selector (`gap C`, `gap *`, `excluded cmmn`) picks resolve. */
+/** A keyed row; a permanent class also states the evidence its code dispositions name. */
+export type Family = Readonly<{ key: string; table: FamilyTable; line: number; evidence: Evidence | null }>;
+/** How the rows a selector (`gap C`, `gap *`, `excluded cmmn`, `mapped refused`) picks resolve. */
 export type Disposition = Readonly<{ kind: "per row" | "stage" | "outside"; line: number } | { kind: "family"; key: string; line: number }>;
+/** The families a code selector (`decision.*`, `work.send`) resolves its codes to. */
+export type CodeDisposition = Readonly<{ selector: string; keys: readonly string[]; line: number }>;
 export type Register = Readonly<{
-  /** Every Out and Verdicts row by key, in the register's order. */
+  /** Every Out, Permanent classes and Verdicts row by key, in the register's order. */
   families: ReadonlyMap<string, Family>;
   dispositions: ReadonlyMap<string, Disposition>;
+  codeDispositions: ReadonlyMap<string, CodeDisposition>;
   findings: readonly string[];
 }>;
 
-/** The register's keyed rows and its disposition table, and the findings of their shape. */
+/** The selectors whose rows the guard resolves, each with the disposition kinds it admits. */
+const allowedKinds = (verdict: string, qualified: boolean): readonly string[] =>
+  verdict === "gap" ? ["per row", "stage"] : verdict === "mapped" || qualified ? ["per row"] : ["per row", "outside", "family"];
+const allowedText = (verdict: string, qualified: boolean): string =>
+  verdict === "gap" ? "per row or stage" : verdict === "mapped" || qualified ? "per row" : "per row, outside or a key";
+
+/** A table row's cells after the first, trimmed. */
+const cellsOf = (line: string): string[] => line.split("|").slice(2, -1).map((cell) => cell.trim());
+
+/** The register's keyed rows and its two disposition tables, and the findings of their shape. */
 export function parseRegister(text: string): Register {
   const findings: string[] = [];
   const families = new Map<string, Family>();
   const dispositions = new Map<string, Disposition>();
+  const codeDispositions = new Map<string, CodeDisposition>();
   const lines = text.split("\n");
   let section = "";
   lines.forEach((line, index) => {
@@ -53,22 +81,41 @@ export function parseRegister(text: string): Register {
       if (!keyShape.test(first)) { findings.push(`${registerFile}:${number}: a row of the ${table} table without a key (R-…) in its first cell`); return; }
       const held = families.get(first);
       if (held !== undefined) { findings.push(`${registerFile}:${number}: key ${first} is held twice (first at line ${held.line})`); return; }
-      families.set(first, { key: first, table, line: number });
+      let evidence: Evidence | null = null;
+      if (table === "Permanent classes") {
+        const stated = cellsOf(line).at(-1) ?? "";
+        evidence = (Object.keys(evidenceOf) as Evidence[]).find((kind) => stated.startsWith(`${kind}:`)) ?? null;
+        if (evidence === null) findings.push(`${registerFile}:${number}: ${first}'s evidence is "CIB: …" or "kernel: …", not ${stated}`);
+      }
+      families.set(first, { key: first, table, line: number, evidence });
     } else if (section === dispositionsHeading) {
-      const [verdict = "", scope = ""] = [...first.matchAll(/`([^`]+)`/gu)].map(([, token]) => token ?? "");
-      const selector = `${verdict} ${scope}`;
-      const cell = /^\|[^|]*\|\s*(.*?)\s*\|\s*$/u.exec(line)?.[1] ?? "";
+      const [verdict = "", scope = "", qualifier = ""] = [...first.matchAll(/`([^`]+)`/gu)].map(([, token]) => token ?? "");
+      const qualified = qualifier !== "";
+      const selector = [verdict, scope, qualifier].filter((token) => token !== "").join(" ");
+      const cell = cellsOf(line)[0] ?? "";
       const key = keyLead.exec(cell)?.[1];
       const kind = (["per row", "stage", "outside"] as const).find((k) => cell.startsWith(k));
       const disposition: Disposition | null = key !== undefined ? { kind: "family", key, line: number } : kind !== undefined ? { kind, line: number } : null;
-      const allowed = verdict === "gap" ? ["per row", "stage"] : ["per row", "outside", "family"];
       if (dispositions.has(selector)) findings.push(`${registerFile}:${number}: the disposition of ${selector} is declared twice`);
-      else if (verdict !== "gap" && verdict !== "excluded") findings.push(`${registerFile}:${number}: ${verdict || "a row"} is no gap or excluded selector`);
-      else if (disposition === null || !allowed.includes(disposition.kind)) {
-        findings.push(`${registerFile}:${number}: a ${verdict} row's disposition is ${verdict === "gap" ? "per row or stage" : "per row, outside or a key"}, not ${cell.split(/[:;]/u)[0]}`);
+      else if (verdict !== "gap" && verdict !== "excluded" && verdict !== "mapped") findings.push(`${registerFile}:${number}: ${verdict || "a row"} is no gap, excluded or mapped selector`);
+      else if (verdict === "mapped" && scope !== "refused") findings.push(`${registerFile}:${number}: a mapped selector is mapped refused, not mapped ${scope}`);
+      else if (qualified && !(verdict === "excluded" && scope === "register-classified" && qualifier === "CIB-LIM")) {
+        findings.push(`${registerFile}:${number}: ${selector} is no selector; only excluded register-classified takes a qualifier, CIB-LIM`);
+      } else if (disposition === null || !allowedKinds(verdict, qualified).includes(disposition.kind)) {
+        findings.push(`${registerFile}:${number}: a ${verdict} row's disposition is ${allowedText(verdict, qualified)}, not ${cell.split(/[:;]/u)[0]}`);
       } else if (verdict === "excluded" && !(exclusionClasses as readonly string[]).includes(scope)) {
         findings.push(`${registerFile}:${number}: ${scope} is no exclusion class of the ledger's closed list`);
       } else dispositions.set(selector, disposition);
+    } else if (section === codesHeading) {
+      const selectors = [...first.matchAll(/`([^`]+)`/gu)].map(([, token]) => token ?? "");
+      const cell = cellsOf(line)[0] ?? "";
+      const keys = keysLead.exec(cell)?.[1]?.split(/,\s*/u);
+      if (keys === undefined) { findings.push(`${registerFile}:${number}: a code disposition starts with its family keys (R-…), not ${cell.split(/[:;]/u)[0]}`); return; }
+      for (const selector of selectors) {
+        if (!codeSelector.test(selector)) findings.push(`${registerFile}:${number}: ${selector} is no code or code family (a.b, a.b.*)`);
+        else if (codeDispositions.has(selector)) findings.push(`${registerFile}:${number}: the disposition of ${selector} is declared twice`);
+        else codeDispositions.set(selector, { selector, keys, line: number });
+      }
     }
   });
   for (const [selector, disposition] of dispositions) {
@@ -76,51 +123,146 @@ export function parseRegister(text: string): Register {
       findings.push(`${registerFile}:${disposition.line}: the disposition of ${selector} names ${disposition.key}, which the register does not hold`);
     }
   }
+  const checked = new Set<number>();
+  for (const { selector, keys, line } of codeDispositions.values()) {
+    if (checked.has(line)) continue;
+    checked.add(line);
+    const unknown = keys.find((key) => !families.has(key));
+    const sole = keys.map((key) => families.get(key)).find((family) => family !== undefined && family.table !== "Verdicts");
+    const evidence = sole?.evidence ?? null;
+    const cell = cellsOf(lines[line - 1] ?? "")[0] ?? "";
+    if (unknown !== undefined) findings.push(`${registerFile}:${line}: the disposition of ${selector} names ${unknown}, which the register does not hold`);
+    else if (sole !== undefined && keys.length > 1) findings.push(`${registerFile}:${line}: ${sole.key} is ${sole.table === "Out" ? "an Out row" : "a permanent class"}, so it is the codes' only family`);
+    else if (sole !== undefined && evidence !== null && !evidenceOf[evidence].test(cell)) {
+      findings.push(`${registerFile}:${line}: ${sole.key} is a permanent class whose disposition names ${evidenceText[evidence]}`);
+    }
+  }
   for (const klass of exclusionClasses) if (!dispositions.has(`excluded ${klass}`)) findings.push(`${registerFile}: excluded ${klass} rows have no disposition`);
   if (!dispositions.has("gap *")) findings.push(`${registerFile}: gap rows of an unlisted stage (gap *) have no disposition`);
-  return { families, dispositions, findings };
+  if (!dispositions.has("mapped refused")) findings.push(`${registerFile}: refused mapped rows (mapped refused) have no disposition`);
+  if (!dispositions.has("excluded register-classified CIB-LIM")) {
+    findings.push(`${registerFile}: register-classified rows citing a CIB-LIM (excluded register-classified CIB-LIM) have no disposition`);
+  }
+  return { families, dispositions, codeDispositions, findings };
+}
+
+/** The refusal codes the guard reads: admission's (its modules' and `Kernel.AdmissionRegistry`'s) and the reader's own. */
+export type RefusalCodes = Readonly<{ admission: ReadonlySet<string>; reader: ReadonlySet<string> }>;
+
+/** The kernel's admission codes, and the reader codes that are no admission code (parse, preservation, unknown source). */
+export function refusalCodes(tree: KernelTree): RefusalCodes {
+  const admission = new Set([...admissionCodes(tree), ...admissionCodes(tree, isAdmissionRegistry)].map(({ code }) => code));
+  return { admission, reader: new Set(readerCodes(tree).map(({ code }) => code).filter((code) => !admission.has(code))) };
+}
+
+/**
+ * Each admission code's disposition: the row naming the code itself, else the longest family (`a.b.*`) containing it.
+ * A selector no code matches is a finding, so the table holds no row for a code the kernel no longer returns.
+ */
+export function resolveCodes(codes: ReadonlySet<string>, register: Register): { resolutions: Map<string, CodeDisposition>; findings: string[] } {
+  const findings: string[] = [];
+  const resolutions = new Map<string, CodeDisposition>();
+  const used = new Set<string>();
+  for (const code of [...codes].sort()) {
+    const families = [...register.codeDispositions.values()].filter(({ selector }) => selector.endsWith(".*") && code.startsWith(selector.slice(0, -1)));
+    const chosen = register.codeDispositions.get(code) ?? families.sort((a, b) => b.selector.length - a.selector.length)[0];
+    if (chosen === undefined) { findings.push(`admission code ${code} resolves to no register disposition (${registerFile}#admission-code-dispositions)`); continue; }
+    resolutions.set(code, chosen);
+    used.add(chosen.selector);
+  }
+  for (const { selector, line } of register.codeDispositions.values()) {
+    if (!used.has(selector) && ![...codes].some((code) => selector.endsWith(".*") ? code.startsWith(selector.slice(0, -1)) : code === selector)) {
+      findings.push(`${registerFile}:${line}: ${selector} selects no admission code`);
+    }
+  }
+  return { resolutions, findings };
 }
 
 /** The family keys a row's current reason cites, in order, each once. */
 export const citedKeys = (row: Row): string[] =>
   [...new Set([...currentReason(row.reason).matchAll(keyCitation)].map(([, key]) => key ?? ""))];
 
-export type Resolution = Readonly<
-  { kind: "Verdicts"; keys: readonly string[] } | { kind: "Out"; key: string } | { kind: "outside"; scope: string } | { kind: "stage"; scope: string }
->;
+/** The stable refusal codes a target names: tokens of a code's shape that the scanned code sets hold. */
+const namedCodes = (target: string, codes: ReadonlySet<string>): string[] =>
+  [...new Set([...target.matchAll(codeToken)].map(([token]) => token).filter((token) => codes.has(token)))];
 
 /**
- * Each `gap` and `excluded` row's disposition: the families it cites, else its selector's disposition (a gap's stage,
- * else `gap *`; an exclusion's class). One row has one disposition: several Verdicts rows (an item two features read),
- * one Out row, a class outside conformance or its stage, never two of these. Every row's cited keys must exist.
+ * Whether a `mapped` row's item is refused with no shape that holds it: its target names a reader refusal (`refused:
+ * reader.unknownProperty`, after an optional `as t<Type>:`), or its holder is the refusal itself (a target starting
+ * `refused`, a current reason starting `mapped (refused)`). A refusal the kernel carries in a shape is an admission code
+ * and resolves through the code table, so these rows are the refusals no admission code reaches.
  */
-export function resolveRows(rows: readonly Row[], register: Register): { resolutions: Map<Row, Resolution>; findings: string[] } {
+export function isRefusedMapped(row: Row, codes: RefusalCodes): boolean {
+  return row.verdict === "mapped" && (namedCodes(row.target, codes.reader).length > 0 || /^(?:as t\w+: )?refused\b/u.test(row.target) ||
+    currentReason(row.reason).trimStart().startsWith("mapped (refused)"));
+}
+
+export type Resolution = Readonly<
+  | { kind: "Verdicts"; keys: readonly string[] }
+  | { kind: "Out"; key: string }
+  | { kind: "Permanent"; key: string }
+  | { kind: "outside"; scope: string }
+  | { kind: "stage"; scope: string }
+>;
+
+/** The disposition selector a row falls under, or null when the guard does not resolve it. */
+function selectorOf(row: Row, codes: RefusalCodes): { verdict: string; scope: string; key: string } | null {
+  if (row.verdict === "gap") return { verdict: "gap", scope: row.stage, key: `gap ${row.stage}` };
+  if (row.verdict === "excluded") {
+    const scope = exclusionClassOf(row.reason);
+    if (scope === null) return null;
+    const lim = scope === "register-classified" && limCitation.test(currentReason(row.reason));
+    return { verdict: "excluded", scope, key: lim ? "excluded register-classified CIB-LIM" : `excluded ${scope}` };
+  }
+  return isRefusedMapped(row, codes) ? { verdict: "mapped", scope: "refused", key: "mapped refused" } : null;
+}
+
+/**
+ * Each `gap`, `excluded` and refused `mapped` row's disposition: the families it cites, else its selector's
+ * disposition (a gap's stage, else `gap *`; an exclusion's class; for a refused mapped row, the code dispositions of the
+ * admission codes its target names). One row has one disposition: several Verdicts rows (an item two features read),
+ * one Out row, one permanent class, a class outside conformance or its stage, never two of these. Every row's cited
+ * keys must exist.
+ */
+export function resolveRows(rows: readonly Row[], register: Register, codes: RefusalCodes): { resolutions: Map<Row, Resolution>; findings: string[] } {
   const findings: string[] = [];
   const resolutions = new Map<Row, Resolution>();
+  const codeResolutions = resolveCodes(codes.admission, register).resolutions;
   for (const row of rows) {
     const at = `${row.file}:${row.line} ${row.key}`;
     const cited = citedKeys(row);
     const unknown = cited.filter((key) => !register.families.has(key));
     for (const key of unknown) findings.push(`${at}: cites ${key}, which the register does not hold`);
-    if ((row.verdict !== "gap" && row.verdict !== "excluded") || unknown.length > 0) continue;
-    const out = cited.filter((key) => register.families.get(key)?.table === "Out");
-    if (out.length > 0 && row.verdict === "gap") { findings.push(`${at}: a gap is in the goal, so it cites no Out row (${out.join(", ")})`); continue; }
-    if (out.length > 0 && cited.length > 1) {
-      findings.push(`${at}: cites the Out row ${out[0]} beside ${cited.filter((k) => k !== out[0]).join(", ")}; an Out row is the row's only family`);
+    const selector = selectorOf(row, codes);
+    if (selector === null || unknown.length > 0) continue;
+    const sole = cited.filter((key) => register.families.get(key)?.table !== "Verdicts");
+    if (sole.length > 0 && row.verdict === "gap") { findings.push(`${at}: a gap is in the goal, so it cites no Out or Permanent row (${sole.join(", ")})`); continue; }
+    if (sole.length > 0 && cited.length > 1) {
+      findings.push(`${at}: cites the ${register.families.get(sole[0] ?? "")?.table === "Out" ? "Out" : "Permanent"} row ${sole[0]} beside ${cited.filter((k) => k !== sole[0]).join(", ")}; an Out or Permanent row is the row's only family`);
       continue;
     }
-    // An exclusion without a class of the closed list is the row check's finding (shape-ledger.ts, check (a)).
-    const scope = row.verdict === "gap" ? row.stage : exclusionClassOf(row.reason);
-    if (scope === null) continue;
-    const disposition = register.dispositions.get(`${row.verdict} ${scope}`) ?? (row.verdict === "gap" ? register.dispositions.get("gap *") : undefined);
+    const { verdict, scope } = selector;
+    const disposition = register.dispositions.get(selector.key) ?? (verdict === "gap" ? register.dispositions.get("gap *") : undefined);
     if (disposition === undefined) continue;
-    const ofKeys = (keys: readonly string[]): Resolution =>
-      register.families.get(keys[0] ?? "")?.table === "Out" ? { kind: "Out", key: keys[0] ?? "" } : { kind: "Verdicts", keys };
+    const ofKeys = (keys: readonly string[]): Resolution => {
+      const table = register.families.get(keys[0] ?? "")?.table;
+      return table === "Out" ? { kind: "Out", key: keys[0] ?? "" } : table === "Permanent classes" ? { kind: "Permanent", key: keys[0] ?? "" } : { kind: "Verdicts", keys };
+    };
     switch (disposition.kind) {
-      case "per row":
+      case "per row": {
+        const viaCodes = verdict === "mapped" && cited.length === 0
+          ? [...new Set(namedCodes(row.target, codes.admission).flatMap((code) => codeResolutions.get(code)?.keys ?? []))] : [];
         if (cited.length > 0) resolutions.set(row, ofKeys(cited));
-        else findings.push(`${at}: resolves to no register disposition: ${row.verdict === "gap" ? `a gap of stage ${scope} cites its Verdicts rows` : `an excluded row of class ${scope} cites its Verdicts or Out row`} by [R-…]`);
+        else if (viaCodes.length > 0) resolutions.set(row, ofKeys(viaCodes));
+        else {
+          const why = verdict === "gap" ? `a gap of stage ${scope} cites its Verdicts rows`
+            : verdict === "mapped" ? "a refused mapped row cites its Verdicts, Out or Permanent row by [R-…] or names an admission code in its target"
+            : selector.key.endsWith("CIB-LIM") ? "a register-classified row citing a CIB-LIM cites the Verdicts, Out or Permanent row that carries it"
+            : `an excluded row of class ${scope} cites its Verdicts or Out row`;
+          findings.push(`${at}: resolves to no register disposition: ${why}${verdict === "mapped" ? "" : " by [R-…]"}`);
+        }
         break;
+      }
       case "stage":
         resolutions.set(row, cited.length > 0 ? ofKeys(cited) : { kind: "stage", scope });
         break;
@@ -138,20 +280,24 @@ export function resolveRows(rows: readonly Row[], register: Register): { resolut
 }
 
 const familiesOf = (resolution: Resolution | undefined): readonly string[] =>
-  resolution === undefined ? [] : resolution.kind === "Verdicts" ? resolution.keys : resolution.kind === "Out" ? [resolution.key] : [];
+  resolution === undefined ? [] : resolution.kind === "Verdicts" ? resolution.keys : resolution.kind === "Out" || resolution.kind === "Permanent" ? [resolution.key] : [];
 
-/** Verdicts rows that no ledger row resolves to or cites. */
-export function uncitedFamilies(rows: readonly Row[], register: Register): string[] {
-  const { resolutions } = resolveRows(rows, register);
-  const reached = new Set(rows.flatMap((row) => [...familiesOf(resolutions.get(row)), ...citedKeys(row)]));
+/** Verdicts rows that no ledger row resolves to or cites and no admission code resolves to. */
+export function uncitedFamilies(rows: readonly Row[], register: Register, codes: RefusalCodes): string[] {
+  const { resolutions } = resolveRows(rows, register, codes);
+  const reached = new Set([
+    ...rows.flatMap((row) => [...familiesOf(resolutions.get(row)), ...citedKeys(row)]),
+    ...[...resolveCodes(codes.admission, register).resolutions.values()].flatMap(({ keys }) => keys),
+  ]);
   return [...register.families.values()].filter((f) => f.table === "Verdicts" && !reached.has(f.key)).map((f) => f.key);
 }
 
 const count = (n: number): string => n.toLocaleString("en-US");
 
-/** The register's inventory: the ledger's rows per denominator and verdict, and each disposition's rows. */
-export function renderInventory(rows: readonly Row[], register: Register): string {
-  const { resolutions } = resolveRows(rows, register);
+/** The register's inventory: the ledger's rows per denominator and verdict, each disposition's rows and codes. */
+export function renderInventory(rows: readonly Row[], register: Register, codes: RefusalCodes): string {
+  const { resolutions } = resolveRows(rows, register, codes);
+  const codeResolutions = resolveCodes(codes.admission, register).resolutions;
   const out: string[] = [];
   const header = ["Denominator", "Rows", ...verdicts];
   out.push(`| ${header.join(" | ")} |`, `|---|${header.slice(1).map(() => "---:").join("|")}|`);
@@ -160,27 +306,31 @@ export function renderInventory(rows: readonly Row[], register: Register): strin
   };
   for (const denominator of Object.keys(ledgerFiles)) tally(rows.filter((r) => r.denominator === denominator), denominator);
   tally(rows, "all");
-  const open = rows.filter((r) => r.verdict === "gap" || r.verdict === "excluded");
+  const open = rows.filter((r) => selectorOf(r, codes) !== null);
+  const of = (verdict: string): readonly Row[] => open.filter((r) => r.verdict === verdict);
   const ofKind = (kind: Resolution["kind"]): number => open.filter((r) => resolutions.get(r)?.kind === kind).length;
-  out.push("", `Of the ${count(open.filter((r) => r.verdict === "gap").length)} \`gap\` and ${count(open.filter((r) => r.verdict === "excluded").length)} \`excluded\` rows, ${count(ofKind("Verdicts"))} resolve to Verdicts rows, ${count(ofKind("Out"))} to Out rows, ${count(ofKind("outside"))} to classes outside conformance and ${count(ofKind("stage"))} to their stage; ${count(open.length - resolutions.size)} resolve to none. A row citing several Verdicts rows counts under each below; "other" counts the \`mapped\` and \`derived\` rows that cite the row.`, "");
-  out.push("| Disposition | gap | excluded | other |", "|---|---:|---:|---:|");
-  const line = (label: string, matches: (row: Row) => boolean, others: number | null): void => {
+  const codeKind = (table: FamilyTable): number => [...codeResolutions.values()].filter(({ keys }) => register.families.get(keys[0] ?? "")?.table === table).length;
+  out.push("", `Of the ${count(of("gap").length)} \`gap\`, ${count(of("excluded").length)} \`excluded\` and ${count(of("mapped").length)} refused \`mapped\` rows, ${count(ofKind("Verdicts"))} resolve to Verdicts rows, ${count(ofKind("Out"))} to Out rows, ${count(ofKind("Permanent"))} to permanent classes, ${count(ofKind("outside"))} to classes outside conformance and ${count(ofKind("stage"))} to their stage; ${count(open.length - resolutions.size)} resolve to none. Of the ${count(codes.admission.size)} admission codes, ${count(codeKind("Verdicts"))} resolve to Verdicts rows, ${count(codeKind("Out"))} to Out rows and ${count(codeKind("Permanent classes"))} to permanent classes; ${count(codes.admission.size - codeResolutions.size)} resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the \`mapped\` and \`derived\` rows outside the denominator that cite the row.`, "");
+  out.push("| Disposition | gap | excluded | refused | codes | other |", "|---|---:|---:|---:|---:|---:|");
+  const line = (label: string, matches: (row: Row) => boolean, codesHere: number | null, others: number | null): void => {
     const hit = open.filter(matches);
-    out.push(`| ${label} | ${count(hit.filter((r) => r.verdict === "gap").length)} | ${count(hit.filter((r) => r.verdict === "excluded").length)} | ${others === null ? "-" : count(others)} |`);
+    const n = (verdict: string): string => count(hit.filter((r) => r.verdict === verdict).length);
+    out.push(`| ${label} | ${n("gap")} | ${n("excluded")} | ${n("mapped")} | ${codesHere === null ? "-" : count(codesHere)} | ${others === null ? "-" : count(others)} |`);
   };
   for (const family of register.families.values()) {
-    const others = rows.filter((r) => r.verdict !== "gap" && r.verdict !== "excluded" && citedKeys(r).includes(family.key)).length;
-    line(`${family.table} ${family.key}`, (r) => familiesOf(resolutions.get(r)).includes(family.key), others);
+    const others = rows.filter((r) => selectorOf(r, codes) === null && citedKeys(r).includes(family.key)).length;
+    const codesHere = [...codeResolutions.values()].filter(({ keys }) => keys.includes(family.key)).length;
+    line(`${family.table === "Permanent classes" ? "Permanent" : family.table} ${family.key}`, (r) => familiesOf(resolutions.get(r)).includes(family.key), codesHere, others);
   }
   for (const [selector, disposition] of register.dispositions) {
     if (disposition.kind !== "outside") continue;
     const scope = selector.split(" ")[1] ?? "";
-    line(`outside: \`${scope}\``, (r) => { const res = resolutions.get(r); return res?.kind === "outside" && res.scope === scope; }, null);
+    line(`outside: \`${scope}\``, (r) => { const res = resolutions.get(r); return res?.kind === "outside" && res.scope === scope; }, null, null);
   }
   const stages = [...new Set([...resolutions.values()].flatMap((res) => (res.kind === "stage" ? [res.scope] : [])))].sort();
-  for (const stage of stages) line(`stage ${stage}`, (r) => { const res = resolutions.get(r); return res?.kind === "stage" && res.scope === stage; }, null);
-  const uncited = uncitedFamilies(rows, register);
-  out.push("", `Verdicts rows no ledger row cites: ${uncited.length === 0 ? "none" : uncited.join(", ")}.`);
+  for (const stage of stages) line(`stage ${stage}`, (r) => { const res = resolutions.get(r); return res?.kind === "stage" && res.scope === stage; }, null, null);
+  const uncited = uncitedFamilies(rows, register, codes);
+  out.push("", `Verdicts rows no ledger row or admission code reaches: ${uncited.length === 0 ? "none" : uncited.join(", ")}.`);
   return out.join("\n");
 }
 
@@ -205,8 +355,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const text = readFileSync(file, "utf8");
   const register = parseRegister(text);
   const { rows } = loadLedger();
-  const findings = [...register.findings, ...resolveRows(rows, register).findings];
-  const rendered = renderInventory(rows, register);
+  const codes = refusalCodes(loadTree());
+  const findings = [...register.findings, ...resolveRows(rows, register, codes).findings, ...resolveCodes(codes.admission, register).findings];
+  const rendered = renderInventory(rows, register, codes);
   const span = inventorySpan(text);
   if (span === null) findings.push(`${registerFile}: no inventory markers (${begin} … ${end})`);
   else if (process.argv.includes("--write")) writeFileSync(file, `${text.slice(0, span.from)}${rendered}\n${text.slice(span.to)}`);

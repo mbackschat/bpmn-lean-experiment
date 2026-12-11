@@ -39,6 +39,11 @@ function isAdmissionModule(file: string): boolean {
   return /^Kernel\/Admission\//u.test(file) || /^packages\/kernel\/src\/admission\//u.test(file) || refusalOwnerFiles.includes(file);
 }
 
+/** `Kernel.AdmissionRegistry`'s pair, whose program-level checks return admission codes beside the admission modules'. */
+export function isAdmissionRegistry(file: string): boolean {
+  return file === "Kernel/AdmissionRegistry.lean" || file === "packages/kernel/src/admission-registry.ts";
+}
+
 /** Every stable code a Lean or TypeScript admission module, or the modules `scanned` selects, can return. */
 export function admissionCodes(tree: KernelTree, scanned: (file: string) => boolean = isAdmissionModule): RefusalCode[] {
   const codes: RefusalCode[] = [];
