@@ -72,6 +72,10 @@ export const stageBudgets: readonly StageBudget[] = [
     stage: "K5b", approved: "2026-12-10", baselineRun: 48484936270, baselineSeconds: 230, budgetSeconds: 15,
     note: "the owner set K5a's bound plus 15 s (O-K5b-1), the baseline at K5a's bound as K5a's row took A2's: J's head read 229.1 and 222.7 s and K5b's keyed completions with the retained-record index 229.6 and 232.6 s, 2,848 net Lean lines for about 5.2 s, inside K5a's 1.5-2.2 s per 1,000 lines, with no module above the 30 s bound, so no restructuring recovers it; K5b's footprint, U1, E-unit and settle-agreement volume reprices this row when K5b re-takes its unit count",
   },
+  {
+    stage: "C", approved: "2026-12-12", baselineRun: 48896973004, baselineSeconds: 245, budgetSeconds: 15,
+    note: "the owner set K5b's bound plus 15 s (O-C-1), the baseline at K5b's bound as K5b's row took K5a's: stage C's shapes, charged to K5b's row, read 247.3 and 245.6 s at bfd0b8a04 (this row's run), about 15 s over 2,202 net Lean lines since K5b's baseline, near 7 s per 1,000 lines against K5a's 1.5-2.2 s within the noise of a mean of two readings, with no module above the 30 s bound and the build bound by its total module time rather than its longest chain (a local profile read a 90 s chain in 675 s), so no restructuring recovers it; a spike on what the slowest proofs shed reprices this row",
+  },
 ];
 
 /** The clean-build bound of the open stage of `budgets`: its baseline plus its budget, in reference-runner seconds. */
