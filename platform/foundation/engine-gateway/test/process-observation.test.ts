@@ -38,8 +38,30 @@ import {
   testHost,
 } from "./support.ts";
 
-async function start(host: MemoryEngineHost, path: string, processId: string, profile: string, processInstanceId: string) {
-  const bytes = await scenarioBytes(path);
+/**
+ * The `service-task-effect` probe's process without its `camunda:asyncBefore`, which the incident operations do not read:
+ * under the incident profile's default `orderInvariant` schedule admission refuses an effect host's mark no job stands
+ * for (`job.asynchronous.effectHost`, OD-1).
+ */
+async function unmarkedEffectProbe(): Promise<Uint8Array> {
+  const text = new TextDecoder().decode(await scenarioBytes("service-task-effect/process.bpmn"));
+  const mark = /\s+camunda:asyncBefore="true"/gu;
+  assert.equal(text.match(mark)?.length, 1);
+  return new TextEncoder().encode(text.replace(mark, ""));
+}
+
+/** Fails the probe's effect once, which opens its incident: this catalog's incident profile selects no job retries. */
+async function failEffect(host: MemoryEngineHost, workflowId: string, processInstanceId: string): Promise<void> {
+  const failure = await host.processes.arrive(workflowId, {
+    kind: "effectResult", commandId: "fail", outcome: { kind: "technicalFailure" },
+    occurrence: { processInstanceId, elementId: "ServiceTask_Record", activation: 1 },
+  });
+  assert.equal(failure.outcome, "committed");
+}
+
+async function start(host: MemoryEngineHost, path: string | Uint8Array, processId: string, profile: string,
+  processInstanceId: string) {
+  const bytes = typeof path === "string" ? await scenarioBytes(path) : path;
   const sourceSha256 = await sha256(bytes);
   const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations });
   const version = { bytes, sourceId: "s", expectedSha256: sourceSha256, semanticProfile: profile, expectedProcessId: processId, version: 2 };
@@ -52,13 +74,10 @@ async function start(host: MemoryEngineHost, path: string, processId: string, pr
 test("a technical failure shows as an incident that a Retry stimulus resolves", async () => {
   const host = testHost();
   const processInstanceId = "incident-instance";
-  const { locator } = await start(host, "service-task-effect/process.bpmn", "Process_ServiceTaskEffectProbe",
+  const { locator } = await start(host, await unmarkedEffectProbe(), "Process_ServiceTaskEffectProbe",
     incidentProfile, processInstanceId);
   const effectId = { processInstanceId, elementId: "ServiceTask_Record", activation: 1 };
-  const workflowId = decodeURIComponent(locator.slice("bpmn-process:".length));
-  const failure = await host.processes.arrive(workflowId,
-    { kind: "effectResult", commandId: "fail", occurrence: effectId, outcome: { kind: "technicalFailure" } });
-  assert.equal(failure.outcome, "committed");
+  await failEffect(host, decodeURIComponent(locator.slice("bpmn-process:".length)), processInstanceId);
   const operations = new BpmnProcessOperationsGateway(host);
   const observed = await operations.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
   assert.equal(observed.status, ProcessIncidentObservationStatus.Observed);
@@ -95,12 +114,9 @@ test("observed task and incident identities arrive in the platform contract's de
   if (detail.status !== "found") return;
   assert.equal(JSON.stringify(detail.detail.task), JSON.stringify(task));
 
-  const { locator } = await start(host, "service-task-effect/process.bpmn", "Process_ServiceTaskEffectProbe",
+  const { locator } = await start(host, await unmarkedEffectProbe(), "Process_ServiceTaskEffectProbe",
     incidentProfile, "incident-instance");
-  const workflowId = decodeURIComponent(locator.slice("bpmn-process:".length));
-  await host.processes.arrive(workflowId, { kind: "effectResult", commandId: "fail",
-    occurrence: { processInstanceId: "incident-instance", elementId: "ServiceTask_Record", activation: 1 },
-    outcome: { kind: "technicalFailure" } });
+  await failEffect(host, decodeURIComponent(locator.slice("bpmn-process:".length)), "incident-instance");
   const observed = await new BpmnProcessOperationsGateway(host)
     .observeIncidents({ locator, hostingProcessInstanceId: "incident-instance" });
   assert.equal(observed.status, ProcessIncidentObservationStatus.Observed);
