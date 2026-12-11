@@ -19,7 +19,7 @@ namespace Kernel.Laws.State
 open Kernel
 
 /-- Replacing the retained records keeps the resume index: it summarizes the runs alone. -/
-theorem retained_resumes {compensation : Compensations} (counted : ResumesCounted compensation) (retained : List Compensable) :
+theorem retained_resumes {compensation : Compensations} (counted : ResumesCounted compensation) (retained : Records Compensable) :
     ResumesCounted { compensation with retained } :=
   counted
 
@@ -34,8 +34,8 @@ theorem putRun_resumes {compensation : Compensations} (counted : ResumesCounted 
   omega
 
 theorem startRun_resumes {compensation : Compensations} (counted : ResumesCounted compensation) (run : CompensationRun)
-    (kept : List Compensable) {marked : Nat} :
-    ResumesCounted { compensation.putRun run with retained := kept, touchedRetained := marked } :=
+    (kept : Records Compensable) {marked : Records Unit} {index : RetainedIndex} :
+    ResumesCounted { compensation.putRun run with retained := kept, touchedRetained := marked, retainedIn := index } :=
   putRun_resumes counted run
 
 theorem removeRun_resumes {compensation : Compensations} (counted : ResumesCounted compensation) (key : RunKey) :
@@ -56,7 +56,7 @@ theorem unholdContext_resumes {compensation : Compensations} (counted : ResumesC
   refine ReachCounts.congr (show ReachCounts (compensation.unholdContext key context).resumes (resumeEntries compensation.runMap)
     by rw [same]; exact counted) fun x => ?_
   rw [unholdContext_runMap]
-  have keep : ∀ (record : RunRecord) (c : Bool), (if c = true then { record with running := record.running.filter (·.1 != context) }
+  have keep : ∀ (record : RunRecord) (c : Bool), (if c = true then { record with running := record.running.erase context }
       else record).reach = record.reach := fun _ c => by cases c <;> simp [runRecordReach_def]
   simp only [resumeEntries, Std.ExtTreeMap.toList_map, List.flatMap_map, keep]
 
@@ -77,7 +77,7 @@ theorem count_keys {κ ν α : Type} [Ord κ] [Std.TransOrd κ] [BEq α] (m : Tr
 
 @[simp] theorem runMap_keys_empty : (∅ : RunMap).keys = [] := Std.ExtTreeMap.keys_eq_nil_iff.mpr rfl
 
-theorem retained_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (retained : List Compensable) :
+theorem retained_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (retained : Records Compensable) :
     TriggersCounted { compensation with retained } :=
   counted
 
@@ -96,8 +96,8 @@ theorem putRun_triggers {compensation : Compensations} (counted : TriggersCounte
   omega
 
 theorem startRun_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (run : CompensationRun)
-    (kept : List Compensable) {marked : Nat} :
-    TriggersCounted { compensation.putRun run with retained := kept, touchedRetained := marked } :=
+    (kept : Records Compensable) {marked : Records Unit} {index : RetainedIndex} :
+    TriggersCounted { compensation.putRun run with retained := kept, touchedRetained := marked, retainedIn := index } :=
   putRun_triggers counted run
 
 theorem removeRun_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (key : RunKey) :

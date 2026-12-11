@@ -97,6 +97,7 @@ theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedIn
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [recordActivation_eq]; exact holds.2.same rfl rfl rfl rfl⟩
   armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
   armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
+  ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
   armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1
   endRecorded _ _ status failure holds := phases.endRecorded _ _ status failure holds.1
   admittedSignal _ _ unit request holds := phases.admittedSignal _ _ unit request holds.1
@@ -266,7 +267,7 @@ theorem phases_nested (phases : Phases WellFormed) : Phases NestedInv :=
 /-- Resetting a committed state's journal for the next input keeps the pair. -/
 theorem reset_nested {program : Program} {state : State} (holds : NestedInv program state) (committed : Committed state) :
     NestedInv program { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅,
-                                   draft := {}, writes := [], completionBase := state.nextCompletion } :=
+                                   draft := {}, writes := [], completionBase := state.nextOrder } :=
   ⟨reset_wellFormed holds.1 committed, holds.2.same rfl rfl rfl rfl⟩
 
 end Kernel.Laws.Step

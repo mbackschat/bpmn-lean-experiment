@@ -1,0 +1,241 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "continuation-job-failure-multi-instance-body-failure",
+    "sha256": "69f6a0bd378938bba94833857a6f5cdac79dd5bd35d1592da193efbec7e64755"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "DataInput_Recipients",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-notify-body-job",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "DataInput_Recipients",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "run-notify-body-job",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-notify-body-job",
+        "jobs": []
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "10",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Notify#multiInstanceBody",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-notify-body-job",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "10",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Notify#multiInstanceBody",
+            "incident": null
+          }
+        ]
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-notify-body-job",
+        "state": "ACTIVE"
+      }
+    ],
+    "mappingExecutions": [
+      {
+        "afterCommandId": "run-notify-body-job",
+        "handler": "bpmnLeanEffectHandler",
+        "arguments": [
+          {
+            "name": "loopCounter",
+            "value": {
+              "kind": "integer",
+              "value": 0
+            }
+          },
+          {
+            "name": "recipient",
+            "value": {
+              "kind": "string",
+              "value": "a"
+            }
+          }
+        ],
+        "localPatch": [],
+        "invocations": 1
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Notify_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "DataInput_Recipients",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Notify_1",
+              "elementId": "Notify",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-notify-body-job",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Notify_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "DataInput_Recipients",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Notify_1",
+              "elementId": "Notify",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      }
+    ]
+  }
+}

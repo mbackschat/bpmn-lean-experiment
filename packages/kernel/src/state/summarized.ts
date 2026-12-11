@@ -18,12 +18,12 @@ import {
   compensationsRemoveReach,
   compensationsRemoveRun,
   compensationsPutRun,
+  retainedReindex,
   compensationsUnholdContext,
   insertHeld,
   parkedEquals,
   parkedReport,
   parkedList,
-  sameItemKey,
   type Compensable,
   type CompensationRun,
   type ItemKey,
@@ -46,7 +46,8 @@ import {
   orderedGet,
   type Token,
   tokensReplaced,
-  orderedMapValues,
+  orderedModify,
+  compareItemKey,
   reachMark,
   reachUnmark,
   tokenReach,
@@ -60,6 +61,7 @@ import {
   type Issue,
   orderedErase,
   orderedInsert,
+  compareIssue,
   reachReported,
 } from "../state.js";
 import { compareParkedPlace, placeOfArrival } from "./parked-order.js";
@@ -92,9 +94,12 @@ export function tokensOf(state: State, scope: ScopeOccurrenceId): readonly Token
   return [...queued, ...state.batchTokens.filter((token) => token.scope === scope)];
 }
 
-/** Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. */
+/**
+ * Lean's `State.rekindItem`: replace the kind of the open item `id`, keeping its identity, its scope occurrence and its
+ * attachments, as the item under its key, one lookup and one write (DC21).
+ */
 export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {
-  return { ...state, openItems: orderedMapValues(state.openItems, (item) => (sameItemKey(item.id, id) ? { ...item, kind } : item)) };
+  return { ...state, openItems: orderedModify(state.openItems, id, compareItemKey, (item) => ({ ...item, kind })) };
 }
 
 /**
@@ -167,11 +172,19 @@ export function putHeld(state: State, occurrence: Occurrence): State {
   };
 }
 
-/** The retained compensation records replaced by `kept`, a sublist of them, then `added`; Lean's `State.retain`. */
-export function retain(state: State, kept: readonly Compensable[], added: readonly Compensable[]): State {
+/**
+ * The retained compensation records without the ones keyed `taken`, with `added` under their completions, the runs kept;
+ * the mark names the records the closure wrote, for the commit's renaming. Lean's `State.retain`.
+ */
+export function retain(state: State, taken: readonly Issue[], added: readonly Compensable[]): State {
   const compensation = state.slots.compensation;
-  const touchedRetained = Math.min(kept.length, compensation.touchedRetained) + added.length;
-  return { ...state, slots: { ...state.slots, compensation: { ...compensation, retained: [...kept, ...added], touchedRetained } } };
+  const retained = added.reduce((records, record) => orderedInsert(records, record.completion, record, compareIssue),
+    taken.reduce((records, key) => orderedErase(records, key, compareIssue), compensation.retained));
+  const touchedRetained = added.reduce((touched, record) => orderedInsert(touched, record.completion, true as const, compareIssue),
+    taken.reduce((touched, key) => orderedErase(touched, key, compareIssue), compensation.touchedRetained));
+  const retainedIn = retainedReindex(compensation.retainedIn, compensation.retained, retained,
+    [...taken, ...added.map((record) => record.completion)]);
+  return { ...state, slots: { ...state.slots, compensation: { ...compensation, retained, retainedIn, touchedRetained } } };
 }
 
 /** `run` in place of the compensation run under its key (`compensationsPutRun`), reporting the resumes it moves. */
@@ -182,11 +195,17 @@ export function storeRun(state: State, run: CompensationRun): State {
   };
 }
 
-/** A new compensation run `run`, which took its records out of the retained ones, leaving `kept`, marked for the commit. */
-export function startRun(state: State, kept: readonly Compensable[], run: CompensationRun): State {
+/** A new compensation run `run`, which took its records out of the retained ones, each by its key; Lean's `State.startRun`. */
+export function startRun(state: State, run: CompensationRun): State {
+  const compensation = state.slots.compensation;
+  const keys = orderedEntries(run.pending).map(([key]) => key);
+  const without = <V>(map: OrderedMap<Issue, V>): OrderedMap<Issue, V> =>
+    keys.reduce((records, key) => orderedErase(records, key, compareIssue), map);
+  const retained = without(compensation.retained);
   return {
-    ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(state.slots.compensation, run), retained: kept,
-      touchedRetained: Math.min(kept.length, state.slots.compensation.touchedRetained) } },
+    ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(compensation, run), retained,
+      retainedIn: retainedReindex(compensation.retainedIn, compensation.retained, retained, keys),
+      touchedRetained: without(compensation.touchedRetained) } },
     reporting: reachReported(state, () => compensationsPutReach(state.slots.compensation, run)),
   };
 }

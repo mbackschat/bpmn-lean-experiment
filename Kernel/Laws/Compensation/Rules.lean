@@ -17,7 +17,7 @@ a second trigger over a run in progress takes only what is still retained, so tw
 handler's completion advances only the run holding its context; a handler starts only once every handler that must
 complete before it has (§13.5.5's dependency order: a Sequence Flow from its subject, or from a boundary Event of it, to
 the other subject, a data dependency, or a later record of the same subject); a run that an interruption drops begins
-nothing; leaving a scope occurrence drops its records ("presumed abort"); the thrower, and a Transaction's one Cancel
+nothing; leaving a scope occurrence drops its records (`drops`, §10.3.5); the thrower, and a Transaction's one Cancel
 boundary continuation, go on only once the last handler has completed; and a handler failure fails the instance.
 `Kernel.Laws.Compensation` proves what the feature's hooks keep and do, in this module's vocabulary of the run a search
 finds (`Keyed`, `Holds`, `FirstOf`) and of the handlers an advance begins (`BeginsEach`).
@@ -48,10 +48,10 @@ def Retains (completed : Bool) (handler : Option ElementId) (implicitGroup : Boo
 /-- A scope occurrence left without completing (`completed = false`) drops every record retained in it and keeps every
 other one. -/
 def LeaveDrops (scope : ScopeOccurrenceId) (completed : Bool) (before after : Compensations) : Prop :=
-  completed = false → ∀ record, record ∈ after.retained ↔ record ∈ before.retained ∧ record.scope ≠ scope
+  completed = false → ∀ record, record ∈ after.retained.values ↔ record ∈ before.retained.values ∧ record.scope ≠ scope
 
 theorem LeaveDrops.noneLeft {scope : ScopeOccurrenceId} {before after : Compensations}
-    (law : LeaveDrops scope false before after) {record : Compensable} (kept : record ∈ after.retained) :
+    (law : LeaveDrops scope false before after) {record : Compensable} (kept : record ∈ after.retained.values) :
     record.scope ≠ scope :=
   ((law rfl record).1 kept).2
 
@@ -64,27 +64,27 @@ longer retained (#103). -/
 def TakesOut (covered : ScopeOccurrenceId → Prop) (activity : Option ElementId) (before after : Compensations)
     (run : CompensationRun) : Prop :=
   let selected (record : Compensable) : Prop := covered record.scope ∧ ∀ named, activity = some named → record.subject = named
-  (∀ record, record ∈ run.pending ↔ record ∈ before.retained ∧ selected record) ∧
-    ∀ record, record ∈ after.retained ↔ record ∈ before.retained ∧ ¬ selected record
+  (∀ record, record ∈ run.pending.values ↔ record ∈ before.retained.values ∧ selected record) ∧
+    ∀ record, record ∈ after.retained.values ↔ record ∈ before.retained.values ∧ ¬ selected record
 
 /-- So no record is both taken by the run and still retained: no later trigger compensates it again. -/
 theorem TakesOut.once {covered : ScopeOccurrenceId → Prop} {activity : Option ElementId} {before after : Compensations}
     {run : CompensationRun} (law : TakesOut covered activity before after run) {record : Compensable}
-    (taken : record ∈ run.pending) : record ∉ after.retained := fun kept =>
+    (taken : record ∈ run.pending.values) : record ∉ after.retained.values := fun kept =>
   ((law.2 record).1 kept).2 ((law.1 record).1 taken).2
 
 /-- The records a run has claimed: those still pending and those whose handler runs. -/
-def claimed (run : CompensationRun) : List Compensable := run.pending ++ run.running.map (·.2)
+def claimed (run : CompensationRun) : List Compensable := run.pending.values ++ run.running.values
 
 /-- No record a run in progress claimed is still retained. -/
 def ClaimsApart (compensations : Compensations) : Prop :=
-  ∀ run ∈ compensations.runs, ∀ record ∈ claimed run, record ∉ compensations.retained
+  ∀ run ∈ compensations.runs, ∀ record ∈ claimed run, record ∉ compensations.retained.values
 
 /-- So a second trigger over a run in progress claims none of that run's records: the two runs partition what they
 claimed (#103). -/
 theorem TakesOut.apart {covered : ScopeOccurrenceId → Prop} {activity : Option ElementId} {before after : Compensations}
     {run : CompensationRun} (law : TakesOut covered activity before after run) (apart : ClaimsApart before)
-    {other : CompensationRun} (progress : other ∈ before.runs) {record : Compensable} (taken : record ∈ run.pending) :
+    {other : CompensationRun} (progress : other ∈ before.runs) {record : Compensable} (taken : record ∈ run.pending.values) :
     record ∉ claimed other := fun held =>
   apart other progress record held ((law.1 record).1 taken).1
 
@@ -92,17 +92,15 @@ theorem TakesOut.apart {covered : ScopeOccurrenceId → Prop} {activity : Option
 context, found by the context and never by the run's scope, which a second run may share (#103); every other run, one
 in the same scope included, is unchanged, so each thrower waits for its own run's handlers only. -/
 def ReleasesOwn (context : ScopeOccurrenceId) (before after : List CompensationRun) : Prop :=
-  after = before.map fun run => { run with running := run.running.filter (·.1 ≠ context) }
+  after = before.map fun run => { run with running := run.running.erase context }
 
 /-- So a run that does not hold the context is kept as it was. -/
 theorem ReleasesOwn.othersKept {context : ScopeOccurrenceId} {before after : List CompensationRun}
     (law : ReleasesOwn context before after) {run : CompensationRun} (kept : run ∈ before)
-    (foreign : ∀ entry ∈ run.running, entry.1 ≠ context) : run ∈ after := by
+    (foreign : run.running.contains context = false) : run ∈ after := by
   subst law
   refine List.mem_map.2 ⟨run, kept, ?_⟩
-  have same : run.running.filter (fun entry => decide (entry.1 ≠ context)) = run.running :=
-    List.filter_eq_self.2 fun entry mem => by simpa using foreign entry mem
-  rw [same]
+  rw [Laws.State.Keyed.erase_of_absent foreign]
 
 /-! ## Order -/
 
@@ -121,20 +119,21 @@ def Precedes (flowFrom : List ElementId → ElementId → Bool) (boundaries : El
 /-- A pending handler may start when no pending or running handler must complete before it, unless it is a join whose
 readiness is queued (`CompensationRun.readied`), which only its own readiness unit starts (DC30). -/
 def Ready (precedes : Compensable → Compensable → Prop) (run : CompensationRun) (record : Compensable) : Prop :=
-  record ∈ run.pending ∧ record.completion ∉ run.readied ∧ ∀ other ∈ run.pending ++ run.running.map (·.2), ¬ precedes record other
+  record ∈ run.pending.values ∧ run.readied.contains record.completion = false ∧
+    ∀ other ∈ run.pending.values ++ run.running.values, ¬ precedes record other
 
 /-- One advance of a run: it starts exactly its ready handlers, at once, and keeps the others pending and the queued
 readinesses queued. -/
 def Advances (precedes : Compensable → Compensable → Prop) (run after : CompensationRun) (started : List Compensable) :
     Prop :=
   (∀ record, record ∈ started ↔ Ready precedes run record) ∧
-    (∀ record, record ∈ after.pending ↔ record ∈ run.pending ∧ ¬ Ready precedes run record) ∧
-    after.running.map (·.2) = run.running.map (·.2) ++ started ∧ after.readied = run.readied
+    (∀ record, record ∈ after.pending.values ↔ record ∈ run.pending.values ∧ ¬ Ready precedes run record) ∧
+    (∀ record, record ∈ after.running.values ↔ record ∈ run.running.values ∨ record ∈ started) ∧ after.readied = run.readied
 
 /-- So a handler never starts while one that must complete before it is pending or running. -/
 theorem Advances.respectsOrder {precedes : Compensable → Compensable → Prop} {run after : CompensationRun}
     {started : List Compensable} (law : Advances precedes run after started) {record other : Compensable}
-    (begun : record ∈ started) (waiting : other ∈ run.pending ++ run.running.map (·.2)) : ¬ precedes record other :=
+    (begun : record ∈ started) (waiting : other ∈ run.pending.values ++ run.running.values) : ¬ precedes record other :=
   ((law.1 record).1 begun).2.2 other waiting
 
 /-- In particular a Sequence Flow from an earlier record's subject keeps its handler waiting for the later one's. -/
@@ -142,7 +141,7 @@ theorem Advances.flowOrder {flowFrom : List ElementId → ElementId → Bool} {b
     {before : Compensable → Compensable → Prop} {reads writes : ElementId → List String} {run after : CompensationRun}
     {started : List Compensable} (law : Advances (Precedes flowFrom boundaries before reads writes) run after started)
     {record other : Compensable} (earlier : before record other) (flow : flowFrom [record.subject] other.subject = true)
-    (waiting : other ∈ run.pending ++ run.running.map (·.2)) : record ∉ started := fun begun =>
+    (waiting : other ∈ run.pending.values ++ run.running.values) : record ∉ started := fun begun =>
   law.respectsOrder begun waiting (.inr ⟨earlier, .inr (.inl flow)⟩)
 
 /-- So an advanced run is settled: none of its pending handlers is ready, since each one an advance kept waiting still
@@ -153,7 +152,7 @@ theorem Advances.settles {precedes : Compensable → Compensable → Prop} {run 
   obtain ⟨pending, unready⟩ := (law.2.1 record).1 ready.1
   refine unready ⟨pending, law.2.2.2 ▸ ready.2.1, fun other waiting first => ?_⟩
   refine ready.2.2 other ?_ first
-  rw [List.mem_append, law.2.2.1, List.mem_append]
+  rw [List.mem_append, law.2.2.1]
   rcases List.mem_append.mp waiting with waits | runs
   · by_cases now : Ready precedes run other
     · exact .inr (.inr ((law.1 other).2 now))
@@ -180,26 +179,21 @@ theorem Advances.claims {precedes : Compensable → Compensable → Prop} {run a
 selected: the retained ones in the scope occurrences it sees, the named Activity's only when it names one. -/
 theorem TakesOut.claimsSelected {covered : ScopeOccurrenceId → Prop} {activity : Option ElementId}
     {before after : Compensations} {taken next : CompensationRun} {precedes : Compensable → Compensable → Prop}
-    {started : List Compensable} (law : TakesOut covered activity before after taken) (idle : taken.running = [])
+    {started : List Compensable} (law : TakesOut covered activity before after taken) (idle : taken.running = ∅)
     (advanced : Advances precedes taken next started) (record : Compensable) :
     record ∈ claimed next ↔
-      record ∈ before.retained ∧ covered record.scope ∧ ∀ named, activity = some named → record.subject = named := by
+      record ∈ before.retained.values ∧ covered record.scope ∧ ∀ named, activity = some named → record.subject = named := by
   rw [advanced.claims, ← law.1 record]
-  simp [claimed, idle]
+  simp [claimed, idle, Laws.State.Keyed.mem_values_iff]
 
 /-- `Ready` read as the search the kernel runs over a Boolean dependency `test`: a pending record that `test` orders
 after none of its run's pending or running records. -/
 theorem Ready.any_iff {test : Compensable → Compensable → Bool} {run : CompensationRun} {record : Compensable} :
     Ready (test · · = true) run record ↔
-      record ∈ run.pending ∧ (!run.readied.contains record.completion && !(run.pending ++ run.running.map (·.2)).any
+      record ∈ run.pending.values ∧ (!run.readied.contains record.completion && !(run.pending.values ++ run.running.values).any
         (test record ·)) = true := by
   rw [Bool.and_eq_true, Bool.not_eq_true', Bool.not_eq_true', List.any_eq_false]
-  simp only [Ready, List.contains_eq_any_beq, List.any_eq_false, beq_iff_eq]
-  constructor
-  · rintro ⟨pending, unreadied, waits⟩
-    exact ⟨pending, fun other inside same => unreadied (same ▸ inside), waits⟩
-  · rintro ⟨pending, unreadied, waits⟩
-    exact ⟨pending, fun inside => unreadied _ inside rfl, waits⟩
+  simp only [Ready]
 
 /-- The run that `trigger` started in `scope`: two runs never share both. -/
 def Keyed (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (run : CompensationRun) : Prop :=
@@ -207,7 +201,12 @@ def Keyed (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (run : Compensa
 
 /-- The run holds a handler running in the context scope occurrence `context`. -/
 def Holds (context : ScopeOccurrenceId) (run : CompensationRun) : Prop :=
-  context ∈ run.running.map (·.1)
+  run.running.contains context = true
+
+/-- A run holds a context exactly when the context is among its running keys. -/
+theorem holds_iff_keys {context : ScopeOccurrenceId} {run : CompensationRun} :
+    Holds context run ↔ context ∈ run.running.keys := by
+  rw [Holds, Std.ExtTreeMap.mem_keys, Std.ExtTreeMap.mem_iff_contains]
 
 /-- `run` is the first of `runs` that `holds`: the one a search of the runs in order finds. -/
 def FirstOf (holds : CompensationRun → Prop) (runs : List CompensationRun) (run : CompensationRun) : Prop :=
@@ -229,8 +228,7 @@ theorem FirstOf.of_find {test : CompensationRun → Bool} {holds : CompensationR
 
 /-- The search for a run holding `context` by its running handlers finds one that `Holds` it. -/
 theorem Holds.any_iff (context : ScopeOccurrenceId) (run : CompensationRun) :
-    run.running.any (·.1 == context) = true ↔ Holds context run := by
-  simp [Holds]
+    run.running.contains context = true ↔ Holds context run := Iff.rfl
 
 /-- The run the running-context index finds for `context` (`Compensations.holder?`) is a run that `Holds` it, whatever
 the index holds. -/
@@ -255,27 +253,79 @@ inductive BeginsEach (begin : State → Compensable → Except Failure (State ×
       begin state record = .ok (next, context) → BeginsEach begin next later final →
       BeginsEach begin state ((context, record) :: later) final
 
-/-- A fold over records whose every `step` begins one by `begin` and appends it with its context begins them as
-`BeginsEach` says. -/
-theorem BeginsEach.of_fold {begin : State → Compensable → Except Failure (State × ScopeOccurrenceId)}
-    {step : State × List (ScopeOccurrenceId × Compensable) → Compensable →
-      Except Failure (State × List (ScopeOccurrenceId × Compensable))}
+/-- A fold over records whose every `step` begins one by `begin` and adds it with its context to what it carries
+(`add`) begins them as `BeginsEach` says, carrying what `add` makes of them in order. -/
+theorem BeginsEach.of_fold {β : Type} {begin : State → Compensable → Except Failure (State × ScopeOccurrenceId)}
+    {add : β → ScopeOccurrenceId → Compensable → β} {step : State × β → Compensable → Except Failure (State × β)}
     (stepped : ∀ now record result, step now record = .ok result →
-      ∃ entered, begin now.1 record = .ok entered ∧ result = (entered.1, now.2 ++ [(entered.2, record)])) :
-    ∀ (records : List Compensable) (state : State) (begun : List (ScopeOccurrenceId × Compensable))
-      (result : State × List (ScopeOccurrenceId × Compensable)), records.foldlM step (state, begun) = .ok result →
-      ∃ started, result.2 = begun ++ started ∧ started.map (·.2) = records ∧ BeginsEach begin state started result.1
+      ∃ entered, begin now.1 record = .ok entered ∧ result = (entered.1, add now.2 entered.2 record)) :
+    ∀ (records : List Compensable) (state : State) (begun : β) (result : State × β),
+      records.foldlM step (state, begun) = .ok result →
+      ∃ started : List (ScopeOccurrenceId × Compensable), result.2 = started.foldl (fun carried e => add carried e.1 e.2) begun ∧
+        started.map (·.2) = records ∧ BeginsEach begin state started result.1
   | [], state, begun, result, folded => by
     cases folded
-    exact ⟨[], by simp, rfl, .nil _⟩
+    exact ⟨[], rfl, rfl, .nil _⟩
   | record :: records, state, begun, result, folded => by
     simp only [List.foldlM_cons, bind, Except.bind] at folded
     split at folded
     · cases folded
     · rename_i next began
       obtain ⟨entered, begins, rfl⟩ := stepped _ _ _ began
-      obtain ⟨started, appended, mapped, rest⟩ := BeginsEach.of_fold stepped records _ _ _ folded
-      exact ⟨(entered.2, record) :: started, by simp [appended], by simp [mapped], .cons begins rest⟩
+      obtain ⟨started, carried, mapped, rest⟩ := BeginsEach.of_fold stepped records _ _ _ folded
+      exact ⟨(entered.2, record) :: started, carried, by simp [mapped], .cons begins rest⟩
+
+/-- `running` with the handlers `started` began, each under its context, as an advance holds them. -/
+def withStarted (running : TreeMap ScopeOccurrenceId Compensable compare)
+    (started : List (ScopeOccurrenceId × Compensable)) : TreeMap ScopeOccurrenceId Compensable compare :=
+  started.foldl (fun carried e => carried.insert e.1 e.2) running
+
+/-- The contexts the handlers `started` began in are pairwise apart and none runs in `running`: each was entered afresh
+(`Compensation.beginHandler`), so holding them displaces no running handler. -/
+def StartsApart (running : TreeMap ScopeOccurrenceId Compensable compare)
+    (started : List (ScopeOccurrenceId × Compensable)) : Prop :=
+  (started.map (·.1)).Nodup ∧ ∀ e ∈ started, running.contains e.1 = false
+
+theorem getElem?_withStarted {running : TreeMap ScopeOccurrenceId Compensable compare}
+    {started : List (ScopeOccurrenceId × Compensable)} (apart : StartsApart running started)
+    (context : ScopeOccurrenceId) (record : Compensable) :
+    (withStarted running started)[context]? = some record ↔ running[context]? = some record ∨ (context, record) ∈ started := by
+  induction started generalizing running with
+  | nil => simp [withStarted]
+  | cons head rest ih =>
+    obtain ⟨key, value⟩ := head
+    obtain ⟨nodup, fresh⟩ := apart
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at nodup
+    have restApart : StartsApart (running.insert key value) rest := by
+      refine ⟨nodup.2, fun e member => ?_⟩
+      rw [Std.ExtTreeMap.contains_insert, fresh e (List.mem_cons_of_mem _ member), Bool.or_false]
+      exact beq_false_of_ne fun same => nodup.1 ⟨e, member, (Std.LawfulEqOrd.eq_of_compare same).symm⟩
+    change (withStarted (running.insert key value) rest)[context]? = some record ↔ _
+    rw [ih restApart, Std.ExtTreeMap.getElem?_insert, List.mem_cons]
+    have absent := Std.ExtTreeMap.getElem?_eq_none_of_contains_eq_false (fresh (key, value) List.mem_cons_self)
+    have notRest : ∀ held, (key, held) ∉ rest := fun _ inRest => nodup.1 ⟨_, inRest, rfl⟩
+    split
+    · rename_i same
+      cases Std.LawfulEqOrd.eq_of_compare same
+      rw [absent]
+      simp only [Option.some.injEq, reduceCtorEq, false_or, Prod.mk.injEq, true_and, notRest, or_false]
+      exact eq_comm
+    · rename_i differ
+      have other : (context, record) ≠ (key, value) := fun eq => differ (by
+        cases eq; exact Std.ReflCmp.compare_self)
+      simp only [other, false_or]
+
+theorem mem_withStarted {running : TreeMap ScopeOccurrenceId Compensable compare}
+    {started : List (ScopeOccurrenceId × Compensable)} (apart : StartsApart running started) (record : Compensable) :
+    record ∈ (withStarted running started).values ↔ record ∈ running.values ∨ record ∈ started.map (·.2) := by
+  simp only [Laws.State.Keyed.mem_values_iff, getElem?_withStarted apart, List.mem_map]
+  constructor
+  · rintro ⟨context, old | inStarted⟩
+    · exact .inl ⟨context, old⟩
+    · exact .inr ⟨_, inStarted, rfl⟩
+  · rintro (⟨context, old⟩ | ⟨e, inStarted, rfl⟩)
+    · exact ⟨context, .inl old⟩
+    · exact ⟨e.1, .inr inStarted⟩
 
 /-- A completion that moves its inner records, having no handler and no implicit group, retains no record of its own. -/
 theorem Retains.moved {handler : Option ElementId} {grouped : Bool} (plain : (handler.isNone && !grouped) = true) :
@@ -291,8 +341,8 @@ theorem Retains.record {handler : Option ElementId} {grouped : Bool} {record : C
 /-- The thrower continues, and a Transaction's Cancel boundary is taken, exactly once the run has no pending and no
 running handler: `continued` lists the continuations the run's end gives, at most the one it was asked for. -/
 def EndsOnce (run : CompensationRun) (continuation : ElementId) (continued : List ElementId) : Prop :=
-  (run.pending = [] ∧ run.running = [] → continued = [continuation]) ∧
-    (run.pending ≠ [] ∨ run.running ≠ [] → continued = [])
+  (run.pending = ∅ ∧ run.running = ∅ → continued = [continuation]) ∧
+    (run.pending ≠ ∅ ∨ run.running ≠ ∅ → continued = [])
 
 /-! ## Interruption and failure -/
 
@@ -324,9 +374,9 @@ def PropagatesFromHandler (policy : CompensationHandlerFailure) (caughtInside : 
 
 /-! ## Where stored records come from -/
 
-/-- The completion numbers a record holds: its own and those of the records it keeps. -/
-def heldCompletions (record : Compensable) : List Nat :=
-  record.completion :: record.children.map (·.completion)
+/-- The completion positions a record holds: its own and those of the records it keeps. -/
+def heldCompletions (record : Compensable) : List Issue :=
+  record.completion :: record.children.values.map (·.completion)
 
 /-- The elements a kept record names: its subject and its handler. -/
 def childElements (child : CompensableChild) : List ElementId :=
@@ -335,28 +385,34 @@ def childElements (child : CompensableChild) : List ElementId :=
 /-- The elements a compensation record names at every depth: its subject, its handler and those of every record it
 keeps. -/
 def recordElements (record : Compensable) : List ElementId :=
-  record.subject :: record.handler.toList ++ record.children.flatMap childElements
+  record.subject :: record.handler.toList ++ record.children.values.flatMap childElements
 
 /-- A record names its subject, its handler and the elements of the records it keeps. -/
 theorem recordElements_eq (record : Compensable) :
-    recordElements record = record.subject :: record.handler.toList ++ record.children.flatMap childElements := rfl
+    recordElements record = record.subject :: record.handler.toList ++ record.children.values.flatMap childElements := rfl
 
 /-- A kept record's elements are its holder's. -/
 theorem recordElements_child {record : Compensable} {child : CompensableChild} {element : ElementId}
-    (member : child ∈ record.children) (named : element ∈ childElements child) : element ∈ recordElements record :=
+    (member : child ∈ record.children.values) (named : element ∈ childElements child) : element ∈ recordElements record :=
   List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨child, member, named⟩))
 
 /-- A record moved to another scope occurrence names the elements it named. -/
 theorem recordElements_scope (record : Compensable) (scope : ScopeOccurrenceId) :
     recordElements { record with scope } = recordElements record := rfl
 
-/-- A record whose keys the commit renames names the elements it named. -/
-theorem recordElements_rekey (record : Compensable) (scope : ScopeOccurrenceId) (rekey : OccurrenceKey → OccurrenceKey) :
-    recordElements { record with scope, occurrence := rekey record.occurrence
-                                 children := record.children.map fun child => { child with occurrence := rekey child.occurrence } } =
-      recordElements record := by
-  simp only [recordElements, List.flatMap_map]
-  rfl
+/-- A record whose keys the commit renames names only elements it named, when each record it keeps afterwards names the
+elements of one it kept before, as renaming keeps a kept record's subject and handler. -/
+theorem recordElements_rekey (record : Compensable) (scope : ScopeOccurrenceId) (occurrence : OccurrenceKey)
+    (completion : Issue) (children : Records CompensableChild)
+    (covered : ∀ child ∈ children.values, ∃ old ∈ record.children.values, childElements child = childElements old)
+    {element : ElementId} (named : element ∈ recordElements { record with scope, occurrence, completion, children }) :
+    element ∈ recordElements record := by
+  simp only [recordElements, List.cons_append, List.mem_cons, List.mem_append, List.mem_flatMap] at named ⊢
+  rcases named with same | handler | ⟨child, inside, at_⟩
+  · exact .inl same
+  · exact .inr (.inl handler)
+  · obtain ⟨old, oldIn, elements⟩ := covered child inside
+    exact .inr (.inr ⟨old, oldIn, elements ▸ at_⟩)
 
 /-- A scope occurrence an `InstanceLinked` edge may leave: one that calls no instance, or one of a Scope element or
 owned by an occurrence of one, which the placement lane shows never calls one. -/
@@ -396,8 +452,8 @@ theorem InstanceLinked.congr {program : Program} {s t : State} (scopes : t.scope
 /-- A record held in `state`, retained or pending in a run, at a scope occurrence linked to `scope`, naming every one
 of `elements`. -/
 def RecordHeld (program : Program) (state : State) (elements : List ElementId) (scope : ScopeOccurrenceId) : Prop :=
-  ∃ held at_, ((held ∈ state.slots.compensation.retained ∧ held.scope = at_) ∨
-    ∃ run ∈ state.slots.compensation.runs, held ∈ run.pending ∧ run.scope = at_) ∧
+  ∃ held at_, ((held ∈ state.slots.compensation.retained.values ∧ held.scope = at_) ∨
+    ∃ run ∈ state.slots.compensation.runs, held ∈ run.pending.values ∧ run.scope = at_) ∧
     InstanceLinked program state at_ scope ∧ ∀ element ∈ elements, element ∈ recordElements held
 
 /-- Where a record stored at `scope` comes from: one `state` holds (`RecordHeld`), or the record of a completed
@@ -409,14 +465,14 @@ def RecordFrom (program : Program) (state : State) (record : Compensable) (scope
     InstanceLinked program state occurrence.scope scope ∧
     (∀ handler, record.handler = some handler → ∃ element ∈ program.elements, element.header.id = record.subject ∧
       ∃ envelope, element.envelope? = some envelope ∧ handler ∈ envelope.compensationHandlers) ∧
-    ∀ child ∈ record.children, RecordHeld program state (childElements child) scope
+    ∀ child ∈ record.children.values, RecordHeld program state (childElements child) scope
 
 /-- Where a compensation stored in place of `state`'s comes from (the storage provenance): every record it retains and
 every record a run of it holds pending, at the scope occurrence holding it (`RecordFrom`), and every run's resume: a
 resume of a run of `state`, a group's, or one `resumed` admits. -/
 def StoredFrom (program : Program) (state : State) (resumed : Resume → Prop) (compensation : Compensations) : Prop :=
-  (∀ record ∈ compensation.retained, RecordFrom program state record record.scope) ∧
-    ∀ run ∈ compensation.runs, (∀ record ∈ run.pending, RecordFrom program state record run.scope) ∧
+  (∀ record ∈ compensation.retained.values, RecordFrom program state record record.scope) ∧
+    ∀ run ∈ compensation.runs, (∀ record ∈ run.pending.values, RecordFrom program state record run.scope) ∧
       ∀ resume, run.resume = some resume → (∃ held ∈ state.slots.compensation.runs, held.resume = some resume) ∨
         (∃ context, resume = .group context) ∨ resumed resume
 
@@ -428,12 +484,16 @@ structure CompensationOps (program : Program) (inv : State → Prop) : Prop wher
   store : ∀ state compensation reporting, inv state → (∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs) →
     StoredFrom program state (fun _ => False) compensation →
     (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
+    (Laws.State.RetainedIndexed state.slots.compensation → Laws.State.RetainedIndexed compensation) →
     (Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) →
     (Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation) →
     Laws.State.RecordsTabled state compensation →
     (Laws.State.TouchedCommitted state.slots.compensation → Laws.State.TouchedCommitted compensation) →
     Laws.State.ResumesReported state compensation reporting →
     inv { state with slots := { state.slots with compensation }, reporting }
+  /-- The retained-record index indexes the retained records, so the hooks may read records off it
+  (`Laws.State.retainedWithin_eq`). -/
+  retainedIndexed : ∀ state, inv state → Laws.State.RetainedIndexed state.slots.compensation
   /-- The records retained and claimed are tabled and the runs leave issued occurrences (`Laws.State.RecordsTabled`). -/
   tabled : ∀ state, inv state → Laws.State.RecordsTabled state state.slots.compensation
   /-- A standing occurrence's key is tabled, so a record of its completion is. -/
@@ -441,10 +501,62 @@ structure CompensationOps (program : Program) (inv : State → Prop) : Prop wher
   /-- A scope occurrence linked to a standing occurrence's was issued, so a record placed there is. -/
   linkedIssued : ∀ state, inv state → ∀ occurrence ∈ state.occurrences, ∀ target,
     InstanceLinked program state occurrence.scope target → Laws.State.ScopeIssued state target
-  takeCompletion : ∀ state, inv state → inv state.takeCompletion.1
+  issuePosition : ∀ state, inv state → inv state.issuePosition.1
   /-- Taking a position keeps the scope occurrences, the occurrences, the open items and the slots. -/
-  issued : ∀ state : State, state.takeCompletion.1.scopes = state.scopes ∧ state.takeCompletion.1.occurrences = state.occurrences ∧
-    state.takeCompletion.1.openItems = state.openItems ∧ state.takeCompletion.1.slots = state.slots
+  issued : ∀ state : State, state.issuePosition.1.scopes = state.scopes ∧ state.issuePosition.1.occurrences = state.occurrences ∧
+    state.issuePosition.1.openItems = state.openItems ∧ state.issuePosition.1.slots = state.slots
   fail : ∀ state failure, inv state → inv (state.signal (.endInstance .failed (some failure)))
+
+/-! ## Keyed retention
+
+The retained records sit under their completion positions (`Records`, DC13); taking records out of retention
+removes their keys (`Records.without`) and retaining adds them (`Records.adding`). -/
+
+/-- Each retained record sits under its own completion position (DC29): `State.retain` keys each record it adds so. -/
+abbrev RetainedKeyed (compensation : Compensations) : Prop :=
+  Laws.State.Keyed.KeyedOn (·.completion) compensation.retained
+
+/-- Removing the keys of retained records `taken` from keyed retention removes exactly those records. -/
+theorem mem_without_keyed {retained : Records Compensable} (keyed : Laws.State.Keyed.KeyedOn (·.completion) retained)
+    {taken : List Compensable} (inside : ∀ record ∈ taken, record ∈ retained.values) {keys : List Issue}
+    (named : ∀ k, k ∈ keys ↔ ∃ record ∈ taken, record.completion = k) (record : Compensable) :
+    record ∈ (retained.without keys).values ↔ record ∈ retained.values ∧ record ∉ taken := by
+  have own : ∀ {r : Compensable}, r ∈ retained.values → retained[r.completion]? = some r := fun member => by
+    rw [Laws.State.Keyed.values_eq] at member
+    exact (Laws.State.Keyed.mem_values_keyed keyed).mp member
+  have outside : record ∈ retained.values → (record.completion ∈ keys ↔ record ∈ taken) := fun member => by
+    rw [named]
+    constructor
+    · rintro ⟨other, chosen, same⟩
+      have equal := keyed.eq_of_key (by rw [← Laws.State.Keyed.values_eq]; exact inside other chosen)
+        (by rw [← Laws.State.Keyed.values_eq]; exact member) same
+      exact equal ▸ chosen
+    · exact fun chosen => ⟨record, chosen, rfl⟩
+  rw [Laws.State.Keyed.mem_values_iff, Laws.State.Keyed.mem_values_iff]
+  constructor
+  · rintro ⟨k, found⟩
+    rw [Laws.State.without_getElem?] at found
+    split at found
+    · cases found
+    · rename_i kept
+      have keyOf := keyed k record found
+      subst keyOf
+      exact ⟨⟨_, found⟩, fun chosen => kept ((outside (Laws.State.Keyed.mem_values_iff.mpr ⟨_, found⟩)).mpr chosen)⟩
+  · rintro ⟨⟨k, found⟩, free⟩
+    have member : record ∈ retained.values := Laws.State.Keyed.mem_values_iff.mpr ⟨k, found⟩
+    refine ⟨record.completion, ?_⟩
+    rw [Laws.State.without_getElem?]
+    split
+    · exact absurd ((outside member).mp ‹_›) free
+    · exact own member
+
+/-- A record retained once records `added` join retention under their completion positions was retained before or is
+one of them. -/
+theorem mem_adding {retained : Records Compensable} {added : List Compensable} {record : Compensable}
+    (member : record ∈ (retained.adding (·.completion) id added).values) : record ∈ retained.values ∨ record ∈ added := by
+  obtain ⟨k, found⟩ := Laws.State.Keyed.mem_values_iff.mp member
+  rcases Laws.State.adding_getElem?_cases found with old | ⟨entry, inside, -, rfl⟩
+  · exact .inl (Laws.State.Keyed.mem_values_iff.mpr ⟨k, old⟩)
+  · exact .inr inside
 
 end Kernel.Laws.Compensation

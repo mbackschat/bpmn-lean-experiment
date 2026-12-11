@@ -1,0 +1,375 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "continuation-job-failure-after-job",
+    "sha256": "8add936adac46cd5fb79fab34d73ed7a36ee246be02319623cfcc4607df5b2f6"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "complete-review",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-review-job-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-review-job-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-review-job-3",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "Review",
+            "name": "Review"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-review",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "run-review-job-1",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "run-review-job-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "run-review-job-3",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-review",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-review-job-1",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-review-job-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-review-job-3",
+        "jobs": []
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-review",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "9",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Review",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-review-job-1",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "9",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Review",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-review-job-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "9",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Review",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-review-job-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "9",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Review",
+            "incident": {
+              "publicIncidentId": "21",
+              "type": "failedJob",
+              "configurationJobId": "9",
+              "processInstanceId": "5",
+              "elementId": "Review",
+              "causeIncidentId": "21",
+              "rootCauseIncidentId": "21"
+            }
+          }
+        ]
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-review",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-review-job-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-review-job-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-review-job-3",
+        "state": "ACTIVE"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-review",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "Flow_Reviewed",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-review-job-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "Flow_Reviewed",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-review-job-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "Flow_Reviewed",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-review-job-3",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Review_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Review_1",
+              "elementId": "Review",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "incident",
+              "job": {
+                "phase": "after",
+                "flow": "Flow_Reviewed",
+                "dueMs": 0
+              },
+              "generation": 1,
+              "cancellable": true
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

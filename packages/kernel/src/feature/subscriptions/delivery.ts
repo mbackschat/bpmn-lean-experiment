@@ -29,24 +29,29 @@ import { admitValues, ctxRequireMappings, itemOf, type Ctx } from "../../hooks.j
 /**
  * The open item `data` fires and its firing, or why the delivery is refused. A Message carries variables only under
  * `DeliveryVariables.Installs` (CIB-EXT-0025) and a Signal only to a receiver of a broadcast; a targeted Signal needs
- * `occurrenceTargeted`.
+ * `occurrenceTargeted`. Only a Message sets local or triggered-scope variables, as only CIB's correlation builder offers
+ * them (`MessageCorrelationBuilder#setVariablesLocal`, `#setVariablesToTriggeredScope`); both are refused until H3.
  */
 export function delivered(ctx: Ctx, data: DeliveryInput, state: State): Result<readonly [OpenItem, Fired]> {
   const carries = data.trigger.tag === DeliveryTriggerTag.Message
     ? ctx.program.options.deliveryVariables === DeliveryVariables.Installs
     : data.trigger.reach === SignalReach.Broadcast;
-  if (data.variables.length > 0 && !carries) {
-    return failed(FailureTag.Rejected, "delivery-variables-not-admitted");
-  }
+  const otherTargets = data.localVariables.length > 0 || data.triggeredScopeVariables.length > 0;
+  if (data.variables.length > 0 && !carries) return failed(FailureTag.Rejected, "delivery-variables-not-admitted");
   switch (data.trigger.tag) {
     case DeliveryTriggerTag.Message: {
+      if (otherTargets && !carries) return failed(FailureTag.Rejected, "delivery-variables-not-admitted");
       const item = itemOf(ctx, state, data.occurrence, (view) => view.channel);
-      return item === null
-        ? failed(FailureTag.Rejected, "unknown-message-subscription")
-        : committed([item, { tag: FiredTag.Message, delivery: data }] as const);
+      if (item === null) return failed(FailureTag.Rejected, "unknown-message-subscription");
+      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a delivery's local variables are H3's
+      if (data.localVariables.length > 0) return failed(FailureTag.Unsupported, "delivery-variables-local");
+      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a triggered scope's variables are H3's
+      if (data.triggeredScopeVariables.length > 0) return failed(FailureTag.Unsupported, "delivery-variables-triggered-scope");
+      return committed([item, { tag: FiredTag.Message, delivery: data }] as const);
     }
     // Table 10.88 only broadcasts a Signal: one its caller targets needs `occurrenceTargeted` (CIB-EXT-0042).
     case DeliveryTriggerTag.Signal: {
+      if (otherTargets) return failed(FailureTag.Rejected, "delivery-variables-not-admitted");
       const targeted = data.trigger.reach === SignalReach.Targeted;
       if (targeted && ctx.program.options.signalDelivery === SignalDelivery.BroadcastOnly) {
         return failed(FailureTag.Rejected, "signal-delivery-targeted");

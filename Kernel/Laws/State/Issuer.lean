@@ -74,7 +74,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   roles := formed.roles, bodyRoles := formed.bodyRoles
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   raises := formed.raises.transport (fun _ _ queued => queued) grows issuedGrows fun _ member _ => member
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
+  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders, retainedIn := formed.retainedIn
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
   refs := by unfold RefsIndexed; rw [keys]; exact formed.refs
   triggers := formed.triggers, parkedTargets := formed.parkedTargets,
@@ -107,6 +107,11 @@ theorem issue_wellFormed {s : State} (formed : WellFormed program s) (slot : Cla
     WellFormed program { s with issueNext := s.issueNext + 1, issued := s.issued.insert (.fresh s.issuing s.issueNext) slot } :=
   issuer_wellFormed formed s.issuing (s.issueNext + 1) _ (.insert formed.issuer.next rfl)
     (formed.issuer.issue rfl rfl rfl rfl) fun _ _ held => (activation_of_insert held).imp id (named _)
+
+/-- Taking a fresh order position keeps a state well-formed (`issue_wellFormed`). -/
+theorem issuePosition_wellFormed {s : State} (formed : WellFormed program s) : WellFormed program s.issuePosition.1 := by
+  rw [issuePosition_eq]
+  exact issue_wellFormed formed .position fun _ held => nomatch held
 
 /-- **Multiplicity of the issue table** (K0.14): taking the running unit's next issue adds one entry, which a fresh
 issuer does not hold (`IssuerFresh.next`). -/

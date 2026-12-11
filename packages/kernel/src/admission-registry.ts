@@ -27,6 +27,7 @@ import {
   programSource,
   throwView,
   triggerMessage,
+  triggerView,
   workCall,
   workIsUser,
   workReceive,
@@ -49,8 +50,11 @@ import {
   type QName,
   type RetainedExtension,
   type SignalTrigger,
+  valueSourceLiteral,
+  noPriorities,
   type Subscription,
   type ThrowView,
+  type Priorities,
   copiedMappings,
 } from "./il/types.js";
 import * as Data from "./admission/data.js";
@@ -226,7 +230,7 @@ function subscriptionData(program: Program, owner: Header, id: ElementId | null,
 function boundaryData(program: Program, host: Header, boundaries: readonly Boundary[]): string | null {
   for (const boundary of boundaries) {
     const refused = subscriptionData(program, host, host.parent, boundary.subscription) ??
-      Work.eventEnvelope("job.asynchronous.boundary", false, boundary.envelope);
+      Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.boundary", false, boundary.envelope);
     if (refused !== null) return refused;
   }
   return null;
@@ -413,6 +417,51 @@ const messages: Picks<MessageTrigger> = {
   started: (start) => triggerMessage(start.trigger),
 };
 
+const signalTriggers: Picks<SignalTrigger> = {
+  attached: (boundary) => triggerView(boundary.subscription.trigger).signal,
+  received: () => null,
+  handled: (start) => triggerView(start.trigger).signal,
+  caught: (subscription) => triggerView(subscription.trigger).signal,
+  started: (start) => triggerView(start.trigger).signal,
+};
+
+/**
+ * Lean's `publishedReferences`: the Message, Interface, Operation and Signal identifiers the program's subscriptions and
+ * Signal throws reference, with repeats: what a host publishes of them beside an occurrence or start waiting on them and
+ * in a throw's broadcast. A Message throw's references reach no runtime output, so they are not listed. A pure query: the
+ * host applies its own bound.
+ */
+export function publishedReferences(program: Program): readonly string[] {
+  const subscribed = program.elements.flatMap((entry) => [
+    ...sites(program, messages, entry).flatMap(({ trigger }) => [trigger.messageRef, trigger.interfaceRef, trigger.operationRef]),
+    ...sites(program, signalTriggers, entry).map(({ trigger }) => trigger.signalRef?.localName ?? null),
+    thrown(entry)?.[1].signal?.signalRef?.localName ?? null,
+  ]);
+  return subscribed.filter((id): id is string => id !== null);
+}
+
+/**
+ * Lean's `publishedNames`: the literal Message names, and what the profile publishes of each Signal beside its identifier
+ * (`Subscriptions.publishedSignalNames`), of the program's subscriptions and Signal throws, with repeats; the host bounds
+ * each by `nameWithinBound`. A name an expression gives is bounded where it is evaluated. A Message throw's name reaches
+ * no runtime output, so it is not listed.
+ */
+export function publishedNames(program: Program): readonly string[] {
+  const signalNames = (trigger: SignalTrigger): readonly string[] =>
+    Subscriptions.publishedSignalNames(program.options, trigger.signalRef, trigger.name);
+  return program.elements.flatMap((entry) => {
+    const thrownSignal = thrown(entry)?.[1].signal ?? null;
+    return [
+      ...sites(program, messages, entry).flatMap(({ trigger }) => {
+        const name = trigger.name === null ? null : valueSourceLiteral(trigger.name);
+        return name === null ? [] : [name];
+      }),
+      ...sites(program, signalTriggers, entry).flatMap(({ trigger }) => signalNames(trigger)),
+      ...(thrownSignal === null ? [] : signalNames(thrownSignal)),
+    ];
+  });
+}
+
 /**
  * The Signals admission reads where it admits them: a boundary's and a catch Event's (`caught`), an Event Sub-Process
  * start's and a root start's (`triggered`).
@@ -439,11 +488,12 @@ function signalDeclarations(program: Program): string | null {
 }
 
 /**
- * An element's own check: its origin's (`Data.origin`), which every kind shares, then its kind's (`kindChecks`).
- * `throws` is `kindChecks`'s.
+ * An element's own check: its origin's (`Data.origin`), which every kind shares, then its kind's (`kindChecks`), then
+ * its asynchronous continuations' run order (`Work.deferredContinuation`). `throws` is `kindChecks`'s.
  */
 function element(program: Program, throws: readonly Element[], entry: Element): string | null {
-  return Data.origin(program, entry.header) ?? kindChecks(program, throws, entry);
+  return Data.origin(program, entry.header) ?? kindChecks(program, throws, entry) ??
+    Work.deferredContinuation(program.options.branchSchedule, entry);
 }
 
 /**
@@ -460,7 +510,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
       return first(
         () => envelopeData(program, header, payload.envelope, workReceive(payload.work)?.dataOutputs ?? []),
         () => Work.handlerCount(payload.envelope),
-        () => Work.jobs(payload.envelope),
+        () => Work.jobs(Subscriptions.retryCycleAdmitted, payload.envelope),
         () => (call === null
           ? null
           : Data.mappings(program.options, [[site(program, header.id), copiedMappings(call.inputs)],
@@ -487,7 +537,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
       return first(
         () => envelopeData(program, header, payload.envelope, []),
         () => Work.handlerCount(payload.envelope),
-        () => Work.jobs(payload.envelope),
+        () => Work.jobs(Subscriptions.retryCycleAdmitted, payload.envelope),
         () => Scopes.scope(program, header, payload),
         () => handlerPlacement(program, header, payload.envelope, subProcess !== null),
         () => processEventSubProcess(header, payload),
@@ -516,10 +566,10 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
     }
     case ElementTag.Event:
       return FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
-        Work.eventEnvelope("job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
     case ElementTag.Gateway:
       return FlowAdmission.gateway(program, entry.payload) ??
-        Work.eventEnvelope("job.asynchronous.gateway", false, entry.payload.envelope);
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.gateway", false, entry.payload.envelope);
     case ElementTag.Start: {
       const subscription = entry.payload.subscription;
       return first(
@@ -533,7 +583,11 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
           ? null
           : Starts.start(program.options, subscriptionReading(program, header.id), header.parent !== null, subscription) ??
             subscriptionData(program, header, header.id, subscription)),
-        () => Work.eventEnvelope("job.asynchronous.start", false, entry.payload.envelope),
+        // A process-level start's job is no job the kernel fails (`timerStart` in `population/timers.ts`), so no cycle of
+        // it is read.
+        () => Work.eventEnvelope(
+          header.parent !== null ? Subscriptions.retryCycleAdmitted : (text: string) => text.length === 0,
+          "job.asynchronous.start", false, entry.payload.envelope),
         () => FlowAdmission.startFlows(program, header, entry.payload),
       );
     }
@@ -585,7 +639,7 @@ const neutralSite: Propagation.ThrowSite = {
   delegateRoot: () => null,
   reference: () => ({ level: Propagation.ReferenceLevel.Elsewhere, activity: false }),
   envelope: {
-    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [],
+    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: noPriorities,
   },
 };
 
@@ -647,12 +701,12 @@ export function closureReach(program: Program, begun: readonly FlowClosure.Visit
 }
 
 /**
- * Whether `visits`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
- * `walkChecked`), with which KD4's corpus guard
- * (`packages/differential/test/walk-checker-corpus.integration-test.ts`) holds the search to the law.
+ * Whether `taken`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
+ * `walkChecked`), with which KD4's corpus guard (`packages/differential/test/walk-checker-corpus.integration-test.ts`)
+ * holds the search to the law.
  */
-export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], visits: readonly FlowClosure.Visit[]): boolean {
-  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, visits);
+export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], taken: readonly FlowClosure.Taken[]): boolean {
+  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, taken);
 }
 
 /**
@@ -689,7 +743,9 @@ function calledProcessBinding(process: CalledProcess): string | null {
 
 /**
  * A process not marked executable (BPMN 2.0.2 Table 10.1 `isExecutable`) has no execution meaning; pinned
- * `BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04).
+ * `BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04). The process-level check also refuses a process's
+ * priorities (`priorities` in `admission/work.ts`) and a job definition's overriding priority (`job.priorityOverride`),
+ * which the kernel reads nowhere yet (S15).
  */
 function executable(marked: boolean): string | null {
   return marked ? null : "process.notExecutable";
@@ -874,8 +930,24 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
     case Check.Options: return unlocated(Profile.options({
       abnormalScope: abnormalScope(program), loops: loops(program), errorExit: errorExit(program),
       loopedHandler: loopedHandler(program),
+      defaultRetryCycleOutside: program.options.defaultRetryCycle !== null &&
+        !Subscriptions.retryCycleAdmitted(program.options.defaultRetryCycle),
     }, program.options));
-    case Check.Executable: return levelRefusals(program, (_, marked) => executable(marked));
+    case Check.Executable: {
+      const levels: ReadonlyArray<readonly [string, Priorities]> = [
+        [program.identity.processId, program.priorities],
+        ...program.processes.map((process) => [process.definition.key, process.priorities] as const),
+      ];
+      const override = program.jobPriorityOverrides[0];
+      return [
+        ...levelRefusals(program, (_, marked) => executable(marked)),
+        ...levels.flatMap(([id, carried]) => {
+          const code = Work.priorities(carried);
+          return code === null ? [] : [{ code, element: id, related: [], property: null }];
+        }),
+        ...(override === undefined ? [] : [{ code: "job.priorityOverride", element: override.definition.element, related: [], property: null }]),
+      ];
+    }
     case Check.Declarations:
       return located([...program.declarations, ...program.processes.flatMap((process) => process.declarations)], (entry) => entry.id, Data.declaration);
     case Check.RetainedExtensions: return program.retainedExtensions.flatMap((entry) => {

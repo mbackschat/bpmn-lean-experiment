@@ -54,7 +54,8 @@ theorem RenameCovered.extend {before after : State} (covered : RenameCovered bef
     (queued : ∀ request, Queued after request → BeginCovered before request)
     (runs : ∀ run ∈ after.slots.compensation.runs, run ∈ before.slots.compensation.runs ∧ run.scope ∈ standingKeys after)
     (counts : ∀ k, Counted before k → Counted after k)
-    (kept : MarksKept before.slots.compensation after.slots.compensation) :
+    (kept : MarksKept before.slots.compensation after.slots.compensation)
+    (order : before.nextOrder ≤ after.nextOrder := by exact Nat.le_refl _) :
     RenameCovered after where
   scopes entry member committed := by
     rcases scopes entry member with old | ⟨fresh, -⟩
@@ -89,7 +90,7 @@ theorem RenameCovered.extend {before after : State} (covered : RenameCovered bef
   resumesIssued run member := (covered.resumesIssued run (runs run member).1).grow grows
   runTriggers run member := counts _ (covered.runTriggers run (runs run member).1)
   records := covered.records.keep table grows issued (fun run member => (runs run member).1)
-    fun _ member => kept.retained.subset member
+    (fun k record found => kept.retained k record found) order
   committed := covered.committed.keep (fun run member => (runs run member).1) kept
 
 /-- `RenameCovered.extend` for a change that adds no scope occurrence. -/
@@ -105,10 +106,11 @@ theorem RenameCovered.shrink {before after : State} (covered : RenameCovered bef
     (queued : ∀ request, Queued after request → BeginCovered before request)
     (runs : ∀ run ∈ after.slots.compensation.runs, run ∈ before.slots.compensation.runs ∧ run.scope ∈ standingKeys after)
     (counts : ∀ k, Counted before k → Counted after k)
-    (kept : MarksKept before.slots.compensation after.slots.compensation) :
+    (kept : MarksKept before.slots.compensation after.slots.compensation)
+    (order : before.nextOrder ≤ after.nextOrder := by exact Nat.le_refl _) :
     RenameCovered after :=
   covered.extend (fun entry member => .inl (scopes entry member)) occurrences items table grows issued held bodies marks queued
-    runs counts kept
+    runs counts kept order
 
 /-- Replacing the open items, and the item indexes beside them, by ones that each keep an old item's identity, order
 position and host keeps `RenameCovered`: no other clause reads the items. -/
@@ -135,7 +137,7 @@ theorem RenameCovered.reitem {s : State} (covered : RenameCovered s) {items : Op
   resumesIssued := covered.resumesIssued
   runTriggers := covered.runTriggers
   records := covered.records.keep (.refl _) (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) (fun _ => id)
-    fun _ => id
+    fun _ _ => id
   committed := covered.committed
 
 /-- An item added under a fresh key whose fresh order position is tabled keeps `RenameCovered`; `State.putItem` changes the item indexes beside the items. -/
@@ -168,7 +170,7 @@ theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : K
     held := covered.held, bodies := covered.bodies, touched := covered.touched, begins := covered.begins
     runsStanding := covered.runsStanding, resumesIssued := covered.resumesIssued, runTriggers := covered.runTriggers
     records := covered.records.keep (.refl _) (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) (fun _ => id)
-      fun _ => id
+      fun _ _ => id
     committed := covered.committed }
 
 /-- What `RenameCovered` asks of the feature slots `slots` in the state `s`, the only clauses that read them. -/
@@ -216,22 +218,30 @@ theorem SlotsCovered.runs {s : State} {slots : FeatureSlots} (covered : SlotsCov
 /-! ## Compensation records through the slot's primitives -/
 
 /-- Retained records replaced by tabled ones keep the compensation tabled. -/
-theorem RecordsTabled.retain {s : State} {c : Compensations} (tabled : RecordsTabled s c) {retained : List Compensable}
-    (records : ∀ record ∈ retained, RecordTabled s record) (flag : Nat) :
-    RecordsTabled s { c with retained, touchedRetained := flag } :=
-  ⟨records, tabled.pending, tabled.running, tabled.leaves⟩
+theorem RecordsTabled.retain {s : State} {c : Compensations} (tabled : RecordsTabled s c) {retained : Records Compensable}
+    (records : ∀ (k : Issue) (record : Compensable), retained[k]? = some record → PositionTabled s k ∧ RecordTabled s record)
+    (flag : Records Unit) {index : RetainedIndex} :
+    RecordsTabled s { c with retained, touchedRetained := flag, retainedIn := index } :=
+  ⟨records, tabled.pending, tabled.running, tabled.joins, tabled.readied, tabled.leaves⟩
 
-/-- A run stored with tabled records and an issued leave keeps the compensation tabled. -/
+/-- A run stored with tabled records, joins and readied marks and an issued leave keeps the compensation tabled. -/
 theorem RecordsTabled.put {s : State} {c : Compensations} (tabled : RecordsTabled s c) {run : CompensationRun}
-    (pending : ∀ record ∈ run.pending, RecordTabled s record) (running : ∀ held ∈ run.running, RecordTabled s held.2)
+    (pending : ∀ (k : Issue) (record : Compensable), run.pending[k]? = some record → PositionTabled s k ∧ RecordTabled s record)
+    (running : ∀ (context : ScopeOccurrenceId) (record : Compensable), run.running[context]? = some record →
+      RecordTabled s record)
+    (joins : ∀ (k : Issue), k ∈ run.joins → PositionTabled s k) (readied : ∀ (k : Issue), k ∈ run.readied → PositionTabled s k)
     (leave : LeaveIssued s run.leave) : RecordsTabled s (c.putRun run) := by
-  refine ⟨fun record member => tabled.retained record (by rwa [putRun_retained] at member), fun other member => ?_,
-    fun other member => ?_, fun other member => ?_⟩ <;> rw [putRun_runs] at member <;>
-    rcases mem_put_or member with old | rfl
+  refine ⟨fun k record member => tabled.retained k record (by rwa [putRun_retained] at member), fun other member => ?_,
+    fun other member => ?_, fun other member => ?_, fun other member => ?_, fun other member => ?_⟩ <;>
+    rw [putRun_runs] at member <;> rcases mem_put_or member with old | rfl
   · exact tabled.pending other old
   · exact pending
   · exact tabled.running other old
   · exact running
+  · exact tabled.joins other old
+  · exact joins
+  · exact tabled.readied other old
+  · exact readied
   · exact tabled.leaves other old
   · exact leave
 
@@ -239,25 +249,35 @@ theorem RecordsTabled.put {s : State} {c : Compensations} (tabled : RecordsTable
 theorem RecordsTabled.unhold {s : State} {c : Compensations} (tabled : RecordsTabled s c) (key : RunKey)
     (context : ScopeOccurrenceId) : RecordsTabled s (c.unholdContext key context) := by
   have runs : ∀ run ∈ (c.unholdContext key context).runs, ∃ old ∈ c.runs, run.pending = old.pending ∧
-      (∀ held ∈ run.running, held ∈ old.running) ∧ run.leave = old.leave := fun run member => by
+      (∀ (held : ScopeOccurrenceId) (record : Compensable), run.running[held]? = some record →
+        old.running[held]? = some record) ∧ run.leave = old.leave ∧ run.joins = old.joins ∧
+      run.readied = old.readied := fun run member => by
     rw [runs_eq, unholdContext_runMap, runList_unhold] at member
     obtain ⟨old, inside, rfl⟩ := List.mem_map.mp member
     refine ⟨old, inside, ?_⟩
     split
-    · exact ⟨rfl, fun _ held => (List.mem_filter.mp held).1, rfl⟩
-    · exact ⟨rfl, fun _ => id, rfl⟩
-  refine ⟨fun record member => tabled.retained record (by rwa [unholdContext_retained] at member), fun run member => ?_,
-    fun run member held inside => ?_, fun run member => ?_⟩ <;>
-    obtain ⟨old, was, pending, rest⟩ := runs run member <;> obtain ⟨running, leave⟩ := rest
+    · refine ⟨rfl, fun held record found => ?_, rfl, rfl, rfl⟩
+      rw [Std.ExtTreeMap.getElem?_erase] at found
+      split at found
+      · cases found
+      · exact found
+    · exact ⟨rfl, fun _ _ => id, rfl, rfl, rfl⟩
+  refine ⟨fun k record member => tabled.retained k record (by rwa [unholdContext_retained] at member),
+    fun run member => ?_, fun run member held record inside => ?_, fun run member => ?_, fun run member => ?_,
+    fun run member => ?_⟩ <;>
+    (obtain ⟨old, was, pending, beyond⟩ := runs run member
+     obtain ⟨running, leave, joins, readied⟩ := beyond)
   · exact pending ▸ tabled.pending old was
-  · exact tabled.running old was held (running held inside)
+  · exact tabled.running old was held record (running held record inside)
+  · exact joins ▸ tabled.joins old was
+  · exact readied ▸ tabled.readied old was
   · exact leave ▸ tabled.leaves old was
 
 /-- A stored run is marked, so storing it keeps what the closure did not write committed. -/
 theorem TouchedCommitted.put {c : Compensations} (committed : TouchedCommitted c) (run : CompensationRun) :
     TouchedCommitted (c.putRun run) := by
-  refine ⟨fun other member unmarked => ?_, fun record member => committed.2 record
-    (by rwa [putRun_retained, putRun_touchedRetained] at member)⟩
+  refine ⟨fun other member unmarked => ?_, fun k record found unmarked => committed.2 k record
+    (by rwa [putRun_retained] at found) (by rwa [putRun_touchedRetained] at unmarked)⟩
   rw [putRun_runs] at member
   rw [putRun_touchedRuns, Std.ExtTreeMap.contains_insert, Bool.or_eq_false_iff] at unmarked
   rcases mem_put_or member with old | rfl
@@ -267,8 +287,8 @@ theorem TouchedCommitted.put {c : Compensations} (committed : TouchedCommitted c
 /-- A run a context is taken off is marked, so taking it keeps what the closure did not write committed. -/
 theorem TouchedCommitted.unhold {c : Compensations} (committed : TouchedCommitted c) (key : RunKey)
     (context : ScopeOccurrenceId) : TouchedCommitted (c.unholdContext key context) := by
-  refine ⟨fun run member unmarked => ?_, fun record member => committed.2 record
-    (by rwa [unholdContext_retained, unholdContext_touchedRetained] at member)⟩
+  refine ⟨fun run member unmarked => ?_, fun k record found unmarked => committed.2 k record
+    (by rwa [unholdContext_retained] at found) (by rwa [unholdContext_touchedRetained] at unmarked)⟩
   rw [runs_eq, unholdContext_runMap, runList_unhold] at member
   rw [unholdContext_touchedRuns, Std.ExtTreeMap.contains_insert, Bool.or_eq_false_iff] at unmarked
   obtain ⟨old, inside, rfl⟩ := List.mem_map.mp member
@@ -284,33 +304,58 @@ theorem TouchedCommitted.unhold {c : Compensations} (committed : TouchedCommitte
 theorem TouchedCommitted.remove {c : Compensations} (committed : TouchedCommitted c) (key : RunKey) :
     TouchedCommitted (c.removeRun key) :=
   committed.keep (fun run member => by rw [runs_eq, removeRun_runMap, mem_runList_erase] at member; exact member.1)
-    ⟨by simp only [removeRun_retained]; exact .refl _, fun _ held => by rw [removeRun_touchedRuns]; exact held,
-      by simp only [removeRun_retained, removeRun_touchedRetained]; exact Nat.min_le_right _ _⟩
+    ⟨fun k record found => by rwa [removeRun_retained] at found,
+      fun k marked _ => by rw [removeRun_touchedRetained]; exact marked,
+      fun _ held => by rw [removeRun_touchedRuns]; exact held⟩
 
-/-- A sublist of the retained records keeps what the closure did not write committed. -/
-theorem TouchedCommitted.take {c : Compensations} (committed : TouchedCommitted c) {kept : List Compensable}
-    (sub : kept.Sublist c.retained) :
-    TouchedCommitted { c with retained := kept, touchedRetained := min kept.length c.touchedRetained } :=
-  ⟨committed.1, fun record member => committed.2 record (mem_take_of_sublist sub (Nat.le_refl _) member)⟩
-
-/-- A run put and a sublist of the retained records kept, as `State.startRun` writes them, keep what the closure did
-not write committed. -/
-theorem TouchedCommitted.startRun {c : Compensations} (committed : TouchedCommitted c) {run : CompensationRun}
-    {kept : List Compensable} (sub : kept.Sublist c.retained) :
-    TouchedCommitted { c.putRun run with retained := kept, touchedRetained := min kept.length c.touchedRetained } := by
-  have taken := (committed.put run).take (kept := kept) (by rw [putRun_retained]; exact sub)
-  rwa [putRun_touchedRetained] at taken
-
-/-- A sublist of the retained records followed by added ones, the added marked, keeps what the closure did not write
+/-- The retained records without the ones keyed `taken`, and their marks, keep what the closure did not write
 committed. -/
-theorem TouchedCommitted.retain {c : Compensations} (committed : TouchedCommitted c) {kept : List Compensable}
-    (sub : kept.Sublist c.retained) (added : List Compensable) :
-    TouchedCommitted { c with retained := kept ++ added, touchedRetained := min kept.length c.touchedRetained + added.length } := by
-  refine ⟨committed.1, fun record member => committed.2 record (mem_take_of_sublist sub (Nat.le_refl _) ?_)⟩
-  simp only [List.length_append] at member
-  rw [List.take_append_of_le_length (by omega)] at member
-  rwa [show kept.length + added.length - (min kept.length c.touchedRetained + added.length) =
-    kept.length - min kept.length c.touchedRetained by omega] at member
+theorem TouchedCommitted.without {c : Compensations} (committed : TouchedCommitted c) (taken : List Issue)
+    {index : RetainedIndex} :
+    TouchedCommitted { c with
+      retained := c.retained.without taken
+      touchedRetained := c.touchedRetained.without taken
+      retainedIn := index } :=
+  ⟨committed.1, fun k record found unmarked => by
+    simp only [without_getElem?] at found
+    simp only [without_contains] at unmarked
+    split at found
+    · cases found
+    · rename_i absent
+      exact committed.2 k record found (by simpa [absent] using unmarked)⟩
+
+/-- A run put and its records taken out of the retained ones, as `State.startRun` writes them, keep what the closure did
+not write committed. -/
+theorem TouchedCommitted.startRun {c : Compensations} (committed : TouchedCommitted c) (run : CompensationRun)
+    {index : RetainedIndex} :
+    TouchedCommitted { c.putRun run with
+      retained := c.retained.without run.pending.keys
+      touchedRetained := c.touchedRetained.without run.pending.keys
+      retainedIn := index } := by
+  have taken := (committed.put run).without run.pending.keys (index := index)
+  rwa [putRun_retained, putRun_touchedRetained] at taken
+
+/-- Retained records taken out and added ones put under their completions, the added marked, as `State.retain` writes
+them, keep what the closure did not write committed. -/
+theorem TouchedCommitted.retain {c : Compensations} (committed : TouchedCommitted c) (taken : List Issue)
+    (added : List Compensable) {index : RetainedIndex} :
+    TouchedCommitted { c with
+      retained := (c.retained.without taken).adding (·.completion) id added
+      retainedIn := index
+      touchedRetained := (c.touchedRetained.without taken).adding (·.completion) (fun _ => ()) added } := by
+  have base := committed.without taken (index := c.retainedIn)
+  refine ⟨committed.1, fun k record found unmarked => ?_⟩
+  by_cases absent : ∀ entry ∈ added, entry.completion ≠ k
+  · rw [adding_getElem?_of_absent _ _ _ _ absent] at found
+    refine base.2 k record found ?_
+    rw [Std.ExtTreeMap.contains_eq_isSome_getElem?,
+      ← adding_getElem?_of_absent _ (·.completion) (fun _ => ()) added absent, ← Std.ExtTreeMap.contains_eq_isSome_getElem?]
+    exact unmarked
+  · simp only [Classical.not_forall, Classical.not_not, exists_prop] at absent
+    obtain ⟨entry, member, rfl⟩ := absent
+    simp only at unmarked
+    rw [adding_contains_of_mem _ _ _ member] at unmarked
+    cases unmarked
 
 /-- Holding an occurrence that stands under an issued key in its scope occurrence keeps what `RenameCovered` asks of
 the slots. -/
@@ -386,8 +431,8 @@ theorem ReservationsClaimed.shrink {before after : State} (claimed : Reservation
     refine ⟨nodup, fun id named => ?_⟩
     obtain ⟨below, facts⟩ := beginnable id named
     refine ⟨issued _ below, fun occurrence member same => ?_⟩
-    obtain ⟨unbegun, free, instance_⟩ := facts occurrence (occurrences occurrence member) same
-    refine ⟨unbegun, fun item inside => free item (items item inside), fun present => ?_⟩
+    obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence (occurrences occurrence member) same
+    refine ⟨unbegun, fun item inside => free item (items item inside), fun present => ?_, unjob⟩
     rw [instances _ present, instances _ (housed occurrence member)]
     exact instance_ (scopes _ present)
   signalsApart := apart_fewer signals claimed.signalsApart
@@ -429,7 +474,8 @@ theorem RenameCovered.within {before after : State} (covered : RenameCovered bef
     (counts : ∀ k, Counted before k → Counted after k)
     (marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true := by
       exact fun _ => id)
-    (kept : MarksKept before.slots.compensation after.slots.compensation := by exact .same _) : RenameCovered after :=
+    (kept : MarksKept before.slots.compensation after.slots.compensation := by exact .same _)
+    (order : before.nextOrder ≤ after.nextOrder := by exact Nat.le_refl _) : RenameCovered after :=
   covered.shrink (fun _ member => scopes ▸ member) occurrences items table grows issued
     (fun k v found => let was := slots.held k v found
       ⟨was, by rw [standingKeys, scopes]; exact (covered.held k v was).2.1⟩)
@@ -437,7 +483,7 @@ theorem RenameCovered.within {before after : State} (covered : RenameCovered bef
       ⟨was, by rw [standingKeys, scopes]; exact (covered.bodies k v was).1⟩)
     marks (fun request member => covered.begins request (queued request member))
     (fun run member => let was := slots.runs run member
-      ⟨was, by rw [standingKeys, scopes]; exact covered.runsStanding run was⟩) counts kept
+      ⟨was, by rw [standingKeys, scopes]; exact covered.runsStanding run was⟩) counts kept order
 
 /-- A begun occurrence stays settled through a change that issues nothing back, adds no unbegun occurrence it issued
 before and queues no begin. -/
@@ -588,8 +634,8 @@ theorem Beginnable.congr {before after : State} {scope : ScopeOccurrenceId} {id 
     (instances : ∀ x, after.instanceOf x = before.instanceOf x) : Beginnable after scope id := by
   obtain ⟨below, facts⟩ := beginnable
   refine ⟨issued _ below, fun occurrence member same => ?_⟩
-  obtain ⟨unbegun, free, instance_⟩ := facts occurrence (occurrences ▸ member) same
-  refine ⟨unbegun, items ▸ free, fun present => ?_⟩
+  obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence (occurrences ▸ member) same
+  refine ⟨unbegun, items ▸ free, fun present => ?_, unjob⟩
   rw [instances, instances]
   exact instance_ (by simpa only [scopeIds, List.mem_map, scopes] using present)
 
@@ -680,14 +726,18 @@ theorem EventRoles.shrink {program : Program} {before after : State} (roles : Ev
 /-- A body keeps its element's Multi-Instance envelope through a change each of whose bodies is of an element with
 one, or carries the element and role of an occurrence before. -/
 theorem BodyRoles.transport {program : Program} {before after : State} (bodies : BodyRoles program before)
-    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.role = .multiInstanceBody →
-      (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true ∨
+    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.role ≠ .element →
+      ((occurrence.role = .multiInstanceBody →
+        (((program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) ∧
+      (occurrence.role = .job → ((program.element? occurrence.element).bind (·.start?)).isSome = false)) ∨
       ∃ old ∈ before.occurrences, old.element = occurrence.element ∧ old.role = occurrence.role) :
-    BodyRoles program after := fun occurrence member body => by
-  rcases occurrences occurrence member body with loops | ⟨old, held, element, role⟩
-  · exact loops
-  · rw [← element]
-    exact bodies old held (role.trans body)
+    BodyRoles program after := fun occurrence member => by
+  by_cases own : occurrence.role = .element
+  · exact ⟨fun body => absurd (own.symm.trans body) nofun, fun job => absurd (own.symm.trans job) nofun⟩
+  rcases occurrences occurrence member own with fits | ⟨old, held, element, role⟩
+  · exact fits
+  · rw [← element, ← role]
+    exact bodies old held
 
 theorem BodyRoles.shrink {program : Program} {before after : State} (bodies : BodyRoles program before)
     (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences) : BodyRoles program after :=
@@ -819,6 +869,8 @@ structure Narrows (before after : State) : Prop where
   issued : after.issued = before.issued
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
+  /-- The position counter, which bounds the committed compensation positions (`PositionTabled`), is kept. -/
+  nextOrder : after.nextOrder = before.nextOrder := by exact rfl
   /-- The units that ran keep their transitions (`IssuerFresh.ran`); a change that leaves the transitions alone proves
   it by default. -/
   ran : ∀ unit, before.transitions.contains unit = true → after.transitions.contains unit = true := by exact fun _ => id
@@ -835,6 +887,8 @@ structure Narrows (before after : State) : Prop where
   resumes : ResumesCounted before.slots.compensation → ResumesCounted after.slots.compensation := by exact id
   /-- The trigger index stays counted (`TriggersCounted`), by default as the running-context index does. -/
   triggers : TriggersCounted before.slots.compensation → TriggersCounted after.slots.compensation := by exact id
+  /-- The retained-record index stays coherent (`RetainedIndexed`), by default as the running-context index does. -/
+  retainedIn : RetainedIndexed before.slots.compensation → RetainedIndexed after.slots.compensation := by exact id
   /-- The called-instance index is kept with the scope map (`CalledIndexed`); a change that leaves it alone proves it
   by default. -/
   calledIn : after.calledIn = before.calledIn := by rfl
@@ -935,7 +989,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
     occurrenceElements := by simpa only [narrows.occurrences] using formed.owned.occurrenceElements
     parkedScopes := fun waiting member => by
       simpa only [scopeIds, narrows.scopes, List.mem_map] using formed.owned.parkedScopes waiting (narrows.slots.parked waiting member) }
-  exact {
+  refine {
   issued := issuedAfter
   issuer := issuer
   busy := busy
@@ -944,6 +998,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   attached := narrows.attached formed.attached
   elements := narrows.elements formed.elements
   holders := narrows.holders formed.holders
+  retainedIn := narrows.retainedIn formed.retainedIn
   resumes := narrows.resumes formed.resumes
   reach := reach
   called := formed.called.frame narrows.calledIn narrows.scopeMap
@@ -952,30 +1007,21 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   parkedTargets := formed.parkedTargets.sub narrows.slots.parked
   parkedArrived := formed.parkedArrived.sub narrows.slots.parked fun _ member => narrows.occurrences ▸ member
   parkedIndexed := narrows.slots.indexed formed.parkedIndexed
-  rounds := narrows.rounds formed.rounds, queues := narrows.queues formed.queues
-  covered := formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
-    (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
-    counts narrows.marks narrows.compensationMarks
+  rounds := narrows.rounds formed.rounds
+  queues := narrows.queues formed.queues
+  covered := ?covered
   distinct := distinct
   startedOnce := once
-  activations := ⟨by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.positive,
-    by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.resolved⟩
-  reservations := fun occurrence member unbegun fact started => by
-    rw [keys]
-    exact formed.reservations occurrence (narrows.occurrences ▸ member) unbegun fact (narrows.starts fact started)
+  activations := ?activations
+  reservations := ?reservations
   owned := owned
   rooted := rooted
   failure := narrows.recorded formed.failure
   queue := queue
   counted := fun fact started => (formed.counted fact (narrows.starts fact started)).congr narrows.activations (fun _ _ held => narrows.issued ▸ held)
-  occurrencesCounted := fun occurrence member => by
-    rw [keys]
-    exact (formed.occurrencesCounted occurrence (narrows.occurrences ▸ member)).congr narrows.activations (fun _ _ held => narrows.issued ▸ held)
+  occurrencesCounted := ?occurrencesCounted
   ownedBelow := by simpa only [OwnedBelow, narrows.scopes, narrows.occurrences, ScopeOccurrence.parent_eq] using formed.ownedBelow
-  claimed := formed.claimed.shrink (fun _ member => items member) (fun _ member => narrows.occurrences ▸ member)
-    (by simpa only [narrows.occurrences, scopeIds, narrows.scopes, List.mem_map] using formed.owned.occurrenceScopes)
-    (by simp only [scopeIds, narrows.scopes, List.mem_map, imp_self, implies_true]) (fun x _ => narrows.instances x) issued grows
-    narrows.signals narrows.tokens
+  claimed := ?claimed
   settled := settled
   attachedReserved := formed.attachedReserved.shrink (fun _ member => items member) fun _ member _ => narrows.occurrences ▸ member
   typed := formed.typed.shrink (fun _ member => items member) (fun _ member _ => narrows.occurrences ▸ member)
@@ -985,6 +1031,26 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   raises := raises
   bodyRoles := formed.bodyRoles.shrink fun _ member => narrows.occurrences ▸ member
   itemRoles := formed.itemRoles.shrink (fun _ member => items member) fun _ member => narrows.occurrences ▸ member }
+  case covered =>
+    exact formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
+      (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
+      counts narrows.marks narrows.compensationMarks (Nat.le_of_eq narrows.nextOrder.symm)
+  case activations =>
+    exact ⟨by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.positive,
+      by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.resolved⟩
+  case reservations =>
+    intro occurrence member unbegun fact started
+    rw [keys]
+    exact formed.reservations occurrence (narrows.occurrences ▸ member) unbegun fact (narrows.starts fact started)
+  case occurrencesCounted =>
+    intro occurrence member
+    rw [keys]
+    exact (formed.occurrencesCounted occurrence (narrows.occurrences ▸ member)).congr narrows.activations (fun _ _ held => narrows.issued ▸ held)
+  case claimed =>
+    exact formed.claimed.shrink (fun _ member => items member) (fun _ member => narrows.occurrences ▸ member)
+      (by simpa only [narrows.occurrences, scopeIds, narrows.scopes, List.mem_map] using formed.owned.occurrenceScopes)
+      (by simp only [scopeIds, narrows.scopes, List.mem_map, imp_self, implies_true]) (fun x _ => narrows.instances x) issued grows
+      narrows.signals narrows.tokens
 
 /-- A state that narrows a well-formed one with the same variable sets is well-formed when it starts no occurrence key
 twice. -/
@@ -1036,6 +1102,7 @@ structure SameButVariables (before after : State) : Prop where
   issued : after.issued = before.issued
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
+  nextOrder : after.nextOrder = before.nextOrder := by rfl
   busyCount : after.busyCount = before.busyCount
   idled : after.idled = before.idled := by rfl
   queued : after.queuedTokens = before.queuedTokens := by rfl
@@ -1071,9 +1138,9 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       starts := by simp only [starts, same.transitions, same.draft, List.mem_append, List.mem_flatMap, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, exists_eq_right, imp_self, implies_true],
       slots := .same same.slots, marks := fun _ mark => same.slots ▸ mark,
       compensationMarks := by rw [same.slots]; exact .same _, issued := same.issued, issuing := same.issuing,
-      issueNext := same.issueNext,
+      issueNext := same.issueNext, nextOrder := same.nextOrder,
       ran := fun _ held => same.transitions ▸ held, rounds := fun held => held.frame same.offerRounds same.transitions,
-      holders := fun held => same.slots ▸ held,
+      holders := fun held => same.slots ▸ held, retainedIn := fun held => same.slots ▸ held,
       resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn, refs := same.refs,
       tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners,
       attached := fun held => by rw [same.attached, same.items]; exact held,
@@ -1163,7 +1230,7 @@ def RollsBack (inv : State → Prop) (trigger : OccurrenceName) (state : State) 
     raised.isCancel = true ∧
     Steady base searched ∧ (state = searched ∨ ∃ host, state = searched.disarm host) ∧
     trigger = { processInstanceId := searched.instanceOf origin.scope, element := origin.element,
-                activation := origin.activation }
+                activation := origin.activation, role := .element }
 
 section Weaken
 

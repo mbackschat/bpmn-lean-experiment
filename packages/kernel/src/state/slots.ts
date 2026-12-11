@@ -4,7 +4,7 @@
  */
 import { assertNever, compareStrings, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { type OccurrenceRef } from "./input.js";
-import { type Binding } from "./wait.js";
+import { type Binding, type StoredSuspension } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
 import { eraseRange, rangeKeys, rangeValues } from "./range.js";
@@ -12,7 +12,7 @@ import { compareParkedPlace, type ParkedIndex, parkedIndexClear, type ParkedPlac
 /** Re-exported for `hooks.ts` and `step/order.ts`, which read the settle record of fresh arrivals through `state.ts`. */
 export { compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival };
 import {
-  ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
+  ActivationRole, activationRoleIsElement, activationRoleIsJob, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
   scopeParent, compareScopeOccurrenceId, compareUnitKey, countMark, countUnmark, type UnitKey,
   type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedGetD, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
@@ -22,7 +22,7 @@ import {
 /** Re-exported for `items.ts`, `raise.ts` and `journal.ts`, as Lean's `Kernel.State.Items`, `Kernel.State.Raise` and
  * `Kernel.State.Journal` see `Kernel.State.Key` only through this module. */
 export {
-  ActivationRole, compareIssue, compareOccurrenceId, type InstanceName, type Issue, issueText, type OccurrenceId, type OccurrenceKey,
+  ActivationRole, activationRoleIsElement, activationRoleIsJob, compareIssue, compareOccurrenceId, type InstanceName, type Issue, issueText, type OccurrenceId, type OccurrenceKey,
   type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
 };
 
@@ -131,25 +131,67 @@ export interface MultiInstanceRun {
 /**
  * A record a completed Sub-Process's record keeps (`Compensable.children`), flat: the `Compensable` it was, without a
  * scope occurrence, which it takes only when its holder's handler or group begins, and its group key `group`, the
- * completion numbers of the kept records it lies within, outermost first, `[]` for one its holder keeps directly. The
+ * completion positions of the kept records it lies within, outermost first, `[]` for one its holder keeps directly. The
  * key, not a nested list, says which records a begun record keeps in turn, so no state type nests.
  */
 export interface CompensableChild {
   readonly subject: ElementId;
   readonly handler: ElementId | null;
   readonly occurrence: OccurrenceKey;
-  readonly completion: number;
+  readonly completion: Issue;
   readonly closure: number;
+  readonly rank: readonly [number, number];
   readonly snapshot: Variables;
-  readonly group: readonly number[];
+  readonly group: readonly Issue[];
+}
+
+/**
+ * Lean's `Records`: compensation records keyed by their completion position (DC13), content with no order of entry, so
+ * two units that complete records leave one map in either order. A reader that orders records sorts them
+ * (`feature/compensation.ts`'s `retainedBefore`).
+ */
+export type Records<V> = OrderedMap<Issue, V>;
+
+/** The records whose list view is `entries`, `undefined` when they are not in key order: the state decode. */
+export function recordsOfSorted<V>(entries: readonly (readonly [Issue, V])[]): Records<V> | undefined {
+  return orderedOfSortedChecked(entries, compareIssue);
+}
+
+/** A run's joins as the state codec writes them: the completions in readiness-ordinal order, so an index is the ordinal. */
+export function joinsList(joins: Records<number>): Issue[] {
+  return orderedEntries(joins).sort(([, left], [, right]) => left - right).map(([completion]) => completion);
+}
+
+/** The joins whose list view is `completions`, each at its index as its ordinal, `undefined` for a repeated completion: the state decode. */
+export function joinsOfList(completions: readonly Issue[]): Records<number> | undefined {
+  return orderedOfSortedChecked(completions.map((completion, ordinal) => [completion, ordinal] as const)
+    .sort(([left], [right]) => compareIssue(left, right)), compareIssue);
+}
+
+/** The handler contexts a run holds running, keyed by context scope occurrence, whose list view is `entries`: the state decode. */
+export function runningOfSorted(
+  entries: readonly (readonly [ScopeOccurrenceId, Compensable])[],
+): OrderedMap<ScopeOccurrenceId, Compensable> | undefined {
+  return orderedOfSortedChecked(entries, compareScopeOccurrenceId);
+}
+
+/** The instances' list view, each carrying its root, the form the state codec writes. */
+export function instancesList(instances: FeatureSlots["instances"]): (InstanceData & { readonly root: ScopeOccurrenceId })[] {
+  return orderedEntries(instances).map(([root, data]) => ({ root, ...data }));
+}
+
+/** The instances whose list view is `list` (`instancesList`), `undefined` when the roots are not in key order: the state decode. */
+export function instancesOfList(list: readonly (InstanceData & { readonly root: ScopeOccurrenceId })[]): FeatureSlots["instances"] | undefined {
+  return orderedOfSortedChecked(list.map(({ root, ...data }) => [root, data] as const), compareScopeOccurrenceId);
 }
 
 /**
  * A completed Activity or Scope whose compensation handler may still run: it completed in `scope`, and its handler
- * restores `snapshot` (BPMN 2.0.2 §13.5.5). `completion` numbers the records in the order they completed, a kept
- * record's key (`CompensableChild.group`) and the order under `BranchSchedule.DeclarationDepthFirst`; `closure` stamps
- * the closure it completed in (`State.completionBase`), which under `OrderInvariant` orders records of different
- * closures (`feature/compensation.ts`'s `completedBefore`). `children` keeps the records
+ * restores `snapshot` (BPMN 2.0.2 §13.5.5). `completion` is the record's order position (DC13), issued by the unit that
+ * completed it and numbered at commit in the closure's position order: its key among the records (`Records`) and a kept
+ * record's group key (`CompensableChild.group`). `closure` stamps the closure it completed in (`State.completionBase`)
+ * and `rank` its completion's place in that closure's run order, which together order the records
+ * (`feature/compensation.ts`'s `completedBefore`). `children` keeps the records
  * of a completed Sub-Process at every depth, each under its group key, for its handler to trigger recursively
  * (§13.5.5). A record without a `handler` is a group whose compensation runs its children. `occurrence` is the subject
  * occurrence's complete key, its role included, since a Multi-Instance body and its first instance share element and
@@ -160,34 +202,42 @@ export interface Compensable {
   readonly handler: ElementId | null;
   readonly scope: ScopeOccurrenceId;
   readonly occurrence: OccurrenceKey;
-  readonly completion: number;
+  readonly completion: Issue;
   readonly closure: number;
+  /**
+   * The completion's place in its closure's run order (`Ctx.issueRank`, DC13): under `DeclarationDepthFirst` the
+   * `orderKey` of the unit that completed the record and of its issue, so `(closure, rank)` orders records as they
+   * completed once the commit has renamed their positions; `[0, 0]` under `OrderInvariant`, whose order reads no log.
+   */
+  readonly rank: readonly [number, number];
   readonly snapshot: Variables;
-  readonly children: readonly CompensableChild[];
+  readonly children: Records<CompensableChild>;
 }
 
 /**
  * One compensation trigger in progress for the records retained in `scope`: handlers still `pending`, and those
- * `running` in their own context scope occurrence. Once all completed, the occurrence `leave` is cancelled and
- * `resume`'s occurrence completes.
+ * `running` in their own context scope occurrence, each keyed by it. Once all completed, the occurrence `leave` is
+ * cancelled and `resume`'s occurrence completes. Every keyed family is content with no order of entry, so two units
+ * that advance one run leave one record in either order.
  */
 export interface CompensationRun {
   readonly trigger: OccurrenceName;
   readonly scope: ScopeOccurrenceId;
-  readonly pending: readonly Compensable[];
-  readonly running: readonly (readonly [ScopeOccurrenceId, Compensable])[];
+  readonly pending: Records<Compensable>;
+  readonly running: OrderedMap<ScopeOccurrenceId, Compensable>;
   readonly leave: OccurrenceId | null;
   readonly resume: Resume | null;
   /**
-   * The completion numbers of the run's records whose handler waits for two or more of the run's other handlers, whose
-   * start is readiness work under `orderInvariant` (DC30).
+   * The completion positions of the run's records whose handler waits for two or more of the run's other handlers, whose
+   * start is readiness work under `orderInvariant` (DC30), each with its readiness ordinal, its place among them in the
+   * run's record order when the run began.
    */
-  readonly joins: readonly number[];
+  readonly joins: Records<number>;
   /**
    * Those of `joins` whose readiness is queued: still pending, so a handler that waits for one of them waits on, and
    * never started by an advance, only by their own readiness unit.
    */
-  readonly readied: readonly number[];
+  readonly readied: Records<true>;
 }
 
 /**
@@ -243,7 +293,7 @@ function holdersUnmark(holders: Holders, key: RunKey, contexts: readonly ScopeOc
 
 const runKeyOf = (run: CompensationRun): RunKey => ({ scope: run.scope, trigger: run.trigger });
 
-const runContexts = (run: CompensationRun): readonly ScopeOccurrenceId[] => run.running.map(([context]) => context);
+const runContexts = (run: CompensationRun): readonly ScopeOccurrenceId[] => orderedEntries(run.running).map(([context]) => context);
 
 /**
  * Lean's `RunMap`, the compensation runs keyed by scope occurrence and trigger (DC21), an AVL tree; the state codec
@@ -286,11 +336,54 @@ export function runTriggersOf(runs: RunMap): TriggerIndex {
 export type TriggerIndex = OrderedMap<InstanceName, number>;
 
 /**
+ * Lean's `RetainedIndex`, the retained records' index (DC21): under each scope occurrence that holds one, the keys of the
+ * records retained in it, so a reader finds a scope occurrence's records by one lookup instead of passing over every
+ * record. It summarizes `retained` and is no wire content: the host strips it and rebuilds it on decode (`retainedOf`).
+ */
+export type RetainedIndex = OrderedMap<ScopeOccurrenceId, OrderedMap<Issue, true>>;
+
+/** Lean's `retainedMark`: `index` with the record `record` under its scope occurrence, at `key`. */
+function retainedMark(index: RetainedIndex, key: Issue, record: Compensable): RetainedIndex {
+  return orderedInsert(index, record.scope,
+    orderedInsert(orderedGet(index, record.scope, compareScopeOccurrenceId) ?? null, key, true, compareIssue), compareScopeOccurrenceId);
+}
+
+/** Lean's `retainedUnmark`: `index` without the record `record` at `key`, a bucket left empty erased. */
+function retainedUnmark(index: RetainedIndex, key: Issue, record: Compensable): RetainedIndex {
+  const rest = orderedErase(orderedGet(index, record.scope, compareScopeOccurrenceId) ?? null, key, compareIssue);
+  return orderedSize(rest) === 0
+    ? orderedErase(index, record.scope, compareScopeOccurrenceId)
+    : orderedInsert(index, record.scope, rest, compareScopeOccurrenceId);
+}
+
+/**
+ * Lean's `retainedReindex`: `index` moved from the records `before` to the records `after` at the keys `keys` alone,
+ * every record `before` holds at one of them unmarked, then every record `after` holds there marked.
+ */
+export function retainedReindex(
+  index: RetainedIndex, before: Records<Compensable>, after: Records<Compensable>, keys: readonly Issue[],
+): RetainedIndex {
+  const unmarked = keys.reduce((moved, key) => {
+    const record = orderedGet(before, key, compareIssue);
+    return record === undefined ? moved : retainedUnmark(moved, key, record);
+  }, index);
+  return keys.reduce((moved, key) => {
+    const record = orderedGet(after, key, compareIssue);
+    return record === undefined ? moved : retainedMark(moved, key, record);
+  }, unmarked);
+}
+
+/** Lean's `retainedOf`: the index of `records` built in one pass, the host decode's rebuild (`Laws.State.RetainedIndexed`). */
+export function retainedOf(records: Records<Compensable>): RetainedIndex {
+  return orderedEntries(records).reduce<RetainedIndex>((index, [key, record]) => retainedMark(index, key, record), null);
+}
+
+/**
  * `feature/compensation.ts`'s data: the retained records and the triggers in progress, `runs` Lean's `runMap`;
  * `holders` is the running-context index of `runs`.
  */
 export interface Compensations {
-  readonly retained: readonly Compensable[];
+  readonly retained: Records<Compensable>;
   readonly runs: RunMap;
   readonly holders: Holders;
   /** Lean's resume index `Compensations.resumes` (DC21): the positions the runs' resumes hold, rebuilt on decode. */
@@ -301,12 +394,13 @@ export interface Compensations {
    */
   readonly triggers: TriggerIndex;
   /**
-   * Lean's `Compensations.touchedRuns` and `touchedRetained`: the runs a closure wrote and how many trailing retained
-   * records it may have written, the only ones that may hold an identity it issued, so the commit renames only them; empty
-   * in a committed state.
+   * Lean's `Compensations.touchedRuns` and `touchedRetained`: the runs and the retained records, by completion, a closure
+   * wrote, the only ones that may hold an identity it issued, so the commit renames only them; empty in a committed state.
    */
   readonly touchedRuns: OrderedMap<RunKey, true>;
-  readonly touchedRetained: number;
+  readonly touchedRetained: Records<true>;
+  /** Lean's `Compensations.retainedIn`: the retained records by scope occurrence (`RetainedIndex`), rebuilt on decode. */
+  readonly retainedIn: RetainedIndex;
 }
 
 /** Lean's `runMap.get?`: the run of key `key`, found by its key. */
@@ -377,18 +471,35 @@ export function compensationsMoveRuns(
 export function compensationsUnholdContext(compensation: Compensations, key: RunKey, context: ScopeOccurrenceId): Compensations {
   return {
     ...compensation,
-    runs: orderedModify(compensation.runs, key, compareRunKey, (run) => ({ ...run, running: run.running.filter(([held]) => held !== context) })),
+    runs: orderedModify(compensation.runs, key, compareRunKey, (run) => ({ ...run, running: orderedErase(run.running, context, compareScopeOccurrenceId) })),
     holders: holdersUnmark(compensation.holders, key, [context]),
     touchedRuns: orderedInsert(compensation.touchedRuns, key, true, compareRunKey),
   };
 }
 
 /**
- * Lean's `scopeSet`: the scope occurrences `scopes` as a keyed set, built once, so that asking whether a scope occurrence is
- * one of them is one lookup, never a pass over the list (DC21).
+ * Lean's `Compensations.retainedWithin`: the records retained in one of the scope occurrences `scopes`, in key order, each
+ * scope occurrence's keys read off the index, each record looked up by key and kept only if it lies in one of them.
  */
-export function scopeSet(scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, true> {
-  return scopes.reduce<OrderedMap<ScopeOccurrenceId, true>>((set, scope) => orderedInsert(set, scope, true, compareScopeOccurrenceId), null);
+export function compensationsRetainedWithin(compensation: Compensations, scopes: readonly ScopeOccurrenceId[]): Compensable[] {
+  const keys = scopes.reduce<OrderedMap<Issue, true>>((found, scope) =>
+    orderedEntries(orderedGet(compensation.retainedIn, scope, compareScopeOccurrenceId) ?? null)
+      .reduce((more, [key]) => orderedInsert(more, key, true, compareIssue), found), null);
+  return orderedEntries(keys).flatMap(([key]) => {
+    const record = orderedGet(compensation.retained, key, compareIssue);
+    return record !== undefined && scopes.includes(record.scope) ? [record] : [];
+  });
+}
+
+/**
+ * Lean's `Compensations.dropRetainedIn`: the records retained in the scope occurrences `scopes` gone, each scope
+ * occurrence's keys read off the index and each record erased by key, the index moved at them alone (DC21).
+ */
+export function compensationsDropRetainedIn(compensation: Compensations, scopes: readonly ScopeOccurrenceId[]): Compensations {
+  const keys = scopes.flatMap((scope) =>
+    orderedEntries(orderedGet(compensation.retainedIn, scope, compareScopeOccurrenceId) ?? null).map(([key]) => key));
+  const retained = keys.reduce((records, key) => orderedErase(records, key, compareIssue), compensation.retained);
+  return { ...compensation, retained, retainedIn: retainedReindex(compensation.retainedIn, compensation.retained, retained, keys) };
 }
 
 /** Lean's `RunKey.scopeAnchor`: the key that anchors the run keys of `scope`, which lead with it. */
@@ -415,7 +526,7 @@ export function compensationsHolder(compensation: Compensations, context: ScopeO
   const key = orderedMinKey(orderedGet(compensation.holders, context, compareScopeOccurrenceId) ?? null);
   if (key === undefined) return null;
   const run = orderedGet(compensation.runs, key, compareRunKey) ?? null;
-  return run !== null && run.running.some(([held]) => held === context) ? run : null;
+  return run !== null && orderedHas(run.running, context, compareScopeOccurrenceId) ? run : null;
 }
 
 /** Lean's `Compensations.held`: whether some run holds the context `context` (`compensationsHolder`). */
@@ -428,7 +539,7 @@ export function compensationsHeld(compensation: Compensations, context: ScopeOcc
  * one record a context restores, since a run begins each record it takes in a context of its own.
  */
 export function compensationsRestoredIn(compensation: Compensations, context: ScopeOccurrenceId): Compensable | null {
-  return compensationsHolder(compensation, context)?.running.find(([held]) => held === context)?.[1] ?? null;
+  return orderedGet(compensationsHolder(compensation, context)?.running ?? null, context, compareScopeOccurrenceId) ?? null;
 }
 
 /**
@@ -581,13 +692,14 @@ export function parkedEquals(left: Parked, right: Parked): boolean {
 }
 
 /**
- * A process instance's own facts: its root scope occurrence, its business key and, for a called instance, the
- * definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03, PC-MESSAGE-08).
+ * A process instance's own facts, under its root scope occurrence (`FeatureSlots.instances`): its business key, for a
+ * called instance the definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03,
+ * PC-MESSAGE-08), and whether it is suspended, absent when active (`suspensionOf`).
  */
 export interface InstanceData {
-  readonly root: ScopeOccurrenceId;
   readonly businessKey: string | null;
   readonly definition: DefinitionRef | null;
+  readonly suspension?: StoredSuspension;
 }
 
 /**
@@ -606,7 +718,8 @@ export interface FeatureSlots {
   readonly multiInstances: MultiInstanceMap;
   readonly touchedBodies: OrderedMap<OccurrenceId, true>;
   readonly compensation: Compensations;
-  readonly instances: readonly InstanceData[];
+  /** Each process instance's facts under its root scope occurrence: content with no order of entry. */
+  readonly instances: OrderedMap<ScopeOccurrenceId, InstanceData>;
 }
 
 /**
@@ -621,8 +734,8 @@ export function featureSlotsKeptAlive(slots: FeatureSlots): readonly ScopeOccurr
  * The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
  * arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
  * occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs by the owner of each (`owner`,
- * `clearRuns`); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a
- * pass over the list. One of the three places that enumerate the slots.
+ * `clearRuns`), the called instances by the key of each child, and the retained compensation records of each child as
+ * the keys the index lists there (`compensationsDropRetainedIn`). One of the three places that enumerate the slots.
  */
 export function featureSlotsClear(
   slots: FeatureSlots,
@@ -630,7 +743,6 @@ export function featureSlotsClear(
   inside: readonly ScopeOccurrenceId[],
   nested: readonly ScopeOccurrenceId[],
 ): FeatureSlots {
-  const children = scopeSet(nested);
   return {
     parked: inside.reduce((parked, scope) =>
       eraseRange(parked, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.parked),
@@ -640,11 +752,8 @@ export function featureSlotsClear(
       eraseRange(held, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.held),
     multiInstances: clearRuns(owner, slots.multiInstances, inside),
     touchedBodies: slots.touchedBodies,
-    compensation: {
-      ...compensationsDropScopes(slots.compensation, inside),
-      retained: slots.compensation.retained.filter((record) => !orderedHas(children, record.scope, compareScopeOccurrenceId)),
-    },
-    instances: slots.instances.filter((instance) => !orderedHas(children, instance.root, compareScopeOccurrenceId)),
+    compensation: compensationsDropRetainedIn(compensationsDropScopes(slots.compensation, inside), nested),
+    instances: nested.reduce((instances, child) => orderedErase(instances, child, compareScopeOccurrenceId), slots.instances),
   };
 }
 

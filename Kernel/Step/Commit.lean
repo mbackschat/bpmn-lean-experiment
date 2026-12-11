@@ -25,7 +25,7 @@ def journalDraft (unit : UnitKey) (cause : Cause) (element : Option ElementId) (
     State :=
   let transition : Transition :=
     { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready
-      activated := state.draft.activated }
+      activated := state.draft.activated, instances := state.draft.instances }
   { state with
       transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}
       writes := [] }
@@ -110,12 +110,17 @@ def identityClaims (claims : List (Issue × ClaimSlot)) : List (Issue × ClaimSl
     | .activation _ => false
     | .scope _ | .occurrence _ | .item _ | .position => true
 
+/-- The public key an activation claim names: its slot's process instance and element, the issue, the element role. -/
+def claimKey (claim : Issue × ActivationSlot) : OccurrenceKey :=
+  { processInstanceId := claim.2.processInstance, element := claim.2.element, activation := claim.1, role := .element }
+
 /-- The Multi-Instance body and item an activation numbers an instance of: the body its occurrence continues into and the
-index of the active slot it stands in, `none` for every other activation. -/
+index of the active slot it stands in, `none` for every other activation. The occurrence carrying the activation is
+found under its public key in the reference index (`State.refs`), one lookup. -/
 def instanceItem? (state : State) (claim : Issue × ActivationSlot) : Option (OccurrenceId × Nat) :=
   match claim.2.role with
-  | .multiInstanceBody => none
-  | .element => (state.occurrences.find? (·.activation == claim.1)).bind fun occurrence =>
+  | .multiInstanceBody | .job => none
+  | .element => ((state.refs[claimKey claim]?).bind state.occurrence?).bind fun occurrence =>
     occurrence.continuation.body?.bind fun body => (state.slots.multiInstanceMap[body]?).bind fun record =>
       (record.instances.findIdx? fun
         | .active scope => scope == occurrence.scope
@@ -316,7 +321,7 @@ def idleCandidates (state : State) : List ScopeOccurrenceId :=
 /-- The scope occurrences a commit leaves the next closure's offer queue (`State.offerSeed`), before its renaming, none
 while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), or every parked arrival's when
 the closure journalled the instance's completion, after which its hooks may have parked arrivals that no read refused
-(`Laws.Step.Rested`). A held occurrence's or a compensation run's resume reach entry needs no seed: the one stands in its
+(`Laws.Step.Rested`), a pass made once in the instance's life. A held occurrence's or a compensation run's resume reach entry needs no seed: the one stands in its
 own scope occurrence (`Laws.State.RenameCovered.held`), the other in an issued one (`Laws.State.ResumesIssued`), which
 the renaming moves onto no standing one but itself. -/
 def commitSeed (state : State) : List ScopeOccurrenceId :=
@@ -349,6 +354,6 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
         slots := { state.slots with parkedBy := ∅, touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies
                                     compensation := { state.slots.compensation with
                                       touchedRuns := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRuns
-                                      touchedRetained := if state.issued.isEmpty then 0 else state.slots.compensation.touchedRetained } } }
+                                      touchedRetained := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRetained } } }
 
 end Kernel.Step

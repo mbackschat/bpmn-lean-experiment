@@ -27,6 +27,7 @@ import {
   DeploymentOutcomeTag,
   ResolutionTag,
   StimulusTag,
+  WithdrawalOutcomeTag,
   commandIdOf,
   type Command,
   type Deployment,
@@ -40,9 +41,12 @@ import {
   type Stimulus,
   type StepResult,
   type TimerOccurrence,
+  type WithdrawalOutcome,
+  type WithdrawalResult,
   deploy,
 } from "./population/deploy.js";
 import { evaluateConditions } from "./population/conditions.js";
+import { jobPriorityOverrideCode } from "./population/contract.js";
 import { broadcast, cascadeBound, cascadeCommitted, cascadeOf, fanningEntries } from "./population/signals.js";
 import { publish } from "./population/messages.js";
 import { timerStart } from "./population/timers.js";
@@ -54,10 +58,12 @@ export {
   DeploymentOutcomeTag,
   FanOutEntryTag,
   MessageAddressTag,
+  PublicationCardinality,
   PublishMode,
   ReceiverTag,
   ResolutionTag,
   StimulusTag,
+  WithdrawalOutcomeTag,
   type Command,
   type DefinitionSelector,
   type DeploymentRef,
@@ -68,6 +74,7 @@ export {
   type Resolution,
   type Result,
   type Stimulus,
+  type WithdrawalResult,
 } from "./population/deploy.js";
 
 /**
@@ -83,6 +90,7 @@ interface Progress {
   readonly occurrences: readonly TimerOccurrence[];
   readonly inputFailures: readonly (readonly [string, RecordedFailure])[];
   readonly inputCascades: readonly (readonly [string, readonly FanOutEntry[]])[];
+  readonly withdrawals: readonly WithdrawalResult[];
 }
 
 /** The deploy ordinals of the refused deployments, which no copy may come from. */
@@ -143,6 +151,9 @@ function route(
       const [instances, resolution] = sent.value;
       return { ok: true, value: [instances, progress.occurrences, resolution] };
     }
+    case CommandTag.OverrideJobPriority:
+      // dynamic-only(via jobPriorityOverrideCode): a population command, which no admission sees
+      return { ok: true, value: [progress.instances, progress.occurrences, { tag: ResolutionTag.Unsupported, code: jobPriorityOverrideCode() }] };
   }
   return assertNever(issued);
 }
@@ -209,6 +220,14 @@ function apply(hooks: Hooks, admission: (program: Program) => string | null, pro
         },
       };
     }
+    case StimulusTag.Withdraw: {
+      const outcome: WithdrawalOutcome = progress.registry.some((deployment) => deployment.deploymentId === stimulus.deploymentId)
+        // dynamic-only(mechanism PLAN:P2): a stimulus, which no admission sees; the registry's restore is P2's
+        ? { tag: WithdrawalOutcomeTag.Unsupported, code: "deployment-withdrawal" }
+        : { tag: WithdrawalOutcomeTag.Rejected, code: "deployment-not-registered" };
+      const withdrawal: WithdrawalResult = { deploymentId: stimulus.deploymentId, atMs: stimulus.atMs, outcome };
+      return { ok: true, value: { ...progress, withdrawals: [...progress.withdrawals, withdrawal] } };
+    }
   }
   return assertNever(stimulus);
 }
@@ -216,7 +235,7 @@ function apply(hooks: Hooks, admission: (program: Program) => string | null, pro
 /** Fold the stimuli in order; `admission` is the admission registry a deployment runs. */
 export function runStimuli(hooks: Hooks, admission: (program: Program) => string | null, stimuli: readonly Stimulus[]): Refusable<Result> {
   let progress: Progress = { registry: [], deployments: [], instances: [], steps: [], ledger: [], occurrences: [], inputFailures: [],
-    inputCascades: [] };
+    inputCascades: [], withdrawals: [] };
   for (const stimulus of stimuli) {
     const next = apply(hooks, admission, progress, stimulus);
     if (!next.ok) return next;
@@ -231,6 +250,7 @@ export function runStimuli(hooks: Hooks, admission: (program: Program) => string
       steps: progress.steps,
       inputFailures: progress.inputFailures,
       inputCascades: progress.inputCascades,
+      withdrawals: progress.withdrawals,
       instances: mergeSort(progress.instances, (left, right) => compareStrings(left.state.instanceId, right.state.instanceId) <= 0),
     },
   };

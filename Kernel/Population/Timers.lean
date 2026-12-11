@@ -41,21 +41,21 @@ def onTimeRefusal (program : Program) (named : Option ElementId) (dueMs : Nat) :
   | [(_, resolved)] => timerFiring 0 dueMs dueMs resolved
   | _ => none
 
-/-- Whether the occurrence `dueMs` of the root Timer start `startEvent` of `deploymentId` may fire at `atMs`, over the
-registered deployments' summaries; `consumed` is whether it already started an instance. The deployment must be
-registered (`definition-not-deployed`), `startEvent` one of its root Timer starts (`no-start-event`), the occurrence due
-(`timerFiring`), the deployment still current for its key, as CIB deletes every Timer-start job of a key it redeploys
-(`timer-start-superseded`, `BpmnDeployer.java:251-258`), and the occurrence unconsumed
-(`timer-start-occurrence-consumed`). -/
-def timerStartCheck (registry : List DeploymentSummary) (deploymentId : Nat) (startEvent : String) (dueMs atMs : Nat)
+/-- Whether the occurrence `dueMs` of the root Timer start `startEvent` of `deployment`, the registered deployment the
+firing names as the host found it, may fire at `atMs` over the compact registry of every registered deployment;
+`consumed` is whether it already started an instance. The deployment must be registered (`definition-not-deployed`),
+`startEvent` one of its root Timer starts (`no-start-event`), the occurrence due (`timerFiring`), the deployment still
+current for its key, as CIB deletes every Timer-start job of a key it redeploys (`timer-start-superseded`,
+`BpmnDeployer.java:251-258`), and the occurrence unconsumed (`timer-start-occurrence-consumed`). -/
+def timerStartCheck (registry : CompactRegistry) (deployment : Option DeploymentSummary) (startEvent : String) (dueMs atMs : Nat)
     (consumed : Bool) : Option String :=
-  match registry.find? (·.deploymentId == deploymentId) with
+  match deployment with
   | none => some "definition-not-deployed"
   | some deployment =>
     match deployment.timerStarts.find? (·.1 == startEvent) with
     | none => some "no-start-event"
     | some (_, resolved) =>
-      let superseded := (currentSummary registry deployment.key).all (·.deploymentId != deploymentId)
+      let superseded := (registry.current? deployment.key).all (·.deploymentId != deployment.deploymentId)
       timerFiring deployment.deployedAtMs dueMs atMs resolved <|>
         (if superseded then some "timer-start-superseded" else none) <|>
         (if consumed then some "timer-start-occurrence-consumed" else none)
@@ -67,7 +67,9 @@ def timerStart (hooks : Hooks) (registry : List Deployment) (instances : List In
     Except String (List Instance × List TimerOccurrence × Resolution) := do
   let spent := consumed.any fun occurrence => occurrence.deploymentId == fired.deploymentId &&
     occurrence.startEvent == fired.startEvent && occurrence.dueMs == fired.dueMs
-  let refusal := timerStartCheck (registry.map (·.summary)) fired.deploymentId fired.startEvent fired.dueMs atMs spent
+  let summaries := registry.map (·.summary)
+  let named := summaries.find? (·.deploymentId == fired.deploymentId)
+  let refusal := timerStartCheck (CompactRegistry.of summaries) named fired.startEvent fired.dueMs atMs spent
   if let some code := refusal then return (instances, consumed, .rejected code)
   let some deployment := registry.find? (·.deploymentId == fired.deploymentId) | throw "timer-start-without-deployment"
   let program := deployment.program

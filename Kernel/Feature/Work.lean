@@ -106,10 +106,10 @@ def declaredField {α : Type} (ctx : Ctx) (context : EvalContext) (field : Value
 unset, and another type throws a `ClassCastException`, which rolls back the input that opened the task. -/
 def textField (code : String) : Value → Except Failure (Option String)
   | .string text => .ok (some text)
-  | .null => .ok none
+  | .null _ => .ok none
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
-  | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
+  | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
 
 /-- A due or follow-up date (`TaskDecorator.java:82-119`): CIB resolves a String through `DueDateBusinessCalendar`, of
 which the kernel publishes only the `utcInstant` form, which CIB reads as that same instant; `null` leaves the date
@@ -119,10 +119,10 @@ def dateField (code : String) : Value → Except Failure (Option String)
     -- dynamic-only(extension CIB-LIM-0092): a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
     -- states statically (`work.user.dueDate`, `work.user.followUpDate`)
     if utcInstant text then .ok (some text) else .error (.unsupported "task-date-text")
-  | .null => .ok none
+  | .null _ => .ok none
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
-  | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
+  | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
 
 /-- The priority (`TaskDecorator.java:121-143`): CIB reads a String through `Integer.parseInt` (`taskPriority?`) and a
 Number through `intValue`, which truncates and wraps outside `int`; a failing parse and a value neither a String nor a
@@ -140,13 +140,13 @@ def priorityField (value : Value) : Except Failure (Option Int) :=
       -- dynamic-only(extension CIB-LIM-0093): a `+` sign Java reads and the kernel refuses, as for a literal (`work.user.priority`)
       | none, some _ => .error (.unsupported "task-priority-sign")
       | none, none => .error (.rolledBack "task-priority-text")
-  | .int n => within n
+  | .int n _ => within n
   | .decimal coefficient scale =>
     -- dynamic-only(extension CIB-LIM-0093): CIB's `BigDecimal.intValue` truncates a fraction
     if coefficient % 10 ^ scale != 0 then .error (.unsupported "task-priority-fraction")
     else within (coefficient / 10 ^ scale)
   -- dynamic-only(extension CIB-LIM-0093): CIB keeps its own default priority, which the kernel does not publish
-  | .null => .error (.unsupported "task-priority-default")
+  | .null _ => .error (.unsupported "task-priority-default")
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
   | .bool _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-priority-type")
@@ -155,10 +155,10 @@ def priorityField (value : Value) : Except Failure (Option Int) :=
 def candidateMember : Value → Except Failure String
   | .string text => .ok text
   -- dynamic-only(interpretation CIB-LIM-0094): the cast passes `null`, which CIB adds as an identity link naming neither a user nor a group
-  | .null => .error (.unsupported "task-candidate-null")
+  | .null _ => .error (.unsupported "task-candidate-null")
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
-  | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-candidate-type")
+  | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-candidate-type")
 
 /-- One candidate entry's identifiers (`TaskDecorator.java:162-200`): a String split by `candidateSplit`, a Collection
 taken member by member; `null` and any other value throw, which rolls back the input that opened the task. -/
@@ -169,7 +169,7 @@ def candidateField (value : Value) : Except Failure (List String) :=
   | .list items => items.mapM candidateMember
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => .error (.unsupported "value-kind")
-  | .null | .bool _ | .int _ | .decimal _ _ | .map _ => .error (.rolledBack "task-candidate-type")
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .map _ => .error (.rolledBack "task-candidate-type")
 
 /-- Every candidate entry's identifiers, in entry order. -/
 def candidates (ctx : Ctx) (context : EvalContext) (entries : List ValueSource) : Except Failure (List String) := do
@@ -228,10 +228,10 @@ def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (payload : ActivityPayload)
   let result := if writes.isEmpty then state else state.signal (.write scope writes .outward)
   .ok (result.signal (.complete occurrence.id .outgoing written .outward))
 
-/-- Whether the Activity occurrence `occurrence` begins past its own `asyncBefore` boundary (`marks`), where CIB runs its
-delegate in a job, so its effect records no issuer (`Ctx.recordedIssuer`). -/
+/-- Whether the Activity occurrence `occurrence` begins past an `asyncBefore` boundary of its own, its loop's for an
+instance (`behind`), where CIB runs its delegate in a job, so its effect records no issuer (`Ctx.recordedIssuer`). -/
 def asyncBefore (ctx : Ctx) (state : State) (occurrence : Occurrence) : Bool :=
-  (marks ctx.program (state.keyOf occurrence)).1
+  behind ctx.program (state.keyOf occurrence)
 
 /-- An Activity's occurrence began. An input mapping whose source is unavailable makes the InputSet unavailable, and
 the occurrence waits for it ([BPMN 2.0.2 §10.4.2](../../docs/reference/bpmn-2.0.2/README.md)), held in
@@ -397,8 +397,9 @@ which is written to the nearest scope holding each name before the Activity leav
 (`ScriptTaskActivityBehavior.java:56-59`), and its OutputSet, the rest. A BPMN error raises from the Activity with the
 occurrence as host, which leaves only once its catcher is known (`mappedErrorOutputs`): it writes no outputs (BPMN 2.0.2
 §13.3.2) unless the profile maps them on the error path (CIB-EXT-0004, -0009, -0016). A technical failure has no BPMN
-meaning (§13.3.3 defines only a fault) and refuses unless the profile opens an incident (CIB-EXT-0013, CIB-CFG-0008). An
-unsupported result ends the input as `unsupported` with the host's code. -/
+meaning (§13.3.3 defines only a fault) and refuses unless the profile opens an incident (CIB-EXT-0013, CIB-CFG-0008),
+the effect's own even where a job's run reached it, whose run CIB fails (CIB-EXT-0049). An unsupported result ends the
+input as `unsupported` with the host's code. -/
 def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state : State) : Outcome :=
   -- A throw Event's effect has no envelope and so no output mappings (PC-MESSAGE-09).
   let envelope := (ctx.program.element? item.element).bind (·.envelope?)
@@ -430,38 +431,38 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     | .hostFailure, _ => .error (.unsupported "effect-technical-failure")
     | .incident, none => .error (.semanticFailure .invariant "effect-result-without-effect")
     | .incident, some detail =>
-      -- Each failure is the next incident generation of the occurrence, so a command its issuer took from an earlier
-      -- incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2 after one retry).
+      -- One failed run of the effect's job lowers its retries and may move its next run (`failedRun`); the effect waits
+      -- for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
+      -- a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
+      -- publishes generation 2).
+      match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item.element) detail.retries
+        state.logicalTimeMs with
+      -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
+      | none => .error (.unsupported "job-retry-due")
+      | some (retries, dueMs) =>
+      let detail := { detail with retries := some retries, dueMs := dueMs.or detail.dueMs }
+      if retries != 0 then .ok (state.rekindItem item.id (.effect detail)) else
       let effect := { detail with failures := detail.failures + 1 }
       .ok (state.rekindItem item.id
         (.incident { subject := .effect effect, generation := effect.failures
-                     cancellable := ctx.program.options.incidentProcessCancellation, cause := message }))
+                     cancellable := ctx.program.options.incidentProcessCancellation, cause := message.map cutCause }))
   -- What a host could not represent is known only once the effect ran.
   | .unsupported code => .error (.unsupported code)
 
-/-- An incident command naming another generation than the open incident's. -/
-def staleIncident : Outcome := .error (.rejected "incident-generation-stale")
-
-/-- A retry reopens the failed effect with the same occurrence (CIB-EXT-0013); cancelling the incident's process
-ends the whole instance as cancelled, keeping its root's Process variables, under a profile that selects it
-(CIB-EXT-0014, CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root
+/-- A retry reopens the failed effect with the same occurrence and one run left (CIB-EXT-0013); cancelling the
+incident's process ends the whole instance as cancelled, keeping its root's Process variables, under a profile that
+selects it (CIB-EXT-0014, CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root
 Process instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`).
-A command naming another generation than the open incident's is stale and rejected, so it never resolves an incident its
-issuer did not observe. -/
-def retryIncident (_ : Ctx) (item : OpenItem) (incident : IncidentDetail) (generation : Nat) (state : State) : Outcome :=
-  if generation != incident.generation then staleIncident
-  else match incident.subject with
-    | .effect effect => .ok (state.rekindItem item.id (.effect effect))
-    -- dynamic-only(mechanism PLAN:J): no feature opens a job's incident until the job model's stage (AD8) retries it
-    | .job (.continuation _) => .error (.unsupported "job-incident-retry")
-    -- dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident until the job model's stage (AD8) retries it
-    | .job (.timer _) => .error (.unsupported "timer-incident-retry")
+`Step.command` has refused a stale generation and an uncancellable incident first, for an incident item and a failed
+job or Timer alike. -/
+def retryIncident (_ : Ctx) (item : OpenItem) (incident : IncidentDetail) (state : State) : Outcome :=
+  match incident.subject with
+  -- `Step.command` admits a retry of one run only (`incident-retry-count`), CIB's `setJobRetries(1)`.
+  | .effect effect => .ok (state.rekindItem item.id (.effect { effect with retries := some 1 }))
 
 /-- See `retryIncident`. -/
-def cancelIncidentProcess (_ : Ctx) (incident : IncidentDetail) (generation : Nat) (state : State) : Outcome :=
-  if generation != incident.generation then staleIncident
-  else if !incident.cancellable then .error (.rejected "incident-process-cancellation-unavailable")
-  else .ok (state.signal (.endInstance .cancelled none))
+def cancelIncidentProcess (_ : Ctx) (state : State) : Outcome :=
+  .ok (state.signal (.endInstance .cancelled none))
 
 /-- A delivery completes a Receive Task in the order a Message catch checks one
 (`Kernel.Feature.Subscriptions.admitFiring`): its payload's domain, its channel, its correlation, then its payload

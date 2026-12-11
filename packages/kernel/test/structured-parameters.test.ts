@@ -138,6 +138,33 @@ test("a built value past the bounds is unsupported, as CIB stores it (CIB-LIM-00
     { ok: false, failure: { tag: "unsupported", code: "mapping.valueOutsideDomain" } });
 });
 
+/** A leaf `${name.length()}`, whose JUEL result is a Java `Integer`. */
+const lengthOf = (name: string): Json => ({ value: { body: juel({ identifier: { name } }, { call: { payload: { receiver: 0, target: "length", args: [] } } }) } });
+
+test("a JUEL leaf keeps the Integer class it evaluated, a read leaf the class its source recorded", () => {
+  const sum: Json = { value: { body: juel({ identifier: { name: "n" } }, { integer: { digits: "1" } }, { binary: { payload: { op: "add", left: 0, right: 1 } } }) } };
+  const keyed = program({ inputs: [structuredMapping("built", [lengthOf("word"), sum, read("n"), { list: { items: [0, 1, 2] } }])] });
+  const state = started(keyed, [{ name: "n", value: { kind: "integer", value: 3 } }, { name: "word", value: string("abc") }]);
+  assert.deepEqual(inputsOf(keyed, state), [{ name: "built", value: { kind: "list", value: [
+    { kind: "integer", value: 3, carrier: "integer" }, { kind: "integer", value: 4, carrier: "long" }, { kind: "integer", value: 3 },
+  ] } }]);
+});
+
+// Sixteen 960-character Strings and sixteen Integers 3 measure 16,313 canonical bytes classless, within the 16,384-byte
+// bound, and 16,633 when each Integer adds `,"carrier":"integer"` (20 bytes): only the classed root is outside the domain.
+test("an evaluated leaf's class counts toward the canonical byte bound (CIB-LIM-0084)", () => {
+  const padded = (leaf: Json): Json[] => [
+    ...Array.from({ length: 16 }, () => text("a".repeat(960))), ...Array.from({ length: 16 }, () => leaf),
+    { list: { items: Array.from({ length: 32 }, (_, index) => index) } },
+  ];
+  const variables = [{ name: "n", value: { kind: "integer", value: 3 } }, { name: "word", value: string("abc") }];
+  const classless = program({ inputs: [structuredMapping("built", padded(read("n")))] });
+  assert.equal((inputsOf(classless, started(classless, variables)) as unknown[]).length, 1);
+  const classed = program({ inputs: [structuredMapping("built", padded(lengthOf("word")))] });
+  assert.deepEqual(step(classed, null, stimulus({ kind: "start", instanceId: "I", variables })),
+    { ok: false, failure: { tag: "unsupported", code: "mapping.valueOutsideDomain" } });
+});
+
 test("a single text value is the parameter's value, a String List kept whole", () => {
   const keyed = program({ inputs: [structuredMapping("tags", [read("tags")])] });
   assert.deepEqual(inputsOf(keyed, started(keyed, [{ name: "tags", value: { kind: "stringList", value: ["x"] } }])),

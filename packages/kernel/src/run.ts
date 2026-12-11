@@ -45,8 +45,8 @@ import {
   type IncidentSubject,
   IncidentSubjectTag,
   type JobDetail,
-  type JobSubject,
-  JobSubjectTag,
+  JobPhaseTag,
+  openIncident,
   type Input,
   type InstanceFailure,
   type OccurrenceKey,
@@ -58,7 +58,7 @@ import {
   type State,
   type Transition,
   type UserTaskDetail,
-  type WaitView, instanceText, nameRef,
+  type WaitView, instanceFacts, instanceText, nameRef, roleRank, spelledRole,
 } from "./state.js";
 import { step, stepUnder } from "./step.js";
 import { defaultSchedule, type Schedule } from "./step/order.js";
@@ -81,19 +81,19 @@ import {
 import { ResolvedTag, cron, periodMs, type Resolved } from "./il/timer.js";
 import { runStimuli as runInstances } from "./population.js";
 import { onTimeRefusal, timerOccurrences } from "./population/timers.js";
-import { deploymentSummary, registerSummary, type DeploymentSummary } from "./population/deploy.js";
+import { compactRegistryWith, deploymentSummary, emptyCompactRegistry, registerSummary, type CompactRegistry } from "./population/deploy.js";
 import { signalStartReceivers } from "./population/signals.js";
 import { EvaluationTag } from "./hooks.js";
 import { hooks } from "./registry.js";
-import { admit, admitAll, admitLocated, checkSequence, type AdmissionRefusal } from "./admission-registry.js";
+import { admit, admitAll, admitLocated, checkSequence, publishedNames, publishedReferences, type AdmissionRefusal } from "./admission-registry.js";
 import { arrayField, field, nullable, referenceJson, requiredString, stimulusOf } from "./run/wire.js";
 import {
   definitionRefFromJson, deploymentSourceFromJson, failureText, harnessRecorded, populationResultJson, receiverJson, stimuliOfPopulation,
   type Declared, type DeploymentSource,
 } from "./run/population.js";
 import {
-  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, messageReceiversAnswer, reachAnswers, signalAddressJson,
-  signalReceiversAnswer, startCandidatesAnswer, timerChecks,
+  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, messageReceiversAnswer, boolFlag, nullableAt,
+  projectedPart, reachAnswers, signalAddressJson, signalReceiversAnswer, startCandidatesAnswer, timerChecks,
 } from "./run/fixture.js";
 
 const jsonString = (value: string): JsonValue => value;
@@ -138,9 +138,16 @@ function userTaskFields(task: UserTaskDetail): Record<string, JsonValue> {
   };
 }
 
-/** A job publishes its due time, as CIB exposes a job's due date; its retries and failures are not observed (AD8). */
+/**
+ * Lean's `Run.jobFields`: a job publishes its side of its element, an `asyncAfter` job its flow, and its due time, as
+ * CIB's job definition, handler configuration and due date expose them; its retries and failures are not observed (AD8).
+ * A `before` job publishes no flow: CIB stores the arrival transition only on the `asyncBefore` job of an element also
+ * marked `asyncAfter` (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the CIB runner does not read.
+ */
 function jobFields(job: JobDetail): Record<string, JsonValue> {
-  return { dueMs: job.dueMs };
+  return job.phase.tag === JobPhaseTag.Before
+    ? { phase: "before", flow: null, dueMs: job.dueMs }
+    : { phase: "after", flow: job.phase.flow, dueMs: job.dueMs };
 }
 
 /** A Timer wait's due time and, for a cycle, its recurrence. */
@@ -155,35 +162,35 @@ function timerFields(deadlineMs: number, recurrence: TimerRecurrence | null): Re
   };
 }
 
-/** A failed job, published under its own member: `job` for a continuation's, `timer` for a Timer's. */
-function jobSubjectFields(job: JobSubject): Record<string, JsonValue> {
-  switch (job.tag) {
-    case JobSubjectTag.Continuation:
-      return { job: jobFields(job.detail) };
-    case JobSubjectTag.Timer:
-      return { timer: timerFields(job.detail.deadlineMs, job.detail.recurrence) };
-  }
-  return assertNever(job);
-}
-
-/** What an incident's failure belongs to, published under its own member: `effect`, `job` or `timer`. */
+/** What an incident item's failure belongs to, published under its own member: `effect`. */
 function subjectFields(subject: IncidentSubject): Record<string, JsonValue> {
   switch (subject.tag) {
     case IncidentSubjectTag.Effect:
       return { effect: effectFields(subject.detail) };
-    case IncidentSubjectTag.Job:
-      return jobSubjectFields(subject.job);
   }
-  return assertNever(subject);
+  return assertNever(subject.tag);
+}
+
+/**
+ * Lean's `incidentFields`: an open incident's record (`openIncident`), built alike for an incident item and for a job or
+ * a Timer whose incident is open, which publishes its job under `job` and its Timer under `timer`: what failed, the
+ * generation, whether it publishes `cancelIncidentProcess` and, when its host reported one, the failure's message as
+ * `cause`. A job's or a Timer's incident has none: its failure is the model's own, whose Java exception text the kernel
+ * does not model.
+ */
+function incidentFields(view: WaitView, generation: number, cancellable: boolean): Record<string, JsonValue> {
+  const subject = view.incident !== null ? subjectFields(view.incident.subject)
+    : view.job !== null ? { job: jobFields(view.job) }
+    : view.timer !== null ? { timer: timerFields(view.timer.deadlineMs, view.timer.recurrence) } : {};
+  const cause = view.incident?.cause ?? null;
+  return { ...subject, generation, cancellable, ...(cause === null ? {} : { cause }) };
 }
 
 /** A wait's detail kind and fields, read from the one view field its kind sets (`openKindView`). */
 function detail(view: WaitView): readonly [string, Record<string, JsonValue>] | null {
   if (view.userTask !== null) return ["userTask", userTaskFields(view.userTask)];
-  if (view.incident !== null) {
-    const incident = view.incident;
-    return ["incident", { ...subjectFields(incident.subject), generation: incident.generation, cancellable: incident.cancellable }];
-  }
+  const incident = openIncident(view);
+  if (incident !== null) return ["incident", incidentFields(view, incident[0], incident[1])];
   if (view.job !== null) return ["job", jobFields(view.job)];
   if (view.effect !== null) return ["effect", effectFields(view.effect)];
   if (view.signal !== null) return ["signal", { ...signalAddressToJson(view.signal.address), payload: view.signal.payload }];
@@ -197,7 +204,11 @@ function detail(view: WaitView): readonly [string, Record<string, JsonValue>] | 
   }
   if (view.deadlineMs !== null) return ["timer", timerFields(view.deadlineMs, view.recurrence)];
   if (view.channel !== null) {
-    return ["message", { channel: channelToJson(view.channel), payload: view.payload, criteria: [...view.criteria] }];
+    // The resolved name is `messageName`, not `name`: the observation policy classifies a path for every kind writing it.
+    return ["message", {
+      channel: channelToJson(view.channel), payload: view.payload, criteria: [...view.criteria],
+      ...(view.name === null ? {} : { messageName: view.name }),
+    }];
   }
   return null;
 }
@@ -231,6 +242,8 @@ function publishedWaitLe(left: PublishedWait, right: PublishedWait): boolean {
   const element = compareStrings(left.id.element, right.id.element);
   if (element !== 0) return element < 0;
   if (left.id.activation !== right.id.activation) return left.id.activation < right.id.activation;
+  const role = roleRank(spelledRole(left.id)) - roleRank(spelledRole(right.id));
+  if (role !== 0) return role < 0;
   return compareStrings(left.kind, right.kind) <= 0;
 }
 
@@ -426,7 +439,8 @@ function keyJson(key: OccurrenceKey): JsonValue {
 
 /**
  * A transition's cause and occurrence facts, public fields only (PD2): the kernel's scope-occurrence ordinals
- * (`Transition.owner`, a started fact's `owner`, an idle cause's scope) are internal identities and never published.
+ * (`Transition.owner`, an idle cause's scope) are internal identities and never published; a started fact's parent is
+ * published as the parent occurrence's public key.
  */
 function causeJson(cause: Cause): JsonValue {
   switch (cause.tag) {
@@ -446,17 +460,27 @@ function transitionJson(transition: Transition): JsonValue {
   return {
     cause: causeJson(transition.cause),
     element: transition.element,
-    started: transition.started.map((fact) => ({ occurrence: keyJson(fact.occurrence), sourceType: fact.sourceType })),
+    started: transition.started.map((fact) => ({
+      occurrence: keyJson(fact.occurrence), parent: fact.parent === null ? null : keyJson(fact.parent), sourceType: fact.sourceType,
+    })),
     ended: transition.ended.map(([key, terminal]) => ({ occurrence: keyJson(key), terminal })),
     // Absent when empty, so a run that holds nothing publishes what it published before PD2.
     ...(transition.ready.length === 0 ? {} : { ready: transition.ready.map(keyJson) }),
     ...(transition.activated.length === 0 ? {} : { activated: transition.activated.map(keyJson) }),
+    ...(instanceFacts(transition).length === 0 ? {} : {
+      instances: instanceFacts(transition).map((fact) => ({
+        processInstanceId: instanceText(fact.processInstanceId),
+        definition: fact.definition === null ? null : { ...fact.definition },
+        businessKey: nullable(fact.businessKey, jsonString), caller: nullable(fact.caller, keyJson),
+      })),
+    }),
   };
 }
 
 function waitJson(wait: OpenWait): JsonValue {
   const view = wait.view;
   const period = view.recurrence === null ? null : periodMs(view.recurrence);
+  const incident = openIncident(view);
   return {
     id: referenceJson(wait.id),
     ...(wait.definition === null ? {} : { definition: { ...wait.definition } }),
@@ -471,9 +495,11 @@ function waitJson(wait: OpenWait): JsonValue {
         operation: view.effect.operation,
         arguments: bindingsToJson(view.effect.arguments),
         failures: view.effect.failures,
+        retries: view.effect.retries,
+        dueMs: view.effect.dueMs,
       },
     }),
-    ...(view.incident === null ? {} : { incident: { generation: view.incident.generation, cancellable: view.incident.cancellable } }),
+    ...(incident === null ? {} : { incident: { generation: incident[0], cancellable: incident[1] } }),
     ...(view.userTask === null ? {} : {
       userTask: {
         name: view.userTask.name,
@@ -568,6 +594,8 @@ export function capabilitiesJson(capabilities: Capabilities): JsonValue {
       ...(start.schedule === null ? {} : { schedule: resolvedTimerJson(start.schedule) }),
     })),
     correlatedChannels: capabilities.correlatedChannels.map(correlatedChannelJson),
+    jobDefinitions: capabilities.jobDefinitions.map((definition) =>
+      ({ elementId: definition.element, subject: definition.subject, kind: definition.kind })),
     relations: [...capabilities.relations],
   };
 }
@@ -659,22 +687,25 @@ function committedState(program: Program, stimuli: readonly unknown[]): State {
 }
 
 /**
- * Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, over the summaries
- * registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the refusal.
+ * Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, in the compact registry
+ * of the summaries registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the
+ * refusal. When `projected`, each registers over only the part of that registry a host keeping its keys apart reads
+ * (`projectedPart`).
  */
-function registrations(programs: readonly Program[], deploymentIds: readonly unknown[]): JsonValue {
+function registrations(programs: readonly Program[], deploymentIds: readonly unknown[], projected: boolean): JsonValue {
   if (programs.length !== deploymentIds.length) throw new Error("fixture-deployment-count");
-  const registry: DeploymentSummary[] = [];
+  let registry: CompactRegistry = emptyCompactRegistry;
   return programs.map((program, index): JsonValue => {
     const deploymentId = deploymentIds[index];
     if (typeof deploymentId !== "number" || !Number.isSafeInteger(deploymentId) || deploymentId < 0) {
       throw new Error("fixture: deploymentIds: Nat expected");
     }
     const candidate = deploymentSummary(program);
-    const registered = registerSummary(registry, deploymentId, candidate);
+    const read = projected ? projectedPart(registry, [candidate.key, ...candidate.keys], candidate.messageStartNames) : registry;
+    const registered = registerSummary(read, deploymentId, candidate);
     if (!registered.ok) return { ordinal: candidate.deploymentId, refused: registered.error };
     const { versions } = registered.value;
-    registry.push({ ...candidate, deploymentId: registered.value.deploymentId, versions });
+    registry = compactRegistryWith(registry, { ...candidate, deploymentId: registered.value.deploymentId, versions });
     return { ordinal: candidate.deploymentId, deploymentId: registered.value.deploymentId, versions: versions.map(([key, version]) => [key, version]) };
   });
 }
@@ -735,7 +766,10 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
   admitAll: (fixture) => admitAllAnswer(fixture),
   rootStarts: (fixture) => rootStarts(onlyProgram(fixturePrograms(fixture))).map(([publicId, own]) => [publicId, own]),
   refusesSignalVariables: (fixture) => refusesSignalVariables(onlyProgram(fixturePrograms(fixture))),
-  registerSummary: (fixture, input) => registrations(fixturePrograms(fixture), arrayField(input, "deploymentIds", "fixture")),
+  publishedReferences: (fixture) => [...publishedReferences(onlyProgram(fixturePrograms(fixture)))],
+  publishedNames: (fixture) => [...publishedNames(onlyProgram(fixturePrograms(fixture)))],
+  registerSummary: (fixture, input) => registrations(fixturePrograms(fixture), arrayField(input, "deploymentIds", "fixture"),
+    nullableAt(input, "projected", boolFlag) ?? false),
   definitionCapabilities: (fixture) => capabilitiesJson(definitionCapabilities(onlyProgram(fixturePrograms(fixture)))),
   timerOccurrences: (fixture, input) => occurrenceAnswers(fixturePrograms(fixture), input),
   timerStartCheck: (fixture, input) => timerChecks(fixturePrograms(fixture), input),

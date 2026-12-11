@@ -24,37 +24,34 @@ open Kernel.Laws.Compensation (ClaimsApart Advances Ready)
 
 /-- Every retained record lies in a present scope occurrence. -/
 def RetainedPresent (s : State) : Prop :=
-  ∀ record ∈ s.slots.compensation.retained, record.scope ∈ scopeIds s
+  ∀ record ∈ s.slots.compensation.retained.values, record.scope ∈ scopeIds s
 
 /-- Every run has a handler pending or running. -/
 def RunsUnfinished (s : State) : Prop :=
-  ∀ run ∈ s.slots.compensation.runs, run.pending ≠ [] ∨ run.running ≠ []
+  ∀ run ∈ s.slots.compensation.runs, run.pending ≠ ∅ ∨ run.running ≠ ∅
 
-/-- The completion numbers of `record` and of the records it keeps, at every depth. -/
-def completionsOf (record : Compensable) : List Nat :=
+/-- The completion positions of `record` and of the records it keeps, at every depth. -/
+def completionsOf (record : Compensable) : List Issue :=
   Laws.Compensation.heldCompletions record
 
-/-- The completion numbers of `records`, each with the records it keeps at every depth. -/
-def completionsIn (records : List Compensable) : List Nat :=
+/-- The completion positions of `records`, each with the records it keeps at every depth. -/
+def completionsIn (records : List Compensable) : List Issue :=
   records.flatMap completionsOf
 
-/-- The completion numbers a compensation slot holds, each record once: the retained records and every pending one,
-each with the children it keeps at every depth, and each running one by its own number only, since its children were
+/-- The completion positions a compensation slot holds, each record once: the retained records and every pending one,
+each with the children it keeps at every depth, and each running one by its own position only, since its children were
 retained in its context when it began, or became its group's nested run's pending records
 (`Compensation.beginHandler`). -/
-def completions (compensation : Compensations) : List Nat :=
-  completionsIn compensation.retained ++ compensation.runs.flatMap fun run =>
-    completionsIn run.pending ++ run.running.map (·.2.completion)
+def completions (compensation : Compensations) : List Issue :=
+  completionsIn compensation.retained.values ++ compensation.runs.flatMap fun run =>
+    completionsIn run.pending.values ++ run.running.values.map (·.completion)
 
-/-- No completion number is held twice: `Compensation.completed` issues each record's afresh, and a record moved into
-its Scope's children, its parent or a run keeps its own. `ClaimsApart` rests on it, since a completion moves records
-outward. -/
+/-- No completion position is held twice: `Compensation.completed` issues each record's afresh (`State.issuePosition`),
+and a record moved into its Scope's children, its parent or a run keeps its own. `ClaimsApart` rests on it, since a
+completion moves records outward. That every held position was issued, so a fresh one is held by no record, is no
+clause here: `Laws.State.WellFormed` tables every held position (`Laws.State.RecordsTabled`). -/
 def CompletionsApart (compensation : Compensations) : Prop :=
   (completions compensation).Nodup
-
-/-- Every completion number held was issued, so the next completion's is held by no record. -/
-def CompletionsIssued (s : State) : Prop :=
-  ∀ completion ∈ completions s.slots.compensation, completion < s.nextCompletion
 
 /-- No run holds a pending record that may start under `precedes` (`Laws.Compensation.Ready`): every advance starts the
 ones that may (`Laws.Compensation.Advances`), and every other change to a run leaves it settled or drops it. -/
@@ -72,8 +69,8 @@ theorem runsKeyed (s : State) : RunsKeyed s := Laws.State.runList_keyed _
 L1): `Compensation.newlyReady` marks a join only while none blocks it, an advance starts no readied record, and a run
 holds only fewer records after it began, so `Compensation.ready` finds the join it begins unblocked. -/
 def ReadiedUnblocked (precedes : Compensable → Compensable → Prop) (run : CompensationRun) : Prop :=
-  ∀ completion ∈ run.readied, ∃ record ∈ run.pending, record.completion = completion ∧
-    ∀ other ∈ run.pending ++ run.running.map (·.2), ¬ precedes record other
+  ∀ completion ∈ run.readied, ∃ record, run.pending[completion]? = some record ∧
+    ∀ other ∈ run.pending.values ++ run.running.values, ¬ precedes record other
 
 /-- Every run's readied joins are unblocked (`ReadiedUnblocked`). -/
 def RunsReadied (precedes : Compensable → Compensable → Prop) (s : State) : Prop :=
@@ -110,7 +107,7 @@ def queuedTrigger (s : State) : OccurrenceName ⊕ Origin → Option OccurrenceN
   | .inl trigger => some trigger
   | .inr origin =>
     if origin.scope ∈ scopeIds s then
-      some { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation }
+      some { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element }
     else none
 
 /-- The triggers `s`'s queued compensations and Cancel raises name (`queuedTrigger`). -/
@@ -157,9 +154,22 @@ def QueuedUngrouped (s : State) : Prop :=
   ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ∈ Laws.State.allSignals s →
     resumesGroup resume = false
 
+/-- Every retained and pending record sits under its own completion position (DC29's coherence of a keyed map, the
+`Records` key against `Compensable.completion`): the kernel's readiness reads a record's `completion` (`startable`,
+`newlyReady`) where the run's joins key it, and a trigger takes the records it selects out of retention by their keys. -/
+def RecordsKeyed (s : State) : Prop :=
+  Laws.State.Keyed.KeyedOn (·.completion) s.slots.compensation.retained ∧
+    ∀ run ∈ s.slots.compensation.runs, Laws.State.Keyed.KeyedOn (·.completion) run.pending
+
+/-- Every running context's key is a child of its run's scope occurrence's key (`Compensation.beginHandler` enters it
+there), whether or not it still stands: a context left before its run's end (`Compensation.holdEnd`) keeps its key in
+the run, and the commit renames two children of one standing key apart (`Laws.Step.renameScope_siblings`). -/
+def RunningChildren (s : State) : Prop :=
+  ∀ run ∈ s.slots.compensation.runs, ∀ context ∈ run.running.keys, ∃ segment, context.segments = segment :: run.scope.segments
+
 /-- The lane relation: no record is claimed twice (`ClaimsApart`), every retained record lies in a present scope
 occurrence and no finished run is left, the P0 slot invariant, and its inductive strengthening, which the kernel keeps
-by construction (root decision D2, 2026-11-15): completion numbers apart and issued, runs settled under `precedes`, their readied joins unblocked
+by construction (root decision D2, 2026-11-15): completion positions apart, runs settled under `precedes`, their readied joins unblocked
 (#196 L1) and keyed apart, the held triggers apart and no queued compensation resuming a group (root
 decision on the P5 hook proofs' stop, 2026-11-15). It is a lane premise beside
 `WellFormed`, not a clause of it: a feature relation keeps only what the feature's own transitions read, and what is
@@ -172,18 +182,20 @@ two claimed records equal; without `RunsSettled` and `RunsKeyed` a run no hook t
 second run of one key would be advanced in its place, without `RunsReadied` a readiness unit could find its join
 blocked; without `TriggersApart` and
 `QueuedUngrouped` a compensation could take a key a run holds, whose advance then finds the old run and loses the new
-one, or end by releasing a context. -/
+one, or end by releasing a context; without `RecordsKeyed` a readied join's key could name a record of another
+completion. -/
 structure Formed (precedes : Compensable → Compensable → Prop) (s : State) : Prop where
   claims : ClaimsApart s.slots.compensation
   retained : RetainedPresent s
   unfinished : RunsUnfinished s
   completions : CompletionsApart s.slots.compensation
-  issued : CompletionsIssued s
   settled : RunsSettled precedes s
   readied : RunsReadied precedes s
   keyed : RunsKeyed s
   triggers : TriggersApart s
   ungrouped : QueuedUngrouped s
+  recordsKeyed : RecordsKeyed s
+  children : RunningChildren s
 
 /-! ## Non-vacuity of the lane relation's strengthening
 
@@ -201,40 +213,42 @@ def unissuedScope : ScopeOccurrenceId := rootScope.child thrower 0
 def throwerIn (scope : ScopeOccurrenceId) : OccurrenceId := { scope, element := thrower, ordinal := 0 }
 
 def recordA : Compensable :=
-  { subject := subjectA, handler := some ⟨"UndoA"⟩, scope := rootScope, completion := 1
-    occurrence := { processInstanceId := .named "I", element := subjectA, activation := 1 } }
-def thrownBy : OccurrenceName := { processInstanceId := .named "p", element := thrower, activation := 1 }
-def pendingRun : CompensationRun := { trigger := thrownBy, scope := rootScope, pending := [recordA], leave := none, resume := none }
+  { subject := subjectA, handler := some ⟨"UndoA"⟩, scope := rootScope, completion := .committed 1
+    occurrence := { processInstanceId := .named "I", element := subjectA, activation := 1, role := .element } }
+def thrownBy : OccurrenceName := { processInstanceId := .named "p", element := thrower, activation := 1, role := .element }
+def pendingRun : CompensationRun :=
+  { trigger := thrownBy, scope := rootScope, pending := (∅ : Records Compensable).insert recordA.completion recordA, leave := none,
+    resume := none }
 
 /- The witnesses read their scopes through the scope map's list view. -/
 attribute [local simp] Laws.State.scopes_eq
 
 /-- A state holding `compensation` and queuing `signals`, its root scope occurrence and the counter of `T` at 1. -/
 def holdingState (compensation : Compensations) (signals : List Signal) : State :=
-  { instanceId := "p", scopeMap := Laws.State.ofScopes [{ id := rootScope, element := none, position := 0 }], nextCompletion := 8, batchSignals := signals,
+  { instanceId := "p", scopeMap := Laws.State.ofScopes [{ id := rootScope, element := none, position := 0 }], nextOrder := 8, batchSignals := signals,
     activations := (∅ : TreeMap ActivationSlot Nat compare).insert ⟨.named "p", thrower, .element⟩ 1,
     slots := { compensation } }
 
-/-- Two records of one completion number break `CompletionsApart`. -/
+/-- A retained record and a pending one of one completion position break `CompletionsApart`. -/
 theorem shared_completion_rejected :
-    ¬ CompletionsApart { retained := [recordA, { recordA with subject := thrower }] } := by
-  simp [CompletionsApart, completions, completionsIn, completionsOf, Laws.Compensation.heldCompletions, recordA]
-
-/-- A completion number not yet issued breaks `CompletionsIssued`. -/
-theorem unissued_completion_rejected :
-    ¬ CompletionsIssued { holdingState { retained := [recordA] } [] with nextCompletion := 1 } := by
-  simp [CompletionsIssued, completions, completionsIn, completionsOf, Laws.Compensation.heldCompletions, holdingState, recordA]
+    ¬ CompletionsApart { retained := (∅ : Records Compensable).insert recordA.completion { recordA with subject := thrower },
+                         runMap := (∅ : RunMap).put pendingRun } := by
+  simp [CompletionsApart, completions, completionsIn, completionsOf, Laws.Compensation.heldCompletions, recordA, pendingRun,
+    Laws.State.Keyed.values_eq, Laws.State.Keyed.values_single]
 
 /-- A run whose pending record may start breaks `RunsSettled`. -/
 theorem ready_pending_rejected : ¬ RunsSettled (fun _ _ => False) (holdingState { runMap := (∅ : RunMap).put pendingRun } []) := fun settled =>
-  settled pendingRun (by simp [holdingState]) recordA ⟨by simp [pendingRun], by simp [pendingRun], fun _ _ none => none⟩
+  settled pendingRun (by simp [holdingState]) recordA ⟨by simp [pendingRun, Laws.State.Keyed.values_eq, Laws.State.Keyed.values_single],
+    by simp [pendingRun], fun _ _ none => none⟩
 
 /-- A run with a readied join that a pending record blocks breaks `RunsReadied`. -/
 theorem blocked_join_rejected :
-    ¬ RunsReadied (fun _ _ => True) (holdingState { runMap := (∅ : RunMap).put { pendingRun with readied := [1] } } []) :=
+    ¬ RunsReadied (fun _ _ => True)
+      (holdingState { runMap := (∅ : RunMap).put { pendingRun with readied := (∅ : Records Unit).insert recordA.completion () } } []) :=
   fun readied => by
-    obtain ⟨record, inside, -, free⟩ := readied { pendingRun with readied := [1] } (by simp [holdingState]) 1 (by simp)
-    exact free record (List.mem_append_left _ inside) trivial
+    obtain ⟨record, found, free⟩ := readied { pendingRun with readied := (∅ : Records Unit).insert recordA.completion () }
+      (by simp [holdingState]) recordA.completion (by simp)
+    exact free record (List.mem_append_left _ (Laws.State.Keyed.mem_values_iff.mpr ⟨_, found⟩)) trivial
 
 /-- A run in a scope occurrence not yet issued breaks `RunsIssued`. -/
 theorem unissued_run_rejected : ¬ RunsIssued (holdingState { runMap := (∅ : RunMap).put { pendingRun with scope := unissuedScope } } []) :=
@@ -265,8 +279,9 @@ theorem uncounted_trigger_rejected :
     obtain ⟨count, member, named⟩ := counted _ (Laws.State.mem_put_new _ _)
     obtain ⟨instance_, element, role, below⟩ := named
     have found := Laws.State.mem_counts.mp member
-    simp only [instance_, element, role, holdingState, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqOrd.compare_eq_iff_eq] at found
-    simp [thrownBy] at found
+    simp only [instance_, element, role, holdingState, Laws.State.triggerKey, thrownBy, Std.ExtTreeMap.getElem?_insert,
+      Std.LawfulEqOrd.compare_eq_iff_eq] at found
+    simp at found
     simp at below
     omega
 
@@ -277,8 +292,9 @@ theorem uncounted_group_rejected :
     obtain ⟨count, member, named⟩ := counted _ (Laws.State.mem_put_new _ _)
     obtain ⟨instance_, element, role, below⟩ := named
     have found := Laws.State.mem_counts.mp member
-    simp only [instance_, element, role, holdingState, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqOrd.compare_eq_iff_eq] at found
-    simp [thrownBy] at found
+    simp only [instance_, element, role, holdingState, Laws.State.triggerKey, thrownBy, Std.ExtTreeMap.getElem?_insert,
+      Std.LawfulEqOrd.compare_eq_iff_eq] at found
+    simp at found
     simp at below
     omega
 
@@ -300,7 +316,7 @@ def reservedRaise : State :=
 from a key the trigger already holds. -/
 theorem reserved_trigger_rejected : ¬ TriggersApart reservedRaise := fun apart =>
   apart.unreserved _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl
-    { processInstanceId := reservedRaise.instanceOf rootScope, element := thrower, activation := 1 }
+    { processInstanceId := reservedRaise.instanceOf rootScope, element := thrower, activation := 1, role := .element }
     (List.mem_append_right _ (by
       simp [queuedTriggers, Laws.State.allSignals, reservedRaise, holdingState, Laws.Step.triggersOf_raise, Laws.State.isCancel_cancel,
         queuedTrigger, scopeIds]))

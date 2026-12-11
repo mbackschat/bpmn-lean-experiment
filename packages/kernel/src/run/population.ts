@@ -16,11 +16,12 @@
  * for a definition the reader refused, which deploys as `deploymentRefused` with that code.
  */
 import { assertNever, type Program } from "../il/types.js";
-import { decodeProgram, isObject, type Decoded, type JsonValue } from "../il/codec.js";
+import { decodeJobDefinitionKey, decodeProgram, isObject, type Decoded, type JsonValue } from "../il/codec.js";
 import {
   channelFromJson,
   decodeBindings,
   decodeCorrelation,
+  decodeOptionalBindings,
   decodeOptionalIssuer,
   decodeSignalAddress,
   decodeStrictValue,
@@ -36,10 +37,12 @@ import {
   DeploymentOutcomeTag,
   FanOutEntryTag,
   MessageAddressTag,
+  PublicationCardinality,
   PublishMode,
   ReceiverTag,
   ResolutionTag,
   StimulusTag,
+  WithdrawalOutcomeTag,
   type Command,
   type DefinitionSelector,
   type DeploymentRef,
@@ -50,6 +53,7 @@ import {
   type Resolution,
   type Result as PopulationResult,
   type Stimulus,
+  type WithdrawalResult,
 } from "../population.js";
 import { arrayField, field, referenceJson, requiredString, stimulusOf, type ScenarioStimulus } from "./wire.js";
 /** A scenario's BPMN resource (`{id, sha256, sourceOverlay}`) under the scenario's profile. */
@@ -172,6 +176,17 @@ function orderFromJson(json: unknown, where: string): readonly Receiver[] | null
 
 const publishModes: ReadonlyMap<string, PublishMode> = new Map(Object.values(PublishMode).map((mode) => [mode, mode]));
 
+const cardinalities: ReadonlyMap<unknown, PublicationCardinality> =
+  new Map(Object.values(PublicationCardinality).map((cardinality) => [cardinality, cardinality]));
+
+/** A publication's cardinality: absent is `exactlyOne`. */
+function cardinalityFromJson(json: unknown, where: string): PublicationCardinality {
+  if (json === undefined) return PublicationCardinality.ExactlyOne;
+  const cardinality = cardinalities.get(json);
+  if (cardinality === undefined) harnessRefusal(where, "population-publication-cardinality", JSON.stringify(json));
+  return cardinality;
+}
+
 export function publicationFromJson(json: unknown, where: string): Publication {
   const address = field(json, "address", where);
   const channel = optional(address, "channel");
@@ -195,6 +210,9 @@ export function publicationFromJson(json: unknown, where: string): Publication {
     businessKey: businessKeyOf(json, where),
     mode,
     issuer: decoded(decodeOptionalIssuer(json), where),
+    localVariables: decoded(decodeOptionalBindings(json, "localVariables"), where),
+    triggeredScopeVariables: decoded(decodeOptionalBindings(json, "triggeredScopeVariables"), where),
+    cardinality: cardinalityFromJson(optional(json, "cardinality"), where),
   };
 }
 
@@ -223,6 +241,20 @@ const commands = kindTable<CommandTag, (json: unknown, where: string) => Command
       startEvent: requiredString(json, "startEvent", where), dueMs: natural(json, "dueMs", where),
     },
   }),
+  [CommandTag.OverrideJobPriority]: (json, where) => {
+    // Lean's `getObjValAs? (Option String)` and `getObjValAs? Bool`: both members are required, `null` clearing.
+    const priority = field(json, "priority", where);
+    const cascade = field(json, "cascade", where);
+    if (priority !== null && typeof priority !== "string") throw new Error(`${where}: priority: String or null expected`);
+    if (typeof cascade !== "boolean") throw new Error(`${where}: cascade: Bool expected`);
+    return {
+      tag: CommandTag.OverrideJobPriority,
+      command: {
+        commandId: requiredString(json, "commandId", where), deploymentId: natural(json, "deploymentId", where),
+        definition: decoded(decodeJobDefinitionKey(field(json, "definition", where)), where), priority, cascade,
+      },
+    };
+  },
 });
 
 /** A population command step, or `null` for another step kind. */
@@ -272,6 +304,10 @@ export function stimuliOfPopulation(declared: readonly Declared[], sources: read
     }
     if (kind === "instance") {
       stimuli.push(instanceStimulus(declared, scripts, json, at, where));
+      return;
+    }
+    if (kind === "withdraw") {
+      stimuli.push({ tag: StimulusTag.Withdraw, deploymentId: natural(json, "deploymentId", where), atMs: clock });
       return;
     }
     const command = populationCommandFromJson(kind, json, where);
@@ -384,6 +420,15 @@ function deploymentResultJson(deployment: DeploymentResult): JsonValue {
   };
 }
 
+function withdrawalJson(withdrawal: WithdrawalResult): JsonValue {
+  const outcome = withdrawal.outcome;
+  return {
+    deploymentId: withdrawal.deploymentId,
+    at: withdrawal.atMs,
+    outcome: outcome.tag === WithdrawalOutcomeTag.Withdrawn ? { kind: "withdrawn" } : { kind: outcome.tag, code: outcome.code },
+  };
+}
+
 /**
  * The result document; `observe` renders an instance's state as the canonical result's state observation, whose
  * failure is the document's.
@@ -405,9 +450,11 @@ export function populationResultJson(
   const inputCascades = population.inputCascades.length === 0 ? {} : {
     inputCascades: population.inputCascades.map(([commandId, entries]) => ({ commandId, entries: entries.map(fanOutEntryJson) })),
   };
+  const withdrawals = population.withdrawals.length === 0 ? {} : { withdrawals: population.withdrawals.map(withdrawalJson) };
   return committed({
     ...inputFailures,
     ...inputCascades,
+    ...withdrawals,
     kind: "enginePopulationResult",
     scenarioId,
     deployments: population.deployments.map(deploymentResultJson),

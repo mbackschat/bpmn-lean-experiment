@@ -176,7 +176,7 @@ function withoutStart(program: Program, header: Header, payload: ScopePayload): 
 /**
  * A local variable is declared by an input mapping; a declared local without one has no initial value the kernel could
  * choose. An embedded Sub-Process or Transaction may loop, which `admission/multi-instance.ts` admits (PC-MI-04 to
- * PC-MI-06, PC-TX-03); a looping Event Sub-Process, which BPMN 2.0.2 §10.3.5 starts by its event, is refused.
+ * PC-MI-06, PC-TX-03); a looping Event Sub-Process, which CIB deploys inert, is refused under every profile (CIB-LIM-0174).
  */
 export function scope(program: Program, header: Header, payload: ScopePayload): string | null {
   const declared = payload.envelope.inputs.map((mapping) => mapping.target);

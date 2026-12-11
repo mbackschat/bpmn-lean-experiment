@@ -20,14 +20,14 @@ import type { Json } from "./admission-refusal-support.ts";
 
 const cib = { messageThrowForms: "cibForms", technicalFailure: "incident" };
 const cibFacts = { implementation: null, resultVariable: null, listeners: [], properties: [] };
-const bound: Json = { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
-const unbound: Json = { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
+const bound: Json = { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
+const unbound: Json = { message: { payload: { binding: null, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
 
 /** An Intermediate throw Event of `record`. */
 const throwing = (id: string, record: Json, parent: string | null = null): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent },
-    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
+    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } },
   },
 });
 
@@ -74,7 +74,7 @@ test("a bound throw waits for one effect with no arguments and a success passes 
   const program = flat(bound);
   const opened = run(program);
   assert.deepEqual(valuesOf(opened.openItems).map((item) => item.kind),
-    [{ tag: "effect", detail: { protocol: "urn:p", operation: "urn:send", arguments: [], failures: 0, send: null, issuer: null, retries: null } }]);
+    [{ tag: "effect", detail: { protocol: "urn:p", operation: "urn:send", arguments: [], failures: 0, send: null, issuer: null, retries: null, dueMs: null } }]);
   assert.deepEqual(items(opened), ["T:effect"]);
   assert.deepEqual(items(run(program, success("T"))), ["E:effect"]);
   const ended = run(program, success("T"), success("E"));
@@ -93,13 +93,15 @@ test("a business failure raises from the throw's occurrence and the enclosing Su
 
 test("a technical failure opens an incident whose retry reopens the same send occurrence", () => {
   const program = flat(bound);
-  const failed = run(program, answer("T", { kind: "technicalFailure" }));
+  // The effect's job runs three times before its incident opens.
+  const failing = [1, 2, 3].map(() => answer("T", { kind: "technicalFailure" }));
+  const failed = run(program, ...failing);
   assert.deepEqual(items(failed), ["T:incident"]);
-  const retried = run(program, answer("T", { kind: "technicalFailure" }),
+  const retried = run(program, ...failing,
     { kind: "command", occurrence: at("T"), action: { kind: "retryIncident", generation: 1 } });
   assert.deepEqual(valuesOf(retried.openItems).map((item) => [item.element, item.id.occurrence]), valuesOf(failed.openItems).map((item) => [item.element, item.id.occurrence]));
   assert.deepEqual(items(retried), ["T:effect"]);
-  const ended = run(program, answer("T", { kind: "technicalFailure" }),
+  const ended = run(program, ...failing,
     { kind: "command", occurrence: at("T"), action: { kind: "retryIncident", generation: 1 } }, success("T"), success("E"));
   assert.equal(ended.status, "completed");
 });

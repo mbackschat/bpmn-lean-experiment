@@ -211,7 +211,7 @@ theorem framed_phases : Laws.Step.Phases Framed :=
 
 /-- Clearing an input's journal, intents, draft and writes keeps `Framed`. -/
 theorem framed_reset {program : Program} {s : State} (holds : Framed program s) (committed : Laws.State.Committed s) :
-    Framed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    Framed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } :=
   ⟨Laws.State.reset_wellFormed holds.1 committed, holds.2.carry (.equal rfl rfl rfl rfl)⟩
 
 /-- A start's fresh instance runs no body. -/
@@ -370,14 +370,13 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
   signalBegin s request formed fits anchored kept := ⟨(runsFramed_frameAlongside program).signalBegin s
     request formed fits (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
     fun apart => (kept.2 apart).signalBegin kept.1.owns fits.1 fits.2⟩
-  takeCompletion s kept := ⟨(runsFramed_frameAlongside program).takeCompletion s kept.1, fun apart => (kept.2 apart).takeCompletion⟩
   enterScope s element parent locals owner formed stands anchored kept :=
     ⟨(runsFramed_frameAlongside program).enterScope s element parent locals owner formed stands
       (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
       fun apart => (kept.2 apart).enterScope formed kept.1.owns element parent locals owner stands⟩
   reserve s element scope formed stands pending _ kept :=
     ⟨reserve_runsFramed s element scope kept.1, fun apart =>
-      (kept.2 apart).reserve formed (PendingIn.unlooped (fun _ kept => (kept.2 apart).2.occurs) pending) stands.mem⟩
+      (kept.2 apart).reserve formed (fun _ => PendingIn.unlooped (fun _ kept => (kept.2 apart).2.occurs) pending) stands.mem⟩
   leaveScope le s scope formed present leaves kept :=
     ⟨(runsFramed_frameAlongside program).leaveScope le s scope formed present leaves kept.1,
       fun apart => (kept.2 apart).leaveScope le formed kept.1.owns present⟩
@@ -404,10 +403,10 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
 /-- Subscriptions' reservations and queued occurrences keep the numbering beside the slot invariant: each names a
 reservable element, a boundary or one pending in a state that kept it, none looping. -/
 theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : Program) : OccursAlongside program (Numbering below program) where
-  reserve s element scope formed stands reservable anchored kept :=
-    ⟨(runsFramed_occursAlongside program).reserve s element scope formed stands reservable (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
-      fun apart =>
-      (kept.2 apart).reserve formed (reservable_unlooped apart reservable) stands.mem⟩
+  reserve s element scope role formed stands on anchored kept :=
+    ⟨(runsFramed_occursAlongside program).reserve s element scope role formed stands on
+      (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1,
+      fun apart => (kept.2 apart).reserve (role := role) formed (reservableOn_unlooped apart on) stands.mem⟩
   occur s element scope leave writes rule formed source anchored kept :=
     ⟨(runsFramed_occursAlongside program).occur s element scope leave writes rule formed
       (source.imp_right fun ⟨held, kept, queued⟩ => ⟨held, kept.1, queued⟩) (anchored.mono fun _ held => ⟨held.1, held.2.1⟩) kept.1, fun apart =>
@@ -623,7 +622,7 @@ theorem composed_contract {below : Issue → Issue → Prop} : Laws.Step.HookCon
 
 /-- Clearing an input's journal, intents, draft and writes keeps `Composed`. -/
 theorem composed_reset {below : Issue → Issue → Prop} {program : Program} {s : State} (holds : Composed below program s) (committed : Laws.State.Committed s) :
-    Composed below program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    Composed below program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } :=
   ⟨Laws.State.reset_wellFormed holds.1 committed, ⟨holds.2.1.1.carry (.equal rfl rfl rfl rfl), fun apart =>
     (holds.2.1.2 apart).unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending => .inl pending⟩,
     holds.2.2.same (fun _ issued => issued) rfl rfl rfl⟩
@@ -699,6 +698,7 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).recordActivation holds.2.2 occurrence⟩
   armIssued _ _ host element scope holds := Proofs.Step.phases.armIssued _ _ host element scope holds.1
   armScopeIssued _ _ scope holds := Proofs.Step.phases.armScopeIssued _ _ scope holds.1
+  ownsListed _ _ id holds := Proofs.Step.phases.ownsListed _ _ id holds.1
   armGatewayIssued _ _ host gateway scope holds := Proofs.Step.phases.armGatewayIssued _ _ host gateway scope holds.1
   endRecorded _ _ status failure holds := Proofs.Step.phases.endRecorded _ _ status failure holds.1
   admittedSignal _ _ request rest holds := Proofs.Step.phases.admittedSignal _ _ request rest holds.1
@@ -795,7 +795,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
   subst made
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated⟩
+    mid.draft.activated, mid.draft.instances⟩
   have journalled : Sided (mid.transitions.insert unit transition) log unit ctx.program
       { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } :=
     ⟨Proofs.Step.phases.journal _ mid unit transition holds.1 (Laws.State.getElem?_of_contains fresh)

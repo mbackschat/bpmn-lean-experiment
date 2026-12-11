@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "automation-handler-reuse-unknown-delegate",
-    "sha256": "fc4455dd33ca404678c423cbfbc326516abef65adab4f58a067d88a2922b9ee9"
+    "sha256": "69a3e86ca090592e71561badb00911ae67da82dee7ddf2715a18aea7691109ec"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "c18c7b8e99dfdfec51bec3638d08557809192bd7d9d033333713ebd46374f503"
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -98,6 +98,38 @@
         ]
       }
     ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "8",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Notify",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-notify",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "8",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Notify",
+            "incident": null
+          }
+        ]
+      }
+    ],
     "historicProcessStates": [
       {
         "afterCommandId": "start",
@@ -108,7 +140,16 @@
         "state": "ACTIVE"
       }
     ],
-    "effectExecutions": []
+    "effectExecutions": [
+      {
+        "afterCommandId": "complete-notify",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 0,
+        "mutations": 0,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": 2
+      }
+    ]
   },
   "projection": {
     "id": "canonical-scenario-result"
@@ -116,7 +157,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "rolledBack"
+      "outcome": "committed"
     },
     "trace": [
       {
@@ -165,7 +206,7 @@
       {
         "kind": "command",
         "commandId": "complete-notify",
-        "outcome": "rolledBack"
+        "outcome": "committed"
       },
       {
         "kind": "state",

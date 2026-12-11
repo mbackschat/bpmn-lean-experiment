@@ -34,7 +34,7 @@ occurrence. -/
 def Fits (settled : State → OccurrenceId → Prop) (state : State) (run : CompensationRun) : Prop :=
   (∀ occurrence leave, run.resume = some (.complete occurrence leave) → settled state occurrence) ∧
     (∀ context, run.resume = some (.group context) → context = run.scope) ∧
-    ∀ context ∈ run.running.map (·.1), Laws.State.ScopeIssued state context ∧
+    ∀ context ∈ run.running.keys, Laws.State.ScopeIssued state context ∧
       ∀ entry ∈ state.scopes, entry.id = context → entry.parent = some run.scope
 
 /-- A compensation run stands in `state` as `Laws.State.WellFormed` asks of every run (`Laws.State.RunsStanding`,
@@ -62,6 +62,8 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
   issued : ∀ state, inv state → ∀ entry ∈ state.scopes, Laws.State.ScopeIssued state entry.id
   /-- The records retained and claimed are tabled and the runs leave issued occurrences (`Laws.State.RecordsTabled`). -/
   tabled : ∀ state, inv state → Laws.State.RecordsTabled state state.slots.compensation
+  /-- The retained-record index indexes the retained records (`CompensationOps.retainedIndexed`). -/
+  retainedIndexed : ∀ state, inv state → Laws.State.RetainedIndexed state.slots.compensation
   /-- Every scope occurrence sits under its own key, so a context entered at a fresh key displaces none. -/
   keyed : ∀ state, inv state → Laws.State.ScopesKeyed state.scopeMap
   /-- Every active Multi-Instance instance's scope occurrence was issued, so no context entered later is one. -/
@@ -73,12 +75,13 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
   `inv`; and what they hold comes from `state`, a fresh resume from a queued compensation (`StoredFrom`). -/
   store : ∀ state compensation reporting, inv state →
     (∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs ∨ Fits settled state run ∧ Stands state run) →
-    (∀ run ∈ compensation.runs, ∀ context ∈ run.running.map (·.1),
-      (∃ other ∈ state.slots.compensation.runs, context ∈ other.running.map (·.1)) ∨
+    (∀ run ∈ compensation.runs, ∀ context ∈ run.running.keys,
+      (∃ other ∈ state.slots.compensation.runs, context ∈ other.running.keys) ∨
         ∀ body ∈ state.slots.multiInstances, Iteration.active context ∉ body.instances) →
     (∀ run ∈ compensation.runs, ∀ element at_ leave, run.resume = some (.occur element at_ leave) →
       Laws.Step.PendingIn inv element) → StoredFrom program state (ResumeQueued inv state) compensation →
     (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
+    (Laws.State.RetainedIndexed state.slots.compensation → Laws.State.RetainedIndexed compensation) →
     (Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) →
     (Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation) →
     Laws.State.RecordsTabled state compensation →
@@ -132,7 +135,7 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
   context, so an invariant that keeps every other scope occurrence a hook does not own (a Multi-Instance instance's) is
   kept by leaving it. -/
   leave : ∀ le state entry parent, inv state → entry ∈ state.scopes → entry.parent = some parent →
-    (∃ run ∈ state.slots.compensation.runs, entry.id ∈ run.running.map (·.1)) →
+    (∃ run ∈ state.slots.compensation.runs, entry.id ∈ run.running.keys) →
     inv (state.leaveScope le entry.id) ∧ parent ∈ (state.leaveScope le entry.id).scopes.map (·.id) ∧
       Laws.State.OccurrenceGrows state (state.leaveScope le entry.id) ∧ Laws.State.ScopeGrows state (state.leaveScope le entry.id) ∧
       (∀ kept ∈ (state.leaveScope le entry.id).scopes, kept ∈ state.scopes) ∧
@@ -187,7 +190,7 @@ theorem RunsOps.enteredGrows {inv : State → Prop} {settled : State → Occurre
 
 /-- No run holds `context` as a running handler's. -/
 def Unheld (state : State) (context : ScopeOccurrenceId) : Prop :=
-  ∀ run ∈ state.slots.compensation.runs, context ∉ run.running.map (·.1)
+  ∀ run ∈ state.slots.compensation.runs, context ∉ run.running.keys
 
 /-- A property every step of a monadic left fold in `Except` keeps holds of its result. -/
 theorem foldlM_keeps {α β ε : Type} (P : α → Prop) (f : α → β → Except ε α) :
@@ -231,8 +234,8 @@ def Begun (inv : State → Prop) (settled : State → OccurrenceId → Prop) (sc
 /-- Every context the runs `held`, of `state`, hold running is a running context of `state`. -/
 theorem held_running {state : State} {runs : List CompensationRun}
     (held : ∀ run ∈ runs, run ∈ state.slots.compensation.runs) :
-    ∀ run ∈ runs, ∀ context ∈ run.running.map (·.1),
-      (∃ other ∈ state.slots.compensation.runs, context ∈ other.running.map (·.1)) ∨
+    ∀ run ∈ runs, ∀ context ∈ run.running.keys,
+      (∃ other ∈ state.slots.compensation.runs, context ∈ other.running.keys) ∨
         ∀ body ∈ state.slots.multiInstances, Iteration.active context ∉ body.instances :=
   fun run member _ running => .inl ⟨run, held run member, running⟩
 
@@ -307,9 +310,9 @@ theorem RecordHeld.narrow {program : Program} {state : State} {elements others :
 /-- A compensation that retains records `state` retains and whose runs are `state`'s, holding some of their pending
 records, comes from `state`. -/
 theorem StoredFrom.held {program : Program} {state : State} {resumed : Resume → Prop} {compensation : Compensations}
-    (retained : ∀ record ∈ compensation.retained, record ∈ state.slots.compensation.retained)
+    (retained : ∀ record ∈ compensation.retained.values, record ∈ state.slots.compensation.retained.values)
     (runs : ∀ run ∈ compensation.runs, ∃ held ∈ state.slots.compensation.runs, held.scope = run.scope ∧
-      held.resume = run.resume ∧ ∀ record ∈ run.pending, record ∈ held.pending) :
+      held.resume = run.resume ∧ ∀ record ∈ run.pending.values, record ∈ held.pending.values) :
     StoredFrom program state resumed compensation := by
   refine ⟨fun record member => .inl ⟨record, _, .inl ⟨retained record member, rfl⟩, .refl _, fun _ => id⟩,
     fun run member => ?_⟩
@@ -326,13 +329,13 @@ theorem StoredFrom.mono {program : Program} {state : State} {resumed more : Resu
 
 /-- A record `state` retains is held where it is retained. -/
 theorem RecordHeld.retained {program : Program} {state : State} {record : Compensable}
-    (member : record ∈ state.slots.compensation.retained) :
+    (member : record ∈ state.slots.compensation.retained.values) :
     RecordHeld program state (recordElements record) record.scope :=
   ⟨record, _, .inl ⟨member, rfl⟩, .refl _, fun _ => id⟩
 
 /-- A record a run of `state` holds pending is held in the run's scope occurrence. -/
 theorem RecordHeld.pending {program : Program} {state : State} {run : CompensationRun} {record : Compensable}
-    (member : run ∈ state.slots.compensation.runs) (pending : record ∈ run.pending) :
+    (member : run ∈ state.slots.compensation.runs) (pending : record ∈ run.pending.values) :
     RecordHeld program state (recordElements record) run.scope :=
   ⟨record, _, .inr ⟨run, member, pending, rfl⟩, .refl _, fun _ => id⟩
 
@@ -341,7 +344,7 @@ resume that is a group's or one `resumed` admits. -/
 theorem StoredFrom.put {program : Program} {state : State} {resumed : Resume → Prop}
     {compensation : Compensations} {run : CompensationRun}
     (stored : StoredFrom program state resumed compensation)
-    (pending : ∀ record ∈ run.pending, RecordFrom program state record run.scope)
+    (pending : ∀ record ∈ run.pending.values, RecordFrom program state record run.scope)
     (resumes : ∀ resume, run.resume = some resume → (∃ context, resume = .group context) ∨ resumed resume) :
     StoredFrom program state resumed (compensation.putRun run) := by
   refine ⟨by rw [Laws.State.putRun_retained]; exact stored.1, fun other member => ?_⟩
@@ -352,11 +355,11 @@ theorem StoredFrom.put {program : Program} {state : State} {resumed : Resume →
 
 /-- `StoredFrom.put` as `State.startRun` writes the run: put, the retained records replaced by `kept`. -/
 theorem StoredFrom.startRun {program : Program} {state : State} {resumed : Resume → Prop}
-    {c : Compensations} {kept : List Compensable} {touched : Nat} {run : CompensationRun}
+    {c : Compensations} {kept : Records Compensable} {touched : Records Unit} {index : RetainedIndex} {run : CompensationRun}
     (stored : StoredFrom program state resumed { c with retained := kept })
-    (pending : ∀ record ∈ run.pending, RecordFrom program state record run.scope)
+    (pending : ∀ record ∈ run.pending.values, RecordFrom program state record run.scope)
     (resumes : ∀ resume, run.resume = some resume → (∃ context, resume = .group context) ∨ resumed resume) :
-    StoredFrom program state resumed { c.putRun run with retained := kept, touchedRetained := touched } := by
+    StoredFrom program state resumed { c.putRun run with retained := kept, touchedRetained := touched, retainedIn := index } := by
   have put := stored.put pending resumes
   unfold StoredFrom at put ⊢
   simp only [Laws.State.runs_eq, Laws.State.putRun_runMap, Laws.State.putRun_retained] at put ⊢
@@ -398,7 +401,7 @@ instance. -/
 theorem entered_children {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
     (ops : RunsOps program inv settled) {state : State} {run : CompensationRun} {scope : ScopeOccurrenceId}
     (member : run ∈ state.slots.compensation.runs) (own : run.scope = scope) {record : Compensable}
-    (pending : record ∈ run.pending) (element : ElementId) (locals : List (String × Value)) {records : List Compensable}
+    (pending : record ∈ run.pending.values) (element : ElementId) (locals : List (String × Value)) {records : List Compensable}
     (kept : ∀ child ∈ records, ∀ named ∈ recordElements child, named ∈ recordElements record) :
     ∀ child ∈ records,
       RecordFrom program (state.enterScope element scope locals none).1 child (state.enterScope element scope locals none).2 := by
@@ -417,6 +420,7 @@ theorem ended_store {inv : State → Prop} {settled : State → OccurrenceId →
     (held : ∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs)
     (kept : ∀ run ∈ state.slots.compensation.runs, run.scope ≠ scope → run ∈ compensation.runs)
     (retained : compensation.retained = state.slots.compensation.retained)
+    (retainedIn : compensation.retainedIn = state.slots.compensation.retainedIn)
     (indexed : Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation)
     (counted : Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation)
     (triggered : Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation)
@@ -425,8 +429,9 @@ theorem ended_store {inv : State → Prop} {settled : State → OccurrenceId →
     Ended inv settled scope state { state with slots := { state.slots with compensation }, reporting } :=
   have stored := ops.store state compensation reporting holds (fun run member => .inl (held run member)) (held_running held)
     (held_resumes holds held) (.held (fun _ member => retained ▸ member) fun run member =>
-      ⟨run, held run member, rfl, rfl, fun _ => id⟩) indexed counted triggered
-    ((ops.tabled state holds).sub held fun _ member => retained ▸ member) committed reported
+      ⟨run, held run member, rfl, rfl, fun _ => id⟩) indexed
+    (fun formed => by unfold Laws.State.RetainedIndexed; rw [retained, retainedIn]; exact formed) counted triggered
+    ((ops.tabled state holds).sub held fun _ _ found => retained ▸ found) committed reported
   ⟨stored.1, .same stored.2 rfl (.refl _) rfl (.refl _), rfl, held, kept⟩
 
 theorem ended_cancel {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) {state : State}
@@ -434,6 +439,7 @@ theorem ended_cancel {inv : State → Prop} {settled : State → OccurrenceId �
     (held : ∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs)
     (kept : ∀ run ∈ state.slots.compensation.runs, run.scope ≠ scope → run ∈ compensation.runs)
     (retained : compensation.retained = state.slots.compensation.retained)
+    (retainedIn : compensation.retainedIn = state.slots.compensation.retainedIn)
     (indexed : Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation)
     (counted : Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation)
     (triggered : Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation)
@@ -441,7 +447,7 @@ theorem ended_cancel {inv : State → Prop} {settled : State → OccurrenceId �
     (reporting : List ScopeOccurrenceId) (reported : Laws.State.ResumesReported state compensation reporting) (occurrence : OccurrenceId) :
     Ended inv settled scope state (({ state with slots := { state.slots with compensation }, reporting } : State).signal
       (.cancel occurrence)) :=
-  have stored := ended_store ops holds scope compensation held kept retained indexed counted triggered committed reporting
+  have stored := ended_store ops holds scope compensation held kept retained retainedIn indexed counted triggered committed reporting
     reported
   have cancelled := ops.cancel _ occurrence stored.1
   have shape := ops.signalled { state with slots := { state.slots with compensation }, reporting } (.cancel occurrence)
@@ -464,6 +470,8 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
       (ResumeQueued inv (state.enterScope handler scope locals none).1) compensation)
     (indexed : Laws.State.HoldersIndexed (state.enterScope handler scope locals none).1.slots.compensation →
       Laws.State.HoldersIndexed compensation)
+    (retainedIndexed : Laws.State.RetainedIndexed (state.enterScope handler scope locals none).1.slots.compensation →
+      Laws.State.RetainedIndexed compensation)
     (counted : Laws.State.ResumesCounted (state.enterScope handler scope locals none).1.slots.compensation →
       Laws.State.ResumesCounted compensation)
     (triggered : Laws.State.TriggersCounted (state.enterScope handler scope locals none).1.slots.compensation →
@@ -480,12 +488,12 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
   obtain ⟨⟨unissued, issuedAfter, grows⟩, -⟩ := ops.fresh state handler scope locals holds stands
   have enter := ops.enter state handler scope locals holds stands anchor
   generalize entering : state.enterScope handler scope locals none = entered
-    at link issuedNext scopesEq slotsEq unissued issuedAfter grows enter runs provenance indexed counted triggered tabled committed
+    at link issuedNext scopesEq slotsEq unissued issuedAfter grows enter runs provenance indexed retainedIndexed counted triggered tabled committed
       reported
   have fresh : ∀ entry ∈ state.scopes, entry.id ≠ entered.2 := fun entry member same =>
     unissued (same ▸ ops.issued state holds entry member)
   have stored := ops.store entered.1 compensation reporting enter.1 (fun run member => .inl (runs ▸ member))
-    (held_running fun run member => runs ▸ member) (held_resumes enter.1 fun run member => runs ▸ member) provenance indexed counted triggered
+    (held_running fun run member => runs ▸ member) (held_resumes enter.1 fun run member => runs ▸ member) provenance indexed retainedIndexed counted triggered
     tabled committed reported
   have standsEntered : entered.2 ∈ ({ entered.1 with slots := { entered.1.slots with compensation }, reporting } : State).scopes.map (·.id) := by
     change _ ∈ entered.1.scopes.map _

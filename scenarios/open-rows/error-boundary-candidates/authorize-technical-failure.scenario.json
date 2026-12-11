@@ -26,6 +26,30 @@
       "outcome": {
         "kind": "technicalFailure"
       }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "report-authorize-card-failure-run-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "AuthorizeCard",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "report-authorize-card-failure-run-3",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "AuthorizeCard",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
     }
   ],
   "options": {

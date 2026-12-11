@@ -2,7 +2,7 @@
  * What an Activity does, one record per kind, and the IL's queries on it, transcribed from `Kernel/IL/Types/Work.lean`.
  * Part of `il/types.ts`, which re-exports it.
  */
-import { assertNever, type ValueSource } from "./expression.js";
+import { assertNever, type Expression, type ValueSource } from "./expression.js";
 import type { CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger } from "./message.js";
 import type { CallBinding, CallWork } from "./reference.js";
 
@@ -75,10 +75,37 @@ export enum ImplementationFamily {
 }
 
 /**
- * A declared CIB implementation: its family and the exact text that names it, the attribute's own or, for an external
- * task, its `camunda:topic` (OD1).
+ * One `camunda:errorEventDefinition` of an external task (`BpmnParse#parseCamundaErrorEventDefinitions`,
+ * `BpmnParse.java:3365-3386`), which CIB evaluates when the task completes or fails and, on `true`, raises as a BPMN
+ * Error (`ExternalTaskEntity.java:519-545`): its `errorRef` as written, `null` when absent, for which CIB skips the
+ * definition; its `code`, the `errorCode` of the Error with that id, or else the `errorRef` text itself, as CIB resolves
+ * it; its `expression`, `null` when absent, which never matches; and its `camunda:`-qualified `errorCodeVariable` and
+ * `errorMessageVariable`. Admission refuses every one (`work.service.externalErrorDefinition`) until H1.
  */
-export interface DeclaredImplementation { readonly family: ImplementationFamily; readonly text: string; }
+export interface ExternalErrorDefinition {
+  // guard-exception(19): refused whole with its holder (`work.service.externalErrorDefinition`), so no field is read.
+  readonly errorRef: string | null;
+  readonly code: string | null; // guard-exception(19): as `errorRef`.
+  readonly expression: Expression | null; // guard-exception(19): as `errorRef`.
+  readonly codeVariable: string | null; // guard-exception(19): as `errorRef`.
+  readonly messageVariable: string | null; // guard-exception(19): as `errorRef`.
+}
+
+/**
+ * A declared CIB implementation: its family and the exact text that names it, the attribute's own or, for an external
+ * task, its `camunda:topic` (OD1). For an external task, `topic` is that topic as CIB reads it: CIB makes an expression
+ * of every topic (`BpmnParse#parseTopic`, `createParameterValueProvider`, `BpmnParse.java:4870-4876`), so a text with an
+ * expression marker anywhere is an `expression` evaluated per execution, which admission refuses
+ * (`work.service.topicExpression`) until admitted, and any other one a `literal` equal to `text`, the handler key; and
+ * `errorDefinitions` are its `camunda:errorEventDefinition`s, which CIB reads for no other family. Both stay empty for
+ * every other family.
+ */
+export interface DeclaredImplementation {
+  readonly family: ImplementationFamily;
+  readonly text: string;
+  readonly topic: ValueSource | null;
+  readonly errorDefinitions: readonly ExternalErrorDefinition[];
+}
 
 /**
  * `(protocol, operation)` is the effect descriptor: an overlay's or built-in binding's, or else the family's protocol
@@ -105,10 +132,20 @@ export interface ServiceWork {
   readonly properties: readonly ExtensionProperty[];
 }
 
+/**
+ * A Send Task. CIB parses one that declares a CIB implementation as a Service Task (`BpmnParse#parseSendTask`,
+ * `BpmnParse.java:2505-2521`), so it carries that implementation (`declared`) and the `camunda:resultVariable` (or
+ * `resultVariableName`) its `camunda:expression`'s value is written to, as `ServiceWork` does; admission refuses the
+ * Send Task whole (`work.send`).
+ */
 export interface SendWork {
   readonly binding: EffectBinding;
+  // guard-exception(19): a Send Task is refused whole (`work.send`, admission/work.ts).
+  readonly declared: DeclaredImplementation | null;
   /** As `ServiceWork.delegateRoot`. */
   readonly delegateRoot: string | null;
+  // guard-exception(19): refused with its Send Task, as `declared` above.
+  readonly resultVariable: string | null;
   readonly fields: readonly FieldInjection[];
   // guard-exception(19): a Send Task is refused whole (`work.send`, admission/work.ts).
   readonly recipient: ValueSource | null;
@@ -283,4 +320,14 @@ export function workReceive(work: Work): ReceiveWork | null {
       return null;
   }
   return assertNever(work);
+}
+
+/**
+ * Lean's `Work.standsAsJob`: whether an asynchronous continuation on the work stands as a job of its own (PLAN:J design D):
+ * none that opens a host effect or runs a script, whose `asyncBefore` the effect's own wait stands for (CIB-EXT-0001,
+ * CIB-EXT-0038). Read from the work's existing classifications, so it adds no dispatch site (guard 18); a Send Task counts
+ * as standing, as admission refuses it (`work.send`) and its arrival is unsupported wherever it begins.
+ */
+export function workStandsAsJob(work: Work): boolean {
+  return !workIsService(work) && (workReader(work)?.script ?? null) === null;
 }

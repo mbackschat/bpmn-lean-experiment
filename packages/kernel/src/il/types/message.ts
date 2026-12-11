@@ -16,7 +16,19 @@ export function itemRefEquals(left: ItemRef | null, right: ItemRef | null): bool
   return left === null || right === null ? left === right : left.id === right.id && left.isCollection === right.isCollection;
 }
 
-export interface CorrelationCriterion { readonly key: string; readonly value: Expression; }
+/**
+ * A modeled correlation criterion (BPMN 2.0.2 §8.4.2): `key` is the CorrelationKey's identifier, `keyProperties` the
+ * CorrelationProperties that key names, its partial keys in document order (Table 8.31), `property` the one the
+ * subscription's binding binds (Table 8.35) and `value` the binding's data path. Admission refuses a key of several
+ * properties (`message.correlation.compositeKey`) and a binding of a property its key does not name
+ * (`message.correlation.bindingOutsideKey`).
+ */
+export interface CorrelationCriterion {
+  readonly key: string;
+  readonly keyProperties: readonly string[];
+  readonly property: string;
+  readonly value: Expression;
+}
 
 /**
  * `messageRef` is the BPMN Message's identifier, `null` for an unspecified Message (a Receive Task without
@@ -32,6 +44,17 @@ export interface MessageTrigger {
   readonly interfaceRef: string | null;
   readonly operationRef: string | null;
   readonly itemRef: ItemRef | null;
+}
+
+/**
+ * The Data Store an item declaration stands for (BPMN 2.0.2 §10.4.2, Tables 10.55 and 10.56): `store` is the
+ * identifier of the root Data Store, the declared element's own for a Data Store and its `dataStoreRef` for a Data
+ * Store Reference, `null` for a reference that names none. Data flowing into or out of a reference flows into or out of
+ * its Data Store, whose data persists beyond the Process, which no instance variable holds. A record rather than a
+ * nullable string inside a nullable field, whose two `null`s the wire would not tell apart.
+ */
+export interface DataStoreRef {
+  readonly store: string | null; // guard-exception(19): refused whole with its holder (`data.store`).
 }
 
 /**
@@ -57,6 +80,11 @@ export interface ItemDecl {
    * (`data.ioUnassociated`).
    */
   readonly unassociated: boolean;
+  /**
+   * A Data Store or a Data Store Reference, declared in its own name where a Data Association end or a loop names it;
+   * admission refuses it (`data.store`).
+   */
+  readonly dataStore: DataStoreRef | null;
 }
 
 export interface EffectBinding { readonly protocol: string; readonly operation: string; }

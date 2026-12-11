@@ -45,8 +45,8 @@ def secondInstance : Occurrence :=
 
 def firstOwned : ScopeOccurrence := { id := firstScope, element := some review, position := 0 }
 def secondOwned : ScopeOccurrence := { id := secondScope, element := some review, position := 0 }
-def firstLocals : List (String × Value) := [("item", .string "x"), ("loopCounter", .int 0)]
-def secondLocals : List (String × Value) := [("item", .string "x"), ("loopCounter", .int 1)]
+def firstLocals : List (String × Value) := [("item", .string "x"), ("loopCounter", .int 0 .integer)]
+def secondLocals : List (String × Value) := [("item", .string "x"), ("loopCounter", .int 1 .integer)]
 
 def rootEntry : ScopeOccurrence := { id := root, element := none, position := 0 }
 def bodyEntry : ScopeOccurrence := { id := bodyScope, element := some review, position := 0, occurrence := some bodyKey }
@@ -160,14 +160,17 @@ theorem owned_instance_rejected :
 theorem instances_unheld : InstancesUnheld entered running := fun _ _ _ member => by simp [entered] at member
 
 def heldFirst : CompensationRun :=
-  { trigger := ⟨.named "p", review, 1⟩, scope := bodyScope, pending := [], leave := none, resume := none
-    running := [(firstScope, { subject := review, handler := none, scope := bodyScope
-                               occurrence := { processInstanceId := .named "I", element := review, activation := 1 } })] }
+  { trigger := ⟨.named "p", review, 1, .element⟩, scope := bodyScope, pending := ∅, leave := none, resume := none
+    running := (∅ : TreeMap ScopeOccurrenceId Compensable compare).insert firstScope
+      { subject := review, handler := none, scope := bodyScope
+        occurrence := { processInstanceId := .named "I", element := review, activation := 1, role := .element } } }
 
 /-- A compensation run whose handler runs in an instance's scope occurrence breaks `InstancesUnheld`. -/
 theorem held_instance_rejected :
     ¬ InstancesUnheld { entered with slots := { entered.slots with compensation := { runMap := (∅ : RunMap).put heldFirst } } } running :=
-  fun unheld => unheld firstScope (by simp [running]) heldFirst (by simp) (by simp [heldFirst])
+  fun unheld => by
+    have := unheld firstScope (by simp [running]) heldFirst (by simp)
+    simp [heldFirst, Std.ExtTreeMap.contains_insert] at this
 
 theorem runs_keyed : RunsKeyed entered := runsKeyed entered
 
@@ -262,7 +265,7 @@ theorem one_based_rejected :
     ¬ SlotsCounted { entered with scopeMap := outerScopes }
       { entered with
         variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert firstScope
-          ((∅ : Variables).insert "loopCounter" (.int 1)) } :=
+          ((∅ : Variables).insert "loopCounter" (.int 1 .integer)) } :=
   fun counted => by
     obtain ⟨_, found, entry⟩ :=
       counted running (by simp [entered]) 0 firstScope (by simp [running])
@@ -275,9 +278,9 @@ theorem one_based_rejected :
     simp at entry
 
 def bodyLocals : List (String × Value) :=
-  [("nrOfInstances", .int 2), ("nrOfActiveInstances", .int 2), ("nrOfCompletedInstances", .int 0)]
+  [("nrOfInstances", .int 2 .integer), ("nrOfActiveInstances", .int 2 .integer), ("nrOfCompletedInstances", .int 0 .integer)]
 
-def reviews (mode : MultiInstanceMode) : MultiInstance := { mode, count := .cardinality (.literal (.int 2)) }
+def reviews (mode : MultiInstanceMode) : MultiInstance := { mode, count := .cardinality (.literal (.int 2 .unknown)) }
 
 theorem counters_held : CountersHeld firstLocals bodyLocals running (reviews .parallel) 0 :=
   ⟨rfl, (by rw [running_instances]; rfl), (by unfold activeCount filledCount; rw [running_instances]; rfl),
@@ -286,24 +289,24 @@ theorem counters_held : CountersHeld firstLocals bodyLocals running (reviews .pa
 /-- A sequential body counts one active instance, so two break `CountersHeld`. -/
 theorem sequential_active_rejected : ¬ CountersHeld firstLocals bodyLocals running (reviews .sequential) 0 :=
   fun ⟨_, _, active, _⟩ => by
-    have : some (Value.int 2) = some (Value.int (1 : Nat)) := active
+    have : some (Value.int 2 .integer) = some (Value.int (1 : Nat) .integer) := active
     simp at this
 
 /-- The second instance's `loopCounter` read for the first breaks `CountersHeld`. -/
 theorem other_counter_rejected : ¬ CountersHeld secondLocals bodyLocals running (reviews .parallel) 0 :=
   fun ⟨counter, _⟩ => by
-    have : some (Value.int 1) = some (Value.int (0 : Nat)) := counter
+    have : some (Value.int 1 .integer) = some (Value.int (0 : Nat) .integer) := counter
     simp at this
 
 def startOf (activation : Nat) : StartedFact :=
-  { occurrence := { processInstanceId := .named "p", element := review, activation := .committed activation }, owner := root
+  { occurrence := { processInstanceId := .named "p", element := review, activation := .committed activation, role := .element }, parent := none
     sourceType := "userTask" }
 
 theorem begins_in_order : BeginsInOrder [startOf 1, startOf 2] (.named "p") review := by
-  simp [BeginsInOrder, startOf, Nat.compare_eq_lt]
+  simp [BeginsInOrder, startOf, Nat.compare_eq_lt, Laws.State.ActivationRole.isElement_element]
 
 theorem later_item_first_rejected : ¬ BeginsInOrder [startOf 2, startOf 1] (.named "p") review := by
-  simp [BeginsInOrder, startOf, Nat.compare_eq_lt]
+  simp [BeginsInOrder, startOf, Nat.compare_eq_lt, Laws.State.ActivationRole.isElement_element]
 
 theorem sequential_shape :
     SequentialSlots { running with iterations := Iteration.slotsOf [.completed (some (.string "a")), .active secondScope, .waiting] } :=
@@ -348,8 +351,8 @@ theorem missing_output_rejected : ¬ OutputsFit { running with iterations := Ite
 
 /-- A non-String output of a String List body breaks `OutputsFit`. -/
 theorem foreign_output_rejected :
-    ¬ OutputsFit { running with iterations := Iteration.slotsOf [.completed (some (.int 1))] } (withOutput none) := fun fit => by
-  obtain ⟨_, wrong⟩ := (fit (some (.int 1)) (by simp)).2 (.int 1) rfl rfl
+    ¬ OutputsFit { running with iterations := Iteration.slotsOf [.completed (some (.int 1 .unknown))] } (withOutput none) := fun fit => by
+  obtain ⟨_, wrong⟩ := (fit (some (.int 1 .unknown)) (by simp)).2 (.int 1 .unknown) rfl rfl
   cases wrong
 
 
@@ -488,7 +491,7 @@ theorem entered_unbegun (program : Program) : UnbegunUnlooped program entered :=
 /-- A reservation of a looping element breaks `UnbegunUnlooped`. -/
 theorem looping_reservation_rejected {program : Program} {loop : MultiInstance} (looping : LoopOf program review loop) :
     ¬ UnbegunUnlooped program { entered with occurrenceMap := Laws.State.ofOccurrences [{ firstInstance with begun := false }] } :=
-  fun unlooped => unlooped _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl loop looping
+  fun unlooped => unlooped _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl rfl loop looping
 
 /-- Two begins queued out of slot order break `BeginsQueued`. -/
 theorem reversed_begins_rejected {program : Program} :

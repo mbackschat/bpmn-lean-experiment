@@ -108,6 +108,16 @@ theorem several_of_mem {l : List FlowId} {a b : FlowId} (inA : a ∈ l) (inB : b
   | [x], inA, inB => simp only [List.mem_singleton] at inA inB; exact absurd (inA.trans inB.symm) apart
   | _ :: _ :: _, _, _ => simp
 
+/-- No standing scope occurrence of a well-formed state names an absent occurrence as its owner (`Owned.scopeOwners`),
+so beginning a fresh occurrence keeps every parent key (`parentKeyIn_insert`). -/
+theorem ownerless {program : Program} {s : State} (formed : WellFormed program s) {id : OccurrenceId}
+    (absent : s.occurrenceMap[id]? = none) : ∀ entry ∈ scopeList s.scopeMap, entry.occurrence ≠ some id := by
+  intro entry member named
+  obtain ⟨occurrence, inside, same, -⟩ := formed.owned.scopeOwners entry member id named
+  have found := occurrence?_of_mem formed.distinct.occurrencesKeyed inside
+  rw [same] at found
+  simp [occurrence?_def, absent] at found
+
 /-- **Two join arrivals commute (T57).** Under `orderInvariant`, two units, each moving a token on its own incoming
 flow into one join in one scope occurrence, run in either order through the real micro-step and the real join, each
 one's reach reports emptied once it ran (`Step.settle`), to exactly equal states: each arrival only parks (DC16), and
@@ -123,13 +133,16 @@ theorem join_arrivals_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.
     (unofferedU : s.slots.parkedMap.contains ⟨scope, join, .fresh u 0⟩ = false)
     (unofferedV : s.slots.parkedMap.contains ⟨scope, join, .fresh v 0⟩ = false)
     (freshU : s.occurrenceMap[(⟨scope, join, .fresh u 0⟩ : OccurrenceId)]? = none)
-    (freshV : s.occurrenceMap[(⟨scope, join, .fresh v 0⟩ : OccurrenceId)]? = none) :
+    (freshV : s.occurrenceMap[(⟨scope, join, .fresh v 0⟩ : OccurrenceId)]? = none)
+    (formed : WellFormed ctx.program s) :
     (arrival hooks ctx u join scope a role sourceType incoming ready flows s).bind (fun t =>
         (arrival hooks ctx v join scope b role sourceType incoming ready flows { t with reporting := [] }).map
           ({ · with reporting := [] })) =
       (arrival hooks ctx v join scope b role sourceType incoming ready flows s).bind (fun t =>
         (arrival hooks ctx u join scope a role sourceType incoming ready flows { t with reporting := [] }).map
           ({ · with reporting := [] })) := by
+  have ownersU := ownerless formed freshU
+  have ownersV := ownerless formed freshV
   have cancelled : s.draft.cancelled = [] := by simp [clean]
   have several := several_of_mem inA inB apart
   have keys : (⟨scope, join, .fresh u 0⟩ : OccurrenceId) ≠ ⟨scope, join, .fresh v 0⟩ :=
@@ -175,7 +188,8 @@ theorem join_arrivals_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hooks.
     List.zipIdx_nil, List.foldl_nil, List.isEmpty_nil, ite_true, busyPut_def, idlePut_def, keyOf_eq,
     Std.ExtTreeMap.getElem?_insert, apart₁, apart₂, ite_false, noneU, noneV, freshU, freshV, Option.toList_none,
     List.flatMap_nil, List.filterMap_nil, List.map_nil, busyUnmark_nil, idleReport_nil, reachUnmark_nil,
-    Option.elim_none, inst, key, occurrence_busy_def, parkedReach_def, ite_true, refsErase_none]
+    Option.elim_none, inst, key, occurrence_busy_def, parkedReach_def, ite_true, refsErase_none, parentKey_in,
+    parentKeyIn_insert ownersU, parentKeyIn_insert ownersV]
   have places : Parked.placeAt 0 ⟨⟨scope, join, .fresh u 0⟩, a⟩ ≠ Parked.placeAt 0 ⟨⟨scope, join, .fresh v 0⟩, b⟩ :=
     fun same => keys (by simpa only [ofArrival_occurrence] using congrArg ParkedPlace.occurrence same)
   congr 1
@@ -207,7 +221,8 @@ theorem join_arrivals_fire_alike {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hoo
     (unofferedU : s.slots.parkedMap.contains ⟨scope, join, .fresh u 0⟩ = false)
     (unofferedV : s.slots.parkedMap.contains ⟨scope, join, .fresh v 0⟩ = false)
     (freshU : s.occurrenceMap[(⟨scope, join, .fresh u 0⟩ : OccurrenceId)]? = none)
-    (freshV : s.occurrenceMap[(⟨scope, join, .fresh v 0⟩ : OccurrenceId)]? = none) :
+    (freshV : s.occurrenceMap[(⟨scope, join, .fresh v 0⟩ : OccurrenceId)]? = none)
+    (formed : WellFormed ctx.program s) :
     let ab := (arrival hooks ctx u join scope a role sourceType incoming ready flows s).bind (fun t =>
         (arrival hooks ctx v join scope b role sourceType incoming ready flows { t with reporting := [] }).map
           ({ · with reporting := [] }))
@@ -220,7 +235,7 @@ theorem join_arrivals_fire_alike {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, hoo
     ab.map fires = ba.map fires ∧ ab.bind (reoffer? hooks ctx) = ba.bind (reoffer? hooks ctx) := by
   intro ab ba fires
   have same : ab = ba := join_arrivals_commute quiet invariant distinct seedU seedV apart role sourceType inA inB targetA
-    targetB ready flows unbatched clean unwritten newU newV unofferedU unofferedV freshU freshV
+    targetB ready flows unbatched clean unwritten newU newV unofferedU unofferedV freshU freshV formed
   exact ⟨congrArg (·.map fires) same, congrArg (·.bind (reoffer? hooks ctx)) same⟩
 
 /-- The content form (T68): the two orders' content projections (`Laws.State.strip`) agree, read off the whole-state
@@ -236,7 +251,8 @@ theorem join_arrivals_commute_strip {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, 
     (unofferedU : s.slots.parkedMap.contains ⟨scope, join, .fresh u 0⟩ = false)
     (unofferedV : s.slots.parkedMap.contains ⟨scope, join, .fresh v 0⟩ = false)
     (freshU : s.occurrenceMap[(⟨scope, join, .fresh u 0⟩ : OccurrenceId)]? = none)
-    (freshV : s.occurrenceMap[(⟨scope, join, .fresh v 0⟩ : OccurrenceId)]? = none) :
+    (freshV : s.occurrenceMap[(⟨scope, join, .fresh v 0⟩ : OccurrenceId)]? = none)
+    (formed : WellFormed ctx.program s) :
     ((arrival hooks ctx u join scope a role sourceType incoming ready flows s).bind (fun t =>
         (arrival hooks ctx v join scope b role sourceType incoming ready flows { t with reporting := [] }).map
           ({ · with reporting := [] }))).map strip =
@@ -244,6 +260,6 @@ theorem join_arrivals_commute_strip {hooks : Hooks} {ctx : Ctx} (quiet : ∀ t, 
         (arrival hooks ctx u join scope a role sourceType incoming ready flows { t with reporting := [] }).map
           ({ · with reporting := [] }))).map strip := by
   rw [join_arrivals_commute quiet invariant distinct seedU seedV apart role sourceType inA inB targetA targetB ready flows
-    unbatched clean unwritten newU newV unofferedU unofferedV freshU freshV]
+    unbatched clean unwritten newU newV unofferedU unofferedV freshU freshV formed]
 
 end Kernel.Proofs.Concurrency

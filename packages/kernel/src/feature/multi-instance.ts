@@ -17,6 +17,7 @@
  * in it and writes nothing (`PMI-TIMER-01`).
  */
 import {
+  IntClass,
   BranchSchedule,
   CollectionRead,
   ExpressionTag,
@@ -43,6 +44,8 @@ import {
   type Header,
   type MultiInstance,
   type Value,
+  carrierOf,
+  intValue,
 } from "../il/types.js";
 import { multiInstanceCollectionUnder, multiInstanceItemUnder } from "../il/reads.js";
 import {
@@ -153,20 +156,20 @@ function instanceCounts(index: number): Counts {
 
 /**
  * `counts` as the execution locals CIB holds them in (`MultiInstanceActivityBehavior:196-198`) under
- * `MultiInstanceCounters.cibLocals`; the standards reading holds none, Table 10.30's counts being instance attributes no
- * expression names.
+ * `MultiInstanceCounters.cibLocals`, each a Java `Integer`, the class CIB autoboxes its `int` counts as (`:76-77`); the
+ * standards reading holds none, Table 10.30's counts being instance attributes no expression names.
  */
 function counterLocals(ctx: Ctx, counts: Counts): readonly Binding[] {
   switch (ctx.program.options.multiInstanceCounters) {
     case MultiInstanceCounters.None:
       return [];
     case MultiInstanceCounters.CibLocals:
-      return counts.map(([name, count]): Binding => [name, { tag: ValueTag.Int, value: count }]);
+      return counts.map(([name, count]): Binding => [name, intValue(count, IntClass.Integer)]);
   }
   return assertNever(ctx.program.options.multiInstanceCounters);
 }
 
-/** Whether `variables` hold exactly the counter locals of `counts`. */
+/** Whether `variables` hold exactly the counter locals of `counts`, each with its value and its class. */
 function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): boolean {
   return counterLocals(ctx, counts).every(([name, expected]) => {
     const actual = variables.find(([held]) => held === name)?.[1];
@@ -175,7 +178,7 @@ function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): b
       case ValueTag.Int:
         switch (expected.tag) {
           case ValueTag.Int:
-            return actual.value === expected.value;
+            return actual.value === expected.value && carrierOf(actual) === carrierOf(expected);
           case ValueTag.Null:
           case ValueTag.Bool:
           case ValueTag.Decimal:

@@ -24,7 +24,9 @@ import {
 } from "../population/signals.js";
 import { messageReceivers, messageStartCandidates } from "../population/messages.js";
 import { conditionalStartVerdict } from "../population/conditions.js";
-import { deploymentSummary, type DeploymentSummary } from "../population/deploy.js";
+import {
+  compactRegistryOf, compactRegistryProject, deploymentSummary, type CompactRegistry, type DeploymentSummary,
+} from "../population/deploy.js";
 import { timerStartCheck } from "../population/timers.js";
 import {
   decoded, fanOutEntryJson, failureFields, harnessRecorded, natural, publicationFromJson, receiverFromJson, receiverJson,
@@ -252,10 +254,27 @@ export function conditionalVerdictAnswer(hooks: Hooks, program: Program, input: 
 }
 
 /**
- * `timerStartCheck` over each program's summary registered as `registry` states it (`{deploymentId, versions,
- * deployedAtMs}`, in program order), for each of `checks` (`{deploymentId, startEvent, dueMs, atMs, consumed}`).
+ * The part of `registry` a host that keeps its keys apart reads for `keys` and the Message start `names`
+ * (`compactRegistryProject`), its lists reversed, since such a host assembles it in no particular order.
+ */
+export function projectedPart(registry: CompactRegistry, keys: readonly string[], names: readonly string[]): CompactRegistry {
+  const part = compactRegistryProject(registry, keys, names);
+  return { ...part, counts: [...part.counts].reverse(), current: [...part.current].reverse() };
+}
+
+/** `json` as a Bool, for an optional fixture flag. */
+export function boolFlag(json: unknown): boolean {
+  if (typeof json !== "boolean") throw new Error(`${where}: Bool expected`);
+  return json;
+}
+
+/**
+ * `timerStartCheck` over the compact registry of each program's summary registered as `registry` states it (`{deploymentId, versions,
+ * deployedAtMs}`, in program order), for each of `checks` (`{deploymentId, startEvent, dueMs, atMs, consumed}`); when
+ * `projected`, over only the part a host keeping its keys apart reads for the named deployment's key (`projectedPart`).
  */
 export function timerChecks(programs: readonly Program[], input: unknown): JsonValue {
+  const projected = nullableAt(input, "projected", boolFlag) ?? false;
   const entries = arrayField(input, "registry", where);
   if (entries.length !== programs.length) throw new Error("fixture-deployment-count");
   const registry = programs.map((program, index): DeploymentSummary => {
@@ -269,7 +288,11 @@ export function timerChecks(programs: readonly Program[], input: unknown): JsonV
   return arrayField(input, "checks", where).map((check) => {
     const consumed = field(check, "consumed", where);
     if (typeof consumed !== "boolean") throw new Error(`${where}: consumed: Bool expected`);
-    return timerStartCheck(registry, natural(check, "deploymentId", where), requiredString(check, "startEvent", where),
+    const deploymentId = natural(check, "deploymentId", where);
+    const named = registry.find((summary) => summary.deploymentId === deploymentId) ?? null;
+    const full = compactRegistryOf(registry);
+    return timerStartCheck(projected ? projectedPart(full, named === null ? [] : [named.key], []) : full, named,
+      requiredString(check, "startEvent", where),
       natural(check, "dueMs", where), natural(check, "atMs", where), consumed);
   });
 }

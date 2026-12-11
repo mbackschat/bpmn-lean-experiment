@@ -120,6 +120,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
   holders := fun _ _ => by simp [sample]
+  retainedIn := by simp only [sample]; exact RetainedIndexedBy.empty
   resumes := ReachCounts.none
   reach := by
     -- `Inner`'s item in `Sub#0`; `Outer`'s item and the child `Sub#0` in the root.
@@ -171,9 +172,10 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       fun _ _ found => by simp [sample] at found, fun _ _ found => by simp [sample] at found,
       fun _ _ found => by simp [sample] at found, fun request queued => ?_, fun run member => by simp [sample] at member,
       fun run member => by simp [sample] at member, fun run member => by simp [sample] at member,
-      ⟨fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member,
+      ⟨fun _ _ found => by simp [sample] at found, fun _ member => by simp [sample] at member,
+        fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member,
         fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member⟩,
-      ⟨fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member⟩⟩
+      ⟨fun _ member => by simp [sample] at member, fun _ _ found => by simp [sample] at found⟩⟩
     · simp only [sample, scopes_eq, mem_sampleScopes] at member
       rcases member with rfl | rfl <;> simp [rootScope, childScope]
     all_goals try simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
@@ -314,7 +316,7 @@ theorem envelopeless_body_rejected (kind : OpenKind) {program : Program}
     (single : (((program.element? ⟨"Outer"⟩).bind (·.envelope?)).bind (·.multiInstance)).isSome = false) :
     ¬ BodyRoles program { sample kind with occurrenceMap := ofOccurrences [{ outerTask with role := .multiInstanceBody }] } :=
   fun bodies => by
-    have := bodies { outerTask with role := .multiInstanceBody } (by simp) rfl
+    have := (bodies { outerTask with role := .multiInstanceBody } (by simp)).1 rfl
     simp [outerTask, single] at this
 
 /-- Under a program that declares `Outer` an Event, a raise from its begun occurrence `outerKey` is `Raisable`. -/

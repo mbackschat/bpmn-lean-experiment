@@ -3,7 +3,7 @@
  * Sub-Processes, in document order, the order in which the kernel breaks a tie between two catchers of equal
  * precedence (CIB-INT-0010, `feature/propagation.ts` `best`). Identifier order made the identifiers pick the catcher,
  * which the rename-and-permute check over the witnesses
- * (`packages/differential/test/rename-permutation-invariance.test.ts`) found on `error-boundary-candidates`.
+ * (`packages/differential/test/rename-permutation-invariance.invariance-test.ts`) found on `error-boundary-candidates`.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";

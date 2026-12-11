@@ -114,7 +114,7 @@ occurrence, owned by no occurrence, holding no compensation handler, and no slot
 def EnteredFor (s : State) (base : MultiInstanceRun) (scope : ScopeOccurrenceId) : Prop :=
   scope ∈ Laws.State.scopeIds s ∧
     (∀ entry ∈ s.scopes, entry.id = scope → entry.parent = some base.scope ∧ entry.occurrence = none) ∧
-    (∀ other ∈ s.slots.compensation.runs, scope ∉ other.running.map (·.1)) ∧ Iteration.active scope ∉ base.instances
+    (∀ other ∈ s.slots.compensation.runs, scope ∉ other.running.keys) ∧ Iteration.active scope ∉ base.instances
 
 /-- The begin of `run`'s instance in the scope occurrence `scope`: an occurrence of the run's element that continues into
 its body and names no reservation (`MultiInstance.beginInstances`). -/

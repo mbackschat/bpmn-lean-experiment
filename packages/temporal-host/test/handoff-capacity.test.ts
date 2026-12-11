@@ -12,6 +12,7 @@ import type { CommandView, JsonValue, PopulationPort, Wire } from "../src/port.t
 const capacity = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
+const { noRecords } = await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
 const { canonicalBytes, chainCapacity } = capacity;
 
 type IngressState = import("../src/population.ts").IngressState<Wire>;
@@ -64,15 +65,14 @@ function inFlight(state: IngressState, entries: JsonValue): IngressState {
   const [item, ...queue] = state.queue;
   assert.ok(item !== undefined && item.kind === "emit");
   return { ...state, queue,
-    current: { item, ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0 } };
+    current: { item, ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0, summaries: [], named: null } };
 }
 
 const settled = (state: IngressState) => population.answer(silent, frame, state, { kind: "settled" }, 1_000);
 
-/** An ingress at rest of exactly `bytes`, held by one registration. */
+/** An ingress at rest of exactly `bytes`, held by its registry readings, which only a deployment changes. */
 function restingAt(bytes: number): IngressState {
-  const held = (pad: number): IngressState => ({ ...population.emptyIngress,
-    registrations: [{ workflowId: `W${"x".repeat(pad)}`, processInstanceId: "I", deploymentId: 1, revision: 1, addresses: [] }] });
+  const held = (pad: number): IngressState => ({ ...population.emptyIngress, readings: "x".repeat(pad) });
   const state = held(bytes - ingressBytes(held(0)));
   assert.equal(ingressBytes(state), bytes);
   return state;
@@ -87,7 +87,7 @@ test("an emit is accepted when it leaves exactly the answer reserve free, and on
   assert.equal(accepted(population.enqueueEmit(frame, fits, reference("x".repeat(pad)), [])), fits, "a repeated emit is one hand-off");
 });
 
-test("behind a deferred hand-off every later emit waits and every later command is refused, so none takes its room", () => {
+test("behind a deferred hand-off every later emit waits and every later command is refused until it drains, so none takes its room", () => {
   const base = restingAt(admissible - 5_000);
   const waiting = [reference("x".repeat(6_000))];
   assert.deepEqual(population.enqueueEmit(frame, base, waiting[0]!, []), { deferred: true });
@@ -95,7 +95,8 @@ test("behind a deferred hand-off every later emit waits and every later command 
   assert.deepEqual(population.enqueueEmit(frame, base, reference("small"), waiting), { deferred: true });
   assert.deepEqual(population.enqueueEmit(frame, base, waiting[0]!, waiting), { deferred: true }, "a waiting emit offered again keeps waiting");
   assert.ok("ticket" in population.enqueueCommand(frame, base, "c", "broadcast", {}, "d", []), "the command alone would fit");
-  assert.deepEqual(population.enqueueCommand(frame, base, "c", "broadcast", {}, "d", waiting), { refused: carry.ingressContinuationCode });
+  // The wait ends as the hand-offs drain, so its refusal has its own code, which a caller may retry (#142).
+  assert.deepEqual(population.enqueueCommand(frame, base, "c", "broadcast", {}, "d", waiting), { refused: population.handOffsWaitingCode });
 });
 
 test("waiting hand-offs are admitted in arrival order as room frees, the first that does not fit holding back the rest", () => {
@@ -165,7 +166,7 @@ test("while the ingress rolls over, an admission is refused once the whole carry
   const machinePort = port({ machineWire: (machine: Wire) => machine });
   const window: IngressState = { ...population.emptyIngress, tickets: 1, current: { item, ordinal: 0, atMs: 0, command: null, view: null,
     phase: { kind: "fanOut", machine: "m".repeat(300_000), budget: 1, finish: { kind: "emit" },
-      answer: { growth: 0, entries: 0, listBytes: 0, instanceIdBytes: 0 }, spent: false }, routes: [], reached: 0 } };
+      answer: { growth: 0, entries: 0, listBytes: 0 }, stop: null }, routes: [], reached: 0, summaries: [], named: null } };
   assert.notEqual(carry.fittedIngress(machinePort, frame, window), null, "the carry fits as the rollover begins");
   const command = { kind: "broadcast", payload: "p".repeat(50_000) };
   const fill = (admits: (candidate: IngressState) => boolean) => {
@@ -209,11 +210,15 @@ test("three repeats of a command whose answer filled the Query bound settle in o
 // inputs during the start. A refusal then answered the first, registered verdict and left the ordinal free, so the next
 // request would take it and find the started Workflow holding this program.
 test("a deployment the ingress no longer takes once its Workflow started is refused and still consumes its ordinal", () => {
-  const registry = port({ registerSummary: (_registry: readonly Wire[], _id: number, summary: Wire) => ({ summary, key: "k", versions: [] }) });
-  const candidate = { summary: "s".repeat(1_000), identifierBytes: 1 };
+  const registry = port({ emptyRegistry: null, currentOf: () => null, projectedRegistry: (readings: Wire) => readings,
+    registryRecords: () => [], readingsOf: (registry: Wire) => registry, registryReads: () => ({ keys: ["k"], names: [] }),
+    // The readings the ingress keeps grow with the summary, as a kernel registry would with a deployment.
+    registerSummary: (registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: `${String(registry)}${String(summary)}` }) });
+  const candidate = { summary: "s".repeat(1_000), identifierBytes: 1, identityBytes: 1 };
   const base = restingAt(admissible - 5_000);
-  const [first, deployed] = population.registerDeployment(registry, frame, base, "late", "d", candidate, 0);
-  assert.ok(first !== base && "deploymentId" in deployed, "the first evaluation registers it");
+  const first = population.registerDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0);
+  const deployed = first.answer;
+  assert.ok(first.state !== base && "deploymentId" in deployed, "the first evaluation registers it");
   // During the start, emits take the room the deployment needs.
   let filled = base;
   for (let index = 0; ; index += 1) {
@@ -222,15 +227,40 @@ test("a deployment the ingress no longer takes once its Workflow started is refu
     filled = offered.state;
   }
   const admits = () => true;
-  const [settled, answer] = population.startedDeployment(registry, frame, filled, "late", "d", candidate, 0, deployed.deploymentId, admits);
-  assert.deepEqual(answer, { refused: carry.ingressContinuationCode });
-  assert.equal(settled.deployments, deployed.deploymentId, "the started Workflow's ordinal is consumed");
-  assert.equal(population.deploymentOf(settled, "late"), null, "nothing was registered");
-  const [, next] = population.registerDeployment(registry, frame, { ...settled, queue: [] }, "next", "n", candidate, 0);
+  const settled = population.startedDeployment(registry, frame, filled, noRecords, "late", "d", candidate, 0, deployed.deploymentId, admits);
+  assert.deepEqual(settled.answer, { refused: carry.ingressContinuationCode });
+  assert.equal(settled.state.deployments, deployed.deploymentId, "the started Workflow's ordinal is consumed");
+  assert.deepEqual([settled.writes, settled.summary], [null, null], "nothing was registered or recorded");
+  assert.deepEqual(population.registeredDeploymentIds(settled.state), [], "the consumed ordinal names no deployment");
+  const next = population.registerDeployment(registry, frame, { ...settled.state, queue: [] }, noRecords, "next", "n", candidate, 0).answer;
   assert.ok("deploymentId" in next && next.deploymentId === deployed.deploymentId + 1, "the next request takes a fresh ordinal");
-  const rolling = population.startedDeployment(registry, frame, base, "late", "d", candidate, 0, deployed.deploymentId, () => false);
-  assert.deepEqual(rolling[1], { refused: carry.ingressContinuationCode }, "one the rolling Run could not carry is refused alike");
-  assert.equal(rolling[0].deployments, deployed.deploymentId);
-  const taken = population.startedDeployment(registry, frame, base, "late", "d", candidate, 0, deployed.deploymentId, admits);
-  assert.deepEqual(taken, [first, deployed], "one that still fits is registered as first answered");
+  const rolling = population.startedDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0, deployed.deploymentId, () => false);
+  assert.deepEqual(rolling.answer, { refused: carry.ingressContinuationCode }, "one the rolling Run could not carry is refused alike");
+  assert.equal(rolling.state.deployments, deployed.deploymentId);
+  const taken = population.startedDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0, deployed.deploymentId, admits);
+  assert.deepEqual(taken, first, "one that still fits is registered as first answered");
+});
+
+// The cold audit's finding 1: the ingress measured the key shards' room for the request's first evaluation, which the
+// ingress's own room had refused and which so left no writes, then applied a later evaluation's writes, which inputs
+// taken during the awaits had made fit: writes no shard measured. The writes it measures follow from the deployments it
+// holds alone, so they are the ones a later evaluation applies.
+test("a deployment's key writes measured while the ingress has no room are the ones it applies once room returns", () => {
+  const registry = port({ emptyRegistry: null, currentOf: () => null, projectedRegistry: (readings: Wire) => readings,
+    registryRecords: () => [], readingsOf: (registry: Wire) => registry, registryReads: () => ({ keys: ["k"], names: [] }),
+    registerSummary: (registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: `${String(registry)}${String(summary)}` }) });
+  const candidate = { summary: "s".repeat(1_000), identifierBytes: 1, identityBytes: 1 };
+  const base = restingAt(admissible - 5_000);
+  let filled = base;
+  for (let index = 0; ; index += 1) {
+    const offered = population.enqueueEmit(frame, filled, reference(commandId(index), chainId(index)), []);
+    if (!("state" in offered)) break;
+    filled = offered.state;
+  }
+  assert.equal(population.registerDeployment(registry, frame, filled, noRecords, "r", "d", candidate, 0).writes, null,
+    "with no room at rest the ingress refuses the request for now");
+  const measured = population.deploymentWrites(registry, filled, noRecords, "r", "d", candidate, 0);
+  const applied = population.registerDeployment(registry, frame, base, noRecords, "r", "d", candidate, 0).writes;
+  assert.notEqual(applied, null, "once the emits settle it takes the request");
+  assert.deepEqual(measured, applied);
 });

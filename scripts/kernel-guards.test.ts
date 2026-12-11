@@ -12,8 +12,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import {
-  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale,
-  stageBudgetFindings, stageBudgets, stealTicks, worstModule,
+  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale, typeScriptFindings,
+  kernelTestGroupFindings, stageBudgetFindings, stageBudgets, stealTicks, worstModule,
 } from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
 import { loadTree, repositoryRoot, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
@@ -596,6 +596,24 @@ test("the measured lane parses module timings, enforces its bounds and rejects a
   assert.match(buildFindings("clean", 1, 180, [])[0] ?? "", /read no module timings/u);
 });
 
+// Verify runs 48312965173 and 48339039922 read the kernel tests at 34.6 s and 60.6 s: runners of one image differ in speed.
+test("guard 15 holds the kernel tests to their bound in seconds on the reference runner, as it holds the Lean builds", () => {
+  assert.deepEqual(typeScriptFindings("kernel tests", 60.6, 60, 0.5), []);
+  assert.deepEqual(typeScriptFindings("kernel tests", 60.6, 60, 1.2), [
+    "G15 kernel tests: 72.7 s on the reference runner (60.6 s here), above the 60 s bound",
+  ]);
+  assert.deepEqual(typeScriptFindings("kernel tests", 61, 60), ["G15 kernel tests: 61.0 s, above the 60 s bound"]);
+});
+
+test("guard 15 times every kernel test file in exactly one group, and every group runs a file", () => {
+  assert.deepEqual(kernelTestGroupFindings(readdirSync(path.join(repositoryRoot, "packages/kernel/test"))), []);
+  assert.deepEqual(kernelTestGroupFindings(["a.test.ts", "b.capacity-test.ts", "lean-paired.ts"]), []);
+  assert.deepEqual(kernelTestGroupFindings(["a.test.ts", "b.capacity-test.ts", "c.slow-test.ts"]), [
+    "G15 packages/kernel/test/c.slow-test.ts: in 0 timed test groups, not 1",
+  ]);
+  assert.deepEqual(kernelTestGroupFindings(["a.test.ts"]), ["G23: no kernel test file is in the kernel capacity tests group (*.capacity-test.ts)"]);
+});
+
 test("the growth probe holds the copies' build to its bound per copy and its modules to guard 15's", () => {
   // 86afaddc5's copies cost (211.7 - 181.3) / 3 = 10.1 s each on the reference runner (hosted run 46871279475).
   const timings = [{ module: "Kernel.FeatureCopy2.Flow", seconds: 4 }];
@@ -609,8 +627,8 @@ test("the growth probe holds the copies' build to its bound per copy and its mod
 
 test("guard 15's clean-build bound is the open stage's baseline plus its approved budget, from a well-formed table", () => {
   assert.deepEqual(stageBudgetFindings(stageBudgets), []);
-  // The open row is K5a's: A2's 215 s plus 15 s, the owner's decision of 2026-12-09 (O-K5a-1).
-  assert.equal(cleanBuildBound(), 230);
+  // The open row is K5b's: K5a's 230 s plus 15 s, the owner's decision of 2026-12-10 (O-K5b-1).
+  assert.equal(cleanBuildBound(), 245);
   const [open] = stageBudgets;
   assert.ok(open !== undefined);
   const next = { ...open, stage: "K1", approved: "2026-12-20", baselineRun: 1, baselineSeconds: 190.4, budgetSeconds: 21.3 };

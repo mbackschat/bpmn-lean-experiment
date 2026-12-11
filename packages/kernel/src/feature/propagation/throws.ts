@@ -76,7 +76,7 @@ import {
   requested,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
+  EvaluationTag, clearInside, crossed, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
   type Ctx,
 } from "../../hooks.js";
 
@@ -91,7 +91,11 @@ export function throwLeave(payload: EventPayload): Leave {
   return assertNever(payload.placement);
 }
 
-/** The public identity of a trigger: the thrower's occurrence, as `origin` names it. */
+/**
+ * The public identity of a trigger: the thrower's occurrence, as `origin` names it. A thrower is a throw Event's
+ * occurrence or the Activity occurrence an effect's item waits for, each numbered under its element's own counter
+ * (`Laws.State.ItemRoles`), never a Multi-Instance body, which throws nothing itself.
+ */
 export function throwerRef(state: State, origin: Origin): OccurrenceName {
   return { processInstanceId: instanceOf(state, origin.scope), element: origin.element, activation: origin.activation };
 }
@@ -176,6 +180,8 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
               const result = evaluation.result;
               switch (result.tag) {
                 case ValueTag.String:
+                  // dynamic-only(capacity CIB-LIM-0142): the evaluated name is the run's data.
+                  if (!nameWithinBound(result.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
                   return committed({ tag: SignalAddressTag.Named, name: result.value });
                 case ValueTag.Null:
                   // dynamic-only(interpretation CIB-EXT-0040): the evaluated name is the run's data.
@@ -217,6 +223,7 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
  * exact there, under `orderInvariant` by its name (KD1's structural key, P09), which no schedule changes.
  */
 function ownReceivers(ctx: Ctx, state: State, address: SignalAddress): readonly OpenItem[] {
+  // Linear in the open items, once per throw: priced debt in docs/PLAN.md#k0-landing-ledger.
   const reached = orderedSelect(state.openItems, (item) => {
     const detail = openKindView(item.kind).signal;
     return detail !== null && signalAddressMatches(address, detail.address);
@@ -245,6 +252,12 @@ function thrownFiring(address: SignalAddress, variables: readonly Binding[]): Si
   return { trigger: { tag: DeliveryTriggerTag.Signal, address, reach: SignalReach.Broadcast }, payload: null, variables };
 }
 
+/**
+ * Lean's `throwSignal`: a Signal throw fires its receivers in the thrower's own State and hands the population its
+ * broadcast. Past a mark the input crossed (`crossed`) it is `unsupported`: CIB throws it in the input's command or in the
+ * crossed mark's job, which runs after that command, so which receivers exist when it is thrown depends on which side of
+ * the job each lies, and the branch schedule runs the crossed side first when it is declared first (CIB-LIM-0139).
+ */
 function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origin: Origin, occurrence: Occurrence, state: State): Outcome {
   const context = evalContext(state, ctx.program, occurrence.scope);
   const businessKey = ctxEvaluateBusinessKey(ctx, context, "signal-business-key-type", record.businessKey);
@@ -253,6 +266,8 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
   if (!variables.ok) return failedWith(variables.failure);
   const address = thrownAddress(ctx, context, record);
   if (!address.ok) return failedWith(address.failure);
+  // dynamic-only(mechanism CIB-LIM-0139): whether a closure crossed a boundary before the throw depends on the run's data and order
+  if (crossed(ctx.program, state)) return failed(FailureTag.Unsupported, "signal-after-async-boundary");
   const issuer = ctxRecordedIssuer(ctx, state, record.asynchronous);
   if (!issuer.ok) return failedWith(issuer.failure);
   let fired = state;
@@ -284,7 +299,9 @@ function throwMessage(ctx: Ctx, record: MessageThrow, occurrence: Occurrence, le
   if (!issuer.ok) return failedWith(issuer.failure);
   return committed(openItem(state, {
     tag: OpenKindTag.Effect,
-    detail: { protocol: record.binding.protocol, operation: record.binding.operation, arguments: [], failures: 0, send: null, issuer: issuer.value, retries: null },
+    detail: {
+      protocol: record.binding.protocol, operation: record.binding.operation, arguments: [], failures: 0, send: null, issuer: issuer.value, retries: null, dueMs: null,
+    },
   }, occurrence));
 }
 

@@ -190,12 +190,13 @@ theorem handlerFailure_of {hooks : Hooks} {propagation : Feature.Propagation.Pro
       Laws.Propagation.searchScopes_stops found role (by rw [fails]; nofun)⟩
   · rw [registered.failCompensation] at ran
     obtain ⟨owner, _, _, rest⟩ := Laws.Compensation.failCompensation_spec ran
+    obtain ⟨_, rest⟩ := rest
     obtain ⟨_, first, -, rest⟩ := rest
     obtain ⟨-, -, made⟩ := rest
     subst made
     rw [Laws.State.signal_eq]
     exact ⟨_, owner, Laws.State.allSignals_append _ _, rfl, rfl, (Laws.Compensation.Holds.of_holder? first).1,
-      (Laws.Compensation.Holds.of_holder? first).2, by simp, _,
+      Laws.Compensation.holds_iff_keys.mp (Laws.Compensation.Holds.of_holder? first).2, by simp, _,
       List.mem_cons_of_mem _ (List.mem_singleton.mpr rfl)⟩
   · refine ⟨fun _ _ _ _ _ _ _ _ found role read unhandled =>
       Laws.Propagation.searchScopes_context found role (Laws.Propagation.propagatesFromHandler_selected selected) read

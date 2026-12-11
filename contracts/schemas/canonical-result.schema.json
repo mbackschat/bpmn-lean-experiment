@@ -173,7 +173,7 @@
           }
         },
         "openWaits": {
-          "description": "Every open wait of the instance and its called instances. Producers emit them in canonical order: by id.processInstanceId, id.elementId (Unicode scalar order), id.activation, then detail.kind; comparisons sort both sides by that key.",
+          "description": "Every open wait of the instance and its called instances. Producers emit them in canonical order: by id.processInstanceId, id.elementId (Unicode scalar order), id.activation, id.role (absent first, then enumeration order), then detail.kind; comparisons sort both sides by that key.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/openWait"
@@ -727,6 +727,10 @@
           "items": {
             "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
           }
+        },
+        "messageName": {
+          "description": "Present exactly when the subscription resolved its Message name as it opened, under a profile whose Message names are addresses (CIB-LIM-0022), at most 255 characters (CIB-LIM-0142).",
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
         }
       }
     },
@@ -959,19 +963,75 @@
       }
     },
     "jobDetail": {
-      "description": "A job the kernel runs as an input of its own (AD8): only its due time is observed, as CIB exposes a job's due date.",
+      "description": "A job the kernel runs as an input of its own (AD8): its side of its element, an asyncAfter job's flow, and its due time, as CIB's job definition, handler configuration and due date expose them.",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "kind",
+        "phase",
+        "flow",
         "dueMs"
       ],
       "properties": {
         "kind": {
           "const": "job"
         },
+        "phase": {
+          "$ref": "#/$defs/jobPhase"
+        },
+        "flow": {
+          "$ref": "#/$defs/jobFlow"
+        },
         "dueMs": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/jobPhaseFlow"
+        }
+      ]
+    },
+    "jobPhase": {
+      "description": "Which side of its element a job stands on: before, in place of an arrival (asyncBefore), or after its completion (asyncAfter).",
+      "enum": [
+        "before",
+        "after"
+      ]
+    },
+    "jobFlow": {
+      "description": "The outgoing flow an asyncAfter job moves a token on; null for a before job, whose arrival flow CIB does not keep.",
+      "oneOf": [
+        {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "jobPhaseFlow": {
+      "description": "A before job publishes no flow; an after job publishes the flow it leaves by.",
+      "type": "object",
+      "if": {
+        "properties": {
+          "phase": {
+            "const": "before"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "flow": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "flow": {
+            "type": "string"
+          }
         }
       }
     },
@@ -1002,6 +1062,10 @@
         },
         "cancellable": {
           "type": "boolean"
+        },
+        "cause": {
+          "description": "Present exactly when the failed effect's host reported a message with its last failure, CIB's incident message, at most 666 UTF-16 code units (CIB-LIM-0171).",
+          "type": "string"
         }
       },
       "oneOf": [
@@ -1074,17 +1138,30 @@
       }
     },
     "incidentJob": {
-      "description": "The failed job an incident replaces (AD8): only its due time is observed.",
+      "description": "The failed job an incident replaces (AD8): what a job wait publishes of it.",
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "phase",
+        "flow",
         "dueMs"
       ],
       "properties": {
+        "phase": {
+          "$ref": "#/$defs/jobPhase"
+        },
+        "flow": {
+          "$ref": "#/$defs/jobFlow"
+        },
         "dueMs": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
         }
-      }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/jobPhaseFlow"
+        }
+      ]
     },
     "incidentTimer": {
       "description": "The Timer whose job failed (AD8): its due time and, for a cycle, its recurrence.",

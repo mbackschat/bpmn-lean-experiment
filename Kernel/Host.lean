@@ -82,7 +82,29 @@ structure CorrelatedChannel where
 structure Capabilities where
   starts : List StartCapability
   correlatedChannels : List CorrelatedChannel
+  jobDefinitions : List JobDefinitionKey
   relations : List String
+
+/-- The job definitions of the root process, in document order and per element its `asyncBefore` job, its `asyncAfter`
+job, then each Timer it declares, a boundary's under the boundary: every position where the kernel stands a job
+(`Element.jobBefore`, `Element.jobAfter`) and every Timer, whose due time is its job's. Which positions stand jobs is
+the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
+its own deployed definition. An Event Sub-Process's Timer start is published under the Event Sub-Process, which holds
+its start (`ScopeKind.eventSubProcess`). -/
+def jobDefinitions (program : Program) : List JobDefinitionKey :=
+  (program.elements.filter fun element => (program.processOf element.header).isNone).flatMap fun element =>
+    let job (id : ElementId) (kind : JobDefinitionKind) (subject : JobSubject := .element) : JobDefinitionKey :=
+      { element := (program.publicId id).value, subject, kind }
+    let timed (subscription : Subscription) : Bool := subscription.trigger.timer?.isSome
+    let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList ++
+      (element.scope?.bind fun (_, scope) => scope.kind.start?).toList
+    -- A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
+    let before := if element.bodyStanding then JobSubject.multiInstanceBody else .element
+    (if element.jobBefore then [job element.header.id .asyncBefore before] else []) ++
+      (if element.jobAfter then [job element.header.id .asyncAfter] else []) ++
+      ((own.filter timed).map fun _ => job element.header.id .timer) ++
+      (((element.envelope?.map (·.boundaries)).getD []).filter (timed ·.subscription) |>.map fun boundary =>
+        job boundary.id .timer)
 
 /-- `catches` grouped by channel, each channel once, in the order of its first catch. -/
 def byChannel (catches : List (MessageChannel × CorrelatedCatch)) : List CorrelatedChannel :=
@@ -109,7 +131,8 @@ def definitionCapabilities (program : Program) : Capabilities :=
     subscription.trigger.message?.bind fun trigger =>
       if trigger.correlation.isEmpty then none
       else some (trigger.channel, { element := program.publicId element, criteria := trigger.correlation })
-  { starts, correlatedChannels := byChannel correlated, relations := program.options.relations }
+  { starts, correlatedChannels := byChannel correlated, jobDefinitions := jobDefinitions program
+    relations := program.options.relations }
 
 /-- Each root start Event's public identifier with its own, in document order: a population receiver names a start by
 its public identifier, the start input it is started with by its own. -/
@@ -162,13 +185,22 @@ def publicKey (program : Program) (key : OccurrenceKey) : OccurrenceKey :=
 def publicName (program : Program) (name : OccurrenceName) : OccurrenceName :=
   { name with element := program.publicId name.element }
 
+/-- Whether publication carries a journal fact of the occurrence `key`: its element publishes occurrences
+(`Program.publishesOccurrences`, the observation contract's Link exception) and its role is published
+(`ActivationRole.published`: a job's anchor stands for no activity instance, as CIB's job has none, DECISIONS-J item 7).
+The one decision of every filter of the published journal. -/
+def publicFact (program : Program) (key : OccurrenceKey) : Bool :=
+  program.publishesOccurrences key.element && key.role.published
+
 def publicTransition (program : Program) (transition : Transition) : Transition :=
   { transition with
     element := transition.element.map program.publicId
-    started := transition.started.map fun fact => { fact with occurrence := publicKey program fact.occurrence }
+    started := transition.started.map fun fact =>
+      { fact with occurrence := publicKey program fact.occurrence, parent := fact.parent.map (publicKey program) }
     ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal)
     ready := transition.ready.map (publicKey program)
-    activated := (transition.activated.filter (program.publishesOccurrences ·.element)).map (publicKey program) }
+    activated := (transition.activated.filter (publicFact program)).map (publicKey program)
+    instances := transition.instances.map fun fact => { fact with caller := fact.caller.map (publicKey program) } }
 
 def publicFailure (program : Program) (failure : InstanceFailure) : InstanceFailure :=
   { failure with
@@ -185,25 +217,50 @@ def currentInputs (state : State) (item : OpenItem) (view : WaitView) : WaitView
     let own := state.ownVariables (state.ownScope item.id.occurrence item.scope)
     { view with userTask := some { task with inputs := task.inputs.flatMap fun (name, _) => own.filter (·.1 == name) } }
 
-/-- The called definition of each process instance by its root scope occurrence, the first instance with a root winning
-as a search of `FeatureSlots.instances` would: built once per view, so an open wait looks its definition up by key. -/
+/-- The called definition of each process instance by its root scope occurrence (`FeatureSlots.instances`). -/
 def definitionsByRoot (state : State) : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare :=
-  state.slots.instances.foldl (fun byRoot data => byRoot.insertIfNew data.root data.definition) ∅
+  state.slots.instances.map fun _ data => data.definition
+
+/-- A flow's identifier as its author wrote it, read against `element`, an element of its process. A copy of another
+deployment's process renames its flows as its elements, `<id>@<deploymentId>` (`Admission.Data.origin`; `carriedId` in
+`packages/bpmn-source/src/kernel-reader/assembly.ts`), so the suffix the element's identifier carries past its authored
+one is dropped. Flows of two copies cannot collide: admission refuses a repeated flow identifier anywhere in the
+program (`il.reference`, `Admission.Flow.references`), so only their published, authored identifiers coincide, as their
+elements' do. -/
+def publicFlow (program : Program) (element : ElementId) (flow : FlowId) : FlowId :=
+  match program.element? element with
+  | none => flow
+  | some found =>
+    let id := found.header.id.value.toList
+    let source := found.header.origin.sourceId.toList
+    let suffix := id.drop source.length
+    let chars := flow.value.toList
+    if source.isPrefixOf id && !suffix.isEmpty && suffix.isSuffixOf chars then
+      ⟨String.ofList (chars.take (chars.length - suffix.length))⟩
+    else flow
+
+/-- A job wait's view with its phase's flow as its author wrote it (`publicFlow`), as `publicRef` publishes its element. -/
+def publicJob (program : Program) (element : ElementId) (view : WaitView) : WaitView :=
+  { view with job := view.job.map fun job => { job with phase :=
+      match job.phase with
+      | .before incoming => .before (publicFlow program element incoming)
+      | .after flow => .after (publicFlow program element flow) } }
 
 def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
     (item : OpenItem) : OpenWait :=
   { id := publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
-                              activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0 }
+                              activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
+                              role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
     definition := (definitions.get? (state.instanceRoot item.scope)).join
-    view := currentInputs state item item.kind.view }
+    view := publicJob program item.element (currentInputs state item item.kind.view) }
 
-/-- The journal as published: no start or end of an occurrence its element does not publish (`Program.publishesOccurrences`,
-the observation contract's Link exception), and no transition acting on such an element once nothing is left in it. -/
+/-- The journal as published: no fact of an occurrence publication does not carry (`publicFact`), and no transition
+acting on an element that publishes no occurrences once nothing is left in it. -/
 def publicJournal (program : Program) (journal : List Transition) : List Transition :=
   journal.filterMap fun transition =>
-    let started := transition.started.filter (program.publishesOccurrences ·.occurrence.element)
-    let ended := transition.ended.filter (program.publishesOccurrences ·.1.element)
-    let ready := transition.ready.filter (program.publishesOccurrences ·.element)
+    let started := transition.started.filter (publicFact program ·.occurrence)
+    let ended := transition.ended.filter (publicFact program ·.1)
+    let ready := transition.ready.filter (publicFact program)
     if transition.element.all program.publishesOccurrences || !started.isEmpty || !ended.isEmpty || !ready.isEmpty then
       some (publicTransition program { transition with started, ended, ready })
     else none

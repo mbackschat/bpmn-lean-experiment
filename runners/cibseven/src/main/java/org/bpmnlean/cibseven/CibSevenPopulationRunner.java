@@ -58,6 +58,7 @@ final class CibSevenPopulationRunner {
   private final CibSevenPopulationCommands commands;
   /** Engine identifier to public identifier of every root instance, in start order. */
   private final Map<String, String> roots = new LinkedHashMap<>();
+  private final CibSevenJobRuns jobRuns;
 
   CibSevenPopulationRunner(
       ProcessEngine engine,
@@ -70,11 +71,13 @@ final class CibSevenPopulationRunner {
     this.registry = new CibSevenPopulationRegistry(engine);
     this.projector =
         new CibSevenStateProjector(engine, logicalEpoch, false, false, effectBindings, registry::calledDefinition);
-    this.starts = new CibSevenStarts(engine, logicalEpoch);
+    this.jobRuns = new CibSevenJobRuns(engine);
+    this.starts = new CibSevenStarts(engine, jobRuns, logicalEpoch);
     this.executor = new CibSevenCommandExecutor(
-        engine, projector, effects, CibEffectExecutionSchedule.PLAIN_SUCCESS, new Options(null), logicalEpoch);
+        engine, jobRuns, projector, effects, CibEffectExecutionSchedule.PLAIN_SUCCESS, new Options(null), logicalEpoch);
     this.cascades = new CibSevenCascades(engine, registry, projector, roots);
-    this.commands = new CibSevenPopulationCommands(engine, registry, projector, starts, cascades, logicalEpoch, roots);
+    this.commands =
+        new CibSevenPopulationCommands(engine, jobRuns, registry, projector, starts, cascades, logicalEpoch, roots);
   }
 
   /** Every CIB deployment the run made, for cleanup, also after a harness failure. */
@@ -114,6 +117,7 @@ final class CibSevenPopulationRunner {
       var at = step.at() == null ? clock : step.at();
       clock = at;
       setClock(at);
+      jobRuns.beginInput();
       var before = starts.rootInstances();
       var activities = cascades.activities();
       switch (step) {
@@ -135,6 +139,8 @@ final class CibSevenPopulationRunner {
           adopt(before, activities, answer.started(), command.commandId());
         }
       }
+      // A step's command releases the jobs of the marks the kernel crosses inside it (CIB-LIM-0139).
+      roots.forEach(executor::releaseCrossed);
       numberActivations();
     }
     if (starts.rootInstances().size() != roots.size()) {

@@ -30,7 +30,10 @@ test("a committed input's journal becomes consecutive revisions with role = caus
     fromRevision: 0,
     throughRevision: 3,
     transitions: [
-      { revision: 1, started: views.effectOpen.journal[0]!.started, ended: views.effectOpen.journal[0]!.ended },
+      {
+        revision: 1, started: views.effectOpen.journal[0]!.started, ended: views.effectOpen.journal[0]!.ended,
+        instances: views.effectOpen.journal[0]!.instances,
+      },
       { revision: 3, started: views.effectOpen.journal[2]!.started, ended: [] },
     ],
   }]);
@@ -41,11 +44,11 @@ test("a held occurrence's Ready list is carried into its occurrence transition, 
   const task = { processInstanceId: views.instance, elementId: "Task_Probe", activation: 1, role: "element" };
   const earlier = { ...task, activation: 2 };
   const log = publication.appendJournal(publication.openLog(publication.initialCursor), "start", [
-    { cause: { kind: "input", input: "start" }, element: "Task_Probe", started: [{ occurrence: task, sourceType: "userTask" }], ended: [], ready: [task] },
+    { cause: { kind: "input", input: "start" }, element: "Task_Probe", started: [{ occurrence: task, parent: null, sourceType: "userTask" }], ended: [], ready: [task] },
     { cause: { kind: "signal", signal: "armScope" }, element: null, started: [], ended: [], ready: [earlier] },
   ]);
   assert.deepEqual(log.occurrences[0]!.transitions, [
-    { revision: 1, started: [{ occurrence: task, sourceType: "userTask" }], ended: [], ready: [task] },
+    { revision: 1, started: [{ occurrence: task, parent: null, sourceType: "userTask" }], ended: [], ready: [task] },
     { revision: 2, started: [], ended: [], ready: [earlier] },
   ]);
 });
@@ -57,6 +60,21 @@ test("a released occurrence's activated list is carried into its occurrence tran
     { cause: { kind: "signal", signal: "release" }, element: "Task_Probe", started: [], ended: [], activated: [task] },
   ]);
   assert.deepEqual(log.occurrences[0]!.transitions, [{ revision: 2, started: [], ended: [], activated: [task] }]);
+});
+
+test("a micro-step that begins a process instance publishes its record, even when it starts no occurrence (S13)", () => {
+  const call = { processInstanceId: views.instance, elementId: "Call", activation: 1, role: "element" };
+  const record = {
+    processInstanceId: "call:1:Instance_1:1:Call:1",
+    definition: { key: "Called", namespace: null, version: null, versionTag: null, deployment: null, tenant: null, sourceSha256: null },
+    businessKey: "B-1",
+    caller: call,
+  };
+  const log = publication.appendJournal(publication.openLog(publication.initialCursor), "enter", [
+    { cause: { kind: "input", input: "command" }, element: null, started: [], ended: [] },
+    { cause: { kind: "signal", signal: "armScope" }, element: null, started: [], ended: [], instances: [record] },
+  ]);
+  assert.deepEqual(log.occurrences[0]!.transitions, [{ revision: 2, started: [], ended: [], instances: [record] }]);
 });
 
 test("an element that began in an earlier input keeps the source type its start recorded", () => {

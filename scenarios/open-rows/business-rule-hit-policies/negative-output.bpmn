@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_NegativeOutput" targetNamespace="urn:bpmn-lean:scenarios:business-rule-hit-policies:negative-output">
+  <process id="Process_NegativeOutput" name="One Business Rule Task writing a negative Integer" isExecutable="true">
+    <startEvent id="ApplicantReceived" name="Applicant received" />
+    <businessRuleTask id="MinusOne" name="minusOne" camunda:decisionRef="minusOne"
+                      camunda:mapDecisionResult="singleEntry" camunda:resultVariable="result" />
+    <userTask id="Inspect" name="Inspect result" />
+    <endEvent id="ApplicantClosed" name="Applicant closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="ApplicantReceived" targetRef="MinusOne" />
+    <sequenceFlow id="Flow_Decided" sourceRef="MinusOne" targetRef="Inspect" />
+    <sequenceFlow id="Flow_Inspected" sourceRef="Inspect" targetRef="ApplicantClosed" />
+  </process>
+</definitions>

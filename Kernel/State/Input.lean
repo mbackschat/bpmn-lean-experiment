@@ -15,20 +15,24 @@ public section
 
 namespace Kernel
 
-/-- The public identity of an occurrence: its process instance, the element and its activation number. -/
+/-- The public identity of an occurrence: its process instance, the element, its activation number and the counter
+that numbered it, so a Multi-Instance body and its first instance, which share element and activation, stay apart. -/
 structure OccurrenceRef where
   processInstanceId : String
   element : ElementId
   activation : Nat
+  role : ActivationRole
   deriving DecidableEq
 
 /-- The public identity of the occurrence `name` names in a committed state, whose names are its identifiers. -/
 def OccurrenceName.toRef (name : OccurrenceName) : OccurrenceRef :=
-  { processInstanceId := name.processInstanceId.text, element := name.element, activation := name.activation.number }
+  { processInstanceId := name.processInstanceId.text, element := name.element, activation := name.activation.number
+    role := name.role }
 
 /-- The name of the occurrence a public identity names in a committed state. -/
 def OccurrenceRef.toName (ref : OccurrenceRef) : OccurrenceName :=
-  { processInstanceId := .named ref.processInstanceId, element := ref.element, activation := .committed ref.activation }
+  { processInstanceId := .named ref.processInstanceId, element := ref.element, activation := .committed ref.activation
+    role := ref.role }
 
 inductive StartTrigger where
   -- guard-exception(3): the start input's own statement of how it fired, not a second dispatch over `Trigger`.
@@ -72,13 +76,18 @@ structure CorrelationMatch where
 
 /-- A Message or Signal delivered to the subscription `occurrence` names. `variables` are the delivery's own variables
 beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `Kernel.Step` rejects a non-empty list
-(`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.installs`. -/
+(`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.installs`. CIB's three variable
+targets are three lists, since one correlation may set all three (`EventHandlerImpl.java:56-70`): `variables` outward
+from the receiving execution, `localVariables` on it, and `triggeredScopeVariables` on the scope the firing triggers;
+the last two are refused until H3 (`Feature.Subscriptions.delivered`). -/
 structure DeliveryInput where
   occurrence : OccurrenceRef
   trigger : DeliveryTrigger
   correlation : List CorrelationMatch := []
   payload : Option Value := none
   variables : List (String × Value) := []
+  localVariables : List (String × Value) := []
+  triggeredScopeVariables : List (String × Value) := []
   /-- The input's logical time (`Input.atMs`). -/
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
@@ -116,16 +125,37 @@ structure StartInput where
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
 one. A retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry
-and no due date are accepted (`Step.command`), since the kernel holds no job's retry count or due date (AD8). -/
+and no due date are accepted (`Step.command`), since the kernel holds no job's retry count or due date (AD8).
+
+A variable command's `isLocal` is CIB's `setVariablesLocal`/`removeVariablesLocal` (`AbstractVariableScope.java:327-345`
+is the non-local search): a local write targets the addressed occurrence's own scope occurrence, never a per-path frame.
+`raiseError` and `raiseEscalation` are CIB's `TaskService.handleBpmnError`/`handleEscalation` on a User Task, which set
+`variables` on the task's execution and then throw from it (`TaskEntity.java:1771-1805`). `Step.command` refuses every
+form but a current one until its stage (H3).
+
+`suspend` and `activate` are CIB's suspension of a process instance or a job and its reverse
+(`RuntimeService#suspendProcessInstanceById`, `ManagementService#suspendJobById`), which `SuspensionState` records;
+`Step.command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
   | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)
   | cancelIncidentProcess (generation : Nat)
-  | setVariables (values : List (String × Value))
-  | removeVariables (names : List String)
+  | setVariables (values : List (String × Value)) (isLocal : Bool := false)
+  | removeVariables (names : List String) (isLocal : Bool := false)
+  | raiseError (code : String) (message : Option String) (variables : List (String × Value))
+  | raiseEscalation (code : String) (variables : List (String × Value))
+  | suspend
+  | activate
+
+/-- What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
+occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands
+act on an instance, and `Step.command` refuses that form until its stage; every other action names an occurrence. -/
+inductive CommandSubject where
+  | processInstance (processInstanceId : String)
+  | occurrence (ref : OccurrenceRef)
 
 structure CommandInput where
-  occurrence : OccurrenceRef
+  subject : CommandSubject
   action : CommandAction
   /-- The input's logical time (`Input.atMs`). -/
   atMs : Option Nat := none

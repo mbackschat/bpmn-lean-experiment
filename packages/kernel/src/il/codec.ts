@@ -30,6 +30,11 @@ import {
   CycleDialect,
   DeploymentFactKind,
   ImplementationFamily,
+  JobDefinitionKind,
+  JobSubject,
+  type JobDefinitionKey,
+  type JobPriorityOverride,
+  type Priorities,
   ExtensionForm,
   DecisionResultMapping,
   DeliveryVariables,
@@ -138,6 +143,7 @@ import {
   type ParameterScript,
   type MappingSource,
   type VariableCopy,
+  type DataStoreRef,
   type ItemDecl,
   type ItemRef,
   type MultiInstance,
@@ -296,7 +302,9 @@ const timerSchedule = inductive<TimerSchedule>("TimerSchedule", {
   [TimerScheduleTag.Cycle]: { value: valueSource, dialect: members("CycleDialect", CycleDialect) },
 });
 
-const correlationCriterion = struct<CorrelationCriterion>("CorrelationCriterion", { key: string, value: expression });
+const correlationCriterion = struct<CorrelationCriterion>("CorrelationCriterion", {
+  key: string, keyProperties: list(string), property: string, value: expression,
+});
 
 const itemRef = struct<ItemRef>("ItemRef", { id: string, isCollection: bool });
 
@@ -309,8 +317,11 @@ const messageTrigger = struct<MessageTrigger>("MessageTrigger", {
   itemRef: option(itemRef),
 });
 
+const dataStoreRef = struct<DataStoreRef>("DataStoreRef", { store: option(string) });
+
 const itemDecl = struct<ItemDecl>("ItemDecl", {
   id: string, name: option(string), itemRef: option(itemRef), collection: option(bool), unboundReference: bool, unassociated: bool,
+  dataStore: option(dataStoreRef),
 });
 
 const qName = struct<QName>("QName", { namespace: option(string), localName: string });
@@ -340,6 +351,12 @@ const subscription = struct<Subscription>("Subscription", {
   dataOutputs: list(itemDecl),
 });
 
+const priorities = struct<Priorities>("Priorities", { job: option(valueSource), task: option(valueSource) });
+
+const jobDefinitionKey = struct<JobDefinitionKey>("JobDefinitionKey", {
+  element: string, subject: members("JobSubject", JobSubject), kind: members("JobDefinitionKind", JobDefinitionKind),
+});
+
 const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
   asyncBefore: bool,
   asyncAfter: bool,
@@ -347,6 +364,7 @@ const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
   retryCycles: list(string),
   inputs: list(mapping),
   outputs: list(mapping),
+  priorities,
 });
 
 const boundary = struct<Boundary>("Boundary", {
@@ -367,6 +385,8 @@ const throwRecord = inductive<Throw>("Throw", {
   [ThrowTag.Message]: {
     payload: struct<MessageThrow>("MessageThrow", {
       binding: option(effectBinding),
+      messageRef: option(string),
+      operationRef: option(string),
       keyed: bool,
       delegateRoot: option(string),
       fields: list(fieldInjection),
@@ -404,6 +424,15 @@ const callBinding = inductive<CallBinding>("CallBinding", {
 const formRef = struct<FormRef>("FormRef", { key: string, binding: option(string), version: option(string) });
 const formMetadata = struct<FormMetadata>("FormMetadata", { key: option(valueSource), fields: list(pair(string, string)), ref: option(formRef) });
 
+const declaredImplementation = struct("DeclaredImplementation", {
+  family: members("ImplementationFamily", ImplementationFamily),
+  text: string,
+  topic: option(valueSource),
+  errorDefinitions: list(struct("ExternalErrorDefinition", {
+    errorRef: option(string), code: option(string), expression: option(expression), codeVariable: option(string), messageVariable: option(string),
+  })),
+});
+
 const work = inductive<Work>("Work", {
   [WorkTag.None]: {},
   [WorkTag.Manual]: {},
@@ -428,9 +457,7 @@ const work = inductive<Work>("Work", {
       protocol: string,
       operation: string,
       keyed: bool,
-      declared: option(struct("DeclaredImplementation", {
-        family: members("ImplementationFamily", ImplementationFamily), text: string,
-      })),
+      declared: option(declaredImplementation),
       delegateRoot: option(string),
       resultVariable: option(string),
       fields: list(fieldInjection),
@@ -441,7 +468,9 @@ const work = inductive<Work>("Work", {
   [WorkTag.Send]: {
     payload: struct("SendWork", {
       binding: effectBinding,
+      declared: option(declaredImplementation),
       delegateRoot: option(string),
+      resultVariable: option(string),
       fields: list(fieldInjection),
       recipient: option(valueSource),
       correlation: list(correlationCriterion),
@@ -529,6 +558,7 @@ const envelope = struct<Envelope>("Envelope", {
   exclusive: option(bool),
   retryCycles: list(string),
   standardLoop: option(standardLoop),
+  priorities,
 });
 
 const transactionMethod = inductive<TransactionMethod>("TransactionMethod", {
@@ -626,7 +656,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   scopeChainSubmissionBytes: option(nat),
   bounds: struct<Bounds>("Bounds", {
     containerLevels: nat, containerMembers: nat, valueNodes: nat, canonicalBytes: nat, textBytes: nat, instanceIdentityBytes: nat,
-    scriptAnswers: nat,
+    scriptAnswers: nat, closureSteps: nat, closureWork: nat,
   }),
   undeclaredWrite: members("UndeclaredWrite", UndeclaredWrite),
   errorPathOutputs: members("ErrorPathOutputs", ErrorPathOutputs),
@@ -688,6 +718,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   initiator: members("Initiator", Initiator),
   structuredParameters: members("StructuredParameters", StructuredParameters),
   defaultRetryCycle: option(string),
+  defaultJobRetries: nat,
   inertExtensions: list(struct("InertExtension", { name: qName, form: members("ExtensionForm", ExtensionForm), readOn: list(string) })),
 });
 
@@ -706,14 +737,18 @@ const program = struct<Program>("Program", {
     variables: list(string),
     executable: bool,
     declarations: list(itemDecl),
+    priorities,
   })),
   executable: bool,
   decisionResources: list(decisionResource),
+  scriptResources: list(struct("ScriptResource", { name: string, sourceSha256: string, text: string })),
   retainedExtensions: list(struct("RetainedExtension", {
     name: qName, elementType: string, element: string, form: members("ExtensionForm", ExtensionForm),
   })),
   declarations: list(itemDecl),
   deploymentFacts: list(struct("DeploymentFact", { kind: members("DeploymentFactKind", DeploymentFactKind), element: option(string) })),
+  priorities,
+  jobPriorityOverrides: list(struct<JobPriorityOverride>("JobPriorityOverride", { definition: jobDefinitionKey, priority: string })),
 });
 
 /** A kernel IL program, strictly (`Kernel.Codec.programFromJson`). */
@@ -723,6 +758,11 @@ export function decodeProgram(json: unknown): Decoded<Program> {
 
 export function encodeProgram(value: Program): JsonValue {
   return program.encode(value);
+}
+
+/** A job definition's key, strictly (Lean's derived `FromJson JobDefinitionKey`), as a population command names it. */
+export function decodeJobDefinitionKey(json: unknown): Decoded<JobDefinitionKey> {
+  return strictly(jobDefinitionKey.decode, jobDefinitionKey.encode, json);
 }
 
 /** An IL expression, strictly (`Codec.strictly` over Lean's derived `FromJson Expression`). */

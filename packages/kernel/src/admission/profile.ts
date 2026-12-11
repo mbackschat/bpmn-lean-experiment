@@ -42,13 +42,16 @@ export interface Reach {
   readonly errorExit: boolean;
   /** A Multi-Instance Task or Call with a compensation handler. */
   readonly loopedHandler: boolean;
+  /** The profile's `defaultRetryCycle` is outside what the kernel reads (`retryCycleAdmitted`). */
+  readonly defaultRetryCycleOutside: boolean;
 }
 
 /**
  * For a program with a Multi-Instance loop, the option combinations that would read a loop expression under two engines
- * at once: JUEL without CIB's counters or its input failure, and Simple Boolean with CIB's counters. A sequential
- * re-read with aggregated outputs is refused too: BPMN 2.0.2 §13.3.7 aggregates the output collection in the form of an
- * input collection read once, which a re-read no longer gives.
+ * at once: JUEL without CIB's counters or its input failure, CIB's counters beside the standards count, which exceeds
+ * the Java `int` each counter is, and Simple Boolean with CIB's counters. A sequential re-read with aggregated outputs is
+ * refused too: BPMN 2.0.2 §13.3.7 aggregates the output collection in the form of an input collection read once, which
+ * a re-read no longer gives.
  */
 function multiInstance(loops: boolean, selected: ProfileOptions): string | null {
   if (!loops) return null;
@@ -59,6 +62,7 @@ function multiInstance(loops: boolean, selected: ProfileOptions): string | null 
   if (selected.evaluator === Evaluator.Juel) {
     if (selected.multiInstanceCounters === MultiInstanceCounters.None) return "profile.multiInstanceCounters.none";
     if (selected.multiInstanceInputFailure === MultiInstanceInputFailure.Hold) return "profile.multiInstanceInputFailure.hold";
+    if (selected.multiInstanceCount === MultiInstanceCount.Integer) return "profile.multiInstanceCount.integer";
     return null;
   }
   return selected.multiInstanceCounters === MultiInstanceCounters.CibLocals ? "profile.multiInstanceCounters.cibLocals" : null;
@@ -175,7 +179,7 @@ export function options(reach: Reach, selected: ProfileOptions): string | null {
   if (selected.timerZone !== null) return "profile.timerZone";
   if (reach.abnormalScope && selected.abnormalScopeEnd === AbnormalScopeEnd.WithoutOutflow) return "profile.abnormalScopeEnd.withoutOutflow";
   if (selected.handlerEscalation === HandlerEscalation.ReentersHandler) return "profile.handlerEscalation.reentersHandler";
-  if (selected.defaultRetryCycle !== null) return "profile.defaultRetryCycle";
+  if (reach.defaultRetryCycleOutside) return "profile.defaultRetryCycle";
   const loops = multiInstance(reach.loops, selected);
   if (loops !== null) return loops;
   return orderDependent(selected);

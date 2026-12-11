@@ -29,7 +29,7 @@ def typeRef : TypeRef → Option String
   | .string => none
   | .integer => none
   | .boolean => none
-  | .double | .foreign _ => some "decision.typeRef"
+  | .double | .long | .date | .foreign _ => some "decision.typeRef"
 
 /-- A literal a test of an input with `typeRef` may name (item 3): numbers under `integer`, Strings under `string`,
 `true` and `false` under `boolean`, `null` under every one. -/
@@ -40,19 +40,19 @@ def testLiteral (typeRef : TypeRef) : FeelLiteral → Option String
     | .integer => if portableNumber coefficient scale then none else some "decision.number"
     | .string => some "decision.testKind"
     | .boolean => some "decision.testKind"
-    | .double | .foreign _ => some "decision.typeRef"
+    | .double | .long | .date | .foreign _ => some "decision.typeRef"
   | .string _ =>
     match typeRef with
     | .string => none
     | .integer => some "decision.testKind"
     | .boolean => some "decision.testKind"
-    | .double | .foreign _ => some "decision.typeRef"
+    | .double | .long | .date | .foreign _ => some "decision.typeRef"
   | .bool _ =>
     match typeRef with
     | .boolean => none
     | .integer => some "decision.testKind"
     | .string => some "decision.testKind"
-    | .double | .foreign _ => some "decision.typeRef"
+    | .double | .long | .date | .foreign _ => some "decision.typeRef"
 
 /-- A number bound, the only one a comparison or an interval has in the grammar; under `integer` only. -/
 def bound (typeRef : TypeRef) : FeelLiteral → Option String
@@ -71,23 +71,36 @@ def inputEntry (typeRef : TypeRef) : InputEntry → Option String
   | .tests list => (list.first :: list.rest).findSome? (unaryTest typeRef)
   | .foreign _ => some "decision.feel"
 
+/-- A literal whose written value its text decides lies in the value domain (CIB-LIM-0140): a String written as text is
+at most `textBytes` long, and a text `integer` converts is not negative. -/
+def textOutput (bounds : Bounds) (typeRef : Option TypeRef) (text : String) : Option String :=
+  match typeRef with
+  | none | some .string => if text.utf8ByteSize > bounds.textBytes then some "decision.textTooLong" else none
+  | some .integer =>
+    match parseJavaInt? text with
+    | some value => if value < 0 then some "decision.negativeInteger" else none
+    | none => none
+  | some .boolean | some .double | some .long | some .date | some (.foreign _) => none
+
 /-- An output entry is a non-blank literal; a number is an `int` and only under `integer` or `string`, since CIB holds
-an untyped number as a `Long` or `Double` and `boolean` refuses every number (item 3). -/
-def outputEntry (typeRef : Option TypeRef) : OutputEntry → Option String
+an untyped number as a `Long` or `Double` and `boolean` refuses every number (item 3); under `integer` it is not
+negative, since a negative Integer lies outside the value domain until A3 (CIB-LIM-0140), a forward-compatible
+restriction. -/
+def outputEntry (bounds : Bounds) (typeRef : Option TypeRef) : OutputEntry → Option String
   | .blank => some "decision.blankOutput"
   | .foreign _ => some "decision.feel"
   | .literal (.number coefficient scale) =>
     if scale != 0 || !withinJavaInt coefficient then some "decision.number"
     else
       match typeRef with
-      | some .integer => none
+      | some .integer => if coefficient < 0 then some "decision.negativeInteger" else none
       | some .string => none
       | some .boolean => some "decision.number"
-      | some .double | some (.foreign _) => some "decision.typeRef"
+      | some .double | some .long | some .date | some (.foreign _) => some "decision.typeRef"
       | none => some "decision.number"
   | .literal .null => none
   | .literal (.bool _) => none
-  | .literal (.string _) => none
+  | .literal (.string text) => textOutput bounds typeRef text
 
 def input (entry : DecisionInput) : Option String :=
   match entry.expression, entry.typeRef with
@@ -104,11 +117,11 @@ def declaredOutputs (declared : List DecisionOutput) : Option String :=
 
 /-- CIB refuses a rule whose entries do not match the table's inputs and outputs one to one at deployment
 (`DefaultDmnTransform`), as the DMN 1.3 XSD's cardinalities do within the declared types. -/
-def rule (table : DecisionTable) (entry : DecisionRule) : Option String :=
+def rule (bounds : Bounds) (table : DecisionTable) (entry : DecisionRule) : Option String :=
   if entry.inputs.length != table.inputs.length || entry.outputs.length != table.outputs.length then some "decision.schema"
   else
     ((table.inputs.zip entry.inputs).findSome? fun (declared, test) => declared.typeRef.bind fun ref => inputEntry ref test) <|>
-      ((table.outputs.zip entry.outputs).findSome? fun (declared, value) => outputEntry declared.typeRef value)
+      ((table.outputs.zip entry.outputs).findSome? fun (declared, value) => outputEntry bounds declared.typeRef value)
 
 /-- PRIORITY and OUTPUT ORDER have no CIB handler and an aggregator is not selected (`DefaultHitPolicyHandlerRegistry
 .java:34-42`). -/
@@ -124,23 +137,24 @@ def hitPolicy (table : DecisionTable) : Option String :=
     | .priority => some "decision.hitPolicy"
     | .outputOrder => some "decision.hitPolicy"
 
-def decision (entry : Decision) : Option String :=
+def decision (bounds : Bounds) (entry : Decision) : Option String :=
   if !entry.requires.isEmpty then some "decision.requirements"
   else
     match entry.logic with
     | .foreign _ => some "decision.logic"
+    | .literalExpression _ => some "decision.literalExpression"
     | .table table =>
-      hitPolicy table <|> table.inputs.findSome? input <|> declaredOutputs table.outputs <|> table.rules.findSome? (rule table)
+      hitPolicy table <|> table.inputs.findSome? input <|> declaredOutputs table.outputs <|> table.rules.findSome? (rule bounds table)
 
-def resource (entry : DecisionResource) : Option String :=
+def resource (bounds : Bounds) (entry : DecisionResource) : Option String :=
   if entry.«namespace» != dmn13 then some "decision.namespace"
   else if entry.expressionLanguage.any (· != feel13) then some "decision.expressionLanguage"
-  else entry.decisions.findSome? decision
+  else entry.decisions.findSome? (decision bounds)
 
 /-- Every resource the program carries, whole, and decision ids unique across them. -/
 def resources (program : Program) : Option String :=
   let ids := (program.decisionResources.flatMap (·.decisions)).map (·.id)
-  program.decisionResources.findSome? resource <|>
+  program.decisionResources.findSome? (resource program.options.bounds) <|>
     (if ids.eraseDups.length != ids.length then some "decision.duplicateId" else none)
 
 /-- Item 1: a profile that selects decision tables (CIB-EXT-0032), since BPMN 2.0.2 §10.3.3 leaves a Business Rule

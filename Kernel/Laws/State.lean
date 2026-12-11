@@ -296,6 +296,12 @@ theorem ownedBy_eq {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (
   rw [State.ownedBy, ownedIn_eq indexed, scopes_eq, scopeList_eq]
   rfl
 
+/-- An occurrence the owner index lists as owning nothing owns no scope occurrence, wherever the index indexes them. -/
+theorem ownedBy_nil {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) {owner : OccurrenceId}
+    (listed : s.ownedBy owner = []) : ∀ scope ∈ s.scopes, scope.occurrence ≠ some owner := fun scope member same => by
+  rw [ownedBy_eq indexed, List.filter_eq_nil_iff] at listed
+  exact absurd (by simp [same]) (listed scope member)
+
 /-- The first owned scope occurrence `p` selects is the first scope occurrence of the owner that `p` selects. -/
 theorem ownedBy_find? {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (owner : OccurrenceId)
     (p : ScopeOccurrence → Bool) :
@@ -350,8 +356,8 @@ theorem beginOccurrence_incoming (state : State) (request : BeginRequest) (role 
   simp only [State.beginOccurrence]
 
 /-- A reservation arrives on no flow. -/
-theorem reserve_incoming (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
-    (state.reserve element scope).2.incoming = none := by rfl
+theorem reserve_incoming (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
+    (state.reserve element scope role).2.incoming = none := by rfl
 
 /-- `State.instanceOf` reads only the scope occurrences and the instance identifier. -/
 theorem instanceOf_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (named : t.instanceId = s.instanceId)
@@ -365,6 +371,45 @@ theorem instanceOf_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (named
     | cons segment rest ih => simp [State.instanceRoot.go, called, State.stands, found, ih]
   simp [State.instanceOf, State.instanceRoot, go, found, named]
 
+/-- `State.parentKey` reads the scope occurrences, the occurrences and the instance identifier only. -/
+theorem parentKey_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (occurrences : t.occurrenceMap = s.occurrenceMap)
+    (named : t.instanceId = s.instanceId) (x : ScopeOccurrenceId) : t.parentKey x = s.parentKey x := by
+  have found : t.scopeOf? = s.scopeOf? := by funext id; simp [State.scopeOf?, scopes]
+  have held : t.occurrence? = s.occurrence? := by funext id; simp [State.occurrence?, occurrences]
+  have keyed : t.keyOf = s.keyOf := by funext o; simp [State.keyOf, instanceOf_congr scopes named]
+  have go : ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments),
+      State.parentKey.go t segments scope same = State.parentKey.go s segments scope same := by
+    intro segments
+    induction segments with
+    | nil => intro scope same; simp [State.parentKey.go]
+    | cons segment rest ih => intro scope same; simp [State.parentKey.go, found, held, keyed, ih]
+  simp [State.parentKey, go]
+
+/-- `State.parentKey` reads an occurrence only where a standing scope occurrence names it as its owner, so a change
+that adds or removes other occurrences keeps it. -/
+theorem parentKey_owners {s t : State} (scopes : t.scopeMap = s.scopeMap) (named : t.instanceId = s.instanceId)
+    (owners : ∀ entry ∈ s.scopes, ∀ o, entry.occurrence = some o → t.occurrence? o = s.occurrence? o)
+    (x : ScopeOccurrenceId) : t.parentKey x = s.parentKey x := by
+  have found : t.scopeOf? = s.scopeOf? := by funext id; simp [State.scopeOf?, scopes]
+  have keyed : t.keyOf = s.keyOf := by funext o; simp [State.keyOf, instanceOf_congr scopes named]
+  have go : ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments),
+      State.parentKey.go t segments scope same = State.parentKey.go s segments scope same := by
+    intro segments
+    induction segments with
+    | nil => intro scope same; simp [State.parentKey.go]
+    | cons segment rest ih =>
+      intro scope same
+      simp only [State.parentKey.go, found]
+      cases entry : s.scopeOf? scope with
+      | none => rfl
+      | some entry' =>
+        have lookups : entry'.occurrence.bind t.occurrence? = entry'.occurrence.bind s.occurrence? := by
+          cases owner : entry'.occurrence with
+          | none => rfl
+          | some o => simp only [Option.bind_some]; exact owners entry' (scopeOf?_some entry).1 o owner
+        simp only [lookups, keyed, ih]
+  simp [State.parentKey, go]
+
 /-- `State.instanceOf` as a function of the two fields it reads, so a simp normal form (`instanceOf_in`) compares two
 states' readings by those fields alone. -/
 def instanceOfIn (scopes : ScopeMap) (named : String) (x : ScopeOccurrenceId) : InstanceName :=
@@ -372,6 +417,29 @@ def instanceOfIn (scopes : ScopeMap) (named : String) (x : ScopeOccurrenceId) : 
 
 theorem instanceOf_in (t : State) (x : ScopeOccurrenceId) : t.instanceOf x = instanceOfIn t.scopeMap t.instanceId x :=
   (instanceOf_congr (s := t) (t := { instanceId := t.instanceId, scopeMap := t.scopeMap }) rfl rfl x).symm
+
+/-- `State.parentKey` as a function of the three fields it reads, so a simp normal form (`parentKey_in`) compares two
+states' readings by those fields alone. -/
+def parentKeyIn (scopes : ScopeMap) (occurrences : OccurrenceMap) (named : String) (x : ScopeOccurrenceId) :
+    Option OccurrenceKey :=
+  ({ instanceId := named, scopeMap := scopes, occurrenceMap := occurrences } : State).parentKey x
+
+theorem parentKey_in (t : State) (x : ScopeOccurrenceId) :
+    t.parentKey x = parentKeyIn t.scopeMap t.occurrenceMap t.instanceId x :=
+  (parentKey_congr (s := t) (t := { instanceId := t.instanceId, scopeMap := t.scopeMap, occurrenceMap := t.occurrenceMap })
+    rfl rfl rfl x).symm
+
+/-- Adding an occurrence that owns no standing scope occurrence keeps every parent key. -/
+theorem parentKeyIn_insert {scopes : ScopeMap} {occurrences : OccurrenceMap} {named : String} {id : OccurrenceId}
+    (notOwner : ∀ entry ∈ scopeList scopes, entry.occurrence ≠ some id) (o : Occurrence) (x : ScopeOccurrenceId) :
+    parentKeyIn scopes (occurrences.insert id o) named x = parentKeyIn scopes occurrences named x := by
+  unfold parentKeyIn
+  refine parentKey_owners (s := { instanceId := named, scopeMap := scopes, occurrenceMap := occurrences })
+    (t := { instanceId := named, scopeMap := scopes, occurrenceMap := occurrences.insert id o }) rfl rfl
+    (fun entry member o' owner => ?_) x
+  have apart : compare id o' ≠ .eq := fun same =>
+    notOwner entry member (by rw [owner, Std.LawfulEqCmp.eq_of_compare same])
+  simp only [State.occurrence?, Std.ExtTreeMap.getElem?_insert, apart, ite_false]
 
 /-- `State.refsErase` erases through the record the occurrence map holds (`eraseBy`). -/
 theorem refsErase_eq (s : State) (refs : RefIndex) (id : OccurrenceId) :
@@ -511,10 +579,23 @@ theorem beginOccurrence_eq {s : State} {request : BeginRequest} (fresh : request
           issueNext := s.issueNext + 2, occurrenceMap := s.occurrenceMap.insert begun.id begun
           busyCount := s.busyPut begun, idled := s.idlePut begun, reporting := s.reachReported [] [begun.id]
           refs := (s.refsErase s.refs begun.id).insert (s.keyOf begun) begun.id
-          draft := { s.draft with started := s.draft.started ++ [{ occurrence := s.keyOf begun, owner := request.scope, sourceType }] } },
+          draft := { s.draft with started := s.draft.started ++
+            [{ occurrence := s.keyOf begun, parent := s.parentKey request.scope, sourceType }] } },
         begun) := by
   simp [State.beginOccurrence, fresh, State.activate, State.issueOccurrence, State.issue, State.recordStart, State.busyPut,
     State.keyOf, State.idlePut, State.reachReported, State.refsErase, instanceOf_in]
+
+/-- A fresh begin numbers its occurrence under the role it is given. -/
+theorem beginOccurrence_role_fresh {state : State} {request : BeginRequest} (role : ActivationRole) (sourceType : String)
+    (found : request.reserved.bind state.occurrence? = none) : (state.beginOccurrence request role sourceType).2.role = role := by
+  simp only [State.beginOccurrence, found, State.recordStart]
+
+/-- A begin of a reservation keeps the reservation's role. -/
+theorem beginOccurrence_role_reserved {state : State} {request : BeginRequest} (role : ActivationRole) (sourceType : String)
+    {reserved : Occurrence} (found : request.reserved.bind state.occurrence? = some reserved) :
+    (state.beginOccurrence request role sourceType).2.role = reserved.role := by
+  simp only [State.beginOccurrence, found, State.recordStart]
+  split <;> rfl
 
 /-- `beginOccurrence` holds the occurrence it begins, begun. -/
 theorem beginOccurrence_mem (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
@@ -554,10 +635,6 @@ theorem recordEnd_scopeMap (state : State) (key : OccurrenceKey) (terminal : Ter
 theorem signal_eq (state : State) (signal : Signal) : state.signal signal = { state with batchSignals := state.batchSignals ++ [signal] } := by
   simp only [State.signal]
 
-theorem takeCompletion_eq (state : State) :
-    state.takeCompletion = ({ state with nextCompletion := state.nextCompletion + 1 }, state.nextCompletion) := by
-  simp only [State.takeCompletion]
-
 theorem issue_eq (state : State) (slot : ClaimSlot) : state.issue slot =
     ({ state with issueNext := state.issueNext + 1
                   issued := state.issued.insert (.fresh state.issuing state.issueNext) slot },
@@ -589,17 +666,17 @@ theorem openItemKey_fst (state : State) (kind : OpenKind) (occurrence : Occurren
 /-- A subscription reserves its occurrence, then issues its item's position and then its key, and puts the item under it
 (`State.putItem`). -/
 theorem openSubscription_eq (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (host : Option OccurrenceId) (passive : Bool) :
-    (state.openSubscription kind element scope host passive).1 =
-      State.putItem { (state.reserve element scope).1 with
-          issueNext := (state.reserve element scope).1.issueNext + 2
-          issued := ((state.reserve element scope).1.issued.insert
-            (.fresh (state.reserve element scope).1.issuing (state.reserve element scope).1.issueNext) .position).insert
-            (.fresh (state.reserve element scope).1.issuing ((state.reserve element scope).1.issueNext + 1))
-            (.item (state.reserve element scope).2.id) }
-        { id := ⟨(state.reserve element scope).2.id, .subscription,
-            .fresh (state.reserve element scope).1.issuing ((state.reserve element scope).1.issueNext + 1)⟩,
-          position := .fresh (state.reserve element scope).1.issuing (state.reserve element scope).1.issueNext, kind,
+    (host : Option OccurrenceId) (passive : Bool) (role : ActivationRole := .element) :
+    (state.openSubscription kind element scope host passive role).1 =
+      State.putItem { (state.reserve element scope role).1 with
+          issueNext := (state.reserve element scope role).1.issueNext + 2
+          issued := ((state.reserve element scope role).1.issued.insert
+            (.fresh (state.reserve element scope role).1.issuing (state.reserve element scope role).1.issueNext) .position).insert
+            (.fresh (state.reserve element scope role).1.issuing ((state.reserve element scope role).1.issueNext + 1))
+            (.item (state.reserve element scope role).2.id) }
+        { id := ⟨(state.reserve element scope role).2.id, .subscription,
+            .fresh (state.reserve element scope role).1.issuing ((state.reserve element scope role).1.issueNext + 1)⟩,
+          position := .fresh (state.reserve element scope role).1.issuing (state.reserve element scope role).1.issueNext, kind,
           element, scope, attachedTo := host, passive } := by
   simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue]
 
@@ -626,6 +703,11 @@ theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccur
           calledIn := countUnmark state.calledIn (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))), leftInstances := leftRecord state.leftInstances (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))) },
         parent.child element (.fresh state.issuing state.issueNext)) := by
   simp only [State.enterScope, State.issuePosition, State.issue, ownerIn, State.calledAt, State.reachReported] <;> rfl
+
+theorem enterScope_nextOrder (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
+    (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
+    (state.enterScope element parent locals occurrence).1.nextOrder = state.nextOrder := by
+  rw [enterScope_eq]
 
 theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     state.recordEnd key terminal = { state with draft := { state.draft with ended := state.draft.ended ++ [(key, terminal)] } } := by
@@ -699,7 +781,27 @@ theorem startReserved_openItems (state : State) (occurrence : Occurrence) (sourc
 /-- A subscription's item waits for a trigger: no effect result or incident command closes it. -/
 theorem triggers_await : (∀ detail, AwaitsTrigger (.timer detail)) ∧ (∀ detail, AwaitsTrigger (.message detail)) ∧
     (∀ detail, AwaitsTrigger (.signal detail)) ∧ ∀ detail, AwaitsTrigger (.conditional detail) :=
-  ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩⟩
+  ⟨fun detail => by cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_], fun _ => ⟨rfl, rfl⟩,
+    fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩⟩
+
+/-- `JobDetail.incidentOpen` restated: a job's incident is open at no retries, or held. -/
+theorem incidentOpen_eq (job : JobDetail) : job.incidentOpen = (job.retries == some 0 || job.incidentHeld) := by
+  simp only [JobDetail.incidentOpen]
+
+/-- `TimerDetail.incidentOpen` restated: a Timer's incident is open at no retries. -/
+theorem timerIncidentOpen_eq (timer : TimerDetail) : timer.incidentOpen = (timer.retries == some 0) := by
+  simp only [TimerDetail.incidentOpen]
+
+/-- A Timer whose incident is open names no due time, publishes an incident command and stays a Timer, so a firing that
+names it is refused as out of retries (`Feature.Subscriptions.retriesExhausted`), as CIB acquires no such job (R3). -/
+theorem timer_incident_unfired {detail : TimerDetail} (open_ : detail.incidentOpen = true) :
+    (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.input = some .command ∧
+      (OpenKind.timer detail).view.timer = some detail := by
+  simp [OpenKind.view, open_]
+
+/-- An asynchronous continuation's job awaits its job input. -/
+theorem job_awaits (detail : JobDetail) : AwaitsTrigger (.job detail) := by
+  cases open_ : detail.incidentOpen <;> simp [AwaitsTrigger, OpenKind.view, open_]
 
 theorem removeVariable_variables (state : State) (target : ScopeOccurrenceId) (name : String) :
     (state.removeVariable target name).variables = state.variables.modify target (·.erase name) := by
@@ -891,7 +993,8 @@ theorem initial_eq (instanceId : String) (variables : List (String × Value)) (b
       { instanceId
         scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
         variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert State.root (Variables.ofBindings variables)
-        slots := { instances := [{ root := State.root, businessKey }] } } := by
+        slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert State.root { businessKey } }
+        draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }] } } := by
   simp only [State.initial]
 
 /-! ## Process instances -/
@@ -954,31 +1057,31 @@ theorem instanceOf_eq {s : State} (keyed : ScopesKeyed s.scopeMap)
 /-! ## Issuing and beginning occurrences -/
 
 /-- A reservation keeps the feature slots. -/
-theorem reserve_slots (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
-    (state.reserve element scope).1.slots = state.slots := by
+theorem reserve_slots (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
+    (state.reserve element scope role).1.slots = state.slots := by
   simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
 
 /-- A reservation puts its record and its key unless a record already stands under its identity. -/
-theorem reserve_refs_eq (s : State) (element : ElementId) (scope : ScopeOccurrenceId) :
-    (s.reserve element scope).1.occurrenceMap =
-        s.occurrenceMap.insertIfNew (s.reserve element scope).2.id (s.reserve element scope).2 ∧
-      (s.reserve element scope).1.refs = if s.occurrenceMap.contains (s.reserve element scope).2.id then s.refs
-        else s.refs.insert (key s (s.reserve element scope).2) (s.reserve element scope).2.id := by
+theorem reserve_refs_eq (s : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
+    (s.reserve element scope role).1.occurrenceMap =
+        s.occurrenceMap.insertIfNew (s.reserve element scope role).2.id (s.reserve element scope role).2 ∧
+      (s.reserve element scope role).1.refs = if s.occurrenceMap.contains (s.reserve element scope role).2.id then s.refs
+        else s.refs.insert (key s (s.reserve element scope role).2) (s.reserve element scope role).2.id := by
   constructor <;> simp only [State.reserve, State.activate, State.issueOccurrence, State.issue, keyOf_eq_key, key_in]
 
 /-- `State.reserve`. -/
-theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
-    Reserves state (state.reserve element scope).1 element scope (state.reserve element scope).2 := by
-  have instances : ∀ x, (state.reserve element scope).1.instanceOf x = state.instanceOf x :=
+theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
+    Reserves state (state.reserve element scope role).1 element scope (state.reserve element scope role).2 role := by
+  have instances : ∀ x, (state.reserve element scope role).1.instanceOf x = state.instanceOf x :=
     instanceOf_congr (by rfl)
       (by rfl)
-  have id : (state.reserve element scope).2.id = { scope, element, ordinal := .fresh state.issuing state.issueNext } := by
+  have id : (state.reserve element scope role).2.id = { scope, element, ordinal := .fresh state.issuing state.issueNext } := by
     simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
-  have issued : (state.reserve element scope).1.issued =
+  have issued : (state.reserve element scope role).1.issued =
       (state.issued.insert (.fresh state.issuing state.issueNext) (.occurrence { parent := scope, element })).insert
-        (.fresh state.issuing (state.issueNext + 1)) (.activation { processInstance := state.instanceOf scope, element, role := .element }) := by
+        (.fresh state.issuing (state.issueNext + 1)) (.activation { processInstance := state.instanceOf scope, element, role }) := by
     simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
-  have next := occurrence_next₂ (before := state) (after := (state.reserve element scope).1) (scope := scope)
+  have next := occurrence_next₂ (before := state) (after := (state.reserve element scope role).1) (scope := scope)
     (element := element) (by rfl)
     (by rfl) (by rfl) issued
   refine {
@@ -993,7 +1096,7 @@ theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOcc
       occurrenceOrdinals := by rfl,
       placed := by rfl, role := by rfl, unbegun := by rfl, freshKey := by rw [id]; exact isFresh_fresh _ _,
       positioned := fun unit index same => by
-        have taken : (state.reserve element scope).2.position = .fresh state.issuing state.issueNext := by
+        have taken : (state.reserve element scope role).2.position = .fresh state.issuing state.issueNext := by
           simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
         rw [taken] at same; cases same; rw [issued]
         exact ⟨_, double_first _ _ _ _ _⟩,
@@ -1014,16 +1117,17 @@ theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOcc
       status := by rfl,
       failure := by rfl,
       slots := by rfl, continued := rfl, keyed := by rw [id], elementKeyed := by rw [id] }
-  have numbered : (state.reserve element scope).2.activation = .fresh state.issuing (state.issueNext + 1) := by
+  have numbered : (state.reserve element scope role).2.activation = .fresh state.issuing (state.issueNext + 1) := by
     simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
   rw [numbered]
   exact Activated.of_issue_issue issued (by rfl)
 
 /-- `State.recordStart` journals the start under the key its result reads. -/
-private theorem recordStart_started (state : State) (occurrence : Occurrence) (sourceType : String) :
-    (State.recordStart state occurrence sourceType).draft.started = state.draft.started ++ [{
-      occurrence := key (State.recordStart state occurrence sourceType) occurrence, owner := occurrence.scope, sourceType }] := by
-  have same : key (State.recordStart state occurrence sourceType) occurrence = key state occurrence :=
+private theorem recordStart_started (state : State) (occurrence : Occurrence) (parent : Option OccurrenceKey)
+    (sourceType : String) :
+    (State.recordStart state occurrence parent sourceType).draft.started = state.draft.started ++ [{
+      occurrence := key (State.recordStart state occurrence parent sourceType) occurrence, parent, sourceType }] := by
+  have same : key (State.recordStart state occurrence parent sourceType) occurrence = key state occurrence :=
     key_congr (instanceOf_congr (by rfl) (by rfl) _)
   rw [same]
   simp only [State.recordStart, keyOf_eq]
@@ -1220,32 +1324,15 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
     simp only [State.recordStart, State.issueOccurrence, State.issue, State.activate]
     exact Activated.of_issue_issue (first := .occurrence { parent := request.scope, element := request.element }) (by rfl) (by rfl)
 
-/-- The operations that take no position leave the position counter where it was: only `State.takeCompletion` advances it
-(items issue their positions, DC13). The one law of the run-order counter the compensation proofs read beside it. -/
-theorem positions_kept (state : State) :
-    (∀ element scope, (state.reserve element scope).1.nextCompletion = state.nextCompletion) ∧
-    (∀ request role sourceType, (state.beginOccurrence request role sourceType).1.nextCompletion = state.nextCompletion) ∧
-    (∀ occurrence sourceType, (state.startReserved occurrence sourceType).1.nextCompletion = state.nextCompletion) ∧
-    (∀ target name value, (state.setVariable target name value).nextCompletion = state.nextCompletion) ∧
-    ∀ target name, (state.removeVariable target name).nextCompletion = state.nextCompletion := by
-  refine ⟨fun _ _ => by rfl, fun request role sourceType => ?_,
-    fun occurrence _ => ?_, fun target name value => ?_, fun _ _ => rfl⟩
-  · simp only [State.beginOccurrence, State.recordStart]
-    (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue]
-  · unfold State.startReserved
-    split <;> simp [State.recordStart]
-  · unfold State.setVariable
-    dsimp only
-
 /-- The same operations leave the issued positions' counter where it was: inside a closure only the commit raises it
 (`Step.advanceCounters`), which `CountersFrom.positions` reads. -/
 theorem orders_kept (state : State) :
-    (∀ element scope, (state.reserve element scope).1.nextOrder = state.nextOrder) ∧
+    (∀ element scope role, (state.reserve element scope role).1.nextOrder = state.nextOrder) ∧
     (∀ request role sourceType, (state.beginOccurrence request role sourceType).1.nextOrder = state.nextOrder) ∧
     (∀ occurrence sourceType, (state.startReserved occurrence sourceType).1.nextOrder = state.nextOrder) ∧
     (∀ target name value, (state.setVariable target name value).nextOrder = state.nextOrder) ∧
     ∀ target name, (state.removeVariable target name).nextOrder = state.nextOrder := by
-  refine ⟨fun _ _ => by rfl, fun request role sourceType => ?_,
+  refine ⟨fun _ _ _ => by rfl, fun request role sourceType => ?_,
     fun occurrence _ => ?_, fun target name value => ?_, fun _ _ => rfl⟩
   · simp only [State.beginOccurrence, State.recordStart]
     (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue]
@@ -1260,7 +1347,7 @@ theorem orders_kept (state : State) :
 level, any other scope occurrence the children of its element. -/
 theorem childrenOf_eq (s : State) (program : Program) (scope : ScopeOccurrenceId) : s.childrenOf program scope =
     match (s.scopeOf? scope).bind (·.calledInstance),
-        (s.slots.instances.find? (·.root == scope)).bind (·.definition) with
+        s.slots.instances[scope]?.bind (·.definition) with
     | some _, some definition => ((program.processes.find? (·.definition == definition)).map program.processChildren).getD []
     | _, _ => program.children ((s.scopeOf? scope).bind (·.element)) := by
   unfold State.childrenOf; rfl

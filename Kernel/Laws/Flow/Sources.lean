@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Map
+public import Kernel.Laws.State.Submap
 public import Kernel.State
 
 /-! # Laws of flow: where queued work comes from
@@ -50,7 +51,7 @@ def LeaveOffered (inv : State → Prop) (program : Program) (state : State) (id 
   ∀ selected, leave = .flows selected → ∀ flow ∈ selected, ∃ held, inv held ∧
     (∀ occurrence ∈ state.occurrences, occurrence.id = id → occurrence ∈ held.occurrences) ∧
     (∀ entry ∈ state.scopes, entry ∈ held.scopes) ∧
-    (∀ entry ∈ state.slots.instances, entry ∈ held.slots.instances) ∧
+    (Laws.State.Keyed.Sub state.slots.instances held.slots.instances) ∧
     ((∃ occurrence ∈ held.occurrences, occurrence.id = id ∧ Offered program held occurrence.scope flow) ∨
       ∃ waiting ∈ held.slots.parked, waiting.occurrence = id ∧ Offered program held waiting.occurrence.scope flow)
 
@@ -71,7 +72,7 @@ occurrence was removed names flows of another scope occurrence (`Proofs.Former.u
 taken from. -/
 def LeavesFrom (inv : State → Prop) (program : Program) (state : State) (occurrence : Occurrence) (leave : Leave) :
     Prop :=
-  ∃ held, inv held ∧ (∀ entry ∈ state.slots.instances, entry ∈ held.slots.instances) ∧
+  ∃ held, inv held ∧ (Laws.State.Keyed.Sub state.slots.instances held.slots.instances) ∧
     (∀ entry ∈ state.scopes, entry ∈ held.scopes) ∧
     (((∃ kept ∈ held.occurrences, kept.id = occurrence.id ∧ kept.element = occurrence.element ∧
         kept.scope = occurrence.scope) ∧
@@ -99,7 +100,7 @@ and an instance entry of it records the definition of a process that lists `anch
 (`Program.processChildren`), as `State.enterCalled` records the process a Call binds. -/
 def CalledAnchor (program : Program) (state : State) (anchor : ElementId) (scope : ScopeOccurrenceId) : Prop :=
   (∃ root ∈ state.scopes, root.id = scope ∧ root.calledInstance.isSome) ∧
-    ∃ entry ∈ state.slots.instances, entry.root = scope ∧ ∃ process ∈ program.processes,
+    ∃ entry, state.slots.instances[scope]? = some entry ∧ ∃ process ∈ program.processes,
       entry.definition = some process.definition ∧ ∃ child ∈ program.processChildren process, child.header.id = anchor
 
 /-- A Multi-Instance run of `state` holds its instances in `scope` for its element `anchor`. -/
@@ -109,7 +110,8 @@ def RunAnchor (state : State) (anchor : ElementId) (scope : ScopeOccurrenceId) :
 /-- A compensation run of `state` in `scope` holds a pending record whose subject or handler is `anchor`. -/
 def RecordAnchor (state : State) (anchor : ElementId) (scope : ScopeOccurrenceId) : Prop :=
   ∃ run ∈ state.slots.compensation.runs, run.scope = scope ∧
-    ∃ record ∈ run.pending, record.subject = anchor ∨ record.handler = some anchor
+    ∃ (completion : Issue) (record : Compensable), run.pending[completion]? = some record ∧
+      (record.subject = anchor ∨ record.handler = some anchor)
 
 /-- What `state` holds that places `anchor` where the scope occurrence `scope` lies: an occurrence of it there, a scope
 occurrence of it entered there or, calling no instance, `scope` itself, an element the scope occurrence, standing,
@@ -133,7 +135,7 @@ def Anchored (inv : State → Prop) (program : Program) (state : State) (element
     (scope : ScopeOccurrenceId) : Prop :=
   ∃ anchor, Linked program anchor element ∧ (AnchoredBy program state anchor scope ∨
     ∃ held, inv held ∧ Laws.State.ScopeGrows held state ∧ (∀ entry ∈ state.scopes, entry ∈ held.scopes) ∧
-      (∀ entry ∈ state.slots.instances, entry ∈ held.slots.instances) ∧ (AnchoredBy program held anchor scope ∨
+      (Laws.State.Keyed.Sub state.slots.instances held.slots.instances) ∧ (AnchoredBy program held anchor scope ∨
         (∃ host, Signal.arm host anchor scope ∈ Laws.State.allSignals held) ∨
         (∃ occurrence, Signal.armGateway occurrence anchor scope ∈ Laws.State.allSignals held) ∨
         ∃ raised origin, Signal.raise raised origin ∈ Laws.State.allSignals held ∧ origin.element = anchor ∧ origin.scope = scope))
@@ -154,7 +156,7 @@ theorem Anchored.occurrence {inv : State → Prop} {program : Program} {state : 
 and instance entries, places or queued an arming for, is anchored in `state`. -/
 theorem Anchored.held {inv : State → Prop} {program : Program} {held state : State} {anchor element : ElementId}
     {scope : ScopeOccurrenceId} (holds : inv held) (issued : Laws.State.ScopeGrows held state) (scopes : ∀ entry ∈ state.scopes, entry ∈ held.scopes)
-    (instances : ∀ entry ∈ state.slots.instances, entry ∈ held.slots.instances) (linked : Linked program anchor element)
+    (instances : Laws.State.Keyed.Sub state.slots.instances held.slots.instances) (linked : Linked program anchor element)
     (source : AnchoredBy program held anchor scope ∨ (∃ host, Signal.arm host anchor scope ∈ Laws.State.allSignals held) ∨
       (∃ occurrence, Signal.armGateway occurrence anchor scope ∈ Laws.State.allSignals held) ∨
       ∃ raised origin, Signal.raise raised origin ∈ Laws.State.allSignals held ∧ origin.element = anchor ∧ origin.scope = scope) :
@@ -167,7 +169,7 @@ theorem Anchored.weaken {inv : State → Prop} {program : Program} {state after 
     {scope : ScopeOccurrenceId} (holds : inv state) (anchored : Anchored inv program state element scope)
     (issued : Laws.State.ScopeGrows state after)
     (scopes : ∀ entry ∈ after.scopes, entry ∈ state.scopes)
-    (instances : ∀ entry ∈ after.slots.instances, entry ∈ state.slots.instances) :
+    (instances : Laws.State.Keyed.Sub after.slots.instances state.slots.instances) :
     Anchored inv program after element scope := by
   obtain ⟨anchor, linked, source⟩ := anchored
   refine ⟨anchor, linked, .inr ?_⟩
@@ -175,7 +177,7 @@ theorem Anchored.weaken {inv : State → Prop} {program : Program} {state after 
   · exact ⟨state, holds, issued, scopes, instances, .inl here⟩
   · obtain ⟨heldIssued, heldScopes, heldInstances, there⟩ := rest
     exact ⟨held, kept, heldIssued.trans issued, fun _ inside => heldScopes _ (scopes _ inside),
-      fun _ inside => heldInstances _ (instances _ inside), there⟩
+      heldInstances.trans instances, there⟩
 
 /-- Where a begin queued in `state` comes from: its element anchored in the scope occurrence it begins in
 (`Anchored`), the reservation it names lying there or in the scope occurrence that one was entered in without calling
@@ -193,7 +195,7 @@ comes from. -/
 def ResumedBy (inv : State → Prop) (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave) :
     Prop :=
   ∃ held, inv held ∧ Laws.State.ScopeGrows held state ∧ (∀ entry ∈ state.scopes, entry ∈ held.scopes) ∧
-    (∀ entry ∈ state.slots.instances, entry ∈ held.slots.instances) ∧
+    (Laws.State.Keyed.Sub state.slots.instances held.slots.instances) ∧
     ∃ run ∈ held.slots.compensation.runs, run.resume = some (.occur element scope leave)
 
 /-- Where a reservation of `element` in `scope`, leaving by `leave`, queued in `state` comes from: an anchor there
@@ -252,7 +254,7 @@ theorem LeavesFrom.listed {inv : State → Prop} {program : Program} {state : St
 occurrence with the same number, element and scope occurrence. -/
 theorem LeavesFrom.shrink {inv : State → Prop} {program : Program} {state : State} {occurrence : Occurrence}
     {leave : Leave} (continues : LeavesFrom inv program state occurrence leave) {later : State} {moved : Occurrence}
-    (instances : ∀ entry ∈ later.slots.instances, entry ∈ state.slots.instances)
+    (instances : Laws.State.Keyed.Sub later.slots.instances state.slots.instances)
     (scopes : ∀ entry ∈ later.scopes, entry ∈ state.scopes) (id : moved.id = occurrence.id)
     (element : moved.element = occurrence.element) (scope : moved.scope = occurrence.scope) :
     LeavesFrom inv program later moved leave := by
@@ -260,7 +262,7 @@ theorem LeavesFrom.shrink {inv : State → Prop} {program : Program} {state : St
   obtain ⟨heldInstances, heldScopes, source⟩ := kept
   unfold LeavesFrom
   rw [id, element, scope]
-  exact ⟨held, holds, fun entry member => heldInstances entry (instances entry member),
+  exact ⟨held, holds, heldInstances.trans instances,
     fun entry member => heldScopes entry (scopes entry member), source⟩
 
 /-- A source read under `inv` is one read under anything `inv` implies. -/

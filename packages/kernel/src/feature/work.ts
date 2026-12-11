@@ -65,8 +65,6 @@ import {
   failed,
   failedWith,
   IncidentSubjectTag,
-  JobSubjectTag,
-  type JobSubject,
   leaveOutgoing,
   leaveRaised,
   localScope,
@@ -96,12 +94,12 @@ import {
   type UserTaskDetail,
   SemanticCause,
   semanticFailure,
-  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf, marks,
+  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf,
   requested,
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
-  inValueDomain, messageTriggerChannel, type Ctx,
+  behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
@@ -445,11 +443,12 @@ export const defaultWorkHooks: WorkHooks = {
 };
 
 /**
- * Lean's `asyncBefore`: whether the Activity occurrence `occurrence` begins past its own `asyncBefore` boundary (`marks`),
- * where CIB runs its delegate in a job, so its effect records no issuer (`ctxRecordedIssuer`).
+ * Lean's `asyncBefore`: whether the Activity occurrence `occurrence` begins past an `asyncBefore` boundary of its own,
+ * its loop's for an instance (`behind`), where CIB runs its delegate in a job, so its effect records no issuer
+ * (`ctxRecordedIssuer`).
  */
 function asyncBefore(ctx: Ctx, state: State, occurrence: Occurrence): boolean {
-  return marks(ctx.program, keyOf(state, occurrence))[0];
+  return behind(ctx.program, keyOf(state, occurrence));
 }
 
 /**
@@ -502,7 +501,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       return committed(openWork({
         tag: OpenKindTag.Effect,
         detail: {
-          protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null,
+          protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null, dueMs: null,
         },
       }, header, payload, occurrence, entered));
     }
@@ -516,7 +515,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
         tag: OpenKindTag.Effect,
         detail: {
           protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0,
-          send: null, issuer: issuer.value, retries: null,
+          send: null, issuer: issuer.value, retries: null, dueMs: null,
         },
       }, header, payload, occurrence, entered));
     }
@@ -808,60 +807,49 @@ function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, stat
       return failed(FailureTag.Unsupported, "effect-technical-failure");
     case TechnicalFailure.Incident: {
       if (detail === null) return semanticFailure(SemanticCause.Invariant, "effect-result-without-effect");
-      // Each failure is the next incident generation of the occurrence, so a command its issuer took from an earlier
-      // incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2 after one retry).
-      const effect = { ...detail, failures: detail.failures + 1 };
+      // One failed run of the effect's job lowers its retries and may move its next run (`failedRun`); the effect waits
+      // for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
+      // a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
+      // publishes generation 2).
+      const run = failedRun(
+        ctx.program.options.defaultJobRetries, retryCycleOf(ctx.program, item.element), detail.retries, state.logicalTimeMs);
+      // dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
+      if (run === null) return failed(FailureTag.Unsupported, "job-retry-due");
+      const [retries, dueMs] = run;
+      const next = { ...detail, retries, dueMs: dueMs ?? detail.dueMs };
+      if (retries !== 0) return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: next }));
+      const effect = { ...next, failures: detail.failures + 1 };
       const cancellable = ctx.program.options.incidentProcessCancellation;
+      const cause = message === null ? null : cutCause(message);
       return committed(rekindItem(state, item.id, {
         tag: OpenKindTag.Incident,
-        detail: { subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures, cancellable, cause: message },
+        detail: { subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures, cancellable, cause },
       }));
     }
   }
   return assertNever(ctx.program.options.technicalFailure);
 }
 
-/** An incident command naming another generation than the open incident's. */
-function staleIncident(): Outcome {
-  return failed(FailureTag.Rejected, "incident-generation-stale");
-}
-
 /**
- * A retry reopens the failed effect with the same occurrence (CIB-EXT-0013); cancelling the incident's process ends the
- * whole instance as cancelled, keeping its root's Process variables, under a profile that selects it (CIB-EXT-0014,
- * CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root Process
- * instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`). A
- * command naming another generation than the open incident's is stale and rejected, so it never resolves an incident its
- * issuer did not observe.
+ * A retry reopens the failed effect with the same occurrence and one run left (CIB-EXT-0013); cancelling the incident's
+ * process ends the whole instance as cancelled, keeping its root's Process variables, under a profile that selects it
+ * (CIB-EXT-0014, CIB-OP-0009). An incident inside a called instance cancels the root too: the operator deletes the root Process
+ * instance, which deletes its called instances with it (`CibSevenCommandExecutor`, `deleteProcessInstance(root)`).
+ * `command` in `step/inputs.ts` has refused a stale generation and an uncancellable incident first, for an incident item
+ * and a failed job or Timer alike.
  */
-export function retryIncident(_ctx: Ctx, item: OpenItem, incident: IncidentDetail, generation: number, state: State): Outcome {
-  if (generation !== incident.generation) return staleIncident();
+export function retryIncident(_ctx: Ctx, item: OpenItem, incident: IncidentDetail, state: State): Outcome {
   const subject = incident.subject;
   switch (subject.tag) {
     case IncidentSubjectTag.Effect:
-      return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: subject.detail }));
-    case IncidentSubjectTag.Job:
-      return retryJob(subject.job);
+      // `command` admits a retry of one run only (`incident-retry-count`), CIB's `setJobRetries(1)`.
+      return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: { ...subject.detail, retries: 1 } }));
   }
-  return assertNever(subject);
-}
-
-function retryJob(job: JobSubject): Outcome {
-  switch (job.tag) {
-    case JobSubjectTag.Continuation:
-      // dynamic-only(mechanism PLAN:J): no feature opens a job's incident until the job model's stage (AD8) retries it
-      return failed(FailureTag.Unsupported, "job-incident-retry");
-    case JobSubjectTag.Timer:
-      // dynamic-only(mechanism PLAN:J): no feature opens a Timer's incident until the job model's stage (AD8) retries it
-      return failed(FailureTag.Unsupported, "timer-incident-retry");
-  }
-  return assertNever(job);
+  return assertNever(subject.tag);
 }
 
 /** See `retryIncident`. */
-export function cancelIncidentProcess(_ctx: Ctx, incident: IncidentDetail, generation: number, state: State): Outcome {
-  if (generation !== incident.generation) return staleIncident();
-  if (!incident.cancellable) return failed(FailureTag.Rejected, "incident-process-cancellation-unavailable");
+export function cancelIncidentProcess(_ctx: Ctx, state: State): Outcome {
   return committed(signal(state, { tag: SignalTag.EndInstance, status: InstanceStatus.Cancelled, failure: null }));
 }
 

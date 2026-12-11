@@ -35,7 +35,7 @@ const everyOption: Json = {
   relations: ["CIB-EXT-0063"], evaluator: "juel", submission: "installsVariables", scopeChainSubmissionBytes: 4096,
   bounds: {
     containerLevels: 5, containerMembers: 33, valueNodes: 257, canonicalBytes: 16385, textBytes: 1025,
-    instanceIdentityBytes: 1025, scriptAnswers: 65,
+    instanceIdentityBytes: 1025, scriptAnswers: 65, closureSteps: 100001, closureWork: 10000001,
   },
   undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot",
   technicalFailure: "incident", incidentProcessCancellation: true, continuationFailure: "incident",
@@ -57,7 +57,7 @@ const everyOption: Json = {
   handlerEscalation: "reentersHandler", taskDescription: "published", soleConditionalOutflow: "evaluated",
   startOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
   implementationKeys: "opaque", calledBusinessKey: "evaluated", startForm: "initialMetadata",
-  initiator: "installsActor", structuredParameters: "built", defaultRetryCycle: "R3/PT5M",
+  initiator: "installsActor", structuredParameters: "built", defaultRetryCycle: "R3/PT5M", defaultJobRetries: 5,
   inertExtensions: [
     { name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), form: "attribute", readOn: ["bpmn:ServiceTask"] },
   ],
@@ -80,6 +80,7 @@ function referencing(): Json {
       definition: definitionRef("Called", { namespace, deployment: 2 }), children: ["CS", "CC", "CE", "CT"], variables: [],
       executable: true,
       declarations: [],
+      priorities: { job: null, task: null },
     }],
   });
 }

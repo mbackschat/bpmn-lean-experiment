@@ -42,6 +42,7 @@ structure Progress where
   occurrences : List TimerOccurrence := []
   inputFailures : List (String × RecordedFailure) := []
   inputCascades : List (String × List FanOutEntry) := []
+  withdrawals : List WithdrawalResult := []
 
 /-- The deploy ordinals of the refused deployments, which no copy may come from. -/
 def Progress.refused (progress : Progress) : List Nat :=
@@ -74,6 +75,9 @@ def route (hooks : Hooks) (progress : Progress) (atMs : Nat) :
   | .broadcast sent => do
     let (instances, resolution) ← broadcast hooks progress.registry progress.instances atMs sent
     pure (instances, progress.occurrences, resolution)
+  | .overrideJobPriority _ =>
+    -- dynamic-only(extension CIB-LIM-0173): a population command, which no admission sees
+    pure (progress.instances, progress.occurrences, .unsupported "job-priority-override")
 
 /-- Apply one stimulus. A command sees the instances started so far. -/
 def apply (hooks : Hooks) (admission : Program → Option String) (progress : Progress) :
@@ -115,6 +119,13 @@ def apply (hooks : Hooks) (admission : Program → Option String) (progress : Pr
       let result := answered resolution
       pure { progress with instances, occurrences, steps := progress.steps ++ [result]
                            ledger := progress.ledger ++ [{ commandId, digest, result }] }
+  | .withdraw deploymentId atMs =>
+    let outcome : WithdrawalOutcome :=
+      if progress.registry.any (·.deploymentId == deploymentId) then
+        -- dynamic-only(mechanism PLAN:P2): a stimulus, which no admission sees; the registry's restore is P2's
+        .unsupported "deployment-withdrawal"
+      else .rejected "deployment-not-registered"
+    .ok { progress with withdrawals := progress.withdrawals ++ [{ deploymentId, atMs, outcome }] }
 
 /-- Fold the stimuli in order; `admission` is the admission registry a deployment runs. -/
 def runStimuli (hooks : Hooks) (admission : Program → Option String) (stimuli : List Stimulus) :
@@ -126,6 +137,7 @@ def runStimuli (hooks : Hooks) (admission : Program → Option String) (stimuli 
          steps := progress.steps
          inputFailures := progress.inputFailures
          inputCascades := progress.inputCascades
+         withdrawals := progress.withdrawals
          instances := progress.instances.mergeSort fun left right =>
            decide (left.state.instanceId ≤ right.state.instanceId) }
 

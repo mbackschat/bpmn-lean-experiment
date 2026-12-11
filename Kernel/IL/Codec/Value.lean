@@ -20,10 +20,44 @@ instance : FromJson ElementId := ⟨fun json => (ElementId.mk ·) <$> json.getSt
 instance : ToJson FlowId := ⟨fun id => Json.str id.value⟩
 instance : FromJson FlowId := ⟨fun json => (FlowId.mk ·) <$> json.getStr?⟩
 
+/-- An Integer's optional `carrier` member: absent is `unknown`, and `unknown` itself has no name, so the wire spells
+each class one way. -/
+def intClassOf (json : Json) : Except String IntClass :=
+  match json.getObjVal? "carrier" with
+  | .error _ => pure .unknown
+  | .ok name => do
+    match ← name.getStr? with
+    | "integer" => pure .integer
+    | "long" => pure .long
+    | "short" => pure .short
+    | other => throw s!"unknown integer carrier {other}"
+
+/-- A null's optional `type` member and, for an Integer type, its optional `carrier`: absent is the untyped null. A
+member the type does not take is refused by strict decoding, which re-encodes the value. -/
+def nullTypeOf (json : Json) : Except String NullType :=
+  match json.getObjVal? "type" with
+  | .error _ => pure .untyped
+  | .ok name => do
+    match ← name.getStr? with
+    | "boolean" => pure .boolean
+    | "integer" => .int <$> intClassOf json
+    | "double" => pure .double
+    | "string" => pure .string
+    | "date" => pure .date
+    | other => throw s!"unknown null type {other}"
+
+/-- The members a typed null adds: `type`, then an Integer type's `carrier`. -/
+def nullTypeMembers (type : NullType) : List (String × Json) :=
+  match type.wireName with
+  | none => []
+  | some (name, carrier) => ("type", Json.str name) :: carrier.toList.map fun carrier => ("carrier", Json.str carrier)
+
 partial def valueToJson : Value → Json
-  | .null => Json.mkObj [("kind", "null")]
+  | .null type => Json.mkObj ([("kind", Json.str "null")] ++ nullTypeMembers type)
   | .bool value => Json.mkObj [("kind", "boolean"), ("value", toJson value)]
-  | .int value => Json.mkObj [("kind", "integer"), ("value", toJson value)]
+  | .int value carrier =>
+    Json.mkObj ([("kind", Json.str "integer"), ("value", toJson value)] ++
+      carrier.wireName.toList.map fun name => ("carrier", Json.str name))
   | .decimal coefficient scale =>
     Json.mkObj [("kind", "decimal"), ("coefficient", toString coefficient), ("scale", toJson scale)]
   | .double bits => Json.mkObj [("kind", "double"), ("bits", toString bits)]
@@ -68,9 +102,12 @@ def canonicalEntries {α : Type} (entries : List (String × α)) : Except String
 
 partial def valueFromJson (json : Json) : Except String Value := do
   match ← json.getObjValAs? String "kind" with
-  | "null" => pure .null
+  | "null" => .null <$> nullTypeOf json
   | "boolean" => .bool <$> json.getObjValAs? Bool "value"
-  | "integer" => .int <$> json.getObjValAs? Int "value"
+  | "integer" => do
+    let value ← json.getObjValAs? Int "value"
+    let carrier ← intClassOf json
+    if carrier.inRange value then pure (.int value carrier) else throw s!"integer {value} outside its carrier's range"
   | "decimal" =>
     let coefficient ← json.getObjValAs? String "coefficient"
     match coefficient.toInt? with

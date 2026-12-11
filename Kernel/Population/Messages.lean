@@ -16,7 +16,8 @@ namespace Kernel.Population
 
 def occurrence (program : Program) (state : State) (item : OpenItem) : OccurrenceRef :=
   { processInstanceId := (state.instanceOf item.scope).text, element := program.publicId item.element
-    activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0 }
+    activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
+    role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
 
 /-- The code a refusal carries; a request is no refusal and carries none. -/
 def refusalCode : Failure → Option String
@@ -54,7 +55,7 @@ def messageReceivers (hooks : Hooks) (program : Program) (state : State) (public
       | .channel channel => some channel
       | .name name => if view.name == some name then view.channel else none
     let keyed := publication.businessKey.all fun key =>
-      ((state.slots.instances.find? (·.root == state.instanceRoot item.scope)).bind (·.businessKey)) == some key
+      (state.slots.instances[state.instanceRoot item.scope]?.bind (·.businessKey)) == some key
     -- A wait the business key excludes is not reached, so its key is never evaluated.
     channel?.bind fun channel => if keyed then
       some (occurrence program state item, channel, hooks.correlates ctx item channel publication.criteria state)
@@ -121,6 +122,21 @@ def startFor (hooks : Hooks) (instances : List Instance) (publication : Publicat
       issuer := publication.issuer }
   pure (instances ++ started.toList, .fanOut [entry])
 
+/-- A publication's form that CIB's correlation builder offers and no stage admits yet: correlating every receiver it
+reaches (`correlateAll`), or variables set locally or on the triggered scope. Refused before anything else, since the
+form decides what the rest of the publication means. -/
+def publicationFormRefusal (publication : Publication) : Option Failure :=
+  if publication.cardinality == .all then
+    -- dynamic-only(mechanism PLAN:H3): a command, which no admission sees; correlating every receiver needs a reviewed contract
+    some (.unsupported "publication-correlate-all")
+  else if !publication.localVariables.isEmpty then
+    -- dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a publication's local variables are H3's
+    some (.unsupported "publication-variables-local")
+  else if !publication.triggeredScopeVariables.isEmpty then
+    -- dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a triggered scope's variables are H3's
+    some (.unsupported "publication-variables-triggered-scope")
+  else none
+
 /-- A publication's command-level refusal as its resolution: its criteria's (`criteriaRefusal`, `startCriteriaRefusal`)
 or a reached subscription's (`messageReceivers`). Each only rejects or refuses as unsupported, so another failure is a
 harness defect. -/
@@ -134,7 +150,8 @@ def refusalOf : Failure → Except String Resolution
 among the instances of its selected deployment, or of every deployment without a selector; when there is none and it
 is not executions-only, start its sole start candidate. The delivery or start takes the command's logical time, so the
 step it causes evaluates `now` and arms Timers from it. Zero is `noMatch` and several are `ambiguous`, either leaving
-every instance unchanged; candidate order never picks a winner. Criteria `criteriaRefusal` refuses under the reading
+every instance unchanged; candidate order never picks a winner. A form `publicationFormRefusal` refuses refuses the
+command first. Criteria `criteriaRefusal` refuses under the reading
 of any registered deployment refuse the command before any receiver or start is sought (`rejected criteria-duplicate`
 or `criteria-start-only`, or `unsupported`, which CIB answers by rolling the correlation back), a selector naming no
 registered deployment `rejected definition-not-deployed`, and a reached subscription whose modeled key lies outside the
@@ -144,6 +161,7 @@ whatever the instances' order; the sole start candidate it falls through to star
 cascade next. -/
 def publish (hooks : Hooks) (registry : List Deployment) (instances : List Instance) (atMs : Nat)
     (publication : Publication) : Except String (List Instance × Resolution × Option String) := do
+  if let some failure := publicationFormRefusal publication then return (instances, ← refusalOf failure, none)
   let readings := registry.map (·.program.options.messageCorrelation)
   if let some failure := criteriaRefusal readings (publication.mode == .startOnly) publication.criteria then
     return (instances, ← refusalOf failure, none)
@@ -164,8 +182,10 @@ def publish (hooks : Hooks) (registry : List Deployment) (instances : List Insta
   | [(index, target, channel)] =>
     let delivery : Input := .deliver { occurrence := target, trigger := .message channel
                                        correlation := publication.criteria, payload := publication.payload
-                                       variables := publication.variables, atMs := some atMs
-                                       issuer := publication.issuer }
+                                       variables := publication.variables
+                                       localVariables := publication.localVariables
+                                       triggeredScopeVariables := publication.triggeredScopeVariables
+                                       atMs := some atMs, issuer := publication.issuer }
     match instances[index]? with
     | none => throw "candidate-without-instance"
     | some member =>

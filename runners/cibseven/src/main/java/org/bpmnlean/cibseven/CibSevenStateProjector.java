@@ -61,6 +61,11 @@ final class CibSevenStateProjector {
     return waits.project(occurrences.running(engineRootId, stableRootId), occurrences).waits();
   }
 
+  /** The jobs of marks the kernel crosses, in creation order (`CibSevenOpenWaitProjector#crossedJobs`). */
+  List<String> crossedJobs(String engineRootId, String stableRootId) {
+    return waits.crossedJobs(occurrences.running(engineRootId, stableRootId));
+  }
+
   ObservedState observe(String engineRootId, String stableRootId, String afterCommandId) {
     var running =
         engine.getRuntimeService().createProcessInstanceQuery().processInstanceId(engineRootId).count();

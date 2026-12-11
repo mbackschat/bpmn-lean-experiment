@@ -36,9 +36,10 @@ import {
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
   type Token,
   SemanticCause, semanticFailure,
-  itemAt, type OccurrenceId,
+  itemAt, openKindView, type OccurrenceId,
   compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag,
+  activationRoleIsBody,
 } from "./state.js";
 import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
@@ -49,7 +50,7 @@ import {
   activityLocal, batchOf, chosenUnit, defaultSchedule, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
-import { deferred, effectContinuation, timerJob } from "./step/jobs.js";
+import { deferred, effectContinuation, jobFailure, jobRun } from "./step/jobs.js";
 import { advanceClock, admitHeadThen, command, deliverEffectResult, startVariables } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
@@ -65,7 +66,7 @@ export function signalName(next: Signal): string {
 
 /** The loop characteristics of a body occurrence, read from any element's envelope. */
 function bodyLoop(element: Element, occurrence: Occurrence): readonly [Envelope, MultiInstance] | null {
-  if (occurrence.role !== ActivationRole.MultiInstanceBody) return null;
+  if (!activationRoleIsBody(occurrence.role)) return null;
   const envelope = elementEnvelope(element);
   return envelope === null || envelope.multiInstance === null ? null : [envelope, envelope.multiInstance];
 }
@@ -200,8 +201,12 @@ function complete(
   return assertNever(leave);
 }
 
-/** A subscription an Activity opened goes back to its Activity; every other one to `Hooks.trigger`. */
+/**
+ * A subscription an Activity opened goes back to its Activity; every other one, an asynchronous continuation's job
+ * included, to `Hooks.trigger`.
+ */
 function fireItem(hooks: Hooks, ctx: Ctx, item: OpenItem, fired: Fired, state: State): Outcome {
+  if (openKindView(item.kind).job !== null) return hooks.trigger(ctx, item, fired, state);
   const element = programElement(ctx.program, item.element);
   const activity = element === null ? null : elementActivity(element);
   return activity === null
@@ -386,14 +391,11 @@ function completeIdleScope(hooks: Hooks, ctx: Ctx, scope: ScopeOccurrence, state
   return assertNever(element);
 }
 
-export const closureBound = 100000;
+/** Lean's `closureBound`: the micro-steps an input's closure runs at most, its program's `Bounds.closureSteps` (O-T65). */
+export const closureBound = (ctx: Ctx): number => ctx.program.options.bounds.closureSteps;
 
-/**
- * The most state entries (`entryCount`) a closure's micro-steps may scan together: a closure that grows the state at every
- * micro-step costs time quadratic in its length (100000 such steps took 77 s to 200 s, measured 2026-11-10), while the
- * longest retained closure scans 12008 (`automatic-loop-long-burst`).
- */
-export const closureWorkBound = 10000000;
+/** Lean's `closureWorkBound`: the state entries (`entryCount`) a closure may run over together, `Bounds.closureWork`. */
+export const closureWorkBound = (ctx: Ctx): number => ctx.program.options.bounds.closureWork;
 
 /**
  * Lean's `nextIndexed`: the token the closure moves next, read off the token schedule index `queue` (DC21), and the index
@@ -465,7 +467,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   let queue = tokenQueueOf(log, state.queuedTokens);
   let idleIndex = idleRankedSeeded(ctx.program.options.branchSchedule, log, state);
   let runs = seededRuns(ctx.program.options.branchSchedule, log, state);
-  let work = closureWorkBound;
+  let work = closureWorkBound(ctx);
   let batch: UnitKey | null = null;
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only(capacity CIB-LIM-0016): a closure's length depends on the run
@@ -543,12 +545,12 @@ function onRunning(
   if (before.status !== InstanceStatus.Running) return failed(FailureTag.Rejected, "instance-not-running");
   const advanced = advanceClock(atMs, {
     ...before, journal: [], intents: [], transitions: null, offerRounds: null, outboxes: null, draft: emptyDraft, writes: [],
-    completionBase: before.nextCompletion,
+    completionBase: before.nextOrder,
   });
   if (!advanced.ok) return advanced;
   const unit = unitRoot({ tag: UnitRootTag.Input });
   const started = admitHeadThen(hooks, ctx, issuerAdmitted, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: tag }, null, root, transition, advanced.value));
-  return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound, advanced.value, started.value, unit, choice)) : started;
+  return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), advanced.value, started.value, unit, choice)) : started;
 }
 
 /**
@@ -590,7 +592,7 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       const unit = unitRoot({ tag: UnitRootTag.Input });
       const started = admitHeadThen(hooks, ctx, true, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: InputTag.Start }, start.value, root,
         (state) => begin(hooks, ctx, beginRequest({ element: start.value, scope: root, trigger: payload.trigger }), state), fresh.value));
-      return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound, fresh.value, started.value, unit, choice)) : started;
+      return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), fresh.value, started.value, unit, choice)) : started;
     }
     case InputTag.Command:
       return onRunning(hooks, ctx, input.tag, true, input.payload.atMs, before, (state) => command(hooks, ctx, input.payload, state), choice);
@@ -601,16 +603,21 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       }, choice);
     case InputTag.TimerFire: {
       const data = input.payload;
-      return timerJob(ctx.program.options.continuationFailure, onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
-        const item = itemOf(ctx, state, data.occurrence, (view) => view.deadlineMs);
+      const fired = onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
+        // A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
+        const item = itemOf(ctx, state, data.occurrence, (view) => view.deadlineMs) ??
+          itemOf(ctx, state, data.occurrence, (view) => view.job) ?? itemOf(ctx, state, data.occurrence, (view) => view.timer);
         return item === null
           ? failed(FailureTag.Rejected, "unknown-timer")
           : fireItem(hooks, ctx, item, { tag: FiredTag.Timer, logicalTimeMs: data.logicalTimeMs }, state);
-      }, choice));
+      }, choice);
+      return jobRun(ctx.program.options.continuationFailure, fired, () =>
+        onRunning(hooks, ctx, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, ctx, data, state), choice));
     }
-    case InputTag.EffectResult:
+    case InputTag.EffectResult: {
       return effectContinuation(ctx, input.payload, (data) =>
         onRunning(hooks, ctx, InputTag.EffectResult, false, data.atMs, before, (state) => deliverEffectResult(hooks, ctx, data, state), choice));
+    }
     case InputTag.CancelInstance:
       // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
       return failed(FailureTag.Unsupported, "cancel-instance");

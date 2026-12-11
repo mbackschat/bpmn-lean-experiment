@@ -30,12 +30,15 @@ structure Reach where
   errorExit : Bool
   /-- A Multi-Instance Task or Call with a compensation handler. -/
   loopedHandler : Bool
+  /-- The profile's `defaultRetryCycle` is outside what the kernel reads (`Admission.Subscriptions.retryCycleAdmitted`). -/
+  defaultRetryCycleOutside : Bool
 
 /-- For a program with a Multi-Instance loop, the option combinations that would read a loop expression under two
 engines at once ([Multi-Instance level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#option-combinations)):
-JUEL without CIB's counters or its input failure, and Simple Boolean with CIB's counters. A sequential re-read with
-aggregated outputs is refused too: BPMN 2.0.2 §13.3.7 aggregates the output collection in the form of an input
-collection read once, which a re-read no longer gives. -/
+JUEL without CIB's counters or its input failure, CIB's counters beside the standards count, which exceeds the Java
+`int` each counter is, and Simple Boolean with CIB's counters. A sequential re-read with aggregated outputs is refused
+too: BPMN 2.0.2 §13.3.7 aggregates the output collection in the form of an input collection read once, which a re-read
+no longer gives. -/
 def multiInstance (loops : Bool) (selected : ProfileOptions) : Option String :=
   if !loops then none
   else if selected.multiInstanceCollection == .sequentialReread && selected.multiInstanceOutputs == .aggregates then
@@ -43,6 +46,7 @@ def multiInstance (loops : Bool) (selected : ProfileOptions) : Option String :=
   else if selected.evaluator == .juel then
     if selected.multiInstanceCounters == .none then some "profile.multiInstanceCounters.none"
     else if selected.multiInstanceInputFailure == .hold then some "profile.multiInstanceInputFailure.hold"
+    else if selected.multiInstanceCount == .integer then some "profile.multiInstanceCount.integer"
     else none
   else if selected.multiInstanceCounters == .cibLocals then some "profile.multiInstanceCounters.cibLocals"
   else none
@@ -153,7 +157,7 @@ def options (reach : Reach) (selected : ProfileOptions) : Option String :=
   (if selected.timerZone.isSome then some "profile.timerZone" else none) <|>
   (if reach.abnormalScope && selected.abnormalScopeEnd == .withoutOutflow then some "profile.abnormalScopeEnd.withoutOutflow" else none) <|>
   (if selected.handlerEscalation == .reentersHandler then some "profile.handlerEscalation.reentersHandler" else none) <|>
-  (if selected.defaultRetryCycle.isSome then some "profile.defaultRetryCycle" else none) <|>
+  (if reach.defaultRetryCycleOutside then some "profile.defaultRetryCycle" else none) <|>
   multiInstance reach.loops selected <|>
   orderDependent selected
 

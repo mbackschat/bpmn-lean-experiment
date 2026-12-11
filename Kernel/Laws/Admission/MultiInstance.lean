@@ -21,12 +21,12 @@ open Kernel Kernel.Admission.MultiInstance
 
 /-- A loop whose count is no literal positive integer may run no instance. -/
 theorem mayRunNone_of {loop : MultiInstance}
-    (none : ∀ count, loop.count = .cardinality (.literal (.int count)) → count ≤ 0) : mayRunNone loop = true := by
+    (none : ∀ count carrier, loop.count = .cardinality (.literal (.int count carrier)) → count ≤ 0) : mayRunNone loop = true := by
   unfold Kernel.Admission.MultiInstance.mayRunNone
   split
   · split
-    · rename_i count counted
-      exact decide_eq_true (none count counted)
+    · rename_i count carrier counted
+      exact decide_eq_true (none count carrier counted)
     all_goals rfl
   all_goals rfl
 

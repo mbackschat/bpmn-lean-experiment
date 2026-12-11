@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "error-boundary-candidates-authorize-technical-failure",
-    "sha256": "b648eef16e9423bb76b12892dd5c7d7478b60b82eceea5198fa1c87c2e61822c"
+    "sha256": "0cda35eacbc333c6c70a76816385ccd9b534b8f09a343873f298a40a2a23b88d"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "c18c7b8e99dfdfec51bec3638d08557809192bd7d9d033333713ebd46374f503"
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -30,6 +30,18 @@
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": []
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-3",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
       }
     ],
     "taskQueries": [
@@ -40,6 +52,14 @@
       {
         "afterCommandId": "report-authorize-card-failure",
         "tasks": []
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-3",
+        "tasks": []
       }
     ],
     "timerJobs": [
@@ -49,6 +69,14 @@
       },
       {
         "afterCommandId": "report-authorize-card-failure",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-3",
         "jobs": []
       }
     ],
@@ -69,6 +97,34 @@
       },
       {
         "afterCommandId": "report-authorize-card-failure",
+        "jobs": [
+          {
+            "elementId": "AuthorizeCard",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-2",
+        "jobs": [
+          {
+            "elementId": "AuthorizeCard",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-3",
         "jobs": [
           {
             "elementId": "AuthorizeCard",
@@ -104,19 +160,49 @@
         "jobs": [
           {
             "publicJobId": "9",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "7",
+            "elementId": "AuthorizeCard",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "9",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "7",
+            "elementId": "AuthorizeCard",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "9",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "7",
             "elementId": "AuthorizeCard",
             "incident": {
-              "publicIncidentId": "17",
+              "publicIncidentId": "24",
               "type": "failedJob",
               "configurationJobId": "9",
               "processInstanceId": "7",
               "elementId": "AuthorizeCard",
-              "causeIncidentId": "17",
-              "rootCauseIncidentId": "17"
+              "causeIncidentId": "24",
+              "rootCauseIncidentId": "24"
             }
           }
         ]
@@ -130,16 +216,40 @@
       {
         "afterCommandId": "report-authorize-card-failure",
         "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-3",
+        "state": "ACTIVE"
       }
     ],
     "effectExecutions": [
       {
         "afterCommandId": "report-authorize-card-failure",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 3,
+        "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "report-authorize-card-failure-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       }
     ]
   },
@@ -190,6 +300,68 @@
       {
         "kind": "command",
         "commandId": "report-authorize-card-failure",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AuthorizeCard",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "report-authorize-card-failure-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AuthorizeCard",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "report-authorize-card-failure-run-3",
         "outcome": "committed"
       },
       {

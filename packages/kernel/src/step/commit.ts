@@ -18,7 +18,7 @@ import {
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
   ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
-  occurrenceOf, orderedFind,
+  occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
   occurrenceIdScope,
 } from "../state.js";
@@ -32,7 +32,7 @@ import { orderKey, runPositions, type RunLog } from "./order.js";
 export function journalDraft(unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): State {
   const { draft } = state;
   const transition: Transition = { cause, element, owner, started: draft.started, ended: draft.ended, ready: draft.ready,
-    activated: draft.activated };
+    activated: draft.activated, ...(draft.instances === undefined ? {} : { instances: draft.instances }) };
   return {
     ...state, transitions: orderedInsert(state.transitions, unit, transition, compareUnitKey), offerRounds: offerCounted(state, unit),
     draft: emptyDraft, writes: [],
@@ -229,14 +229,20 @@ function counterEntry(next: [ClaimSlot, number][], slot: ClaimSlot, base: () => 
   return entry;
 }
 
-/** Lean's `instanceItem?`: the body and the active slot's index of the instance an activation numbers, else null. */
+/**
+ * Lean's `instanceItem?`: the body and the active slot's index of the instance an activation numbers, else null. The
+ * occurrence carrying the activation is found under its public key in the reference index (`refs`), one lookup.
+ */
 function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonly [OccurrenceId, number] | null {
   switch (slot.role) {
     case ActivationRole.MultiInstanceBody:
+    case ActivationRole.Job:
       return null;
     case ActivationRole.Element: {
-      const occurrence = orderedFind(state.occurrences, (candidate) => compareIssue(candidate.activation, issue) === 0);
-      if (occurrence === undefined) return null;
+      const id = orderedGet(state.refs, { processInstanceId: slot.processInstance, element: slot.element, activation: issue, role: ActivationRole.Element },
+        compareOccurrenceKey);
+      const occurrence = id === undefined ? null : occurrenceOf(state, id);
+      if (occurrence === null) return null;
       const body = continuationBody(occurrence.continuation);
       if (body === null) return null;
       const run = lookupRun(state.slots.multiInstances, body);
@@ -491,7 +497,7 @@ function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): Sc
 /**
  * Lean's `commitSeed`: the scope occurrences a commit leaves the next closure's offer queue, before its renaming, none
  * while nothing is parked: those of the arrivals the renaming may move, or every parked arrival's when the closure
- * journalled the instance's completion. A held occurrence's reach entry stands in its own scope occurrence and a
+ * journalled the instance's completion, a pass made once in the instance's life. A held occurrence's reach entry stands in its own scope occurrence and a
  * compensation run's resume in an issued one, which the renaming moves onto no standing one but itself, so neither
  * needs a seed.
  */
@@ -525,7 +531,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
       ...state.slots, parkedBy: null, touchedBodies: state.issued === null ? null : state.slots.touchedBodies,
       compensation: {
         ...state.slots.compensation, touchedRuns: state.issued === null ? null : state.slots.compensation.touchedRuns,
-        touchedRetained: state.issued === null ? 0 : state.slots.compensation.touchedRetained,
+        touchedRetained: state.issued === null ? null : state.slots.compensation.touchedRetained,
       },
     },
   });

@@ -25,6 +25,7 @@ import {
   scopeOf, occurrenceList,
   scopeList,
   type Occurrence,
+  activationRoleIsBody,
 } from "./state.js";
 
 export function statusName(status: InstanceStatus): string {
@@ -102,13 +103,7 @@ function scopeRoleRank(role: ScopeRole): number {
 
 /** The role of a restored context whose subject occurrence the counter `role` numbered. */
 function contextRole(role: ActivationRole): ScopeRole {
-  switch (role) {
-    case ActivationRole.Element:
-      return ScopeRole.CompensationContext;
-    case ActivationRole.MultiInstanceBody:
-      return ScopeRole.MultiInstanceBodyCompensationContext;
-  }
-  return assertNever(role);
+  return activationRoleIsBody(role) ? ScopeRole.MultiInstanceBodyCompensationContext : ScopeRole.CompensationContext;
 }
 
 /** A variable scope other than the instance root, by its process instance, the element and activation of the
@@ -142,7 +137,7 @@ function sameIdentity(a: PublishedScope, b: PublishedScope): boolean {
 
 function ownedByBody(state: State, scope: ScopeOccurrenceId): boolean {
   const owner = scopeOf(state, scope)?.occurrence ?? null;
-  return owner !== null && occurrenceOf(state, owner)?.role === ActivationRole.MultiInstanceBody;
+  return owner !== null && activationRoleIsBody(occurrenceOf(state, owner)?.role ?? ActivationRole.Element);
 }
 
 /** A scope's published name, or the invariant code that says it is not there (Lean's `Except String`). */
@@ -192,7 +187,7 @@ function publishedScope(state: State, scope: ScopeOccurrence, here: readonly Occ
       processInstanceId,
       element: owner.element,
       activation: issueNumber(owner.activation),
-      role: owner.role === ActivationRole.MultiInstanceBody ? ScopeRole.MultiInstanceBody : ScopeRole.Activity,
+      role: activationRoleIsBody(owner.role) ? ScopeRole.MultiInstanceBody : ScopeRole.Activity,
       variables: entries,
     });
   }

@@ -18,46 +18,46 @@ mutual
 included, and a double by its bits (`Laws.State.Request.identical_iff_eq`). Written out because no catch-all may cover
 `Value` outside a codec (guard 2), which a derived `DecidableEq` would add. -/
 def Value.identical : Value → Value → Bool
-  | .null, right =>
+  | .null left, right =>
     match right with
-    | .null => true
-    | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null right => left == right
+    | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
   | .bool left, right =>
     match right with
     | .bool right => left == right
-    | .null | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
-  | .int left, right =>
+    | .null _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+  | .int left leftClass, right =>
     match right with
-    | .int right => left == right
-    | .null | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .int right rightClass => left == right && leftClass == rightClass
+    | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
   | .decimal coefficient scale, right =>
     match right with
     | .decimal other otherScale => coefficient == other && scale == otherScale
-    | .null | .bool _ | .int _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
   | .double left, right =>
     match right with
     | .double right => left == right
-    | .null | .bool _ | .int _ | .decimal _ _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
   | .date left, right =>
     match right with
     | .date right => left == right
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ | .list _ | .map _ => false
   | .string left, right =>
     match right with
     | .string right => left == right
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
   | .stringList left, right =>
     match right with
     | .stringList right => left == right
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => false
   | .list left, right =>
     match right with
     | .list right => Value.identicalItems left right
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .map _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .map _ => false
   | .map left, right =>
     match right with
     | .map right => Value.identicalBindings left right
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ => false
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ => false
 
 /-- `Value.identical` item by item. -/
 def Value.identicalItems : List Value → List Value → Bool

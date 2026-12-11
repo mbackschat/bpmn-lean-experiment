@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "automation-incident-composition-fulfilment-scoped-incident-cancel",
-    "sha256": "fd945925ca4bb2657c7166d00732fafbaa37bd820f2b615dcb8a05f7c11902e0"
+    "sha256": "82af7b30808e88b8b17882fbaa0fd45c7129c960ad8bf5c09c843cb126dc3dd2"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "c18c7b8e99dfdfec51bec3638d08557809192bd7d9d033333713ebd46374f503"
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -70,6 +70,48 @@
       },
       {
         "afterCommandId": "fail-reserve",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "charged",
+            "value": {
+              "kind": "string",
+              "value": "paid"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-reserve-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "charged",
+            "value": {
+              "kind": "string",
+              "value": "paid"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-reserve-run-3",
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": [
@@ -155,6 +197,14 @@
         "tasks": []
       },
       {
+        "afterCommandId": "fail-reserve-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "fail-reserve-run-3",
+        "tasks": []
+      },
+      {
         "afterCommandId": "cancel-process",
         "tasks": []
       },
@@ -178,6 +228,14 @@
       },
       {
         "afterCommandId": "fail-reserve",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-reserve-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-reserve-run-3",
         "jobs": []
       },
       {
@@ -230,6 +288,34 @@
             "activation": 1,
             "protocol": "urn:bpmn-lean:effect:probe-v1",
             "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-reserve-run-2",
+        "jobs": [
+          {
+            "elementId": "Reserve",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-reserve-run-3",
+        "jobs": [
+          {
+            "elementId": "Reserve",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false
@@ -271,7 +357,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "22",
+            "publicJobId": "23",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -286,20 +372,50 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "22",
+            "publicJobId": "23",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "7",
+            "elementId": "Reserve",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-reserve-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "23",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "7",
+            "elementId": "Reserve",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-reserve-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "23",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "7",
             "elementId": "Reserve",
             "incident": {
-              "publicIncidentId": "33",
+              "publicIncidentId": "42",
               "type": "failedJob",
-              "configurationJobId": "22",
+              "configurationJobId": "23",
               "processInstanceId": "7",
               "elementId": "Reserve",
-              "causeIncidentId": "33",
-              "rootCauseIncidentId": "33"
+              "causeIncidentId": "42",
+              "rootCauseIncidentId": "42"
             }
           }
         ]
@@ -333,6 +449,14 @@
         "state": "ACTIVE"
       },
       {
+        "afterCommandId": "fail-reserve-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fail-reserve-run-3",
+        "state": "ACTIVE"
+      },
+      {
         "afterCommandId": "cancel-process",
         "state": "EXTERNALLY_TERMINATED"
       },
@@ -353,10 +477,26 @@
       {
         "afterCommandId": "fail-reserve",
         "schedule": "incidentReportCancel",
-        "invocations": 4,
+        "invocations": 2,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "fail-reserve-run-2",
+        "schedule": "incidentReportCancel",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "fail-reserve-run-3",
+        "schedule": "incidentReportCancel",
+        "invocations": 4,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       }
     ]
   },
@@ -505,6 +645,98 @@
       {
         "kind": "command",
         "commandId": "fail-reserve",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "charged",
+            "value": {
+              "kind": "string",
+              "value": "paid"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "Reserve",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-reserve-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "charged",
+            "value": {
+              "kind": "string",
+              "value": "paid"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "Reserve",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-reserve-run-3",
         "outcome": "committed"
       },
       {

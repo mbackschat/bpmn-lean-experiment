@@ -17,11 +17,11 @@ const { EffectResultKind, Route } = await import(new URL("../dist/port.js", impo
 const nothingLive = { timers: new Set<string>(), effects: new Set<string>() };
 const noScripts = (): ScriptSource | null => null;
 
-test("a start that opens an effect wait starts one Activity keyed by the effect occurrence and its failures", () => {
+test("a start that opens an effect wait starts one Activity keyed by the effect occurrence, its failures and its retries", () => {
   const plan = machine.planHost(views.effectOpen, nothingLive, noScripts, true);
   const wait = views.effectOpen.openWaits[0]!;
   assert.deepEqual(plan.startEffects, [{
-    key: machine.effectKey(wait.id, 0),
+    key: machine.effectKey(wait.id, 0, null),
     occurrence: wait.id,
     protocol: wait.effect!.protocol,
     operation: wait.effect!.operation,
@@ -32,7 +32,7 @@ test("a start that opens an effect wait starts one Activity keyed by the effect 
 });
 
 test("a live effect is not started twice", () => {
-  const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0);
+  const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, null);
   const plan = machine.planHost(views.effectOpen, { timers: new Set(), effects: new Set([key]) }, noScripts, true);
   assert.deepEqual(plan.startEffects, []);
 });
@@ -45,7 +45,7 @@ test("a draining host starts no effect but still withdraws one", () => {
 });
 
 test("an incident wait starts nothing, and the retried effect is a new Activity", () => {
-  const first = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0);
+  const first = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, null);
   const incident = machine.planHost(views.incidentOpen, { timers: new Set(), effects: new Set([first]) }, noScripts, true);
   assert.deepEqual(incident.startEffects, []);
   assert.deepEqual(incident.cancelEffects, [first]);
@@ -53,6 +53,21 @@ test("an incident wait starts nothing, and the retried effect is a new Activity"
   assert.equal(retried.startEffects.length, 1);
   assert.notEqual(retried.startEffects[0]!.key, first);
   assert.equal(retried.startEffects[0]!.failures, 1);
+});
+
+test("a failed run of an effect's job leaves its next run as a new Activity", () => {
+  const first = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, null);
+  const next = machine.planHost(views.effectFailedRun, nothingLive, noScripts, true);
+  assert.equal(next.startEffects.length, 1);
+  assert.notEqual(next.startEffects[0]!.key, first);
+  assert.equal(next.startEffects[0]!.key, machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 2));
+});
+
+test("an effect's run that a retry cycle moved starts no earlier than its due time; an undue run starts at once", () => {
+  const due = machine.planHost(views.effectFailedRunDue, nothingLive, noScripts, true);
+  const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 1);
+  assert.deepEqual([due.startEffects.map((request) => request.key), due.notBeforeMs], [[key], { [key]: 61_000 }]);
+  assert.deepEqual(machine.planHost(views.effectFailedRun, nothingLive, noScripts, true).notBeforeMs, {});
 });
 
 test("a timer wait arms one durable timer keyed by occurrence and deadline; command and user waits arm nothing", () => {
@@ -82,7 +97,7 @@ test("a deadline that cancels an effect occurrence withdraws its Activity and it
 
 test("a delivery wait needs no host work", () => {
   const plan = machine.planHost(views.messageOpen, nothingLive, noScripts, true);
-  assert.deepEqual(plan, { armTimers: [], cancelTimers: [], startEffects: [], evaluateScripts: [], cancelEffects: [] });
+  assert.deepEqual(plan, { armTimers: [], cancelTimers: [], startEffects: [], evaluateScripts: [], cancelEffects: [], notBeforeMs: {} });
 });
 
 test("a Script Task's effect is evaluated, with the effect's arguments as its read-only context", () => {
@@ -92,7 +107,7 @@ test("a Script Task's effect is evaluated, with the effect's arguments as its re
   const wait = views.scriptOpen.openWaits[0]!;
   assert.deepEqual(plan.startEffects, []);
   assert.deepEqual(plan.evaluateScripts, [{
-    key: machine.effectKey(wait.id, 0),
+    key: machine.effectKey(wait.id, 0, null),
     occurrence: wait.id,
     script,
     context: wait.effect!.arguments,

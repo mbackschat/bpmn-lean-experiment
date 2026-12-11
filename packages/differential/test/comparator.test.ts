@@ -193,6 +193,32 @@ test("compares an effect wait's arguments only when neither side is retained CIB
     DisagreementKind.ObservationValue);
 });
 
+test("compares a continuation job's role, side, flow, due time and incident subject against retained CIB evidence (CIB-OP-0008)", () => {
+  type Side = Readonly<{ phase: "before" | "after"; flow: string | null }>;
+  const after: Side = { phase: "after", flow: "Flow_1" };
+  const job = (role: string | null, dueMs: number, incident: boolean, side: Side = after) => recut([{
+    id: { processInstanceId: "Instance_1", elementId: "Prepare", activation: 1, ...(role === null ? {} : { role }) },
+    definition: null,
+    input: incident ? "command" : "timerFire",
+    detail: incident ? { kind: "incident", job: { ...side, dueMs }, generation: 1, cancellable: true } : { kind: "job", ...side, dueMs },
+  }], null);
+  for (const incident of [false, true]) {
+    assert.equal(compareTargetResults(evidence(job("job", 5, incident)), [kernel(job("job", 5, incident))]).kind, ComparisonKind.Agreement);
+    const detail = `trace[2].openWaits[0].detail.${incident ? "job." : ""}`;
+    // Seeded mutants: the job read as its element's own occurrence or as a Multi-Instance body's, opened at another time,
+    // on the other side of its element, or for another outgoing flow.
+    for (const [mutant, path] of [
+      [job(null, 5, incident), "trace[2].openWaits[0].id.role"],
+      [job("multiInstanceBody", 5, incident), "trace[2].openWaits[0].id.role"],
+      [job("job", 6, incident), `${detail}dueMs`],
+      [job("job", 5, incident, { phase: "before", flow: null }), `${detail}flow`],
+      [job("job", 5, incident, { phase: "after", flow: "Flow_2" }), `${detail}flow`],
+    ] as const) {
+      assert.equal(disagreementLocation(requireDisagreement(compareTargetResults(evidence(job("job", 5, incident)), [kernel(mutant)]))), path);
+    }
+  }
+});
+
 test("compares a root list of Strings as the runner's stringList only against retained CIB evidence (CIB-OP-0015)", () => {
   const strings = (...values: string[]) => ({ kind: "list", value: values.map((value) => ({ kind: "string", value })) });
   const withRoot = (value: unknown, inputs: ReadonlyArray<unknown> = []) => ({
@@ -214,6 +240,35 @@ test("compares a root list of Strings as the runner's stringList only against re
   assert.equal(compareTargetResults(evidence(withRoot({ kind: "list", value: [legacy("a")] })), [kernel(withRoot(nested))]).kind, ComparisonKind.Disagreement);
   assert.equal(compareTargetResults(kernel(withRoot(legacy("a"))), [{ target: DifferentialTarget.KernelTs, result: withRoot(strings("a")) }]).kind,
     ComparisonKind.Disagreement);
+});
+
+test("compares an Integer's class between kernels and Temporal only, never against retained CIB evidence", () => {
+  const classed = (carrier: string | null) => {
+    const integer = { kind: "integer", value: 3, ...(carrier === null ? {} : { carrier }) };
+    const map = { kind: "map", value: [{ name: "n", value: { kind: "list", value: [integer] } }] };
+    return {
+      outcome: { kind: "semantic", outcome: "completed" },
+      trace: [
+        { kind: "deployment", outcome: "committed" },
+        { kind: "state", instanceId: "Instance_1", status: "running", logicalTimeMs: 0,
+          variables: [{ name: "n", value: integer }, { name: "order", value: map }],
+          openWaits: [{ ...wait("Task_A", "userTask"),
+            detail: { kind: "userTask", candidateUsers: [], candidateGroups: [], inputs: [{ name: "v", value: map }] } }] },
+      ],
+    };
+  };
+  // The runner hands a classless Integer over as `Long` and observes every stored Integer without its class (CIB-CFG-0009).
+  for (const carrier of ["integer", "long", "short"]) {
+    assert.equal(compareTargetResults(evidence(classed(null)), [kernel(classed(carrier))]).kind, ComparisonKind.Agreement, carrier);
+    assert.equal(compareTargetResults(kernel(classed(carrier)), [evidence(classed(null))]).kind, ComparisonKind.Agreement, carrier);
+  }
+  assert.equal(compareTargetResults(evidence(classed(null)), [kernel(classed("long"))]).kind, ComparisonKind.Agreement);
+  for (const [left, right, target] of [["integer", "long", DifferentialTarget.KernelTs], ["long", null, DifferentialTarget.Temporal]] as const) {
+    const difference = requireDisagreement(compareTargetResults(kernel(classed(left)), [{ target, result: classed(right) }]));
+    assert.match(disagreementLocation(difference), /\.carrier$/u);
+    assert.deepEqual([difference.kind, "expected" in difference ? difference.expected : null, "actual" in difference ? difference.actual : null],
+      [DisagreementKind.ObservationValue, left, right ?? undefined]);
+  }
 });
 
 const deployed = { kind: "deployment", outcome: "committed" };

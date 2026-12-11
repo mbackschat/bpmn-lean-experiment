@@ -72,12 +72,35 @@ structure ConditionalWaitDetail where
   variableEvents : List String := []
   lastValue : Option Bool := none
 
-/-- `retries` is the executions left once the Timer's job failed, as CIB counts a timer job's retries; nothing fills it.
--/
+/-- Whether a process instance or a job is suspended: CIB excludes a suspended execution from Signal broadcast and
+Message correlation and acquires no suspended job (`EventSubscription.xml:144,155,170`,
+`DefaultCorrelationHandler.java:131`), so a population fan-out reads it. Every instance and job is `active` until the
+owner scopes suspension's behaviour (O-S-2, recommended for P2); the shape is here so that scope changes no state shape. -/
+inductive SuspensionState where
+  | active
+  | suspended
+  deriving DecidableEq
+
+/-- A Timer, which CIB fires in a job of its own (`TimerEntity` is a `JobEntity`), so a firing that fails fails that job
+(`Step.jobRun`): `retries` the executions left once one failed (`none` before the first failure, CIB's default of three
+then counting down, `Feature.Subscriptions.setJobRetries`), `failures` its incidents, `suspension` whether its job is
+suspended, as a job's (`JobDetail.suspension`), and `cancellable` fixed when its incident opens, as a
+job's (`JobDetail`). A failed Timer stays this item, at its deadline, and its incident is read from
+it (`TimerDetail.incidentOpen`). A cycle's next occurrence is armed once per Timer (`Feature.Subscriptions.followUp`):
+by its first failure, or else by its firing. -/
 structure TimerDetail where
   deadlineMs : Nat
   recurrence : Option TimerRecurrence := none
   retries : Option Nat := none
+  failures : Nat := 0
+  suspension : SuspensionState := .active
+  /-- The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), `none` until
+  admission admits a priority (`job.priority`, S15). -/
+  priority : Option Int := none
+  cancellable : Bool := false
+
+/-- A failed Timer's incident is open while it has no retries left, as a job's is (`JobDetail.incidentOpen`). -/
+def TimerDetail.incidentOpen (timer : TimerDetail) : Bool := timer.retries == some 0
 
 /-- What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). -/
 structure SendDescriptor where
@@ -96,7 +119,13 @@ structure Issuer where
 /-- `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation.
 `issuer` is the issuer of the unit that opened it (`Ctx.recordedIssuer`), as CIB runs a synchronous delegate and its
 continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
-`retries` is the executions left once one failed, as CIB counts an external job's retries; nothing fills it. -/
+`retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, none before the first
+failure, when the job has `defaultJobRetries` or its retry cycle's (`Feature.Work.effectResult`), and `dueMs` the time
+its next run is due once a retry cycle moved it (`failedRun`): the host starts that run no earlier, and a result before
+it is refused (`Step.deliverEffectResult`).
+`suspension` is whether its job or external task is suspended, as CIB keeps a suspension
+state on both (`JobEntity`, `ExternalTaskEntity`).
+-/
 structure EffectDetail where
   protocol : String
   operation : String
@@ -105,30 +134,57 @@ structure EffectDetail where
   send : Option SendDescriptor := none
   issuer : Option Issuer := none
   retries : Option Nat := none
+  dueMs : Option Nat := none
+  suspension : SuspensionState := .active
+  /-- The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), `none` until
+  admission admits a priority (`job.priority`, S15). -/
+  priority : Option Int := none
 
-/-- The job of an `asyncBefore` continuation no effect stands for, which the kernel runs as an input of its own (AD8):
-due at `dueMs`, with `retries` the executions left once one failed and `failures` its incidents. No feature opens a job
-item until the job model's stage fills `Hooks.failJob`; the shape is here so that stage changes no state shape. -/
+/-- Which side of its element an asynchronous continuation's job stands on, and the flow it resumes by: `before` stands
+in place of an arrival by `incoming`, which its job input makes afresh; `after` stands once the element's occurrence
+completed, and its job input moves a fresh token on `flow`, one job per flow the completion left by (CIB-EXT-0027).
+Identifying data only: neither carries a request or a continuation. -/
+inductive JobPhase where
+  | before (incoming : FlowId)
+  | after (flow : FlowId)
+  deriving DecidableEq
+
+/-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):
+an open item on its element's job counter (`ActivationRole.job`) standing at `phase`, due at `dueMs`, with `retries`
+the executions left once one failed (`none` before the first failure, CIB's default of three then counting down,
+`Feature.Subscriptions.setJobRetries`), `failures` its incidents and `suspension` whether it is suspended.
+
+A failed job stays this item: its incident is read from it (`JobDetail.incidentOpen`), never an incident item, so the
+item keeps waiting for its trigger on its unbegun anchor (`Laws.State.AwaitsTrigger`). `cancellable` is fixed when its
+incident opens, as an effect incident's is (`IncidentDetail.cancellable`). `incidentHeld` is CIB's failed job whose
+retries an operator raised by job definition, which leaves its incident open (`setJobRetriesByJobDefinitionId`,
+`SetJobRetriesCmd` updates only the jobs' retries); `Step.command` admits no such command, so it is never set. -/
 structure JobDetail where
+  phase : JobPhase
   dueMs : Nat
   retries : Option Nat := none
   failures : Nat := 0
+  suspension : SuspensionState := .active
+  /-- The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), `none` until
+  admission admits a priority (`job.priority`, S15). -/
+  priority : Option Int := none
+  cancellable : Bool := false
+  incidentHeld : Bool := false
 
-/-- A failed job no effect stands for, which the kernel runs as an input of its own (AD8): an asynchronous continuation's
-(`JobDetail`), or a Timer's firing, which CIB runs as a job too (`TimerEntity` is a `JobEntity`; `timer-job-failure`).
-No feature opens an incident of either until the job model's stage does; the shapes are here so that stage changes no
-state shape. -/
-inductive JobSubject where
-  | continuation (detail : JobDetail)
-  | timer (detail : TimerDetail)
+/-- Whether a job's incident is open (owner decision 2026-12-09, K2 option d): CIB opens a failed job's incident when
+its retries reach zero and resolves it when they rise above zero (`JobEntity.java:319-329`), and an operator's raise by
+job definition holds it open (`incidentHeld`). The one reading of a job's incident; publication and the incident
+commands derive it from here (`WaitView.openIncident?`). -/
+def JobDetail.incidentOpen (job : JobDetail) : Bool := job.retries == some 0 || job.incidentHeld
 
-/-- What an incident's failure belongs to: an effect, or a job the kernel runs itself. -/
+/-- What an incident item's failure belongs to: an effect. A failed job is no incident item but the job's own item, an
+asynchronous continuation's (`JobDetail.incidentOpen`) or a Timer's (`TimerDetail.incidentOpen`). -/
 inductive IncidentSubject where
   | effect (detail : EffectDetail)
-  | job (job : JobSubject)
 
 /-- `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's
-message as its host reported it (`EffectOutcome.technicalFailure`), CIB's incident message; nothing publishes it. -/
+message as its host reported it (`EffectOutcome.technicalFailure`), CIB's incident message, published as the incident's
+`cause` (`Run.incidentFields`) and cut to CIB's length by `Hooks.cutCause`. -/
 structure IncidentDetail where
   subject : IncidentSubject
   generation : Nat := 1
@@ -174,6 +230,7 @@ structure WaitView where
   effect : Option EffectDetail := none
   incident : Option IncidentDetail := none
   job : Option JobDetail := none
+  timer : Option TimerDetail := none
 
 def OpenKind.view : OpenKind → WaitView
   | .userTask detail => { input := some .command, published := some ("userTask", 0), userTask := some detail }
@@ -182,12 +239,35 @@ def OpenKind.view : OpenKind → WaitView
       criteria := detail.criteria, name := detail.name }
   | .signal detail => { input := some .deliver, signal := some detail, payload := detail.payload }
   | .conditional detail => { input := none, conditional := some detail }
+  -- A Timer whose incident is open publishes as a job's does, and no due time, so nothing fires it (R3).
   | .timer detail =>
-    { input := some .timerFire, published := some ("timer", 2), deadlineMs := some detail.deadlineMs
-      recurrence := detail.recurrence }
+    if detail.incidentOpen then { input := some .command, published := some ("incident", 4), timer := some detail }
+    else
+      { input := some .timerFire, published := some ("timer", 2), deadlineMs := some detail.deadlineMs
+        recurrence := detail.recurrence, timer := some detail }
   | .effect detail => { input := some .effectResult, published := some ("effect", 3), effect := some detail }
   | .incident detail => { input := some .command, published := some ("incident", 4), incident := some detail }
-  -- No `deadlineMs`: a Timer firing finds no job item until the job model's stage fills `Hooks.failJob` (AD8).
-  | .job detail => { input := some .timerFire, published := some ("job", 5), job := some detail }
+  -- No `deadlineMs`: a job is due on arrival. A job whose incident is open publishes as an incident, closed by an
+  -- incident command, at an incident's place (R4), and no firing, as CIB acquires no job without retries (R3).
+  | .job detail =>
+    if detail.incidentOpen then { input := some .command, published := some ("incident", 4), job := some detail }
+    else { input := some .timerFire, published := some ("job", 5), job := some detail }
+
+/-- The suspension state of the job a wait stands for, `none` for a wait no job stands for: an asynchronous
+continuation's, a Timer's, an effect's, or the failed effect's an incident item holds, since CIB suspends a job and an
+external task alike (`JobEntity`, `ExternalTaskEntity`). The one reading of a job's suspension; the suspension commands
+address a job through it. -/
+def WaitView.jobSuspension? (view : WaitView) : Option SuspensionState :=
+  (view.job.map (·.suspension)) <|> (view.timer.map (·.suspension)) <|> (view.effect.map (·.suspension)) <|>
+    view.incident.map fun incident => match incident.subject with | .effect detail => detail.suspension
+
+/-- The open incident a wait publishes and the incident commands address, as its generation and whether it publishes
+`cancelIncidentProcess`: an incident item's, or a job's or a Timer's whose incident is open (`JobDetail.incidentOpen`,
+`TimerDetail.incidentOpen`). A generation counts the incidents of the failing work, an effect's
+(`EffectDetail.failures`), a job's (`JobDetail.failures`) or a Timer's (`TimerDetail.failures`). -/
+def WaitView.openIncident? (view : WaitView) : Option (Nat × Bool) :=
+  (view.incident.map fun incident => (incident.generation, incident.cancellable)) <|>
+    (view.job.bind fun job => if job.incidentOpen then some (job.failures, job.cancellable) else none) <|>
+    view.timer.bind fun timer => if timer.incidentOpen then some (timer.failures, timer.cancellable) else none
 
 end Kernel

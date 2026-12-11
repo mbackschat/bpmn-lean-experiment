@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { runScenario } from "./lean-paired.ts";
+import { admit, decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 type Json = Record<string, unknown>;
 
@@ -43,12 +43,12 @@ function program(shape: Shape = {}): Json {
     ...slice,
     options: { ...(slice["options"] as Json), ...cib, ...shape.options },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
       { activity: { header: header("T", shape.user === true ? "userTask" : "serviceTask"), payload: { work, envelope: {
         incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: loop,
-        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null } } } },
+        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null } } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
     ],
     flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true }],
   };
@@ -127,10 +127,20 @@ test("a computed count is read before the domain predicate, so a negative one is
 });
 
 test("under the integer count reading only an Integer counts, as BPMN Table 10.29 requires", () => {
-  const loop = counted({ variable: { name: "count" } });
-  const options = { multiInstanceCount: "integer" };
-  assert.deepEqual(journey(program({ loop, options }), [start(["count", str("2")])]), [["start", "rolledBack", "multiInstance.notANumber", []]]);
-  assert.deepEqual(journey(program({ loop, options }), [start(["count", int(2)])]), [["start", "committed", null, [1, 2]]]);
+  // No admitted program reaches this reading: Simple Boolean refuses a cardinality (`multiInstance.cardinality`) and
+  // CIB's counters, Java `int`s, refuse it (`profile.multiInstanceCount.integer`), so the step runs past admission.
+  const json = program({ loop: counted({ variable: { name: "count" } }), options: { multiInstanceCount: "integer" } });
+  const decoded = decodeProgram(json);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.equal(admit(decoded.value), "profile.multiInstanceCount.integer");
+  const started = (count: Json): unknown => {
+    const stimulus = stimulusFromJson(start(["count", count]));
+    assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+    const outcome = step(decoded.value, null, stimulus.value[1]);
+    return outcome.ok ? valuesOf(outcome.value.openItems).length : outcome.failure;
+  };
+  assert.deepEqual(started(str("2")), { tag: "rolledBack", code: "multiInstance.notANumber" });
+  assert.deepEqual(started(int(2)), 2);
 });
 
 test("under rollback a collection that is absent or no list fails the operation; under hold it waits or fails semantically", () => {
@@ -165,6 +175,18 @@ test("under cibLocals the counters are in the condition's context with CIB's val
   const active = juel(id("nrOfActiveInstances"), { integer: { digits: "1" } }, { binary: { payload: { op: "eq", left: 0, right: 1 } } });
   assert.deepEqual(journey(program({ loop: { mode: "sequential", completionCondition: active } }), [start(["items", list("a", "b")]), result(1)]),
     [["start", "committed", null, [1]], ["result-1", "committed", null, []]]);
+});
+
+test("under cibLocals a counter is a Java Integer, so List contains decides it by the List's class", () => {
+  // `MultiInstanceActivityBehavior.java:76-77` autoboxes the `int` counter; `List.contains` is Java `equals`, which
+  // `Integer` against `Long` fails. A List element of unknown class leaves `equals` undecided.
+  const contains = juel(id("seen"), id("loopCounter"), { call: { payload: { receiver: 0, target: "contains", args: [1] } } });
+  const seen = (carrier: Json): Json => ({ kind: "list", value: [{ kind: "integer", value: 0, ...carrier }] });
+  const closing = (carrier: Json): unknown =>
+    journey(program({ loop: { completionCondition: contains } }), [start(["items", list("a", "b")], ["seen", seen(carrier)]), result(1)])[1];
+  assert.deepEqual(closing({ carrier: "integer" }), ["result-1", "committed", null, []]);
+  assert.deepEqual(closing({ carrier: "long" }), ["result-1", "committed", null, [2]]);
+  assert.deepEqual(closing({}), ["result-1", "unsupported", "juel.integerCarrier", [1, 2]]);
 });
 
 test("an instance's effect-result locals are visible to its completion condition in both modes", () => {

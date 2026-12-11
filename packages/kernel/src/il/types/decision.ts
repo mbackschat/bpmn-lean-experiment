@@ -6,7 +6,8 @@
  */
 /**
  * A `typeRef` CIB matches ignoring case (`DefaultDataTypeTransformerRegistry.java:41-61`); the reader keeps every
- * spelling but the three lower-case names as `foreign`, which admission refuses (`decision.typeRef`).
+ * spelling but the six lower-case names CIB registers a transformer for as `foreign`, which admission refuses
+ * (`decision.typeRef`).
  */
 export enum TypeRefTag {
   String = "string",
@@ -14,6 +15,12 @@ export enum TypeRefTag {
   Boolean = "boolean",
   /** DMN `double`: carried for A3, which converts to `Value` Double; admission refuses it (`decision.typeRef`). */
   Double = "double",
+  /**
+   * DMN `long` and `date` (`LongDataTypeTransformer`, `DateDataTypeTransformer`): carried so a later level converts to a
+   * Java Long Integer and to a Date without another shape; admission refuses both (`decision.typeRef`).
+   */
+  Long = "long",
+  Date = "date",
   Foreign = "foreign",
 }
 
@@ -22,6 +29,8 @@ export type TypeRef =
   | { readonly tag: TypeRefTag.Integer }
   | { readonly tag: TypeRefTag.Boolean }
   | { readonly tag: TypeRefTag.Double }
+  | { readonly tag: TypeRefTag.Long }
+  | { readonly tag: TypeRefTag.Date }
   | { readonly tag: TypeRefTag.Foreign; readonly name: string };
 
 // guard-exception(3): FEEL unary-test comparisons (decision semantics item 4), a separate expression language from JUEL's operators.
@@ -151,13 +160,29 @@ export interface DecisionTable {
   readonly rules: readonly DecisionRule[];
 }
 
+/**
+ * A decision whose logic is a `literalExpression` (`DefaultDmnTransform.java:420-435`): the decision's `variable`, whose
+ * name and `typeRef` name and convert its one result as a table's output does, `null` when absent, which CIB refuses at
+ * deployment (`decisionVariableIsMissing`); and the expression's `expressionLanguage`, `null` when absent, and its text,
+ * as written. Admission refuses it (`decision.literalExpression`).
+ */
+export interface LiteralDecision {
+  // guard-exception(19): refused whole with its holder (`decision.literalExpression`), so no field is read.
+  readonly variable: DecisionOutput | null;
+  readonly language: string | null;
+  readonly text: string;
+}
+
 export enum DecisionLogicTag {
   Table = "table",
+  LiteralExpression = "literalExpression",
   Foreign = "foreign",
 }
 
+/** `foreign` names the element a decision has instead of a table or a literal expression, `none` when it has none. */
 export type DecisionLogic =
   | { readonly tag: DecisionLogicTag.Table; readonly value: DecisionTable }
+  | { readonly tag: DecisionLogicTag.LiteralExpression; readonly value: LiteralDecision }
   | { readonly tag: DecisionLogicTag.Foreign; readonly element: string };
 
 /** `requires` lists the decisions its information requirements name. */

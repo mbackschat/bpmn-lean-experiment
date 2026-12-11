@@ -75,7 +75,7 @@ const callsQ: [Json[], Json[]] = [[
   start("QS"), end("QE"),
 ], [flow("q1", "QS", "QE")]];
 const withCalled = (shape: (program: Json) => Json) => (program: Json): Json =>
-  ({ ...shape(program), processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: ["din"], executable: true, declarations: [] }] });
+  ({ ...shape(program), processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null } }] });
 /** The Parallel split `P` into the plain Tasks `A` and `B`, joined by `J`. */
 const forkJoin: [Json[], Json[]] = [[
   gateway("P", "parallel", {}, "T"), activity("A", "none", {}, "T"), activity("B", "none", {}, "T"), gateway("J", "parallel", {}, "T"),
@@ -367,6 +367,13 @@ export const rows: readonly Row[] = [
     code: "profile.multiInstanceInputFailure.hold",
     description: "a JUEL profile holding an unavailable loop input, for a program with a loop",
     mutate: juelLooping({}, { multiInstanceInputFailure: "hold" }),
+    control: juelLooping(),
+  },
+  {
+    // CIB's counters are Java `int`s (`MultiInstanceActivityBehavior.java:76-77`), which the standards count exceeds.
+    code: "profile.multiInstanceCount.integer",
+    description: "CIB's counters beside the standards count reading, for a program with a loop",
+    mutate: juelLooping({}, { multiInstanceCount: "integer" }),
     control: juelLooping(),
   },
   {

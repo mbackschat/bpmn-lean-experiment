@@ -152,7 +152,7 @@ def Escalates (element : Element) : Prop := ∃ record, Thrown element (.escalat
 /-- A loop that may run no instance, which completes its element in the closure that begins it: anything but a literal
 positive cardinality (`Admission.MultiInstance.mayRunNone`). -/
 def MayRunNone (element : Element) : Prop :=
-  ∃ loop, Loop element loop ∧ ∀ count, loop.count = .cardinality (.literal (.int count)) → count ≤ 0
+  ∃ loop, Loop element loop ∧ ∀ count carrier, loop.count = .cardinality (.literal (.int count carrier)) → count ≤ 0
 
 /-- A loop whose instance's completion may begin the next in the same closure: a sequential one, or any under
 `declarationDepthFirst` (`Admission.MultiInstance.beginsNext`). -/
@@ -235,6 +235,21 @@ inductive Catcher (program : Program) : Element → Visit → Prop where
       program.processOf element.header = some process → call ∈ program.elements → Calls program call process →
       Catcher program call visit → Catcher program element visit
 
+/-- Where a raise from `element`, lying in the called instances `chain` names (innermost first, by the identifiers of the
+Calls of its walk that started them), may be caught, each catcher with the chain it lies in: its own level's catchers,
+then the innermost instance's Call, which the raise passes, and that Call's catchers along the rest of the chain, as the
+run hands an instance's Error or Escalation only to its own caller (`Kernel.Admission.Flow.catchersAlong`); outside every
+such instance, every `Catcher`. -/
+inductive CatcherAlong (program : Program) : List ElementId → Element → Visit → List ElementId → Prop where
+  | blind {element : Element} {visit : Visit} : Catcher program element visit → CatcherAlong program [] element visit []
+  | here {id : ElementId} {rest : List ElementId} {element : Element} {visit : Visit} : LocalCatcher program element visit →
+      CatcherAlong program (id :: rest) element visit (id :: rest)
+  | passes {id : ElementId} {rest : List ElementId} {element call : Element} : program.element? id = some call →
+      CatcherAlong program (id :: rest) element (.passes call) rest
+  | outward {id : ElementId} {rest chain : List ElementId} {element call : Element} {visit : Visit} :
+      program.element? id = some call → CatcherAlong program rest call visit chain →
+      CatcherAlong program (id :: rest) element visit chain
+
 /-- A catcher of `element`'s own process level surely takes an Error of `code`; a caller's is not counted, since another
 caller may lack it. -/
 def CaughtWithin (program : Program) (element : Element) (code : Option String) : Prop :=
@@ -267,6 +282,12 @@ inductive RaisesError (program : Program) : Element → Option String → Prop w
 def Escapes (program : Program) (element : Element) : Prop :=
   ∃ code, RaisesError program element code ∧ ¬ CaughtWithin program element code
 
+/-- `element`, lying in the called instances `chain` names (`CatcherAlong`), may raise an Error no catcher of its own
+process level surely takes, nor one of the level of a Call along the chain (`Kernel.Admission.Flow.escapesAlong`). -/
+def EscapesAlong (program : Program) (chain : List ElementId) (element : Element) : Prop :=
+  ∃ code, RaisesError program element code ∧ ¬ CaughtWithin program element code ∧
+    ∀ id ∈ chain, ∀ call, program.element? id = some call → ¬ CaughtWithin program call code
+
 /-- A region one run may remove at once: the interior of `root`, its own occurrence too when `inclusive`; `root = none`
 is the process level of `source`; `everything` the whole instance with its callers and called instances. -/
 structure Region where
@@ -295,6 +316,11 @@ inductive Removes (program : Program) (region : Region) : ElementId → Prop whe
 10.88, "termination of the Process instance"), removing every other unit's work. -/
 def Unhandled (program : Program) (element : Element) (region : Region) : Prop :=
   program.options.unhandledError = .failsInstance ∧ Escapes program element ∧
+    region = { source := element.header.id, root := none, inclusive := false, everything := true }
+
+/-- `Unhandled` for `element` lying in the called instances `chain` names (`EscapesAlong`). -/
+def UnhandledAlong (program : Program) (chain : List ElementId) (element : Element) (region : Region) : Prop :=
+  program.options.unhandledError = .failsInstance ∧ EscapesAlong program chain element ∧
     region = { source := element.header.id, root := none, inclusive := false, everything := true }
 
 /-- What an interrupting boundary's firing removes: its host with everything in it. -/
@@ -334,13 +360,15 @@ def Compensated (program : Program) (element : Element) (subject : ElementId) : 
   Compensates element ∧ ∃ handler, HandlersOf program element handler ∧ SubjectOf program handler subject
 
 /-- An element a resumed subscription waits on: a catch and the Event-Based Gateway it is an arm of, a boundary's host,
-an Event Sub-Process's Scope. -/
+an Event Sub-Process's Scope or, at a called process's level, a Call whose entry opens it. -/
 def Anchors (program : Program) : Visit → ElementId → Prop
   | .completes caught, id =>
     id = caught.header.id ∨ ∃ flow ∈ program.flows, flow.target = caught.header.id ∧ flow.source = id ∧
       ∃ gateway, program.element? id = some gateway ∧ WaitsGateway gateway
   | .fires boundary, id => ∃ host record, program.boundary? boundary.id = some (host, record) ∧ id = host.header.id
-  | .enters started, id => started.header.parent = some id
+  | .enters started, id => started.header.parent = some id ∨
+    (started.header.parent = none ∧ ∃ process call, program.processOf started.header = some process ∧
+      call ∈ program.elements ∧ Calls program call process ∧ id = call.header.id)
   | .passes _, _ => False
   | .released _, _ => False
 
@@ -374,23 +402,47 @@ inductive OnwardVisit (program : Program) (walk : Walk) (element : Element) : Vi
       program.processOf element.header = some process → call ∈ program.elements → Calls program call process →
       walk.ascendsInto call.header.id → OnwardVisit program walk element (.completes call)
 
-/-- The visits `element`'s completion makes beside its own way: the catchers of its raise, the handlers it begins, a
+/-- `OnwardVisit` from a visit lying in the called instances `chain` names (`CatcherAlong`), each visit with the chain it
+lies in: inside the innermost, a token ending at its process level completes only the Call that started it
+(`Kernel.Admission.Flow.onwardAlong`). -/
+inductive OnwardAlong (program : Program) (walk : Walk) : List ElementId → Element → Visit → List ElementId → Prop where
+  | blind {element : Element} {visit : Visit} : OnwardVisit program walk element visit →
+      OnwardAlong program walk [] element visit []
+  | next {id : ElementId} {rest : List ElementId} {element target : Element} : Continuing program element target →
+      OnwardAlong program walk (id :: rest) element (.enters target) (id :: rest)
+  | parent {id : ElementId} {rest : List ElementId} {element scope : Element} {parent : ElementId} : walk.ascends = true →
+      (∀ target, ¬ Continuing program element target) → ¬ Handler element → element.header.parent = some parent →
+      walk.ascendsInto parent → program.element? parent = some scope →
+      OnwardAlong program walk (id :: rest) element (.completes scope) (id :: rest)
+  | starter {id : ElementId} {rest : List ElementId} {element call : Element} : walk.ascends = true →
+      (∀ target, ¬ Continuing program element target) → ¬ Handler element → element.header.parent = none →
+      walk.ascendsInto id → program.element? id = some call → OnwardAlong program walk (id :: rest) element (.completes call) rest
+
+/-- What `element`'s completion makes beside its own way besides the catchers of its raise: the handlers it begins, a
 handler's fellow handlers and their trigger's resumption, and every Signal subscription its Signal throw resumes
 (CIB-OP-0019). -/
-inductive Beyond (program : Program) (element : Element) : Visit → Prop where
-  | raised {visit : Visit} : Raises element → Catcher program element visit → Beyond program element visit
+inductive Besides (program : Program) (element : Element) : Visit → Prop where
   | compensated {handler : Element} : Compensates element → HandlersOf program element handler →
-      Beyond program element (.enters handler)
+      Besides program element (.enters handler)
   | fellow {thrower own handler : Element} : Handler element → thrower ∈ program.elements → Compensates thrower →
       HandlersOf program thrower own → own.header.id = element.header.id → HandlersOf program thrower handler →
-      Beyond program element (.enters handler)
+      Besides program element (.enters handler)
   | trigger {thrower own : Element} : Handler element → thrower ∈ program.elements → Compensates thrower →
-      HandlersOf program thrower own → own.header.id = element.header.id → Beyond program element (.completes thrower)
+      HandlersOf program thrower own → own.header.id = element.header.id → Besides program element (.completes thrower)
   | signalled {visit : Visit} : SignalThrow element → ProgramCatching program Signalled visit →
-      Beyond program element visit
+      Besides program element visit
 
-def After (program : Program) (walk : Walk) (element : Element) (visit : Visit) : Prop :=
-  OnwardVisit program walk element visit ∨ Beyond program element visit
+/-- The visits `element`'s completion makes beside its own way: the catchers of its raise and what it makes besides
+(`Besides`). -/
+def Beyond (program : Program) (element : Element) (visit : Visit) : Prop :=
+  (Raises element ∧ Catcher program element visit) ∨ Besides program element visit
+
+/-- `Beyond` from a visit lying in the called instances `chain` names, each visit with the chain it lies in: a raise's
+catchers along the chain (`CatcherAlong`); what it makes besides, which may lie anywhere, outside every called
+instance. -/
+def BeyondAlong (program : Program) (chain : List ElementId) (element : Element) (visit : Visit)
+    (tag : List ElementId) : Prop :=
+  (Raises element ∧ CatcherAlong program chain element visit tag) ∨ (tag = [] ∧ Besides program element visit)
 
 /-- The visits beginning `element` makes: a Conditional boundary, an Event-Based Gateway's Conditional arm and a
 Conditional Event Sub-Process start may fire on entry, a Scope begins its entered children, and a loop that may run no
@@ -408,8 +460,26 @@ inductive Entering (program : Program) (element : Element) : Visit → Prop wher
       EventSubProcessStart start subscription → Conditional subscription → Entering program element (.enters start)
   | empty : MayRunNone element → Entering program element (.completes element)
 
+/-- A called process's level the entry of the Call `element` opens: the children of a process its selector binds at its
+caller's deployment. -/
+def CalledLevel (program : Program) (element : Element) (level : List Element) : Prop :=
+  ∃ work, (element.activity?.bind fun (_, payload) => payload.work.call?) = some work ∧
+    ∃ process ∈ program.calledProcessFor program.options.calledElementResolution (program.callerDeployment element.header)
+      work, level = program.processChildren process
+
+/-- The visits a Call's entry makes in the called instance it starts (BPMN 2.0.2 §10.3.6,
+`Kernel.Feature.Work.Call.invoke`): its none start begins, and a Conditional Event Sub-Process start it arms may fire. -/
+inductive CalledEntry (program : Program) (element : Element) : Visit → Prop where
+  | start {level : List Element} {child : Element} {header : Header} {payload : StartPayload} :
+      CalledLevel program element level → child ∈ level → child.start? = some (header, payload) →
+      payload.subscription = none → CalledEntry program element (.enters child)
+  | conditional {level : List Element} {start : Element} {subscription : Subscription} : CalledLevel program element level →
+      start ∈ level → EventSubProcessStart start subscription → Conditional subscription →
+      CalledEntry program element (.enters start)
+
 /-- The resumptions of the Signal subscriptions beginning `element` opens and leaves waiting: its catch and boundaries
-when it `stops` there, an Event-Based Gateway's Signal arms, a Scope's Signal Event Sub-Process starts. -/
+when it `stops` there, an Event-Based Gateway's Signal arms, the Signal Event Sub-Process starts of a Scope's interior
+or of the called process's level a Call's entry opens. -/
 inductive Opened (program : Program) (element : Element) (stops : Prop) : Visit → Prop where
   | caught {header : Header} {payload : EventPayload} {subscription : Subscription} : stops →
       element.event? = some (header, payload) → payload.catch? = some subscription → Signalled subscription →
@@ -422,6 +492,9 @@ inductive Opened (program : Program) (element : Element) (stops : Prop) : Visit 
   | start {header : Header} {payload : ScopePayload} {start : Element} {subscription : Subscription} :
       element.scope? = some (header, payload) → start ∈ program.children (some header.id) →
       EventSubProcessStart start subscription → Signalled subscription → Opened program element stops (.enters start)
+  | called {level : List Element} {start : Element} {subscription : Subscription} : CalledLevel program element level →
+      start ∈ level → EventSubProcessStart start subscription → Signalled subscription →
+      Opened program element stops (.enters start)
 
 /-- What `element` reads and writes when it runs: `Kernel.footprint`'s account and what `Kernel.writes` adds. -/
 def runFootprint (program : Program) (element : Element) : Footprint :=
@@ -429,12 +502,12 @@ def runFootprint (program : Program) (element : Element) : Footprint :=
 
 /-- The regions one visit may remove: an interrupting boundary's host, an interrupting Event Sub-Process's or Terminate
 End's parent, and the whole instance for a run whose Error no catcher takes. -/
-def VisitWithdraws (program : Program) (walk : Walk) : Visit → Region → Prop
+def VisitWithdraws (program : Program) (walk : Walk) (chain : List ElementId) : Visit → Region → Prop
   | .fires boundary, region => Interruption program boundary region
   | .passes _, _ => False
   | .released _, _ => False
-  | .completes element, region => Unhandled program element region
-  | .enters element, region => Removal element region ∨ (¬ Stops walk element ∧ Unhandled program element region)
+  | .completes element, region => UnhandledAlong program chain element region
+  | .enters element, region => Removal element region ∨ (¬ Stops walk element ∧ UnhandledAlong program chain element region)
 
 /-- The level the entry of `element` opens: a Scope's children, or a called process's for a Call. -/
 def OpensLevel (program : Program) (element : Element) (level : List Element) : Prop :=
@@ -475,20 +548,20 @@ def Carries (element : Element) (subscription : Subscription) : Prop :=
 what it holds and, unless the walk stops there, ends it; completing one ends it; a region the visit removes ends what
 every removed element carries. Each reads the names through which a write ordered against it changes what it fires
 (`conditionNames`), value-blind. -/
-inductive Lifetime (program : Program) (walk : Walk) : Visit → NameSet → Prop where
+inductive Lifetime (program : Program) (walk : Walk) (chain : List ElementId) : Visit → NameSet → Prop where
   | opens {element : Element} {subscription : Subscription} {trigger : ConditionTrigger} :
       Held program true element subscription → subscription.trigger.condition? = some trigger →
-      Lifetime program walk (.enters element) (conditionNames program.options.conditionalRetrigger true trigger)
+      Lifetime program walk chain (.enters element) (conditionNames program.options.conditionalRetrigger true trigger)
   | runsThrough {element : Element} {subscription : Subscription} {trigger : ConditionTrigger} : ¬ Stops walk element →
       Held program false element subscription → subscription.trigger.condition? = some trigger →
-      Lifetime program walk (.enters element) (conditionNames program.options.conditionalRetrigger false trigger)
+      Lifetime program walk chain (.enters element) (conditionNames program.options.conditionalRetrigger false trigger)
   | completes {element : Element} {subscription : Subscription} {trigger : ConditionTrigger} :
       Held program false element subscription → subscription.trigger.condition? = some trigger →
-      Lifetime program walk (.completes element) (conditionNames program.options.conditionalRetrigger false trigger)
+      Lifetime program walk chain (.completes element) (conditionNames program.options.conditionalRetrigger false trigger)
   | removes {visit : Visit} {region : Region} {id : ElementId} {element : Element} {subscription : Subscription}
-      {trigger : ConditionTrigger} : VisitWithdraws program walk visit region → Removes program region id →
+      {trigger : ConditionTrigger} : VisitWithdraws program walk chain visit region → Removes program region id →
       program.element? id = some element → Carries element subscription → subscription.trigger.condition? = some trigger →
-      Lifetime program walk visit (conditionNames program.options.conditionalRetrigger false trigger)
+      Lifetime program walk chain visit (conditionNames program.options.conditionalRetrigger false trigger)
 
 /-- What one visit's run reads and writes: a boundary its catch's writes, an element its run, an element the walk stops
 at what it reads when it begins. -/
@@ -502,34 +575,53 @@ def VisitRun (program : Program) (walk : Walk) : Visit → Footprint → Prop
 
 /-- What one visit reads and writes: its run's account (`VisitRun`) and what it reads of the Conditional subscriptions
 it opens or ends (`Lifetime`). -/
-def VisitFootprint (program : Program) (walk : Walk) (visit : Visit) (found : Footprint) : Prop :=
-  VisitRun program walk visit found ∨ ∃ names, Lifetime program walk visit names ∧ found = { reads := names }
+def VisitFootprint (program : Program) (walk : Walk) (chain : List ElementId) (visit : Visit) (found : Footprint) :
+    Prop :=
+  VisitRun program walk visit found ∨ ∃ names, Lifetime program walk chain visit names ∧ found = { reads := names }
 
 /-- A unit of work: a walk from its start visits. -/
 structure WorkUnit where
   walk : Walk
   start : Visit → Prop
 
-/-- The visits a unit reaches in one closure, the closure walk's rules stated declaratively: a completion goes on and
-makes what it makes beside (`After`), and under `ascends` a looping element's instance begins the next; an entered
-element makes its entry visits (`Entering`) and, unless it stops there, completes at once; a fired boundary enters its
-targets; a release begins its element; and once anything is written, every Conditional of the program may resume
-(CIB-EXT-0035). -/
-inductive Reaches (program : Program) (unit : WorkUnit) : Visit → Prop where
-  | start {visit : Visit} : unit.start visit → Reaches program unit visit
-  | completes {element : Element} {visit : Visit} : Reaches program unit (.completes element) →
-      (After program unit.walk element visit ∨
-        (unit.walk.ascends = true ∧ NextInstance program element ∧ visit = .enters element)) →
-      Reaches program unit visit
-  | enters {element : Element} {visit : Visit} : Reaches program unit (.enters element) →
-      (Entering program element visit ∨ (¬ Stops unit.walk element ∧ After program unit.walk element visit)) →
-      Reaches program unit visit
-  | fires {boundary : Boundary} {flow : FlowId} {target : Element} : Reaches program unit (.fires boundary) →
-      flow ∈ boundary.outgoing → Targets program flow target → Reaches program unit (.enters target)
-  | released {element : Element} : Reaches program unit (.released element) → Reaches program unit (.enters element)
-  | arms {written visit : Visit} {found : Footprint} : Reaches program unit written →
-      VisitFootprint program unit.walk written found → (found.writes.names ≠ [] ∨ found.writes.all = true) →
-      ProgramCatching program Conditional visit → Reaches program unit visit
+/-- The visits a unit reaches in one closure, each with the called instances it lies in (`CatcherAlong`), the closure
+walk's rules stated declaratively: a completion goes on (`OnwardAlong`) and makes what it makes beside (`BeyondAlong`),
+and under `ascends` a looping element's instance begins the next; an entered element makes its entry visits
+(`Entering`), a Call's into the called instance it starts, which lies in that instance (`CalledEntry`, issue #219), or
+outside every instance when the Call is already on the chain, a recursion whose caller-blind rules hold of any instance,
+and, unless it stops there, completes at once; a fired boundary enters its targets; a release begins its element; and
+once anything is written, every Conditional of the program may resume (CIB-EXT-0035), outside every called instance. -/
+inductive Walked (program : Program) (unit : WorkUnit) : Visit → List ElementId → Prop where
+  | start {visit : Visit} : unit.start visit → Walked program unit visit []
+  | completes {element : Element} {chain : List ElementId} {visit : Visit} {tag : List ElementId} :
+      Walked program unit (.completes element) chain →
+      (OnwardAlong program unit.walk chain element visit tag ∨ BeyondAlong program chain element visit tag ∨
+        (unit.walk.ascends = true ∧ NextInstance program element ∧ visit = .enters element ∧ tag = chain)) →
+      Walked program unit visit tag
+  | enters {element : Element} {chain : List ElementId} {visit : Visit} {tag : List ElementId} :
+      Walked program unit (.enters element) chain →
+      ((Entering program element visit ∧ tag = chain) ∨
+        (CalledEntry program element visit ∧
+          tag = if element.header.id ∈ chain then [] else element.header.id :: chain) ∨
+        (¬ Stops unit.walk element ∧
+          (OnwardAlong program unit.walk chain element visit tag ∨ BeyondAlong program chain element visit tag))) →
+      Walked program unit visit tag
+  | fires {boundary : Boundary} {chain : List ElementId} {flow : FlowId} {target : Element} :
+      Walked program unit (.fires boundary) chain → flow ∈ boundary.outgoing → Targets program flow target →
+      Walked program unit (.enters target) chain
+  | released {element : Element} {chain : List ElementId} : Walked program unit (.released element) chain →
+      Walked program unit (.enters element) chain
+  | arms {written visit : Visit} {chain : List ElementId} {found : Footprint} : Walked program unit written chain →
+      VisitFootprint program unit.walk chain written found → (found.writes.names ≠ [] ∨ found.writes.all = true) →
+      ProgramCatching program Conditional visit → Walked program unit visit []
+
+/-- The visits a unit reaches in one closure, in any called instance (`Walked`). -/
+def Reaches (program : Program) (unit : WorkUnit) (visit : Visit) : Prop := ∃ chain, Walked program unit visit chain
+
+/-- The visits a unit reaches outside every called instance a Call of its walk started, whose work another unit's removal
+may reach. A visit inside such an instance is new: no other unit removes its work but by removing the Call holding it
+(BPMN 2.0.2 §10.3.6: a called process runs as a separate instance). -/
+def Shared (program : Program) (unit : WorkUnit) (visit : Visit) : Prop := Walked program unit visit []
 
 /-- `element` runs in the unit: it completes, or begins and does not stop. -/
 def Acts (program : Program) (unit : WorkUnit) (element : Element) : Prop :=
@@ -537,8 +629,8 @@ def Acts (program : Program) (unit : WorkUnit) (element : Element) : Prop :=
 
 /-- What `Apart` compares of a unit: its footprint, the work it begins and completes, the regions it may remove, the
 elements whose Signal subscriptions it resumes and whose records it compensates, and `exposed`, the elements whose
-removal reaches it from the other unit of its pair: those it begins, or for a second occurrence of the same work the
-element holding both. -/
+removal reaches it from the other unit of its pair: those it begins outside the called instances its own Calls start
+(`Shared`), or for a second occurrence of the same work the element holding both. -/
 structure Account where
   footprint : Footprint → Prop
   begins : ElementId → Prop
@@ -549,13 +641,13 @@ structure Account where
   exposed : ElementId → Prop
 
 def WorkUnit.account (program : Program) (unit : WorkUnit) : Account where
-  footprint found := ∃ visit, Reaches program unit visit ∧ VisitFootprint program unit.walk visit found
+  footprint found := ∃ visit chain, Walked program unit visit chain ∧ VisitFootprint program unit.walk chain visit found
   begins id := ∃ element, element.header.id = id ∧ Reaches program unit (.enters element)
   completes id := ∃ element, element.header.id = id ∧ Acts program unit element
-  withdraws region := ∃ visit, Reaches program unit visit ∧ VisitWithdraws program unit.walk visit region
+  withdraws region := ∃ visit chain, Walked program unit visit chain ∧ VisitWithdraws program unit.walk chain visit region
   resumes id := ∃ element, Acts program unit element ∧ Resumed program element id
   compensates id := ∃ element, Acts program unit element ∧ Compensated program element id
-  exposed id := ∃ element, element.header.id = id ∧ Reaches program unit (.enters element)
+  exposed id := ∃ element, element.header.id = id ∧ Shared program unit (.enters element)
 
 /-- The resumptions of the Signal subscriptions a unit leaves open, which one later broadcast resumes together. -/
 def Wakes (program : Program) (unit : WorkUnit) (visit : Visit) : Prop :=

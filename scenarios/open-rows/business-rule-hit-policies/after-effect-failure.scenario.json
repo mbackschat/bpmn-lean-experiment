@@ -48,8 +48,39 @@
         "kind": "success",
         "outputs": []
       }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "complete-assess-run-2",
+      "occurrence": {
+        "processInstanceId": "Applicant_1",
+        "elementId": "Assess",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": []
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "complete-assess-run-3",
+      "occurrence": {
+        "processInstanceId": "Applicant_1",
+        "elementId": "Assess",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": []
+      }
     }
   ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
   "provenance": {
     "normativeRefs": [
       "BPMN 2.0.2 §10.3.3"

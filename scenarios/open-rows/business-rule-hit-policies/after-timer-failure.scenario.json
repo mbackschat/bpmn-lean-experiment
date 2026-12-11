@@ -47,6 +47,11 @@
       "logicalTimeMs": 10000
     }
   ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
   "provenance": {
     "normativeRefs": [
       "BPMN 2.0.2 §10.3.3"

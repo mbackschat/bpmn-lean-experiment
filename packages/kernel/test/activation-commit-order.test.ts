@@ -30,7 +30,7 @@ function forked(schedule: string): Program {
     flow("s", "S", "P"), flow("p1", "P", "X"), flow("p2", "P", "T"), flow("x1", "X", "M"), flow("t1", "T", "M"), flow("m", "M", "C"),
     flow("c", "C", "E"), flow("h", "HS", "HE"), flow("cs", "CS", "CU"), flow("cu", "CU", "CE"),
   ])(base());
-  const program = { ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [] }] };
+  const program = { ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
   const decoded = decodeProgram(wired(withOptions(program, { branchSchedule: schedule })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), null);
@@ -111,7 +111,7 @@ test("one resolved slot's activations under a standing and a pending name are nu
     }
   }
   const program = withOptions({ ...json, processes: [{ definition: definitionRef("Called"),
-    children: ["CS", "G", "SC", "J", "CU", "CE"], variables: ["wait"], executable: true, declarations: [] }] }, { branchSchedule: "declarationDepthFirst" });
+    children: ["CS", "G", "SC", "J", "CU", "CE"], variables: ["wait"], executable: true, declarations: [], priorities: { job: null, task: null } }] }, { branchSchedule: "declarationDepthFirst" });
   const decoded = decodeProgram(wired(program));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const one = started(decoded.value);
@@ -131,6 +131,8 @@ test("one resolved slot's activations under a standing and a pending name are nu
  * (KD1's structural key, P09), not by the identifiers their activations would give them if no unit yet to run issued
  * another (`Ctx.provisional`): the Calls `B` and `AA` call instances waiting at a Signal catch, and the throw `X` fires
  * both. By name `AA`'s instance comes first; by identifier `B`'s, whose `call:1:I:1:B:1` sorts before `call:1:I:2:AA:1`.
+ * Admission refuses the model, since the throw may run before either instance subscribes (issue #219); the order is the
+ * step's, which runs a refused model as any other.
  */
 test("under orderInvariant a throw fires its receivers in called instances by their names", () => {
   const json = model([
@@ -143,10 +145,10 @@ test("under orderInvariant a throw fires its receivers in called instances by th
     flow("x", "X", "E3"), flow("cs", "CS", "SC"), flow("sc", "SC", "CU"), flow("cu", "CU", "CE"),
   ])(base());
   const program = withOptions({ ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "SC", "CU", "CE"],
-    variables: [], executable: true, declarations: [] }] }, { branchSchedule: "orderInvariant" });
+    variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] }, { branchSchedule: "orderInvariant" });
   const decoded = decodeProgram(wired(program));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
-  assert.equal(admit(decoded.value), null);
+  assert.equal(admit(decoded.value), "flow.concurrentInterference");
   const begun = started(decoded.value).journal.flatMap((transition) => transition.started)
     .filter((fact) => fact.occurrence.element === "CU").map((fact) => fact.occurrence.processInstanceId);
   assert.deepEqual(begun, ["call:1:I:2:AA:1", "call:1:I:1:B:1"]);

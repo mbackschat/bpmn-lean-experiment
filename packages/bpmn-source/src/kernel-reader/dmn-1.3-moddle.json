@@ -41,8 +41,16 @@
       "name": "Decision",
       "superClass": ["DRGElement"],
       "properties": [
+        { "name": "variable", "type": "InformationItem" },
         { "name": "informationRequirement", "type": "InformationRequirement", "isMany": true },
         { "name": "decisionLogic", "type": "Expression" }
+      ]
+    },
+    {
+      "name": "InformationItem",
+      "superClass": ["NamedElement"],
+      "properties": [
+        { "name": "typeRef", "type": "String", "isAttr": true }
       ]
     },
     {

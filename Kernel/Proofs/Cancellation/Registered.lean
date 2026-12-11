@@ -95,7 +95,7 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
 
 /-- Flow's record beside `WellFormed`, an outflow's flows read off states that kept `srel` beside it. -/
 theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : FrameAlongside program rel srel)
-    (ops : Laws.Flow.FlowOps program (WellFormed program)) :
+    (occurs : OccursAlongside program rel) (ops : Laws.Flow.FlowOps program (WellFormed program)) :
     Laws.Flow.FlowOps program (fun s => WellFormed program s ∧ rel s) fun s => WellFormed program s ∧ srel s where
   emit s occurrence flows holds stands continues :=
     ⟨ops.emit s occurrence flows holds.1 stands (continues.mono fun _ held => held.1),
@@ -103,6 +103,11 @@ theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : Fr
   complete s occurrence leave writes rule holds member begun offered :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun (offered.mono fun _ held => held.1),
       side.complete s _ leave writes rule (.inl offered) holds.2⟩
+  openJob s element scope detail holds stands declared anchorable :=
+    ⟨ops.openJob s element scope detail holds.1 stands declared anchorable,
+      side.openJob occurs holds.1 holds.2 _ element scope none false
+        (by obtain ⟨entry, inside, named⟩ := stands; exact ⟨entry, inside, named⟩) anchorable
+        ⟨element, .inl rfl, .inl (.inr (.inr (.inl ⟨stands, declared⟩)))⟩⟩
 
 theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Flow.JoinOps program (WellFormed program) Laws.State.Settled) :
@@ -132,12 +137,11 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
 
 /-- Leaving a scope occurrence keeps no instance entry it did not have. -/
 private theorem leaveScope_entries (s : State) (scope : ScopeOccurrenceId) :
-    ∀ entry ∈ (s.leaveScope le scope).slots.instances, entry ∈ s.slots.instances := by
-  intro entry inside
-  rw [Laws.State.leaveScope_slots_eq] at inside
+    Laws.State.Keyed.Sub (s.leaveScope le scope).slots.instances s.slots.instances := by
+  rw [Laws.State.leaveScope_slots_eq]
   obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := le) s scope []
-  rw [shape] at inside
-  exact (List.mem_filter.mp (List.mem_filter.mp inside).1).1
+  rw [shape]
+  exact (Laws.State.Keyed.Sub.filter _ _).trans (Laws.State.Keyed.Sub.erase _ _)
 
 /-- The bodies' slot records after `next` is set in a state `t`: each held in `t`, or `next`, anchored in `t`. -/
 private theorem setRun_anchored {inv : State → Prop} {program : Program} {t : State} {next : MultiInstanceRun}
@@ -246,10 +250,10 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
 /-- A clearing keeps no scope occurrence and no instance entry it did not have. -/
 private theorem cleared_within (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (∀ entry ∈ (s.clearInside le scope keep).scopes, entry ∈ s.scopes) ∧
-      ∀ entry ∈ (s.clearInside le scope keep).slots.instances, entry ∈ s.slots.instances := by
+      Laws.State.Keyed.Sub (s.clearInside le scope keep).slots.instances s.slots.instances := by
   obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := le) s scope keep
-  exact ⟨fun _ inside => (Laws.State.clearInside_shrinks s scope keep).1.subset inside, fun _ inside => by
-    rw [shape] at inside; exact (List.mem_filter.mp inside).1⟩
+  exact ⟨fun _ inside => (Laws.State.clearInside_shrinks s scope keep).1.subset inside, by
+    rw [shape]; exact Laws.State.Keyed.Sub.filter _ _⟩
 
 theorem propagationOps_alongside {program : Program} (side : FrameAlongside program rel)
     (occurs : OccursAlongside program rel)
@@ -313,10 +317,12 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   keyed s holds := ops.keyed s holds.1
   slotsIssued s holds := ops.slotsIssued s holds.1
   tabled s holds := ops.tabled s holds.1
-  store s compensation reporting holds kept contexts resumes provenance indexed counted triggered tabled committed reported :=
+  retainedIndexed s holds := ops.retainedIndexed s holds.1
+  store s compensation reporting holds kept contexts resumes provenance indexed retainedIn counted triggered tabled committed
+      reported :=
     have stored := ops.store s compensation reporting holds.1 kept contexts (fun run member element at_ leave resumed =>
       (resumes run member element at_ leave resumed).imp fun _ => And.imp_left And.left)
-      (provenance.weaken fun _ => And.left) indexed counted triggered tabled committed reported
+      (provenance.weaken fun _ => And.left) indexed retainedIn counted triggered tabled committed reported
     ⟨⟨stored.1, side.storeRuns s compensation holds.1 (fun run member context running =>
       (contexts run member context running).imp_right fun none ⟨body, inside, active⟩ => none body inside active)
       (fun run member element at_ leave resumed => .inr ((resumes run member element at_ leave resumed).imp
@@ -363,7 +369,7 @@ private theorem item_completesFrom {program : Program} {s t : State} (formed : W
   .inl fun selected same flow inside => by
     obtain ⟨occurrence, present, waits⟩ := formed.owned.itemOccurrences item member
     obtain ⟨identity, element, -⟩ := waits
-    exact ⟨s, ⟨formed, kept⟩, occurrences, fun _ inside => scopes ▸ inside, fun _ inside => instances ▸ inside,
+    exact ⟨s, ⟨formed, kept⟩, occurrences, fun _ inside => scopes ▸ inside, fun _ _ found => instances ▸ found,
       .inl ⟨occurrence, present, identity, occurrence, present, rfl, .inl (element ▸ named selected same flow inside)⟩⟩
 
 /-- Reopening a fired item's subscription reserves a fresh occurrence, so the occurrences of the item's identity are
@@ -469,6 +475,10 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.openSubscription s kind element scope host passive holds.1 stands hangs waits reservable
       (anchored.mono fun _ => And.left),
       side.openSubscription occurs holds.1 holds.2 kind element scope host passive stands reservable anchored⟩
+  follow s item detail holds member reservable :=
+    ⟨ops.follow s item detail holds.1 member reservable,
+      side.openSubscription occurs holds.1 holds.2 _ _ _ _ _ (List.mem_map.mp (holds.1.owned.itemScopes item member))
+        reservable (item_anchored holds.1 member (fun _ => id) (.inl rfl))⟩
   subscribed s kind element scope host passive holds := ops.subscribed s kind element scope host passive holds.1
   closeComplete s item leave writes holds member named :=
     ⟨ops.closeComplete s item leave writes holds.1 member named, side.complete _ _ _ _ _
@@ -555,20 +565,33 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
   bareBegin s item element locals holds member linked :=
     ⟨ops.bareBegin s item element locals holds.1 member linked,
       side.signalBegin _ _ holds.1 (.fresh rfl rfl) (item_begins holds.1 member (fun _ => id) linked) holds.2⟩
+  jobBegin s item incoming holds member ends :=
+    have completed := ops.closeComplete s item (.flows []) [] holds.1 member fun _ same _ inside => by
+      cases same; cases inside
+    ⟨ops.jobBegin s item incoming holds.1 member ends,
+      side.signalBegin _ _ completed (.fresh rfl rfl)
+        ⟨item_anchored holds.1 member (fun _ inside => by
+            rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
+          fun _ _ none => (by cases none), fun _ same => by cases same; exact ends⟩
+        (side.complete _ _ _ _ _
+          (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
+            (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
+              cases same; cases inside) (side.closeItem holds.2 item.id))⟩
 
 theorem compensationOps_alongside {program : Program} (side : StoresAlongside program rel)
     (ops : Laws.Compensation.CompensationOps program (WellFormed program)) :
     Laws.Compensation.CompensationOps program fun s => WellFormed program s ∧ rel s where
   tabled s holds := ops.tabled s holds.1
+  retainedIndexed s holds := ops.retainedIndexed s holds.1
   keyTabled s holds := ops.keyTabled s holds.1
   linkedIssued s holds := ops.linkedIssued s holds.1
-  store s compensation reporting holds runs provenance indexed counted triggered tabled committed reported :=
-    ⟨ops.store s compensation reporting holds.1 runs provenance indexed counted triggered tabled committed reported,
+  store s compensation reporting holds runs provenance indexed retainedIn counted triggered tabled committed reported :=
+    ⟨ops.store s compensation reporting holds.1 runs provenance indexed retainedIn counted triggered tabled committed reported,
       side.storeRuns s compensation holds.1
       (fun run member _ inside => .inl ⟨run, runs run member, inside⟩)
       (fun run member _ at_ leave resumed => .inl (.inr (.inr ⟨run, runs run member, at_, leave, resumed⟩)))
       (provenance.mono fun _ => False.elim) holds.2 reporting reported⟩
-  takeCompletion s holds := ⟨ops.takeCompletion s holds.1, side.takeCompletion s holds.2⟩
+  issuePosition s holds := ⟨ops.issuePosition s holds.1, side.issuePosition holds.2 holds.1.issuer⟩
   issued := ops.issued
   fail s failure holds := ⟨ops.fail s failure holds.1, side.signal holds.2 _⟩
 
@@ -588,7 +611,7 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
   issuer program s holds := ops.issuer program s holds.1
   indexed program s holds := ops.indexed program s holds.1
   work _ := workOps_alongside (side _) (occurs _) (ops.work _)
-  flow _ := flowOps_alongside (side _) (ops.flow _)
+  flow _ := flowOps_alongside (side _) (occurs _) (ops.flow _)
   join _ := joinOps_alongside (side _) (ops.join _)
   starts _ := startsOps_alongside (side _) (ops.starts _)
   scopes _ := scopesOps_alongside (side _) (ops.scopes _)
@@ -620,8 +643,8 @@ theorem registeredOps_alongside {rel : State → Prop} (ops : Proofs.Step.Regist
 identity and enters none. -/
 theorem scopesKept_occursAlongside (before : State) (program : Program) :
     OccursAlongside program (ScopesKept before) where
-  reserve s element scope formed _ _ _ kept :=
-    have reserves := Laws.State.reserve_reserves s element scope
+  reserve s element scope role formed _ _ _ kept :=
+    have reserves := Laws.State.reserve_reserves s element scope role
     kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
@@ -725,9 +748,6 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  takeCompletion _ kept := by
-    rw [Laws.State.takeCompletion_eq]
-    exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   enterScope s element parent locals owner formed stands _ kept :=
     kept.step formed (Laws.Step.enterScope_frame formed element stands locals owner)
   reserve _ element _ formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem)
@@ -776,7 +796,7 @@ theorem endsKept_closureAlongside (b : State) (program : Program) :
 (`Kernel.Laws.Step.EndsFrames`). -/
 theorem endsKept_occursAlongside (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) :
     OccursAlongside program (Laws.Step.EndsKept b x) where
-  reserve _ element _ formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem)
+  reserve _ element _ role formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem role)
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
@@ -806,7 +826,8 @@ theorem endsInv_contract (ops : Proofs.Step.RegisteredOps WellFormed) (b : State
 theorem endsInv_sourced (ops : Proofs.Step.RegisteredOps WellFormed) (b : State) (x : Option (OccurrenceId × OccurrenceKey)) :
     Laws.Step.HookContract Registry.hooks (Laws.Step.EndsInv b x) fun program s => WellFormed program s ∧ True :=
   Proofs.Step.registered_sourced (endsInv_contract ops b x) fun program =>
-    flowOps_alongside (endsKept_alongside b x program (srel := fun _ => True)).toFrameAlongside (ops.flow program)
+    flowOps_alongside (endsKept_alongside b x program (srel := fun _ => True)).toFrameAlongside
+      (endsKept_occursAlongside b x program) (ops.flow program)
 
 /-! ## The draft the registered hooks leave -/
 

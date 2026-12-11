@@ -1,13 +1,14 @@
 module
 
 public import Kernel.Step.Jobs
+public import Kernel.Laws.State.Crossing
 import all Kernel.Step.Jobs
 
 /-! # Laws of the step function: job failures
 
-What `Kernel.Step.Jobs` does to an outcome, read from its bodies: a transaction boundary (`Step.deferred`), a timer
-firing (`Step.timerJob`) and an effect result's continuation (`Step.effectContinuation`) pass a committed outcome, a
-rejection and an invariant failure through. This is the one module that sees `Kernel.Step.Jobs`' bodies
+What `Kernel.Step.Jobs` does to an outcome, read from its bodies: a transaction boundary (`Step.deferred`), a job's or
+a Timer's firing (`Step.jobRun`) and an effect result's continuation (`Step.effectContinuation`) pass a committed
+outcome, a rejection and an invariant failure through. This is the one module that sees `Kernel.Step.Jobs`' bodies
 ([module table](../../../docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape)); `Kernel.Laws.Step` composes these
 facts with `Kernel.Step`'s bodies. Nothing executable imports this module.
 -/
@@ -38,11 +39,13 @@ theorem deferred_invariant {program : Program} {state : State} {code : String} :
     deferred program state (.error (.semanticFailure .invariant code)) = .error (.semanticFailure .invariant code) := by
   simp [deferred]
 
-/-- A committed timer firing committed its closure's outcome: `Step.timerJob` changes only a failure. -/
-theorem timerJob_ok {failure : ContinuationFailure} {outcome : Outcome} {after : State}
-    (ran : timerJob failure outcome = .ok after) : outcome = .ok after := by
-  unfold timerJob at ran
-  split at ran <;> simp_all
+/-- In a program with no mark no job stands for, every outcome passes a transaction boundary unchanged: under
+`orderInvariant` that is every admitted program (`Laws.AdmissionRegistry.unmarked_of_admit`), so whether an input's
+closure fails there reads no run order (T53). -/
+theorem deferred_unmarked {program : Program} (unmarked : Laws.State.Unmarked program) (state : State)
+    (outcome : Outcome) : deferred program state outcome = outcome := by
+  unfold deferred
+  split <;> simp [Laws.State.crossed_unmarked unmarked]
 
 /-- A committed effect result committed the continuation of the result it reports, or of the technical failure
 `Step.effectContinuation` substitutes. -/
@@ -56,11 +59,6 @@ theorem effectContinuation_ok {ctx : Ctx} {data : EffectInput} {run : EffectInpu
 The body facts behind `Kernel.Laws.Step.Inputs.step_unknown`: a timer firing and an effect result pass a rejection
 through. -/
 
-theorem rejected_timerJob {failure : ContinuationFailure} {outcome : Outcome}
-    (rejected : ∃ code, outcome = .error (.rejected code)) : ∃ code, timerJob failure outcome = .error (.rejected code) := by
-  obtain ⟨code, same⟩ := rejected
-  exact ⟨code, by subst same; cases failure <;> rfl⟩
-
 theorem rejected_effectContinuation {ctx : Ctx} {data : EffectInput} {run : EffectInput → Outcome}
     (rejected : ∀ reported : EffectInput, reported.occurrence = data.occurrence → ∃ code, run reported = .error (.rejected code)) :
     ∃ code, effectContinuation ctx data run = .error (.rejected code) := by
@@ -69,14 +67,33 @@ theorem rejected_effectContinuation {ctx : Ctx} {data : EffectInput} {run : Effe
   unfold effectContinuation
   split <;> simp_all
 
-/-- A committed job failure failed the job item the firing addresses (`Hooks.failJob`). -/
+/-- A committed job firing committed its run's outcome or its failure (`Step.jobRun`). -/
+theorem jobRun_ok {failure : ContinuationFailure} {outcome : Outcome} {fail : Unit → Outcome} {after : State}
+    (ran : jobRun failure outcome fail = .ok after) : outcome = .ok after ∨ fail () = .ok after := by
+  unfold jobRun at ran
+  split at ran <;> simp_all
+
+theorem rejected_jobRun {failure : ContinuationFailure} {outcome : Outcome} {fail : Unit → Outcome}
+    (rejected : ∃ code, outcome = .error (.rejected code)) : ∃ code, jobRun failure outcome fail = .error (.rejected code) := by
+  obtain ⟨code, same⟩ := rejected
+  exact ⟨code, by subst same; cases failure <;> rfl⟩
+
+/-- A committed job failure set the retries of the open job or Timer item the firing addresses (`Hooks.setJobRetries`). -/
 theorem jobFailure_ok {hooks : Hooks} {ctx : Ctx} {data : TimerInput} {state after : State}
     (ran : jobFailure hooks ctx data state = .ok after) :
-    ∃ item job, itemDetail? ctx state data.occurrence (·.job) = some (item, job) ∧
-      hooks.failJob ctx item job state = .ok after := by
+    ∃ item retries dueMs, ((∃ job, itemDetail? ctx state data.occurrence (·.job) = some (item, job)) ∨
+      ∃ timer, itemDetail? ctx state data.occurrence (·.timer) = some (item, timer)) ∧
+      hooks.setJobRetries ctx item retries dueMs state = .ok after := by
   unfold jobFailure at ran
   split at ran
+  · dsimp only at ran
+    split at ran
+    · cases ran
+    · exact ⟨_, _, _, .inl ⟨_, ‹_›⟩, ran⟩
+  · dsimp only at ran
+    split at ran
+    · cases ran
+    · exact ⟨_, _, _, .inr ⟨_, ‹_›⟩, ran⟩
   · simp at ran
-  · exact ⟨_, _, ‹_›, ran⟩
 
 end Kernel.Laws.Step

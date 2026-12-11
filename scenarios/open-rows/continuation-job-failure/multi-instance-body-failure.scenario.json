@@ -1,0 +1,85 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-multi-instance-body-failure",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "continuation-multi-instance-body",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/multi-instance-body.bpmn",
+    "sha256": "175682a4579d6c3d193d6d744f6e0fb9a2b6deb4454b59997fb4a86038c53362",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Notify_1",
+      "variables": [
+        {
+          "name": "DataInput_Recipients",
+          "value": {
+            "kind": "stringList",
+            "value": [
+              "a",
+              "b"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-notify-body-job",
+      "occurrence": {
+        "processInstanceId": "Notify_1",
+        "elementId": "Notify",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "notify-a-succeeds",
+      "occurrence": {
+        "processInstanceId": "Notify_1",
+        "elementId": "Notify",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": []
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "notify-b-fails",
+      "occurrence": {
+        "processInstanceId": "Notify_1",
+        "elementId": "Notify",
+        "activation": 2
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.8",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/ExecuteJobsCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/ExecuteJobHelper.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ParallelMultiInstanceActivityBehavior.java"
+    ]
+  }
+}

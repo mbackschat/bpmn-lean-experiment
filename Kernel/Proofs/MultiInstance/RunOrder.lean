@@ -111,7 +111,7 @@ def FreshBefore (log : RunLog) (earlier later : Issue) : Prop :=
 
 /-- `element`'s start facts under the element role carry activations issued in list order. -/
 def MadeInOrder (log : RunLog) (facts : List StartedFact) (element : ElementId) : Prop :=
-  ((facts.filter fun fact => fact.occurrence.element == element && fact.occurrence.role == .element).map
+  ((facts.filter fun fact => fact.occurrence.element == element && fact.occurrence.role.isElement).map
     (·.occurrence.activation)).Pairwise (FreshBefore log)
 
 /-- Under a micro-step's run log every pending activation of an occurrence is the running unit's or of a unit that

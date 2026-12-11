@@ -2,25 +2,27 @@
  * The schedule oracle's fast lane: admission's `flow.concurrentWrite` and `flow.concurrentInterference` refusals under
  * `BranchSchedule.orderInvariant` against every queue order of the closures they judge (`schedule-oracle.ts`), read
  * through the gate policy (`schedule-oracle-gate.ts`). Fixed rows pin the A5 review's five witness pairs, issue #211's
- * pair, the B1 loop-item twin, the two over-refusal classes R1 and R2 the spike found after the A5 correction, and the
- * documented Signal-resumption bound the first hosted hunt drew (seed 1008); a seeded row shows
+ * pair, two races only the adaptive Signal broadcast and removal reach, the B1 loop-item twin, the two over-refusal
+ * classes R1 and R2 the spike found after the A5 correction, the documented Signal-resumption bound the first hosted
+ * hunt drew (seed 1008), the documented bounds the widened generator's hunts drew (a Call's output while its called
+ * instance waits, the work after an Inclusive join, a value-blind equality), and two refusals the narrowed entries "work
+ * after a join" and "held body release" must not explain; a seeded row shows
  * the gate fails F7, the loop-item under-refusal of the uncorrected A5 design; and a fixed seed's generated shapes must
  * hold no admitted race. The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit } from "@bpmn-lean/kernel";
-
 import {
-  activity, base, boundary, catchEvent, end, flow, gateway, loop, mapping, model, scope, signal, signalThrow, start, throwing, userWork, variable, wired,
-  withOptions, writer,
+  activity, base, boundary, callWork, catchEvent, definitionRef, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
+  signalThrow, start,
+  text as literalText, throwing, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
   bodyBesideWriters, boundariesInLine, boundaryOfHeld, conditionalsInLine, disjointConditions, heldBeforeConditional, loopItemRedeclared,
   whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
-import { Action, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
+import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { checkModel, declaringAll, programOf, RaceTier, type Bounds, type ModelVerdict, type Stimulus } from "./schedule-oracle.ts";
 import { shapes } from "./schedule-oracle-shapes.ts";
 
@@ -33,9 +35,9 @@ const fixedBounds: Bounds = { depth: 3, cap: 5040, total: 50_000 };
 function judged(json: Json, bounds: Bounds, scripted: readonly (readonly Stimulus[])[] = []): Readonly<{
   code: string | null; verdict: ModelVerdict; classified: Classified;
 }> {
-  const code = admit(programOf(json));
+  const admission = admissionOf(programOf(json));
   const verdict = checkModel(json, bounds, scripted);
-  return { code, verdict, classified: classify(json, code, verdict) };
+  return { code: admission.code, verdict, classified: classify(json, admission, verdict) };
 }
 
 const declared = (shape: Model): Json => wired(declaringAll(shape(base())));
@@ -70,7 +72,77 @@ test("schedule oracle: F1's twin races in no order while A5b holds the body for 
   assert.ok(classified.allowlisted.includes("held body release"), JSON.stringify(classified));
 });
 
-// B1 needs a deleted item written again, which no adaptive command does, so its row also runs the review's sequence.
+/**
+ * A Signal catch `K` before a fork into `W1` and `W2`, writers of `a`, or of `a` and `b` when not `racing`: only a
+ * broadcast to `K` begins the branches, so only the adaptive Signal command reaches the race.
+ */
+const signalBeforeSplit = (racing: boolean): Model => (program) => {
+  const [first, firstInner] = writer("W1", "a", "one");
+  const [second, secondInner] = writer("W2", racing ? "a" : "b", "two");
+  return model([start("S"), catchEvent("K", signal()), gateway("F", "parallel"), ...first, ...second, end("E1"), end("E2")],
+    [flow("s", "S", "K"), flow("k", "K", "F"), flow("f1", "F", "W1"), flow("f2", "F", "W2"), flow("w1", "W1", "E1"), flow("w2", "W2", "E2"),
+      ...firstInner, ...secondInner])(program);
+};
+
+test("schedule oracle: a Signal catch before a split writing one name: admission refuses it and a broadcast reaches its race", () => {
+  const admitted = judged(declared(signalBeforeSplit(false)), fixedBounds);
+  assert.equal(admitted.code, null);
+  assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  const refused = judged(declared(signalBeforeSplit(true)), fixedBounds);
+  assert.equal(refused.code, "flow.concurrentWrite");
+  assert.equal(refused.verdict.tier, RaceTier.Data);
+  assert.equal(refused.classified.action, Action.Agree);
+  assert.match(refused.verdict.racing ?? "", /broadcast\(K\)/);
+});
+
+/**
+ * B1's mechanism on a plain variable: `WX` installs `x`, then `U`, then a fork into `H`, a writer of `o` whose Data
+ * Input Association reads `x`, and `U2` before the Conditional catch `C` on `go`, then `O2`, a writer of `o`. `H` holds
+ * only once a command removed `x`, so a later write of `go` and `x` releases `H` beside `C`'s firing.
+ */
+const removedBeforeRelease: Model = (program) => {
+  const [installed, installedInner] = writer("WX", "x", "v");
+  const [held, heldInner] = writer("H", "o", "one", null, { inputs: [mapping("in", variable("x"), "dataAssociation")] });
+  const [written, writtenInner] = writer("O2", "o", "two");
+  return model([start("S"), ...installed, activity("U", userWork()), gateway("F", "parallel"), ...held, end("E1"), activity("U2", userWork()),
+    catchEvent("C", whenPresent("go")), ...written, end("E2")],
+  [flow("s", "S", "WX"), flow("wx", "WX", "U"), flow("u", "U", "F"), flow("fh", "F", "H"), flow("h", "H", "E1"), flow("fu", "F", "U2"),
+    flow("u2", "U2", "C"), flow("c", "C", "O2"), flow("o2", "O2", "E2"), ...installedInner, ...heldInner, ...writtenInner])(program);
+};
+
+test("schedule oracle: a name the model installs, removed and written again, releases a held writer beside a Conditional path: refused, and a removal reaches its race", () => {
+  const { code, verdict, classified } = judged(declared(removedBeforeRelease), { depth: 4, cap: 5040, total: 50_000 });
+  assert.equal(code, "flow.concurrentWrite");
+  assert.equal(verdict.tier, RaceTier.Data);
+  assert.equal(classified.action, Action.Agree);
+  assert.match(verdict.racing ?? "", /remove\([^)]*x[^)]*\)/);
+});
+
+/**
+ * A fork into `A`, a Call whose called process `Q` waits at `QW`, and `X`, a Signal throw: `QW` is a User Task, or a
+ * Signal catch the throw resumes when the Call's branch runs first and misses when it runs second.
+ */
+const callBesideSignalThrow = (catches: boolean): Model => (program) => ({
+  ...model([start("S"), gateway("F", "parallel"), activity("A", callWork({ calledElement: literalText("Q") })), end("E1"), throwing("X", signalThrow),
+    end("E2"), start("QS"), catches ? catchEvent("QW", signal()) : activity("QW", userWork()), end("QE")],
+  [flow("s", "S", "F"), flow("fa", "F", "A"), flow("a", "A", "E1"), flow("fx", "F", "X"), flow("x", "X", "E2"), flow("q1", "QS", "QW"),
+    flow("q2", "QW", "QE")])(program),
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QW", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+});
+
+test("schedule oracle: a Call whose called process waits at a Signal catch beside a Signal throw: admission refuses the twin it races in", () => {
+  const admitted = judged(declared(callBesideSignalThrow(false)), fixedBounds);
+  assert.equal(admitted.code, null);
+  assert.equal(admitted.verdict.tier, RaceTier.None, admitted.verdict.racing ?? "");
+  const twin = judged(declared(callBesideSignalThrow(true)), fixedBounds);
+  assert.equal(twin.verdict.tier, RaceTier.Data);
+  assert.equal(twin.classified.action, Action.Agree, `admission admits a model whose orders race: ${twin.verdict.racing ?? ""}`);
+  assert.equal(twin.code, "flow.concurrentInterference");
+});
+
+// B1's twin races only after four commands, one a removal, which the adaptive search reaches at depth 4 in about two
+// minutes and its control's whole depth 4 in about three (2026-12-09), so these rows run the review's sequence and
+// `removedBeforeRelease` above pins the adaptive removal on the mechanism's smallest form.
 const b1Script: readonly Stimulus[] = [
   { kind: "start", instanceId: "I", variables: [{ name: "items", value: { kind: "list", value: [text("one")] } }] },
   { kind: "command", occurrence: at("Y"), action: { kind: "completeUserTask", values: [] } },
@@ -118,11 +190,79 @@ const signalPathWrites: Model = (program) => {
     flow("x", "X", "E2"), ...inner])(program);
 };
 
+/**
+ * A Call's output counted as written while its called process waits at a User Task (FLOW-SEMANTICS-SPEC
+ * `orderInvariant` restriction), beside a held reader of the name it writes: the fork `F` into `H`, a User Task whose Data
+ * Input Association reads `b`, and `A`, a Call whose output writes `b` while `Q` waits at `QU`. `parts` adds what the
+ * narrowed allowlist entries must not take for the refusal's site.
+ */
+const callOutputBesideHeld = (parts: Json[], flows: Json[], ends: boolean): Model => (program) => ({
+  ...model([start("S"), gateway("F", "parallel"), activity("H", userWork(), { inputs: [mapping("in", variable("b"), "dataAssociation")] }),
+    activity("A", callWork({ calledElement: literalText("Q"), outputs: [mapping("b", literalValue({ kind: "string", value: "A" }))] })),
+    ...(ends ? [end("E1"), end("E2")] : []), ...parts, start("QS"), activity("QU", userWork()), end("QE")],
+  [flow("s", "S", "F"), flow("fh", "F", "H"), flow("fa", "F", "A"), ...(ends ? [flow("h", "H", "E1"), flow("a", "A", "E2")] : []), ...flows,
+    flow("q1", "QS", "QU"), flow("q2", "QU", "QE")])(program),
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QU", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+});
+
+/** `H` and `A` meet at the join `J`, then a User Task `U` whose begin counts nothing. */
+const joinBeforeInertTask = callOutputBesideHeld([gateway("J", "parallel"), activity("U", userWork()), end("E")],
+  [flow("h", "H", "J"), flow("a", "A", "J"), flow("j", "J", "U"), flow("u", "U", "E")], false);
+
+/** A third branch `U3`, then a sequential Multi-Instance Sub-Process held on `items`, which no split refusal names. */
+const bodyOnAQuietBranch: Model = (program) => {
+  const [written, inner] = writer("Mw", "c", "Mw", "M");
+  return callOutputBesideHeld([activity("U3", userWork()), scope("M", "embedded", {}, { multiInstance: loop({ outputDataItem: null, mode: "sequential" }) }),
+    start("Ms", null, [], "M"), ...written, end("Me", "none", "M"), end("E3")],
+  [flow("fu", "F", "U3"), flow("u3", "U3", "M"), flow("m", "M", "E3"), flow("m1", "Ms", "Mw"), flow("m2", "Mw", "Me"), ...inner], true)(program);
+};
+
+for (const [name, shape, depth, entry] of [
+  ["work after a join whose work counts nothing", joinBeforeInertTask, 3, "work after a join"],
+  ["a held Multi-Instance body on a branch no split refusal names", bodyOnAQuietBranch, 2, "held body release"],
+] as const) {
+  test(`schedule oracle: ${name} beside another refusal: the entry "${entry}" does not explain it`, () => {
+    const { code, verdict, classified } = judged(declared(shape), { depth, cap: 5040, total: 50_000 });
+    assert.equal(code, "flow.concurrentWrite");
+    assert.equal(verdict.tier, RaceTier.None, verdict.racing ?? "");
+    assert.equal(verdict.truncated, false);
+    assert.ok(!classified.allowlisted.includes(entry), JSON.stringify(classified));
+  });
+}
+
+/**
+ * The hunt's seed-2 shape: an Inclusive split `O` whose branch on `b` present writes `b`, whose branch on `b` present
+ * waits at a User Task, and whose default flow goes straight to the Inclusive join `J`, then `WA`, a writer of `a`.
+ */
+const workAfterInclusiveJoin: Model = (program) => {
+  const [first, firstInner] = writer("WB", "b", "WB");
+  const [after, afterInner] = writer("WA", "a", "WA");
+  const present = { simpleBoolean: { body: { isPresent: { name: "b" } } } };
+  return model([start("S"), gateway("O", { inclusive: { candidates: ["c1", "c2"], default: "d" } }), ...first, activity("U", userWork()),
+    gateway("J", { inclusive: { candidates: [], default: null } }), ...after, end("E")],
+  [flow("s", "S", "O"), flow("c1", "O", "WB", present), flow("c2", "O", "U", present), flow("d", "O", "J"), flow("wb", "WB", "J"), flow("u", "U", "J"),
+    flow("j", "J", "WA"), flow("wa", "WA", "E"), ...firstInner, ...afterInner])(program);
+};
+
+/** The hunts' value-blind equality: `S → U → E` and a non-interrupting Event Sub-Process on `b = cmd` whose body writes `b`. */
+const equalityHandlerWrites: Model = (program) => {
+  const [written, inner] = writer("VW", "b", "VW", "V");
+  const equals = { condition: { payload: { condition: { simpleBoolean: { body: { stringEquals: { name: "b", value: "cmd" } } } }, variableName: null, variableEvents: [] } } };
+  return model([start("S"), activity("U", userWork()), end("E"), scope("V", eventSubProcess(equals, false)), start("VS", equals, [], "V"), ...written,
+    end("VE", "none", "V")],
+  [flow("s", "S", "U"), flow("u", "U", "E"), flow("v1", "VS", "VW"), flow("v2", "VW", "VE"), ...inner])(program);
+};
+
 for (const [name, shape, entry, owner] of [
   ["R1, a Conditional catch before a host with a non-interrupting Conditional boundary", sequenceBeforeNonInterrupting,
     "R1: a non-interrupting Conditional boundary's host held or in sequence with another wake", "PLAN:A5b"],
   ["R2, a Conditional path and a held task a Parallel join orders", anchorsAcrossJoin, "R2: two wake anchors ordered through a Parallel join", "PLAN:A5b"],
   ["a Signal catch whose path writes beside another Signal catch", signalPathWrites, "Signal subscription as a resumption", "FLOW-SEMANTICS-SPEC"],
+  ["a Call writing the name a held task beside it reads while its called process waits", callOutputBesideHeld([], [], true),
+    "Call output while the called instance waits", "FLOW-SEMANTICS-SPEC"],
+  ["a writer after the Inclusive join of a conditioned writer and a User Task", workAfterInclusiveJoin, "work after a join", "#162"],
+  ["a non-interrupting Event Sub-Process on an equality its own body's literal never meets", equalityHandlerWrites, "value-blind Conditional",
+    "FLOW-SEMANTICS-SPEC"],
 ] as const) {
   test(`schedule oracle: ${name}, is refused though no order races, and the allowlist names it (${owner})`, () => {
     const { code, verdict, classified } = judged(declared(shape), fixedBounds);
@@ -132,6 +272,15 @@ for (const [name, shape, entry, owner] of [
     assert.ok(classified.allowlisted.includes(entry), JSON.stringify(classified));
   });
 }
+
+test("schedule oracle: a deadline stops a model's exploration mid-enumeration and marks it truncated", () => {
+  // B1's twin explores for about two minutes before its race (2026-12-09); one order's run is milliseconds.
+  const started = performance.now();
+  const verdict = checkModel(wired(loopItemRedeclared(true)(base())), { depth: 4, cap: 5040, total: 400_000, deadline: started + 200 });
+  const elapsed = performance.now() - started;
+  assert.equal(verdict.truncated, true);
+  assert.ok(elapsed < 2_000, `the exploration overran its deadline by ${String(Math.round(elapsed - 200))} ms`);
+});
 
 /**
  * F7, the A5 review's loop-item probe: a parallel Multi-Instance body's writer, held on the instance's `item`, beside a
@@ -163,10 +312,10 @@ test("schedule oracle: F7's race fails the gate under the uncorrected A5 design'
   assert.equal(verdict.tier, RaceTier.Data);
   // The uncorrected design counted the item as installed under `atInstanceRoot` and admitted F7 (A5 review, 2026-12-09):
   // its verdict is injected, since the kernel keeps no switch back to it.
-  assert.equal(classify(json, null, verdict).action, Action.Fail);
-  const code = admit(programOf(json));
-  assert.equal(code, "flow.concurrentWrite");
-  assert.equal(classify(json, code, verdict).action, Action.Agree);
+  assert.equal(classify(json, { code: null, refusals: [] }, verdict).action, Action.Fail);
+  const admission = admissionOf(programOf(json));
+  assert.equal(admission.code, "flow.concurrentWrite");
+  assert.equal(classify(json, admission, verdict).action, Action.Agree);
 });
 
 /** The fast lane's generated rows: a fixed seed, so a failure replays. */
@@ -177,14 +326,17 @@ const generatedBounds: Bounds = { depth: 2, cap: 720, total: 5_000 };
 test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generatedSeed)} hold no admitted race`, (t) => {
   const tally = new Map<string, number>();
   const failures: string[] = [];
+  const codes = new Map<string | null, number>();
   let checked = 0;
   let races = 0;
   for (const shape of shapes(generatedSeed, generatedCount)) {
-    const code = admit(programOf(shape.json));
+    const admission = admissionOf(programOf(shape.json));
+    const { code } = admission;
     if (code !== null && !checkedCodes.includes(code)) continue;
     const verdict = checkModel(shape.json, generatedBounds);
-    const { action, allowlisted } = classify(shape.json, code, verdict);
+    const { action, allowlisted } = classify(shape.json, admission, verdict);
     checked += 1;
+    codes.set(code, (codes.get(code) ?? 0) + 1);
     if (verdict.tier === RaceTier.Data || verdict.tier === RaceTier.Journal) races += 1;
     tally.set(action, (tally.get(action) ?? 0) + 1);
     if (action === Action.Fail) failures.push(`${shape.tag}: ${verdict.tier} race on ${verdict.racing ?? ""}`);
@@ -195,5 +347,6 @@ test(`schedule oracle: ${String(generatedCount)} shapes of seed ${String(generat
   // A lane whose shapes never race, or whose commands never reach a choice, would pass vacuously.
   assert.ok(checked >= generatedCount / 2, `only ${String(checked)} shapes reached the oracle`);
   assert.ok(races > 0, "no generated shape raced in any order");
+  for (const code of checkedCodes) assert.ok((codes.get(code) ?? 0) > 0, `no generated shape was refused with ${code}`);
   assert.deepEqual(failures, []);
 });

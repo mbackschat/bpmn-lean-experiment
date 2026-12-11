@@ -1,0 +1,53 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-after-two-flows",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "continuation-job-two-flows",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/after-two-flows.bpmn",
+    "sha256": "07d81dd9f79cf3c23451f1a5767e3d00f09fae3ccb019cd38169490036051a63",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Split_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-split-job-2",
+      "occurrence": {
+        "processInstanceId": "Split_1",
+        "elementId": "Split",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-split-job-1",
+      "occurrence": {
+        "processInstanceId": "Split_1",
+        "elementId": "Split",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncAfterMessageJobDeclaration.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/MessageJobDeclaration.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java"
+    ]
+  }
+}

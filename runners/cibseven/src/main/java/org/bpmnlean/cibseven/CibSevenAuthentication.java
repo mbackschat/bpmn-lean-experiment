@@ -5,10 +5,7 @@ import org.bpmnlean.cibseven.ScenarioProtocol.Issuer;
 import org.cibseven.bpm.engine.ProcessEngine;
 
 /**
- * Authenticates an input's own calls as its issuer, and runs every job unauthenticated. CIB's job executor clears the
- * authentication after each job it runs, but a job run through `ManagementService#executeJob` keeps the caller's
- * (`ExecuteJobsCmd.java:92-123`), so a job the runner executes would otherwise run as the issuer, which no CIB
- * deployment does.
+ * Authenticates an input's own calls as its issuer; the jobs an input runs run unauthenticated (`CibSevenJobRuns`).
  */
 final class CibSevenAuthentication {
   private CibSevenAuthentication() {}
@@ -24,11 +21,5 @@ final class CibSevenAuthentication {
     } finally {
       identity.clearAuthentication();
     }
-  }
-
-  /** Executes a job as CIB's job executor would: with no authenticated user. */
-  static void executeJob(ProcessEngine engine, String jobId) {
-    engine.getIdentityService().clearAuthentication();
-    engine.getManagementService().executeJob(jobId);
   }
 }

@@ -246,7 +246,7 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   occurrenceMap : after.occurrenceMap =
     (before.occurrenceMap.filter fun _ o => o.id == begun.id || request.reserved != some o.id).insert begun.id begun
   started : after.draft.started =
-    before.draft.started ++ [{ occurrence := key after begun, owner := begun.scope, sourceType }]
+    before.draft.started ++ [{ occurrence := key after begun, parent := before.parentKey request.scope, sourceType }]
   scope : begun.scope = request.scope
   isBegun : begun.begun = true
   source : (∃ reserved, Reserved before after request begun reserved) ∨
@@ -268,6 +268,7 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   offerRounds : after.offerRounds = before.offerRounds := by rfl
   outboxes : after.outboxes = before.outboxes := by rfl
   issuing : after.issuing = before.issuing
+  nextOrder : after.nextOrder = before.nextOrder := by rfl
   ended : after.draft.ended = before.draft.ended
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -425,7 +426,7 @@ private theorem Begins.keyNew {before after : State} {request : BeginRequest} {r
   rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | fresh
   · obtain ⟨_, facts⟩ := (admitted reserved.id (by simp only [names, reservation.named, Option.toList_some,
       List.cons_append, List.nil_append, List.mem_cons, Option.mem_toList, true_or])).1
-    obtain ⟨unbegun, _, instance_⟩ := facts reserved reservation.member rfl
+    obtain ⟨unbegun, _, instance_, _⟩ := facts reserved reservation.member rfl
     have keyed : key before begun = key before reserved := by
       simp only [key, begins.scope, instance_ stands, reservation.element, reservation.activation, reservation.role]
     rw [keyed]
@@ -436,7 +437,7 @@ private theorem Begins.keyNew {before after : State} {request : BeginRequest} {r
     · exact (formed.occurrencesCounted reserved reservation.member).congr reservation.activations (begins.table formed.issuer)
   · obtain ⟨_, facts⟩ := (admitted reserved.id (by simp only [names, rekeyed.named, Option.toList_some,
       List.cons_append, List.nil_append, List.mem_cons, Option.mem_toList, true_or])).1
-    obtain ⟨unbegun, _, instance_⟩ := facts reserved rekeyed.member rfl
+    obtain ⟨unbegun, _, instance_, _⟩ := facts reserved rekeyed.member rfl
     have keyed : key before begun = key before reserved := by
       simp only [key, begins.scope, instance_ stands, rekeyed.element, rekeyed.activation, rekeyed.role]
     rw [keyed]
@@ -506,6 +507,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
+    (unjob : role ≠ .job)
     (covered : BeginCovered before request) (busy : BusyCounted after) (reach : ReachCounted after)
     (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap) :
     WellFormed program after := by
@@ -562,7 +564,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   have begunIn : begun ∈ after.occurrences := perm.mem_iff.mpr (by simp only [List.mem_append, List.mem_filter,
       bne_self_eq_false, Bool.false_and, Bool.false_eq_true, and_false, List.mem_cons, List.not_mem_nil, or_false,
       or_true])
-  have startsAfter : starts after = starts before ++ [{ occurrence := key after begun, owner := begun.scope, sourceType }] := by
+  have startsAfter : starts after = starts before ++ [{ occurrence := key after begun, parent := before.parentKey request.scope, sourceType }] := by
     simp only [starts, begins.transitions, begins.started, List.append_assoc]
   -- An occurrence `before` held that is not the begun one stands after it.
   have stays : ∀ occurrence ∈ before.occurrences, occurrence.id ≠ begun.id → request.reserved ≠ some occurrence.id →
@@ -591,7 +593,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+    ?retainedIn, ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
   case queues => exact formed.queues.ofKept begins.queues begins.outboxes begins.transitions
   case covered =>
     have table := begins.table formed.issuer
@@ -611,7 +613,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       formed.covered.resumesIssued.grow grows (fun _ member => begins.slots ▸ member),
       fun run member => counters _ (formed.covered.runTriggers run (begins.slots ▸ member)),
       formed.covered.records.keep table grows issued (fun _ member => begins.slots ▸ member)
-        (fun _ member => begins.slots ▸ member), by rw [begins.slots]; exact formed.covered.committed⟩
+        (fun _ _ member => begins.slots ▸ member) (Nat.le_of_eq begins.nextOrder.symm),
+      by rw [begins.slots]; exact formed.covered.committed⟩
     · rcases members o member with rfl | ⟨old, _⟩
       · obtain ⟨reserved, inside, same, ⟨position, activation, named⟩⟩ := begins.committed committed
         obtain ⟨positioned, activated, -⟩ := formed.covered.occurrences reserved inside (same ▸ committed)
@@ -801,8 +804,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
         refine ⟨issued _ below, fun occurrence member same => ?_⟩
         rcases members occurrence member with rfl | ⟨old, _⟩
         · exact absurd (same ▸ named) (unclaimed other queuedBefore)
-        · obtain ⟨unbegun, free, instance_⟩ := facts occurrence old same
-          refine ⟨unbegun, by simpa only [begins.items, ne_eq] using free, fun present => ?_⟩
+        · obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence old same
+          refine ⟨unbegun, by simpa only [begins.items, ne_eq] using free, fun present => ?_, unjob⟩
           rw [begins.instances, begins.instances]
           exact instance_ (by simpa only [scopeIds, List.mem_map, begins.scopes] using present)
       signalsApart := by simpa only [begins.signals] using formed.claimed.signalsApart
@@ -848,18 +851,19 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       · exact .inl fun event => fresh.roled.trans (roled (fresh.element ▸ event))
     · exact .inr ⟨found, old, rfl, rfl⟩
   case bodyRoles =>
-    refine formed.bodyRoles.transport fun found inside body => ?_
+    refine formed.bodyRoles.transport fun found inside _ => ?_
     rcases members found inside with rfl | ⟨old, _⟩
     · rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | fresh
       · exact .inr ⟨reserved, reservation.member, reservation.element.symm, reservation.role.symm⟩
       · exact .inr ⟨reserved, rekeyed.member, rekeyed.element.symm, rekeyed.role.symm⟩
       · rw [fresh.element]
-        exact .inl (bodied (fresh.roled.symm.trans body))
+        exact .inl ⟨fun body => bodied (fresh.roled.symm.trans body), fun job => absurd (fresh.roled.symm.trans job) unjob⟩
     · exact .inr ⟨found, old, rfl, rfl⟩
   -- No open item waits on the begun occurrence, as for `AttachedReserved`.
   case issuer => exact begins.issuer formed.issuer
   case busy => exact busy
   case holders => exact begins.slots ▸ formed.holders
+  case retainedIn => exact begins.slots ▸ formed.retainedIn
   case resumes => exact begins.slots ▸ formed.resumes
   case called => exact formed.called.frame begins.calledIndex begins.scopeMap
   case triggers => exact begins.slots ▸ formed.triggers

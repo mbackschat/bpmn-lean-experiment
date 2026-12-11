@@ -7,7 +7,7 @@ public import Kernel.Proofs.Frame.Alongside
 
 `Placed` carried beside `Laws.State.WellFormed` (`PlacedLane`): besides every occurrence, the work a state queues or
 holds is placed where it will run, so that what a step begins, reserves or enters there is placed too. The instance
-entries keep apart roots that were issued; a scope occurrence that calls no instance is placed by its element; an
+entries lie under issued roots; a scope occurrence that calls no instance is placed by its element; an
 occurrence's incoming flow ends at an element of its own process, and a join wait's gateway lies where its occurrence
 does (`PlacedCore`, what a queued completion's flows are read under); a flow token's target, a queued or deferred begin,
 a reservation still to be made, an arming, a compensation record and a run's pending records are placed where they will
@@ -45,15 +45,14 @@ structure BeginPlaced (program : Program) (s : State) (request : BeginRequest) :
   incoming : ∀ flow target, request.incoming = some flow → program.target? flow = some target →
     definitionAt program target = definitionAt program request.element
 
-/-- What the lane says of what stands: `Placed`, instance entries with apart and issued roots, the process root's
+/-- What the lane says of what stands: `Placed`, instance entries under issued roots, the process root's
 running the root process, scope occurrences placed by their elements where their parents stand, incoming flows within
 their occurrence's process, a join wait's gateway placed where its occurrence lies, and compensation runs that resume a
 completion by no named flow. -/
 structure PlacedCore (program : Program) (s : State) : Prop where
   placed : Placed program s
-  rootsApart : (s.slots.instances.map (·.root)).Nodup
-  rootsIssued : ∀ entry ∈ s.slots.instances, Laws.State.ScopeIssued s entry.root
-  rootDefinition : ∀ entry ∈ s.slots.instances, entry.root = State.root ↔ entry.definition = none
+  rootsIssued : ∀ root ∈ s.slots.instances, Laws.State.ScopeIssued s root
+  rootDefinition : ∀ root data, s.slots.instances[root]? = some data → (root = State.root ↔ data.definition = none)
   scopes : ∀ entry ∈ s.scopes, ∀ element parent, entry.element = some element → entry.parent = some parent →
     parent ∈ scopeIds s → PlacedIn program s element parent
   incoming : ∀ occurrence ∈ s.occurrences, ∀ flow target, occurrence.incoming = some flow →
@@ -72,9 +71,9 @@ def CalledApart (program : Program) (s : State) : Prop :=
         ((program.element? owner.element).bind (·.scope?)).isNone
 
 /-- Every instance entry's root stands: an entry goes with its root (`State.leaveScope`, `FeatureSlots.clear`), and the
-commit keeps instance roots apart only against a standing key (`Laws.Step.renameScope_apart`), which
-`PlacedCore.rootsApart` reads across it. -/
-def RootsStanding (s : State) : Prop := ∀ entry ∈ s.slots.instances, entry.root ∈ scopeIds s
+commit keeps instance roots apart only against a standing key (`Laws.Step.renameScope_apart`), which the renamed
+instance map reads across it. -/
+def RootsStanding (s : State) : Prop := ∀ root ∈ s.slots.instances, root ∈ scopeIds s
 
 /-- The placement lane: `PlacedCore` and the queued and held work placed where it will run. -/
 structure PlacedLane (program : Program) (s : State) : Prop extends PlacedCore program s where
@@ -92,9 +91,9 @@ structure PlacedLane (program : Program) (s : State) : Prop extends PlacedCore p
     ∀ occurrence ∈ s.occurrences, occurrence.id = id → ∀ flow ∈ selected, ∀ target, program.target? flow = some target →
       PlacedIn program s target occurrence.scope
   compensates : ∀ id leave, some (Resume.complete id leave) ∈ Laws.Step.resumesOf (Laws.State.allSignals s) → Unnamed leave
-  records : ∀ record ∈ s.slots.compensation.retained, record.scope ∈ scopeIds s →
+  records : ∀ record ∈ s.slots.compensation.retained.values, record.scope ∈ scopeIds s →
     ∀ element ∈ recordElements record, PlacedIn program s element record.scope
-  pending : ∀ run ∈ s.slots.compensation.runs, run.scope ∈ scopeIds s → ∀ record ∈ run.pending,
+  pending : ∀ run ∈ s.slots.compensation.runs, run.scope ∈ scopeIds s → ∀ record ∈ run.pending.values,
     ∀ element ∈ recordElements record, PlacedIn program s element run.scope
   calledApart : CalledApart program s
   /-- Only the process root, the scope occurrence without a parent, has no element. -/
@@ -108,8 +107,8 @@ structure PlacedLane (program : Program) (s : State) : Prop extends PlacedCore p
   later is none of them (`Proofs.Former.unissued_enter_rejected`). -/
   issued : ∀ x, ((∃ element leave, OccurAt s element x leave) ∨
       (∃ raised origin, Signal.raise raised origin ∈ (Laws.State.allSignals s) ∧ origin.scope = x) ∨
-      (∃ record ∈ s.slots.compensation.retained, record.scope = x) ∨
-      (∃ run ∈ s.slots.compensation.runs, run.scope = x ∧ run.pending ≠ []) ∨
+      (∃ record ∈ s.slots.compensation.retained.values, record.scope = x) ∨
+      (∃ run ∈ s.slots.compensation.runs, run.scope = x ∧ run.pending ≠ ∅) ∨
       ∃ run ∈ s.slots.multiInstances, run.scope = x) → Laws.State.ScopeIssued s x
   /-- A join wait lies in the scope occurrence of every occurrence of its number, as `park` parks it, so a completion
   offered where the wait lies is offered where its occurrence does (`Proofs.Former.split_wait_rejected`). -/
@@ -120,7 +119,7 @@ structure PlacedLane (program : Program) (s : State) : Prop extends PlacedCore p
 /-- An update of nothing the lane reads keeps it (`Proofs.Frame.Unmoved`). -/
 theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame.Unmoved s t)
     (held : PlacedLane program s) : PlacedLane program t := by
-  have instances : ∀ entry ∈ t.slots.instances, entry ∈ s.slots.instances := fun _ inside => moved.instances ▸ inside
+  have instances : Laws.State.Keyed.Sub t.slots.instances s.slots.instances := fun _ _ found => moved.instances ▸ found
   have grows : Laws.State.ScopeGrows s t :=
     .of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals moved.table
   have place : ∀ {element scope}, PlacedIn program s element scope → PlacedIn program t element scope :=
@@ -130,18 +129,17 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
   have signal : ∀ signal ∈ (Laws.State.allSignals t), Laws.Step.placing signal = true → signal ∈ (Laws.State.allSignals s) := moved.placings
   have resumed : ∀ resume, resume ∈ Laws.Step.resumesOf (Laws.State.allSignals t) → resume ∈ Laws.Step.resumesOf (Laws.State.allSignals s) :=
     fun _ inside => moved.resumes ▸ inside
-  refine ⟨⟨⟨?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨⟨⟨?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     fun waiting member occurrence inside named =>
       held.waits waiting (moved.parked waiting member) occurrence (moved.occurrences ▸ inside) named,
-    fun entry member => by simpa [scopeIds, moved.scopes] using held.rootsStanding entry (instances entry member)⟩
+    fun root member => by simpa [scopeIds, moved.scopes] using held.rootsStanding root (moved.instances ▸ member)⟩
   · rw [moved.instances]; exact held.placed.rooted
   · intro root member called
     rw [moved.instances]
     exact held.placed.entered root (moved.scopes ▸ member) called
-  · intro occurrence member entry inside root
-    exact place (held.placed.occurrences occurrence (moved.occurrences ▸ member)) entry inside root
-  · rw [moved.instances]; exact held.rootsApart
-  · rw [moved.instances]; exact fun entry member => grows.issued (held.rootsIssued entry member)
+  · intro occurrence member
+    exact place (held.placed.occurrences occurrence (moved.occurrences ▸ member))
+  · rw [moved.instances]; exact fun root member => grows.issued (held.rootsIssued root member)
   · rw [moved.instances]; exact held.rootDefinition
   · intro entry member element parent named link stands
     exact place (held.scopes entry (moved.scopes ▸ member) element parent named link (present stands))
@@ -283,12 +281,15 @@ def strayScopes : ScopeMap := Laws.State.ofScopes [{ id := State.root, element :
 /- The witnesses read their scopes through the scope map's list view. -/
 attribute [local simp] Laws.State.scopes_eq
 
+/-- The instance entries of the process root alone. -/
+def rootInstances : TreeMap ScopeOccurrenceId InstanceData compare := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert State.root {}
+
 /-- A process instance holding one called instance, which runs `definition`. -/
 def placedState : State :=
   { instanceId := "I", scopeMap := placedScopes
     scopeOrdinals := (∅ : TreeMap ScopeSlot Nat compare).insert { parent := State.root, element := ⟨"Call"⟩ } 1
     occurrenceOrdinals := (∅ : TreeMap ScopeSlot Nat compare).insert { parent := State.root, element := ⟨"Call"⟩ } 1
-    slots := { instances := [{ root := State.root }, { root := calledKey, definition := some definition }] } }
+    slots := { instances := rootInstances.insert calledKey { definition := some definition } } }
 
 /-- A program without elements finds no element. -/
 theorem empty_element? (element : ElementId) : ({ program with elements := [] } : Program).element? element = none := by
@@ -335,8 +336,8 @@ theorem placed_root {s : State} {x : ScopeOccurrenceId} {chain : List ScopeOccur
 /-- Nothing of a program without elements is placed in the witnesses' called root. -/
 theorem placed_misplaced {s : State} {element : ElementId} {x : ScopeOccurrenceId}
     (placed : PlacedIn { program with elements := [] } s element x) (root : s.instanceRoot x = calledKey)
-    (entry : { root := calledKey, definition := some definition } ∈ s.slots.instances) : False := by
-  have := placed _ entry root.symm
+    (entry : s.slots.instances[calledKey]? = some { definition := some definition }) : False := by
+  have := placed _ (root ▸ entry)
   rw [definitionAt_empty] at this
   cases this
 
@@ -364,22 +365,17 @@ theorem unrooted_rejected : ¬ PlacedLane program { placedState definition with 
 
 /-- A called root without an instance entry breaks `Placed`. -/
 theorem unentered_rejected :
-    ¬ PlacedLane program { placedState definition with slots := { instances := [{ root := State.root }] } } :=
-  fun lane => by simpa [placedState, placedCalled, Laws.State.root_eq] using
+    ¬ PlacedLane program { placedState definition with slots := { instances := rootInstances } } :=
+  fun lane => by simpa [placedState, placedCalled, rootInstances, Std.ExtTreeMap.getElem?_insert, Std.compare_eq_iff_eq,
+    Laws.State.root_eq, Laws.State.ScopeOccurrenceId.ofSegments_inj] using
     lane.placed.entered placedCalled (by simp [placedState]) rfl
-
-/-- Two instance entries of one root break `PlacedLane.rootsApart`. -/
-theorem shared_root_rejected :
-    ¬ PlacedLane program { placedState definition with
-        slots := { instances := [{ root := State.root }, { root := State.root }] } } := fun lane => by
-  simpa using lane.rootsApart
 
 /-- An instance entry whose root was never issued breaks `PlacedLane.rootsIssued`. -/
 theorem unissued_root_rejected :
     ¬ PlacedLane program { placedState definition with
-        slots := { instances := [{ root := State.root }, { root := strayKey, definition := some definition }] } } :=
+        slots := { instances := rootInstances.insert strayKey { definition := some definition } } } :=
   fun lane => by
-    have issued : Laws.State.ScopeIssued _ strayKey := lane.rootsIssued _ (List.mem_of_mem_tail (List.mem_singleton_self _))
+    have issued : Laws.State.ScopeIssued _ strayKey := lane.rootsIssued _ Std.ExtTreeMap.mem_insert_self
     rw [stray_child] at issued
     exact Laws.State.unissued_of_count (parent := .ofSegments []) (element := ⟨"A"⟩) (ordinal := 0)
       (by simp [placedState, Laws.State.root_eq]) (by simp [Laws.State.slotCount, placedState, Std.ExtTreeMap.getD_insert, Laws.State.root_eq])
@@ -388,8 +384,10 @@ theorem unissued_root_rejected :
 /-- A process root entry running a called definition breaks `PlacedLane.rootDefinition`. -/
 theorem called_root_rejected :
     ¬ PlacedLane program { placedState definition with
-        slots := { instances := [{ root := State.root, definition := some definition }] } } := fun lane => by
-  simpa using (lane.rootDefinition _ (List.mem_singleton_self _)).mp rfl
+        slots := {
+          instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert State.root { definition := some definition } } } :=
+  fun lane => by
+  simpa using (lane.rootDefinition _ _ Std.ExtTreeMap.getElem?_insert_self).mp rfl
 
 /-- A Sub-Process occurrence of the root process inside a called instance breaks `PlacedLane.scopes`. -/
 theorem misplaced_scope_rejected :
@@ -512,42 +510,46 @@ def placedCompensating (compensation : Compensations) : State :=
   { placedState definition with slots := { (placedState definition).slots with compensation := compensation } }
 
 /-- A compensation run of the witnesses. -/
-def placedRun (thrown : OccurrenceName) (scope : ScopeOccurrenceId) (pending : List Compensable)
+def placedRun (thrown : OccurrenceName) (scope : ScopeOccurrenceId) (pending : Records Compensable)
     (resume : Option Resume) : CompensationRun :=
   { trigger := thrown, scope := scope, pending := pending, leave := none, resume := resume }
 
 /-- A compensation run resuming a completion by a named flow breaks `PlacedLane.resumes`. -/
 theorem named_resume_rejected (flow : FlowId) (thrown : OccurrenceName) :
     ¬ PlacedLane program (placedCompensating definition
-        { runMap := (∅ : RunMap).put (placedRun thrown State.root [] (some (.complete (aIn calledKey) (.flows [flow])))) }) := fun lane => by
+        { runMap := (∅ : RunMap).put (placedRun thrown State.root ∅ (some (.complete (aIn calledKey) (.flows [flow])))) }) := fun lane => by
   cases lane.resumes _ (Laws.State.mem_put_new _ _) (aIn calledKey) (.flows [flow]) rfl _ rfl
+
+/-- A compensation record of the root process inside a called instance. -/
+def misplacedRecord : Compensable :=
+  { subject := ⟨"A"⟩, handler := none, scope := calledKey
+    occurrence := { processInstanceId := .named "I", element := ⟨"A"⟩, activation := 1, role := .element } }
 
 /-- A retained compensation record of the root process inside a called instance breaks `PlacedLane.records`. -/
 theorem misplaced_record_rejected :
     ¬ PlacedLane { program with elements := [] }
-      (placedCompensating definition { retained := [{ subject := ⟨"A"⟩, handler := none, scope := calledKey
-                                                      occurrence := { processInstanceId := .named "I", element := ⟨"A"⟩, activation := 1 } }] }) :=
+      (placedCompensating definition { retained := (∅ : Records Compensable).insert (.committed 0) misplacedRecord }) :=
   fun lane => placed_misplaced (definition := definition)
-    (lane.records _ (List.mem_singleton_self _) (placed_present definition) ⟨"A"⟩
-      (by simp [recordElements]))
+    (lane.records _ (Laws.State.Keyed.mem_values_iff.mpr ⟨_, Std.ExtTreeMap.getElem?_insert_self⟩) (placed_present definition) ⟨"A"⟩
+      (by simp [recordElements, misplacedRecord]))
     (placed_calledRoot (definition := definition) rfl) (by simp [placedCompensating, placedState])
 
 /-- A run's pending record of the root process inside a called instance breaks `PlacedLane.pending`. -/
 theorem misplaced_pending_rejected (thrown : OccurrenceName) :
     ¬ PlacedLane { program with elements := [] } (placedCompensating definition
-        { runMap := (∅ : RunMap).put (placedRun thrown calledKey [{ subject := ⟨"A"⟩, handler := none, scope := calledKey
-                                                                    occurrence := { processInstanceId := .named "I", element := ⟨"A"⟩, activation := 1 } }] none) }) :=
+        { runMap := (∅ : RunMap).put
+            (placedRun thrown calledKey ((∅ : Records Compensable).insert (.committed 0) misplacedRecord) none) }) :=
   fun lane => placed_misplaced (definition := definition)
-    (lane.pending _ (Laws.State.mem_put_new _ _) (placed_present definition) _ (List.mem_singleton_self _) ⟨"A"⟩
-      (by simp [recordElements]))
+    (lane.pending _ (Laws.State.mem_put_new _ _) (placed_present definition) _
+      (Laws.State.Keyed.mem_values_iff.mpr ⟨_, Std.ExtTreeMap.getElem?_insert_self⟩) ⟨"A"⟩
+      (by simp [recordElements, misplacedRecord]))
     (placed_calledRoot (definition := definition) rfl) (by simp [placedCompensating, placedState])
 
 /-- A called root anchors no element of a program that declares no process (`Laws.Flow.CalledAnchor`). -/
 theorem unprocessed_calledAnchor_rejected (anchor : ElementId) :
     ¬ Laws.Flow.CalledAnchor { program with processes := [] } (placedState definition) anchor calledKey := fun anchored => by
-  obtain ⟨_, entry⟩ := anchored
-  obtain ⟨_, _, _, process⟩ := entry
-  obtain ⟨found, member, _⟩ := process
+  obtain ⟨_, _, _, rest⟩ := anchored
+  obtain ⟨_, member, _⟩ := rest
   simp at member
 
 /-- A state without Multi-Instance runs anchors nothing by one (`Laws.Flow.RunAnchor`). -/
@@ -667,8 +669,8 @@ theorem shared_linkId_rejected :
 /-- A called root's instance entry without a definition breaks `PlacedLane.rootDefinition`. -/
 theorem undefined_called_rejected :
     ¬ PlacedLane program { placedState definition with
-        slots := { instances := [{ root := State.root }, { root := calledKey }] } } := fun lane => by
-  have := (lane.rootDefinition _ (List.mem_of_mem_tail (List.mem_singleton_self _))).mpr rfl
+        slots := { instances := rootInstances.insert calledKey {} } } := fun lane => by
+  have := (lane.rootDefinition _ _ Std.ExtTreeMap.getElem?_insert_self).mpr rfl
   simp [Laws.State.root_eq] at this
 
 /-- A process root with an element breaks `PlacedLane.rootBare`. -/

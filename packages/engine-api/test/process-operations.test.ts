@@ -1,6 +1,6 @@
 /**
- * Incident operations: a technical failure under a profile that turns it into an incident shows as an incident wait
- * with its generation; Retry reopens the effect; an operation naming a generation that is not open reaches the kernel,
+ * Incident operations: a technical failure under a profile that turns it into an incident, once its runs pass the
+ * default retries, shows as an incident wait with its generation; Retry reopens the effect; an operation naming a generation that is not open reaches the kernel,
  * which rejects it as stale in the same step that would apply it.
  */
 import assert from "node:assert/strict";
@@ -16,15 +16,33 @@ import {
   submitEngineIncidentOperation,
 } from "@bpmn-lean/engine-api";
 
-import { deployed, incidentProfile, limits, scenarioBytes, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
+import { deployed, incidentProfile, limits, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
 
 const occurrence = { processInstanceId: "incident-instance", elementId: "ServiceTask_Record", activation: 1 };
 const locator = engineProcessLocatorForCanonicalProcess(testPopulation, "incident-instance");
 const workflowId = decodeURIComponent(locator.slice("bpmn-process:".length));
 
+/**
+ * The `service-task-effect` probe's process without its `camunda:asyncBefore`, which the incident operations do not read:
+ * under this profile's default `orderInvariant` schedule admission refuses an effect host's mark no job stands for
+ * (`job.asynchronous.effectHost`), and under a job the start would leave the job, not the effect.
+ */
+const effectProcess = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ServiceTaskEffectProbe" targetNamespace="https://bpmn-lean.local/engine-api/process-operations">
+  <bpmn:process id="Process_ServiceTaskEffectProbe" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_1"/>
+    <bpmn:serviceTask id="ServiceTask_Record" implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="\${bpmnLeanEffectHandler}"/>
+    <bpmn:endEvent id="EndEvent_1"/>
+    <bpmn:sequenceFlow id="Flow_StartToService" sourceRef="StartEvent_1" targetRef="ServiceTask_Record"/>
+    <bpmn:sequenceFlow id="Flow_ServiceToEnd" sourceRef="ServiceTask_Record" targetRef="EndEvent_1"/>
+  </bpmn:process>
+</bpmn:definitions>`);
+
 async function failed(): Promise<TestHost> {
   const host = testHost();
-  const bytes = await scenarioBytes("service-task-effect/process.bpmn");
+  const bytes = effectProcess;
   const start = await startBpmnDefinitionVersion(await deployed({
     host,
     bytes,
@@ -38,9 +56,12 @@ async function failed(): Promise<TestHost> {
     limits,
   }));
   assert.equal(start.status, EngineDefinitionStartStatus.Started);
-  const failure = await host.processes.arrive(workflowId,
-    { kind: "effectResult", commandId: "fail", occurrence, outcome: { kind: "technicalFailure" } });
-  assert.equal(failure.outcome, "committed");
+  // CIB's three default retries (`JobEntity.DEFAULT_RETRIES`): the third failed run raises the incident.
+  for (const run of [1, 2, 3]) {
+    const failure = await host.processes.arrive(workflowId,
+      { kind: "effectResult", commandId: `fail-${String(run)}`, occurrence, outcome: { kind: "technicalFailure" } });
+    assert.equal(failure.outcome, "committed");
+  }
   return host;
 }
 

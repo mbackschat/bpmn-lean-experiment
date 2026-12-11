@@ -33,10 +33,15 @@ export const witnesses = {
   record: { mechanisms: ["Multi-Instance record index"], families: ["multiInstances", "scopes"], per: "probe", n: 2048 },
   queue: { mechanisms: ["token queue"], families: [], per: "microStep", n: 1024 },
   called: { mechanisms: ["called-instance index", "activation index"], families: ["calledIn", "activations", "scopes"], per: "probe", n: 2048 },
+  cleared: { mechanisms: ["removal of called instances"], families: ["instances", "scopes"], per: "probe", n: 2048 },
   attached: { mechanisms: ["item index"], families: ["attached", "openItems"], per: "probe", n: 1024 },
   items: { mechanisms: ["reference index"], families: ["refs", "openItems", "occurrences"], per: "probe", n: 1024 },
+  release: { mechanisms: ["held release by owner"], families: ["scopes"], per: "probe", n: 2048 },
+  ordered: { mechanisms: ["instance items by reference"], families: ["occurrences"], per: "probe", n: 2048 },
+  rekind: { mechanisms: ["item rekinding by key"], families: ["openItems"], per: "probe", n: 1024 },
   elements: { mechanisms: ["element index"], families: ["elementItems", "openItems", "scopes"], per: "probe", n: 1024 },
   reach: { mechanisms: ["reach index"], families: ["reachPositions", "openItems"], per: "probe", n: 1024 },
+  retained: { mechanisms: ["retained-record index"], families: ["retained"], per: "probe", n: 1024 },
 } as const satisfies Record<string, Witness>;
 
 export type WitnessId = keyof typeof witnesses;
@@ -74,6 +79,27 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   "range-items": { mechanism: "range removal of open items", witness: "subtree", edits: wholeRange },
   "range-ordinals": { mechanism: "range removal of ordinals", witness: "subtree", edits: wholeRange },
   "range-activations": { mechanism: "range removal of activation counters", witness: "called", edits: wholeRange },
+  release: {
+    mechanism: "held release by owner", witness: "release",
+    edits: [answered("release", "step/release.js", "ownedBy(state, id).length > 0", "__cw.scanSome(state.scopes, (scope) => scope.occurrence === id)")],
+  },
+  ordered: {
+    mechanism: "instance items by reference", witness: "ordered",
+    edits: [answered("ordered", "step/commit.js",
+      "orderedGet(state.refs, { processInstanceId: slot.processInstance, element: slot.element, activation: issue, role: ActivationRole.Element }, compareOccurrenceKey)",
+      "__cw.findValue(state.occurrences, (candidate) => compareIssue(candidate.activation, issue) === 0)?.id")],
+  },
+  rekind: {
+    mechanism: "item rekinding by key", witness: "rekind",
+    edits: [answered("rekind", "state/summarized.js", "orderedModify(state.openItems, id, compareItemKey, (item) => ({ ...item, kind }))",
+      "__cw.modifyWhole(state.openItems, id, compareItemKey, (item) => ({ ...item, kind }))")],
+  },
+  "cleared-instances": {
+    mechanism: "removal of called instances", witness: "cleared",
+    edits: [answered("cleared-instances", "state/slots.js",
+      "nested.reduce((instances, child) => orderedErase(instances, child, compareScopeOccurrenceId), slots.instances)",
+      "__cw.filterKeys(slots.instances, nested)")],
+  },
   variables: {
     mechanism: "removal of variables", witness: "subtree",
     edits: [
@@ -138,10 +164,25 @@ export const mutants: Readonly<Record<string, Mutant>> = {
     mechanism: "reach index", witness: "reach",
     edits: [answered("reach", "feature/flow/reach.js", "reachKeys(state.reachIn, scope)", "__cw.reachKeysWhole(state, scope)")],
   },
+  "retained-completed": {
+    mechanism: "retained-record index", witness: "retained",
+    edits: [answered("retained-completed", "feature/compensation.js", "compensationsRetainedWithin(compensation, [owned.id])",
+      "__cw.selectByScope(compensation.retained, [owned.id])")],
+  },
+  "retained-clear": {
+    mechanism: "retained-record index", witness: "retained",
+    edits: [answered("retained-clear", "state/slots.js", "compensationsDropRetainedIn(compensationsDropScopes(slots.compensation, inside), nested)",
+      "{ ...compensationsDropScopes(slots.compensation, inside), retained: __cw.filterByScope(slots.compensation.retained, nested) }")],
+  },
+  "retained-leave": {
+    mechanism: "retained-record index", witness: "retained",
+    edits: [answered("retained-leave", "state/removal.js", "compensationsDropRetainedIn(cleared.slots.compensation, [scope])",
+      "{ ...cleared.slots.compensation, retained: __cw.filterByScope(cleared.slots.compensation.retained, [scope]) }")],
+  },
   refs: {
     mechanism: "reference index", witness: "items",
     edits: [answered("refs", "hooks.js",
-      "orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: ActivationRole.Element }, compareOccurrenceKey)",
-      "__cw.scanGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: ActivationRole.Element }, compareOccurrenceKey)")],
+      "orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: spelledRole(ref) }, compareOccurrenceKey)",
+      "__cw.scanGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: spelledRole(ref) }, compareOccurrenceKey)")],
   },
 };

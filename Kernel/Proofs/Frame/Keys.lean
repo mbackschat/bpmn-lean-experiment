@@ -32,9 +32,9 @@ theorem Keyed.same {s t : State} (same : t.occurrences = s.occurrences) (held : 
   fun occurrence member => held occurrence (same ▸ member)
 
 /-- A reservation is keyed in the scope occurrence it is made in. -/
-theorem keyed_reserve {s : State} (held : Keyed s) (element : ElementId) (scope : ScopeOccurrenceId) :
-    Keyed (s.reserve element scope).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope
+theorem keyed_reserve {s : State} (held : Keyed s) (element : ElementId) (scope : ScopeOccurrenceId)
+    (role : ActivationRole := .element) : Keyed (s.reserve element scope role).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role
   intro occurrence member
   rcases reserves.mem_occurrences member with old | made
   · exact held occurrence old
@@ -64,7 +64,6 @@ theorem keyed_frame : FrameAlongside program Keyed where
   armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
-  takeCompletion _ held := by rw [Laws.State.takeCompletion_eq]; exact held
   enterScope _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterScope_eq]; exact held
   reserve _ element scope _ _ _ _ held := keyed_reserve held element scope
   leaveScope le s scope _ _ _ held := held.sublist (Laws.State.leaveScope_occurrences s scope)
@@ -85,7 +84,7 @@ theorem keyed_alongside : Alongside program Keyed :=
     runs := fun _ _ _ _ _ held => held }
 
 theorem keyed_occurs : OccursAlongside program Keyed where
-  reserve _ element scope _ _ _ _ held := keyed_reserve held element scope
+  reserve _ element scope role _ _ _ _ held := keyed_reserve held element scope role
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held

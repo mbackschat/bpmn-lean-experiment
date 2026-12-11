@@ -21,7 +21,7 @@ const program = (() => {
   const decoded = decodeProgram(wired({
     ...append(caller, start("CS"), end("CE")),
     flows: [...(caller.flows as unknown[]), flow("cf", "CS", "CE")],
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   }));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   return decoded.value;
@@ -53,7 +53,7 @@ test("a loop of completed calls keeps the process root's instance entry alone", 
   const two = afterCalls(2);
   const five = afterCalls(5);
   assert.deepEqual(five.slots, two.slots);
-  assert.deepEqual(five.slots.instances.map((entry) => entry.root), [rootScope]);
+  assert.deepEqual(entriesOf(five.slots.instances).map(([root]) => root), [rootScope]);
   assert.deepEqual(valuesOf(five.openItems).map((item) => item.element), ["U"]);
 });
 

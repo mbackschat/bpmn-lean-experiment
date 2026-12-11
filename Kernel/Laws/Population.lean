@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Population.Timers
+public import Kernel.Laws.Population.Deploy
 import all Kernel.Population
 import all Kernel.Population.Signals
 import all Kernel.Population.Messages
@@ -24,9 +25,11 @@ the derived instance identities `startedInstanceId`, `cascadeInstanceId` and `ti
 Each law is followed by its non-vacuity witness: values that satisfy it and, where the law could otherwise hold of
 everything, values that violate it. The witnesses read only the laws, never a population mechanism's body.
 
-The one lemma about the mechanisms' bodies, `runStimuli_held`, is that a run reaches its instances only through
+The lemmas about the mechanisms' bodies are two. `runStimuli_held` is that a run reaches its instances only through
 `Step.step` of their deployments' programs, so whatever `Step.step` keeps of an instance every instance it holds keeps
-(`StepsKeep`); `Kernel.Proofs.State` instantiates it with `Laws.State.WellFormed`.
+(`StepsKeep`); `Kernel.Proofs.State` instantiates it with `Laws.State.WellFormed`. `timerStartCheck_agrees` is that a
+Timer start check reads of the compact registry only its deployment's key's current entry, so a host that keeps the
+registry by key answers it from that key's record (`Kernel.Laws.Population.Deploy.Agrees`).
 -/
 
 @[expose] public section
@@ -141,7 +144,8 @@ def ResolutionBudgeted (bound passed : Nat) : Resolution → Prop
 every other command's receivers each record an entry. -/
 def CommandBudgeted (bound : Nat) : Command → Resolution → Prop
   | .evaluateConditions _, resolution => ∃ passed, ResolutionBudgeted bound passed resolution
-  | .publish _, resolution | .broadcast _, resolution | .timerStart _, resolution => ResolutionBudgeted bound 0 resolution
+  | .publish _, resolution | .broadcast _, resolution | .timerStart _, resolution | .overrideJobPriority _, resolution =>
+    ResolutionBudgeted bound 0 resolution
 
 /-- Every command and every committed instance input of a run keeps the budget. A step result does not say which
 command it answers, so a step may have passed receivers; an instance input's cascade reaches only Signal receivers, each
@@ -287,8 +291,8 @@ theorem ScanRefusalDecides.perm {α σ : Type} {scans scans' : List (Except Fail
 
 /-! ## Non-vacuity -/
 
-def refA : OccurrenceRef := { processInstanceId := "a", element := ⟨"Catch"⟩, activation := 1 }
-def refB : OccurrenceRef := { processInstanceId := "b", element := ⟨"Catch"⟩, activation := 1 }
+def refA : OccurrenceRef := { processInstanceId := "a", element := ⟨"Catch"⟩, activation := 1, role := .element }
+def refB : OccurrenceRef := { processInstanceId := "b", element := ⟨"Catch"⟩, activation := 1, role := .element }
 def stop : FanOutEntry := .failed (.occurrence refB) (.unsupported "population-cascade-bound")
 
 theorem one_binding (result : StepResult) : LedgerKeyed [{ commandId := "c", digest := "d", result }] := by
@@ -745,6 +749,10 @@ theorem route_held (keeps : StepsKeep hooks good) {progress : Progress} {atMs : 
     obtain ⟨⟨instances, resolution⟩, sent, ran⟩ := bind_ok ran
     cases ran
     exact broadcast_held keeps sent held
+  | overrideJobPriority _ =>
+    simp only [route] at ran
+    cases ran
+    exact held
 
 theorem apply_held (keeps : StepsKeep hooks good) {admission : Program → Option String} {progress after : Progress}
     {stimulus : Stimulus} (ran : apply hooks admission progress stimulus = .ok after) (held : Held good progress.instances) :
@@ -752,6 +760,7 @@ theorem apply_held (keeps : StepsKeep hooks good) {admission : Program → Optio
   cases stimulus with
   | deploy => simp only [apply] at ran; cases ran; exact held
   | deployRefused => simp only [apply] at ran; cases ran; exact held
+  | withdraw => simp only [apply] at ran; cases ran; exact held
   | input instanceId definitionRef commandId input =>
     simp only [apply] at ran
     split at ran
@@ -805,5 +814,16 @@ theorem runStimuli_held (keeps : StepsKeep hooks good) {admission : Program → 
     intro member inside
     exact held member (List.mem_mergeSort.mp inside)
   · cases ran
+
+/-- Over a part that agrees on the fired deployment's key, a Timer start check answers alike. -/
+theorem timerStartCheck_agrees (registry part : CompactRegistry) (keys names : List String)
+    (agrees : Agrees registry part keys names) (deployment : Option DeploymentSummary)
+    (keyed : ∀ named, deployment = some named → named.key ∈ keys) (startEvent : String) (dueMs atMs : Nat) (consumed : Bool) :
+    timerStartCheck part deployment startEvent dueMs atMs consumed =
+      timerStartCheck registry deployment startEvent dueMs atMs consumed := by
+  cases deployment with
+  | none => rfl
+  | some named =>
+    simp only [timerStartCheck, agrees.current named.key (keyed named rfl)]
 
 end Kernel.Laws.Population

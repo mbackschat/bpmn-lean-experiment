@@ -10,6 +10,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+import { landedStages } from "./shape-ledger.ts";
+
 import {
   closeOf,
   emptyInputFinding,
@@ -35,6 +37,11 @@ export const refusalOwnerFiles: ReadonlyArray<string> = ["Kernel/IL/Types/Expres
 
 function isAdmissionModule(file: string): boolean {
   return /^Kernel\/Admission\//u.test(file) || /^packages\/kernel\/src\/admission\//u.test(file) || refusalOwnerFiles.includes(file);
+}
+
+/** `Kernel.AdmissionRegistry`'s pair, whose program-level checks return admission codes beside the admission modules'. */
+export function isAdmissionRegistry(file: string): boolean {
+  return file === "Kernel/AdmissionRegistry.lean" || file === "packages/kernel/src/admission-registry.ts";
 }
 
 /** Every stable code a Lean or TypeScript admission module, or the modules `scanned` selects, can return. */
@@ -454,8 +461,9 @@ function markAt(source: Source, line: number): Mark | null {
 /** The AD5 classes of a dynamic-only code (docs/REWRITE-2-PROPOSAL.md, AD5). */
 export const dynamicOnlyClasses: ReadonlyArray<string> = ["capacity", "extension", "interpretation", "mechanism"];
 
-/** The owners a mark may name: the register's entry headings and the stage keys of PLAN's stage table. */
-function owners(root: string): Readonly<{ register: Set<string>; stages: Set<string> }> {
+/** The owners a mark may name: the register's entry headings and the stage keys of PLAN's stage table; `landed` are the
+stages that have landed, which owe nothing, so a mark naming one promises work no plan carries. */
+function owners(root: string): Readonly<{ register: Set<string>; stages: Set<string>; landed: Set<string> }> {
   const read = (file: string): string => (existsSync(path.join(root, file)) ? readFileSync(path.join(root, file), "utf8") : "");
   const register = new Set([...read("docs/CIB-BPMN-RELATION-REGISTER.md").matchAll(/^#{2,4} (CIB-(?:INT|EXT|LIM|DEV|CFG|OP|AGR)-\d{4})\b/gmu)].map((match) => match[1] ?? ""));
   const stages = new Set<string>();
@@ -467,7 +475,7 @@ function owners(root: string): Readonly<{ register: Set<string>; stages: Set<str
     const key = /^\| ([A-Z][0-9A-Za-z]*)\b/u.exec(row)?.[1];
     if (key !== undefined) stages.add(key);
   }
-  return { register, stages };
+  return { register, stages, landed: landedStages(read("docs/PLAN.md")) };
 }
 
 type Classified = Readonly<{ code: string; source: Source; line: number; dynamicClass: string; owner: string | null }>;
@@ -486,6 +494,7 @@ function classifySite(site: RuntimeRefusal, known: ReturnType<typeof owners>, fi
   if (rest.length > 0) return fail(`has a dynamic-only mark with more than a class and an owner: ${mark.label}`);
   if (owner === null) return dynamicClass === "capacity" ? { code, source, line, dynamicClass, owner } : fail(`is ${dynamicClass} and its mark names no owner`);
   const stage = /^PLAN:(\S+)$/u.exec(owner)?.[1];
+  if (stage !== undefined && known.landed.has(stage)) return fail(`names the owner ${owner}, a stage that has landed`);
   const resolved = stage === undefined ? known.register.has(owner) : known.stages.has(stage);
   return resolved ? { code, source, line, dynamicClass, owner } : fail(`names the owner ${owner}, which is neither a register entry nor a PLAN stage`);
 }

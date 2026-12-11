@@ -441,7 +441,8 @@ theorem registered_cancelRaised {ctx : Ctx} (admitted : AdmissionRegistry.admit 
     (∀ token ∈ Laws.State.allQueuedTokens after, token ∈ Laws.State.allQueuedTokens state) ∧
       ∃ scope leave element at_ flows,
         Laws.State.Queues state after [.compensate scope none
-          { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation }
+          { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation
+            role := .element }
           leave (some (.occur element at_ flows))] ∧ Proofs.Compensation.CancelBoundary ctx.program element flows :=
   Proofs.Compensation.registered_cancelCompensatesFirst.2 ctx origin state after queries
     ⟨Laws.AdmissionRegistry.cancelStarts_of_admit admitted Laws.Step.scope?_some Laws.Step.start?_some
@@ -517,6 +518,23 @@ theorem itemDetail?_eq_scan {α : Type} {program : Program} {ctx : Ctx} {s : Sta
     [Std.TransCmp ctx.issuerOrder] : itemDetail? ctx s ref detail = Laws.Hooks.scanDetail? ctx s ref detail :=
   Laws.Hooks.itemDetail?_eq_scan detail formed empty
     ⟨Laws.IL.mem_publicNamed_publicId ctx.program, Laws.IL.publicNamed_nodup ctx.program⟩
+
+/-! ## `Laws.State.Unmarked`, from `Laws.AdmissionRegistry.unmarked_of_admit`
+
+Root decision OD-1 (2026-12-09): under `orderInvariant` an admitted program carries no mark no job stands for, so
+neither a failure nor an issuer meets a transaction boundary inside an input, whatever the order of its units (T53). -/
+
+/-- `Laws.Step.deferred_unmarked` on an admitted `orderInvariant` program. -/
+theorem deferred_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) (state : State) (outcome : Outcome) :
+    Step.deferred program state outcome = outcome :=
+  Laws.Step.deferred_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant) state outcome
+
+/-- `Laws.Hooks.recordedIssuer_unmarked` on an admitted `orderInvariant` program. -/
+theorem recordedIssuer_of_admit {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant) (state : State) (key : OccurrenceKey) :
+    ctx.recordedIssuer state (behind ctx.program key) = .ok ctx.issuer :=
+  Laws.Hooks.recordedIssuer_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant) state key
 
 end KernelCompositions
 
@@ -666,13 +684,14 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
   removes_of_run
   declaredIn_admitted
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan
+  deferred_of_admit recordedIssuer_of_admit
 
 -- The laws under `Laws.AdmissionRegistry` that no proof takes as a premise: each holds of every admitted program, or
 -- for the raw-flag bridge KD7's scan requires (`interrupts_iff_startInterrupts`) of every element, and is stated for
 -- itself.
 #premises Kernel Kernel.Laws.AdmissionRegistry KernelCompositions
-  ancestors_settled_of_admit checkedWalk_sound_admitted interrupts_iff_startInterrupts orderFree_of_admit
-  reaches_settled_of_admit
+  ancestors_settled_of_admit checkedWalk_sound_admitted checkedWalk_exposed_sound_admitted
+  effectHostMarked_of_admit interrupts_iff_startInterrupts orderFree_of_admit reaches_settled_of_admit
 
 -- DC18's waiting-Task clause is read under `Laws.Work.Waits` (`Kernel.Laws.Step.WaitingTask`), below the cone of
 -- `Feature.Work`, whose arrival opens the item a Task waits on (`openWork`).

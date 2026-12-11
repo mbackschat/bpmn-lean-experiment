@@ -1,6 +1,6 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import type { ParameterMappings } from "./data.js";
+import { valueSource, type ParameterMappings } from "./data.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
 import { optionalId, requireId } from "./model.js";
 import type { KernelJson } from "./wire.js";
@@ -41,6 +41,22 @@ function retryCycles(ctx: ReadContext, element: ElementRecord): string[] {
   return ctx.extensions(element, "failedJobRetryTimeCycle").map((cycle) => typeof cycle.$body === "string" ? cycle.$body : "");
 }
 
+/** The elements whose `camunda:taskPriority` CIB reads, an external task's (`BpmnParse.java:2559`). */
+const taskPriorityElements: readonly string[] = ["bpmn:ServiceTask", "bpmn:BusinessRuleTask", "bpmn:SendTask"];
+
+/**
+ * An element's or a process's priorities: `camunda:jobPriority`, which CIB reads on every flow node and process
+ * (`BpmnParse.java:1915`, `:631`), and `camunda:taskPriority` where `task` holds, on a process (`:632`) and on an
+ * implementation element's activity, where CIB reads it for an external task. A Message Event Definition's
+ * `taskPriority` stays unconsumed, refused as a retained extension. Admission refuses both (`job.priority`,
+ * `work.taskPriority`).
+ */
+export function priorities(ctx: ReadContext, element: ElementRecord, task: boolean): KernelJson {
+  const job = ctx.attribute(element, "jobPriority");
+  const external = task ? ctx.attribute(element, "taskPriority") : null;
+  return { job: job === null ? null : valueSource(job), task: external === null ? null : valueSource(external) };
+}
+
 /**
  * An Event's or Gateway's `EventEnvelope`: its asynchronous continuations and job settings, which CIB parses on every
  * Event and Gateway (`BpmnParse#parseAsynchronousContinuation`), and `parameters`, its `camunda:inputOutput` where CIB
@@ -53,6 +69,7 @@ export function eventEnvelope(ctx: ReadContext, element: ElementRecord, paramete
     ...jobSettings(ctx, element),
     inputs: parameters?.inputs ?? [],
     outputs: parameters?.outputs ?? [],
+    priorities: priorities(ctx, element, false),
   };
 }
 
@@ -81,6 +98,7 @@ export function envelopeFor(
     ...asyncContinuations(ctx, element),
     ...jobSettings(ctx, element),
     standardLoop: null,
+    priorities: priorities(ctx, element, typeof element.$type === "string" && taskPriorityElements.includes(element.$type)),
     ...extra,
     boundaries,
   };

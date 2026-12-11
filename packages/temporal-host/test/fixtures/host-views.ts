@@ -19,14 +19,15 @@ const startJournal: readonly TransitionView[] = [
   {
     cause: { kind: "input", input: "start" },
     element: "StartEvent_1",
-    started: [{ occurrence: key("StartEvent_1"), sourceType: "startEvent" }],
+    started: [{ occurrence: key("StartEvent_1"), parent: null, sourceType: "startEvent" }],
     ended: [{ occurrence: key("StartEvent_1"), terminal: "completed" }],
+    instances: [{ processInstanceId: instance, definition: null, businessKey: null, caller: null }],
   },
   { cause: { kind: "signal", signal: "armScope" }, element: null, started: [], ended: [] },
   {
     cause: { kind: "arrive", flow: "Flow_StartToTask" },
     element: "Task_Probe",
-    started: [{ occurrence: key("Task_Probe"), sourceType: "task" }],
+    started: [{ occurrence: key("Task_Probe"), parent: null, sourceType: "task" }],
     ended: [],
   },
 ];
@@ -42,6 +43,8 @@ export const effectOpen: HostView = {
       operation: "urn:bpmn-lean:effect-operation:probe-v1",
       arguments: [{ name: "amount", value: { kind: "integer", value: 42 } }],
       failures: 0,
+      retries: null,
+      dueMs: null,
     },
   }],
   journal: startJournal,
@@ -54,15 +57,32 @@ export const incidentOpen: HostView = {
   journal: [{ cause: { kind: "input", input: "effectResult" }, element: null, started: [], ended: [] }],
 };
 
-/** `retryIncident` reopened the effect with the same activation and one recorded failure. */
+/** `retryIncident` reopened the effect with the same activation, one recorded failure and one run left. */
 export const effectRetried: HostView = {
   status: "running",
   openWaits: [{
     id: occurrence("Task_Probe"),
     input: "effectResult",
-    effect: { ...effectOpen.openWaits[0]!.effect!, failures: 1 },
+    effect: { ...effectOpen.openWaits[0]!.effect!, failures: 1, retries: 1 },
   }],
   journal: [{ cause: { kind: "input", input: "command" }, element: null, started: [], ended: [] }],
+};
+
+/** A failed run of the effect's job left it open for its next run, with two runs left. */
+export const effectFailedRun: HostView = {
+  status: "running",
+  openWaits: [{
+    id: occurrence("Task_Probe"),
+    input: "effectResult",
+    effect: { ...effectOpen.openWaits[0]!.effect!, retries: 2 },
+  }],
+  journal: [{ cause: { kind: "input", input: "effectResult" }, element: null, started: [], ended: [] }],
+};
+
+/** A failed run under a retry cycle, whose next run is due at 61 seconds. */
+export const effectFailedRunDue: HostView = {
+  ...effectFailedRun,
+  openWaits: [{ ...effectFailedRun.openWaits[0]!, effect: { ...effectFailedRun.openWaits[0]!.effect!, retries: 1, dueMs: 61_000 } }],
 };
 
 /** `activity-boundary-timer`: a User Task with an interrupting boundary timer due at 1000 ms. */
@@ -89,7 +109,7 @@ export const boundedTaskCompleted: HostView = {
     {
       cause: { kind: "arrive", flow: "Flow_TaskToAfter" },
       element: "AfterTask",
-      started: [{ occurrence: key("AfterTask"), sourceType: "userTask" }],
+      started: [{ occurrence: key("AfterTask"), parent: null, sourceType: "userTask" }],
       ended: [],
     },
   ],
@@ -116,13 +136,13 @@ export const deadlineWon: HostView = {
     {
       cause: { kind: "signal", signal: "complete" },
       element: null,
-      started: [{ occurrence: key("Deadline"), sourceType: "boundaryEvent" }],
+      started: [{ occurrence: key("Deadline"), parent: null, sourceType: "boundaryEvent" }],
       ended: [{ occurrence: key("Deadline"), terminal: "completed" }],
     },
     {
       cause: { kind: "arrive", flow: "Flow_Boundary" },
       element: "Escalate",
-      started: [{ occurrence: key("Escalate"), sourceType: "userTask" }],
+      started: [{ occurrence: key("Escalate"), parent: null, sourceType: "userTask" }],
       ended: [],
     },
   ],
@@ -150,6 +170,8 @@ export const scriptOpen: HostView = {
       operation: "javascript",
       arguments: [{ name: "price", value: { kind: "integer", value: 3 } }],
       failures: 0,
+      retries: null,
+      dueMs: null,
     },
   }],
   journal: startJournal,
@@ -163,7 +185,7 @@ export const completed: HostView = {
     {
       cause: { kind: "arrive", flow: "Flow_ToEnd" },
       element: "EndEvent_1",
-      started: [{ occurrence: key("EndEvent_1"), sourceType: "endEvent" }],
+      started: [{ occurrence: key("EndEvent_1"), parent: null, sourceType: "endEvent" }],
       ended: [{ occurrence: key("EndEvent_1"), terminal: "completed" }],
     },
     { cause: { kind: "idle" }, element: null, started: [], ended: [] },

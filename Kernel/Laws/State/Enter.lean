@@ -46,7 +46,10 @@ structure ScopeAppended (before after : State) (entry : ScopeOccurrence) (locals
   offerRounds : after.offerRounds = before.offerRounds := by rfl
   /-- Entering moves no queue key and no outbox (`QueuesKeyed`). -/
   queues : QueuesKeyed before → QueuesKeyed after := by exact id
-  draft : after.draft = before.draft
+  /-- Entering journals no start or end; a called root's instance fact is the draft's only change
+  (`State.enterCalled`). -/
+  started : after.draft.started = before.draft.started
+  ended : after.draft.ended = before.draft.ended
   status : after.status = before.status
   failure : after.failure = before.failure
   instanceId : after.instanceId = before.instanceId
@@ -87,6 +90,8 @@ structure Enters (before after : State) (entry : ScopeOccurrence) (locals : List
   positionTabled : ∀ unit index, entry.position = .fresh unit index → after.issued[Issue.fresh unit index]? = some .position
   /-- Entering issues no activation. -/
   slotsFrom : ∀ (issue : Issue) (slot : ActivationSlot), after.issued[issue]? = some (.activation slot) → before.issued[issue]? = some (.activation slot)
+  /-- Entering takes no order position: the scope occurrence's position is a fresh issue. -/
+  nextOrder : after.nextOrder = before.nextOrder := by exact rfl
 
 /-- The item list stays: the item map does (`itemMap`). -/
 theorem Enters.items {before after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
@@ -98,8 +103,8 @@ state well-formed. -/
 theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
     (formed : WellFormed program s) (enters : Enters s after entry locals) (busy : BusyCounted after)
     (reach : ReachCounted after) (indexed : TokensIndexed after) (owners : OwnersIndexed after)
-    (holders : HoldersIndexed after.slots.compensation) (resumes : ResumesCounted after.slots.compensation)
-    (called : CalledIndexed after) (triggers : TriggersCounted after.slots.compensation) {parent : ScopeOccurrenceId}
+    (holders : HoldersIndexed after.slots.compensation) (retainedIn : RetainedIndexed after.slots.compensation)
+    (resumes : ResumesCounted after.slots.compensation) (called : CalledIndexed after) (triggers : TriggersCounted after.slots.compensation) {parent : ScopeOccurrenceId}
     (stands : parent ∈ scopeIds s) (entryParent : entry.parent = some parent)
     (ownerBegun : ∀ id, entry.occurrence = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧
       occurrence.begun = true ∧ occurrence.scope = parent)
@@ -137,7 +142,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
   have hTokens := enters.tokens
   have hSignals := enters.signals
   have hVars := enters.variables
-  have startsEq : starts after = starts s := by simp [starts, enters.transitions, enters.draft]
+  have startsEq : starts after = starts s := by simp [starts, enters.transitions, enters.started]
   have countedEq : ∀ k, Counted s k → Counted after k := fun _ => Counted.congr enters.activations enters.table
   have queuedEq : ∀ request, Queued after request ↔ Queued s request := by simp [Queued, hSignals, hTokens]
   have parentless : ∀ found ∈ after.scopes, found.parent = none → found.id = State.root := fun found inside orphan => by
@@ -269,8 +274,8 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       obtain ⟨idBelow, facts⟩ := beginnable id named
       refine ⟨occurrenceGrows _ idBelow, fun occurrence member same => ?_⟩
       rw [hOcc] at member
-      obtain ⟨unbegun, free, instance_⟩ := facts occurrence member same
-      refine ⟨unbegun, by rw [hItems]; exact free, fun present => ?_⟩
+      obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence member same
+      refine ⟨unbegun, by rw [hItems]; exact free, fun present => ?_, unjob⟩
       rcases (idsMem _).mp present with old | new
       · rw [instances _ old, instances _ (formed.owned.occurrenceScopes occurrence member)]
         exact instance_ old
@@ -326,7 +331,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     formed.itemRoles.shrink (fun _ member => enters.items ▸ member) fun _ member => hOcc ▸ member,
     enters.issuer formed.issuer, busy, indexed, owners,
     by rw [AttachedIndexed, enters.attachedIndex, enters.itemMap.1]; exact formed.attached,
-    by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, resumes, reach, called,
+    by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, retainedIn, resumes, reach, called,
     formed.refs.frame enters.refsIndex enters.occurrenceMap keys, triggers, formed.parkedTargets.sub enters.slots.parked,
     formed.parkedArrived.sub enters.slots.parked (fun _ member => hOcc ▸ member), enters.slots.indexed formed.parkedIndexed,
     formed.rounds.frame enters.offerRounds enters.transitions, enters.queues formed.queues,
@@ -338,7 +343,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       (fun k v found => let was := enters.slots.held k v found; ⟨was, idsGrow _ (formed.covered.held k v was).2.1⟩)
       (fun k v found => let was := enters.slots.records found; ⟨was, idsGrow _ (formed.covered.bodies k v was).1⟩)
       enters.marks (fun request queued => formed.covered.begins request ((queuedEq request).mp queued)) countedEq
-      enters.compensationMarks⟩
+      enters.compensationMarks (Nat.le_of_eq enters.nextOrder.symm)⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -391,8 +396,8 @@ theorem enterScope_wellFormed {s : State} (formed : WellFormed program s) (eleme
       issuer := fun fresh => fresh.issue_issue rfl rfl rfl rfl, occurrenceOrdinals := rfl, scopeMap := rfl,
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
       slotsFrom := fun _ _ held => entered_slots held,
-      variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
-      instanceId := rfl, slots := .same rfl } busy reach formed.tokensIn owners formed.holders formed.resumes
+      variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
+      instanceId := rfl, slots := .same rfl } busy reach formed.tokensIn owners formed.holders formed.retainedIn formed.resumes
     called formed.triggers stands (ScopeOccurrenceId.parent?_child _ _ _) ownerBegun fun _ none => nomatch none
 
 /-- A well-formed state has an issue history: its root's key was issued. -/
@@ -503,10 +508,10 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
       slotsFrom := fun _ _ held => entered_slots held, occurrenceOrdinals := rfl,
       scopeMap := rfl,
-      variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
+      variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed,
         fun _ _ found => found⟩ } busy reach formed.tokensIn owners formed.holders
-      formed.resumes indexed formed.triggers stands
+      formed.retainedIn formed.resumes indexed formed.triggers stands
     (ScopeOccurrenceId.parent?_child _ _ _) (fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩)
     fun name same => by
       obtain rfl := Option.some.inj same
@@ -765,6 +770,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   attached := formed.attached
   elements := formed.elements
   holders := formed.holders
+  retainedIn := formed.retainedIn
   resumes := formed.resumes
   reach := reach
   called := formed.called

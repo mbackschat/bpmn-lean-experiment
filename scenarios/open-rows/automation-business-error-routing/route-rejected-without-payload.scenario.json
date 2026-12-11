@@ -38,6 +38,34 @@
       }
     },
     {
+      "kind": "effectResult",
+      "commandId": "reject-validate-run-2",
+      "occurrence": {
+        "processInstanceId": "Invoice_1",
+        "elementId": "Validate",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "INVALID",
+        "outputs": []
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "reject-validate-run-3",
+      "occurrence": {
+        "processInstanceId": "Invoice_1",
+        "elementId": "Validate",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "INVALID",
+        "outputs": []
+      }
+    },
+    {
       "kind": "command",
       "commandId": "complete-fix",
       "occurrence": {
@@ -51,6 +79,11 @@
       }
     }
   ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
   "provenance": {
     "normativeRefs": [
       "BPMN 2.0.2 §10.3.3.1",

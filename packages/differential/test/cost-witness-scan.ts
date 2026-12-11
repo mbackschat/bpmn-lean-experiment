@@ -86,9 +86,24 @@ export function filterByScope<K, V extends { readonly scope: string }>(entries: 
   return map.orderedFilter(entries, (value) => !inside.includes(value.scope));
 }
 
+/** The values whose `scope` is one of `inside`, in key order, every entry visited: the filter an index lookup replaced. */
+export function selectByScope<K, V extends { readonly scope: string }>(entries: RealMap.OrderedMap<K, V>, inside: readonly string[]): V[] {
+  return map.orderedSelect(entries, (value) => inside.includes(value.scope));
+}
+
 /** `entries` without the keys `gone` names: the filter of every entry that per-key erases replaced. */
 export function filterKeys<K, V>(entries: RealMap.OrderedMap<K, V>, gone: readonly K[]): RealMap.OrderedMap<K, V> {
   return map.orderedFilter(entries, (_value, key) => !gone.includes(key));
+}
+
+/** `entries` with the value under `key` changed, every value visited: the map over the whole family a keyed write replaced. */
+export function modifyWhole<K, V>(entries: RealMap.OrderedMap<K, V>, key: K, cmp: (left: K, right: K) => number, change: (value: V) => V): RealMap.OrderedMap<K, V> {
+  return map.orderedMapValues(entries, (value, at) => (cmp(key, at) === 0 ? change(value) : value));
+}
+
+/** The first value `test` selects, asked of the values in key order until one does: the pass a keyed lookup replaced. */
+export function findValue<K, V>(entries: RealMap.OrderedMap<K, V>, test: (value: V) => boolean): V | undefined {
+  return map.orderedFind(entries, test);
 }
 
 /** The values whose keys `inside` selects, in key order, read off the whole list view: `rangeValues`' answer. */

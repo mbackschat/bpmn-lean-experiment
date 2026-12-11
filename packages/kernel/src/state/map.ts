@@ -246,7 +246,7 @@ export function orderedModify<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K
 }
 
 /** Lean's `TreeMap.map`: every value changed by `change` under its own key; the tree keeps its shape. */
-export function orderedMapValues<K, V>(map: OrderedMap<K, V>, change: (value: V, key: K) => V): OrderedMap<K, V> {
+export function orderedMapValues<K, V, W = V>(map: OrderedMap<K, V>, change: (value: V, key: K) => W): OrderedMap<K, W> {
   if (map === null) return null;
   return {
     key: map.key, value: change(map.value, map.key), left: orderedMapValues(map.left, change),

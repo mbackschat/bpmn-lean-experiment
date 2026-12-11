@@ -1,0 +1,50 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-parallel-variable-crossing",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "continuation-parallel-variable-crossing",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/parallel-variable-crossing.bpmn",
+    "sha256": "c9158bbf51f230a6e7e948b38176ae688c14af0316eb31301149ed24054da724",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Crossing_1",
+      "variables": [
+        {
+          "name": "count",
+          "value": {
+            "kind": "integer",
+            "value": 2
+          }
+        }
+      ]
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-each-body-job",
+      "occurrence": {
+        "processInstanceId": "Crossing_1",
+        "elementId": "Each",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.3.8",
+      "BPMN 2.0.2 \u00a713.3.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/MultiInstanceActivityBehavior.java"
+    ]
+  }
+}

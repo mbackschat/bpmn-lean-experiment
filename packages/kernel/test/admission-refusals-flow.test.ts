@@ -467,3 +467,10 @@ test("flow: a dangling flow, list or default reference is refused as il.referenc
   assert.equal(refusalOf(outsideDefault, true), "il.reference");
   assert.equal(refusalOf(base(), true), null);
 });
+
+// The guard `Host.publicFlow` relies on: copies of one authored flow never share a program identifier.
+test("flow: a flow identifier repeated anywhere in the program is refused as il.reference", () => {
+  const ids = ((base()["flows"] as Array<{ id: string }>).map((entry) => entry.id));
+  assert.equal(refusalOf(withFlows(base(), flow(ids[0]!, "S", "E"))), "il.reference");
+  assert.equal(refusalOf(withFlows(base(), flow("fx", "S", "E"))), null);
+});

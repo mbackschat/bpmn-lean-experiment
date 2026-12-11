@@ -4,6 +4,7 @@ import { envelopeFor, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
 import {
   activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operation,
+  operationOf,
 } from "./binding.js";
 import {
   associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
@@ -196,15 +197,27 @@ function receiveWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   } });
 }
 
+/**
+ * Send work. A Send Task declaring a CIB implementation is parsed as a Service Task (`BpmnParse#parseSendTask`,
+ * `BpmnParse.java:2505-2521`), so its declaration and result variable are read as `serviceWork` reads them; without one
+ * CIB reads no result variable, so it stays unread and retained.
+ */
 function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
+  const message = reference(element, "messageRef", "bpmn:Message");
+  const operation = operationOf(ctx, element, message);
+  const serviceLike = declaredImplementation(ctx, element) !== null;
+  const resultVariable = serviceLike ? ctx.attribute(element, "resultVariable") : null;
+  const legacyResultVariable = serviceLike ? ctx.attribute(element, "resultVariableName") : null;
   return ctor("send", { payload: {
     binding: effectBinding(ctx, element),
+    declared: declaredJson(ctx, element),
     delegateRoot: delegateRoot(ctx, element),
+    resultVariable: resultVariable ?? legacyResultVariable,
     fields: fieldInjections(ctx, element),
     recipient: null,
     correlation: [],
-    messageRef: optionalId(reference(element, "messageRef", "bpmn:Message") ?? {}),
-    operationRef: optionalId(reference(element, "operationRef", "bpmn:Operation") ?? {}),
+    messageRef: optionalId(message ?? {}),
+    operationRef: optionalId(operation ?? {}),
     properties: extensionProperties(ctx, element),
   } });
 }
@@ -219,11 +232,13 @@ function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
 function scriptWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   const resultVariable = ctx.attribute(element, "resultVariable");
   const legacyResultVariable = ctx.attribute(element, "resultVariableName");
+  const resource = ctx.attribute(element, "resource");
+  if (resource !== null) ctx.noteScriptResource(resource);
   return ctor("script", { payload: {
     format: text(element, "scriptFormat"),
     source: text(element, "script"),
     resultVariable: resultVariable ?? legacyResultVariable,
-    resource: ctx.attribute(element, "resource"),
+    resource,
   } });
 }
 

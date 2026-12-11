@@ -1,0 +1,2 @@
+tag	stage	items	decision
+H3	H3	deleteProcessInstance(s) with skipSubprocesses=true (CoreExecution.skipSubprocesses): called instances left without their caller, refused at the engine API	Stage S decisions, excluded or classified: the entry lands with H3's instance deletion

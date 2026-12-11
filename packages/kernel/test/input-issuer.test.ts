@@ -4,7 +4,7 @@
  * effect result, which CIB runs in a job or in the command that reached the effect, one naming CIB's reserved
  * identifier `*` (`EnsureUtil.java:339-345`), and one outside the value bounds. An effect and a thrown Signal's intent
  * record the issuer of the unit that opened or threw them, none behind the effect's own `asyncBefore`; behind an
- * earlier boundary of the same input the kernel cannot tell CIB's user from none, so it does not record one.
+ * earlier Activity's `asyncBefore` the job's run opens it, which carries none.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,7 +13,8 @@ import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-p
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, catchEvent, duration, flow, replace, serviceWork, signalThrow, throwing, userWork, wired,
+  activity, append, base, catchEvent, duration, flow, loop, replace, serviceWork, signalThrow, throwing, userWork, wired,
+  withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -42,9 +43,26 @@ const startAs = (issuer: Json | null = null): Json =>
   ({ kind: "start", commandId: "start", instanceId: "I", variables: [], ...(issuer === null ? {} : { issuer }) });
 const at = (elementId: string): Json => ({ processInstanceId: "I", elementId, activation: 1 });
 
-/** `S -> T -> E` with `T` a Service Task, `asyncBefore` when `marked`. */
-const service = (marked = false): Program => admitted(replace(base(), "T", activity("T", serviceWork(), { asyncBefore: marked })));
+/**
+ * `S -> T -> E` with `T` a Service Task, `asyncBefore` when `marked`, then under `declarationDepthFirst`: the standards
+ * schedule refuses an effect host's mark (`job.asynchronous.effectHost`).
+ */
+const service = (marked = false): Program => {
+  const program = replace(base(), "T", activity("T", serviceWork(), { asyncBefore: marked }));
+  return admitted(marked ? withOptions(program, { branchSchedule: "declarationDepthFirst" }) : program);
+};
 
+/**
+ * `S -> T -> E` with `T` a parallel Multi-Instance Service Task, one instance per item, whose body is `asyncBefore`, under
+ * `declarationDepthFirst`: the standards schedule refuses the body's mark (DC8).
+ */
+const bodyMarked = admitted(withOptions(replace(base(), "T", activity("T", serviceWork(), {
+  asyncBefore: true,
+  multiInstance: loop({ outputDataItem: null }),
+})), { branchSchedule: "declarationDepthFirst" }));
+/** A start whose two `items` give `bodyMarked` its two instances. */
+const startItems = (issuer: Json | null = null): Json =>
+  ({ ...startAs(issuer), variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] });
 /** `S -> A -> T -> E`: the abstract Task `A` is `asyncBefore`, and `T` a Service Task behind it. */
 const behindBoundary = admitted({
   ...append(replace(base(), "T", activity("T", serviceWork())), activity("A", "manual", { asyncBefore: true })),
@@ -119,13 +137,24 @@ test("an effect records the issuer of the input that opened it, none behind its 
   assert.deepEqual(effectDetails(committed(run(service(true), null, startAs(alice)))), [null]);
 });
 
-test("an effect behind an earlier boundary of an input carrying an issuer is unsupported", () => {
-  assert.deepEqual(failure(run(behindBoundary, null, startAs(alice))), { tag: "unsupported", code: "issuer-after-async-boundary" });
-  assert.deepEqual(effectDetails(committed(run(behindBoundary, null, startAs()))), [null]);
+test("an effect behind an earlier Activity's asyncBefore is opened by the job's run, which records no issuer", () => {
+  const started = committed(run(behindBoundary, null, startAs(alice)));
+  assert.deepEqual(effectDetails(started), []);
+  const job = { kind: "timerFire", commandId: "job", logicalTimeMs: 0, occurrence: { ...at("A"), role: "job" } };
+  assert.deepEqual(effectDetails(committed(run(behindBoundary, started, job))), [null]);
 });
 
 test("a thrown Signal's intent carries the thrower's issuer", () => {
   assert.deepEqual(committed(run(thrown, null, startAs(alice))).intents.map((intent) => intent.issuer),
     [{ userId: "alice", groupIds: ["clerks"] }]);
   assert.deepEqual(committed(run(thrown, null, startAs())).intents.map((intent) => intent.issuer), [null]);
+});
+
+test("an instance of an asyncBefore Multi-Instance body records no issuer, as CIB's body job runs it unauthenticated", () => {
+  // The body's job stands at the arrival; its run, an input without an issuer, begins the instances.
+  const bodyJob: Json = { kind: "timerFire", commandId: "body-job", logicalTimeMs: 0,
+    occurrence: { processInstanceId: "I", elementId: "T", activation: 1, role: "job" } };
+  const ran = (issuer: Json | null): State => committed(run(bodyMarked, committed(run(bodyMarked, null, startItems(issuer))), bodyJob));
+  assert.deepEqual(effectDetails(ran(alice)), [null, null]);
+  assert.deepEqual(effectDetails(ran(null)), [null, null]);
 });

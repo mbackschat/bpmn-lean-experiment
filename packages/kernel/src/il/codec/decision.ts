@@ -20,6 +20,8 @@ const typeRef = inductive<TypeRef>("TypeRef", {
   [TypeRefTag.Integer]: {},
   [TypeRefTag.Boolean]: {},
   [TypeRefTag.Double]: {},
+  [TypeRefTag.Long]: {},
+  [TypeRefTag.Date]: {},
   [TypeRefTag.Foreign]: { name: string },
 });
 
@@ -81,15 +83,20 @@ const inputExpression = inductive<InputExpression>("InputExpression", {
   [InputExpressionTag.Foreign]: { value: foreignText },
 });
 
+const decisionOutput = struct("DecisionOutput", { name: option(string), typeRef: option(typeRef) });
+
 const decisionLogic = inductive<DecisionLogic>("DecisionLogic", {
   [DecisionLogicTag.Table]: {
     value: struct("DecisionTable", {
       hitPolicy: members("HitPolicy", HitPolicy),
       aggregation: option(members("CollectAggregator", CollectAggregator)),
       inputs: list(struct("DecisionInput", { expression: inputExpression, typeRef: option(typeRef) })),
-      outputs: list(struct("DecisionOutput", { name: option(string), typeRef: option(typeRef) })),
+      outputs: list(decisionOutput),
       rules: list(struct("DecisionRule", { id: string, inputs: list(inputEntry), outputs: list(outputEntry) })),
     }),
+  },
+  [DecisionLogicTag.LiteralExpression]: {
+    value: struct("LiteralDecision", { variable: option(decisionOutput), language: option(string), text: string }),
   },
   [DecisionLogicTag.Foreign]: { element: string },
 });

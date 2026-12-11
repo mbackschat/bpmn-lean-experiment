@@ -9,8 +9,8 @@
  * namespaces and holds the copies' build to a bound per copy (`budgetSeconds.featureCopy`) and the fourfold kernel to the
  * same edit and module bounds: build cost that grows with the features fails here, while the code is still small.
  * `typescript` needs `node_modules`, which the hosted Lean lane does not install, so the runtime lane runs it.
- * `calibrate` builds a pinned reference and prints its CPU seconds, so `lean` and `growth` hold their Lean timings to
- * the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by up to 1.7x.
+ * `calibrate` builds a pinned reference and prints its CPU seconds, so `lean`, `growth` and `typescript` hold their timings
+ * to the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by up to 1.7x.
  *
  * Scope: reads the repository and writes only inside one temporary clone, removed on exit; never a repository file.
  * Effect: none on the working tree. Bounds change only by owner decision.
@@ -32,7 +32,7 @@ import { branchCommits, reportLines } from "./kernel-guard-report.ts";
  * growth was shared law volume, which an absolute fourfold bound charged twice, and the probe now bounds what grows with
  * the features. The clean build's bound is the open stage's (`cleanBuildBound`).
  */
-export const budgetSeconds = { featureCopy: 15, edit: 30, singleModule: 30, typeCheck: 10, tests: 60 } as const;
+export const budgetSeconds = { featureCopy: 15, edit: 30, singleModule: 30, typeCheck: 10, tests: 60, capacityTests: 30 } as const;
 
 /** One stage's clean-build budget: its baseline, a hosted calibrated clean build, and the seconds the owner approved on top. */
 export type StageBudget = Readonly<{
@@ -68,6 +68,10 @@ export const stageBudgets: readonly StageBudget[] = [
   {
     stage: "K5a", approved: "2026-12-09", baselineRun: 47965579826, baselineSeconds: 215, budgetSeconds: 15,
     note: "the owner set A2's bound plus 15 s (O-K5a-1), the baseline at A2's bound as A2's row took K0's: K5a's proofs read hosted means of 209.6-219.7 s and A4's heads 215.8-221.7 s against 215 s, at about 1.5-2.2 s per 1,000 net Lean lines, with a flat module profile, so no restructuring recovers it",
+  },
+  {
+    stage: "K5b", approved: "2026-12-10", baselineRun: 48484936270, baselineSeconds: 230, budgetSeconds: 15,
+    note: "the owner set K5a's bound plus 15 s (O-K5b-1), the baseline at K5a's bound as K5a's row took A2's: J's head read 229.1 and 222.7 s and K5b's keyed completions with the retained-record index 229.6 and 232.6 s, 2,848 net Lean lines for about 5.2 s, inside K5a's 1.5-2.2 s per 1,000 lines, with no module above the 30 s bound, so no restructuring recovers it; K5b's footprint, U1, E-unit and settle-agreement volume reprices this row when K5b re-takes its unit count",
   },
 ];
 
@@ -145,7 +149,7 @@ export const calibration = {
   referenceCpuSeconds: 55.2,
 } as const;
 
-/** The environment variable through which the `calibrate` mode's reference CPU seconds reach `lean` and `growth`. */
+/** The environment variable through which the `calibrate` mode's reference CPU seconds reach `lean`, `growth` and `typescript`. */
 export const referenceCpuVariable = "KERNEL_BUILD_REFERENCE_CPU";
 
 /**
@@ -327,7 +331,7 @@ function proveDispatchScan(lean: Lean, directory: string): string[] {
   // Fully qualified: the seed lands outside the module's namespace, where an unqualified `Element` auto-binds.
   const seeded = "def seededDispatchViolation : Kernel.Element → Nat\n  | .activity .. => 1\n  | _ => 0\n" +
     // `Value` has no owner, so any module may match it, but never with a catch-all, a nested one included.
-    "def seededValueMatch : Kernel.Value → Nat\n  | .null => 0\n  | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => 1\n" +
+    "def seededValueMatch : Kernel.Value → Nat\n  | .null _ => 0\n  | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => 1\n" +
     "def seededValueCatchAll : Option Kernel.Value → Nat\n  | some (.string _) => 1\n  | _ => 0\n" +
     // `Kernel.Feature.Data` owns `JuelUnary`, so only the catch-all nested inside the `Option` is a violation.
     "def seededGuardedCatchAll : Option Kernel.JuelUnary → Nat\n  | some .not => 1\n  | _ => 0\n" +
@@ -454,7 +458,7 @@ function inClone(body: (lean: Lean, directory: string) => string[]): string[] {
 
 /**
  * Build the calibration reference (`calibration`) in a fresh clone and print its CPU seconds alone on stdout, which
- * `verify.sh` hands to `lean` and `growth` (`referenceCpuVariable`), so one reference build serves both. Without
+ * `verify.sh` hands to the timed mode its lane runs, `lean`, `growth` or `typescript` (`referenceCpuVariable`). Without
  * `/proc` it prints nothing; `runnerScale` then fails the hosted lane and leaves a local run uncalibrated.
  */
 function calibrate(): string[] {
@@ -527,19 +531,52 @@ function growthProbe(): string[] {
   })];
 }
 
+/** Guard 15 on a TypeScript timing: its wall clock scaled by `factor` to the reference runner, as `buildFindings` does. */
+export function typeScriptFindings(label: string, seconds: number, limit: number, factor = 1): string[] {
+  return seconds * factor > limit ? [`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`] : [];
+}
+
+/**
+ * Guard 15's timed kernel test groups, by file suffix under `packages/kernel/test`: the routine suite, and the capacity
+ * witnesses, each running a kernel capacity bound such as `Step.closureBound` to its end, so their cost follows the
+ * bound and not the suite (owner decision 2026-12-09, when two cascade-bound witnesses took about 17 s of the suite's
+ * 60.8 s on the reference runner, Verify run 48352734923).
+ */
+export const kernelTestGroups = [
+  { label: "kernel tests", suffix: ".test.ts", limit: budgetSeconds.tests },
+  { label: "kernel capacity tests", suffix: ".capacity-test.ts", limit: budgetSeconds.capacityTests },
+] as const;
+
+/** Guard 15: every file of `files` named as a test is in exactly one timed group, and every group has a file (guard 23). */
+export function kernelTestGroupFindings(files: readonly string[]): string[] {
+  const tests = files.filter((file) => file.endsWith("test.ts"));
+  const findings = tests.flatMap((file) => {
+    const groups = kernelTestGroups.filter(({ suffix }) => file.endsWith(suffix)).length;
+    return groups === 1 ? [] : [`G15 packages/kernel/test/${file}: in ${String(groups)} timed test groups, not 1`];
+  });
+  for (const { label, suffix } of kernelTestGroups) {
+    if (!tests.some((file) => file.endsWith(suffix))) findings.push(`G23: no kernel test file is in the ${label} group (*${suffix})`);
+  }
+  return findings;
+}
+
 function measureTypeScript(): string[] {
+  const scale = runnerScale(process.env);
   const run = (command: string, args: readonly string[], label: string, limit: number): string[] => {
     const started = performance.now();
     const result = spawnSync(command, [...args], { cwd: repositoryRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
     const seconds = (performance.now() - started) / 1000;
-    console.log(`${label}: ${seconds.toFixed(1)} s`);
+    console.log(`${label}: ${timing(seconds, scale.factor)}`);
     if (result.status !== 0) return [`G15 ${label} failed\n${result.stdout}${result.stderr}`];
-    return seconds > limit ? [`G15 ${label}: ${seconds.toFixed(1)} s, above the ${limit} s bound`] : [];
+    return typeScriptFindings(label, seconds, limit, scale.factor);
   };
   return [
+    ...scale.findings,
     ...run("./node_modules/.bin/tsc", ["-p", "packages/kernel/tsconfig.json", "--noEmit"], "kernel type check", budgetSeconds.typeCheck),
+    ...kernelTestGroupFindings(readdirSync(path.join(repositoryRoot, "packages/kernel/test"))),
     // Node expands the glob itself; a file list here would be a census guard 14 forbids.
-    ...run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", "packages/kernel/test/*.test.ts"], "kernel tests", budgetSeconds.tests),
+    ...kernelTestGroups.flatMap(({ label, suffix, limit }) =>
+      run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", `packages/kernel/test/*${suffix}`], label, limit)),
   ];
 }
 

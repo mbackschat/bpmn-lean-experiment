@@ -14,14 +14,14 @@ const { withScriptResults } = await import(new URL("../dist/script-results.js", 
 
 const options = { timeoutMs: 200 };
 
-async function program(body: string): Promise<never> {
+async function program(body: string, relationships: readonly string[] = ["CIB-EXT-0007"]): Promise<never> {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
   <bpmn:process id="P" isExecutable="true">${body}</bpmn:process>
 </bpmn:definitions>`;
   const read = await readKernelProgram({
     bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
-  }, { ...kernelProfileOptions(["CIB-EXT-0007"]), scriptTask: "javascript" });
+  }, { ...kernelProfileOptions([...relationships]), scriptTask: "javascript" });
   assert.equal(read.kind, "read");
   return JSON.parse(JSON.stringify(read.kind === "read" ? read.program : null)) as never;
 }
@@ -37,11 +37,20 @@ test("each Script a committed input reaches is answered right after it, in turn"
     <bpmn:userTask id="W"/><bpmn:endEvent id="E"/>${flow("f1", "S", "A")}${flow("f2", "A", "B")}${flow("f3", "B", "W")}${flow("f4", "W", "E")}`);
   assert.deepEqual((withScriptResults(json, { stimuli: [start] } as never, options) as { stimuli: unknown[] }).stimuli, [
     start,
-    { kind: "effectResult", commandId: "script-result:A:1:0", occurrence: at("A"),
+    { kind: "effectResult", commandId: "script-result:A:1:0:null", occurrence: at("A"),
       outcome: { kind: "success", outputs: [{ name: "doubled", value: { kind: "integer", value: 12 } }] } },
-    { kind: "effectResult", commandId: "script-result:B:1:0", occurrence: at("B"),
+    { kind: "effectResult", commandId: "script-result:B:1:0:null", occurrence: at("B"),
       outcome: { kind: "success", outputs: [{ name: "next", value: { kind: "integer", value: 13 } }] } },
   ]);
+});
+
+test("a Script's failed run is answered again for each run its job has left, until its incident opens", async () => {
+  // CIB-EXT-0013 opens an incident on a technical failure, after the three runs CIB-CFG-0022 gives the effect's job.
+  const json = await program(`<bpmn:startEvent id="S"/>${script("A", "missing()", "doubled")}<bpmn:endEvent id="E"/>
+    ${flow("f1", "S", "A")}${flow("f2", "A", "E")}`, ["CIB-CFG-0022", "CIB-EXT-0007", "CIB-EXT-0013"]);
+  const stimuli = (withScriptResults(json, { stimuli: [start] } as never, options) as { stimuli: { commandId: string }[] }).stimuli;
+  assert.deepEqual(stimuli.map((stimulus) => stimulus.commandId),
+    ["start", "script-result:A:1:0:null", "script-result:A:1:0:2", "script-result:A:1:0:1"]);
 });
 
 test("a run that opens no Script keeps its inputs", async () => {

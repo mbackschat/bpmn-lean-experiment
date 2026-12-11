@@ -12,6 +12,7 @@
  * `unsupported` code of the same name.
  */
 import {
+  IntClass, untypedNull,
   DecisionResultMapping,
   ValueSourceTag,
   ValueTag,
@@ -24,6 +25,7 @@ import {
   type Program,
   type RuleWork,
   type Value,
+  intValue,
 } from "../il/types.js";
 import {
   Comparison,
@@ -46,6 +48,7 @@ import {
   type TypeRef,
   type UnaryTest,
 } from "../il/types/decision.js";
+import { inValueDomain } from "../hooks.js";
 import { FailureTag, committed, failed, type Binding, type Result } from "../state.js";
 
 type Entries = readonly Binding[];
@@ -90,32 +93,35 @@ function convertScalar(ref: TypeRef, value: Value): Result<Value> {
       return toBoolean(value);
     case TypeRefTag.String:
       return toTextValue(value);
-    // admission refuses a `double` typeRef until A3 converts to it (`decision.typeRef`)
+    // admission refuses a `double`, `long` or `date` typeRef until a level converts to it (`decision.typeRef`)
     case TypeRefTag.Double:
+    case TypeRefTag.Long:
+    case TypeRefTag.Date:
     case TypeRefTag.Foreign:
       return failed(FailureTag.Unsupported, "decision-type-ref");
   }
   return assertNever(ref);
 }
 
+/** Every converted value is a Java `Integer`: `IntegerDataTypeTransformer` gives `Variables.integerValue` (`:32-39`). */
 function toInteger(value: Value): Result<Value> {
   switch (value.tag) {
     case ValueTag.Int:
-      return withinJavaInt(value.value) ? committed(value) : decisionFailed();
+      return withinJavaInt(value.value) ? committed(intValue(value.value, IntClass.Integer)) : decisionFailed();
     case ValueTag.Decimal: {
       // dynamic-only(extension CIB-EXT-0032): CIB reads a Number through `doubleValue`, exact only up to 15 significant digits
       if (significantDigits(value.coefficient) > 15) return failed(FailureTag.Unsupported, "decision-conversion-range");
       const unit = 10n ** BigInt(value.scale);
       if (value.coefficient % unit !== 0n) return decisionFailed();
       const whole = value.coefficient / unit;
-      return withinJavaInt(whole) ? committed({ tag: ValueTag.Int, value: Number(whole) }) : decisionFailed();
+      return withinJavaInt(whole) ? committed(intValue(Number(whole), IntClass.Integer)) : decisionFailed();
     }
     case ValueTag.String: {
       // dynamic-only(extension CIB-EXT-0032): `Integer.parseInt` reads Unicode decimal digits the kernel does not decide
       if (!isAscii(value.value)) return failed(FailureTag.Unsupported, "decision-conversion-text");
-      // `Integer.parseInt` (`IntegerDataTypeTransformer.java:42`)
+      // `Integer.parseInt` (`IntegerDataTypeTransformer.java:60`)
       const parsed = parseJavaInt(value.value);
-      return parsed === null ? decisionFailed() : committed({ tag: ValueTag.Int, value: Number(parsed) });
+      return parsed === null ? decisionFailed() : committed(intValue(Number(parsed), IntClass.Integer));
     }
     case ValueTag.Bool:
       return decisionFailed();
@@ -193,7 +199,7 @@ function readInput(variables: Entries, input: DecisionInput): Result<Value> {
     case InputExpressionTag.Variable: {
       if (input.typeRef === null) return failed(FailureTag.Unsupported, "decision-input-type");
       const name = input.expression.name;
-      return convert(input.typeRef, variables.find(([key]) => key === name)?.[1] ?? { tag: ValueTag.Null });
+      return convert(input.typeRef, variables.find(([key]) => key === name)?.[1] ?? untypedNull);
     }
     case InputExpressionTag.Foreign:
       return failed(FailureTag.Unsupported, "decision-input-expression");
@@ -201,18 +207,22 @@ function readInput(variables: Entries, input: DecisionInput): Result<Value> {
   return assertNever(input.expression);
 }
 
-/** A literal as the value FEEL yields: a whole number within `int` is a Java integral number. */
+/**
+ * A literal as the value FEEL yields: a whole number within `int` is a Java integral number. Its class stays unknown,
+ * since admission lets a number output through only under `integer`, whose conversion makes it an `Integer`, or under
+ * `string`; feel-scala's `JavaValueMapper` yields a `Long` for it, which an untyped number output would keep.
+ */
 function literalValue(literal: FeelLiteral): Result<Value> {
   switch (literal.tag) {
     case FeelLiteralTag.Null:
-      return committed({ tag: ValueTag.Null });
+      return committed(untypedNull);
     case FeelLiteralTag.Bool:
       return committed({ tag: ValueTag.Bool, value: literal.value });
     case FeelLiteralTag.String:
       return committed({ tag: ValueTag.String, value: literal.value });
     case FeelLiteralTag.Number:
       return literal.scale === 0 && withinJavaInt(literal.coefficient)
-        ? committed({ tag: ValueTag.Int, value: Number(literal.coefficient) })
+        ? committed(intValue(Number(literal.coefficient), IntClass.Unknown))
         : failed(FailureTag.Unsupported, "decision-number");
   }
   return assertNever(literal);
@@ -428,7 +438,7 @@ function sameValue(left: Value, right: Value): boolean {
     case ValueTag.Int:
       switch (right.tag) {
         case ValueTag.Int:
-          return right.value === left.value;
+          return right.value === left.value && right.carrier === left.carrier;
         case ValueTag.Null:
         case ValueTag.Bool:
         case ValueTag.Decimal:
@@ -531,12 +541,12 @@ function mapResult(mapping: DecisionResultMapping, results: readonly Entries[]):
   const [only, ...others] = results;
   switch (mapping) {
     case DecisionResultMapping.SingleEntry: {
-      if (only === undefined) return committed({ tag: ValueTag.Null });
+      if (only === undefined) return committed(untypedNull);
       const [entry, ...more] = only;
       return others.length === 0 && entry !== undefined && more.length === 0 ? committed(entry[1]) : decisionFailed();
     }
     case DecisionResultMapping.SingleResult:
-      if (only === undefined) return committed({ tag: ValueTag.Null });
+      if (only === undefined) return committed(untypedNull);
       return others.length === 0 ? committed(entryMap(only)) : decisionFailed();
     case DecisionResultMapping.CollectEntries:
       if (new Set(results.flatMap((entries) => entries.map(([name]) => name))).size > 1) return decisionFailed();
@@ -550,6 +560,7 @@ function mapResult(mapping: DecisionResultMapping, results: readonly Entries[]):
 /**
  * The writes a Business Rule Task's decision makes: `(resultVariable, mapped value)`, or none without a result
  * variable, since CIB applies no mapper then and its `decisionResult` is transient (`DecisionEvaluationUtil.java:79-87`).
+ * The mapped value lies in the value domain as every variable value does; CIB stores one of any size (CIB-LIM-0140).
  */
 export function runDecision(program: Program, work: RuleWork, variables: Entries): Result<Entries> {
   if (work.decision.tag !== ValueSourceTag.Literal) return failed(FailureTag.Unsupported, "work-rule-decision-expression");
@@ -560,5 +571,9 @@ export function runDecision(program: Program, work: RuleWork, variables: Entries
   if (!results.ok) return results;
   if (work.resultVariable === null) return committed([]);
   const mapped = mapResult(work.resultMapping, results.value);
-  return mapped.ok ? committed([[work.resultVariable, mapped.value]]) : mapped;
+  if (!mapped.ok) return mapped;
+  return inValueDomain(program.options.bounds, mapped.value)
+    ? committed([[work.resultVariable, mapped.value]])
+    // dynamic-only(capacity CIB-LIM-0140): how many rules match, and so the mapped result's size, depends on the run's data.
+    : failed(FailureTag.Unsupported, "decision-result-outside-domain");
 }

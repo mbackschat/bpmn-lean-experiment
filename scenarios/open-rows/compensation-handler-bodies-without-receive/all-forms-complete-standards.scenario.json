@@ -3,9 +3,9 @@
   "id": "compensation-handler-bodies-without-receive-all-forms-complete-standards",
   "profile": "bpmn-2.0.2",
   "bpmn": {
-    "id": "compensation-handler-bodies-without-receive-handler-bodies",
-    "relativePath": "scenarios/open-rows/compensation-handler-bodies-without-receive/handler-bodies.bpmn",
-    "sha256": "99aeee4f8c2750344435c38c38c00ee38abec1adea79d2249d2ff3e543209060",
+    "id": "compensation-handler-bodies-without-receive-handler-bodies-standards",
+    "relativePath": "scenarios/open-rows/compensation-handler-bodies-without-receive/handler-bodies-standards.bpmn",
+    "sha256": "a0bba9f2c6368f78e1add16a63e0a08a4e29c59e68cb4cd7fc3d2c8312f4b46e",
     "sourceOverlay": null
   },
   "stimuli": [

@@ -49,6 +49,9 @@ verify_lean_library() {
 # The integration lane restores this stage's output, so it builds every native driver a package test runs.
 verify_lean_checks() {
   ./scripts/lake.sh build kernelRun
+}
+
+verify_lean_budget() {
   # Guard 15 builds a fresh clone of HEAD, so it never touches this checkout. A reference build timed first on the same
   # runner turns its timings into seconds on the reference runner.
   KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
@@ -71,6 +74,7 @@ verify_lean_measured() {
   KERNEL_BUILD_CLEAN_RECORD=$(mktemp)
   export KERNEL_BUILD_CLEAN_RECORD
   verify_lean_checks
+  verify_lean_budget
   verify_lean_growth
   node scripts/kernel-build-budget.ts bound $(cat "$KERNEL_BUILD_CLEAN_RECORD")
   rm -f "$KERNEL_BUILD_CLEAN_RECORD"
@@ -86,7 +90,11 @@ verify_runtime() {
   build_verification_typescript
   ./scripts/pnpm.sh run test:kernel
   ./scripts/pnpm.sh run test:temporal-host
-  # Guard 15's TypeScript bounds need node_modules, which only this lane installs.
+  # Guard 15's TypeScript bounds need node_modules, which only this lane installs. Its timings are read on the reference
+  # runner, as the Lean lanes' are: a raw reading failed on a runner twice as slow over unchanged tests (Verify run
+  # 48339039922).
+  KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
+  export KERNEL_BUILD_REFERENCE_CPU
   node scripts/kernel-build-budget.ts typescript
   ./scripts/pnpm.sh run test:bpmn-source:built
   ./scripts/test-cibseven-oracle.sh
@@ -97,6 +105,12 @@ verify_runtime() {
 # never given a larger one (ENGINEERING-POLICY.md). It reads no Lean, Java or external-source output.
 verify_differential() {
   ./scripts/pnpm.sh run test:differential:built
+}
+
+# The metamorphic and build-equivalence contracts (`*.invariance-test.ts`) split from `differential`: the two
+# held that job at 656 s of its 20 minutes, 806 s on a slower runner (Verify run 48639758713).
+verify_differential_invariance() {
+  ./scripts/pnpm.sh run test:differential-invariance:built
 }
 
 # The schedule oracle's seeded hunt, its own hosted slice; `all` leaves it out, since `differential` already runs its
@@ -129,16 +143,19 @@ case "${1:-all}" in
     verify_lean_measured
     verify_runtime
     verify_differential
+    verify_differential_invariance
     verify_temporal
     verify_pipeline
     ;;
   lean-library) verify_lean_library ;;
   lean-checks) verify_lean_checks ;;
+  lean-budget) verify_lean_budget ;;
   lean-growth) verify_lean_growth ;;
   runtime) verify_common; verify_runtime ;;
   differential) build_verification_typescript; verify_differential ;;
+  differential-invariance) build_verification_typescript; verify_differential_invariance ;;
   schedule-oracle) build_verification_typescript; verify_schedule_oracle ;;
   temporal) verify_temporal ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-growth|runtime|differential|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-budget|lean-growth|runtime|differential|differential-invariance|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
 esac

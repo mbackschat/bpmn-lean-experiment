@@ -25,6 +25,8 @@ export enum ReadRefusalCode {
   SourceGatewayDirection = "source.gatewayDirection",
   /** An InputSet or OutputSet structure other than one set holding every required Data Input or Output. */
   SourceDataSets = "source.dataSets",
+  /** An Error's or Escalation's empty code an Event names, under a profile not selecting `EmptyCodeReading` (`events.ts`). */
+  SourceEmptyCode = "source.emptyCode",
   ParserFailure = "parser.failure",
   ParserWarning = "parser.warning",
   UnknownElement = "reader.unknownElement",
@@ -167,6 +169,18 @@ export function itemName(element: ElementRecord): string {
 export const isUnboundReference = (element: ElementRecord): boolean =>
   element.$type === "bpmn:DataObjectReference" && reference(element, "dataObjectRef", "bpmn:DataObject") === null;
 
+/**
+ * The Data Store an item-aware element stands for (`ItemDecl.dataStore`), `null` for one that is neither a Data Store
+ * nor a Data Store Reference: a Data Store's own identifier, a reference's `dataStoreRef`, which is where data flowing
+ * through the reference flows (BPMN 2.0.2 §10.4.2), and no identifier for a reference that names none.
+ */
+export function dataStoreOf(element: ElementRecord): KernelJson {
+  if (element.$type === "bpmn:DataStore") return { store: requireId(element) };
+  if (element.$type !== "bpmn:DataStoreReference") return null;
+  const store = reference(element, "dataStoreRef", "bpmn:DataStore");
+  return { store: store === null ? null : requireId(store) };
+}
+
 /** A resolved reference of the expected BPMN type; a reference to another type is malformed source. */
 export function reference(owner: ElementRecord, key: string, expectedType: string): ElementRecord | null {
   const target = asElement(owner[key]);
@@ -201,8 +215,6 @@ export type EffectBinding = Readonly<{
   protocol: string;
   operation: string;
 }>;
-
-export type SourceFactNotCarried = Readonly<{ element: string | null; fact: string }>;
 
 /** The compensation structure of the model, derived from Associations and compensation Event Sub-Processes. */
 export type CompensationSubject = Readonly<{
@@ -240,9 +252,17 @@ export type ReadContext = Readonly<{
   /** `attribute` without consuming it: a check of a value admission still classifies by the inert table (AD1). */
   peekAttribute: (element: ElementRecord, localName: string) => string | null;
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
-  noteNotCarried: (fact: SourceFactNotCarried) => void;
+  /**
+   * Records that a reading carried the standard property `property` of `element`, which the containment walk then does
+   * not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others leave unread.
+   */
+  readStandard: (element: ElementRecord, property: string) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
   noteDeploymentFact: (kind: DeploymentForm, element: string | null) => void;
+  /** Records a resource name a script site reads, which may name a deployment resource (`readScriptResources`). */
+  noteScriptResource: (name: string) => void;
+  /** Whether the profile selects `EmptyCodeReading`, which reads an empty Error or Escalation code. */
+  readsEmptyCodes: boolean;
 }>;
 
 /**
@@ -252,6 +272,8 @@ export type ReadContext = Readonly<{
 const activitiNamespace = "http://activiti.org/bpmn";
 /** The relation that reads the Activiti namespace as Camunda's; a profile not selecting it leaves `activiti:` foreign. */
 export const ActivitiAlias = "CIB-EXT-0051";
+/** The relation that reads an Error's or Escalation's empty code as pinned CIB parses it; without it one is refused. */
+export const EmptyCodeReading = "CIB-INT-0097";
 
 /** The namespaces whose attributes and extension elements read as CIB's: Camunda's, and Activiti's under `ActivitiAlias`. */
 export function extensionNamespacesOf(relations: readonly string[]): ReadonlySet<string | undefined> {

@@ -115,7 +115,7 @@ function calling(held: Json, extra: Json[] = [], extraFlows: Json[] = [], writer
     [flow("c1", "CS", "CT"), flow("c2", "CT", "CE"), ...extraFlows], writer);
   return wired({
     ...program,
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   });
 }
 

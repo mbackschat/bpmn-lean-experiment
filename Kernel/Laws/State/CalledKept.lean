@@ -176,7 +176,7 @@ theorem clearInside_triggers {s : State} (counted : TriggersCounted s.slots.comp
 /-- Leaving a scope occurrence keeps the trigger index its clearing keeps. -/
 theorem leaveScope_triggers {s : State} (counted : TriggersCounted s.slots.compensation) (scope : ScopeOccurrenceId) :
     TriggersCounted (s.leaveScope le scope).slots.compensation := by
-  rw [leaveScope_slots_eq]
+  rw [leaveScope_slots_eq, dropRetainedIn_eq]
   exact clearInside_triggers counted scope []
 
 end Clearing

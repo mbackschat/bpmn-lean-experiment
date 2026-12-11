@@ -20,10 +20,10 @@ const { CapacityBound, chainCapacity } = capacity;
 
 const KiB = 1_024;
 
-test("the table holds the approved values with the two raises of 2026-11-13", () => {
+test("the table holds the approved values with the two raises of 2026-11-13 and the element identifier row of 2026-12-09", () => {
   assert.deepEqual(chainCapacity, {
     historyEvents: 8_000, historyBytes: 8 * KiB * KiB, retainedPublicationBytes: 2 * KiB * KiB, updatesPerRun: 1_500,
-    updatesInFlight: 8, pendingActivities: 32, pendingTimers: 64, programBytes: 192 * KiB, startBytes: 64 * KiB,
+    updatesInFlight: 8, pendingActivities: 32, pendingTimers: 64, programBytes: 192 * KiB, elementIdentifierBytes: 255, startBytes: 64 * KiB,
     stimulusBytes: 64 * KiB, stateBytes: 256 * KiB, publicationBatchBytes: 64 * KiB, queryBytes: 192 * KiB,
     effectRequestBytes: 64 * KiB, effectResultBytes: 64 * KiB, effectFailureBytes: 16 * KiB, continuationBytes: 448 * KiB, runs: 128,
   });
@@ -165,7 +165,8 @@ test("an ingress command is refused past the stimulus bound or past the continua
   assert.deepEqual(population.enqueueCommand(frame, population.emptyIngress, "c", "publish", command(chainCapacity.stimulusBytes + 1), "d", []),
     { refused: "host.capacity.stimulus" });
   let state: IngressState = population.emptyIngress;
-  for (let index = 0; ingressBytes(state) + chainCapacity.stimulusBytes + 200 < admissible; index += 1) {
+  // Ends with less room left than one command at the stimulus bound, and more than its entry beyond its payload.
+  for (let index = 0; ingressBytes(state) + chainCapacity.stimulusBytes < admissible; index += 1) {
     const next = population.enqueueCommand(frame, state, `c${String(index)}`, "publish", command(chainCapacity.stimulusBytes - 500), "d", []);
     assert.ok("state" in next);
     state = next.state;
@@ -183,21 +184,17 @@ test("an ingress command is refused past the stimulus bound or past the continua
 // the largest answer the Query bound lets a command settle, so a near-full ingress refuses new work rather than fail
 // when an answer lands.
 test("a near-full ingress refuses a command at admission, keeping room for the answer in flight", () => {
-  const registration = (index: number) => ({ workflowId: `W${String(index)}`, processInstanceId: `I${String(index)}`, deploymentId: 1,
-    revision: 1, addresses: [{ occurrence: { processInstanceId: `I${String(index)}`, elementId: "Catch", activation: 1 }, signal: { name: "S" } }] });
-  // Built in one step from one entry's bytes; registering one by one would re-measure the whole ingress each time.
-  const entry = ingressBytes({ ...population.emptyIngress, registrations: [registration(10_000)] }) - ingressBytes(population.emptyIngress);
-  const count = Math.ceil((chainCapacity.continuationBytes - chainCapacity.queryBytes - ingressBytes(population.emptyIngress)) / entry);
-  const state: IngressState = { ...population.emptyIngress, registrations: Array.from({ length: count }, (_, index) => registration(10_000 + index)) };
+  // The registry readings fill it: state the ledger cannot yield.
+  const state: IngressState = { ...population.emptyIngress, readings: "x".repeat(chainCapacity.continuationBytes - chainCapacity.queryBytes) };
   assert.ok(ingressBytes(state) >= chainCapacity.continuationBytes - chainCapacity.queryBytes);
   const command = { kind: "broadcast", commandId: "c", variables: [], address: { signalRef: { id: "S", namespace: "urn:t" } } };
   assert.ok(ingressBytes(state) + capacity.canonicalBytes(command) + 200 < chainCapacity.continuationBytes, "the command alone would fit");
   // Compared as its refusal alone: a failing comparison would otherwise render the whole near-full state.
   const refused = population.enqueueCommand(frame, state, "c", "broadcast", command, "d", []);
   assert.equal("refused" in refused ? refused.refused : "accepted", carry.ingressContinuationCode);
-  // Healthy: nothing changed, and once a chain leaves, the same command is taken.
-  const [left] = population.register(frame, state, { ...registration(0), revision: 2, addresses: [] });
-  const shrunk = { ...left, registrations: left.registrations.slice(0, -40) };
+  // Healthy: nothing changed, and once the state shrinks, the same command is taken.
+  // Beside the readings the state at rest counts every registry shard's counts at their widest, about 16 KB at 256 shards.
+  const shrunk = { ...state, readings: "x".repeat(chainCapacity.continuationBytes - chainCapacity.queryBytes - 25_000) };
   assert.ok("ticket" in population.enqueueCommand(frame, shrunk, "c", "broadcast", command, "d", []));
 });
 
@@ -229,9 +226,7 @@ test("the ledger yields its oldest answers to the continuation bound, exactly as
   assert.deepEqual(fitted.ledger, ledger.slice(ledger.length - fitted.ledger.length), "the oldest go first");
   assert.ok(ingressBytes({ ...full, ledger: ledger.slice(ledger.length - fitted.ledger.length - 1) }) > chainCapacity.continuationBytes,
     "one more retained answer would not fit");
-  const registrations = Array.from({ length: 6_000 }, (_, index) =>
-    ({ workflowId: `W${String(index)}`, processInstanceId: `I${String(index)}`, deploymentId: 1, revision: 1, addresses: [] }));
-  assert.equal(carry.fittedAtRest(frame, { ...full, registrations }), null, "nothing else yields");
+  assert.equal(carry.fittedAtRest(frame, { ...full, readings: "x".repeat(chainCapacity.continuationBytes) }), null, "nothing else yields");
 });
 
 /** An ingress whose emit of `entries` is in flight and only waits to settle, beside `ledger`. */

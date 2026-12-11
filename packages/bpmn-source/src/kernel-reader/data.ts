@@ -2,7 +2,8 @@ import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { parseJuel } from "./juel.js";
 import {
-  ReadRefusal, ReadRefusalCode, isUnboundReference, itemName, list, namespaceOf, optionalId, reference, requireId, text,
+  ReadRefusal, ReadRefusalCode, dataStoreOf, isUnboundReference, itemName, list, namespaceOf, optionalId, reference, requireId,
+  text,
 } from "./model.js";
 import type { ReadContext } from "./model.js";
 import {
@@ -105,6 +106,7 @@ function readCondition(ctx: ReadContext, expression: ElementRecord, juelBody: (b
   const own = text(expression, "language");
   const resource = ctx.attribute(expression, "resource");
   if (scriptSite && own !== null && own !== "" && own !== simpleBooleanLanguage) {
+    if (resource !== null && resource !== "") ctx.noteScriptResource(resource);
     const source = resource !== null && resource !== "" ? ctor("resource", { name: resource }) : ctor("inline", { text: javaTrim(body) });
     return ctor("script", { format: own, source });
   }
@@ -189,14 +191,14 @@ function refuseTextBeside(owner: string | null, parameter: string, element: Elem
  * map's child other than `entry`, a text leaf's child elements and non-blank text beside a container's or a holder's
  * child elements, is refused rather than dropped (AD1).
  */
-function parameterNode(owner: string | null, parameter: string, provider: ElementRecord, nodes: KernelJson[]): number {
+function parameterNode(ctx: ReadContext, owner: string | null, parameter: string, provider: ElementRecord, nodes: KernelJson[]): number {
   const append = (node: KernelJson): number => nodes.push(node) - 1;
   const ignored = (what: string): never => ignoredContent(owner, parameter, what);
   const textBeside = (element: ElementRecord): void => refuseTextBeside(owner, parameter, element);
   switch (tagOf(provider)) {
     case "list": {
       textBeside(provider);
-      const items = childrenOf(provider).map((item) => parameterNode(owner, parameter, item, nodes));
+      const items = childrenOf(provider).map((item) => parameterNode(ctx, owner, parameter, item, nodes));
       return append(ctor("list", { items }));
     }
     case "map": {
@@ -205,12 +207,13 @@ function parameterNode(owner: string | null, parameter: string, provider: Elemen
       const entries = childrenOf(provider).map((entry) => {
         if (tagOf(entry) !== "entry") ignored(`the map child ${String(entry.$type)}`);
         const key = typeof entry.key === "string" ? entry.key : "";
-        return { key, keyValue: valueExpression(key), value: holderNode(owner, parameter, entry, nodes) };
+        return { key, keyValue: valueExpression(key), value: holderNode(ctx, owner, parameter, entry, nodes) };
       });
       return append(ctor("map", { entries }));
     }
     case "script":
       if (childrenOf(provider).length > 0) ignored(`the child elements of ${String(provider.$type)}`);
+      if (typeof provider.resource === "string") ctx.noteScriptResource(provider.resource);
       return append(ctor("script", { payload: {
         format: typeof provider.scriptFormat === "string" ? provider.scriptFormat : "",
         source: typeof provider.$body === "string" ? provider.$body : null,
@@ -223,13 +226,13 @@ function parameterNode(owner: string | null, parameter: string, provider: Elemen
 }
 
 /** A holder's value (`BpmnParseUtil#parseNestedParamValueProvider`): its text, its one child, or `several` children. */
-function holderNode(owner: string | null, parameter: string, holder: ElementRecord, nodes: KernelJson[]): number {
+function holderNode(ctx: ReadContext, owner: string | null, parameter: string, holder: ElementRecord, nodes: KernelJson[]): number {
   const children = childrenOf(holder);
   const [only] = children;
   if (only === undefined) return nodes.push(ctor("value", { body: parameterText(holder) })) - 1;
   refuseTextBeside(owner, parameter, holder);
-  if (children.length === 1) return parameterNode(owner, parameter, only, nodes);
-  const values = children.map((child) => parameterNode(owner, parameter, child, nodes));
+  if (children.length === 1) return parameterNode(ctx, owner, parameter, only, nodes);
+  const values = children.map((child) => parameterNode(ctx, owner, parameter, child, nodes));
   return nodes.push(ctor("several", { values })) - 1;
 }
 
@@ -246,9 +249,9 @@ function parameterName(owner: string | null, parameter: ElementRecord): string {
 }
 
 /** A structured parameter: a mapping of its target from its node table. */
-function structuredParameter(owner: string | null, target: string, parameter: ElementRecord): KernelJson {
+function structuredParameter(ctx: ReadContext, owner: string | null, target: string, parameter: ElementRecord): KernelJson {
   const nodes: KernelJson[] = [];
-  holderNode(owner, target, parameter, nodes);
+  holderNode(ctx, owner, target, parameter, nodes);
   return structuredMapping(target, nodes);
 }
 
@@ -259,10 +262,10 @@ export type ParameterMappings = Readonly<{
 }>;
 
 /** One direction's parameters in document order, scalar and structured alike. */
-function direction(owner: string | null, parameters: ReadonlyArray<ElementRecord>): KernelJson[] {
+function direction(ctx: ReadContext, owner: string | null, parameters: ReadonlyArray<ElementRecord>): KernelJson[] {
   return parameters.map((parameter) => {
     const target = parameterName(owner, parameter);
-    return structured(parameter) ? structuredParameter(owner, target, parameter) : mapping(target, parameterText(parameter), MappingSyntax.IoParameter);
+    return structured(parameter) ? structuredParameter(ctx, owner, target, parameter) : mapping(target, parameterText(parameter), MappingSyntax.IoParameter);
   });
 }
 
@@ -281,8 +284,8 @@ export function inputOutputParameters(ctx: ReadContext, element: ElementRecord):
     .filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
   const owner = optionalId(element);
   return {
-    inputs: direction(owner, named("inputParameter")),
-    outputs: direction(owner, named("outputParameter")),
+    inputs: direction(ctx, owner, named("inputParameter")),
+    outputs: direction(ctx, owner, named("outputParameter")),
     targets: named("inputParameter").map((parameter) => parameterName(owner, parameter)),
   };
 }
@@ -348,6 +351,7 @@ export const itemDecl = (element: ElementRecord): KernelJson => ({
   collection: element.$type === "bpmn:Property" ? null : element.isCollection === true,
   unboundReference: false,
   unassociated: false,
+  dataStore: null,
 });
 
 /**
@@ -370,6 +374,14 @@ const unboundDecl = (element: ElementRecord): KernelJson => ({
   ...(itemDecl(element) as Readonly<Record<string, KernelJson>>), collection: null, unboundReference: true,
 });
 
+/**
+ * A Data Store or Data Store Reference declared in its own name (`itemName`) with the Data Store it stands for
+ * (`dataStoreOf`); neither has an `isCollection` (`Semantic.xsd`, `tDataStore`, `tDataStoreReference`).
+ */
+const storeDecl = (element: ElementRecord): KernelJson => ({
+  ...(itemDecl(element) as Readonly<Record<string, KernelJson>>), collection: null, dataStore: dataStoreOf(element),
+});
+
 /** The item-aware elements an element's Data Associations and its loop's data references name, where `itemName` reads them. */
 const namedItems = (element: ElementRecord): ElementRecord[] => {
   const associations = [...list(element, "dataInputAssociations"), ...list(element, "dataOutputAssociations")];
@@ -387,11 +399,13 @@ const namedItems = (element: ElementRecord): ElementRecord[] => {
  * and a triggered catch Event's Data Outputs are left to their records (`ReceiveWork.dataOutputs`,
  * `Subscription.dataOutputs`), which carry them. A Data Object Reference without its Data Object that a Data
  * Association end or a loop's data reference names is declared in its own name as unbound, which `itemName` gives it,
- * and an Activity's Data Input or Output no association or loop reference binds is marked so (`unassociatedData`).
+ * a Data Store or Data Store Reference such an end names in its own name with its Data Store (`storeDecl`), and an
+ * Activity's Data Input or Output no association or loop reference binds is marked so (`unassociatedData`).
  */
 export function processDeclarations(process: ElementRecord): KernelJson[] {
   const found: ElementRecord[] = [];
   const unbound = new Map<string, ElementRecord>();
+  const stores = new Map<string, ElementRecord>();
   const unassociated = new Set<ElementRecord>();
   const specification = (owner: ElementRecord, outputs: boolean): void => {
     const io = asElement(owner.ioSpecification) ?? {};
@@ -402,7 +416,10 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
     for (const element of list(owner, "flowElements")) {
       const type = String(element.$type);
       if (type === "bpmn:DataObject") found.push(element);
-      for (const named of namedItems(element)) if (isUnboundReference(named)) unbound.set(requireId(named), named);
+      for (const named of namedItems(element)) {
+        if (isUnboundReference(named)) unbound.set(requireId(named), named);
+        if (dataStoreOf(named) !== null) stores.set(requireId(named), named);
+      }
       if (element.ioSpecification !== undefined) specification(element, type !== "bpmn:ReceiveTask");
       if (element.ioSpecification !== undefined && type !== "bpmn:ReceiveTask") for (const item of unassociatedData(element)) unassociated.add(item);
       const loop = asElement(element.loopCharacteristics);
@@ -417,7 +434,9 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
   container(process);
   const declared = (element: ElementRecord): KernelJson =>
     unassociated.has(element) ? { ...(itemDecl(element) as Readonly<Record<string, KernelJson>>), unassociated: true } : itemDecl(element);
-  return [...found.map((element) => [element, declared(element)] as const), ...[...unbound.values()].map((element) => [element, unboundDecl(element)] as const)]
+  return [...found.map((element) => [element, declared(element)] as const),
+    ...[...unbound.values()].map((element) => [element, unboundDecl(element)] as const),
+    ...[...stores.values()].map((element) => [element, storeDecl(element)] as const)]
     .sort(([left], [right]) => compareIds(requireId(left), requireId(right))).map(([, decl]) => decl);
 }
 

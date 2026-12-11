@@ -31,15 +31,15 @@ const read = (name: string): Json => ({ variable: { name } });
 const io = (target: string, source: Json): Json => ({ target, source: { expression: { body: source } }, dialect: "ioParameter", sources: [], scopeLocal: false });
 const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json => ({
   incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, ...over,
 });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
   dueDate: null, followUpDate: null, priority: null, description: null } } };
 const start = (id: string, outgoing: string, parent: string | null = null): Json =>
-  ({ start: { header: header(id, "startEvent", parent), payload: { subscription: null, outgoing: [outgoing], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } });
+  ({ start: { header: header(id, "startEvent", parent), payload: { subscription: null, outgoing: [outgoing], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } });
 const end = (id: string, incoming: string, parent: string | null = null): Json =>
   ({ event: { header: header(id, "endEvent", parent), payload: { role: { throw: { record: "none" } }, placement: "finish",
-    incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } });
+    incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } });
 const task = (id: string, incoming: string, outgoing: string, outputs: Json[], parent: string | null = null): Json =>
   ({ activity: { header: header(id, "task", parent), payload: { work: "none", envelope: envelope([incoming], [outgoing], { outputs }) } } });
 const flow = (id: string, source: string, target: string): Json => ({ id, source, target, condition: null, immediate: true });
@@ -115,7 +115,7 @@ test("an instance a completion condition removes before its turn never begins", 
 test("the instances still to begin sit above a sibling branch's token, so none of them reads that branch's write", () => {
   const json = program([
     start("Start", "To_Fork"),
-    { gateway: { header: header("Fork", "parallelGateway"), payload: { kind: "parallel", incoming: ["To_Fork"], outgoing: ["To_Lot", "To_Flag"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+    { gateway: { header: header("Fork", "parallelGateway"), payload: { kind: "parallel", incoming: ["To_Fork"], outgoing: ["To_Lot", "To_Flag"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
     ...lot("To_Lot", "To_End", "flag", true), end("End", "To_End"),
     task("Flag", "To_Flag", "To_FlagEnd", [io("flag", read("fresh"))]), end("FlagEnd", "To_FlagEnd"),
   ], [flow("To_Fork", "Start", "Fork"), flow("To_Lot", "Fork", "Lot"), flow("To_Flag", "Fork", "Flag"), ...lotFlows(true),

@@ -102,8 +102,8 @@ that item (BPMN 2.0.2 §10.4.2), any other at its nearest owner, as CIB's `setVa
 (CIB-EXT-0025). They are written in the begin's own micro-step, after an interrupting start's clearing and the entry,
 before any arming or begin the entry queued runs; a queued write would run after a removal an earlier firing queued and
 fail as `gone` where the arming fails as `stale` (`Kernel.Step.Stale`). The entered scope occurrence exists because
-admission refuses a looping Event Sub-Process (`scope.multiInstance`), whose begin would enter a Multi-Instance body
-instead; admitting one makes `start-writes-without-scope` reachable. -/
+admission refuses a looping Event Sub-Process (`scope.multiInstance`) under every profile (CIB-LIM-0174), whose begin
+would enter a Multi-Instance body instead; `start-writes-without-scope` is therefore unreachable. -/
 def writeStart (hooks : Hooks) (ctx : Ctx) (occurrence : OccurrenceId) (writes : List (String × Value)) (state : State) : Outcome :=
   if writes.isEmpty then .ok state
   else match state.localScope? occurrence with
@@ -161,8 +161,10 @@ def complete (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (wr
     let state ← deferred ctx.program (state.recordEnd key .completed) <| continueAfter hooks ctx occurrence leave writes state
     .ok (state.recordEnd key .completed)
 
-/-- A subscription an Activity opened goes back to its Activity; every other one to `Hooks.trigger`. -/
+/-- A subscription an Activity opened goes back to its Activity; every other one, an asynchronous continuation's job
+included, to `Hooks.trigger`. -/
 def fireItem (hooks : Hooks) (ctx : Ctx) (item : OpenItem) (fired : Fired) (state : State) : Outcome :=
+  if item.kind.view.job.isSome then hooks.trigger ctx item fired state else
   match (ctx.program.element? item.element).bind (·.activity?) with
   | some (header, payload) => hooks.triggerActivity ctx header payload item fired state
   | none => hooks.trigger ctx item fired state
@@ -292,14 +294,12 @@ def completeIdleScope (hooks : Hooks) (ctx : Ctx) (scope : ScopeOccurrence) (sta
       | some (envelope, loop) => hooks.completeBody ctx element.header envelope loop occurrence state
       | none => toElement element occurrence
 
-def closureBound : Nat := 100000
+/-- The micro-steps an input's closure runs at most: its program's `Bounds.closureSteps` (O-T65). -/
+def closureBound (ctx : Ctx) : Nat := ctx.program.options.bounds.closureSteps
 
-/-- The most state entries (`State.entryCount`) a closure's micro-steps may run over together. A micro-step scans the
-state's lists, and a closure can grow them at every micro-step (a split whose one branch loops back while the other
-waits), so `closureBound` alone lets a closure cost time quadratic in its length: 100000 such steps took 77 s to 200 s
-in the TypeScript kernel (measured 2026-11-10). The longest closure of the retained scenarios runs over 12008 entries
-(`automatic-loop-long-burst`); a closure of constant small size still meets `closureBound` first. -/
-def closureWorkBound : Nat := 10000000
+/-- The state entries (`State.entryCount`) an input's closure's micro-steps may run over together: its program's
+`Bounds.closureWork`. -/
+def closureWorkBound (ctx : Ctx) : Nat := ctx.program.options.bounds.closureWork
 
 /-- The scope occurrence of least order position among `scopes` under `le`, the first of those tied (`mergeSort` is
 stable), in the order `State.removeOccurrence` leaves owned scope occurrences in. -/
@@ -547,8 +547,8 @@ def settleFrom (hooks : Hooks) (ctx : Ctx) (fuel work : Nat) (unit : UnitKey) (s
     (OfferQueue.markReported unit state { pending := start.offerSeed }) { state with reporting := [] }
 
 /-- Run an input's transition on a running instance, then settle. The input starts from an empty per-input record
-(journal, intents, draft and write log), and the records it completes take the compensation counter as it stands as
-their closure stamp (`State.completionBase`). A committed state holds no draft, which the commit empties
+(journal, intents, draft and write log), and the records it completes take the position counter as it stands as their
+closure stamp (`State.completionBase`). A committed state holds no draft, which the commit empties
 (`orderJournal`), or write log, since every micro-step's `conclude` empties it and the registered `Hooks.cancelled` and
 `Hooks.written` it then runs refill none, so emptying them here changes no run; it makes the input's journal its own by the step's construction rather than by a property of every
 state a step is given. -/
@@ -559,11 +559,11 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
     if state.status != .running then .error (.rejected "instance-not-running")
     else do
       let (tag, at?, _) := inputHead input
-      let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion }
+      let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
       admitHead hooks ctx tag
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
-        (settleFrom hooks ctx closureBound closureWorkBound unit start (← microStep hooks ctx unit (.input tag) none
+        (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit start (← microStep hooks ctx unit (.input tag) none
           State.root transition start))
 
 /-- The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first: values are admitted
@@ -593,7 +593,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
       admitHead hooks ctx .start
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
-        (settleFrom hooks ctx closureBound closureWorkBound
+        (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx)
         unit initial (← microStep hooks ctx unit
         (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
         initial))
@@ -601,10 +601,14 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
   | .deliver data => onRunning hooks ctx input before fun state => do
     let (item, fired) ← hooks.delivered ctx data state
     fireItem hooks ctx item fired state
-  | .timerFire data => timerJob ctx.program.options.continuationFailure <| onRunning hooks ctx input before fun state =>
-    match item? ctx state data.occurrence (·.deadlineMs) with
-    | none => .error (.rejected "unknown-timer")
-    | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
+  | .timerFire data =>
+    -- A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
+    let fired := onRunning hooks ctx input before fun state =>
+      match (item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job)) <|>
+          item? ctx state data.occurrence (·.timer) with
+      | none => .error (.rejected "unknown-timer")
+      | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
+    jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
   | .effectResult data =>
     effectContinuation ctx data fun data =>
       onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)

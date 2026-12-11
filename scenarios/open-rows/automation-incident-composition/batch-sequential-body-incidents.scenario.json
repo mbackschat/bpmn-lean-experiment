@@ -28,6 +28,30 @@
       }
     },
     {
+      "kind": "effectResult",
+      "commandId": "fail-fetch-1-run-2",
+      "occurrence": {
+        "processInstanceId": "Items_1",
+        "elementId": "Fetch",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "fail-fetch-1-run-3",
+      "occurrence": {
+        "processInstanceId": "Items_1",
+        "elementId": "Fetch",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
       "kind": "command",
       "commandId": "retry-fetch-1",
       "occurrence": {
@@ -64,6 +88,30 @@
     {
       "kind": "effectResult",
       "commandId": "fail-fetch-2",
+      "occurrence": {
+        "processInstanceId": "Items_1",
+        "elementId": "Fetch",
+        "activation": 2
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "fail-fetch-2-run-2",
+      "occurrence": {
+        "processInstanceId": "Items_1",
+        "elementId": "Fetch",
+        "activation": 2
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "fail-fetch-2-run-3",
       "occurrence": {
         "processInstanceId": "Items_1",
         "elementId": "Fetch",

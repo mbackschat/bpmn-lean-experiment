@@ -9,6 +9,7 @@ import { test } from "node:test";
 
 import { end, flow, scope, start } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { valuesOf } from "./lean-paired.ts";
 import {
   chain, compensateAll, complete, drive, handlerScope, handlerTask, parts, userTask, waiting,
 } from "./compensation-support.ts";
@@ -32,7 +33,7 @@ for (const implicitCompensation of ["refused", "everySubProcess"]) {
       assert.deepEqual(waiting(drive(json, complete("T"))), [waits]);
       const finished = drive(json, complete("T"), complete(waits));
       assert.ok(finished.ok && finished.value.status === "completed", JSON.stringify(finished));
-      assert.deepEqual(finished.value.slots.compensation.retained, []);
+      assert.deepEqual(valuesOf(finished.value.slots.compensation.retained), []);
     });
   }
 }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_ContinuationJobEventSubProcessTimer" targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:after-event-subprocess-timer">
+  <process id="Process_ContinuationJobEventSubProcessTimer" name="A cycle Timer Event Sub-Process start whose firings meet a gateway with no way out" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <userTask id="Review" name="Review" />
+    <endEvent id="Reviewed" name="Reviewed" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Review" />
+    <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="Reviewed" />
+    <subProcess id="Watch" name="Watch" triggeredByEvent="true">
+      <startEvent id="Tick" name="Tick" isInterrupting="false">
+        <timerEventDefinition id="Tick_Timer">
+          <timeCycle xsi:type="tFormalExpression">R3/PT10S</timeCycle>
+        </timerEventDefinition>
+      </startEvent>
+      <exclusiveGateway id="Route" name="Route" gatewayDirection="Diverging" />
+      <endEvent id="RoutedLeft" name="Routed left" />
+      <endEvent id="RoutedRight" name="Routed right" />
+      <sequenceFlow id="Flow_Ticked" sourceRef="Tick" targetRef="Route" />
+      <sequenceFlow id="Flow_Left" sourceRef="Route" targetRef="RoutedLeft">
+        <conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_Right" sourceRef="Route" targetRef="RoutedRight">
+        <conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression>
+      </sequenceFlow>
+    </subProcess>
+  </process>
+</definitions>

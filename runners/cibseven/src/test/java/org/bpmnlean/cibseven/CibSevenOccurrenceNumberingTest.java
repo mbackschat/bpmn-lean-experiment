@@ -201,22 +201,37 @@ public class CibSevenOccurrenceNumberingTest {
     }
   }
 
-  /**
-   * A job that runs before any projection has shown it leaves a begun occurrence whose arrival is unknown, so the wait
-   * that remains is not numbered by guess.
-   */
+  /** A job that ran before any projection showed it keeps its place, as the job log records its creation. */
   @Test
-  public void failsWhenABegunOccurrenceHasNoObservedJob() {
+  public void numbersAWaitAfterAnArrivalThatRanBeforeAnyProjection() {
     try (var arrivals = new Arrivals(configuration -> {})) {
       arrivals.release(arrivals.pending().getFirst());
       var instance = arrivals.observe();
       var remaining = arrivals.pending().getFirst();
 
-      var failure =
-          assertThrows(
-              IllegalStateException.class, () -> arrivals.occurrences.pendingActivation(instance, TASK, remaining));
+      assertEquals(2L, arrivals.occurrences.pendingActivation(instance, TASK, remaining));
+    }
+  }
 
-      assertTrue(failure.getMessage(), failure.getMessage().contains("have no observed job"));
+  /**
+   * The start creates *Prepare*'s job and, in the same command, the fork's other branch ends *Scope* with an Error,
+   * which removes it; the retry's job is the element's second. The kernel counts both, so the job that waits is
+   * activation 2, which only the job log's creation of the removed job shows.
+   */
+  @Test
+  public void countsAnEffectJobRemovedInTheCommandThatCreatedIt() {
+    try (var reentry = new RemovedJob("serviceTask camunda:delegateExpression=\"${noop}\"")) {
+      var job = reentry.retried();
+      assertEquals(2L, reentry.occurrences.pendingActivation(reentry.observe(), PREPARE, job));
+    }
+  }
+
+  /** The same for a plain Task's `asyncBefore` job, numbered on its element's job counter. */
+  @Test
+  public void countsAContinuationJobRemovedInTheCommandThatCreatedIt() {
+    try (var reentry = new RemovedJob("task")) {
+      var job = reentry.retried();
+      assertEquals(2L, reentry.occurrences.jobActivation(reentry.observe(), PREPARE, job));
     }
   }
 
@@ -293,6 +308,93 @@ public class CibSevenOccurrenceNumberingTest {
             .done();
     model.<ParallelGateway>getModelElementById("Fork").builder().connectTo(TASK);
     return model;
+  }
+
+  private static final String PREPARE = "Prepare";
+  private static final String REMOVED_JOB = "Process_RemovedJob";
+
+  /**
+   * A Sub-Process whose fork leads to the `asyncBefore` element *Prepare* and to a choice that ends the Sub-Process
+   * with an Error unless `keep` holds; the Error's boundary leads through the User Task *Again* back into it.
+   */
+  private static String removedJobModel(String prepare) {
+    return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                     xmlns:camunda="http://camunda.org/schema/1.0/bpmn" targetNamespace="urn:test">
+          <error id="Abort" errorCode="abort" />
+          <process id="%s" isExecutable="true">
+            <startEvent id="Started" />
+            <subProcess id="Scope">
+              <startEvent id="ScopeStarted" />
+              <parallelGateway id="Fork" />
+              <%s id="Prepare" camunda:asyncBefore="true" />
+              <endEvent id="Prepared" />
+              <exclusiveGateway id="Decide" default="Flow_Abort" />
+              <endEvent id="Aborted"><errorEventDefinition errorRef="Abort" /></endEvent>
+              <endEvent id="Kept" />
+              <sequenceFlow id="Flow_ScopeStarted" sourceRef="ScopeStarted" targetRef="Fork" />
+              <sequenceFlow id="Flow_ToPrepare" sourceRef="Fork" targetRef="Prepare" />
+              <sequenceFlow id="Flow_ToDecide" sourceRef="Fork" targetRef="Decide" />
+              <sequenceFlow id="Flow_Prepared" sourceRef="Prepare" targetRef="Prepared" />
+              <sequenceFlow id="Flow_Keep" sourceRef="Decide" targetRef="Kept">
+                <conditionExpression xsi:type="tFormalExpression">${keep}</conditionExpression>
+              </sequenceFlow>
+              <sequenceFlow id="Flow_Abort" sourceRef="Decide" targetRef="Aborted" />
+            </subProcess>
+            <boundaryEvent id="Caught" attachedToRef="Scope"><errorEventDefinition errorRef="Abort" /></boundaryEvent>
+            <userTask id="Again" />
+            <endEvent id="Done" />
+            <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Scope" />
+            <sequenceFlow id="Flow_Caught" sourceRef="Caught" targetRef="Again" />
+            <sequenceFlow id="Flow_Again" sourceRef="Again" targetRef="Scope" />
+            <sequenceFlow id="Flow_Done" sourceRef="Scope" targetRef="Done" />
+          </process>
+        </definitions>
+        """.formatted(REMOVED_JOB, prepare).strip();
+  }
+
+  /** The Process of `removedJobModel` started with `keep` false, in its own engine. */
+  private static final class RemovedJob implements AutoCloseable {
+    private final ProcessEngine engine;
+    private final String deployment;
+    private final String instance;
+    private final CibSevenOccurrences occurrences;
+
+    private RemovedJob(String prepare) {
+      JavaDelegate noop = execution -> {};
+      engine = CibSevenTestEngine.create("removed-job", configuration -> configuration.setBeans(Map.of("noop", noop)));
+      try {
+        deployment =
+            engine.getRepositoryService().createDeployment()
+                .addString("removed-job.bpmn", removedJobModel(prepare)).deploy().getId();
+        instance =
+            engine.getRuntimeService().startProcessInstanceByKey(REMOVED_JOB, Map.of("keep", false)).getId();
+      } catch (RuntimeException | Error failure) {
+        engine.close();
+        throw failure;
+      }
+      occurrences = new CibSevenOccurrences(engine, CibSevenOccurrences::keyAndVersionTag);
+    }
+
+    private CibSevenOccurrences.Instance observe() {
+      return occurrences.running(instance, "Root").getFirst();
+    }
+
+    /** Completes *Again* with `keep` true, so *Scope* is entered again, and returns the one job that waits. */
+    private Job retried() {
+      assertEquals(0L, engine.getManagementService().createJobQuery().processInstanceId(instance).count());
+      var again = engine.getTaskService().createTaskQuery().processInstanceId(instance).singleResult();
+      engine.getTaskService().complete(again.getId(), Map.of("keep", true));
+      return engine.getManagementService().createJobQuery().processInstanceId(instance).singleResult();
+    }
+
+    @Override
+    public void close() {
+      engine.getRepositoryService().deleteDeployment(deployment, true, true, true);
+      engine.close();
+    }
   }
 
   /** The Process of `twoArrivals` started in its own engine, with the occurrences the runner derives from it. */

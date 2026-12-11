@@ -1,8 +1,10 @@
 module
 
 public import Kernel.State
+public import Kernel.State.Crossing
 public import Kernel.State.Removal
 public import Kernel.State.Summarized
+public import Kernel.IL.Timer
 
 /-! # Kernel hooks
 
@@ -53,9 +55,9 @@ members are Strings. -/
 def collectionItems : Value → Option (List Value)
   | .stringList items => some (items.map .string)
   | .list items => some items
-  | .null => none
+  | .null _ => none
   | .bool _ => none
-  | .int _ => none
+  | .int _ _ => none
   | .decimal _ _ | .double _ | .date _ => none
   | .string _ => none
   | .map _ => none
@@ -83,9 +85,15 @@ mutual
 `scale`), Map entries `name` before `value`; the field order changes no count. A String List is outside the portable
 value arms and has no measure. -/
 def valueBytes : Value → Option Nat
-  | .null => some "{\"kind\":\"null\"}".utf8ByteSize
+  -- A typed null is outside the portable arms (`NullType`), as a Double and a Date are until A3.
+  | .null type =>
+    match type with
+    | .untyped => some "{\"kind\":\"null\"}".utf8ByteSize
+    | .boolean | .int _ | .double | .string | .date => none
   | .bool value => some ("{\"kind\":\"boolean\",\"value\":}".utf8ByteSize + (toString value).utf8ByteSize)
-  | .int value => some ("{\"kind\":\"integer\",\"value\":}".utf8ByteSize + (toString value).utf8ByteSize)
+  | .int value carrier =>
+    some ("{\"kind\":\"integer\",\"value\":}".utf8ByteSize + (toString value).utf8ByteSize +
+      (carrier.wireName.map (",\"carrier\":\"\"".utf8ByteSize + ·.utf8ByteSize)).getD 0)
   | .decimal coefficient scale =>
     some ("{\"kind\":\"decimal\",\"coefficient\":,\"scale\":}".utf8ByteSize + stringBytes (toString coefficient) +
       (toString scale).utf8ByteSize)
@@ -123,12 +131,16 @@ def keysInDomain (bounds : Bounds) (entries : List (String × Value)) : Bool :=
 mutual
 /-- The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
 container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `none` otherwise.
-Integers stay within 2^53 − 1. A String List is outside the portable arms at every depth, and so are a Double and a Date
-until A3 admits them, so every input carrying one is rejected (`value-outside-domain`). -/
+Integers stay within 2^53 − 1, of any class. A String List is outside the portable arms at every depth, and so are a
+Double and a Date until A3 admits them and a typed null until Product 2's forms deliver one, so every input carrying
+one is rejected (`value-outside-domain`). -/
 def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
-  | .null => some 1
+  | .null type =>
+    match type with
+    | .untyped => some 1
+    | .boolean | .int _ | .double | .string | .date => none
   | .bool _ => some 1
-  | .int value => if 0 ≤ value && value ≤ integerBound then some 1 else none
+  | .int value _ => if 0 ≤ value && value ≤ integerBound then some 1 else none
   | .decimal coefficient scale => if canonicalDecimal coefficient scale then some 1 else none
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some 1 else none
   | .double _ | .date _ | .stringList _ => none
@@ -156,7 +168,7 @@ has (DATA-SEMANTICS-SPEC "Values"). -/
 def inValueDomain (bounds : Bounds) (value : Value) : Bool :=
   match value with
   | .stringList items => items.length ≤ bounds.containerMembers && items.all (·.utf8ByteSize ≤ bounds.textBytes)
-  | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ =>
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ =>
     match domainNodes bounds 0 value, valueBytes value with
     | some nodes, some bytes => nodes ≤ bounds.valueNodes && bytes ≤ bounds.canonicalBytes
     | _, _ => false
@@ -220,6 +232,10 @@ structure Ctx where
   breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only through
   `positionLe`. -/
   issuerOrder : UnitKey → UnitKey → Ordering := UnitKey.breadth.val
+  /-- `Step`: a fresh issue's place in the closure's run order (DC13): under `declarationDepthFirst` its `orderKey`,
+  `(0, 0)` under `orderInvariant` and by default (`unitCtx`). A compensation record keeps its completion's
+  (`Compensable.rank`), so its order outlives the commit's renaming. -/
+  issueRank : Issue → Nat × Nat := fun _ => (0, 0)
   /-- `Step`: under `declarationDepthFirst`, the fresh arrivals parked before the running unit, each at its place by
   its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
@@ -236,9 +252,83 @@ def Ctx.recordedIssuer (ctx : Ctx) (state : State) (behind : Bool) : Except Fail
   | none => .ok none
   | some issuer =>
     if behind then .ok none
-    -- dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the unit depends on the run's data and order
+    -- dynamic-only(mechanism CIB-LIM-0091): whether a closure crossed a boundary before the unit depends on the run's data and order
     else if crossed ctx.program state then .error (.unsupported "issuer-after-async-boundary")
     else .ok (some issuer)
+
+/-- The characters (Unicode code points) of a Message or Signal name, or a Signal reference's namespace, at most: CIB
+persists a subscription's name in `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255)
+(`activiti.postgres.create.engine.sql:250`), which PostgreSQL counts in characters, and the Temporal host publishes every
+name, bounding a literal one at deployment (`AdmissionRegistry.publishedNames`, CIB-LIM-0142). A name an expression
+evaluates to past it is `unsupported` where it is evaluated (`Feature.Subscriptions.resolveName`, `signalAddress`,
+`Feature.Propagation.Throws.thrownAddress`). -/
+def publishedNameCharacters : Nat := 255
+
+/-- Whether the name `text` is within `publishedNameCharacters`; a `String`'s length counts its code points. -/
+def nameWithinBound (text : String) : Bool := text.length ≤ publishedNameCharacters
+
+/-- The UTF-16 code units of an incident's cause at most: CIB keeps a failed job's or external task's message to its
+first 666 Java `char`s (`StringUtil.java:47,178`, `JobEntity.java:523`, `ExternalTaskEntity.java:67,306`). -/
+def incidentCauseUnits : Nat := 666
+
+/-- The incident cause `text` cut as CIB cuts it, to the longest prefix of whole characters within `incidentCauseUnits`,
+a character outside the Basic Multilingual Plane counting two UTF-16 units as Java's `String.length` does. Where CIB's
+cut splits a surrogate pair, keeping its first unit, the kernel's text, which holds only whole characters, drops the
+character (CIB-LIM-0171). -/
+def cutCause (text : String) : String :=
+  String.mk (kept text.toList incidentCauseUnits)
+where
+  /-- The leading characters of `chars` whose UTF-16 units fit in `room`. -/
+  kept : List Char → Nat → List Char
+    | [], _ => []
+    | char :: rest, room =>
+      let width := if char.val < 0x10000 then 1 else 2
+      if width ≤ room then char :: kept rest (room - width) else []
+
+/-- One retry fewer than `retries`, the profile's `defaultJobRetries` before a first failure: what one failed run of a
+job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
+def lowered (defaultRetries : Nat) (retries : Option Nat) : Nat := retries.getD defaultRetries - 1
+
+/-- The retry cycle of the job an item on `element` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
+`DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own, a
+Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads the
+profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics carry
+none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
+(`DefaultFailedJobParseListener.java:161-179`). `none` is CIB's standard strategy, also for a text outside the subset,
+which admission refuses (`job.retryCycle`). -/
+def retryCycleOf (program : Program) (element : ElementId) : Option Timer.RetryCycle :=
+  -- `none`: CIB parses no cycle for the element.
+  let texts : Option (List String) := match program.boundary? element with
+    | some (_, boundary) => some boundary.envelope.retryCycles
+    | none => match program.element? element with
+      | none => some []
+      | some found =>
+        match found.envelope?, found.event?, found.gateway?, found.start? with
+        | some envelope, _, _, _ =>
+          match envelope.multiInstance with
+          | some loop => if loop.asyncBefore || loop.asyncAfter then some loop.retryCycles else none
+          | none => if envelope.asyncBefore || envelope.asyncAfter then some envelope.retryCycles else none
+        | none, some (_, payload), _, _ => some payload.envelope.retryCycles
+        | none, none, some (_, payload), _ => some payload.envelope.retryCycles
+        | none, none, none, some (_, payload) => some payload.envelope.retryCycles
+        | none, none, none, none => some []
+  let text := texts.bind fun
+    | text :: _ => if text.isEmpty then program.options.defaultRetryCycle else some text
+    | [] => program.options.defaultRetryCycle
+  text.bind Timer.retryCycle
+
+/-- What a failed run leaves its job, a Timer's or an effect's: the retries left and, under a retry cycle, the due time
+of its next run, as CIB's `DefaultJobRetryCmd` (`DefaultJobRetryCmd.java:94-123`). Without a cycle the job loses one
+retry and keeps its due time (`lowered`). With one, its first failure, where no run failed before (`retries = none`,
+CIB's `isFirstJobExecution`), starts from the cycle's retries, and the next run waits `Timer.retryDue`; `none` when that
+time is past `Timer.maxDeadlineMs`. -/
+def failedRun (defaultRetries : Nat) (cycle : Option Timer.RetryCycle) (retries : Option Nat) (nowMs : Nat) :
+    Option (Nat × Option Nat) :=
+  match cycle with
+  | none => some (lowered defaultRetries retries, none)
+  | some cycle =>
+    let left := retries.getD cycle.retries
+    (Timer.retryDue cycle left nowMs).map fun dueMs => (left - 1, some dueMs)
 
 /-- Whether the order position `a` comes no later than `b` in the closure in progress (DC13): every site that orders
 open items or other positions reads this. -/
@@ -348,7 +438,7 @@ def Ctx.evaluateMappingsWith (ctx : Ctx) (reads : List (String × Value) → Eva
       match mapping.dialect with
       | .dataAssociation => .ok (made, false)
       | .ioParameter => .error (.rolledBack code)
-      | .callVariable => .ok (made ++ [(mapping.target, Value.null)], available)
+      | .callVariable => .ok (made ++ [(mapping.target, .null .untyped)], available)
   return if available then some (lastWrites made) else none
 
 /-- A CIB business key, a Signal throw's (CIB-EXT-0040) or a called instance's (`camunda:in businessKey`): a String,
@@ -362,10 +452,10 @@ def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : S
     | .value value =>
       match value with
       | .string key => .ok (some key)
-      | .null => .ok none
+      | .null _ => .ok none
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
         .error (.rolledBack castFailure)
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
@@ -410,8 +500,8 @@ reference index holds (`State.refs`) for each element its public identifier name
 each (DC21), never a pass over the occurrences. -/
 def Ctx.refOccurrences (ctx : Ctx) (state : State) (ref : OccurrenceRef) : List Occurrence :=
   ((ctx.program.publicNamed ref.element).filterMap fun element =>
-    (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation } :
-      OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt
+    (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation
+                   role := ref.role } : OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt
 
 /-- The open item with the public identity `occurrence` whose view has the detail `detail` reads, with that detail: the
 first in the order the items opened (`inOpenOrder`) among the items of the occurrences the reference may name
@@ -421,7 +511,8 @@ def itemDetail? {α : Type} (ctx : Ctx) (state : State) (occurrence : Occurrence
   (inOpenOrder ctx.positionLe ((ctx.refOccurrences state occurrence).flatMap (state.ownItems ·.id))).findSome? fun item =>
     if ctx.program.publicId item.element == occurrence.element &&
         ((state.occurrence? item.id.occurrence).map (·.activation)) == some (.committed occurrence.activation) &&
-        (state.instanceOf item.scope).text == occurrence.processInstanceId
+        (state.instanceOf item.scope).text == occurrence.processInstanceId &&
+        (state.occurrence? item.id.occurrence).any (·.role.sharesCounter occurrence.role)
     then (detail item.kind.view).map (item, ·) else none
 
 /-- The open item with the public identity `occurrence` whose view has the detail `detail` reads. -/
@@ -502,12 +593,13 @@ structure Hooks where
     fun _ _ _ _ _ => refuse "completeUserTask"
   /-- Work: the outcome of an open effect. -/
   effectResult : Ctx → OpenItem → EffectOutcome → State → Outcome := fun _ _ _ => refuse "effectResult"
-  /-- Work: retry the open incident `OpenItem`, whose detail is given, for the generation the command names. -/
-  retryIncident : Ctx → OpenItem → IncidentDetail → Nat → State → Outcome := fun _ _ _ _ => refuse "retryIncident"
-  /-- Work: cancel the process of the open incident whose detail is given, for the generation the command names. -/
-  cancelIncidentProcess : Ctx → IncidentDetail → Nat → State → Outcome := fun _ _ _ => refuse "cancelIncidentProcess"
-  /-- Work: the open job item, whose detail is given, failed (`Step.jobFailure`). -/
-  failJob : Ctx → OpenItem → JobDetail → State → Outcome := fun _ _ _ => refuse "failJob"
+  /-- Work: retry the open incident item `OpenItem`, whose detail is given; `Step.command` checked the generation. -/
+  retryIncident : Ctx → OpenItem → IncidentDetail → State → Outcome := fun _ _ _ => refuse "retryIncident"
+  /-- Work: cancel the process of an open incident; `Step.command` checked its generation and that it is cancellable. -/
+  cancelIncidentProcess : Ctx → State → Outcome := fun _ => refuse "cancelIncidentProcess"
+  /-- Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`Step.jobFailure`) and a
+  retry of its incident raises (`Step.command`), and the due time a retry cycle moves it to (`failedRun`). -/
+  setJobRetries : Ctx → OpenItem → Nat → Option Nat → State → Outcome := fun _ _ _ _ => refuse "setJobRetries"
   /-- Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. -/
   triggerActivity : Ctx → Header → ActivityPayload → OpenItem → Fired → State → Outcome :=
     fun _ _ _ _ _ => refuse "triggerActivity"

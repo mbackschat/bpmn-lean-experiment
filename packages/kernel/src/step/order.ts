@@ -9,12 +9,13 @@
  * itself, so no choice reads the iteration order of a unit-keyed map (KD7).
  */
 import { assertNever, BranchSchedule, elementActivity, programElement } from "../il/types.js";
-import { type Ctx } from "../hooks.js";
+import { type Ctx, unranked } from "../hooks.js";
 import {
-  ActivationRole, breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, occurrenceOf, root, scopeList, freshIssue, type Issue, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
-  orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked, parkedList,
+  breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, occurrenceOf, root, scopeList, freshIssue, type Issue, type IssueTable, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
+  orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked,
   parkedReported, positionUnit, type Signal, type State, type Token, tokenUnit, type UnitKey, compareParkedPlace, type ParkedIndex,
   type ParkedPlace, placeOfArrival, type ScopeOccurrence,
+  activationRoleIsElement,
 } from "../state.js";
 
 /** Lean's `RunLog`: the position at which each unit of the closure ran, from 0. */
@@ -133,6 +134,7 @@ function least<T>(before: (a: UnitKey, b: UnitKey) => boolean, entries: readonly
 
 /** Lean's `firstBreadth`: the queued signal first in breadth-first key order, which reads no log. */
 export function firstBreadth(queued: OrderedMap<UnitKey, Signal>): readonly [UnitKey, Signal] | undefined {
+  // Linear in the queued signals, once per micro-step: priced debt in docs/PLAN.md#k0-landing-ledger.
   return least((a, b) => breadthUnitKey(a, b) < 0, orderedEntries(queued));
 }
 
@@ -152,6 +154,24 @@ export function issuerOrder(schedule: BranchSchedule, log: RunLog): (a: UnitKey,
 }
 
 /**
+ * Lean's `issueRanks`: a fresh issue's place in the closure's run order under `schedule` (DC13): under
+ * `declarationDepthFirst` its `orderKey`, the order positions take there; under `orderInvariant` none, `[0, 0]`, so no
+ * body's content reads the log (DC16). A committed issue, which no unit of the closure issued, `[0, 0]`.
+ */
+export function issueRanks(schedule: BranchSchedule, log: RunLog): (issued: IssueTable, issue: Issue) => readonly [number, number] {
+  switch (schedule) {
+    case BranchSchedule.OrderInvariant:
+      return unranked;
+    case BranchSchedule.DeclarationDepthFirst:
+      return (issued, issue) => {
+        const fresh = freshIssue(issue);
+        return fresh === null ? unranked() : orderKey(log, positionUnit(issued, fresh), fresh.index);
+      };
+  }
+  return assertNever(schedule);
+}
+
+/**
  * Lean's `parkedRank`: the rank of an arrival's issue in a settle record under `log`, a fresh issue's unit's run position
  * (`orderKey`), so the record orders fresh arrivals as `issuerOrder` does under `declarationDepthFirst`; a committed
  * issue, which no record holds, 0.
@@ -165,17 +185,6 @@ function parkedRank(log: RunLog, state: State, issue: Issue): number {
 function runPlace(log: RunLog, state: State, waiting: Parked): ParkedPlace {
   const rank = parkedRank(log, state, occurrenceIdParts(waiting.occurrence).ordinal);
   return placeOfArrival(rank, waiting.occurrence, waiting.flow, (issue) => positionUnit(state.issued, issue));
-}
-
-/**
- * Lean's `runsOf`: the settle record of the fresh arrivals `state` parks under `log` (DC14, DC21), each at its place
- * ranked by its issuing unit's run position (`parkedRank`). It lives beside the log, never in the state (DC4); only the
- * law's `settle` builds it whole, and `settle` here carries it, re-reading each micro-step's reports (`rereadRuns`).
- */
-export function runsOf(log: RunLog, state: State): ParkedIndex {
-  return parkedList(state.slots.parked).reduce<ParkedIndex>((runs, waiting) =>
-    freshIssue(occurrenceIdParts(waiting.occurrence).ordinal) === null ? runs
-      : orderedInsert(runs, runPlace(log, state, waiting), true, compareParkedPlace), null);
 }
 
 /**
@@ -221,13 +230,14 @@ export function seededRuns(schedule: BranchSchedule, log: RunLog, state: State):
 
 /**
  * Lean's `unitCtx`: `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it:
- * its unit order (`issuerOrder`) and, under `declarationDepthFirst`, the record (Lean's `scheduledRuns`; none under
+ * its unit order (`issuerOrder`), its issues' places in it (`issueRanks`) and, under `declarationDepthFirst`, the record
+ * (Lean's `scheduledRuns`; none under
  * `orderInvariant`, whose order reads no log, DC16).
  */
 export function unitCtx(ctx: Ctx, log: RunLog, runs: ParkedIndex): Ctx {
   const schedule = ctx.program.options.branchSchedule;
   return {
-    ...ctx, issuerOrder: issuerOrder(schedule, log), parkedRuns: schedule === BranchSchedule.DeclarationDepthFirst ? runs : null,
+    ...ctx, issuerOrder: issuerOrder(schedule, log), issueRank: issueRanks(schedule, log), parkedRuns: schedule === BranchSchedule.DeclarationDepthFirst ? runs : null,
   };
 }
 
@@ -267,7 +277,8 @@ export function batchOf(unit: UnitKey): UnitKey {
  * signal can start work the signal then cancels, which the journal publishes (K3's sweep: a Conditional boundary
  * enabled at its host's start), and an idle check beside a queued signal completes a scope the signal still needs.
  * Re-offers and the finish come only once none is enabled. Each family is listed in its key's own order, never a
- * map's iteration order.
+ * map's iteration order. The passes over every queued signal and token are linear by necessity: a `choose` schedule is
+ * offered every enabled unit, and no host runs one.
  */
 export function enabledUnits(state: State, batch: UnitKey | null, idleScopes: readonly ScopeOccurrence[]): readonly Enabled[] {
   const heads: Array<readonly [UnitKey, Signal]> = [];
@@ -291,14 +302,16 @@ export function activityLocal(ctx: Ctx, state: State, scope: ScopeOccurrence): b
   const occurrence = occurrenceOf(state, scope.occurrence);
   if (occurrence === null) return false;
   const element = programElement(ctx.program, occurrence.element);
-  return element !== null && elementActivity(element) !== null && occurrence.role === ActivationRole.Element;
+  return element !== null && elementActivity(element) !== null && activationRoleIsElement(occurrence.role);
 }
 
 /**
  * Lean's `idleChecks`: the scope occurrences an idle check may complete through their owners, idle by the busy index
  * (`idle`), other than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is
  * queued (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one
- * inside it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep).
+ * inside it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). It passes
+ * over every scope occurrence, which only a `choose` schedule reads (`chosenUnit` asks it lazily); the kernel's own order
+ * reads the idle index (`idleIndexed`).
  */
 export function idleChecks(ctx: Ctx, state: State): readonly ScopeOccurrence[] {
   return scopeList(state.scopes).filter((scope) =>

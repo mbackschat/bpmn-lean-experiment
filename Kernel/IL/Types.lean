@@ -10,6 +10,7 @@ public import Kernel.IL.Types.MultiInstance
 public import Kernel.IL.Types.Message
 public import Kernel.IL.Types.Work
 public import Kernel.IL.Types.Recurrence
+public import Kernel.IL.Types.Jobs
 
 /-! # Kernel IL
 
@@ -81,13 +82,16 @@ structure ConditionTrigger where
   variableName : Option String := none
   variableEvents : List String := []
 
-/-- `code = none` catches every Error. -/
+/-- `code = none` catches every Error: a catch naming no Error, and one naming an Error without an `errorCode`, which
+BPMN 2.0.2 reads alike ("If there is no errorCode, then any error SHALL trigger the Event", Table 8.41) as CIB does
+(`BpmnParse.java:3628-3633`), so the Error's identity decides nothing. -/
 structure ErrorTrigger where
   code : Option String
   codeVariable : Option String := none
   messageVariable : Option String := none
 
-/-- `code = none` catches every Escalation. -/
+/-- `code = none` catches every Escalation: a catch naming no Escalation, and one naming an Escalation without an
+`escalationCode`, which BPMN 2.0.2 reads alike (Table 8.42) as CIB does (`BpmnParse.java:3684-3692`). -/
 structure EscalationTrigger where
   code : Option String
   codeVariable : Option String := none
@@ -129,6 +133,14 @@ structure Subscription where
   definitionRefs : List String := []
   dataOutputs : List ItemDecl := []
 
+/-- An element's or a process's `camunda:jobPriority` (`job`), read on every flow node and process
+(`BpmnParse.java:1915`, `:631`), and `camunda:taskPriority` (`task`), read on an external task's element and process
+(`BpmnParse.java:2559`, `:632`): a literal or an expression CIB evaluates when it creates the job or task, `none` when
+absent. Admission refuses either until priorities are admitted (`job.priority`, `work.taskPriority`). -/
+structure Priorities where
+  job : Option ValueSource := none
+  task : Option ValueSource := none
+
 /-- What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
 (`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
 intermediate throw's `:1628`, an End's `:3220`, a boundary's `:3281`, a Gateway's `:2069`, `:2086`, `:2101`, `:2155`),
@@ -147,6 +159,8 @@ structure EventEnvelope where
   retryCycles : List String := []
   inputs : List Mapping := []
   outputs : List Mapping := []
+  /-- The Event's or Gateway's `camunda:jobPriority`; admission refuses it (`job.priority`). -/
+  priorities : Priorities := {}
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows; `id` is unique in the program, as
 `Header.id` is. -/
@@ -176,9 +190,16 @@ bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also ca
 expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
 (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
 `.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
-external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing. -/
+external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing.
+`messageRef` and `operationRef` are the Message the throw sends and the Operation it invokes (BPMN 2.0.2 Table 10.99):
+the standards profile refuses every Message throw (`throw.message.bound`, `.unbound`), and CIB's forms read neither
+(CIB-EXT-0039, CIB-INT-0027). -/
 structure MessageThrow where
   binding : Option EffectBinding := none
+  -- guard-exception(19): CIB's forms never read it, and the standards profile refuses every Message throw.
+  messageRef : Option String := none
+  -- guard-exception(19): CIB's forms never read it, and the standards profile refuses every Message throw.
+  operationRef : Option String := none
   /-- As `ServiceWork.keyed`, for `binding`. -/
   keyed : Bool := false
   delegateRoot : Option String := none
@@ -287,6 +308,9 @@ structure Envelope where
   retryCycles : List String := []
   /-- The element's Standard Loop, beside which `multiInstance` is `none`. -/
   standardLoop : Option StandardLoop := none
+  /-- The element's `camunda:jobPriority` and, on an external task's element, its `camunda:taskPriority`; admission
+  refuses both (`job.priority`, `work.taskPriority`). -/
+  priorities : Priorities := {}
 
 /-! ## Elements -/
 
@@ -419,6 +443,9 @@ structure CalledProcess where
   specifications and of its Multi-Instance loops. A catch Event's and a Receive Task's Data Outputs are carried by
   their records (`Subscription.dataOutputs`, `ReceiveWork.dataOutputs`). -/
   declarations : List ItemDecl := []
+  /-- The process's `camunda:jobPriority` and `camunda:taskPriority`, its jobs' and external tasks' fallback; admission
+  refuses both (`job.priority`, `work.taskPriority`). -/
+  priorities : Priorities := {}
 
 /-- An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
 `elementType` it sits on, the source identifier of that `element` (a process's own included) and its `form`. Only an
@@ -488,6 +515,17 @@ structure DeploymentFact where
   kind : DeploymentFactKind
   element : Option String
 
+/-- A resource of the program's deployment that a script names as `deployment://<name>`, the one place CIB loads a
+script's text from the deployment rather than its class path (`ResourceUtil.loadResourceContent`,
+`ResourceUtil.java:43-81`): its `name` in the deployment, the SHA-256 of its exact bytes and the bytes read as UTF-8, as
+CIB decodes them. Admission refuses every script that names a resource (`work.script.resource`, `expression.resource`),
+so no evaluation reads one until a level admits them. -/
+-- guard-exception(19): carried for the level that admits a script resource; every script naming one is refused.
+structure ScriptResource where
+  name : String
+  sourceSha256 : String
+  text : String
+
 /-- `processes` lists the called processes; every other parentless element belongs to the root process, whose
 declared item names are `variables` and whose ItemAwareElements are `declarations` (as `CalledProcess`'s). -/
 structure Program where
@@ -501,10 +539,17 @@ structure Program where
   executable : Bool := true
   /-- The DMN resources deployed with the source, which a Business Rule Task's `decisionRef` names. -/
   decisionResources : List DecisionResource := []
+  /-- The deployment's resources its scripts name (`ScriptResource`), in name order. -/
+  scriptResources : List ScriptResource := []
   retainedExtensions : List RetainedExtension := []
   declarations : List ItemDecl := []
   /-- The source forms CIB refuses deploying that the IL carries nothing else of, in source order. -/
   deploymentFacts : List DeploymentFact := []
+  /-- The root process's priorities, as `CalledProcess.priorities`. -/
+  priorities : Priorities := {}
+  /-- The overriding priorities the population's job-definition command set on the program's job definitions, read
+  before an element's or a process's when a job is created; admission refuses one (`job.priorityOverride`). -/
+  jobPriorityOverrides : List JobPriorityOverride := []
 
 /-! ## Queries
 
@@ -711,6 +756,36 @@ def Element.beginsImplicitly (element : Element) : Bool :=
   let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
   element.incoming.isEmpty && element.start?.isNone && !element.isCompensationActivity && !eventSubProcess
 
+/-- Whether the element's asynchronous continuations stand as jobs of their own (PLAN:J design D): an Activity whose work
+does (`Work.standsAsJob`) or a Sub-Process other than an Event Sub-Process, neither looping. A Transaction Sub-Process's
+marks parse as an embedded one's (`BpmnParse.java:3881,3905`). -/
+def Element.jobStanding (element : Element) : Bool :=
+  (element.activity?.any fun (_, payload) => payload.work.standsAsJob && payload.envelope.multiInstance.isNone) ||
+    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isNone
+
+/-- Whether the element hosts an effect: an Activity, looping or not, whose work opens a host effect or runs a script
+(`Work.standsAsJob` false). The effect's wait stands for the job of its `asyncBefore`, its own or its loop's
+(CIB-EXT-0001, PLAN:J design D), so the kernel crosses that mark inside the input and runs nothing past it there. -/
+def Element.effectHost (element : Element) : Bool :=
+  element.activity?.any fun (_, payload) => !payload.work.standsAsJob
+
+/-- Whether the element's Multi-Instance body stands its `asyncBefore` as a job where a flow arrives: a looping Activity's
+or a looping Sub-Process's other than an Event Sub-Process's, whatever its work, as CIB puts the element's marks on the
+body (`BpmnParse.java:2412-2426`) and asks them where a flow arrives (`PvmAtomicOperationTransitionCreateScope.java:28-31`). -/
+def Element.bodyStanding (element : Element) : Bool :=
+  (element.activity?.any fun (_, payload) => payload.envelope.multiInstance.isSome) ||
+    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isSome
+
+/-- Whether an arrival at the element waits for its `asyncBefore` job (`Element.jobStanding`, or its body's,
+`Element.bodyStanding`), and whether its completion leaves by its `asyncAfter` jobs: any non-looping Activity's or
+Sub-Process's other than an Event Sub-Process's, an effect's completion included. -/
+def Element.jobBefore (element : Element) : Bool :=
+  (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore)
+def Element.jobAfter (element : Element) : Bool :=
+  (element.activity?.any fun (_, payload) => payload.envelope.multiInstance.isNone && payload.envelope.asyncAfter) ||
+    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isNone &&
+      payload.envelope.asyncAfter
+
 /-- Whether `element` waits for an input before it completes, so a token that reaches it stops in its closure: a User,
 Service or Receive Task, a Script or Business Rule Task whose result an external worker delivers, or a catching Event.
 An Event-Based Gateway passes on, since each element it leads to waits. -/
@@ -727,6 +802,13 @@ def element? (program : Program) (id : ElementId) : Option Element :=
 
 def flow? (program : Program) (id : FlowId) : Option Flow :=
   program.flows.find? (·.id == id)
+
+/-- Whether a job's anchor may number on the job counter of `id`: no Event and no start Event, which number on their own
+counter only, so no begin of a start Event's reservation names a job's anchor. A looping element's anchor is its
+Multi-Instance body's job (`Element.bodyStanding`), on the job counter, which no instance numbers on. -/
+def jobAnchorable (program : Program) (id : ElementId) : Bool :=
+  (program.element? id).all fun element =>
+    element.event?.isNone && element.start?.isNone
 
 def target? (program : Program) (flow : FlowId) : Option ElementId :=
   (program.flows.find? (·.id == flow)).map (·.target)

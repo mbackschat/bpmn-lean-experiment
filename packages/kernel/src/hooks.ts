@@ -8,6 +8,8 @@
  * alone. Features never call each other: a feature that needs another feature's mechanism enqueues a `Signal`.
  */
 import {
+  NullTypeTag,
+  untypedNull,
   MappingDialect,
   MappingSourceTag,
   OutputContext,
@@ -16,7 +18,9 @@ import {
   assertNever,
   compareStrings,
   mergeSort,
+  elementEnvelope,
   elementEvent,
+  elementGateway,
   elementScope,
   elementStart,
   eventPayloadCatch,
@@ -46,7 +50,14 @@ import {
   type Throw,
   type Trigger,
   type Value,
+  carrierOf,
+  intClassWireName,
+  valueNullType,
 } from "./il/types.js";
+import { retryCycle, retryDue, type RetryCycle } from "./il/timer.js";
+// The Timer lexemes reach the features through this hub, as Lean's `Kernel.Hooks` imports `Kernel.IL.Timer` publicly,
+// so `il/timer.ts` keeps five direct importers (guard 15).
+export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, successor } from "./il/timer.js";
 import {
   DeliveryTriggerTag,
   FailureTag,
@@ -56,7 +67,6 @@ import {
   committed,
   failed,
   failedWith,
-  crossed,
   instanceOf, instanceRoot, instanceText,
   keyOf,
   keyed,
@@ -68,7 +78,6 @@ import {
   type Binding,
   type IncidentDetail,
   type Issuer,
-  type JobDetail,
   type ConditionChoice,
   type CorrelationMatch,
   type DeliveryInput,
@@ -97,9 +106,11 @@ import {
   type WriteEvent,
   SemanticCause,
   semanticFailure,
-  issueNotAfter, type Issue, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
+  issueNotAfter, type Issue, type IssueTable, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
+  spelledRole,
+  activationRoleSharesCounter,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -110,7 +121,9 @@ import { idleWithout } from "./state/removal.js";
 import { putHeld } from "./state/summarized.js";
 // The closure's token take, re-exported to `step.ts`, as Lean's `Kernel.Hooks` re-exports `Kernel.State.Summarized`
 // (guard 15).
-export { offerCounted, takeToken } from "./state/summarized.js";
+export { offerCounted, rekindItem, takeToken } from "./state/summarized.js";
+export { behind, crossed } from "./state/crossing.js";
+import { crossed } from "./state/crossing.js";
 export { heldWithin, inSubtree, inside, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
 
@@ -215,14 +228,21 @@ const shellBytes = (shell: string): number => utf8ByteSize(shell);
  * Map entries `name` before `value`; the field order changes no count. A String List is outside the portable value
  * arms and has no measure.
  */
+/** The bytes `,"carrier":"<name>"` adds to an Integer's canonical form, none for the class the wire omits (`Kernel.valueBytes`). */
+function wireCarrierBytes(name: string | null): number {
+  return name === null ? 0 : shellBytes(",\"carrier\":\"\"") + utf8ByteSize(name);
+}
+
 export function valueBytes(value: Value): number | null {
   switch (value.tag) {
     case ValueTag.Null:
-      return shellBytes("{\"kind\":\"null\"}");
+      // A typed null is outside the portable arms (`NullType`), as a Double and a Date are until A3.
+      return valueNullType(value).tag === NullTypeTag.Untyped ? shellBytes("{\"kind\":\"null\"}") : null;
     case ValueTag.Bool:
       return shellBytes("{\"kind\":\"boolean\",\"value\":}") + utf8ByteSize(String(value.value));
     case ValueTag.Int:
-      return shellBytes("{\"kind\":\"integer\",\"value\":}") + utf8ByteSize(String(value.value));
+      return shellBytes("{\"kind\":\"integer\",\"value\":}") + utf8ByteSize(String(value.value)) +
+        wireCarrierBytes(intClassWireName(carrierOf(value)));
     case ValueTag.Decimal:
       return shellBytes("{\"kind\":\"decimal\",\"coefficient\":,\"scale\":}") + stringBytes(value.coefficient.toString()) +
         utf8ByteSize(String(value.scale));
@@ -283,12 +303,14 @@ export const integerBound = 9007199254740991;
 /**
  * The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
  * container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `null` otherwise.
- * A String List is outside the portable arms at every depth, and so are a Double and a Date until A3 admits them, so
- * every input carrying one is rejected (`value-outside-domain`).
+ * Integers of any class. A String List is outside the portable arms at every depth, and so are a Double and a Date
+ * until A3 admits them and a typed null until Product 2's forms deliver one, so every input carrying one is rejected
+ * (`value-outside-domain`).
  */
 function domainNodes(bounds: Bounds, value: Value, depth: number): number | null {
   switch (value.tag) {
     case ValueTag.Null:
+      return valueNullType(value).tag === NullTypeTag.Untyped ? 1 : null;
     case ValueTag.Bool:
       return 1;
     case ValueTag.Int:
@@ -432,11 +454,22 @@ export interface Ctx {
    */
   readonly issuerOrder: (a: UnitKey, b: UnitKey) => number;
   /**
+   * `step.ts`: a fresh issue's place in the closure's run order (DC13): under `declarationDepthFirst` its `orderKey`,
+   * `[0, 0]` under `orderInvariant` and by default (`unitCtx`). A compensation record keeps its completion's
+   * (`Compensable.rank`), so its order outlives the commit's renaming. `issued` resolves a fresh issue's unit.
+   */
+  readonly issueRank: (issued: IssueTable, issue: Issue) => readonly [number, number];
+  /**
    * `step.ts`: under `declarationDepthFirst`, the fresh arrivals parked before the running unit, each at its place by its
    * issuing unit's run position (`runsOf`, DC14), which only `feature/flow.ts` and `step/offer.ts` read; empty under
    * `orderInvariant` (`unitCtx`). A read checks each place against the parked map.
    */
   readonly parkedRuns: ParkedIndex;
+}
+
+/** Lean's default `Ctx.issueRank`: no place in a run order, `[0, 0]`. */
+export function unranked(): readonly [number, number] {
+  return [0, 0];
 }
 
 /**
@@ -449,9 +482,106 @@ export interface Ctx {
  */
 export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Result<Issuer | null> {
   if (ctx.issuer === null || behind) return committed(null);
-  // dynamic-only(mechanism PLAN:J): whether a closure crossed a boundary before the unit depends on the run's data and order
+  // dynamic-only(mechanism CIB-LIM-0091): whether a closure crossed a boundary before the unit depends on the run's data and order
   if (crossed(ctx.program, state)) return failed(FailureTag.Unsupported, "issuer-after-async-boundary");
   return committed(ctx.issuer);
+}
+
+/**
+ * Lean's `publishedNameCharacters`: the characters (Unicode code points) of a Message or Signal name, or a Signal
+ * reference's namespace, at most. CIB persists a subscription's name in `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255)
+ * (`activiti.postgres.create.engine.sql:250`), which PostgreSQL counts in characters, and the Temporal host publishes
+ * every name, bounding a literal one at deployment (`publishedNames` in `admission-registry.ts`, CIB-LIM-0142). A name an
+ * expression evaluates to past it is `unsupported` where it is evaluated (`resolveName` and `signalAddress` in
+ * `feature/subscriptions.ts`, `thrownAddress` in `feature/propagation/throws.ts`).
+ */
+export const publishedNameCharacters = 255;
+
+/**
+ * Lean's `nameWithinBound`: whether the name `text` is within `publishedNameCharacters`. The string iterator counts code
+ * points, as Lean's `String.length` does, so an astral character counts once, not as its two UTF-16 units.
+ */
+export function nameWithinBound(text: string): boolean {
+  let characters = 0;
+  for (const _ of text) characters += 1;
+  return characters <= publishedNameCharacters;
+}
+
+/**
+ * Lean's `incidentCauseUnits`: the UTF-16 code units of an incident's cause at most. CIB keeps a failed job's or external
+ * task's message to its first 666 Java `char`s (`StringUtil.java:47,178`, `JobEntity.java:523`,
+ * `ExternalTaskEntity.java:67,306`).
+ */
+export const incidentCauseUnits = 666;
+
+/**
+ * Lean's `cutCause`: the incident cause `text` cut to the longest prefix of whole characters within `incidentCauseUnits`,
+ * an astral character counting its two UTF-16 units as a JavaScript string's and Java's lengths do. Where CIB's cut
+ * splits a surrogate pair, keeping its first unit, the kernel drops the character, as Lean's text holds only whole
+ * characters (CIB-LIM-0171).
+ */
+export function cutCause(text: string): string {
+  if (text.length <= incidentCauseUnits) return text;
+  let kept = 0;
+  for (const character of text) {
+    if (kept + character.length > incidentCauseUnits) break;
+    kept += character.length;
+  }
+  return text.slice(0, kept);
+}
+
+/**
+ * Lean's `lowered`: one retry fewer than `retries`, the profile's `defaultJobRetries` before a first failure: what one
+ * failed run of a job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident
+ * opens at none.
+ */
+export function lowered(defaultRetries: number, retries: number | null): number {
+  return Math.max((retries ?? defaultRetries) - 1, 0);
+}
+
+/**
+ * Lean's `retryCycleOf`: the retry cycle of the job an item on `element` stands for, the
+ * `camunda:failedJobRetryTimeCycle` CIB's `DefaultFailedJobParseListener` sets on its activity: a boundary's own, a
+ * Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads
+ * the profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
+ * carry none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
+ * (`DefaultFailedJobParseListener.java:161-179`). `null` is CIB's standard strategy, also for a text outside the subset.
+ */
+export function retryCycleOf(program: Program, element: ElementId): RetryCycle | null {
+  // `null`: CIB parses no cycle for the element.
+  const texts = ((): readonly string[] | null => {
+    const boundary = programBoundary(program, element);
+    if (boundary !== null) return boundary[1].envelope.retryCycles;
+    const found = programElement(program, element);
+    if (found === null) return [];
+    const envelope = elementEnvelope(found);
+    if (envelope !== null) {
+      const loop = envelope.multiInstance;
+      if (loop !== null) return loop.asyncBefore || loop.asyncAfter ? loop.retryCycles : null;
+      return envelope.asyncBefore || envelope.asyncAfter ? envelope.retryCycles : null;
+    }
+    const payload = elementEvent(found)?.[1] ?? elementGateway(found)?.[1] ?? elementStart(found)?.[1] ?? null;
+    return payload?.envelope.retryCycles ?? [];
+  })();
+  if (texts === null) return null;
+  const first = texts[0];
+  const text = first === undefined || first.length === 0 ? program.options.defaultRetryCycle : first;
+  return text === null ? null : retryCycle(text);
+}
+
+/**
+ * Lean's `failedRun`: what a failed run leaves its job, a Timer's or an effect's, the retries left and, under a retry
+ * cycle, the due time of its next run (`DefaultJobRetryCmd.java:94-123`). Without a cycle the job loses one retry and
+ * keeps its due time; with one, its first failure (`retries === null`, CIB's `isFirstJobExecution`) starts from the
+ * cycle's retries, and the next run waits `retryDue`; `null` when that time is past `maxDeadlineMs`.
+ */
+export function failedRun(
+  defaultRetries: number, cycle: RetryCycle | null, retries: number | null, nowMs: number,
+): readonly [number, number | null] | null {
+  if (cycle === null) return [lowered(defaultRetries, retries), null];
+  const left = retries ?? cycle.retries;
+  const dueMs = retryDue(cycle, left, nowMs);
+  return dueMs === null ? null : [Math.max(left - 1, 0), dueMs];
 }
 
 /**
@@ -685,7 +815,7 @@ function unavailableSource(mapping: Mapping, code: string): Result<Value | null>
     case MappingDialect.IoParameter:
       return failed(FailureTag.RolledBack, code);
     case MappingDialect.CallVariable:
-      return committed({ tag: ValueTag.Null });
+      return committed(untypedNull);
   }
   return assertNever(mapping.dialect);
 }
@@ -741,7 +871,7 @@ export function ctxRequireMappings(ctx: Ctx, context: EvalContext, mappings: rea
  */
 export function refOccurrences(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence[] {
   return programPublicNamed(ctx.program, ref.element).flatMap((element) => {
-    const id = orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: ActivationRole.Element },
+    const id = orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: spelledRole(ref) },
       compareOccurrenceKey);
     const found = id === undefined ? null : occurrenceOf(state, id);
     return found === null ? [] : [found];
@@ -758,9 +888,11 @@ export function itemDetailOf<T>(
 ): readonly [OpenItem, T] | null {
   const items = refOccurrences(ctx, state, occurrence).flatMap((found) => ownItems(state, found.id));
   for (const item of inOpenOrder(ctxPositionLe(ctx, state), items)) {
+    const owner = occurrenceOf(state, item.id.occurrence);
     if (programPublicId(ctx.program, item.element) !== occurrence.element ||
-      occurrenceOf(state, item.id.occurrence)?.activation !== occurrence.activation || // a committed activation is its number
-      instanceText(instanceOf(state, item.scope)) !== occurrence.processInstanceId) continue;
+      owner?.activation !== occurrence.activation || // a committed activation is its number
+      instanceText(instanceOf(state, item.scope)) !== occurrence.processInstanceId ||
+      owner === null || !activationRoleSharesCounter(owner.role, spelledRole(occurrence))) continue;
     const found = detail(openKindView(item.kind));
     if (found !== null) return [item, found];
   }
@@ -862,11 +994,14 @@ export interface Hooks {
   /** Work: the outcome of an open effect. */
   readonly effectResult: (ctx: Ctx, item: OpenItem, outcome: EffectOutcome, state: State) => Outcome;
   /** Work: retry the open incident `item`, whose detail is given, for the generation the command names. */
-  readonly retryIncident: (ctx: Ctx, item: OpenItem, incident: IncidentDetail, generation: number, state: State) => Outcome;
+  readonly retryIncident: (ctx: Ctx, item: OpenItem, incident: IncidentDetail, state: State) => Outcome;
   /** Work: cancel the process of the open incident whose detail is given, for the generation the command names. */
-  readonly cancelIncidentProcess: (ctx: Ctx, incident: IncidentDetail, generation: number, state: State) => Outcome;
-  /** Work: the open job item, whose detail is given, failed (`step/jobs.ts#jobFailure`). */
-  readonly failJob: (ctx: Ctx, item: OpenItem, job: JobDetail, state: State) => Outcome;
+  readonly cancelIncidentProcess: (ctx: Ctx, state: State) => Outcome;
+  /**
+   * Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`step/jobs.ts#jobFailure`)
+   * and a retry of its incident raises (`step/inputs.ts`).
+   */
+  readonly setJobRetries: (ctx: Ctx, item: OpenItem, retries: number, dueMs: number | null, state: State) => Outcome;
   /** Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. */
   readonly triggerActivity: (
     ctx: Ctx, header: Header, payload: ActivityPayload, item: OpenItem, fired: Fired, state: State) => Outcome;
@@ -970,7 +1105,7 @@ export const defaultHooks: Hooks = {
   effectResult: () => refuse("effectResult"),
   retryIncident: () => refuse("retryIncident"),
   cancelIncidentProcess: () => refuse("cancelIncidentProcess"),
-  failJob: () => refuse("failJob"),
+  setJobRetries: () => refuse("setJobRetries"),
   triggerActivity: () => refuse("triggerActivity"),
   trigger: () => refuse("trigger"),
   arm: () => refuse("arm"),

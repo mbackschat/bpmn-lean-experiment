@@ -1,0 +1,86 @@
+/**
+ * Crossing a transaction boundary inside an input, transcribed from `Kernel/State/Crossing.lean`: the `asyncBefore` and
+ * `asyncAfter` marks no job stands for (`marks`), whether an occurrence begins behind its own (`behind`) and whether the
+ * input in progress crossed one (`crossed`), which the kernel reads where a failure or an issuer meets such a boundary
+ * (`deferred` in `step/jobs.ts`, `ctxRecordedIssuer` in `hooks.ts`), where a Signal is thrown (`throwSignal` in
+ * `feature/propagation/throws.ts`). Part of the State layer, above `state.ts`; `hooks.ts` re-exports it. Under every profile the only such
+ * mark an admitted program carries is an effect host's `asyncBefore` (`Laws.AdmissionRegistry.effectHostMarked_of_admit`),
+ * and under `BranchSchedule.OrderInvariant` none (`Laws.AdmissionRegistry.unmarked_of_admit`).
+ */
+import {
+  elementEnvelope, elementIncoming, elementIsCompensationActivity, elementJobAfter, elementJobBefore, elementOutgoing,
+  programElement, type Program,
+} from "../il/types.js";
+import {
+  activationRoleIsElement, activationRoleIsJob, type OccurrenceKey, orderedAny, type StartedFact, type State, Terminal,
+} from "../state.js";
+
+/**
+ * Lean's `BoundaryMarks`: what a transaction boundary does to an occurrence: its `asyncBefore` (`before`) and
+ * `asyncAfter` (`after`) marks no job stands for.
+ */
+export interface BoundaryMarks {
+  readonly before: boolean;
+  readonly after: boolean;
+}
+
+const untouched: BoundaryMarks = { before: false, after: false };
+
+/**
+ * Lean's `boundaryMarks`: the one reading of the occurrence `key`'s boundaries by its role and its element's loop
+ * (guard 18's single dispatch owner; `marks` and `behind` read its fields). The marks its closure crosses: a
+ * Multi-Instance Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
+ * `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none, as the job's run is a transaction of its
+ * own, its body's job for a looping element; an element with no incoming flow begins without a job, and one with no
+ * outgoing flow leaves none, so their marks stay. A compensation handler's marks are none: CIB begins a handler without
+ * asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
+ * compensation (CIB-LIM-0042); admission refuses a looping handler's.
+ */
+export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMarks {
+  const found = programElement(program, key.element);
+  const envelope = found === null ? null : elementEnvelope(found);
+  if (found === null || envelope === null || elementIsCompensationActivity(found)) return untouched;
+  // A job's anchor carries no asynchronous mark of its element.
+  if (activationRoleIsJob(key.role)) return untouched;
+  const loop = envelope.multiInstance;
+  if (!activationRoleIsElement(key.role)) {
+    // Only a looping element has a body; a body key naming another names no mark.
+    if (loop === null) return untouched;
+    const stood = elementJobBefore(found) && elementIncoming(found).length > 0;
+    return { before: envelope.asyncBefore && !stood, after: envelope.asyncAfter };
+  }
+  if (loop !== null) return { before: loop.asyncBefore, after: loop.asyncAfter };
+  return {
+    before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
+    after: envelope.asyncAfter && !(elementJobAfter(found) && elementOutgoing(found).length > 0),
+  };
+}
+
+/** Lean's `marks`: the `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses. */
+export function marks(program: Program, key: OccurrenceKey): readonly [boolean, boolean] {
+  const read = boundaryMarks(program, key);
+  return [read.before, read.after];
+}
+
+/**
+ * Lean's `behind`: whether the occurrence `key` runs past an `asyncBefore` boundary of its own that no job of the kernel
+ * stands for: in an admitted program an effect host's, its own or its loop's, whose effect's wait stands for CIB's job
+ * (CIB-EXT-0001). An effect it opens records no issuer (`ctxRecordedIssuer`), as CIB's job runs unauthenticated
+ * (`ExecuteJobsCmd.java:92-101`).
+ */
+export function behind(program: Program, key: OccurrenceKey): boolean {
+  return boundaryMarks(program, key).before;
+}
+
+/**
+ * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
+ * completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
+ * micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`behind`).
+ */
+export function crossed(program: Program, state: State): boolean {
+  const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>
+    started.some((fact) => marks(program, fact.occurrence)[0]) ||
+      ended.some(([key, terminal]) => terminal === Terminal.Completed && marks(program, key)[1]);
+  return orderedAny(state.transitions, (_, transition) => marked(transition.started, transition.ended)) ||
+    marked(state.draft.started, state.draft.ended);
+}

@@ -67,6 +67,9 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   openSubscription s kind element scope host passive same _ _ _ _ _ := by
     rw [openSubscription_journal]
     exact same
+  follow s _ _ same _ _ := by
+    rw [openSubscription_journal]
+    exact same
   subscribed s kind element scope host passive _ := by
     have reserves := Laws.State.reserve_reserves s element scope
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
@@ -87,6 +90,7 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   closeBegin s _ _ _ same _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
   reopenBegin s _ _ _ _ same _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   bareBegin s _ _ _ same _ _ := by rw [signal_journal]; exact same
+  jobBegin s _ _ same _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
 
 /-- Subscriptions' operations keep whatever holds of the draft. -/
 theorem subscriptionsOps_draft (program : Program) (keeps : Draft → Prop) :

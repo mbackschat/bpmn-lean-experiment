@@ -45,9 +45,11 @@ of `State.allTokens` that keep it busy (`Laws.State.tokensOf_mem`), with no pass
 def tokensOf (state : State) (scope : ScopeOccurrenceId) : List Token :=
   (state.tokensIn.getD scope ∅).keys.filterMap (state.queuedTokens[·]?) ++ state.batchTokens.filter (·.busyScope == scope)
 
-/-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. -/
+/-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments: the item
+under its key, one lookup and one write (DC21), which is the item naming `id` wherever every item sits under its own
+identifier (`Laws.State.rekindItem_map`). -/
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
-  { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item }
+  { state with openItems := state.openItems.modify id fun item => { item with kind } }
 
 /-- Park `waiting` at its join, under its occurrence's key (`FeatureSlots.parkedMap`), reported under the issuer with the
 entry it replaces (`FeatureSlots.parkedBy`). A join parks an occurrence parked nowhere yet (`Feature.Flow.join`); one
@@ -100,24 +102,29 @@ def putHeld (state : State) (occurrence : Occurrence) : State :=
       reporting := state.reachReported ((Held.reach { occurrence := occurrence.id, scope := occurrence.scope } ++
         (state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }).map (·.1)) }
 
-/-- The retained compensation records replaced by `kept`, a sublist of them, followed by `added`, the runs kept; the
-mark counts the trailing records the closure may have written, for the commit's renaming. -/
-def retain (state : State) (kept added : List Compensable) : State :=
+/-- The retained compensation records without the ones keyed `taken`, with `added` under their completions, the runs
+kept; the mark names the records the closure wrote, for the commit's renaming. -/
+def retain (state : State) (taken : List Issue) (added : List Compensable) : State :=
   let compensation := state.slots.compensation
+  let retained := (compensation.retained.without taken).adding (·.completion) id added
   { state with slots := { state.slots with compensation := { compensation with
-      retained := kept ++ added, touchedRetained := min kept.length compensation.touchedRetained + added.length } } }
+      retained
+      retainedIn := retainedReindex compensation.retainedIn compensation.retained retained (taken ++ added.map (·.completion))
+      touchedRetained := (compensation.touchedRetained.without taken).adding (·.completion) (fun _ => ()) added } } }
 
 /-- `run` in place of the compensation run under its key (`Compensations.putRun`). -/
 def storeRun (state : State) (run : CompensationRun) : State :=
   { state with slots := { state.slots with compensation := state.slots.compensation.putRun run }
                reporting := state.reachReported (state.slots.compensation.putReach run) }
 
-/-- A new compensation run `run`, which took its records out of the retained ones, leaving `kept`, a sublist of them,
-with the mark of their trailing records the closure may have written. -/
-def startRun (state : State) (kept : List Compensable) (run : CompensationRun) : State :=
+/-- A new compensation run `run`, which took its records out of the retained ones, each by its key. -/
+def startRun (state : State) (run : CompensationRun) : State :=
   { state with slots := { state.slots with
       compensation := { state.slots.compensation.putRun run with
-        retained := kept, touchedRetained := min kept.length state.slots.compensation.touchedRetained } }
+        retained := state.slots.compensation.retained.without run.pending.keys
+        retainedIn := retainedReindex state.slots.compensation.retainedIn state.slots.compensation.retained
+          (state.slots.compensation.retained.without run.pending.keys) run.pending.keys
+        touchedRetained := state.slots.compensation.touchedRetained.without run.pending.keys } }
                reporting := state.reachReported (state.slots.compensation.putReach run) }
 
 /-- The compensation run of key `key` gone. -/

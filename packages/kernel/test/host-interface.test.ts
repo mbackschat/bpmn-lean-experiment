@@ -14,6 +14,8 @@ import {
   definitionCapabilities,
   hostRequirements,
   hostViewJson,
+  publishedNames,
+  publishedReferences,
   refusesSignalVariables,
   rootStarts,
   step,
@@ -24,6 +26,7 @@ import {
   activity,
   append,
   base,
+  boundary,
   callWork,
   catchEvent,
   channel,
@@ -36,12 +39,19 @@ import {
   duration,
   end,
   flow,
+  loop,
   message,
+  model,
+  qName,
   receiveWork,
   replace,
   serviceWork,
   signal,
+  signalThrow,
   start,
+  task,
+  text,
+  throwing,
   userWork,
   variable,
   withFlows,
@@ -91,7 +101,7 @@ test("each waiting kind asks the host for exactly the service that serves it and
   // The called process `Called` carries a start, one Manual Task and an End, so the call is the program's only wait.
   const called = { ...withFlows(append(base(), start("CS"), activity("CT", "manual", { incoming: [], outgoing: [] }), end("CE")),
     flow("cs", "CS", "CT"), flow("ce", "CT", "CE")),
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [] }] };
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
   assert.deepEqual(waitingOn(catchEvent("T", duration("PT1M"))), serves({ timers: true }, null));
   assert.deepEqual(waitingOn(catchEvent("T", message(channel()))), serves({ messages: true }, null));
   assert.deepEqual(waitingOn(activity("T", receiveWork(channel()))), serves({ messages: true }, null));
@@ -102,7 +112,7 @@ test("each waiting kind asks the host for exactly the service that serves it and
 
 test("a bound Message throw needs the host to serve effects, as a Service Task does, and an unbound one does not", () => {
   const throwing = (binding: Json | null): Program => admitted(withOptions(
-    replace(base(), "E", end("E", { message: { payload: { binding, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } })),
+    replace(base(), "E", end("E", { message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } })),
     { messageThrowForms: "cibForms" }));
   assert.deepEqual(hostRequirements(throwing({ protocol: "urn:p", operation: "urn:send" })), serves({ effects: true }, null));
   assert.deepEqual(hostRequirements(throwing(null)), serves({}, 0));
@@ -113,6 +123,7 @@ test("a Timer start offers the duration the kernel resolves from its schedule", 
   assert.deepEqual(definitionCapabilities(program), {
     starts: [{ startEventId: "S", trigger: { kind: "timer" }, schedule: { durationMs: 90_000 } }],
     correlatedChannels: [],
+    jobDefinitions: [{ elementId: "S", subject: "element", kind: "timer" }],
     relations: program.options.relations,
   });
 });
@@ -170,6 +181,7 @@ test("a correlated catch publishes its channel, its element and the criteria the
       channel: { kind: "operationMessage", interfaceId: "I", interfaceOperationId: "O", messageId: "M" },
       catches: [{ elementId: "T", criteria: [{ key: "OrderKey", value: { variable: { name: "orderId" } } }] }],
     }],
+    jobDefinitions: [],
     relations: program.options.relations,
   });
 });
@@ -197,6 +209,30 @@ test("rootStarts pairs each root start's public identifier with its own, which a
   assert.deepEqual(rootStarts(admitted(base())), [["S", "S"]]);
 });
 
+// One program per profile: a Message catch, a namespaced and an evaluated Signal catch, and a Signal throw.
+const namedSignals = (signalNames: "addresses" | "identifier"): Program => {
+  const namespaced = { signal: { payload: { signalRef: qName("Ns", "urn:signals"), name: text("N") } } };
+  const evaluated = { signal: { payload: { signalRef: qName("Late"), name: computed(variable("x")) } } };
+  const catches = signalNames === "addresses" ? [catchEvent("C", namespaced), catchEvent("D", evaluated)] : [catchEvent("C", namespaced), catchEvent("D", { signal: { payload: { signalRef: qName("Late"), name: null } } })];
+  return admitted(withOptions(model([
+    start("S"), ...catches, catchEvent("M", message(channel())), throwing("X", signalThrow), end("E"),
+  ], [flow("f1", "S", "C"), flow("f2", "C", "D"), flow("f3", "D", "M"), flow("f4", "M", "X"), flow("f5", "X", "E")])(base()),
+  { signalNames, evaluator: "juel", branchSchedule: "declarationDepthFirst", signalPayload: "variables" }));
+};
+
+test("publishedReferences lists the Message channel and Signal identifiers the program's subscriptions and throws publish", () => {
+  assert.deepEqual(publishedReferences(namedSignals("addresses")), ["Ns", "Late", "M", "I", "O", "Sig"]);
+});
+
+test("publishedNames lists literal Message names and, under addresses, literal Signal names but no namespace", () => {
+  // The evaluated name is absent: it is bounded where it is evaluated.
+  assert.deepEqual(publishedNames(namedSignals("addresses")), ["N", "M", "S"]);
+});
+
+test("publishedNames lists a Signal reference's namespace under identifier, where the qualified address publishes it, and no Signal name", () => {
+  assert.deepEqual(publishedNames(namedSignals("identifier")), ["urn:signals", "M"]);
+});
+
 test("an instance refuses Signal variables exactly when its program carries no Signal payload", () => {
   assert.equal(refusesSignalVariables(admitted(withOptions(base(), { signalPayload: "none" }))), true);
   assert.equal(refusesSignalVariables(admitted(withOptions(base(), { signalPayload: "variables", evaluator: "juel" }))), false);
@@ -206,8 +242,9 @@ test("an incident command naming another generation than the open incident's is 
   const program = admitted(withOptions(replace(base(), "T", activity("T", serviceWork())),
     { technicalFailure: "incident", incidentProcessCancellation: true }));
   const occurrence = { processInstanceId: "Instance_1", elementId: "T", activation: 1 };
-  const failed = committed(run(program, committed(run(program, null, begin())),
-    { kind: "effectResult", commandId: "fail", occurrence, outcome: { kind: "technicalFailure" } }));
+  // The effect's job runs three times before its incident opens.
+  const failure: Json = { kind: "effectResult", commandId: "fail", occurrence, outcome: { kind: "technicalFailure" } };
+  const failed = [1, 2, 3].reduce((state) => committed(run(program, state, failure)), committed(run(program, null, begin())));
   const command = (kind: string, generation: number): Json => ({ kind: "command", commandId: kind, occurrence, action: { kind, generation } });
   for (const kind of ["retryIncident", "cancelIncidentProcess"]) {
     const stale = run(program, failed, command(kind, 2));
@@ -216,4 +253,24 @@ test("an incident command naming another generation than the open incident's is 
   }
   committed(run(program, failed, command("retryIncident", 1)));
   committed(run(program, failed, command("cancelIncidentProcess", 1)));
+});
+
+test("a looping element's asyncBefore job definition is its Multi-Instance body's", () => {
+  const program = admitted(task(activity("T", userWork(), { asyncBefore: true, multiInstance: loop() }))(base()));
+  assert.deepEqual((definitionCapabilities(program) as Json).jobDefinitions, [
+    { elementId: "T", subject: "multiInstanceBody", kind: "asyncBefore" },
+  ]);
+});
+
+test("a definition publishes a job definition per asynchronous mark the kernel stands as a job and per Timer", () => {
+  const after = end("E2") as { event: { payload: Json } };
+  after.event.payload["incoming"] = ["f3"];
+  const program = admitted(withOptions(withFlows(task(activity("T", userWork(), {
+    asyncBefore: true, asyncAfter: true, boundaries: [boundary("B", duration("PT1M"), { outgoing: ["f3"] })],
+  }))(append(base(), after)), flow("f3", "B", "E2")), { branchSchedule: "declarationDepthFirst" }));
+  assert.deepEqual((definitionCapabilities(program) as Json).jobDefinitions, [
+    { elementId: "T", subject: "element", kind: "asyncBefore" },
+    { elementId: "T", subject: "element", kind: "asyncAfter" },
+    { elementId: "B", subject: "element", kind: "timer" },
+  ]);
 });

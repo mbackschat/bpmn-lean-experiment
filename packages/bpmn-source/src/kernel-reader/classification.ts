@@ -1,8 +1,9 @@
 /**
  * The classification of every standard property of every BPMN 2.0.2 element type (AD6, A1): each property an element
  * carries is consumed by the reader, inert (no effect at the observation boundary, one entry per group in
- * `docs/CIB-BPMN-RELATION-REGISTER.md`, named beside each `InertGroup`), checked against what the IL derives, retained
- * for the profile's inert table to decide, or refused, which is the default. Rows sit on the type declaring the
+ * `docs/CIB-BPMN-RELATION-REGISTER.md`, named beside each `InertGroup`), typing data under a cited `TypingContract`,
+ * checked against what the IL derives, retained for the profile's inert table to decide, or refused, which is the
+ * default. Rows sit on the type declaring the
  * property, a concrete type's row overriding its ancestors' where the reader reads the property only there;
  * `containment.ts` walks every element and applies them. Extension content is classified by the extension tracker, not
  * here.
@@ -28,6 +29,17 @@ export enum Check {
   Incidence = "incidence",
 }
 
+/**
+ * Why the reader may leave a typing property unread, each value the contract it cites: the property types or states data,
+ * which no reading of the kernel compares with a value.
+ */
+export enum TypingContract {
+  /** Non-operational in BPMN 2.0.2 §13.1, which a Process Execution Conformance implementation MAY ignore. */
+  NonOperational = "BPMN-2.0.2 §13.1",
+  /** ItemDefinition typing, which the kernel checks statically only. */
+  ItemDefinition = "CIB-LIM-0066",
+}
+
 export enum PropertyClassTag {
   Consumed = "consumed",
   Inert = "inert",
@@ -37,7 +49,7 @@ export enum PropertyClassTag {
   /**
    * Carried to admission as a retained item for the profile's inert table (AD1, AD6): a standard property pinned CIB
    * never reads whose BPMN meaning the IL has no field for, inert where a profile's relation lists it and refused
-   * elsewhere.
+   * elsewhere; one some readings carry is retained only where none did (`ReadContext.readStandard`).
    */
   Retained = "retained",
 }
@@ -47,12 +59,12 @@ export type PropertyClass =
   | { readonly tag: PropertyClassTag.Inert; readonly group: InertGroup }
   | { readonly tag: PropertyClassTag.Checked; readonly check: Check }
   | { readonly tag: PropertyClassTag.Refused }
-  | { readonly tag: PropertyClassTag.Typing }
+  | { readonly tag: PropertyClassTag.Typing; readonly contract: TypingContract }
   | { readonly tag: PropertyClassTag.Retained };
 
 const consumed: PropertyClass = { tag: PropertyClassTag.Consumed };
 const refused: PropertyClass = { tag: PropertyClassTag.Refused };
-const typing: PropertyClass = { tag: PropertyClassTag.Typing };
+const typing = (contract: TypingContract): PropertyClass => ({ tag: PropertyClassTag.Typing, contract });
 const retained: PropertyClass = { tag: PropertyClassTag.Retained };
 const inert = (group: InertGroup): PropertyClass => ({ tag: PropertyClassTag.Inert, group });
 const checked = (check: Check): PropertyClass => ({ tag: PropertyClassTag.Checked, check });
@@ -95,7 +107,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["BoundaryEvent.id", consumed],
   ["BusinessRuleTask.extensionElements", consumed],
   ["BusinessRuleTask.id", consumed],
-  ["BusinessRuleTask.implementation", consumed],
+  ["BusinessRuleTask.implementation", retained],
   ["CallActivity.calledElement", consumed],
   ["CallActivity.extensionElements", consumed],
   ["CallActivity.id", consumed],
@@ -191,36 +203,36 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["DataAssociation.sourceRef", consumed],
   ["DataAssociation.targetRef", consumed],
   ["DataAssociation.transformation", consumed],
-  ["DataInput.dataState", typing],
+  ["DataInput.dataState", typing(TypingContract.NonOperational)],
   ["DataInput.id", consumed],
   ["DataInput.isCollection", consumed],
   ["DataInput.itemSubjectRef", consumed],
   ["DataInput.name", consumed],
-  ["DataObject.dataState", typing],
+  ["DataObject.dataState", typing(TypingContract.NonOperational)],
   ["DataObject.id", consumed],
   ["DataObject.isCollection", consumed],
   ["DataObject.itemSubjectRef", consumed],
   ["DataObject.name", consumed],
   ["DataObjectReference.dataObjectRef", consumed],
-  ["DataObjectReference.dataState", typing],
+  ["DataObjectReference.dataState", typing(TypingContract.NonOperational)],
   ["DataObjectReference.id", consumed],
-  ["DataObjectReference.itemSubjectRef", typing],
+  ["DataObjectReference.itemSubjectRef", typing(TypingContract.ItemDefinition)],
   ["DataObjectReference.name", consumed],
-  ["DataOutput.dataState", typing],
+  ["DataOutput.dataState", typing(TypingContract.NonOperational)],
   ["DataOutput.id", consumed],
   ["DataOutput.isCollection", consumed],
   ["DataOutput.itemSubjectRef", consumed],
   ["DataOutput.name", consumed],
   ["DataState.name", inert(InertGroup.Name)],
   ["DataStore.capacity", refused],
-  ["DataStore.dataState", typing],
+  ["DataStore.dataState", typing(TypingContract.NonOperational)],
   ["DataStore.isUnlimited", inert(InertGroup.DataStore)],
-  ["DataStore.itemSubjectRef", typing],
+  ["DataStore.itemSubjectRef", typing(TypingContract.ItemDefinition)],
   ["DataStore.name", inert(InertGroup.Name)],
-  ["DataStoreReference.dataState", typing],
-  ["DataStoreReference.dataStoreRef", refused],
+  ["DataStoreReference.dataState", typing(TypingContract.NonOperational)],
+  ["DataStoreReference.dataStoreRef", consumed],
   ["DataStoreReference.id", consumed],
-  ["DataStoreReference.itemSubjectRef", typing],
+  ["DataStoreReference.itemSubjectRef", typing(TypingContract.ItemDefinition)],
   ["DataStoreReference.name", consumed],
   ["Definitions.diagrams", inert(InertGroup.Definitions)],
   ["Definitions.exporter", inert(InertGroup.Definitions)],
@@ -241,12 +253,12 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["EndEvent.id", consumed],
   ["Error.errorCode", consumed],
   ["Error.name", inert(InertGroup.Name)],
-  ["Error.structureRef", typing],
+  ["Error.structureRef", typing(TypingContract.ItemDefinition)],
   ["ErrorEventDefinition.errorRef", consumed],
   ["ErrorEventDefinition.extensionElements", consumed],
   ["Escalation.escalationCode", consumed],
   ["Escalation.name", inert(InertGroup.Name)],
-  ["Escalation.structureRef", typing],
+  ["Escalation.structureRef", typing(TypingContract.ItemDefinition)],
   ["EscalationEventDefinition.escalationRef", consumed],
   ["EscalationEventDefinition.extensionElements", consumed],
   ["Event.properties", refused],
@@ -321,13 +333,13 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["IntermediateCatchEvent.id", consumed],
   ["IntermediateThrowEvent.extensionElements", consumed],
   ["IntermediateThrowEvent.id", consumed],
-  ["ItemAwareElement.dataState", typing],
-  ["ItemAwareElement.itemSubjectRef", typing],
+  ["ItemAwareElement.dataState", typing(TypingContract.NonOperational)],
+  ["ItemAwareElement.itemSubjectRef", typing(TypingContract.ItemDefinition)],
   ["ItemDefinition.id", consumed],
-  ["ItemDefinition.import", typing],
+  ["ItemDefinition.import", typing(TypingContract.ItemDefinition)],
   ["ItemDefinition.isCollection", consumed],
-  ["ItemDefinition.itemKind", typing],
-  ["ItemDefinition.structureRef", typing],
+  ["ItemDefinition.itemKind", typing(TypingContract.ItemDefinition)],
+  ["ItemDefinition.structureRef", typing(TypingContract.ItemDefinition)],
   ["Lane.childLaneSet", inert(InertGroup.Lanes)],
   ["Lane.documentation", inert(InertGroup.Lanes)],
   ["Lane.extensionElements", inert(InertGroup.Lanes)],
@@ -352,7 +364,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["Message.name", consumed],
   ["MessageEventDefinition.extensionElements", consumed],
   ["MessageEventDefinition.messageRef", consumed],
-  ["MessageEventDefinition.operationRef", consumed],
+  ["MessageEventDefinition.operationRef", retained],
   ["MessageFlow.documentation", inert(InertGroup.Documentation)],
   ["MessageFlow.extensionElements", consumed],
   ["MessageFlow.id", inert(InertGroup.Collaboration)],
@@ -377,13 +389,13 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["MultiInstanceLoopCharacteristics.noneBehaviorEventRef", consumed],
   ["MultiInstanceLoopCharacteristics.oneBehaviorEventRef", consumed],
   ["MultiInstanceLoopCharacteristics.outputDataItem", consumed],
-  ["Operation.errorRef", refused],
+  ["Operation.errorRef", retained],
   ["Operation.extensionElements", consumed],
   ["Operation.id", consumed],
   ["Operation.implementationRef", refused],
-  ["Operation.inMessageRef", typing],
+  ["Operation.inMessageRef", consumed],
   ["Operation.name", inert(InertGroup.Name)],
-  ["Operation.outMessageRef", typing],
+  ["Operation.outMessageRef", typing(TypingContract.ItemDefinition)],
   ["OutputSet.dataOutputRefs", checked(Check.DataSets)],
   ["OutputSet.extensionElements", consumed],
   ["OutputSet.id", inert(InertGroup.Identity)],
@@ -437,7 +449,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["Process.properties", consumed],
   ["Process.resources", refused],
   ["Process.supports", refused],
-  ["Property.dataState", typing],
+  ["Property.dataState", typing(TypingContract.NonOperational)],
   ["Property.id", consumed],
   ["Property.itemSubjectRef", consumed],
   ["Property.name", consumed],
@@ -447,7 +459,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["ReceiveTask.instantiate", consumed],
   ["ReceiveTask.ioSpecification", consumed],
   ["ReceiveTask.messageRef", consumed],
-  ["ReceiveTask.operationRef", consumed],
+  ["ReceiveTask.operationRef", retained],
   ["Relationship.direction", refused],
   ["Relationship.source", refused],
   ["Relationship.target", refused],
@@ -472,7 +484,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["SendTask.id", consumed],
   ["SendTask.implementation", consumed],
   ["SendTask.messageRef", consumed],
-  ["SendTask.operationRef", consumed],
+  ["SendTask.operationRef", retained],
   ["SequenceFlow.conditionExpression", consumed],
   ["SequenceFlow.extensionElements", consumed],
   ["SequenceFlow.id", consumed],
@@ -482,10 +494,10 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["ServiceTask.extensionElements", consumed],
   ["ServiceTask.id", consumed],
   ["ServiceTask.implementation", consumed],
-  ["ServiceTask.operationRef", consumed],
+  ["ServiceTask.operationRef", retained],
   ["Signal.id", consumed],
   ["Signal.name", consumed],
-  ["Signal.structureRef", typing],
+  ["Signal.structureRef", typing(TypingContract.ItemDefinition)],
   ["SignalEventDefinition.extensionElements", consumed],
   ["SignalEventDefinition.signalRef", consumed],
   ["StandardLoopCharacteristics.extensionElements", consumed],

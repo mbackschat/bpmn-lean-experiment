@@ -16,6 +16,7 @@ import {
 import type { HostConfig } from "./host-contract.js";
 import {
   deploymentWorkflowId,
+  keyShardWorkflowId,
   populationCommandDigest,
   populationCommandUpdateId,
   populationIngressWorkflowId,
@@ -31,12 +32,13 @@ import {
   type RegisteredDeployment,
 } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
+import { keyShardOf } from "./population-keys.js";
 import type { PopulationHost } from "./process-port.js";
 import {
   deploymentProgramQuery,
+  keyShardRequestQuery,
   populationBacklogQuery,
   populationCommandUpdate,
-  populationDeploymentQuery,
   populationDeploymentsQuery,
   populationResultQuery,
   registerDeploymentUpdate,
@@ -61,7 +63,8 @@ async function refusing<T>(call: () => Promise<T>): Promise<T | PopulationRefusa
 export class PopulationClient implements PopulationHost {
   /**
    * `config` is the configuration of the chains the ingress starts for the population's receivers; `rolloverEvents`
-   * forces the ingress to continue as new, for tests.
+   * forces the ingress to continue as new, `continuationBytes` lowers its continuation bound and `historyBytes` its
+   * Event History byte budget, for tests.
    */
   constructor(
     private readonly client: Client,
@@ -69,6 +72,8 @@ export class PopulationClient implements PopulationHost {
     readonly population: string,
     private readonly config: HostConfig,
     private readonly rolloverEvents: number | null = null,
+    private readonly continuationBytes: number | null = null,
+    private readonly historyBytes: number | null = null,
     private readonly pollMs = 200,
   ) {}
 
@@ -78,10 +83,15 @@ export class PopulationClient implements PopulationHost {
     }));
   }
 
-  /** The answer a deployment request received, `null` when it was never registered or no ingress runs. */
+  /**
+   * The answer a deployment request received, which its key shard records, `null` when it was never registered or its
+   * shard never started.
+   */
   async deployment(deploymentRequestId: string): Promise<DeploymentAnswer | null> {
     try {
-      return await this.ingress().query(populationDeploymentQuery, deploymentRequestId);
+      const read = await this.client.workflow.getHandle(keyShardWorkflowId(this.population, keyShardOf("request", deploymentRequestId)))
+        .query(keyShardRequestQuery, deploymentRequestId);
+      return read?.answer ?? null;
     } catch (error) {
       if (error instanceof WorkflowNotFoundError) return null;
       throw error;
@@ -134,7 +144,6 @@ export class PopulationClient implements PopulationHost {
     }
   }
 
-  /** How many commands and hand-offs the ingress has queued or in flight. */
   backlog(): Promise<number> {
     return this.ingress().query(populationBacklogQuery);
   }
@@ -148,7 +157,10 @@ export class PopulationClient implements PopulationHost {
       workflowId: populationIngressWorkflowId(this.population),
       taskQueue: this.taskQueue,
       workflowIdConflictPolicy: "USE_EXISTING",
-      args: [{ population: this.population, config: this.config, rolloverEvents: this.rolloverEvents, carried: null }],
+      args: [{
+        population: this.population, config: this.config, rolloverEvents: this.rolloverEvents,
+        continuationBytes: this.continuationBytes, historyBytes: this.historyBytes, carried: null,
+      }],
     });
   }
 }

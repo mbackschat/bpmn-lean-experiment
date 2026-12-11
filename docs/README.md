@@ -27,6 +27,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 | [REWRITE-2-PROPOSAL.md](REWRITE-2-PROPOSAL.md) | Owner and the root; the rewrite-2 preparation: every costly topic to the goal with verified evidence, unmeasured estimates, reuse and document verdicts and pending decisions |
 | [PRACTICAL-CIB7-COVERAGE-TARGET.md](PRACTICAL-CIB7-COVERAGE-TARGET.md) | Owner and contributors; the accepted milestone toward Product 2: per row its outcome with decisive acceptance, prerequisites and state |
 | [THIRD-PARTY-MODEL-CENSUS-LEDGER.md](THIRD-PARTY-MODEL-CENSUS-LEDGER.md) | Owner and the root; the goal's 109-model census: its pinned input, method and each model's classification at the last stage closure |
+| [shape-ledger/README.md](shape-ledger/README.md) | The root and stage S reviewers; the shape completeness ledger: every item of CIB's parser reads, persisted state, jobs and operations, public API and the BPMN schema, classified against the kernel's shape, with its guard |
 | [PROJECT-DESIGN.md](PROJECT-DESIGN.md) | Contributors and stakeholders; mission, layering, authority and assurance roles, scope and milestones |
 | [BPMN-CONFORMANCE-TARGET.md](BPMN-CONFORMANCE-TARGET.md) | Semantic contributors and stakeholders; the OMG conformance goal and the normative clauses it requires |
 | [BPMN-REQUIREMENT-LEDGER.md](BPMN-REQUIREMENT-LEDGER.md) | Semantic contributors and stakeholders; reviewed BPMN Process Execution requirements and their dispositions |
@@ -39,6 +40,7 @@ The sole documentation registry. Every maintained document under `docs/` is list
 |---|---|
 | [kernel/ARCHITECTURE-SPEC.md](kernel/ARCHITECTURE-SPEC.md) | Kernel contributors and reviewers; kernel design, contracts, Lean assurance lane, Temporal hosting, guardrails, review points and the definition of done for a row |
 | [kernel/IL-SPEC.md](kernel/IL-SPEC.md) | Kernel and boundary contributors; the kernel IL wire shape and the refusal-by-field rule for forward-compatible restrictions |
+| [kernel/CONFORMANCE-RISK-REGISTER.md](kernel/CONFORMANCE-RISK-REGISTER.md) | Root, kernel contributors and owner; rewrite-risk assessment of every BPMN 2.0.2 and CIB feature not explicitly out, its design and its placement before or after K5b |
 | [kernel/ROW-TRACEABILITY-MAP.md](kernel/ROW-TRACEABILITY-MAP.md) | Kernel contributors and reviewers; guard 21 data mapping every coverage row onto the kernel shape, with the rule basis of each kernel rule |
 | [kernel/KERNEL-STATUS-MAP.md](kernel/KERNEL-STATUS-MAP.md) | Owner, contributors and reviewers; per row what the kernel implements and what is absent, open proof lanes, assurance and adoption state |
 | [kernel/ENGINEERING-POLICY.md](kernel/ENGINEERING-POLICY.md) | Contributors and agents; review, verification, documentation, code style and setup procedure |

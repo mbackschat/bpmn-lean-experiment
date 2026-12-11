@@ -3,7 +3,7 @@
  * one typed detail per `OpenKind`, and `WaitView`, the uniform reading of an open wait. Part of `state.ts`, which
  * re-exports it.
  */
-import { assertNever, type QName, type TimerRecurrence, type Value } from "../il/types.js";
+import { assertNever, type FlowId, type QName, type TimerRecurrence, type Value } from "../il/types.js";
 
 export type Binding = readonly [string, Value];
 
@@ -97,9 +97,32 @@ export interface ConditionalWaitDetail {
 }
 
 /**
- * `retries` is the executions left once the Timer's job failed, as CIB counts a timer job's retries; nothing fills it.
+ * A Timer, which CIB fires in a job of its own (`TimerEntity` is a `JobEntity`), so a firing that fails fails that job
+ * (`step/jobs.ts#jobRun`): `retries` the executions left once one failed (`null` before the first failure, CIB's default
+ * of three then counting down, `setJobRetries` in `feature/subscriptions.ts`), `failures` its incidents, `suspension`
+ * whether its job is suspended, absent when active, as a job's (`suspensionOf`), and `cancellable` fixed when its incident
+ * opens, as a job's (`JobDetail`). A failed Timer stays this item, at its deadline,
+ * and its incident is read from it (`timerIncidentOpen`). A cycle's next occurrence is armed once per Timer
+ * (`followUp` in `feature/subscriptions.ts`): by its first failure, or else by its firing.
  */
-export interface TimerDetail { readonly deadlineMs: number; readonly recurrence: TimerRecurrence | null; readonly retries: number | null; }
+export interface TimerDetail {
+  readonly deadlineMs: number;
+  readonly recurrence: TimerRecurrence | null;
+  readonly retries: number | null;
+  readonly failures: number;
+  readonly suspension?: StoredSuspension;
+  /**
+   * The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), the decimal text of a
+   * Java `long`, absent until admission admits a priority (`job.priority`, S15).
+   */
+  readonly priority?: string;
+  readonly cancellable: boolean;
+}
+
+/** Lean's `TimerDetail.incidentOpen`: a failed Timer's incident is open while it has no retries left, as a job's is. */
+export function timerIncidentOpen(timer: TimerDetail): boolean {
+  return timer.retries === 0;
+}
 
 /** What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). */
 export interface SendDescriptor { readonly recipient: string | null; readonly correlation: readonly Binding[]; }
@@ -119,7 +142,11 @@ export interface Issuer {
  * `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. `issuer`
  * is the issuer of the unit that opened it (`ctxRecordedIssuer`), as CIB runs a synchronous delegate and its
  * continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it.
- * `retries` is the executions left once one failed, as CIB counts an external job's retries; nothing fills it.
+ * `retries` is the runs of the effect's job left once one failed, as CIB counts a job's retries, `null` before the first
+ * failure, when the job has the profile's `defaultJobRetries` or its retry cycle's (`effectResult` in `feature/work.ts`), and `dueMs`
+ * the time its next run is due once a retry cycle moved it (`failedRun`): the host starts that run no earlier, and a
+ * result before it is refused (`deliverEffectResult` in `step/inputs.ts`). `suspension` is whether its job or external task is suspended, as CIB keeps a suspension state on both
+ * (`JobEntity`, `ExternalTaskEntity`), absent when active (`suspensionOf`).
  */
 export interface EffectDetail {
   readonly protocol: string;
@@ -129,47 +156,101 @@ export interface EffectDetail {
   readonly send: SendDescriptor | null;
   readonly issuer: Issuer | null;
   readonly retries: number | null;
+  readonly dueMs: number | null;
+  readonly suspension?: StoredSuspension;
+  /**
+   * The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), the decimal text of a
+   * Java `long`, absent until admission admits a priority (`job.priority`, S15).
+   */
+  readonly priority?: string;
 }
 
 /**
- * The job of an `asyncBefore` continuation no effect stands for, which the kernel runs as an input of its own (AD8): due
- * at `dueMs`, with `retries` the executions left once one failed and `failures` its incidents. No feature opens a job
- * item until the job model's stage fills `Hooks.failJob`; the shape is here so that stage changes no state shape.
+ * Whether a process instance or a job is suspended: CIB excludes a suspended execution from Signal broadcast and Message
+ * correlation and acquires no suspended job (`EventSubscription.xml:144,155,170`, `DefaultCorrelationHandler.java:131`),
+ * so a population fan-out reads it. Every instance and job is `Active` until the owner scopes suspension's behaviour
+ * (O-S-2, recommended for P2); the shape is here so that scope changes no state shape.
+ */
+export enum SuspensionState {
+  Active = "active",
+  Suspended = "suspended",
+}
+
+/**
+ * The `suspension` member a state record stores: Lean's field is required, but here `Active` is the absent member, because
+ * the Temporal host stores committed state whole and an always-present member costs every record its bytes. Read it only
+ * through `suspensionOf`.
+ */
+export type StoredSuspension = Exclude<SuspensionState, SuspensionState.Active>;
+
+/** A record's suspension: absent is `Active`. */
+export function suspensionOf(record: { readonly suspension?: StoredSuspension }): SuspensionState {
+  return record.suspension ?? SuspensionState.Active;
+}
+
+/** Which side of its element a job stands on (Lean's `JobPhase`). */
+export enum JobPhaseTag { Before = "before", After = "after" }
+
+/**
+ * Lean's `JobPhase`: `Before` stands in place of an arrival by `incoming`, which its job input makes afresh; `After` stands
+ * once the element's occurrence completed, and its job input moves a fresh token on `flow`, one job per flow the
+ * completion left by (CIB-EXT-0027). Identifying data only: neither carries a request or a continuation.
+ */
+export type JobPhase =
+  | { readonly tag: JobPhaseTag.Before; readonly incoming: FlowId }
+  | { readonly tag: JobPhaseTag.After; readonly flow: FlowId };
+
+/**
+ * The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8): an
+ * open item on its element's job counter (`ActivationRole.Job`) standing at `phase`, due at `dueMs`, with `retries` the
+ * executions left once one failed (`null` before the first failure, CIB's default of three then counting down,
+ * `setJobRetries` in `feature/subscriptions.ts`), `failures` its incidents and `suspension` whether it is suspended
+ * (`suspensionOf`).
+ *
+ * A failed job stays this item: its incident is read from it (`jobIncidentOpen`), never an incident item, so the item
+ * keeps waiting for its trigger on its unbegun anchor. `cancellable` is fixed when its incident opens, as an effect
+ * incident's is (`IncidentDetail.cancellable`). `incidentHeld` is CIB's failed job whose retries an operator raised by job
+ * definition, which leaves its incident open (`setJobRetriesByJobDefinitionId`, `SetJobRetriesCmd` updates only the jobs'
+ * retries); `step/inputs.ts` admits no such command, so it is never set.
  */
 export interface JobDetail {
+  readonly phase: JobPhase;
   readonly dueMs: number;
   readonly retries: number | null;
   readonly failures: number;
+  readonly suspension?: StoredSuspension;
+  /**
+   * The priority CIB evaluates when it creates the job (`DefaultJobPriorityProvider.java:38-46`), the decimal text of a
+   * Java `long`, absent until admission admits a priority (`job.priority`, S15).
+   */
+  readonly priority?: string;
+  readonly cancellable: boolean;
+  readonly incidentHeld: boolean;
 }
 
 /**
- * A failed job no effect stands for, which the kernel runs as an input of its own (AD8): an asynchronous continuation's
- * (`JobDetail`), or a Timer's firing, which CIB runs as a job too (`TimerEntity` is a `JobEntity`; `timer-job-failure`).
- * No feature opens an incident of either until the job model's stage does; the shapes are here so that stage changes no
- * state shape.
+ * Lean's `JobDetail.incidentOpen`: whether a job's incident is open (owner decision 2026-12-09, K2 option d): CIB opens a
+ * failed job's incident when its retries reach zero and resolves it when they rise above zero (`JobEntity.java:319-329`),
+ * and an operator's raise by job definition holds it open (`incidentHeld`). The one reading of a job's incident.
  */
-export enum JobSubjectTag {
-  Continuation = "continuation",
-  Timer = "timer",
+export function jobIncidentOpen(job: JobDetail): boolean {
+  return job.retries === 0 || job.incidentHeld;
 }
 
-export type JobSubject =
-  | { readonly tag: JobSubjectTag.Continuation; readonly detail: JobDetail }
-  | { readonly tag: JobSubjectTag.Timer; readonly detail: TimerDetail };
-
-/** What an incident's failure belongs to: an effect, or a job the kernel runs itself. */
+/**
+ * What an incident item's failure belongs to: an effect. A failed job is no incident item but the job's own item, an
+ * asynchronous continuation's (`jobIncidentOpen`) or a Timer's (`timerIncidentOpen`).
+ */
 export enum IncidentSubjectTag {
   Effect = "effect",
-  Job = "job",
 }
 
-export type IncidentSubject =
-  | { readonly tag: IncidentSubjectTag.Effect; readonly detail: EffectDetail }
-  | { readonly tag: IncidentSubjectTag.Job; readonly job: JobSubject };
+export type IncidentSubject = { readonly tag: IncidentSubjectTag.Effect; readonly detail: EffectDetail };
 
 /**
  * `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's message
- * as its host reported it (`EffectOutcome` technical failure), CIB's incident message; nothing publishes it.
+ * as its host reported it (`EffectOutcome` technical failure), CIB's incident message, published as the incident's
+ * `cause` (`incidentFields` in `run.ts`) and cut to CIB's length by `cutCause` in `hooks.ts`.
  */
 export interface IncidentDetail {
   readonly subject: IncidentSubject;
@@ -232,6 +313,7 @@ export interface WaitView {
   readonly effect: EffectDetail | null;
   readonly incident: IncidentDetail | null;
   readonly job: JobDetail | null;
+  readonly timer: TimerDetail | null;
 }
 
 const emptyView: WaitView = {
@@ -249,6 +331,7 @@ const emptyView: WaitView = {
   effect: null,
   incident: null,
   job: null,
+  timer: null,
 };
 
 export function openKindView(kind: OpenKind): WaitView {
@@ -268,21 +351,51 @@ export function openKindView(kind: OpenKind): WaitView {
     case OpenKindTag.Signal:
       return { ...emptyView, input: InputTag.Deliver, signal: kind.detail, payload: kind.detail.payload };
     case OpenKindTag.Conditional: return { ...emptyView, input: null, conditional: kind.detail };
+    // A Timer whose incident is open publishes as a job's does, and no due time, so nothing fires it (R3).
     case OpenKindTag.Timer:
-      return {
-        ...emptyView,
-        input: InputTag.TimerFire,
-        published: ["timer", 2],
-        deadlineMs: kind.detail.deadlineMs,
-        recurrence: kind.detail.recurrence,
-      };
+      return timerIncidentOpen(kind.detail)
+        ? { ...emptyView, input: InputTag.Command, published: ["incident", 4], timer: kind.detail }
+        : {
+          ...emptyView,
+          input: InputTag.TimerFire,
+          published: ["timer", 2],
+          deadlineMs: kind.detail.deadlineMs,
+          recurrence: kind.detail.recurrence,
+          timer: kind.detail,
+        };
     case OpenKindTag.Effect:
       return { ...emptyView, input: InputTag.EffectResult, published: ["effect", 3], effect: kind.detail };
     case OpenKindTag.Incident:
       return { ...emptyView, input: InputTag.Command, published: ["incident", 4], incident: kind.detail };
-    // No `deadlineMs`: a Timer firing finds no job item until the job model's stage fills `Hooks.failJob` (AD8).
+    // No `deadlineMs`: a job is due on arrival. A job whose incident is open publishes as an incident, closed by an
+    // incident command, at an incident's place (R4), and no firing, as CIB acquires no job without retries (R3).
     case OpenKindTag.Job:
-      return { ...emptyView, input: InputTag.TimerFire, published: ["job", 5], job: kind.detail };
+      return jobIncidentOpen(kind.detail)
+        ? { ...emptyView, input: InputTag.Command, published: ["incident", 4], job: kind.detail }
+        : { ...emptyView, input: InputTag.TimerFire, published: ["job", 5], job: kind.detail };
   }
   return assertNever(kind);
+}
+
+/**
+ * Lean's `WaitView.jobSuspension?`: the suspension state of the job a wait stands for, `null` for a wait no job stands
+ * for: an asynchronous continuation's, a Timer's, an effect's, or the failed effect's an incident item holds, since CIB
+ * suspends a job and an external task alike (`JobEntity`, `ExternalTaskEntity`). The one reading of a job's suspension;
+ * the suspension commands address a job through it.
+ */
+export function jobSuspension(view: WaitView): SuspensionState | null {
+  const held = view.job ?? view.timer ?? view.effect ?? view.incident?.subject.detail ?? null;
+  return held === null ? null : suspensionOf(held);
+}
+
+/**
+ * Lean's `WaitView.openIncident?`: the open incident a wait publishes and the incident commands address, as its
+ * generation and whether it publishes `cancelIncidentProcess`: an incident item's, or a job's or a Timer's whose incident
+ * is open (`jobIncidentOpen`, `timerIncidentOpen`). A generation counts the incidents of the failing work, an effect's, a
+ * job's or a Timer's (`failures`).
+ */
+export function openIncident(view: WaitView): readonly [number, boolean] | null {
+  if (view.incident !== null) return [view.incident.generation, view.incident.cancellable];
+  if (view.job !== null && jobIncidentOpen(view.job)) return [view.job.failures, view.job.cancellable];
+  return view.timer !== null && timerIncidentOpen(view.timer) ? [view.timer.failures, view.timer.cancellable] : null;
 }

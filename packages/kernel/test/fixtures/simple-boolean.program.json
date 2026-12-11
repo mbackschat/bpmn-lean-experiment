@@ -23,7 +23,9 @@
       "canonicalBytes": 16384,
       "textBytes": 1024,
       "instanceIdentityBytes": 1024,
-      "scriptAnswers": 64
+      "scriptAnswers": 64,
+      "closureSteps": 100000,
+      "closureWork": 10000000
     },
     "undeclaredWrite": "refused",
     "errorPathOutputs": "none",
@@ -85,6 +87,7 @@
     "initiator": "refused",
     "structuredParameters": "refused",
     "defaultRetryCycle": null,
+    "defaultJobRetries": 3,
     "inertExtensions": []
   },
   "elements": [
@@ -123,7 +126,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -158,7 +165,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -193,7 +204,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -228,7 +243,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -261,7 +280,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -320,7 +343,11 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "boundaries": []
+            "boundaries": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -379,7 +406,11 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "boundaries": []
+            "boundaries": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -438,7 +469,11 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "boundaries": []
+            "boundaries": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -515,7 +550,13 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
+  "scriptResources": [],
   "retainedExtensions": [],
   "declarations": [],
-  "deploymentFacts": []
+  "deploymentFacts": [],
+  "priorities": {
+    "job": null,
+    "task": null
+  },
+  "jobPriorityOverrides": []
 }

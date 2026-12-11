@@ -56,32 +56,34 @@ completes in its own iteration scope occurrence, which `MultiInstance.instanceCo
 instance's record goes to that occurrence's parent, the body's instance-holding `MultiInstanceRun.scope`, and a Task or
 Call instance retains none (`none`), since §13.5.5 compensates a Multi-Instance Activity "only once", by its body's
 record; a completed Multi-Instance Sub-Process body retains the group of its instance records without the handler,
-which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). -/
+which they carry (§10.7.2: compensation "individually triggers compensation for all instances"). A job's anchor retains
+none: it stands for no activity instance, and its element's own completion retained the record already. -/
 def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Option ElementId × ScopeOccurrenceId) :=
   let element := ctx.program.element? occurrence.element
   -- Admission admits at most one handler (`compensation.handlerCount`).
   let handler := (element.bind (·.envelope?)).bind (·.compensationHandlers.head?)
   let looping := ((element.bind (·.envelope?)).bind (·.multiInstance)).isSome
   let isScope := (element.bind (·.scope?)).isSome
-  if isInstance ctx occurrence state then
+  if occurrence.role.isJob then none
+  else if isInstance ctx occurrence state then
     if isScope then some (handler, ((state.scopeOf? occurrence.scope).bind (·.parent)).getD occurrence.scope)
     else none
   else if looping && isScope then some (none, occurrence.scope)
   else some (handler, occurrence.scope)
 
 /-- The order the readers of the retained records take them in, never their storage order (K12w census, KD1): under
-`declarationDepthFirst` by completion, the order §13.5.5 reads (I1), under `orderInvariant` by the subject's key, which
-no schedule changes. -/
+`declarationDepthFirst` by completion, the order §13.5.5 reads (I1), through the closure's position order (DC13), under
+`orderInvariant` by the subject's key, which no schedule changes. -/
 def retainedBefore (ctx : Ctx) (record other : Compensable) : Bool :=
   match ctx.program.options.branchSchedule with
-  | .declarationDepthFirst => record.completion ≤ other.completion
+  | .declarationDepthFirst => ctx.positionLe record.completion other.completion
   | .orderInvariant =>
     let name (key : OccurrenceKey) : OccurrenceName :=
-      { processInstanceId := key.processInstanceId, element := key.element, activation := key.activation }
+      { processInstanceId := key.processInstanceId, element := key.element, activation := key.activation, role := key.role }
     match compare (name record.occurrence) (name other.occurrence) with
     | .lt => true
     | .gt => false
-    | .eq => record.occurrence.role == .element || other.occurrence.role == .multiInstanceBody
+    | .eq => record.occurrence.role.isElement || other.occurrence.role.isBody
 
 /-- `Hooks.completed`, before the pipeline disposes of the owned scope: a completed Scope's inner records stay
 compensable (BPMN 2.0.2 §13.5.5). A Scope with a handler keeps them as the children its handler may trigger; one
@@ -97,16 +99,16 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
   | some (handler, target) =>
     let owned := ownedScope? ctx occurrence state
     let compensation := state.slots.compensation
-    let (inner, outer) := compensation.retained.partition fun record => owned.any (·.id == record.scope)
-    let inner := inner.mergeSort (retainedBefore ctx)
-    -- Moving no record leaves the retained list unwritten, so the commit renames none of it (`State.retain`'s mark).
+    let inner := ((owned.map fun scope => compensation.retainedWithin [scope.id]).getD []).mergeSort (retainedBefore ctx)
+    -- Moving no record leaves the retained records unwritten, so the commit renames none of them (`State.retain`'s mark).
     if handler.isNone && inner.isEmpty then .ok state else
     let body := ((ctx.program.element? occurrence.element).bind (·.envelope?)).any (·.multiInstance.isSome)
     let grouped := (ctx.program.options.implicitCompensation == .everySubProcess || body) && !inner.isEmpty
+    let taken := inner.map (·.completion)
     if handler.isNone && !grouped then
-      .ok (state.retain outer (inner.map fun record => { record with scope := target }))
+      .ok (state.retain taken (inner.map fun record => { record with scope := target }))
     else
-      let (state, completion) := state.takeCompletion
+      let (state, completion) := state.issuePosition
       let inside := handler.all fun handler =>
         ((ctx.program.element? handler).bind (·.header.parent)) == some occurrence.element
       let locals (scope : ScopeOccurrenceId) := state.variables.getD scope ∅
@@ -115,20 +117,23 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
       let snapshot := if inside then iteration.foldl (fun kept name value => kept.insertIfNew name value) own else ∅
       let record : Compensable :=
         { subject := occurrence.element, handler, scope := target, occurrence := state.keyOf occurrence, completion,
-          closure := state.completionBase, snapshot, children := inner.flatMap keptRecords }
-      .ok (state.retain outer [record])
+          closure := state.completionBase, rank := ctx.issueRank completion, snapshot, children := childRecords (inner.flatMap keptRecords) }
+      .ok (state.retain taken [record])
 
-/-- Whether `record` completed before `other` in the order §13.5.5 reads: under `BranchSchedule.orderInvariant` a record
-of an earlier closure first, and of one closure the one whose subject the other's structurally follows
-(`structurallyBefore`, DC15 (c), candidate (iii)), so no schedule changes it, and two records the structural order
-leaves unordered, one subject's included, have no order (I1 (d)); under `declarationDepthFirst` in the order they
-completed, as CIB numbers them. -/
-def completedBefore (program : Program) (record other : Compensable) : Bool :=
-  match program.options.branchSchedule with
-  | .orderInvariant =>
-    record.closure < other.closure ||
-      (record.closure == other.closure && structurallyBefore program record.subject other.subject)
-  | .declarationDepthFirst => record.completion < other.completion
+/-- Whether a completion's place in its closure's run order (`Compensable.rank`) comes strictly first. -/
+def rankBefore (rank other : Nat × Nat) : Bool :=
+  rank.1 < other.1 || (rank.1 == other.1 && rank.2 < other.2)
+
+/-- Whether `record` completed before `other` in the order §13.5.5 reads: a record of an earlier closure first; of one
+closure the one of the earlier place in the closure's run order (`rank`, DC13), which under `declarationDepthFirst` is
+the order they completed in, as CIB numbers them, and under `orderInvariant` ties; and of one place the one whose
+subject the other's structurally follows (`structurallyBefore`, DC15 (c), candidate (iii)), so under `orderInvariant`
+no schedule changes it, and two records the structural order leaves unordered, one subject's included, have no order
+(I1 (d)). The schedule's choice is `Ctx.issueRank`'s, made where the record is stamped; this order reads none. -/
+def completedBefore (ctx : Ctx) (record other : Compensable) : Bool :=
+  record.closure < other.closure || record.closure == other.closure &&
+    (rankBefore record.rank other.rank ||
+      record.rank == other.rank && structurallyBefore ctx.program record.subject other.subject)
 
 /-- `record`'s subject ran before `other`'s in a way §13.5.5 orders, so `other`'s handler completes before `record`'s
 starts: (b) a Sequence Flow path (`flowReaches`) leads from a boundary Event attached to `record`'s subject to
@@ -139,7 +144,7 @@ def precedes (ctx : Ctx) (record other : Compensable) : Bool :=
   let boundaries := (((ctx.program.element? record.subject).bind (·.envelope?)).map fun envelope =>
     envelope.boundaries.map (·.id)).getD []
   (record.subject != other.subject && flowReaches ctx.program boundaries other.subject) ||
-    (completedBefore ctx.program record other &&
+    (completedBefore ctx record other &&
       (record.subject == other.subject || flowReaches ctx.program [record.subject] other.subject ||
         (subjectData ctx.program other.subject).reads.meets (subjectData ctx.program record.subject).writes))
 
@@ -158,10 +163,12 @@ there: a nested group run has a context of its own. -/
 def isRun (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (run : CompensationRun) : Bool :=
   run.scope == scope && run.trigger == trigger
 
-/-- The completion numbers of `records` whose handler waits for two or more of the others (`precedes`): their start is
+/-- The completion positions of `records` whose handler waits for two or more of the others (`precedes`), each with its
+readiness ordinal, its place among them in `records`' order, the run's record order (`retainedBefore`): their start is
 readiness work under `BranchSchedule.orderInvariant` (DC30, `CompensationRun.joins`). -/
-def joinsOf (ctx : Ctx) (records : List Compensable) : List Nat :=
-  (records.filter fun record => 2 ≤ (records.filter (precedes ctx record ·)).length).map (·.completion)
+def joinsOf (ctx : Ctx) (records : List Compensable) : Records Nat :=
+  ((records.filter fun record => 2 ≤ (records.filter (precedes ctx record ·)).length).zipIdx).foldl
+    (fun joins (record, ordinal) => joins.insert record.completion ordinal) ∅
 
 /-- `state` with the handler context `context` no longer running in `owner`, the run holding it. -/
 def unhold (context : ScopeOccurrenceId) (owner : CompensationRun) (state : State) : State :=
@@ -175,21 +182,23 @@ def leaveContext (ctx : Ctx) (context : ScopeOccurrenceId) (owner : Compensation
 `BranchSchedule.orderInvariant` (DC30): each starts in a readiness unit of its own, keyed by its index in the joins,
 never in whichever handler's completion the closure ran last; none under `declarationDepthFirst`, where CIB starts it in
 the operation that ends its last predecessor. -/
-def newlyReady (ctx : Ctx) (run : CompensationRun) : List Nat :=
+def newlyReady (ctx : Ctx) (run : CompensationRun) : List Issue :=
   match ctx.program.options.branchSchedule with
   | .declarationDepthFirst => []
   | .orderInvariant =>
-    let remaining := run.pending ++ run.running.map (·.2)
-    (run.pending.filter fun record => run.joins.contains record.completion && !run.readied.contains record.completion &&
-      !remaining.any (precedes ctx record ·)).map (·.completion)
+    let remaining := run.pending.values ++ run.running.values
+    ((run.pending.values.filter fun record => run.joins.contains record.completion &&
+      !run.readied.contains record.completion && !remaining.any (precedes ctx record ·)).map (·.completion)).mergeSort
+      fun completion other => run.joins.getD completion 0 ≤ run.joins.getD other 0
 
 /-- `run` with the joins that may now start marked readied (`newlyReady`). -/
 def marked (ctx : Ctx) (run : CompensationRun) : CompensationRun :=
-  { run with readied := run.readied ++ newlyReady ctx run }
+  { run with readied := (newlyReady ctx run).foldl (fun readied completion => readied.insert completion ()) run.readied }
 
-/-- The readiness signal of the join of completion number `completion` in `run` (`newlyReady`). -/
-def joinReady (run : CompensationRun) (completion : Nat) : Signal :=
-  .compensationReady run.scope run.trigger (run.joins.idxOf completion)
+/-- The readiness signal of the join of completion position `completion` in `run` (`newlyReady`), at its readiness
+ordinal. -/
+def joinReady (run : CompensationRun) (completion : Issue) : Signal :=
+  .compensationReady run.scope run.trigger (run.joins.getD completion 0)
 
 /-- Under `BranchSchedule.orderInvariant`, the run holding the handler or group context `context` that leaving it ends:
 nothing else of it is pending or running, so its end, which lands in whichever of its handlers the closure completed
@@ -203,11 +212,11 @@ def ending? (ctx : Ctx) (context : ScopeOccurrenceId) (state : State) : Option C
   | .declarationDepthFirst => none
   | .orderInvariant =>
     (state.slots.compensation.holder? context).filter fun owner =>
-      owner.pending.isEmpty && (owner.running.filter (·.1 != context)).isEmpty
+      owner.pending.isEmpty && (owner.running.erase context).isEmpty
 
 /-- `context` left and its run's end queued as readiness work, the context held until then (`ending?`). -/
 def holdEnd (ctx : Ctx) (context : ScopeOccurrenceId) (owner : CompensationRun) (state : State) : State :=
-  (state.leaveScope ctx.positionLe context).signal (.compensationReady owner.scope owner.trigger owner.joins.length)
+  (state.leaveScope ctx.positionLe context).signal (.compensationReady owner.scope owner.trigger owner.joins.size)
 
 mutual
 
@@ -221,9 +230,10 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
     match record.handler with
     | none => do
       let (state, context) := state.enterScope record.subject scope record.snapshot.toList none
-      let pending := begunChildren record context
+      let pending := (begunChildren record context).mergeSort (retainedBefore ctx)
       let nested : CompensationRun :=
-        { trigger, scope := context, pending, leave := none, resume := some (.group context), joins := joinsOf ctx pending }
+        { trigger, scope := context, pending := recordsOf pending, leave := none, resume := some (.group context)
+          joins := joinsOf ctx pending }
       let state ← advance ctx context trigger (state.storeRun nested) fuel
       .ok (state, context)
     | some handler =>
@@ -235,7 +245,7 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
         else
           let (state, context) := state.enterScope handler scope record.snapshot.toList none
           let children := begunChildren record context
-          let state := state.retain state.slots.compensation.retained children
+          let state := state.retain [] children
           .ok (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope }),
             context)
 
@@ -255,9 +265,10 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
       | some run => .ok run
       | none => .error (.semanticFailure .invariant "compensation-run-missing")
     let run := marked ctx found
-    let remaining := run.pending ++ run.running.map (·.2)
-    let (ready, waiting) := run.pending.partition fun record =>
+    let remaining := run.pending.values ++ run.running.values
+    let startable (record : Compensable) : Bool :=
       !run.readied.contains record.completion && !remaining.any (precedes ctx record ·)
+    let ready := run.pending.values.filter startable
     if run.pending.isEmpty && run.running.isEmpty then
       let state := state.eraseRun { scope, trigger }
       let state := match run.leave with
@@ -277,12 +288,12 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
     else
       let ordered := ready.mergeSort fun left right =>
         position ctx left.subject < position ctx right.subject ||
-          (position ctx left.subject == position ctx right.subject && right.completion ≤ left.completion)
+          (position ctx left.subject == position ctx right.subject && ctx.positionLe right.completion left.completion)
       let (state, started) ← ordered.foldlM (fun (state, started) record => do
         let (state, context) ← beginHandler ctx run.trigger scope state record fuel
-        .ok (state, started ++ [(context, record)])) (state, [])
+        .ok (state, started.insert context record)) (state, run.running)
       -- A group's nested run joined the runs while its handlers began.
-      let state := state.storeRun { run with pending := waiting, running := run.running ++ started }
+      let state := state.storeRun { run with pending := run.pending.filter fun _ record => !startable record, running := started }
       .ok ((newlyReady ctx found).foldl (fun state completion => state.signal (joinReady run completion)) state)
 
 /-- The handler or group that ran in `context` is done: the context is left and the run holding it, found by that
@@ -322,10 +333,10 @@ def compensate (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option Elemen
     (leave : Option OccurrenceId) (resume : Option Resume) (state : State) : Outcome :=
   let compensation := state.slots.compensation
   let covered := visibleScopes ctx state scope
-  let (selected, kept) := compensation.retained.partition fun record =>
-    covered.contains record.scope && activity.all (· == record.subject)
-  let selected := selected.mergeSort (retainedBefore ctx)
-  advance ctx scope trigger (state.startRun kept { trigger, scope, pending := selected, leave, resume, joins := joinsOf ctx selected })
+  let selected := ((compensation.retainedWithin covered).filter fun record => activity.all (· == record.subject)).mergeSort
+    (retainedBefore ctx)
+  advance ctx scope trigger
+    (state.startRun { trigger, scope, pending := recordsOf selected, leave, resume, joins := joinsOf ctx selected })
     (runBound ctx scope)
 
 /-- `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
@@ -348,23 +359,23 @@ def ready (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (or
   match (state.slots.compensation.runMap[({ scope, trigger } : RunKey)]?).map (·.toRun { scope, trigger }) with
   | none => .ok state
   | some owner =>
-    match owner.joins[ordinal]? with
+    match owner.joins.foldl (fun found completion at_ => if at_ == ordinal then some completion else found) none with
     | some completion =>
-      match owner.pending.find? (·.completion == completion) with
+      match owner.pending[completion]? with
       | none => .error (.semanticFailure .invariant "compensation-join-missing")
       | some record =>
         if !owner.readied.contains completion then .error (.semanticFailure .invariant "compensation-join-unreadied")
         -- No handler joins a run once it began, so a readied join stays unblocked, which
         -- `Proofs.Compensation.readied_join_unblocked` proves of a registered state; the order law rests on this check.
-        else if (owner.pending ++ owner.running.map (·.2)).any (precedes ctx record ·) then
+        else if (owner.pending.values ++ owner.running.values).any (precedes ctx record ·) then
           .error (.semanticFailure .invariant "compensation-join-blocked")
         else do
           let (state, context) ← beginHandler ctx owner.trigger scope state record (runBound ctx scope)
           .ok (state.storeRun { owner with
-            pending := owner.pending.filter (·.completion != completion), running := owner.running ++ [(context, record)]
-            readied := owner.readied.filter (· != completion) })
+            pending := owner.pending.erase completion, running := owner.running.insert context record
+            readied := owner.readied.erase completion })
     | none =>
-      match owner.running with
+      match owner.running.toList with
       | [(context, _)] => advance ctx scope trigger (unhold context owner state) (runBound ctx scope)
       | _ => .error (.semanticFailure .invariant "compensation-end-unheld")
 
@@ -407,15 +418,20 @@ def failCompensation (_ : Ctx) (handler : ScopeOccurrenceId) (code : String) (me
   let element ← match context.element with
     | some element => .ok element
     | none => .error (.semanticFailure .invariant "compensation-handler-without-element")
-  let handlerActivation ←
-    if origin.element == element then .ok origin.activation
+  let (handlerActivation, handlerRole) ←
+    if origin.element == element then .ok (origin.activation, ActivationRole.element)
+    -- A pass over every occurrence, linear by necessity: the failure this queues ends the instance, whose clearing
+    -- removes every occurrence anyway (`Step.endInstance`).
     else match state.occurrences.find? (fun candidate => candidate.scope == handler && candidate.element == element) with
-      | some occurrence => .ok occurrence.activation
+      | some occurrence => .ok (occurrence.activation, occurrence.role)
       | none => .error (.semanticFailure .invariant "compensation-handler-not-started")
   let handlerInstance := state.instanceOf handler
   let failure : InstanceFailure :=
-    { code, message, occurrence := { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation }
-      related := [("trigger", run.trigger), ("handler", { processInstanceId := handlerInstance, element, activation := handlerActivation })] }
+    { code, message
+      occurrence := { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation
+                      role := .element }
+      related := [("trigger", run.trigger),
+        ("handler", { processInstanceId := handlerInstance, element, activation := handlerActivation, role := handlerRole })] }
   .ok (state.signal (.endInstance .failed (some failure)))
 
 end Kernel.Feature.Compensation

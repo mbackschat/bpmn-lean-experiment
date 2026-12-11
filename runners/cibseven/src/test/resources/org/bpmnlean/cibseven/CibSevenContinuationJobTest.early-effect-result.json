@@ -1,0 +1,67 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-early-effect-result",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "continuation-job-retry-cycle-effect",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/retry-cycle-effect.bpmn",
+    "sha256": "73eb93b5ce2becae92be9e54a32d7c9a2f4fe8db4a9f5b9a82346149d19fdcd0",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Charge_1",
+      "variables": []
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "charge-succeeds-1",
+      "occurrence": {
+        "processInstanceId": "Charge_1",
+        "elementId": "Charge",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": []
+      },
+      "at": 0
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "charge-succeeds-1-early",
+      "occurrence": {
+        "processInstanceId": "Charge_1",
+        "elementId": "Charge",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": []
+      },
+      "at": 30000
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.3.3",
+      "BPMN 2.0.2 \u00a713.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/util/ParseUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/DefaultFailedJobParseListener.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/calendar/DurationHelper.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/JobEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/SetJobRetriesCmd.java"
+    ]
+  }
+}

@@ -49,7 +49,9 @@ The DMN 1.3 reading copy is not yet in the external corpus ([SOURCES](../../SOUR
 | Two or more outputs each need a name, and names must be unique; a single output may be nameless. | `D/transform/DefaultDmnTransform.java:300-315` |
 | Input expressions, input entries and output entries are FEEL (`feel-scala` `1.19.3`) unless the legacy behaviour is enabled. An `expressionLanguage` on an element, or on `definitions` when it is not a FEEL namespace, switches that expression to another language. | `D/DefaultDmnEngineConfiguration.java:104-131`, `D/transform/DmnExpressionTransformHelper.java:58-78`, root `pom.xml:31` |
 | A `typeRef` name is matched ignoring case, and an unknown one converts nothing. A null value is never converted. A conversion failure is a `DmnEngineException`. | `D/type/DefaultDataTypeTransformerRegistry.java:41-61`, `D/type/DmnTypeDefinitionImpl.java:41-58` |
-| `string` is `String.valueOf` and never fails. `boolean` takes a Boolean, or the String `true` or `false` in any case. `integer` takes an integral Number within `int`, or a String through `Integer.parseInt` (an optional sign, Unicode decimal digits, no whitespace). | `D/type/StringDataTypeTransformer.java`, `D/type/BooleanDataTypeTransformer.java`, `D/type/IntegerDataTypeTransformer.java:32-44` |
+| `string` is `String.valueOf` and never fails. `boolean` takes a Boolean, or the String `true` or `false` in any case. `integer` takes an integral Number within `int`, or a String through `Integer.parseInt` (an optional sign, Unicode decimal digits, no whitespace), and gives a Java `Integer` whatever the source's class. | `D/type/StringDataTypeTransformer.java`, `D/type/BooleanDataTypeTransformer.java`, `D/type/IntegerDataTypeTransformer.java:32-39,46-60` |
+| A FEEL number evaluates to a Java `Long` when whole and within `long`, otherwise to a `Double` (feel-scala `1.19.3` `JavaValueMapper.unpackVal`, read as bytecode), so an output without a `typeRef`, or with an unknown one, keeps a whole number as a `Long`. | `engine-dmn/feel-scala/src/main/java/org/cibseven/bpm/dmn/feel/impl/scala/ScalaFeelEngine.java:122-135`, `D/type/DefaultTypeDefinition.java:29-31`, `D/type/IdentityDataTypeTransformer.java:31-33` |
+| COUNT gives an `Integer`. SUM, MIN and MAX give an `Integer` when every value is an `Integer`, SUM wrapping at 32 bits, and otherwise a `Long` or a `Double`. | `D/hitpolicy/CollectCountHitPolicyHandler.java:42`, `D/hitpolicy/AbstractCollectNumberHitPolicyHandler.java:92-118,129-132`, `D/hitpolicy/CollectSumHitPolicyHandler.java:38-44` |
 | DMN 1.1 to 1.5 namespaces are all accepted, and every resource is validated against its XSD at deployment. | `M/java/org/cibseven/bpm/model/dmn/impl/DmnModelConstants.java:22-37`, `M/java/org/cibseven/bpm/model/dmn/impl/DmnParser.java:56` |
 | A failure reaches `executeWithErrorPropagation`. DMN exceptions are `RuntimeException`s rather than `ProcessEngineException`s, and a mapper failure wraps its DMN cause. An Error catcher whose code names that Java class, or a superclass such as `java.lang.RuntimeException`, catches the failure (CIB-EXT-0029). Otherwise the failure fails the reaching command or job. | `E/bpmn/behavior/DmnBusinessRuleTaskActivityBehavior.java:53-68`, `E/bpmn/helper/BpmnExceptionHandler.java:57-63`, `E/bpmn/parser/ErrorEventDefinition.java:75-97` |
 
@@ -88,7 +90,8 @@ A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate at
   - `null` is allowed under every `typeRef`.
 - Each output entry is a non-blank literal:
   - a string, `true`, `false` or `null`;
-  - an integer number literal within Java `int`, and only when the output's `typeRef` is `integer` or `string`.
+  - an integer number literal within Java `int`, and only when the output's `typeRef` is `integer` or `string`;
+  - under `integer`, no negative number and no text that converts to one, and under `string` or no `typeRef`, no String over `Bounds.textBytes`, since the written value would lie outside the value domain (CIB-LIM-0140).
 
 Untyped inputs, untyped number outputs, decimal outputs, blank outputs and nameless outputs are refused. Their CIB results (identity conversion, `Long` or `Double` values, entries missing from the map, a `null` key) have no witness, and refusing them settles mismatched-kind tests statically.
 
@@ -152,6 +155,7 @@ So `not("a")` matches a null input, and `not(< 5)` does not. The witnesses fix b
   - `collectEntries` gives a `list` of values;
   - `resultList` gives a `list` of `map`s.
 - Entry order is not part of the comparison, because CIB's maps are unordered; the kernel writes a `map` in the Data domain's key order.
+- The written value lies in the [value domain](DATA-SEMANTICS-SPEC.md#values) under the program's bounds, as every variable value does. One beyond it, such as a `collectEntries` or `resultList` list of more matching rules than `Bounds.containerMembers`, is `unsupported` (`decision-result-outside-domain`), where CIB stores it ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)).
 - With a result variable, the value is written by the nearest-owner rule from the task's own scope, so a task-local input of that name holds it and ends with the task ([mappings](#mappings-on-a-decision-task)). Without a result variable nothing is written, because `decisionResult` is transient.
 - How the differential projects CIB's Java collections onto these kinds is the [witness README](../../../scenarios/open-rows/business-rule-hit-policies/README.md)'s observation boundary.
 
@@ -161,7 +165,7 @@ The kernel transcribes CIB's transformers for the values it can hold. Null is ne
 
 | `typeRef` | Converts | Fails | `unsupported` (dynamic) |
 |---|---|---|---|
-| `integer` | an `int` within Java `int`. A `decimal` whose value is integral and within `int`. A string that is ASCII and matches `[+-]?[0-9]+` within `int`. | any other string; a boolean; a non-integral or out-of-range number | `decision-conversion-text`: a string with a non-ASCII character, whose Unicode digits the kernel does not decide. `decision-conversion-range`: a `decimal` with more than 15 significant digits, which CIB converts through `double`. |
+| `integer` | to a Java `Integer`, whatever the source's class: an `int` within Java `int`. A `decimal` whose value is integral and within `int`. A string that is ASCII and matches `[+-]?[0-9]+` within `int`. | any other string; a boolean; a non-integral or out-of-range number | `decision-conversion-text`: a string with a non-ASCII character, whose Unicode digits the kernel does not decide. `decision-conversion-range`: a `decimal` with more than 15 significant digits, which CIB converts through `double`. |
 | `boolean` | a boolean; an ASCII string equal to `true` or `false` ignoring ASCII case | any other value | `decision-conversion-text`: a string with a non-ASCII character, which Java's `equalsIgnoreCase` folds (`ſ` as `s`). |
 | `string` | a string, unchanged; a boolean as `true`/`false`; an `int` as its decimal text | never | `decision-conversion-kind`: a `decimal`, list, map or `stringList`, whose Java text form the kernel does not decide. |
 
@@ -185,7 +189,7 @@ A decision failure takes the outcome the [expression semantics' stimulus table](
 | a command (Start, task completion, a delivered Message or Signal, a variable update) | the command rolls back | `rolledBack` (`decision-failed`), state as before the command |
 | an effect result | the job that completed the effect fails | `ContinuationFailure.incident` turns it into the effect's technical failure ([CIB-EXT-0026](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0026--a-continuation-failure-after-an-effect-result-fails-the-job)) |
 | a job continuation after an asynchronous boundary | the job fails, and the boundary's commit stands | `unsupported` (`async-boundary-failure`) |
-| a Timer firing | the timer job fails, retries, then raises an incident | `unsupported`, with the Timer code the expression semantics give |
+| a Timer firing | the timer job fails, retries, then raises an incident | `ContinuationFailure.incident` fails the Timer's job: the input commits with the Timer's retries one lower, and at zero its incident opens ([CIB-EXT-0013](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0013-failed-job-service-task-incident-and-retry), Timer jobs) |
 
 An Error catcher coded with a Java class name would catch the failure in CIB. That relation is [CIB-EXT-0029](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0029--a-technical-failure-is-caught-by-an-error-code-that-names-its-java-exception-class), which no profile selects, so such a model is outside the claim.
 
@@ -210,6 +214,7 @@ Every field outside the subset stays in the shape and is refused, so a later lev
 inductive TypeRef where
   | string | integer | boolean
   | double                                       -- carried for A3, refused `decision.typeRef`
+  | long | date                                  -- carried for a later level, refused `decision.typeRef`
   | foreign (name : String)                      -- refused `decision.typeRef`, also any other spelling
 inductive Comparison where
   | lt | le | gt | ge
@@ -263,9 +268,14 @@ structure DecisionTable where
   inputs : List DecisionInput
   outputs : List DecisionOutput
   rules : List DecisionRule
+structure LiteralDecision where                  -- refused `decision.literalExpression`
+  «variable» : Option DecisionOutput             -- the decision's `variable`; none is a CIB deployment error
+  language : Option String                       -- the expression's `expressionLanguage`
+  text : String
 inductive DecisionLogic where
   | table (value : DecisionTable)
-  | foreign (element : String)                   -- e.g. `literalExpression`; refused `decision.logic`
+  | literalExpression (value : LiteralDecision)
+  | foreign (element : String)                   -- `none`; refused `decision.logic`
 structure Decision where
   id : String
   logic : DecisionLogic
@@ -292,20 +302,24 @@ structure DecisionResource where
 | `reader.unknownAttributeValue` (existing) | an unknown `mapDecisionResult`, which is a deployment error in CIB |
 | `reader.unknownExtension` (existing) | `resultVariableName` |
 | `reader.unknownAttribute` (existing) | an attribute in a foreign namespace on a DMN element; an undeclared unprefixed one is a parser warning |
+| `reader.unknownElement` (existing) | a decision table's `variable`, which CIB reads only beside a literal expression |
 | `decision.namespace`, `decision.expressionLanguage` | a DMN namespace other than 1.3; any `expressionLanguage` other than FEEL 1.3 on `definitions` |
 | `decision.duplicateId` | one decision id in two carried resources |
-| `decision.logic`, `decision.requirements` | a decision that is not a table; information requirements |
+| `decision.logic`, `decision.requirements` | a decision with neither a table nor a literal expression; information requirements |
+| `decision.literalExpression` | a literal-expression decision, carried with its `variable`, language and text until a level admits it |
 | `decision.hitPolicy` | PRIORITY, OUTPUT ORDER, or an aggregator |
 | `decision.inputExpression`, `decision.inputType` | an input expression other than a bare name; an input without a `typeRef` |
-| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `boolean` |
+| `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `boolean`; the IL carries `double`, `long` and `date` for a later level |
 | `decision.outputName` | a nameless or duplicate output name |
 | `decision.feel` | an entry outside the grammar, or with an element-level language |
 | `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef` |
 | `decision.number` | a number literal outside the portable domain; a decimal output; a number output without a `typeRef`, or under `boolean` |
+| `decision.negativeInteger` | a negative number output, or an output text that converts to a negative number, under `integer`, until A3 admits negative Integers ([CIB-LIM-0140](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)) |
+| `decision.textTooLong` | a String output over `Bounds.textBytes` under `string` or without a `typeRef` (CIB-LIM-0140) |
 | `decision.blankOutput` | a blank output entry |
 | `decision.schema` | a violation of the DMN 1.3 XSD's required attributes or cardinalities within the declared types |
 | dynamic `decision-failed` | item 8 |
-| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-kind`, `decision-input-kind` (item 7) |
+| dynamic `unsupported` codes | `decision-conversion-text`, `decision-conversion-range`, `decision-conversion-kind`, `decision-input-kind` (item 7); `decision-result-outside-domain` (item 6, CIB-LIM-0140) |
 
 `activity.inputMappings`, `activity.outputMappings` and `activity.multiInstanceBody` keep refusing those envelope fields.
 
@@ -315,7 +329,7 @@ The DMN parser is a project-authored moddle package descriptor for the subset's 
 
 - It is passed as an extra package in the `BpmnModdle` constructor's `packages` argument, and a resource is read with `fromXML(xml, "dmn:Definitions")`.
 - This adds no import of `moddle` and no `package.json` change.
-- The descriptor also declares `literalExpression` and `informationRequirement`, so those reach their stable refusal codes.
+- The descriptor also declares `literalExpression`, a decision's `variable` and `informationRequirement`, so those reach their stable refusal codes.
 
 Every other DMN element or attribute is a parser warning, and every parser warning blocks admission. CIB also validates against the DMN 1.3 XSD at deployment. Within the declared types, the reader checks the XSD's required attributes and cardinalities for those types, and refuses a violation as `decision.schema`. A failure of a type outside the subset is already a warning.
 

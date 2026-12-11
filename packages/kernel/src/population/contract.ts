@@ -3,7 +3,7 @@
  * answers: deployments, stimuli, commands, their resolutions and the run's result
  * ([specification](../../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
  */
-import { assertNever, utf8ByteSize, type Program, type Value } from "../il/types.js";
+import { assertNever, utf8ByteSize, type JobDefinitionKey, type Program, type Value } from "../il/types.js";
 import type {
   Binding,
   CorrelationMatch,
@@ -15,6 +15,7 @@ import type {
   SignalAddress,
   State,
 } from "../state.js";
+import { type ActivationRole, activationRoleSpelled, spelledRole } from "../state.js";
 
 /** Lean's `Except String α`: a population refusal is a harness error with a stable code. */
 export type Refusable<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
@@ -77,6 +78,12 @@ export enum PublishMode {
 }
 
 /** A Message publication; `criteria` are read as the profile's `messageCorrelation` says. */
+/** How many receivers a publication correlates: exactly one, or every one it reaches (CIB's `correlateAll`). */
+export enum PublicationCardinality {
+  ExactlyOne = "exactlyOne",
+  All = "all",
+}
+
 export interface Publication {
   readonly commandId: string;
   readonly definition: DefinitionSelector | null;
@@ -88,6 +95,9 @@ export interface Publication {
   readonly mode: PublishMode;
   /** The publisher's issuing user (`Input.issuer`), which every delivery and start the publication causes carries. */
   readonly issuer: Issuer | null;
+  readonly localVariables: readonly Binding[];
+  readonly triggeredScopeVariables: readonly Binding[];
+  readonly cardinality: PublicationCardinality;
 }
 
 export enum ReceiverTag {
@@ -128,18 +138,43 @@ export interface TimerStart {
   readonly dueMs: number;
 }
 
+/**
+ * CIB's overriding priority of a deployment's job definition (`ManagementService.java:1102`, `:1132`, `:1150`):
+ * `priority` the decimal text of a Java `long`, `null` clearing the override, and `cascade` setting the definition's
+ * existing jobs' priority too. The population answers it `unsupported` (`jobPriorityOverrideCode`) until the kernel
+ * evaluates priorities (CIB-LIM-0173); the command fixes the shape a program's `jobPriorityOverrides` is written from.
+ */
+export interface JobPriorityOverrideCommand {
+  readonly commandId: string;
+  readonly deploymentId: number;
+  readonly definition: JobDefinitionKey;
+  readonly priority: string | null;
+  readonly cascade: boolean;
+}
+
+/**
+ * The population's answer to a job definition's overriding priority while priorities are refused, a function so the
+ * Temporal host's command view reads the code the route answers.
+ */
+export function jobPriorityOverrideCode(): string {
+  // dynamic-only(extension CIB-LIM-0173): a population command, which no admission sees
+  return "job-priority-override";
+}
+
 export enum CommandTag {
   Publish = "publish",
   Broadcast = "broadcast",
   EvaluateConditions = "evaluateConditions",
   TimerStart = "timerStart",
+  OverrideJobPriority = "overrideJobPriority",
 }
 
 export type Command =
   | { readonly tag: CommandTag.Publish; readonly publication: Publication }
   | { readonly tag: CommandTag.Broadcast; readonly broadcast: Broadcast }
   | { readonly tag: CommandTag.EvaluateConditions; readonly evaluation: ConditionEvaluation }
-  | { readonly tag: CommandTag.TimerStart; readonly timerStart: TimerStart };
+  | { readonly tag: CommandTag.TimerStart; readonly timerStart: TimerStart }
+  | { readonly tag: CommandTag.OverrideJobPriority; readonly command: JobPriorityOverrideCommand };
 
 export function commandIdOf(command: Command): string {
   switch (command.tag) {
@@ -151,6 +186,8 @@ export function commandIdOf(command: Command): string {
       return command.evaluation.commandId;
     case CommandTag.TimerStart:
       return command.timerStart.commandId;
+    case CommandTag.OverrideJobPriority:
+      return command.command.commandId;
   }
   return assertNever(command);
 }
@@ -237,6 +274,24 @@ export interface DeploymentResult {
   readonly outcome: DeploymentOutcome;
 }
 
+export enum WithdrawalOutcomeTag {
+  Withdrawn = "withdrawn",
+  Rejected = "rejected",
+  Unsupported = "unsupported",
+}
+
+/** What a withdrawal answers: the deployment withdrawn, or why it is refused. */
+export type WithdrawalOutcome =
+  | { readonly tag: WithdrawalOutcomeTag.Withdrawn }
+  | { readonly tag: WithdrawalOutcomeTag.Rejected; readonly code: string }
+  | { readonly tag: WithdrawalOutcomeTag.Unsupported; readonly code: string };
+
+export interface WithdrawalResult {
+  readonly deploymentId: number;
+  readonly atMs: number;
+  readonly outcome: WithdrawalOutcome;
+}
+
 export interface Instance {
   readonly deployment: Deployment;
   readonly state: State;
@@ -247,6 +302,7 @@ export enum StimulusTag {
   DeployRefused = "deployRefused",
   Input = "input",
   Command = "command",
+  Withdraw = "withdraw",
 }
 
 /**
@@ -276,7 +332,14 @@ export type Stimulus =
       readonly commandId: string;
       readonly input: Input;
     }
-  | { readonly tag: StimulusTag.Command; readonly command: Command; readonly atMs: number; readonly digest: string };
+  | { readonly tag: StimulusTag.Command; readonly command: Command; readonly atMs: number; readonly digest: string }
+  /**
+   * The withdrawal of the registered deployment `deploymentId` at `atMs`, CIB's deletion of a deployment
+   * (`RepositoryService#deleteDeployment`): the registry then restores the previous deployment of each key it was current
+   * for, with its Message, Signal and Conditional starts, a restored Timer start counting from `atMs`, and numbers later
+   * versions by the highest remaining one (`AbstractDefinitionDeployer.java:322-328`). Refused until P2 (`population.ts`).
+   */
+  | { readonly tag: StimulusTag.Withdraw; readonly deploymentId: number; readonly atMs: number };
 
 export interface Result {
   readonly deployments: readonly DeploymentResult[];
@@ -287,6 +350,8 @@ export interface Result {
   readonly inputFailures: readonly (readonly [string, RecordedFailure])[];
   /** The committed instance inputs whose intents reached a receiver, with the fan-out of those intents. */
   readonly inputCascades: readonly (readonly [string, readonly FanOutEntry[]])[];
+  /** Every withdrawal in scenario order. */
+  readonly withdrawals: readonly WithdrawalResult[];
 }
 
 /**
@@ -306,10 +371,17 @@ export function startedInstanceId(commandId: string, deploymentId: number, start
  * command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts):
  * `startedInstanceId`'s parts, then the throw's own occurrence `emitter` as one length-prefixed key
  * `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `calledInstanceId` writes an occurrence,
- * so two throws of one cascade never start the same instance.
+ * and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by absence, so
+ * two throws of one cascade never start the same instance.
  */
+/** The suffix a body's identity adds to an emitter's key in `cascadeInstanceId`. */
+function roleSuffix(role: ActivationRole): string {
+  const spelled = activationRoleSpelled(role);
+  return spelled === null ? "" : `:${spelled}`;
+}
+
 export function cascadeInstanceId(commandId: string, deploymentId: number, startEvent: string, emitter: OccurrenceRef): string {
   const key = `${utf8ByteSize(emitter.processInstanceId)}:${emitter.processInstanceId}:` +
-    `${utf8ByteSize(emitter.element)}:${emitter.element}:${emitter.activation}`;
+    `${utf8ByteSize(emitter.element)}:${emitter.element}:${emitter.activation}${roleSuffix(spelledRole(emitter))}`;
   return `${startedInstanceId(commandId, deploymentId, startEvent)}:${utf8ByteSize(key)}:${key}`;
 }

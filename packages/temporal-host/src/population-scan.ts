@@ -1,0 +1,171 @@
+/**
+ * A population scan's answer in pages ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)).
+ * A scan lists the answers of every chain a registry lookup finds and of every deployment it names; at the registration
+ * count with identities at the kernel's bound that is about 20 MB, past Temporal's 2 MB payload limit for one Activity
+ * result. The scan Activity answers a page at a time from a cursor, and the ingress joins the pages before its driver
+ * reads the answer, so the driver decides over the whole answer as before.
+ */
+import { canonicalBytes } from "./capacity.js";
+import type { Answer, ChainSignals } from "./population.js";
+import type { JsonValue, MessageScan, Wire } from "./port.js";
+import { expandStrings, internStrings } from "./wire-codec.js";
+
+/**
+ * The bytes of entries one page holds: entries join a page while it stays within this, and a page holds at least one,
+ * so an entry is never split. One entry is one chain's or one deployment's Query answer.
+ */
+export const scanPageBytes = 1_048_576;
+
+/** The most a page adds around its entries: the answer's kind and lists, and the cursor. */
+export const scanPageEnvelopeBytes = 512;
+
+/**
+ * Where a scan's next page starts: the chains of registry shard `shard` from `sequence` on, which a shard keeps for each
+ * chain from its first registration (`ShardRegistration.sequence`), then the later shards, then the named deployments
+ * from index `deployment` on. A chain registering or leaving between two pages moves no other chain past the cursor.
+ */
+export interface ScanCursor {
+  readonly shard: number;
+  readonly sequence: number;
+  readonly deployment: number;
+}
+
+export type ScanAnswer = Extract<Answer, { readonly kind: "signalScan" | "messageScan" | "messageStarts" | "conditionalStarts" }>;
+
+/**
+ * A chain's receivers as they travel from its Query to the ingress: `internStrings` of the list, so the instance
+ * identity and the element identifiers its receivers repeat travel once each, and `count`, the list's length. The
+ * ingress restores the list before its driver reads it (`unpackScanAnswer`).
+ */
+export interface PackedReceivers {
+  readonly count: number;
+  readonly packed: JsonValue;
+}
+
+export function packReceivers(receivers: readonly JsonValue[]): PackedReceivers {
+  return { count: receivers.length, packed: internStrings([...receivers]) };
+}
+
+function unpackReceivers<R extends Wire>(receivers: PackedReceivers): readonly R[] {
+  const list = expandStrings(receivers.packed);
+  if (!Array.isArray(list) || list.length !== receivers.count) throw new TypeError("malformed packed receivers");
+  return list as readonly R[];
+}
+
+/** A chain's Signal answer as its Query gives it. */
+export type PackedChainSignals = Omit<ChainSignals, "receivers"> & { readonly receivers: PackedReceivers };
+
+/** A chain's Message answer as its Query gives it. */
+export type PackedMessageScan = Exclude<MessageScan, { readonly kind: "receivers" }> | { readonly kind: "receivers"; readonly receivers: PackedReceivers };
+
+/** A scan page's answer as it travels: each chain's receivers packed. */
+export type PackedScanAnswer =
+  | Exclude<ScanAnswer, { readonly kind: "signalScan" | "messageScan" }>
+  | { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
+  | { readonly kind: "messageScan"; readonly chains: readonly { readonly workflowId: string; readonly scan: PackedMessageScan }[] };
+
+export function packMessageScan(scan: MessageScan): PackedMessageScan {
+  return scan.kind === "receivers" ? { kind: "receivers", receivers: packReceivers(scan.receivers as readonly JsonValue[]) } : scan;
+}
+
+/** `answer` with every chain's receivers restored. */
+export function unpackScanAnswer(answer: PackedScanAnswer): ScanAnswer {
+  switch (answer.kind) {
+    case "signalScan":
+      return { ...answer, chains: answer.chains.map((chain) => ({ ...chain, receivers: unpackReceivers(chain.receivers) })) };
+    case "messageScan":
+      return { kind: answer.kind, chains: answer.chains.map(({ workflowId, scan }) => ({ workflowId,
+        scan: scan.kind === "receivers" ? { kind: "receivers", receivers: unpackReceivers<readonly [Wire, Wire]>(scan.receivers) } : scan })) };
+    case "messageStarts":
+    case "conditionalStarts":
+      return answer;
+  }
+}
+
+export interface ScanPage {
+  readonly answer: PackedScanAnswer;
+  readonly next: ScanCursor | null;
+}
+
+/** One page's entries so far, counted as they join it. */
+export class PageFill {
+  private entries = 0;
+  private bytes = 0;
+
+  /**
+   * Whether `entry` joins the page within `scanPageBytes`, or as its first entry; a joining entry is counted with the
+   * comma that separates it from the one before.
+   */
+  take(entry: unknown): boolean {
+    const bytes = canonicalBytes(entry) + (this.entries > 0 ? 1 : 0);
+    if (this.entries > 0 && this.bytes + bytes > scanPageBytes) return false;
+    this.entries += 1;
+    this.bytes += bytes;
+    return true;
+  }
+}
+
+/**
+ * The receivers a Signal or Conditional start scan's answer holds, as the driver counts them against the cap: each live
+ * chain's and each deployment's. A Message scan has no cap, so it counts none.
+ */
+export function scanReceivers(answer: ScanAnswer): number {
+  switch (answer.kind) {
+    case "signalScan":
+      return answer.chains.reduce((total, chain) => total + (chain.instanceId === null ? 0 : chain.receivers.length), 0) +
+        answer.starts.reduce((total, start) => total + start.receivers.length, 0);
+    case "conditionalStarts":
+      return answer.starts.reduce((total, start) => total + start.startEvents.length, 0);
+    case "messageScan":
+    case "messageStarts":
+      return 0;
+  }
+}
+
+/** A scan's answer and the bytes its pages recorded in the reader's Event History, one Activity result each. */
+export interface ScannedPages {
+  readonly answer: ScanAnswer;
+  readonly recordedBytes: number;
+}
+
+/**
+ * The answer the pages `read` returns join to, read from the first; with a `cap`, the reading stops at the first page
+ * after which the answer holds more receivers than it, since such an answer is refused for the cap whatever the pages
+ * left would add (`answered`), and each page read enters the Event History. A page is read only while `room` admits
+ * the page from its cursor; `null` when it did not, the pages read so far being of no use (`population-history.ts`).
+ */
+export async function scanPages<C = ScanCursor>(read: (from: C | null) => Promise<Readonly<{ answer: PackedScanAnswer; next: C | null }>>,
+  cap: number | null, room: (from: C | null) => boolean): Promise<ScannedPages | null> {
+  const pages: ScanAnswer[] = [];
+  let recordedBytes = 0;
+  let from: C | null = null;
+  do {
+    if (!room(from)) return null;
+    const page = await read(from);
+    recordedBytes += canonicalBytes(page);
+    pages.push(unpackScanAnswer(page.answer));
+    from = page.next;
+  } while (from !== null && (cap === null || scanReceivers(joinScanAnswers(pages)) <= cap));
+  return { answer: joinScanAnswers(pages), recordedBytes };
+}
+
+/** The answer `pages` give together, their lists joined in page order. */
+export function joinScanAnswers(pages: readonly ScanAnswer[]): ScanAnswer {
+  const [first, ...rest] = pages;
+  if (first === undefined) throw new TypeError("a scan answers at least one page");
+  return rest.reduce<ScanAnswer>(joinedPair, first);
+}
+
+function joinedPair(left: ScanAnswer, right: ScanAnswer): ScanAnswer {
+  const mismatch = (): never => { throw new TypeError(`a ${left.kind} scan answered a ${right.kind} page`); };
+  switch (left.kind) {
+    case "signalScan":
+      return right.kind === "signalScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains], starts: [...left.starts, ...right.starts] } : mismatch();
+    case "messageScan":
+      return right.kind === "messageScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains] } : mismatch();
+    case "messageStarts":
+      return right.kind === "messageStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts] } : mismatch();
+    case "conditionalStarts":
+      return right.kind === "conditionalStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts] } : mismatch();
+  }
+}

@@ -1,0 +1,337 @@
+/**
+ * A population scan crosses from the scan Activity to the ingress in pages: an unpaged answer listing every chain a
+ * lookup finds passes Temporal's 2 MB payload limit for one Activity result at a few thousand chains with long
+ * identities, and the Activity then fails on every attempt.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { Client } from "@temporalio/client";
+import { MockActivityEnvironment } from "@temporalio/testing";
+
+import { defaultBounds } from "@bpmn-lean/kernel";
+
+const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
+  typeof import("../src/population-activities.ts");
+const registry = await import(new URL("../dist/population-registry.js", import.meta.url).href) as
+  typeof import("../src/population-registry.ts");
+const address = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+  typeof import("../src/population-address.ts");
+const scan = await import(new URL("../dist/population-scan.js", import.meta.url).href) as typeof import("../src/population-scan.ts");
+const { canonicalBytes } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
+const history = await import(new URL("../dist/population-history.js", import.meta.url).href) as
+  typeof import("../src/population-history.ts");
+const { compareStrings } = await import("@bpmn-lean/kernel");
+const { populationCapacity, registrationCapacityCode } = await import(new URL("../dist/population.js", import.meta.url).href) as
+  typeof import("../src/population.ts");
+
+/** Temporal's limit on one payload, an Activity's result among them (`limit.blobSize.error`, 2 MB). */
+const payloadLimit = 2 * 1024 * 1024;
+const population = "P";
+const signal = { name: "S" };
+
+/** A chain's Workflow ID, its instance identity at the kernel's bound, and its one Signal receiver naming that identity. */
+const chainId = (index: number) => address.processInstanceWorkflowId(population, `chain-${String(index)}`);
+const identity = (index: number) => `${String(index)}-`.padEnd(defaultBounds.instanceIdentityBytes, "i");
+const receiver = (index: number) => ({ processInstanceId: identity(index), elementId: "e".repeat(255), activation: 1 });
+
+/**
+ * A client over registry shards holding every chain, each chain answering one Signal receiver, and `deployments`
+ * deployment Workflows that start nothing on the Signal, but those `starting` names, which start one instance each.
+ */
+function populationClient(chains: number, deployments: number, starting: ReadonlySet<number> = new Set()): Client {
+  const shards = Array.from({ length: registry.registryCapacity.shards }, () => registry.emptyShard);
+  for (let index = 0; index < chains; index += 1) {
+    const workflowId = chainId(index);
+    const shard = address.registryShardOf(workflowId, registry.registryCapacity.shards);
+    const [state, registered] = registry.shardRegister({ population, shard }, shards[shard]!, address.keyedRegistration({
+      workflowId, processInstanceId: identity(index), deploymentId: 1, revision: 1,
+      addresses: [{ signal }],
+    }), true, registrationCapacityCode, populationCapacity.addressKeys);
+    assert.equal(registered.refused, null);
+    shards[shard] = state;
+  }
+  const byShard = new Map(shards.map((state, shard) => [address.registryShardWorkflowId(population, shard), state] as const));
+  const byDeployment = new Map(Array.from({ length: deployments }, (_, index) => [address.deploymentWorkflowId(population, index + 1), index + 1] as const));
+  const chainIndex = new Map(Array.from({ length: chains }, (_, index) => [chainId(index), index] as const));
+  const workflow = {
+    getHandle: (workflowId: string) => ({
+      query: async (query: { readonly name: string }, ...args: unknown[]): Promise<unknown> => {
+        const shard = byShard.get(workflowId);
+        if (shard !== undefined && query.name === "registryLookup") {
+          return registry.shardLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup, args[1] as number);
+        }
+        if (shard !== undefined && query.name === "registryIdentityLookup") {
+          return registry.shardIdentityLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup,
+            args[1] as import("../src/population-registry.ts").IdentityAfter | null, args[2] as number);
+        }
+        const index = chainIndex.get(workflowId);
+        if (index !== undefined && query.name === "signalReceivers") {
+          return { instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]), refusesVariables: false };
+        }
+        const deploymentId = byDeployment.get(workflowId) ?? 0;
+        if (byDeployment.has(workflowId) && query.name === "startReceivers") {
+          return { receivers: starting.has(deploymentId) ? [{ deploymentId, startEvent: "S" }] : [], refusesVariables: false };
+        }
+        if (byDeployment.has(workflowId) && query.name === "summary") return { deploymentId };
+        throw new Error(`unexpected Query ${query.name} of ${workflowId}`);
+      },
+    }),
+  };
+  return { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client;
+}
+
+test("a Signal scan of every registered chain at the widest identities answers pages within the page bound, which join to every chain once", async () => {
+  const chains = populationCapacity.registrations;
+  const deployments = populationCapacity.deployments;
+  const client = populationClient(chains, deployments);
+  const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
+    address: signal, variables: [], emitter: null } as const;
+  const run = createPopulationActivities().scanPopulation;
+  const pages: import("../src/population-scan.ts").ScanPage[] = [];
+  for (let from: import("../src/population-scan.ts").ScanCursor | null = null, first = true; first || from !== null; first = false) {
+    const page: import("../src/population-scan.ts").ScanPage = await new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from });
+    pages.push(page);
+    from = page.next;
+    assert.ok(pages.length <= 100, "the pages end");
+  }
+  assert.ok(scan.scanPageBytes + scan.scanPageEnvelopeBytes < payloadLimit);
+  for (const page of pages) assert.ok(canonicalBytes(page) <= scan.scanPageBytes + scan.scanPageEnvelopeBytes, `a page of ${String(canonicalBytes(page))} B`);
+  const joined = scan.joinScanAnswers(pages.map((page) => scan.unpackScanAnswer(page.answer)));
+  assert.equal(joined.kind, "signalScan");
+  if (joined.kind !== "signalScan") return;
+  // Compared as one text each: the deep-equality budget refuses lists this long (ENGINEERING-POLICY.md).
+  assert.equal(joined.chains.map((entry) => entry.workflowId).sort().join("\n"),
+    Array.from({ length: chains }, (_, index) => chainId(index)).sort().join("\n"), "every chain once");
+  assert.equal(joined.starts.map((start) => start.deploymentId).join(","), action.deployments.join(","), "every deployment once, in the order named");
+});
+
+// Finding 8 of the cold audit: every page a scan reads is an Activity result in the ingress's Event History, which
+// Temporal ends at 50 MiB (`limit.historySize.error`), and a scan read every chain before its answer was refused past
+// the cap. A capped scan stops once its receivers pass the cap, so it records at most the cap's receivers and one page.
+test("a capped Signal scan stops once its receivers pass the cap, recording at most that many receivers and one page", async () => {
+  const chains = populationCapacity.registrations;
+  const client = populationClient(chains, 0);
+  const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
+    variables: [], emitter: null } as const;
+  const run = createPopulationActivities().scanPopulation;
+  const read = (from: import("../src/population-scan.ts").ScanCursor | null): Promise<import("../src/population-scan.ts").ScanPage> =>
+    new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from });
+  const capped = await scan.scanPages(read, populationCapacity.receivers, () => true);
+  assert.ok(capped !== null);
+  const { answer, recordedBytes } = capped;
+  assert.ok(scan.scanReceivers(answer) > populationCapacity.receivers, "the answer passes the cap");
+  const entry = canonicalBytes({ workflowId: chainId(0), instanceId: identity(0), receivers: scan.packReceivers([receiver(0)]), refusesVariables: false }) + 1;
+  const bound = (populationCapacity.receivers + 1) * entry + scan.scanPageBytes + 3 * scan.scanPageEnvelopeBytes;
+  assert.ok(recordedBytes <= bound, `${String(recordedBytes)} B recorded, at most ${String(bound)}`);
+  const whole = await scan.scanPages(read, null, () => true);
+  assert.ok(whole !== null);
+  assert.equal(scan.scanReceivers(whole.answer), chains, "uncapped, the scan reads every chain");
+  assert.ok(whole.recordedBytes > 4 * recordedBytes, `${String(whole.recordedBytes)} B uncapped`);
+});
+
+// CIB-LIM-0158: a scan reads a page only while the Run's history leaves room for it under the budget, counting the
+// page's request and its widest result, since an Activity result past the budget cannot be taken back.
+test("a scan reads a page only while the Run's history leaves room for it, and answers nothing once it does not", async () => {
+  const client = populationClient(3_000, 0);
+  const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
+    variables: [], emitter: null } as const;
+  const run = createPopulationActivities().scanPopulation;
+  const budgeted = async (budget: number) => {
+    const usage = { bytes: 0, events: 0 };
+    const read = async (from: import("../src/population-scan.ts").ScanCursor | null): Promise<import("../src/population-scan.ts").ScanPage> => {
+      const page: import("../src/population-scan.ts").ScanPage = await new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from });
+      usage.bytes += canonicalBytes({ population, action, from }) + canonicalBytes(page);
+      usage.events += history.historyBudget.pageEvents;
+      return page;
+    };
+    const room = (from: import("../src/population-scan.ts").ScanCursor | null) =>
+      history.historyRoom(budget, usage, history.scanPageCost({ population, action, from }), history.historyBudget.pageEvents);
+    return { answer: await scan.scanPages(read, null, room), usage };
+  };
+  const whole = await budgeted(history.historyBudget.bytes);
+  assert.ok(whole.answer !== null && scan.scanReceivers(whole.answer.answer) === 3_000, "within the budget the scan reads every chain");
+  assert.ok(whole.usage.bytes > 3 * scan.scanPageBytes, `the whole scan recorded ${String(whole.usage.bytes)} B`);
+  const cut = await budgeted(3 * scan.scanPageBytes);
+  assert.equal(cut.answer, null, "past the budget the scan answers nothing");
+  assert.ok(cut.usage.bytes <= 3 * scan.scanPageBytes, `${String(cut.usage.bytes)} B recorded, within the budget`);
+  assert.ok(cut.usage.bytes > scan.scanPageBytes, "it read the pages the budget left room for");
+});
+
+/**
+ * Scripted scan Activities answering `pages` pages of one chain each, a scan's or a snapshot's, with a Run whose
+ * history is `start` bytes before the scan and grows by a whole page each page, under `budget`; `mayRoll` says whether
+ * rolling over gives the scan more room. `wants` lists what each snapshot page was asked for.
+ */
+function scriptedScan(pages: number, budget: number, start: number, mayRoll: boolean) {
+  const read = { pages: 0, wants: [] as number[] };
+  let used = start;
+  const chain = (index: number) => ({ workflowId: chainId(index), instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]),
+    refusesVariables: false });
+  const answer = (index: number) => ({ kind: "signalScan", chains: [chain(index)], starts: [] }) as const;
+  const readers: import("../src/population-history.ts").ScanReaders = {
+    page: async (_action, from) => {
+      const index = from?.shard ?? 0;
+      read.pages += 1;
+      used += scan.scanPageBytes;
+      return { answer: answer(index), next: index + 1 < pages ? { shard: index + 1, sequence: 0, deployment: 0 } : null };
+    },
+    snapshot: async (_action, from, want) => {
+      const index = from?.kind === "chains" ? from.shard : 0;
+      read.pages += 1;
+      read.wants.push(want);
+      used += scan.scanPageBytes;
+      return { answer: answer(index), next: index + 1 < pages && want > 1 ? { kind: "chains", instanceId: identity(index), shard: index + 1, sequence: 0 } : null };
+    },
+  };
+  const run = { room: (bytes: number) => used + bytes <= budget, mayRoll: () => mayRoll };
+  return { read, readers, run };
+}
+
+const broadcastAction = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal, variables: [], emitter: null } as const;
+const snapshotAction = (reach: number) => ({ kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
+  variables: [], emitter: null, reach } as const);
+const messageAction = { kind: "scanMessage", lookup: { kind: "signal", address: signal }, publication: {} } as const;
+
+// CIB-LIM-0158, owner decision 2026-12-10: roll over first, refuse or stop last. A scan rolls over before it starts
+// once its Run acted and has less room than a capped scan's widest answer, and again once its next page would pass the
+// budget; only where rolling over gives no more room does the budget answer it.
+test("a broadcast's scan rolls over before it starts when its Run acted and has less room than a capped scan's widest answer", async () => {
+  const { headroom, budget } = { headroom: history.historyBudget.scanHeadroomBytes, budget: history.historyBudget.bytes };
+  const rolled = scriptedScan(2, budget, budget - headroom + 1, true);
+  assert.equal(await history.budgetedScan(population, broadcastAction, rolled.run, rolled.readers), null);
+  assert.equal(rolled.read.pages, 0, "it reads no page in the Run it leaves");
+  const fresh = scriptedScan(2, budget, budget - headroom + 1, false);
+  const answered = await history.budgetedScan(population, broadcastAction, fresh.run, fresh.readers);
+  assert.equal(answered?.kind === "signalScan" && answered.chains.length, 2, "a Run that cannot roll over scans with the room it has");
+});
+
+test("a publication's scan past the budget rolls over where it can, and is answered by the budget, uncommitted, where it cannot", async () => {
+  const budget = 3 * scan.scanPageBytes;
+  const rolling = scriptedScan(4, budget, 0, true);
+  assert.equal(await history.budgetedScan(population, messageAction, rolling.run, rolling.readers), null);
+  const last = scriptedScan(4, budget, 0, false);
+  assert.deepEqual(await history.budgetedScan(population, messageAction, last.run, last.readers), { kind: "historyBudget", least: null });
+  assert.ok(last.read.pages < 4 && last.read.wants.length === 0, "it stops before the page that would pass the budget, and reads no snapshot");
+  const whole = scriptedScan(2, budget, 0, false);
+  assert.equal((await history.budgetedScan(population, messageAction, whole.run, whole.readers))?.kind, "signalScan",
+    "within the budget the scan answers whole");
+});
+
+test("a cascade's snapshot asks for one receiver past its reach, and past the budget answers its first chain for the stop", async () => {
+  const reached = scriptedScan(3, history.historyBudget.bytes, 0, false);
+  const answered = await history.budgetedScan(population, snapshotAction(2), reached.run, reached.readers);
+  assert.equal(answered?.kind === "signalScan" && answered.chains.length, 3);
+  assert.deepEqual(reached.read.wants, [3, 2, 1], "each page asks for the receivers the pages before it left of the reach and one more");
+  const budget = 3 * scan.scanPageBytes;
+  const stopped = scriptedScan(400, budget, 0, false);
+  const answer = await history.budgetedScan(population, snapshotAction(399), stopped.run, stopped.readers);
+  assert.equal(answer?.kind, "historyBudget");
+  assert.deepEqual(answer?.kind === "historyBudget" ? answer.least?.chains.map((chain) => chain.instanceId) : null, [identity(0)]);
+  assert.equal(stopped.read.wants.at(-1), 1, "the stop reads the snapshot's first receiver only");
+});
+
+// Progress: the ingress asks a scan's Run to roll over only once it acted (`mayRoll`), so a fresh Run, which cannot,
+// always gets an answer and acts before it may roll over again; no Run rolls over before every item.
+test("a scan in a Run that cannot roll over is always answered, whatever room its history leaves", async () => {
+  const budget = 3 * scan.scanPageBytes;
+  for (const start of [0, scan.scanPageBytes, budget - 1, budget, 2 * budget, history.historyBudget.bytes]) {
+    for (const action of [broadcastAction, messageAction, snapshotAction(0), snapshotAction(5)]) {
+      const fresh = scriptedScan(4, budget, start, false);
+      assert.notEqual(await history.budgetedScan(population, action, fresh.run, fresh.readers), null, `${action.kind} from ${String(start)} B`);
+    }
+  }
+});
+
+test("the history budget admits exactly what fits its bytes and its events", () => {
+  const { bytes, events } = history.historyBudget;
+  assert.ok(history.historyRoom(bytes, { bytes: bytes - 10, events: 0 }, 10, 0));
+  assert.equal(history.historyRoom(bytes, { bytes: bytes - 10, events: 0 }, 11, 0), false);
+  assert.ok(history.historyRoom(bytes, { bytes: 0, events: events - 6 }, 0, 6));
+  assert.equal(history.historyRoom(bytes, { bytes: 0, events: events - 5 }, 0, 6), false);
+  assert.equal(history.historyBound(1_000), 1_000);
+  assert.equal(history.historyBound(bytes + 1), bytes, "the test-only override only lowers the budget");
+  assert.equal(history.loweredHistory(bytes), null);
+});
+
+// The snapshot Activity reads the shards' identity-ordered lookups merged, so a cascade's snapshot records the
+// receivers of its reach, in the kernel's order, however many chains its Signal matches.
+test("a snapshot page answers the chains of least identity up to the receivers it wants, and starts only past every chain", async () => {
+  const chains = populationCapacity.registrations;
+  const run = createPopulationActivities().scanSnapshot;
+  const action = { kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: [3, 2, 1], address: signal,
+    variables: [], emitter: null, reach: 0 } as const;
+  // Each page asks for the receivers the pages before it left, as the ingress does (`budgetedScan`).
+  const read = (client: Client, want: number) => {
+    let held = 0;
+    return async (from: import("../src/population-snapshot.ts").SnapshotCursor | null) => {
+      const page = await new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from, want: want - held }) as
+        import("../src/population-snapshot.ts").SnapshotPage;
+      held += scan.scanReceivers(scan.unpackScanAnswer(page.answer));
+      return page;
+    };
+  };
+  const client = populationClient(chains, 3, new Set([2, 3]));
+  const identities = Array.from({ length: chains }, (_, index) => identity(index)).sort(compareStrings);
+  const first = await scan.scanPages(read(client, 1), null, () => true);
+  assert.deepEqual(first?.answer.kind === "signalScan" ? first.answer.chains.map((chain) => chain.instanceId) : null, [identities[0]]);
+  const want = populationCapacity.receivers + 1;
+  const reach = await scan.scanPages(read(client, want), null, () => true);
+  assert.ok(reach !== null && reach.answer.kind === "signalScan");
+  if (reach === null || reach.answer.kind !== "signalScan") return;
+  const answered = reach.answer.chains.map((chain) => chain.instanceId);
+  const differs = answered.findIndex((id, index) => id !== identities[index]);
+  assert.deepEqual([answered.length, differs, answered[differs]?.slice(0, 8), identities[differs]?.slice(0, 8)], [want, -1, undefined, undefined],
+    "the chains of least identity, in the kernel's order");
+  const entry = canonicalBytes({ workflowId: chainId(0), instanceId: identity(0), receivers: scan.packReceivers([receiver(0)]), refusesVariables: false }) + 1;
+  assert.ok(reach.recordedBytes <= want * entry + 3 * scan.scanPageEnvelopeBytes + 3 * canonicalBytes(identity(0)), `${String(reach.recordedBytes)} B`);
+  const startsOnly = await scan.scanPages(read(populationClient(0, 3, new Set([2, 3])), 1), null, () => true);
+  assert.deepEqual(startsOnly?.answer.kind === "signalScan" ? startsOnly.answer.starts.map((start) => start.deploymentId) : null, [2],
+    "without a chain, the deployment of least ordinal whose starts the Signal reaches");
+});
+
+// A chain's receivers each name its instance identity and their element; in the cheapest wait measured about 414 open
+// waits fit the 256 KiB state row (633 bytes each, 2026-12-09, a measurement, not a bound), an identity of 1,024 control characters
+// takes 6 bytes each in canonical JSON, and each element identifier 255 bytes. Listed whole that is about 2.7 MB, past
+// Temporal's 2 MB payload limit; packed, the identity travels once.
+test("a chain's widest Signal answer travels within one page, its identity once, and unpacks to its receivers", () => {
+  const waits = 414;
+  const wideIdentity = "\u0001".repeat(defaultBounds.instanceIdentityBytes);
+  const receivers = Array.from({ length: waits }, (_, index) =>
+    ({ processInstanceId: wideIdentity, elementId: `E${String(index).padStart(254, "0")}`, activation: index + 1 }));
+  assert.ok(canonicalBytes(receivers) > payloadLimit, `whole, ${String(canonicalBytes(receivers))} B`);
+  const packed = scan.packReceivers(receivers);
+  assert.ok(canonicalBytes(packed) <= 140 * 1_024, `packed, ${String(canonicalBytes(packed))} B`);
+  const answer = { kind: "signalScan", chains: [{ workflowId: "W", instanceId: wideIdentity, receivers: packed, refusesVariables: false }], starts: [] } as const;
+  const restored = scan.unpackScanAnswer(answer);
+  assert.equal(restored.kind === "signalScan" && JSON.stringify(restored.chains[0]?.receivers), JSON.stringify(receivers));
+});
+
+// A Message receiver adds its channel's Message, Interface and Operation identifiers, each within the element identifier
+// bound (CIB-LIM-0142); every one distinct, which the program row would not allow, the chain's widest answer still
+// packs within one page. A Message chain's entry names no identity beside its receivers, so one receiver's entry stays
+// narrower than a Signal chain's, and the capped scan's widest answer (`historyBudget.scanHeadroomBytes`) is unchanged.
+test("a chain's widest Message answer, every channel identifier at its bound, travels within one page", () => {
+  const wideIdentity = "\u0001".repeat(defaultBounds.instanceIdentityBytes);
+  const bounded = (prefix: string, index: number) => `${prefix}${String(index).padStart(254, "0")}`;
+  const ref = (index: number) => ({ processInstanceId: wideIdentity, element: bounded("E", index), activation: Number.MAX_SAFE_INTEGER });
+  const channel = (index: number) => ({ messageId: bounded("M", index), interfaceRef: bounded("I", index), operationRef: bounded("O", index) });
+  const receivers = Array.from({ length: 414 }, (_, index) => [ref(index), channel(index)]);
+  const packed = scan.packReceivers(receivers);
+  assert.ok(canonicalBytes(packed) <= scan.scanPageBytes, `packed, ${String(canonicalBytes(packed))} B`);
+  const entry = (chain: unknown) => canonicalBytes(chain) + 1;
+  const signalEntry = entry({ workflowId: chainId(0), instanceId: wideIdentity, receivers: scan.packReceivers([ref(0)]), refusesVariables: false });
+  const messageEntry = entry({ workflowId: chainId(0), scan: { kind: "receivers", receivers: scan.packReceivers([[ref(0), channel(0)]]) } });
+  assert.ok(messageEntry < signalEntry, `a Message receiver's entry ${String(messageEntry)} B, a Signal receiver's ${String(signalEntry)} B`);
+  assert.ok(populationCapacity.receivers * signalEntry + scan.scanPageBytes + scan.scanPageEnvelopeBytes <= history.historyBudget.scanHeadroomBytes,
+    "a capped scan's widest answer and the page passing the cap stay within the headroom");
+});
+
+test("a page counts each entry with the comma before it, so entries filling the bound exactly leave the last for the next page", () => {
+  // Two strings of half the bound each: their canonical bytes sum to it exactly, the page's list one comma more.
+  const half = "x".repeat(scan.scanPageBytes / 2 - 2);
+  assert.equal(canonicalBytes(half) * 2, scan.scanPageBytes);
+  const fill = new scan.PageFill();
+  assert.ok(fill.take(half));
+  assert.equal(fill.take(half), false);
+});

@@ -73,7 +73,7 @@ theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option Eleme
     journalDraft unit cause element owner state = { state with
       transitions := state.transitions.insert unit
         { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
-              activated := state.draft.activated },
+              activated := state.draft.activated, instances := state.draft.instances },
       offerRounds := state.offerCounted unit, draft := {}, writes := [] } := by
   simp only [journalDraft]
 
@@ -92,7 +92,7 @@ abbrev ordered (log : RunLog) (state : State) : State :=
                                            touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies
                                            compensation := { state.slots.compensation with
                                              touchedRuns := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRuns
-                                             touchedRetained := if state.issued.isEmpty then 0 else state.slots.compensation.touchedRetained } } }
+                                             touchedRetained := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRetained } } }
 
 /-! ## The prune of the counters the closure left -/
 
@@ -424,11 +424,16 @@ theorem findIdx?_of {α : Type} {p : α → Bool} {l : List α} {k : Nat} {x : �
   have := only j _ (List.getElem?_eq_getElem (by omega)) held
   omega
 
-/-- An instance's activation names its body and its slot's index (`Step.instanceItem?`): the occurrence carrying it
-continues into the body and stands in the scope occurrence of one active slot. -/
+/-- The public key an activation claim names, as a structure. -/
+theorem claimKey_eq (claim : Issue × ActivationSlot) :
+    claimKey claim = ⟨claim.2.processInstance, claim.2.element, claim.1, .element⟩ := by
+  unfold claimKey; rfl
+
+/-- An instance's activation names its body and its slot's index (`Step.instanceItem?`): the occurrence the reference
+index finds carrying it continues into the body and stands in the scope occurrence of one active slot. -/
 theorem instanceItem?_of {state : State} {issue : Issue} {slot : ActivationSlot} {o : Occurrence} {body : OccurrenceId}
     {record : MultiInstanceRecord} {k : Nat} (role : slot.role = .element)
-    (found : state.occurrences.find? (·.activation == issue) = some o) (on : o.continuation = .multiInstance body)
+    (found : (state.refs[claimKey (issue, slot)]?).bind state.occurrence? = some o) (on : o.continuation = .multiInstance body)
     (run : state.slots.multiInstanceMap[body]? = some record) (at_ : record.instances[k]? = some (.active o.scope))
     (own : ∀ j, record.instances[j]? = some (.active o.scope) → j = k) :
     instanceItem? state (issue, slot) = some (body, k) := by
@@ -567,15 +572,16 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
         else state) := by
   cases slot <;> dsimp only <;> try split
   case scope.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def], Nat.le_refl _⟩
   case occurrence.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def], Nat.le_refl _⟩
   case item.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def], Nat.le_refl _⟩
   case activation.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun key => activation_raise_ge _ _ key _⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun key => activation_raise_ge _ _ key _, Nat.le_refl _⟩
   case position =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def],
+      Nat.le_max_right _ _⟩
   all_goals exact .refl state
 
 theorem advance_raised (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
@@ -640,6 +646,16 @@ theorem advance_occurrence {r : Issue → Issue} {next : TreeMap ClaimSlot Nat c
   dsimp only
   rw [ite_eq_left stands]
   exact raiseCounter_self _ _ _
+
+/-- The commit's position counter counts past the position slot's next ordinal. -/
+theorem advance_position {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare} {renamed : State} {ordinal : Nat}
+    (advanced : next[ClaimSlot.position]? = some ordinal) : ordinal ≤ (advanceCounters r next renamed).nextOrder := by
+  unfold advanceCounters
+  simp only [raiseCounter_activations]
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
+  refine foldl_reaches (x := (ClaimSlot.position, ordinal)) (fun state x => advance_step r renamed state x.1 x.2)
+    (fun a b raised held => Nat.le_trans held raised.nextOrder) (fun state => Nat.le_max_left _ _) _ _
+    (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr advanced)
 
 theorem advance_item {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare} {renamed : State}
     {occurrence : OccurrenceId} {ordinal : Nat} (advanced : next[ClaimSlot.item occurrence]? = some ordinal)
@@ -794,11 +810,14 @@ theorem commitPositioning_empty {start : State} {log : RunLog} {s : State} (empt
     (issue : Issue) : commitPositioning schedule start log s issue = issue := by
   cases issue <;> simp [commitPositioning, renameBy, positionsOf, issueOrder_empty empty]
 
-/-- Under `orderInvariant` the assignment reads no run log, and only the end state's issues, occurrences and slots. -/
+/-- Under `orderInvariant` the assignment reads no run log, and only the end state's issues, occurrences, slots and reference index. -/
 theorem assign_orderInvariant_congr (start : State) (log log' : RunLog) {s t : State} (issued : s.issued = t.issued)
-    (occurrences : s.occurrenceMap = t.occurrenceMap) (slots : s.slots = t.slots) : assign .orderInvariant start log s = assign .orderInvariant start log' t := by
+    (occurrences : s.occurrenceMap = t.occurrenceMap) (slots : s.slots = t.slots) (refs : s.refs = t.refs) :
+    assign .orderInvariant start log s = assign .orderInvariant start log' t := by
   have rank : issueRank .orderInvariant log = issueRank .orderInvariant log' := funext fun issue => by cases issue <;> rfl
-  simp only [assign, issueOrder, rank, taggedActivations, instanceItem?, State.occurrences, issued, occurrences, slots]
+  have found : s.occurrence? = t.occurrence? := funext fun id => by
+    rw [Laws.State.occurrence?_def, Laws.State.occurrence?_def, occurrences]
+  simp only [assign, issueOrder, rank, taggedActivations, instanceItem?, found, issued, slots, refs]
 
 /-- `t` is `s` with its counters alone changed. -/
 def CountersOnly (s t : State) : Prop :=

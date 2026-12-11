@@ -1,0 +1,28 @@
+{
+  "kind": "scenario",
+  "id": "continuation-mi-instance",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "continuation-mi-instance",
+    "relativePath": "runners/cibseven/src/test/resources/org/bpmnlean/cibseven/CibSevenContinuationJobTest.mi-instance.bpmn",
+    "sha256": "e4006de63293b80e921ded94260fa0bf7e6a5e115256d6e09a4efabf94a0b0b9",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Each_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a713.3.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

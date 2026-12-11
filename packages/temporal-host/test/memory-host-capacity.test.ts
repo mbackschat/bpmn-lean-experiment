@@ -30,7 +30,8 @@ const workflowId = "W";
 /** The state pad's variable count: each holds at most 15,000 characters, and a fixed count keeps one byte per character. */
 const padVariableCount = 4;
 
-const fresh = () => createMemoryProcessHost({ taskQueue: "capacity", now: () => 5_000 });
+const fresh = (populationContinuationBytes?: number) =>
+  createMemoryProcessHost({ taskQueue: "capacity", now: () => 5_000, ...populationContinuationBytes === undefined ? {} : { populationContinuationBytes } });
 
 /** Every stimulus through the host's route for it, the first as the start; each must commit. */
 async function drive(host: MemoryProcessHost, program: JsonValue, config: HostConfig, inputs: readonly JsonValue[]): Promise<void> {
@@ -114,9 +115,10 @@ test("committed state: exactly 256 KiB commits, one byte more refuses the sixtee
 
 test("publication batch: an input publishing exactly 64 KiB commits, one byte more is refused before it is published", async () => {
   const program = await fx.scenarioProgram(fx.automaticLoopModel);
-  // The start runs the automatic loop 52 times in one closure; its command and instance identifiers size its batches.
-  const start = (commandPad: number, instancePad: number): JsonValue => ({
-    kind: "start", commandId: `s${"c".repeat(commandPad)}`, instanceId: `I${"i".repeat(instancePad)}`,
+  // The start runs the automatic loop 52 times in one closure; its command identifier, in both batches, and its business
+  // key, once in the root instance's record (S13), size its batches two bytes and one byte a character.
+  const start = (commandPad: number, keyPad: number): JsonValue => ({
+    kind: "start", commandId: `s${"c".repeat(commandPad)}`, instanceId: "I", businessKey: "k".repeat(keyPad),
     variables: [{ name: "limit", value: fx.int(52) }, { name: "n", value: fx.int(0) }],
   });
   const batch = async (stimulus: JsonValue): Promise<number> => {
@@ -127,10 +129,11 @@ test("publication batch: an input publishing exactly 64 KiB commits, one byte mo
     return canonicalBytes(page.execution[0]) + canonicalBytes(page.occurrences[0]);
   };
   const base = await batch(start(0, 0));
-  const perInstance = await batch(start(0, 1)) - base;
+  assert.equal(await batch(start(0, 1)) - base, 1, "the business key is published once");
+  assert.equal(await batch(start(1, 0)) - base, 2, "the command identifier is published twice");
   const sized = (target: number): JsonValue => {
-    const instancePad = (target - base) % 2 === 0 ? 0 : 1;
-    return start((target - base - perInstance * instancePad) / 2, instancePad);
+    const keyPad = (target - base) % 2;
+    return start((target - base - keyPad) / 2, keyPad);
   };
   assert.equal(await batch(sized(chainCapacity.publicationBatchBytes)), chainCapacity.publicationBatchBytes, "exact fit");
   const host = fresh();
@@ -300,19 +303,77 @@ test("a population refuses a deployment program or a command past its byte bound
     { refused: "host.capacity.stimulus" });
 });
 
+/** A process whose user task's identifier has `bytes` bytes; the reader takes only ASCII identifiers. */
+const identifiedProgram = (bytes: number) => {
+  const id = `T${"x".repeat(bytes - 1)}`;
+  return fx.cibProgram(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="${id}"/><bpmn:userTask id="${id}"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="${id}" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`));
+};
+
+// Every receiver of a population answer names its element, so the longest identifier bounds those answers.
+test("a deployment or start whose element identifier passes its byte bound is refused with its own code", async () => {
+  const fits = await identifiedProgram(chainCapacity.elementIdentifierBytes);
+  const over = await identifiedProgram(chainCapacity.elementIdentifierBytes + 1);
+  const start = { kind: "start", commandId: "s", instanceId: fx.instanceId, variables: [] };
+  assert.equal((await fresh().start({ workflowId, program: fits, config: external, start })).outcome, "committed");
+  const refused = fresh();
+  assert.deepEqual(await refused.start({ workflowId, program: over, config: external, start }),
+    { outcome: "rejected", code: "host.capacity.elementIdentifier", revision: null });
+  assert.equal(await refused.observation(workflowId), null);
+  const population = fresh().population("P", external);
+  assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "over", digest: "over", program: over }),
+    { refused: "host.capacity.elementIdentifier" });
+  assert.equal(await population.deployment("over"), null, "the refusal recorded nothing");
+  const deployed = await population.registerDeployment({ deploymentRequestId: "fits", digest: "fits", program: fits });
+  assert.ok("deploymentId" in deployed && deployed.deploymentId === 1, "the refusal took no ordinal");
+});
+
+/**
+ * A process whose identifier of `kind` has `bytes` bytes: a sequence flow's, which a job wait and an incident publish,
+ * or the Message's or Signal's an occurrence waits on, which its open wait and a Message scan's receiver publish.
+ */
+// An identifier is padded with ASCII to `length` bytes; a name with "é", two UTF-8 bytes each, to `length` characters,
+// since a name is bounded in characters as CIB's `EVENT_NAME_` counts them, and an identifier in bytes.
+const referencedProgram = (kind: "flow" | "message" | "signal" | "messageName" | "signalName", length: number) => {
+  const names = { flow: "f1", message: "Msg", signal: "Sig", messageName: "m", signalName: "s" } as const;
+  const pad = kind === "messageName" || kind === "signalName" ? "é" : "x";
+  const id = (name: keyof typeof names) => kind === name ? `${names[name]}${pad.repeat(length - names[name].length)}` : names[name];
+  return fx.cibProgram(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:message id="${id("message")}" name="${id("messageName")}"/><bpmn:signal id="${id("signal")}" name="${id("signalName")}"/>
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="${id("flow")}" sourceRef="S" targetRef="C"/>
+    <bpmn:intermediateCatchEvent id="C"><bpmn:messageEventDefinition messageRef="${id("message")}"/></bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="f2" sourceRef="C" targetRef="G"/>
+    <bpmn:intermediateCatchEvent id="G"><bpmn:signalEventDefinition signalRef="${id("signal")}"/></bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="f3" sourceRef="G" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`));
+};
+
+// CIB-LIM-0142: the bound covers every identifier and literal name the host publishes, not only an occurrence's element.
+test("a start whose flow, Message or Signal identifier passes its byte bound, or whose literal name passes its character bound, is refused with its code", async () => {
+  const start = { kind: "start", commandId: "s", instanceId: fx.instanceId, variables: [] };
+  for (const kind of ["flow", "message", "signal", "messageName", "signalName"] as const) {
+    const fits = await referencedProgram(kind, chainCapacity.elementIdentifierBytes);
+    const over = await referencedProgram(kind, chainCapacity.elementIdentifierBytes + 1);
+    assert.equal((await fresh().start({ workflowId, program: fits, config: external, start })).outcome, "committed", kind);
+    assert.deepEqual(await fresh().start({ workflowId, program: over, config: external, start }),
+      { outcome: "rejected", code: "host.capacity.elementIdentifier", revision: null }, kind);
+  }
+});
+
 // #138: the ingress defers a hand-off it cannot hold, and the emitter carries it, so the overflow lands on the emitter's
 // own continuation row before its next Signal throw commits, never on the ingress after publication.
 test("an emitter whose deferred hand-offs fill its continuation row has its next Signal throw refused before commit; they are delivered once room appears", async () => {
-  const chains = { emitter: workflowId, receiver: "R", filler: "F" };
-  const setup = async (digest: number) => {
-    const host = fresh();
-    const filled = await fx.handoffPopulation(host, host.population("P", external), external, chains, digest);
-    return { host, filled };
-  };
-  // 15,000 bytes below the line no 20 KB hand-off fits, and closing the filler's wait frees enough for one.
-  const fill = await fx.handoffLine(async (digest) => (await setup(digest)).filled) - 15_000;
+  const bound = await handoffBound("emitter");
   const holding = async (count: number) => {
-    const { host } = await setup(fill);
+    const { host } = await handoffSetup("emitter", bound);
     for (let activation = 1; activation <= count; activation += 1) {
       assert.equal((await host.command(workflowId, fx.emitterCompletion(activation, 20_000))).outcome, "committed");
     }
@@ -340,32 +401,53 @@ test("an emitter whose deferred hand-offs fill its continuation row has its next
   assert.deepEqual(await over.command(workflowId, fx.emitterCompletion(last, knob + 1)),
     { outcome: "rejected", code: "host.capacity.continuation", revision: null });
   assert.equal(firstDisagreement(await observed(over), unchanged), null, "no commit, publication, effect or Timer");
-  assert.equal((await over.deliver("F", fx.fillerDelivery)).outcome, "committed");
+  await fx.freeHandoffRoom(over.population("P", external));
   assert.ok((await over.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Hold"), "the first hand-off reached the receiver");
   assert.equal((await over.command(workflowId, fx.emitterCompletion(last, knob + 1))).outcome, "committed",
     "the settled hand-offs left the emitter's row");
 });
 
-/** The hand-off witness's population under emitter program `emitter`, filled 15,000 bytes below its line. */
-async function handoffHost(emitter: "watcher" | "ticker") {
-  const chains = { emitter: workflowId, receiver: "R", filler: "F" };
-  const setup = async (digest: number) => {
-    const host = fresh();
-    const population = host.population("P", external);
-    const filled = await fx.handoffPopulation(host, population, external, chains, digest, emitter);
-    return { host, population, filled };
-  };
-  return setup(await fx.handoffLine(async (digest) => (await setup(digest)).filled) - 15_000);
+/** The hand-off witness's population under emitter program `emitter`, its ingress's continuation bound lowered to `bound`. */
+async function handoffSetup(emitter: "emitter" | "watcher" | "ticker", bound: number) {
+  const host = fresh(bound);
+  const population = host.population("P", external);
+  const set = await fx.handoffPopulation(host, population, external, { emitter: workflowId, receiver: "R" }, emitter);
+  return { host, population, set };
 }
 
-test("behind a deferred hand-off a population command is refused, and an input that throws no Signal still commits", async () => {
+/** The emitter's first 20 KB hand-off: a completion, or for the ticker, a host arrival. */
+function handOff(host: MemoryProcessHost, emitter: "emitter" | "watcher" | "ticker") {
+  return emitter === "ticker" ? host.arrive(workflowId, fx.tickerFiring(1, 20_000)) : host.command(workflowId, fx.emitterCompletion(1, 20_000));
+}
+
+/**
+ * `handoffGap` bytes below the lowest continuation bound at which `emitter`'s first 20 KB hand-off is accepted: under it
+ * that hand-off waits until the freeable deployments free room.
+ */
+async function handoffBound(emitter: "emitter" | "watcher" | "ticker"): Promise<number> {
+  return await fx.handoffBound(async (candidate) => {
+    const { host, population, set } = await handoffSetup(emitter, candidate);
+    if (!set) return false;
+    await handOff(host, emitter);
+    return await population.backlog() === 0;
+  }) - fx.handoffGap;
+}
+
+/** The hand-off witness's population under emitter program `emitter`, below its hand-off's bound (`handoffBound`). */
+async function handoffHost(emitter: "watcher" | "ticker") {
+  const setup = await handoffSetup(emitter, await handoffBound(emitter));
+  assert.ok(setup.set, "the witness is set up below the bound");
+  return setup;
+}
+
+test("behind a deferred hand-off a population command is refused as waiting on the drain, and an input that throws no Signal still commits", async () => {
   const { host, population } = await handoffHost("watcher");
   assert.equal((await host.command(workflowId, fx.emitterCompletion(1, 20_000))).outcome, "committed");
   assert.deepEqual(await population.command("broadcast", { kind: "broadcast", commandId: "b", address: { kind: "named", name: "go" }, variables: [] } as never),
-    { refused: "host.capacity.continuation" });
+    { refused: "host.population.handOffsWaiting" });
   assert.equal((await host.deliver(workflowId, fx.watchDelivery)).outcome, "committed", "the watcher's Message closes its wait");
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Catch"), "no hand-off was delivered");
-  assert.equal((await host.deliver("F", fx.fillerDelivery)).outcome, "committed");
+  await fx.freeHandoffRoom(population);
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Hold"), "the hand-off reached the receiver");
 });
 

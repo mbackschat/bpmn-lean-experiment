@@ -8,8 +8,9 @@
  * Activities, forced across Runs mid-Multi-Instance; an emitted hand-off the full population ingress defers, delivered
  * once room appears; a Run draining while a hand-off is deferred, which still registers a commit made during the
  * drain and continues as new; a start whose Signal is deferred, whose caller's next population command waits behind it;
- * and an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
- * exactly once. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
+ * an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
+ * exactly once; and, under a lowered Event History budget, a broadcast rolling over before its scan and a publication
+ * refused uncommitted before it. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
  */
 import assert from "node:assert/strict";
@@ -22,10 +23,10 @@ import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import type { Worker } from "@temporalio/worker";
 
 import {
-  PopulationClient, ProcessClient, ResultKind, Scheduling, type HostConfig, type HostSnapshot, type JsonValue,
+  PopulationClient, ProcessClient, ResultKind, Scheduling, type HostConfig, type HostSnapshot, type JsonValue, type ProcessHost,
 } from "@bpmn-lean/temporal-host/client";
 import { canonicalBytes, chainCapacity } from "@bpmn-lean/temporal-host/host";
-import { createMemoryProcessHost } from "@bpmn-lean/temporal-host/memory-host";
+import { createMemoryProcessHost, type MemoryProcessHost } from "@bpmn-lean/temporal-host/memory-host";
 import {
   chainHistories, createCachedLocalEnvironment, fetchRunHistory, replayClosedRuns, type RunHistory,
 } from "@bpmn-lean/temporal-host/testing";
@@ -253,23 +254,35 @@ test("the realistic sixteen-body parallel journey runs on durable scheduling acr
   assert.ok(chain.length > 2, "the journey crossed Runs mid-Multi-Instance");
 });
 
-test("hand-off: an emit the full population ingress defers waits outside its queue and is delivered once a closed wait frees room", async () => {
+/**
+ * `handoffGap` bytes below the lowest continuation bound at which the witness's hand-off (`handOff`) is accepted, as the
+ * memory host measures it under the same population and Workflow IDs: the ingress's bound is lowered for the test
+ * (`PopulationIngressArgs.continuationBytes`), since nothing it holds at rest fills it.
+ */
+async function handoffBound(population: string, config: HostConfig, chains: fx.HandoffChains, emitter: "emitter" | "watcher" | "thrower",
+  handOff: (memory: MemoryProcessHost) => Promise<unknown>, receiver: "receiver" | "collector" = "receiver"): Promise<number> {
+  return await fx.handoffBound(async (bound) => {
+    const memory = createMemoryProcessHost({ taskQueue: "measure", now: Date.now, populationContinuationBytes: bound });
+    const held = memory.population(population, config);
+    if (!await fx.handoffPopulation(memory, held, config, chains, emitter, receiver)) return false;
+    await handOff(memory);
+    return await held.backlog() === 0;
+  }) - fx.handoffGap;
+}
+
+test("hand-off: an emit the full population ingress defers waits outside its queue and is delivered once a new version of a deployment frees room", async () => {
   const population = `capacity-handoff-${randomUUID()}`;
   const config = external(null);
-  const chains = { emitter: workflowId("handoff-emitter"), receiver: workflowId("handoff-receiver"), filler: workflowId("handoff-filler") };
-  // The memory host finds the filling digest with the ingress's own measure under the same population and Workflow IDs;
-  // 15,000 bytes below that line no 20 KB hand-off fits, and closing the filler's Message wait frees room for one.
-  const line = await fx.handoffLine(async (digest) => {
-    const memory = createMemoryProcessHost({ taskQueue: "measure", now: Date.now });
-    return fx.handoffPopulation(memory, memory.population(population, config), config, chains, digest);
-  });
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config);
-  assert.ok("deploymentId" in await fx.handoffPopulation(client, ingress, config, chains, line - 15_000));
+  const chains = { emitter: workflowId("handoff-emitter"), receiver: workflowId("handoff-receiver") };
+  const bound = await handoffBound(population, config, chains, "emitter",
+    (memory) => memory.command(chains.emitter, fx.emitterCompletion(1, 20_000)));
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
+  assert.ok(await fx.handoffPopulation(client, ingress, config, chains));
   // The completion's Update answers once the ingress answered its hand-off, deferred: no Update waits for room.
   assert.equal((await within("the completion", client.command(chains.emitter, fx.emitterCompletion(1, 20_000)))).outcome, "committed");
   assert.equal(await ingress.backlog(), 1, "the deferred hand-off waits, counted in the backlog");
   assert.ok((await client.hostView(chains.receiver)).view?.openWaits.some((wait) => wait.id.elementId === "Catch"));
-  assert.equal((await client.deliver(chains.filler, fx.fillerDelivery)).outcome, "committed");
+  await fx.freeHandoffRoom(ingress);
   await until("the receiver's Signal", () => client.hostView(chains.receiver),
     (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Hold") ?? false);
 });
@@ -293,13 +306,11 @@ test("drain: a Run draining while a hand-off is deferred registers a commit made
   const population = `capacity-drain-${randomUUID()}`;
   // An event budget of one makes every committed input due for Continue-As-New, so the completion's Run drains at once.
   const config = external(1);
-  const chains = { emitter: workflowId("drain-watcher"), receiver: workflowId("drain-receiver"), filler: workflowId("drain-filler") };
-  const line = await fx.handoffLine(async (digest) => {
-    const memory = createMemoryProcessHost({ taskQueue: "measure", now: Date.now });
-    return fx.handoffPopulation(memory, memory.population(population, config), config, chains, digest, "watcher");
-  });
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config);
-  assert.ok("deploymentId" in await fx.handoffPopulation(client, ingress, config, chains, line - 15_000, "watcher"));
+  const chains = { emitter: workflowId("drain-watcher"), receiver: workflowId("drain-receiver") };
+  const bound = await handoffBound(population, config, chains, "watcher",
+    (memory) => memory.command(chains.emitter, fx.emitterCompletion(1, 20_000)));
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
+  assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "watcher"));
   const completing = client.command(chains.emitter, fx.emitterCompletion(1, 20_000));
   await until("the completion's commit", () => client.hostView(chains.emitter),
     (snapshot) => snapshot.view !== null && snapshot.view.openWaits.every((wait) => wait.id.elementId !== "Task"));
@@ -307,7 +318,7 @@ test("drain: a Run draining while a hand-off is deferred registers a commit made
   const watching = client.deliver(chains.emitter, fx.watchDelivery);
   await until("the delivery's commit", () => client.hostView(chains.emitter),
     (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Watched") ?? false);
-  assert.equal((await client.deliver(chains.filler, fx.fillerDelivery)).outcome, "committed");
+  await fx.freeHandoffRoom(ingress);
   assert.equal((await within("the completion", completing)).outcome, "committed");
   assert.equal((await within("the Message delivery", watching)).outcome, "committed");
   await until("the receiver's Signal", () => client.hostView(chains.receiver),
@@ -321,25 +332,25 @@ test("drain: a Run draining while a hand-off is deferred registers a commit made
 test("start barrier: a start whose Signal the full ingress defers answers after the deferral, and the caller's next command waits behind it", async () => {
   const population = `capacity-start-barrier-${randomUUID()}`;
   const config = external(null);
-  const chains = { emitter: workflowId("barrier-thrower"), receiver: workflowId("barrier-receiver"), filler: workflowId("barrier-filler") };
-  const line = await fx.handoffLine(async (digest) => {
-    const memory = createMemoryProcessHost({ taskQueue: "measure", now: Date.now });
-    return fx.handoffPopulation(memory, memory.population(population, config), config, chains, digest, "thrower");
-  });
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config);
-  assert.ok("deploymentId" in await fx.handoffPopulation(client, ingress, config, chains, line - 15_000, "thrower"));
+  const chains = { emitter: workflowId("barrier-thrower"), receiver: workflowId("barrier-receiver") };
   const programs = await fx.handoffPrograms();
+  const late = workflowId("barrier-late-thrower");
+  const lateStart = (host: ProcessHost, deploymentId: number) => host.start({ workflowId: late, program: programs.thrower, config,
+    population: { population, deploymentId },
+    start: { kind: "start", commandId: `start-${"x".repeat(20_000)}`, instanceId: "Thrower_2", variables: [] } });
+  // The emitter's deployment is the population's first.
+  const bound = await handoffBound(population, config, chains, "thrower", (memory) => lateStart(memory, 1));
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
+  assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "thrower"));
   // The same request answers its recorded deployment again and takes no room.
   const deployed = await ingress.registerDeployment({ deploymentRequestId: "emitter", digest: "emitter", program: programs.thrower });
   assert.ok("deploymentId" in deployed);
-  const late = workflowId("barrier-late-thrower");
-  const started = await within("the late start", client.start({ workflowId: late, program: programs.thrower, config,
-    population: { population, deploymentId: deployed.deploymentId },
-    start: { kind: "start", commandId: `start-${"x".repeat(20_000)}`, instanceId: "Thrower_2", variables: [] } }));
+  assert.equal(deployed.deploymentId, 1);
+  const started = await within("the late start", lateStart(client, deployed.deploymentId));
   assert.equal(started.outcome, "committed");
   assert.deepEqual(await ingress.command("broadcast", { kind: "broadcast", commandId: "after-start", address: { kind: "named", name: "go" }, variables: [] } as never),
-    { refused: "host.capacity.continuation" }, "the caller's next command waits behind the start's Signal");
-  assert.equal((await client.deliver(chains.filler, fx.fillerDelivery)).outcome, "committed");
+    { refused: "host.population.handOffsWaiting" }, "the caller's next command waits behind the start's Signal");
+  await fx.freeHandoffRoom(ingress);
   await until("the start's hand-off settled", () => ingress.backlog(), (backlog) => backlog === 0);
 });
 
@@ -356,28 +367,53 @@ function scheduled<N extends keyof PopulationActivities>(runs: readonly RunHisto
   });
 }
 
+/**
+ * The Runs that deferred each emit, by command identifier, oldest first, as the ingress's emit Updates answered them: a
+ * deferral names the Run that holds it (`populationEmitUpdate`, named "emit").
+ */
+function deferrals(runs: readonly RunHistory[]): ReadonlyMap<string, readonly string[]> {
+  const found = new Map<string, string[]>();
+  for (const history of [...runs].reverse()) {
+    const offered = new Map(history.events.flatMap((event) => {
+      const request = event.workflowExecutionUpdateAcceptedEventAttributes?.acceptedRequest;
+      const payload = request?.input?.args?.payloads?.[0];
+      return request?.input?.name === "emit" && payload != null && event.eventId != null
+        ? [[String(event.eventId), defaultPayloadConverter.fromPayload<{ readonly commandId: string }>(payload).commandId] as const] : [];
+    }));
+    for (const event of history.events) {
+      const completed = event.workflowExecutionUpdateCompletedEventAttributes;
+      const commandId = offered.get(String(completed?.acceptedEventId));
+      const payload = completed?.outcome?.success?.payloads?.[0];
+      if (commandId === undefined || payload == null) continue;
+      const verdict = defaultPayloadConverter.fromPayload<{ readonly kind: string; readonly run?: string }>(payload);
+      if (verdict.kind === "deferred" && verdict.run !== undefined) found.set(commandId, [...found.get(commandId) ?? [], verdict.run]);
+    }
+  }
+  return found;
+}
+
 // A lost hand-back is a lost Signal and a repeated one a repeated Signal, and only a real Continue-As-New of the ingress
 // hands a deferred emit back (`handBack` in `population-ingress.ts`); `emit-offers.test.ts` covers the chain's side only.
 test("hand-back: an ingress continuing as new while a hand-off is deferred hands it back, and its successor Runs deliver it exactly once", async () => {
   const population = `capacity-hand-back-${randomUUID()}`;
   const config = external(null);
-  const chains = { emitter: workflowId("hand-back-emitter"), receiver: workflowId("hand-back-collector"), filler: workflowId("hand-back-filler") };
-  const line = await fx.handoffLine(async (digest) => {
-    const memory = createMemoryProcessHost({ taskQueue: "measure", now: Date.now });
-    return fx.handoffPopulation(memory, memory.population(population, config), config, chains, digest, "emitter", "collector");
-  });
+  const chains = { emitter: workflowId("hand-back-emitter"), receiver: workflowId("hand-back-collector") };
+  const bound = await handoffBound(population, config, chains, "emitter",
+    (memory) => memory.command(chains.emitter, fx.emitterCompletion(1, 20_000)), "collector");
   // A rollover override of one Event makes every Run of the ingress continue as new right after its first action, and
-  // never before it: the setup and both deferrals take no action, so the first Run rolls over after the first hand-off's
+  // never before it. The setup's Timer start firings act, each reading its deployment and the key shards, so the setup
+  // spans several Runs; both deferrals take no action, so the Run that defers both rolls over after the first hand-off's
   // first action, while the second still waits.
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config, 1);
-  assert.ok("deploymentId" in await fx.handoffPopulation(client, ingress, config, chains, line - 15_000, "emitter", "collector"));
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, 1, bound);
+  assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "emitter", "collector"));
   const completions = [fx.emitterCompletion(1, 20_000), fx.emitterCompletion(2, 20_000)];
   for (const completion of completions) {
     assert.equal((await within("a completion", client.command(chains.emitter, completion))).outcome, "committed");
   }
   assert.equal(await ingress.backlog(), 2, "the full ingress deferred both hand-offs");
-  // Closing the filler's wait frees room for one 20 KB hand-off, not two: the second waits until the first settles.
-  assert.equal((await client.deliver(chains.filler, fx.fillerDelivery)).outcome, "committed");
+  // The freeable deployments' new versions free room for one 20 KB hand-off, not two: the second waits until the first
+  // settles.
+  await fx.freeHandoffRoom(ingress);
   const caught = (snapshot: HostSnapshot) => snapshot.view?.openWaits.map((wait) => [wait.id.elementId, wait.id.activation]);
   await until("both Signals at the collector", () => client.hostView(chains.receiver),
     (snapshot) => caught(snapshot)?.some(([elementId, activation]) => elementId === "Catch" && activation === 3) ?? false);
@@ -395,10 +431,66 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   // ingress with its hand-back, so only the emitter's offer to a later Run brought it to the collector.
   const closed = runs.slice(0, -1).map((history) => history.events[0]?.workflowExecutionStartedEventAttributes?.continuedExecutionRunId);
   const handBacks = scheduled(runs, "wakePopulationEmit");
-  assert.equal(handBacks[0]?.wake.run, closed.at(-1), "the first Run, which deferred both, handed one back as it continued as new");
+  const deferred = deferrals(runs);
+  const holder = deferred.get(second!)?.[0];
+  assert.ok(holder !== undefined && deferred.get(first!)?.[0] === holder, "one Run deferred both hand-offs");
+  assert.ok(closed.includes(holder), "the Run that deferred both continued as new");
+  assert.equal(handBacks[0]?.wake.run, holder, "the Run that deferred both handed one back as it continued as new");
   assert.deepEqual(handBacks.map(({ workflowId, wake }) => [workflowId, wake.commandIds]), handBacks.map(() => [chains.emitter, [second]]),
     "only the hand-off still deferred was handed back, to its emitter");
   assert.ok(handBacks.every(({ wake }) => closed.includes(wake.run)), "only a Run that continued as new hands back");
   assert.equal(new Set(handBacks.map(({ wake }) => wake.run)).size, handBacks.length, "no Run hands one back twice");
   await replayClosedRuns(populationIngressWorkflowId(population), runs.slice(1));
+});
+
+/** The ingress's lowered Event History budgets: one below a capped scan's widest answer, one below a single page. */
+const roomyHistory = 4 * 1_048_576;
+const crampedHistory = 256 * 1_024;
+
+/** A population whose ingress budgets `historyBytes`, with `program` deployed and one chain of it started as `instanceId`. */
+async function budgetedPopulation(label: string, historyBytes: number, program: JsonValue, instanceId: string) {
+  const population = `capacity-history-${label}-${randomUUID()}`;
+  const config = external(null);
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, null, historyBytes);
+  const deployed = await ingress.registerDeployment({ deploymentRequestId: label, digest: label, program });
+  assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
+  const chain = workflowId(`history-${label}`);
+  const started = await client.start({ workflowId: chain, program, config, population: { population, deploymentId: deployed.deploymentId },
+    start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+  assert.equal(started.outcome, "committed");
+  return { population, ingress, chain };
+}
+
+// CIB-LIM-0158: below a capped scan's widest answer, a Run that acted always has less room than a scan needs, so the
+// second broadcast rolls over before its scan, and the fresh Run reads every page it fits.
+test("history budget: a broadcast rolls over before its scan once its Run acted and has less room than a capped scan's widest answer", async () => {
+  const programs = await fx.handoffPrograms();
+  const { population, ingress, chain } = await budgetedPopulation("rollover", roomyHistory, programs.collector, "Collector_1");
+  for (const commandId of ["first", "second"]) {
+    const answer = await within(commandId, ingress.command("broadcast", { kind: "broadcast", commandId, address: { name: "go" }, variables: [] }));
+    assert.ok(!("refused" in answer), JSON.stringify(answer));
+    assert.equal((answer.resolution as { readonly kind: string }).kind, "fanOut", JSON.stringify(answer));
+  }
+  await until("both Signals at the collector", () => client.hostView(chain),
+    (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Catch" && wait.id.activation === 3) ?? false);
+  const id = populationIngressWorkflowId(population);
+  const runs = await chainHistories(environment.client, id);
+  assert.ok(runs.length >= 2, `the ingress continued as new (${String(runs.length)} Runs)`);
+  assert.deepEqual(scheduled([runs.at(-1)!], "scanPopulation").length, 1, "the first Run scanned for the first broadcast only");
+  assert.deepEqual(scheduled(runs, "scanPopulation").length, 2, "each broadcast scanned once, the second in a later Run");
+  await replayClosedRuns(id, runs.slice(1));
+});
+
+// CIB-LIM-0158: below one page, no Run of the ingress holds the publication's scan, so it is refused at the scan action,
+// before any receiver, and its receiver still waits.
+test("history budget: a publication whose scan no Run of the budget holds is refused uncommitted, its receiver still waiting", async () => {
+  const programs = await fx.handoffPrograms();
+  const { population, ingress, chain } = await budgetedPopulation("publication", crampedHistory, programs.watcher, fx.instanceId);
+  const answer = await within("the publication", ingress.command("publish", { kind: "publish", commandId: "watch", address: { name: "watch" },
+    variables: [], criteria: [], mode: "executionsOnly" }));
+  assert.ok(!("refused" in answer), JSON.stringify(answer));
+  assert.deepEqual(answer.resolution, { kind: "rejected", code: "host.population.historyBudget" });
+  assert.ok((await client.hostView(chain)).view?.openWaits.some((wait) => wait.id.elementId === "Watch"), "the Message wait still waits");
+  const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
+  assert.deepEqual([scheduled(runs, "scanPopulation").length, scheduled(runs, "deliverPopulation").length], [0, 0], "no page read, nothing delivered");
 });

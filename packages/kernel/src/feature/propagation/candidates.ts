@@ -201,6 +201,7 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
  */
 function jumpCandidates(ctx: Ctx, state: State, occurrence: ScopeOccurrence): readonly Handler[] {
   const handlers = eventSubProcesses(ctx, state, occurrence);
+  // Linear in the scope occurrences, once per interrupting handler: priced debt in docs/PLAN.md#k0-landing-ledger.
   const interrupted = handlers.some(([element, , interrupting]) =>
     interrupting && orderedAny(state.scopes, (_, entry) => scopeOccurrenceParent(entry) === occurrence.id && entry.element === element));
   return interrupted ? [] : handlers;

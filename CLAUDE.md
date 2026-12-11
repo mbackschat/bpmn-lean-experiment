@@ -88,6 +88,10 @@ Design for the goal, build toward the milestone: the design covers the whole goa
 
 No surprises (owner, 2026-11-17): disclose to the owner, when found, every costly item (over one agent-day, a proof that crosses features, or a choice that forces non-local rework), with its evidence and cost. Every estimate carries a measured calibration or an explicit unmeasured mark, and the costliest proof or change of a plan is calibrated first. Every architecture promise is enforced by a guard, test or proof, or removed with owner approval.
 
+### Design adoption
+
+A design that extends a state, IL, wire or law type, adds a hook, or changes what state may hold at a commit is adopted only after the [hub census](docs/kernel/ARCHITECTURE-SPEC.md#hub-census) finds no hub. A hub stops the design whatever its hours, and a calibration prices only the design it measured.
+
 ### Delivery
 
 Deliver by mechanism track as [PLAN](docs/PLAN.md#mechanism-tracks-then-rows) orders. Report a missed budget to the owner at once with the boundary reached and the next decision; never renew it silently. Decide routine matters yourself. If work drifts into case-by-case fixes, revise the shared mechanism. `PLAN.md` and the kernel status map change only at a milestone or track closure, or at a stop. No work-in-progress or park commit lands on a track's mainline. A finding becomes a guard only for a defect class seen twice or a structural class; never turn a finding into a rule by default.

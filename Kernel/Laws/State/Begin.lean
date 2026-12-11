@@ -31,9 +31,10 @@ theorem begin_wellFormed {state : State} (formed : WellFormed program state) (re
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
+    (unjob : role ≠ .job)
     (covered : BeginCovered state request) : WellFormed program (state.beginOccurrence request role sourceType).1 :=
   (beginOccurrence_begins (state := state) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).wellFormed formed stands admitted roled bodied
-    covered
+    unjob covered
     (beginOccurrence_busy formed.busy formed.distinct.occurrencesKeyed request role sourceType)
     (beginOccurrence_reach formed.reach request role sourceType)
     (beginOccurrence_refs formed.refs formed.distinct.apart request role sourceType)
@@ -86,8 +87,8 @@ theorem Begins.entry {before after : State} {request : BeginRequest} {role : Act
     · exact issued.occurrenceGrows issuer
   refine ⟨⟨issued _ below, fun occurrence member same => ?_⟩, ?_, fun occurrence member same => ?_⟩
   · rcases begins.mem_occurrences member with old | rfl
-    · obtain ⟨unbegun, free, instance_⟩ := facts occurrence old same
-      refine ⟨unbegun, by simpa [begins.items] using free, fun present => ?_⟩
+    · obtain ⟨unbegun, free, instance_, unjob⟩ := facts occurrence old same
+      refine ⟨unbegun, by simpa [begins.items] using free, fun present => ?_, unjob⟩
       rw [begins.instances, begins.instances, begins.scope]
       exact instance_ (by simpa [scopeIds, begins.scopes, begins.scope] using present)
     · exact absurd same other
@@ -120,6 +121,7 @@ theorem reserve_wellFormed {state : State} (formed : WellFormed program state) (
   (reserve_reserves state element scope).wellFormed formed stands
     ((reserve_reserves state element scope).busy formed.busy formed.distinct.occurrencesKeyed)
     ((reserve_reserves state element scope).reach formed.reach) (reserve_refs formed.refs element scope)
+    (fun _ => rfl) nofun nofun
 
 /-- Starting an occurrence that no queued begin names and no open item waits on. -/
 theorem startReserved_wellFormed {state : State} (formed : WellFormed program state) {occurrence : Occurrence}
@@ -147,8 +149,11 @@ theorem StartsReserved.closeOwnItems {before after : State} {occurrence : Occurr
     key_congr (instanceOf_congr (by rw [closeOwnItems_def] : (after.closeOwnItems id).scopeMap = after.scopeMap)
       (by rw [closeOwnItems_def]) _)
   have started : (after.closeOwnItems id).draft.started = (before.closeOwnItems id).draft.started ++
-      [{ occurrence := key (after.closeOwnItems id) occurrence, owner := occurrence.scope, sourceType }] := by
-    rw [keyed, closeOwnItems_def, closeOwnItems_def]; exact starts_.started
+      [{ occurrence := key (after.closeOwnItems id) occurrence
+         parent := (before.closeOwnItems id).parentKey occurrence.scope, sourceType }] := by
+    have parented : (before.closeOwnItems id).parentKey occurrence.scope = before.parentKey occurrence.scope :=
+      parentKey_congr (by rw [closeOwnItems_def]) (by rw [closeOwnItems_def]) (by rw [closeOwnItems_def]) _
+    rw [keyed, parented, closeOwnItems_def, closeOwnItems_def]; exact starts_.started
   rw [closeOwnItems_def, closeOwnItems_def] at instances started ⊢
   exact { starts_ with
     instances, started, itemMap := ⟨(by rw [starts_.itemMap.1]), starts_.itemMap.2⟩
@@ -281,7 +286,7 @@ theorem clearInside_wellFormed {s : State} (formed : WellFormed program s) {scop
         ¬ Within s occurrence.scope scope ∨ host ∈ keep) :
     WellFormed program (s.clearInside le scope keep) :=
   (clearInside_cleared formed present keep).wellFormed formed present kept attached (clearInside_busy formed.busy formed.tokensIn formed.rangeKeyed scope keep)
-    (clearInside_indexed formed.holders scope keep) (clearInside_tokensIn formed.tokensIn scope keep)
+    (clearInside_indexed formed.holders scope keep) (clearInside_retainedIn formed.retainedIn scope keep) (clearInside_tokensIn formed.tokensIn scope keep)
     (clearInside_owners formed.rangeKeyed formed.owners scope keep)
     (clearInside_attached formed.rangeKeyed formed.attached scope keep)
     (clearInside_elements formed.rangeKeyed formed.elements scope keep) (clearInside_resumes formed.resumes scope keep)

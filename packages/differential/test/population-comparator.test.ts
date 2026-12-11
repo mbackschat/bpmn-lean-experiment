@@ -59,6 +59,16 @@ test("a delivery's cascade and an instance input's are kernel-only receiver outc
   assert.equal(comparePopulationResults(cib, cascaded, 7), null);
 });
 
+test("an instance state's Integer class is no CIB fact, while its value still separates the targets", () => {
+  const holding = (value: unknown) => (states: typeof kernel.processStates) =>
+    states.map((entry) => ({ ...entry, variables: [{ name: "items", value: { kind: "list", value: [value] } }] }));
+  const classed = holding({ kind: "integer", value: 3, carrier: "integer" });
+  assert.equal(comparePopulationResults({ ...cib, processStates: holding({ kind: "integer", value: 3 })(cib.processStates) },
+    { ...kernel, processStates: classed(kernel.processStates) }, 7), null);
+  assert.notEqual(comparePopulationResults({ ...cib, processStates: holding({ kind: "integer", value: 4 })(cib.processStates) },
+    { ...kernel, processStates: classed(kernel.processStates) }, 7), null);
+});
+
 test("every member CIB observes still separates the targets after the projection", () => {
   const disagreeing: ReadonlyArray<readonly [string, typeof cib]> = [
     ["deployment outcome", { ...cib, deployments: [cib.deployments[0]!, { ...cib.deployments[1]!, outcome: { kind: "deployed" } }] }],

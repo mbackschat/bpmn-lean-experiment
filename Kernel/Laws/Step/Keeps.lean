@@ -104,13 +104,13 @@ theorem complete_keeps (contract : HookContract hooks inv) (phases : BodyPhases 
     exact ⟨closedFree item (leftFrame.items item inLeft), identity ▸ detached item inLeft⟩
   have inWritten := writtenFrame.begun _ (leftFrame.begun _ inClosed begunFlag) begunFlag
   -- The source, carried from the state the completion ran on to every later state of the pipeline.
-  have toWritten : ∀ (later : State), (∀ entry ∈ later.slots.instances, entry ∈ written.slots.instances) →
+  have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
       (∀ entry ∈ later.scopes, entry ∈ written.scopes) →
       Laws.Flow.LeavesFrom (inv ctx.program) ctx.program later (state.startReserved occurrence sourceType).2 selected :=
     fun later instances scopes => ((source occurrence member named).chosen
       (by rw [← begunElement]; exact contract.select _ _ _ _ _ choosing)).shrink
-      (fun entry inside => by
-        have := closedFrame.instances _ (leftFrame.instances _ (writtenFrame.instances _ (instances entry inside)))
+      (by
+        have := closedFrame.instances.trans (leftFrame.instances.trans (writtenFrame.instances.trans instances))
         rwa [reservedInstances] at this)
       (fun entry inside => by
         have := scopes entry inside
@@ -127,7 +127,7 @@ theorem complete_keeps (contract : HookContract hooks inv) (phases : BodyPhases 
       (state.startReserved occurrence sourceType).2) .cancelled
     exact continueAfter_keeps contract (pipeline.recordEnd _ _ _ _ removedHolds)
       ⟨entry, endedScopes.symm ▸ inside, named⟩
-      (toWritten _ (fun entry member => removedInstances entry (endedInstances ▸ member))
+      (toWritten _ (fun k v found => removedInstances k v (endedInstances ▸ found))
         (fun entry member => removedScopes entry (endedScopes ▸ member))) continuing
   | left _ retaining continuing =>
     obtain ⟨retainedHolds, retainedFrame⟩ := contract.completed _ _ _ _ writtenHolds inWritten retaining
@@ -137,7 +137,7 @@ theorem complete_keeps (contract : HookContract hooks inv) (phases : BodyPhases 
     rw [identity] at removedHolds removedStands
     obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence _ ctx.positionLe id
     exact pipeline.recordEnd _ _ _ _ (continueAfter_keeps contract removedHolds removedStands
-      (toWritten _ (fun entry member => retainedFrame.instances _ (removedInstances entry member))
+      (toWritten _ (retainedFrame.instances.trans removedInstances)
         (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing)
 
 theorem fireItem_keeps (contract : HookContract hooks inv) {ctx : Ctx} {item : OpenItem} {fired : Fired}
@@ -161,6 +161,7 @@ theorem dispatch_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurren
     (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
     (unowned : ∀ scope ∈ state.scopes, scope.occurrence ≠ some occurrence.id)
     (begunFrom : occurrence.role = .element → Laws.State.BegunFrom (inv ctx.program) state occurrence)
+    (unjob : occurrence.role ≠ .job)
     (ran : dispatch hooks ctx occurrence entry trigger state = .ok after) : inv ctx.program after := by
   rcases dispatch_unstarted ran with ⟨_, _, ran⟩ | ⟨_, _, _, body⟩ | ⟨unstarted, single, arrives⟩
   · exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
@@ -170,6 +171,7 @@ theorem dispatch_keeps (contract : HookContract hooks inv) {ctx : Ctx} {occurren
     cases body : occurrence.role
     · rfl
     · simpa [single body] using bodied body
+    · exact absurd body unjob
   cases arrives with
   | atStart ran => exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
   | atActivity named activity ran =>
@@ -189,6 +191,16 @@ theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
     (origin : BeginOrigin pick inv ctx.program state request) (ran : begin hooks ctx request state = .ok after) :
     inv ctx.program after := by
   obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := begin_ok ran
+  -- No begin names a job's anchor (`Laws.State.Beginnable`), and a fresh one numbers under `roleOf`, never a job's.
+  have unjob : occurrence.role ≠ .job := by
+    have named : (state.beginOccurrence request (roleOf ctx.program request) sourceType).2 = occurrence := by rw [made]
+    cases found : request.reserved.bind state.occurrence? with
+    | none => rw [← named, Laws.State.beginOccurrence_role_fresh _ _ found]; exact roleOf_notJob
+    | some reserved =>
+      obtain ⟨id, reservedId, lookup⟩ := Option.bind_eq_some_iff.mp found
+      obtain ⟨member, sameId⟩ := Laws.State.occurrence?_some lookup
+      rw [← named, Laws.State.beginOccurrence_role_reserved _ _ found]
+      exact ((admitted.2.1 id (by simp [Laws.State.names, reservedId])).1.2 reserved member sameId).2.2.2
   have begunHolds := phases.begin _ state request (roleOf ctx.program request) sourceType holds (begin_scope ran) admitted
     roleOf_event (fun body => (roleOf_body.mp body).1) rfl origin
   have begunMember := facts.begun state request (roleOf ctx.program request) sourceType
@@ -203,7 +215,7 @@ theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
       fun id reserved => (admitted.2.1 id (by simp [Laws.State.names, reserved])).1, role⟩
   have enteredHolds := dispatch_keeps contract begunHolds.1 begunMember.1 begunMember.2 begunHolds.2
     (phases.bodied _ _ _ begunHolds.1 begunMember.1) newest unrun unowned
-    (fun role => ⟨state, request, _, sourceType, holds, throws role, made⟩) dispatched
+    (fun role => ⟨state, request, _, sourceType, holds, throws role, made⟩) unjob dispatched
   rcases writeStart_ok written with ⟨_, same⟩ | ⟨_, _, owned, ran⟩
   · exact same ▸ enteredHolds
   · exact (contract.writeOutputs _ _ _ _ _ _ enteredHolds (facts.localScope _ _ _ owned) ran).1
@@ -216,8 +228,9 @@ theorem releaseHeld_keeps (contract : HookContract hooks inv) (phases : BodyPhas
     (ran : releaseHeld hooks ctx id state = .ok after) : inv ctx.program after := by
   rcases releaseHeld_ok ran with rfl | ⟨occurrence, next, found, rest⟩
   · exact holds
-  obtain ⟨begun, role, unowned, rest⟩ := rest
+  obtain ⟨begun, role, listed, rest⟩ := rest
   obtain ⟨arrived, rfl⟩ := rest
+  have unowned := phases.ownsListed _ _ id holds listed
   have taken := phases.takeHeld _ _ id holds
   have steady := Laws.State.takeHeld_steady state id
   obtain ⟨member, named⟩ := facts.found _ _ _ found
@@ -274,7 +287,7 @@ theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases in
       request (Laws.State.Queued.shrink (before := queue)
         (after := { queue with queuedSignals := queue.queuedSignals.erase unit })
         Laws.State.allSignals_unqueue (fun _ inside => inside) queued))
-      (fun occurrence member named => ⟨queue, holds, fun _ kept => kept, fun _ kept => kept,
+      (fun occurrence member named => ⟨queue, holds, fun _ _ kept => kept, fun _ kept => kept,
         .inl ⟨⟨occurrence, member, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside,
           by rw [named, ← same]; exact head⟩⟩⟩) (.inl ⟨queue, holds, ⟨_, _, _, head⟩, _, _, rfl⟩) ran
   | onWrite stands ran => exact (contract.writeOutputs _ _ _ _ _ _ popped stands ran).1
@@ -292,7 +305,7 @@ theorem signal_keeps (contract : HookContract hooks inv) (phases : BodyPhases in
       rw [named] at this
       exact (fresh (phases.issuer _ _ popped) stands.mem this).elim
     rw [new]
-    exact ⟨queue, holds, fun entry kept => instances ▸ kept, fun entry kept => scopes ▸ kept,
+    exact ⟨queue, holds, fun _ _ kept => instances ▸ kept, fun entry kept => scopes ▸ kept,
       .inr ⟨_, _, _, by rw [element, scope]; exact head, fun selected same flow inside =>
         .inr ⟨selected, same, inside⟩⟩⟩
   | onCancel => exact phases.cancel _ _ _ _ popped ⟨queue, unit, holds, found, rfl⟩
@@ -346,16 +359,20 @@ theorem transition_keeps (contract : HookContract hooks inv) (phases : BodyPhase
   · subst same
     cases command_ok ran with
     | completeUserTask open_ activity ran => exact contract.completeUserTask _ _ _ _ _ _ _ holds open_ activity ran
-    | retryIncident open_ incident ran => exact contract.retryIncident _ _ _ _ _ _ holds open_ incident ran
-    | cancelIncidentProcess ran => exact contract.cancelIncidentProcess _ _ _ _ _ holds ran
+    | retryIncident open_ incident ran => exact contract.retryIncident _ _ _ _ _ holds open_ incident ran
+    | retryJob open_ ran => exact contract.setJobRetries _ _ _ _ _ _ holds open_ ran
+    | cancelIncidentProcess ran => exact contract.cancelIncidentProcess _ _ _ holds ran
     | write queued => exact queued ▸ phases.queueWrite _ _ _ _ _ holds
     | remove queued => exact queued ▸ phases.queueRemove _ _ _ _ holds
   · subst same
     obtain ⟨_, open_, effect, ran⟩ := deliverEffectResult_ok ran
     exact contract.effectResult _ _ _ _ _ holds open_ effect ran
   · subst same
-    obtain ⟨_, _, found, ran⟩ := jobFailure_ok ran
-    exact contract.failJob _ _ _ _ _ holds (Laws.Hooks.itemDetail?_mem found) (Laws.Hooks.itemDetail?_view found) ran
+    obtain ⟨item, _, failure⟩ := jobFailure_ok ran
+    obtain ⟨_, found, ran⟩ := failure
+    have open_ : item ∈ itemList state.openItems := by
+      rcases found with ⟨_, found⟩ | ⟨_, found⟩ <;> exact Laws.Hooks.itemDetail?_mem found
+    exact contract.setJobRetries _ _ _ _ _ _ holds open_ ran
   · obtain ⟨_, _, picked, fired⟩ := fires _ _ ran
     rcases picked with open_ | ⟨_, delivered⟩
     · exact fireItem_keeps contract holds open_ fired
@@ -396,7 +413,7 @@ theorem absorb_keeps (phases : BodyPhases inv pick) (pipeline : PipelineKeeps ho
       (fun request inQueue => phases.completeQueued _ _ _ _ _ _ holds queued request
         (Laws.State.Queued.shrink (before := state) (after := { state with batchSignals := state.batchSignals.take before })
           (Laws.State.allSignals_batch (List.take_sublist _ _)) (fun _ inside => inside) inQueue))
-      (fun occurrence member named => ⟨state, holds, fun _ kept => kept, fun _ kept => kept,
+      (fun occurrence member named => ⟨state, holds, fun _ _ kept => kept, fun _ kept => kept,
         .inl ⟨⟨occurrence, member, rfl, rfl, rfl⟩, fun selected same flow inside => .inr ⟨selected, _, _, inside,
           by rw [named, ← same]; exact queued⟩⟩⟩) (.inl ⟨state, holds, ⟨_, _, _, queued⟩, _, _, rfl⟩) completed
 
@@ -493,7 +510,7 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
   obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨groups, grouping⟩, rfl⟩⟩ := conclude_ok ran
   have fresh : state.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, state.draft.started, state.draft.ended, state.draft.ready,
-    state.draft.activated⟩
+    state.draft.activated, state.draft.instances⟩
   have journalled := phases.journal _ state unit transition holds (Laws.State.getElem?_of_contains fresh)
     (by simp [transition]) (by simp [transition])
   have journalledBase := framing.phases.journal _ state unit transition based (Laws.State.getElem?_of_contains fresh)
@@ -556,7 +573,7 @@ theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
         { mid with
           transitions := mid.transitions.insert unit
             { cause, element, owner, started := mid.draft.started, ended := mid.draft.ended, ready := mid.draft.ready,
-              activated := mid.draft.activated },
+              activated := mid.draft.activated, instances := mid.draft.instances },
           offerRounds := mid.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
       Offers hooks ctx mid.writes notified written ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } ∧
@@ -568,7 +585,7 @@ theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
   obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨-, ⟨apart, fresh, -⟩⟩, rfl⟩⟩ := conclude_ok concluded
   have unrunMid : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready,
-    mid.draft.activated⟩
+    mid.draft.activated, mid.draft.instances⟩
   have journalled := framing.phases.journal _ mid unit transition based (Laws.State.getElem?_of_contains unrunMid)
     (by simp only [transition]) (by simp only [transition])
   have queuedWritten := (framing.written journalled notifying writing).2.2.1
@@ -799,7 +816,7 @@ theorem settle_carries (contract : HookContract hooks inv) (phases : ClosurePhas
 
 /-- An input's start on a running instance holds no issue and no transition when the before-state is committed. -/
 theorem reset_between {before : State} (committed : Laws.State.Committed before) :
-    Between { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } :=
+    Between { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } :=
   ⟨fun index => by simp [committed.issued], by simp, committed.seeded⟩
 
 /-- The clock moves neither the issue table nor the transitions. -/
@@ -816,7 +833,7 @@ theorem input_carries (contract : HookContract hooks inv) (phases : ClosurePhase
     (runs : RunsTransition hooks ctx transition) {cause : Cause} {start moved : State} {settled : State × RunLog}
     (started : inv ctx.program start) (between : Between start)
     (stepped : microStep hooks ctx (.ofRoot .input) cause none State.root transition start = .ok moved)
-    (settling : settle hooks ctx closureBound closureWorkBound (RunLog.record {} (.ofRoot .input)) moved = .ok settled) :
+    (settling : settle hooks ctx (closureBound ctx) (closureWorkBound ctx) (RunLog.record {} (.ofRoot .input)) moved = .ok settled) :
     inv ctx.program settled.1 ∧ Between settled.1 :=
   have movedHolds := microStep_carries contract phases pipeline framing based started between
     (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped

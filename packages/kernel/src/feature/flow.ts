@@ -31,7 +31,11 @@ import {
   ValueTag,
   assertNever,
   elementEnvelope,
+  elementHeader,
+  elementJobAfter,
+  elementJobBefore,
   elementOutgoing,
+  programJobAnchorable,
   eventPayloadLinkThrow,
   programElement,
   programFlow,
@@ -69,6 +73,13 @@ import {
   semanticFailure, type OccurrenceId, parkedLeastBy, orderedHas, compareOccurrenceId,
   occurrenceIdParts, ownedBy, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
   requested,
+  ActivationRole,
+  JobPhaseTag,
+  OpenKindTag,
+  childrenOf,
+  openSubscription,
+  type JobPhase,
+  activationRoleIsElement,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, ctxRerunsOutputs, evalContext, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
@@ -190,6 +201,60 @@ function endsByRerun(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
 }
 
 /**
+ * Lean's `openJob`: the job of an asynchronous continuation of `element` in `scope` at `phase` (PLAN:J design D), a
+ * subscription on the element's job counter, due on arrival as CIB creates it without a due date. An element not declared
+ * at the scope occurrence's level, or one no job may number on (`programJobAnchorable`), is an invariant failure, never a
+ * job placed elsewhere.
+ */
+function openJob(ctx: Ctx, scope: ScopeOccurrenceId, state: State, element: ElementId, phase: JobPhase): Outcome {
+  if (!childrenOf(state, ctx.program, scope).some((child) => elementHeader(child).id === element) ||
+    !programJobAnchorable(ctx.program, element)) {
+    return semanticFailure(SemanticCause.Invariant, "job-unplaced");
+  }
+  const detail = { phase, dueMs: state.logicalTimeMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
+  return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, null, false, ActivationRole.Job)[0]);
+}
+
+/** Open the jobs `jobs` one after another, stopping at the first failure. */
+function openJobs(ctx: Ctx, scope: ScopeOccurrenceId, state: State, jobs: readonly (readonly [ElementId, JobPhase])[]): Outcome {
+  let current = state;
+  for (const [element, phase] of jobs) {
+    const opened = openJob(ctx, scope, current, element, phase);
+    if (!opened.ok) return opened;
+    current = opened.value;
+  }
+  return committed(current);
+}
+
+/**
+ * Lean's `leaveBy`: the flows `occurrence` leaves by, released in its scope occurrence: an occurrence of its element's own
+ * counter whose element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhaseTag.After`); otherwise a
+ * flow into an element that stands its `asyncBefore` as a job leaves that job in place of the arrival
+ * (`JobPhaseTag.Before`), and every other flow a token. A job's anchor numbers on the job counter, so the token its run
+ * releases passes the `asyncAfter` it stood for.
+ */
+function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], state: State): Outcome {
+  const element = programElement(ctx.program, occurrence.element);
+  if (activationRoleIsElement(occurrence.role) && element !== null && elementJobAfter(element)) {
+    return openJobs(ctx, occurrence.scope, state,
+      flows.map((flow) => [occurrence.element, { tag: JobPhaseTag.After, flow }] as const));
+  }
+  const before = (flow: FlowId): ElementId | null => {
+    const target = programTarget(ctx.program, flow);
+    const found = target === null ? null : programElement(ctx.program, target);
+    return found !== null && elementJobBefore(found) ? target : null;
+  };
+  const jobs: (readonly [ElementId, JobPhase])[] = [];
+  for (const flow of flows) {
+    const target = before(flow);
+    if (target !== null) jobs.push([target, { tag: JobPhaseTag.Before, incoming: flow }]);
+  }
+  const opened = openJobs(ctx, occurrence.scope, state, jobs);
+  if (!opened.ok) return opened;
+  return committed(emit(opened.value, queued(ctx, flows.filter((flow) => before(flow) === null)), occurrence.scope));
+}
+
+/**
  * `Hooks.outflow`: the only place flow tokens are added. An element's own selection is `ownFlows`, read after the
  * completion's writes. An element with no outgoing flow ends its path, which rolls the command back where it ends its
  * instance with output parameters CIB runs again (`ctxRerunsOutputs`, CIB-LIM-0006): CIB leaves such an Activity with
@@ -202,7 +267,7 @@ export function outflow(ctx: Ctx, occurrence: Occurrence, leave: Leave, state: S
     case LeaveTag.Flows:
       return leave.selected.length === 0 && endsByRerun(ctx, occurrence, state)
         ? failed(FailureTag.RolledBack, "instance-end-reruns-outputs")
-        : committed(emit(state, queued(ctx, leave.selected), occurrence.scope));
+        : leaveBy(ctx, occurrence, leave.selected, state);
     case LeaveTag.Outgoing: {
       const element = programElement(ctx.program, occurrence.element);
       if (element === null) return semanticFailure(SemanticCause.Invariant, "outflow-without-element");
@@ -210,9 +275,7 @@ export function outflow(ctx: Ctx, occurrence: Occurrence, leave: Leave, state: S
         return failed(FailureTag.RolledBack, "instance-end-reruns-outputs");
       }
       const selected = ownFlows(ctx, element, evalContext(state, ctx.program, occurrence.scope));
-      return selected.ok
-        ? committed(emit(state, queued(ctx, selected.value), occurrence.scope))
-        : failedWith(selected.failure);
+      return selected.ok ? leaveBy(ctx, occurrence, selected.value, state) : failedWith(selected.failure);
     }
     case LeaveTag.Raised:
       return semanticFailure(SemanticCause.Invariant, "outflow-of-raised-occurrence");

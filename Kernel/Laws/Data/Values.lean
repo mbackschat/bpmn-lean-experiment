@@ -37,9 +37,10 @@ or Map at most `bounds.containerLevels` containers deep with at most `bounds.con
 value; Map keys are at most `bounds.textBytes` UTF-8 bytes and strictly increasing in Unicode-scalar order. A String
 List is no portable value at any depth. -/
 inductive Portable (bounds : Bounds) : Nat → Value → Prop where -- guard-exception(3): the portable domain over `Value`'s kinds, a law about values, not a copy of `JVal`.
-  | null (depth : Nat) : Portable bounds depth .null
+  | null (depth : Nat) : Portable bounds depth (.null .untyped)
   | bool (depth : Nat) (value : Bool) : Portable bounds depth (.bool value)
-  | int (depth : Nat) (value : Int) : 0 ≤ value → value ≤ 9007199254740991 → Portable bounds depth (.int value)
+  | int (depth : Nat) (value : Int) (carrier : IntClass) : 0 ≤ value → value ≤ 9007199254740991 →
+      Portable bounds depth (.int value carrier)
   | decimal (depth : Nat) (coefficient : Int) (scale : Nat) :
       CanonicalDecimal coefficient scale → Portable bounds depth (.decimal coefficient scale)
   | string (depth : Nat) (text : String) : text.utf8ByteSize ≤ bounds.textBytes → Portable bounds depth (.string text)
@@ -55,7 +56,7 @@ mutual
 def nodes : Value → Nat
   | .list items => 1 + itemNodes items
   | .map entries => 1 + entryNodes entries
-  | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ => 1
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ => 1
 
 def itemNodes : List Value → Nat
   | [] => 0
@@ -92,9 +93,10 @@ coefficient a string beside its scale), each Map entry `{"name":…,"value":…}
 template its comment shows. A String List, a Double and a Date have no measure here; `Portable` excludes them
 before it is read. -/
 def jsonBytes : Value → Nat
-  | .null => 15 -- {"kind":"null"}
+  | .null _ => 15 -- {"kind":"null"}; a typed null is not `Portable`
   | .bool value => 27 + if value then 4 else 5 -- {"kind":"boolean","value":}
-  | .int value => 27 + digitBytes value -- {"kind":"integer","value":}
+  | .int value carrier => 27 + digitBytes value + ((carrier.wireName.map (13 + ·.utf8ByteSize)).getD 0)
+    -- {"kind":"integer","value":} and `,"carrier":""` around a known carrier
   | .decimal coefficient scale => 42 + (2 + digitBytes coefficient) + digitBytes scale
     -- {"coefficient":,"kind":"decimal","scale":}
   | .string text => 26 + textBytes text -- {"kind":"string","value":}
@@ -115,7 +117,7 @@ end
 `bounds.containerMembers` Strings of at most `bounds.textBytes` UTF-8 bytes. -/
 def WholeStringList (bounds : Bounds) : Value → Prop
   | .stringList items => items.length ≤ bounds.containerMembers ∧ ∀ text ∈ items, text.utf8ByteSize ≤ bounds.textBytes
-  | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => False
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => False
 
 /-- A value an input may carry under `bounds`: a portable root value of at most `bounds.valueNodes` nodes and
 `bounds.canonicalBytes` canonical JSON bytes, or a `stringList` as a whole. -/
@@ -231,7 +233,7 @@ the code (CIB-EXT-0024); a Call variable copies a present null (`CVM-IN-01`, `CV
 def FailedSource (dialect : MappingDialect) (code : String) (reading : Except Failure (Option Value)) : Prop :=
   (dialect = .dataAssociation → reading = .ok none) ∧
   (dialect = .ioParameter → reading = .error (.rolledBack code)) ∧
-  (dialect = .callVariable → reading = .ok (some .null))
+  (dialect = .callVariable → reading = .ok (some (.null .untyped)))
 
 /-! ## Non-vacuity -/
 
@@ -259,10 +261,10 @@ theorem outside_of_portable {bounds : Bounds} {value : Value} (notWhole : ¬ Who
   · exact outside portable
   · exact notWhole whole
 
-theorem negative_integer_outside : ¬ InDomain {} (.int (-1)) :=
+theorem negative_integer_outside : ¬ InDomain {} (.int (-1) .unknown) :=
   outside_of_portable nofun fun portable => by cases portable; omega
 
-theorem unsafe_integer_outside : ¬ InDomain {} (.int 9007199254740992) :=
+theorem unsafe_integer_outside : ¬ InDomain {} (.int 9007199254740992 .unknown) :=
   outside_of_portable nofun fun portable => by cases portable; omega
 
 theorem trailing_zero_outside : ¬ InDomain {} (.decimal 10 1) :=
@@ -271,7 +273,7 @@ theorem trailing_zero_outside : ¬ InDomain {} (.decimal 10 1) :=
     rename_i canonical
     exact canonical.2.2.2.2 (by decide +kernel) (by decide +kernel)
 
-theorem unordered_keys_outside : ¬ InDomain {} (.map [("b", Value.null), ("a", Value.null)]) :=
+theorem unordered_keys_outside : ¬ InDomain {} (.map [("b", .null .untyped), ("a", .null .untyped)]) :=
   outside_of_portable nofun fun portable => by
     cases portable
     rename_i ordered _ _
@@ -336,12 +338,12 @@ theorem admits_inside : AdmitsWhole {} [sampleMap, .stringList ["x"]] (.ok ()) :
       · exact absurd string_list_in_domain outside,
     fun _ => rfl⟩
 
-theorem one_outside_rejects : AdmitsWhole {} [sampleMap, .int (-1)] (.error (.rejected "value-outside-domain")) :=
-  ⟨fun _ => rfl, fun inside => absurd (inside (.int (-1)) (by simp)) negative_integer_outside⟩
+theorem one_outside_rejects : AdmitsWhole {} [sampleMap, .int (-1) .unknown] (.error (.rejected "value-outside-domain")) :=
+  ⟨fun _ => rfl, fun inside => absurd (inside (.int (-1) .unknown) (by simp)) negative_integer_outside⟩
 
 /-- Admitting the inside part of an input with one value outside is rejected. -/
-theorem partial_admission_rejected : ¬ AdmitsWhole {} [sampleMap, .int (-1)] (.ok ()) := fun law => by
-  simpa using law.1 ⟨.int (-1), by simp, negative_integer_outside⟩
+theorem partial_admission_rejected : ¬ AdmitsWhole {} [sampleMap, .int (-1) .unknown] (.ok ()) := fun law => by
+  simpa using law.1 ⟨.int (-1) .unknown, by simp, negative_integer_outside⟩
 
 /-- Rejecting an input wholly inside is rejected. -/
 theorem inside_rejected_rejected : ¬ AdmitsWhole {} [sampleMap] (.error (.rejected "value-outside-domain")) := fun law => by
@@ -353,7 +355,7 @@ theorem association_unavailable : FailedSource .dataAssociation "unknown-variabl
 theorem parameter_rolls_back : FailedSource .ioParameter "unknown-variable" (.error (.rolledBack "unknown-variable")) :=
   ⟨nofun, fun _ => rfl, nofun⟩
 
-theorem call_copies_null : FailedSource .callVariable "unknown-variable" (.ok (some .null)) :=
+theorem call_copies_null : FailedSource .callVariable "unknown-variable" (.ok (some (.null .untyped))) :=
   ⟨nofun, nofun, fun _ => rfl⟩
 
 /-- A parameter that reads its failed source as unavailable, a wait, is rejected. -/

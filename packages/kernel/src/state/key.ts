@@ -642,9 +642,111 @@ export function breadthUnitKey(left: UnitKey, right: UnitKey): number {
 
 /**
  * Which counter numbers an occurrence: a Multi-Instance body and its instances number apart, as CIB gives the body an
- * activity id of its own (`BpmnParse:185`).
+ * activity id of its own (`BpmnParse:185`). An asynchronous continuation's job is numbered on a third counter of its
+ * element (`Job`): its anchor is a reservation that holds the job's item and owns no scope; its job's run completes it,
+ * which journals facts the published journal drops (`publicJournal`), so a job never shares an identity with an
+ * occurrence of its element.
  */
-export enum ActivationRole { Element = "element", MultiInstanceBody = "multiInstanceBody" }
+export enum ActivationRole { Element = "element", MultiInstanceBody = "multiInstanceBody", Job = "job" }
+
+/**
+ * Lean's `ActivationRole.roleRank`: the roles' order, which an activation slot and an occurrence's name compare them in: the
+ * element's own counter first, so a name order that ignored the role is kept among names of one role.
+ */
+export function roleRank(role: ActivationRole): number {
+  switch (role) {
+    case ActivationRole.Element:
+      return 0;
+    case ActivationRole.MultiInstanceBody:
+      return 1;
+    case ActivationRole.Job:
+      return 2;
+  }
+  return assertNever(role);
+}
+
+/**
+ * Lean's `ActivationRole.isBody`: whether the role is a Multi-Instance body's counter. A guarded type's owner function:
+ * no module outside the role's owners compares or matches a role.
+ */
+export function activationRoleIsBody(role: ActivationRole): boolean {
+  switch (role) {
+    case ActivationRole.Element:
+    case ActivationRole.Job:
+      return false;
+    case ActivationRole.MultiInstanceBody:
+      return true;
+  }
+  return assertNever(role);
+}
+
+/** Lean's `ActivationRole.isElement`: whether the role is the element's own counter. */
+export function activationRoleIsElement(role: ActivationRole): boolean {
+  switch (role) {
+    case ActivationRole.Element:
+      return true;
+    case ActivationRole.MultiInstanceBody:
+    case ActivationRole.Job:
+      return false;
+  }
+  return assertNever(role);
+}
+
+/** Lean's `ActivationRole.isJob`: whether the role is a job's counter, whose occurrence is a job's anchor. */
+export function activationRoleIsJob(role: ActivationRole): boolean {
+  switch (role) {
+    case ActivationRole.Element:
+    case ActivationRole.MultiInstanceBody:
+      return false;
+    case ActivationRole.Job:
+      return true;
+  }
+  return assertNever(role);
+}
+
+/**
+ * Lean's `ActivationRole.published`: whether publication carries the facts of an occurrence numbered on the role: every
+ * role's but a job's, whose anchor is the kernel's record of its job and never a flow-node occurrence (`publicFact` in
+ * `host.ts`). The publication schema's role enum lists exactly these roles, which its contract test reads from here.
+ */
+export function activationRolePublished(role: ActivationRole): boolean {
+  return !activationRoleIsJob(role);
+}
+
+/** Lean's `ActivationRole.sharesCounter`: whether two roles are one counter. */
+export function activationRoleSharesCounter(left: ActivationRole, right: ActivationRole): boolean {
+  return roleRank(left) === roleRank(right);
+}
+
+/** Lean's `ActivationRole.spelled?`: the name a reference spells the role by, null for the element's own counter. */
+export function activationRoleSpelled(role: ActivationRole): string | null {
+  const member = roleMember(role).role;
+  return member === undefined ? null : member;
+}
+
+/**
+ * The roles a reference or name spells: Lean's field is required, but here `Element` is the absent member, as on the
+ * wire, because the Temporal host stores committed state in this form and an always-present member breaks the ratified
+ * state-byte bound (PC-QUALIFY-10). Read it only through `spelledRole`, so every match stays exhaustive.
+ */
+export type NamedRole = Exclude<ActivationRole, ActivationRole.Element>;
+
+/** The full role a reference or name carries: absent is the element's own counter. */
+export function spelledRole(named: { readonly role?: NamedRole }): ActivationRole {
+  return named.role ?? ActivationRole.Element;
+}
+
+/** The `role` member that spells `role` on a reference or name: none for the element's own counter. */
+export function roleMember(role: ActivationRole): { readonly role?: NamedRole } {
+  switch (role) {
+    case ActivationRole.Element:
+      return {};
+    case ActivationRole.MultiInstanceBody:
+    case ActivationRole.Job:
+      return { role };
+  }
+  return assertNever(role);
+}
 
 /**
  * Lean's `State.calledInstanceId`: the identifier of the process instance a Call Activity's `activation` calls from the
@@ -736,18 +838,20 @@ export interface OccurrenceKey {
 
 /**
  * Lean's `OccurrenceName`: the occurrence a stored record names (a compensation run's trigger, an instance failure's
- * occurrences, a broadcast's origin), which the commit renames with the state and a reader of a committed state publishes
- * as its `OccurrenceRef` (`nameRef`). Its fields' committed forms are a public reference's, so a committed state's
- * wire form is unchanged.
+ * occurrences, a broadcast's origin) with the counter that numbered it, which the commit renames with the state and a
+ * reader of a committed state publishes as its `OccurrenceRef` (`nameRef`). Its fields' committed forms are a public
+ * reference's, so a committed state's wire form is unchanged.
  */
 export interface OccurrenceName {
   readonly processInstanceId: InstanceName;
   readonly element: ElementId;
   readonly activation: Issue;
+  /** Absent for the element's own counter (`NamedRole`). */
+  readonly role?: NamedRole;
 }
 
-/** Lean's `Ord OccurrenceName`: by process instance, element and activation. */
+/** Lean's `Ord OccurrenceName`: by process instance, element and activation, then role (`roleRank`). */
 export function compareOccurrenceName(left: OccurrenceName, right: OccurrenceName): number {
   return compareInstanceName(left.processInstanceId, right.processInstanceId) || compareStrings(left.element, right.element) ||
-    compareIssue(left.activation, right.activation);
+    compareIssue(left.activation, right.activation) || roleRank(spelledRole(left)) - roleRank(spelledRole(right));
 }

@@ -127,9 +127,31 @@ test("hit policies, aggregators, a literal-expression decision and information r
   const literalDecision = await resource(`<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="${dmn13}" id="Defs" name="Decisions" namespace="urn:t">
   <decision id="d" name="D"><informationRequirement id="IR"><requiredDecision href="#e"/></informationRequirement>
-    <literalExpression id="L"><text>1</text></literalExpression></decision>
+    <variable id="V" name="grade" typeRef="long"/>
+    <literalExpression id="L" expressionLanguage="juel"><text>1</text></literalExpression></decision>
 </definitions>`);
-  assert.deepEqual(literalDecision.decisions[0], { id: "d", logic: { foreign: { element: "literalExpression" } }, requires: ["#e"] });
+  assert.deepEqual(literalDecision.decisions[0], { id: "d", logic: { literalExpression: { value: {
+    variable: { name: "grade", typeRef: "long" }, language: "juel", text: "1" } } }, requires: ["#e"] });
+});
+
+test("the six typeRef names CIB registers a transformer for are read; another spelling is foreign", async () => {
+  const typed = (typeRef: string) => dmn(scoreTable(["-"])).replace(`name="grade" typeRef="string"`, `name="grade" typeRef="${typeRef}"`);
+  const outputType = async (typeRef: string) => (await resource(typed(typeRef))).decisions[0].logic.table.value.outputs[0].typeRef;
+  for (const name of ["string", "integer", "boolean", "long", "double", "date"]) assert.equal(await outputType(name), name);
+  assert.deepEqual(await outputType("Long"), { foreign: { name: "Long" } });
+});
+
+test("a literal-expression decision without a variable carries none, which CIB refuses at deployment", async () => {
+  const bare = await resource(`<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="${dmn13}" id="Defs" name="Decisions" namespace="urn:t">
+  <decision id="d" name="D"><literalExpression id="L"><text>"A"</text></literalExpression></decision>
+</definitions>`);
+  assert.deepEqual(bare.decisions[0].logic, { literalExpression: { value: { variable: null, language: null, text: "\"A\"" } } });
+});
+
+test("a decision table's variable, which CIB reads only beside a literal expression, is refused as unread", async () => {
+  assert.equal(await refusal(dmn(scoreTable(["-"])).replace(`<decision id="d" name="D">`,
+    `<decision id="d" name="D"><variable id="V" name="grade" typeRef="string"/>`)), ReadRefusalCode.UnknownElement);
 });
 
 test("another DMN namespace is kept with its namespace alone, for admission to refuse whole", async () => {

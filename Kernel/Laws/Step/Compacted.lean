@@ -423,10 +423,45 @@ theorem compact_bodies (ran : compactSpec schedule start log s = .ok t) {run : M
 /-- The compensation records a commit leaves retained: the settled state's, renamed. -/
 theorem compact_retained (ran : compactSpec schedule start log s = .ok t)
     (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation) :
-    t.slots.compensation.retained = s.slots.compensation.retained.map (renameCompensable (commitRenaming schedule start log s)) := by
+    t.slots.compensation.retained = moveAll (retainedMove (commitRenaming schedule start log s)) s.slots.compensation.retained := by
   rcases compact_compensation ran with ⟨same, rfl⟩ | moves
-  · rw [renameCompensable_id same, List.map_id]
+  · rw [Keyed.moveAll_self fun k record _ => by rw [retainedMove, renameCompensable_id same, same]; rfl]
   · rw [moves, renameSlots_retained moved]
+
+/-- A commit keeps every compensation position tabled, renamed: a committed one stays below the position counter, which
+only rises, and a fresh one takes an ordinal below the counter the commit advances past it. -/
+theorem compact_positionTabled (ran : compactSpec schedule start log s = .ok t) {k : Issue} (tabled : PositionTabled s k) :
+    PositionTabled t (commitRenaming schedule start log s k) := by
+  rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
+  · rwa [commitRenaming_empty empty]
+  have raised := advance_raised (commitRenaming schedule start log s) (assign schedule start log s).2
+    (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s)
+      (commitRekey schedule start log s) s)
+  have renamedOrder : (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s)
+      (commitRekey schedule start log s) s).nextOrder = s.nextOrder := by rw [renameState_eq]
+  cases k with
+  | committed n =>
+    rw [commitRenaming_committed]
+    exact Nat.lt_of_lt_of_le tabled (renamedOrder ▸ raised.nextOrder)
+  | fresh unit index =>
+    obtain ⟨n, m, found, more⟩ := assign_took (schedule := schedule) (start := start) (log := log)
+      (show s.issued[Issue.fresh unit index]? = some .position from tabled) (fun _ held => nomatch held)
+    obtain ⟨next, -, below⟩ := more
+    have renamed : commitRenaming schedule start log s (.fresh unit index) = .committed n := by
+      simp [commitRenaming, renameBy_fresh, found]
+    rw [renamed]
+    exact Nat.lt_of_lt_of_le below (advance_position next)
+
+/-- Every record a commit leaves retained is a settled one renamed. -/
+theorem compact_retained_of (ran : compactSpec schedule start log s = .ok t)
+    (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation) {k : Issue} {record : Compensable}
+    (found : t.slots.compensation.retained[k]? = some record) :
+    ∃ (old : Issue) (kept : Compensable), s.slots.compensation.retained[old]? = some kept ∧
+      commitRenaming schedule start log s old = k ∧ renameCompensable (commitRenaming schedule start log s) kept = record := by
+  rw [compact_retained ran moved] at found
+  obtain ⟨⟨old, kept⟩, was, named⟩ := Keyed.moveAll_getElem?_of found
+  simp only [retainedMove, Prod.mk.injEq] at named
+  exact ⟨old, kept, was, named.1, named.2⟩
 
 /-- Every compensation run a commit leaves is one of the settled state's, renamed. -/
 theorem compact_runs_of (ran : compactSpec schedule start log s = .ok t)
@@ -466,6 +501,37 @@ theorem renameScope_apart (counted : CountersFrom start s) (rooted : Rooted s) {
   have := rename_inj (schedule := schedule) (start := start) (log := log) history counted (rooted_parents rooted) x.segments y
     (by rw [ScopeOccurrenceId.ofSegments_eta]; exact held) standing (by rw [ScopeOccurrenceId.ofSegments_eta]; exact same)
   rwa [ScopeOccurrenceId.ofSegments_eta] at this
+
+/-- Two scope occurrence keys issued before the commit, each a child of one standing key, that rename alike are one,
+whether or not either stands: the parent keeps its counters (`rename_sibling`). -/
+theorem renameScope_siblings (counted : CountersFrom start s) {x y parent : ScopeOccurrenceId}
+    (xIssued : ScopeIssued s x) (yIssued : ScopeIssued s y) {c c' : ScopeSegment}
+    (xChild : x.segments = c :: parent.segments) (yChild : y.segments = c' :: parent.segments)
+    (standing : parent ∈ standingKeys s)
+    (same : renameScope (commitRenaming schedule start log s) x = renameScope (commitRenaming schedule start log s) y) : x = y := by
+  obtain ⟨Hx, xHistory, xHeld⟩ := xIssued
+  obtain ⟨Hy, yHistory, yHeld⟩ := yIssued
+  have history : ScopeHistory s (fun z => Hx z ∨ Hy z) :=
+    { standing := fun scope inside => .inl (xHistory.standing scope inside)
+      closed := fun segment rest held => held.imp (xHistory.closed segment rest) (yHistory.closed segment rest)
+      below := fun segment rest n held committed stands => held.elim (xHistory.below segment rest n · committed stands)
+        (yHistory.below segment rest n · committed stands)
+      tabled := fun segment rest unit index held fresh => held.elim (xHistory.tabled segment rest unit index · fresh)
+        (yHistory.tabled segment rest unit index · fresh)
+      layered := fun z held => held.elim (xHistory.layered z) (yHistory.layered z) }
+  have xs : (fun z => Hx z ∨ Hy z) (.ofSegments (c :: parent.segments)) := by
+    rw [← xChild, ScopeOccurrenceId.ofSegments_eta]; exact .inl xHeld
+  have ys : (fun z => Hx z ∨ Hy z) (.ofSegments (c' :: parent.segments)) := by
+    rw [← yChild, ScopeOccurrenceId.ofSegments_eta]; exact .inr yHeld
+  rw [renameScope_eq (renameBy_fixes _) (xHistory.layered x xHeld), renameScope_eq (renameBy_fixes _) (yHistory.layered y yHeld),
+    xChild, yChild, ScopeOccurrenceId.ofSegments_inj, List.map_cons, List.map_cons, List.cons.injEq] at same
+  have elements : c'.element = c.element := by have := congrArg ScopeSegment.element same.1; simpa [renameSegment] using this.symm
+  have ordinals : commitRenaming schedule start log s c'.ordinal = commitRenaming schedule start log s c.ordinal := by
+    have := congrArg ScopeSegment.ordinal same.1; simpa [renameSegment] using this.symm
+  have parentStands : ScopeOccurrenceId.ofSegments parent.segments ∈ standingKeys s := by
+    rw [ScopeOccurrenceId.ofSegments_eta]; exact standing
+  have heads := rename_sibling history counted xs ys parentStands elements ordinals
+  rw [← ScopeOccurrenceId.ofSegments_eta x, ← ScopeOccurrenceId.ofSegments_eta y, xChild, yChild, heads]
 
 /-- The commit renames no two standing keys alike. -/
 theorem standing_apart (counted : CountersFrom start s) (rooted : Rooted s) (issued : IssuedBelow s) :
@@ -703,12 +769,12 @@ theorem compact_eventRoles {program : Program} (ran : compactSpec schedule start
 /-- **`BodyRoles` across the commit** (`bodyRoles`). -/
 theorem compact_bodyRoles {program : Program} (ran : compactSpec schedule start log s = .ok t) (bodies : BodyRoles program s) :
     BodyRoles program t := by
-  intro occurrence member body
+  intro occurrence member
   obtain ⟨original, originalIn, mapped⟩ := compact_occurrence_of ran member
   have element := mapped.element
   have role := mapped.role
-  rw [element]
-  exact bodies original originalIn (by rw [← role]; exact body)
+  rw [element, role]
+  exact bodies original originalIn
 
 /-- **`ReservationsClaimed` across the commit** (`claimed`, eight fields): an attached item's reservation is renamed with
 it, and nothing is queued. -/
@@ -823,9 +889,8 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
         rw [groups c was]
       | complete => simp at same
       | occur => simp at same
-    · rw [List.map_map] at active
-      obtain ⟨pair, pairIn, rfl⟩ := List.mem_map.mp active
-      obtain ⟨xi, below⟩ := running pair.1 (List.mem_map_of_mem pairIn)
+    · obtain ⟨old, was, rfl⟩ := renamedRun_running_keys active
+      obtain ⟨xi, below⟩ := running old was
       exact placedBelow xi below
 
 /-! ## What the relations' clauses share -/

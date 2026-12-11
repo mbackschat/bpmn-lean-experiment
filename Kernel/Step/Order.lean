@@ -139,6 +139,16 @@ def issuerOrder (schedule : BranchSchedule) (log : RunLog) : UnitKey → UnitKey
   | .orderInvariant => UnitKey.breadth.val
   | .declarationDepthFirst => compareLex (compareOn fun unit => (orderKey log unit 0).1) compare
 
+/-- A fresh issue's place in the closure's run order under `schedule` (DC13): under `declarationDepthFirst` its
+`orderKey`, the order positions take there; under `orderInvariant` none, `(0, 0)`, so no body's content reads the log
+(DC16). A committed issue, which no unit of the closure issued, `(0, 0)`. -/
+def issueRanks (schedule : BranchSchedule) (log : RunLog) : Issue → Nat × Nat :=
+  match schedule with
+  | .orderInvariant => fun _ => (0, 0)
+  | .declarationDepthFirst => fun
+    | .committed _ => (0, 0)
+    | .fresh unit index => orderKey log unit index
+
 /-- The rank of an arrival's issue in a settle record under `log`: a fresh issue's unit's run position (`orderKey`), so
 the record orders fresh arrivals as `issuerOrder` does under `declarationDepthFirst`; a committed issue, which no record
 holds, 0. -/
@@ -184,10 +194,12 @@ def scheduledRuns (schedule : BranchSchedule) (runs : ParkedIndex) : ParkedIndex
   | .declarationDepthFirst => runs
 
 /-- `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it: its unit order
-(`issuerOrder`) and, under `declarationDepthFirst`, the record (`scheduledRuns`). -/
+(`issuerOrder`), its issues' places in it (`issueRanks`) and, under `declarationDepthFirst`, the record
+(`scheduledRuns`). -/
 abbrev unitCtx (ctx : Ctx) (log : RunLog) (runs : ParkedIndex) : Ctx :=
   { ctx with
     issuerOrder := issuerOrder ctx.program.options.branchSchedule log
+    issueRank := issueRanks ctx.program.options.branchSchedule log
     parkedRuns := scheduledRuns ctx.program.options.branchSchedule runs }
 
 /-- `unitCtx` with the record built from `state` (`runsOf`): what `Step.settle` gives each unit's body. -/
@@ -209,6 +221,7 @@ and a compensation readiness are keyed under a group root instead (`Step.groupKe
 batch that queued them; that this order still keeps every batch whole is what `Proofs.Concurrency.SettleRuns`, open,
 needs, which a probe found so on every retained single-instance scenario (2026-12-06, CIB-LIM-0061). -/
 def firstBreadth (queued : TreeMap UnitKey Signal compare) : Option (UnitKey × Signal) :=
+  -- Linear in the queued signals, once per micro-step: priced debt in docs/PLAN.md#k0-landing-ledger.
   least (fun a b => UnitKey.breadth.val a b == .lt) queued.toList
 
 /-- An Activity's local-variable scope occurrence: owned by an Activity that is no Multi-Instance body and calls no
@@ -220,7 +233,9 @@ def activityLocal (ctx : Ctx) (state : State) (scope : ScopeOccurrence) : Bool :
 /-- The scope occurrences an idle check may complete through their owners: idle by the busy index (`State.idle`), other
 than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is queued
 (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one inside
-it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). -/
+it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). It passes over every
+scope occurrence, which only a `choose` schedule and the law's `idleScope?` read; the kernel's closure reads the idle
+index (`settleIndexed`). -/
 def idleChecks (ctx : Ctx) (state : State) : List ScopeOccurrence :=
   state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope
 
@@ -258,7 +273,9 @@ left only its next signal is enabled, otherwise the next signal of every batch. 
 token and every idle scope occurrence of `idleScopes` is enabled. A token moved past a queued signal can start work the
 signal then cancels, which the journal publishes (K3's sweep: a Conditional boundary enabled at its host's start), and
 an idle check beside a queued signal completes a scope the signal still needs. Re-offers and the finish come only once
-none is enabled. Each family is listed in its key's own order, never a map's iteration order (KD7). -/
+none is enabled. Each family is listed in its key's own order, never a map's iteration order (KD7). The passes over
+every queued signal and token are linear by necessity: a `choose` schedule is offered every enabled unit, and no host
+runs one. -/
 def enabledUnits (state : State) (batch : Option UnitKey) (idleScopes : List ScopeOccurrence) : List Enabled :=
   let heads := state.queuedSignals.toList.foldl (init := ([] : List (UnitKey × Signal))) fun heads (unit, signal) =>
     if heads.any (fun (head, _) => batchOf head == batchOf unit) then

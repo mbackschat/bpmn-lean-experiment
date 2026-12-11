@@ -5,8 +5,8 @@ public import Kernel.State.Raise
 /-! # The occurrence journal
 
 The facts each micro-step records about the occurrences it began and ended, each named by its public key
-(`Kernel.State.Key`'s `OccurrenceKey`), the transaction-boundary marks an occurrence carries and the activation counter
-that numbers a key's activation. Part of `Kernel.State`, which re-exports it.
+(`Kernel.State.Key`'s `OccurrenceKey`) and the activation counter that numbers a key's activation. Part of
+`Kernel.State`, which re-exports it.
 -/
 
 public section
@@ -25,12 +25,25 @@ inductive Cause where
   | arrive (flow : FlowId)
   | idle (scope : ScopeOccurrenceId)
 
-/-- An occurrence began: its key, its owning scope occurrence and its element's source type, which semantic publication
-shows. -/
+/-- An occurrence began: its key, its parent's key and its element's source type, which semantic publication shows.
+`parent` is the occurrence that owns the nearest enclosing scope occurrence (a Sub-Process, a Multi-Instance body, an
+Activity), `none` at its process instance's root; it is written at begin, while that scope occurrence stands, because
+the commit may remove the scope occurrence and a scope occurrence's key does not name its owner's activation. -/
 structure StartedFact where
   occurrence : OccurrenceKey
-  owner : ScopeOccurrenceId
+  parent : Option OccurrenceKey
   sourceType : String
+
+/-- A process instance began, the record a host publishes for it: its name, its definition, its business key and the
+Call occurrence that called it. The root instance's record (`State.initial`) names no definition, as `InstanceData`
+does not, since the root runs the program's own process, and no caller; a called instance's names the definition its
+Call bound and its Call (`State.enterCalled`). A journal fact rather than committed state, because a called instance can
+begin and end inside one closure. -/
+structure InstanceFact where
+  processInstanceId : InstanceName
+  definition : Option DefinitionRef
+  businessKey : Option String
+  caller : Option OccurrenceKey
 
 /-- One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state
 ([BPMN 2.0.2 §13.3.2](../../docs/reference/bpmn-2.0.2/README.md), Fig. 13.2): begun, their InputSet unavailable
@@ -44,18 +57,6 @@ structure Transition where
   ended : List (OccurrenceKey × Terminal) := []
   ready : List OccurrenceKey := []
   activated : List OccurrenceKey := []
-
-/-- The `asyncBefore` and `asyncAfter` marks of the occurrence `key`: a Multi-Instance Activity's envelope marks its
-body, and its loop characteristics mark each instance (CIB-EXT-0027, `BpmnParse#parseMultiInstanceLoopCharacteristics`). -/
-def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=
-  match (program.element? key.element).bind (·.envelope?) with
-  | none => (false, false)
-  | some envelope =>
-    match key.role, envelope.multiInstance with
-    | .multiInstanceBody, _ => (envelope.asyncBefore, envelope.asyncAfter)
-    -- CIB skips loop marks on a compensation handler (`BpmnParse.java:2416`); admission refuses a Multi-Instance
-    -- handler (`compensation.handlerMultiInstance`).
-    | .element, some loop => (loop.asyncBefore, loop.asyncAfter)
-    | .element, none => (envelope.asyncBefore, envelope.asyncAfter)
+  instances : List InstanceFact := []
 
 end Kernel

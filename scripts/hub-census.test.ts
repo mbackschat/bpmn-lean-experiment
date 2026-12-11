@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { ownersTableEntries } from "./kernel-guards-dispatch.ts";
+import {
+  formatCensus,
+  formatDelta,
+  main,
+  readKernelFromDisk,
+  readKernelFromGit,
+  takeCensus,
+  type Census,
+  type TypeRow,
+} from "./hub-census.ts";
+
+const script = path.resolve(import.meta.dirname, "hub-census.ts");
+
+function writeTree(root: string, files: Readonly<Record<string, string>>): void {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), text, "utf8");
+  }
+}
+
+/** A tree's guard 1 owners table (`scripts/kernel-dispatch.lean`) unless the test supplies its own: it guards nothing the fixtures use. */
+const unrelatedOwners = "def owners : List (Name × List Name) := [\n  (`Kernel.Unrelated, [`Kernel.Step])]\n";
+
+function withTree<T>(files: Readonly<Record<string, string>>, body: (root: string) => T): T {
+  const root = mkdtempSync(path.join(tmpdir(), "hub-census-"));
+  try {
+    writeTree(root, { "scripts/kernel-dispatch.lean": unrelatedOwners, ...files });
+    return body(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const censusOf = (root: string): Census => takeCensus(readKernelFromDisk(root));
+
+function typeRow(census: Census, type: string): TypeRow {
+  const row = census.types.find((candidate) => candidate.type === type);
+  assert.ok(row !== undefined, `${type} is in the types table`);
+  return row;
+}
+
+function git(repository: string, ...args: ReadonlyArray<string>): void {
+  const result = spawnSync("git", ["-c", "user.name=Hub Census Test", "-c", "user.email=hub-census@example.invalid", "-c", "commit.gpgsign=false", ...args], {
+    cwd: repository,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+/** `Widget` is owned by its own group; its family is `Widget` and `Laws/Widget`. */
+const widget = `namespace Kernel
+inductive Widget where
+  | spinWidget
+  | haltWidget
+end Kernel
+`;
+const gadget = `namespace Kernel
+structure Gadget where
+  gizmoCount : Nat
+  other : Nat
+end Kernel
+`;
+const plain = `namespace Kernel
+structure Plain where
+  plainField : Nat
+end Kernel
+`;
+const outsideWidgetUse = `namespace Kernel
+def useSpin (w : Widget) : Nat :=
+  match w with
+  | .spinWidget => 1
+  | .haltWidget => 0
+end Kernel
+`;
+const insideWidgetUse = `namespace Kernel
+theorem spin_ok : Widget.spinWidget = Widget.spinWidget := rfl
+end Kernel
+`;
+
+test("a constructor named outside the owner family is a strict (i) site and the same use inside the family is not", () => {
+  withTree({ "Kernel/Widget.lean": widget, "Kernel/Run/Use.lean": outsideWidgetUse, "Kernel/Laws/Widget.lean": insideWidgetUse }, (root) => {
+    const row = typeRow(censusOf(root), "Kernel.Widget");
+    assert.equal(row.strict.sites, 1);
+    assert.deepEqual([...row.strict.consumerFiles], ["Kernel/Run/Use.lean"]);
+    assert.deepEqual([...row.strict.groups], [["Run", 1]]);
+    assert.equal(row.strict.buckets.get("ctor"), 1);
+    assert.equal(row.broad.sites, 2);
+    assert.deepEqual([...row.broad.consumerFiles].sort(), ["Kernel/Laws/Widget.lean", "Kernel/Run/Use.lean"]);
+  });
+});
+
+const ownersOf = (type: string, ...modules: ReadonlyArray<string>): string =>
+  `def owners : List (Name × List Name) := [\n  (\`${type}, [${modules.map((module) => `\`${module}`).join(", ")}])]\n`;
+
+test("a consumer inside an owner module outside the defining group is not a strict site", () => {
+  const ownerUse = "namespace Kernel\ndef spinOnly (w : Widget) : Nat :=\n  match w with\n  | .spinWidget => 1\n  | .haltWidget => 0\nend Kernel\n";
+  const files = { "Kernel/Widget.lean": widget, "Kernel/Feature/Spin.lean": ownerUse, "Kernel/Run/Use.lean": outsideWidgetUse };
+  withTree({ ...files, "scripts/kernel-dispatch.lean": ownersOf("Kernel.Widget", "Kernel.Feature.Spin") }, (root) => {
+    const row = typeRow(censusOf(root), "Kernel.Widget");
+    assert.equal(row.guarded, "guarded");
+    assert.deepEqual([...row.strict.consumerFiles], ["Kernel/Run/Use.lean"]);
+    assert.equal(row.broad.sites, 2);
+  });
+});
+
+test("a consumer outside every owner of a guarded type is a strict site", () => {
+  const files = { "Kernel/Widget.lean": widget, "Kernel/Run/Use.lean": outsideWidgetUse };
+  withTree({ ...files, "scripts/kernel-dispatch.lean": ownersOf("Kernel.Widget", "Kernel.Feature.Spin") }, (root) => {
+    assert.deepEqual([...typeRow(censusOf(root), "Kernel.Widget").strict.consumerFiles], ["Kernel/Run/Use.lean"]);
+  });
+});
+
+test("every type of guard 1's owners table is a guarded row of the census over this repository", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const { entries } = ownersTableEntries(readFileSync(path.join(root, "scripts", "kernel-dispatch.lean"), "utf8"));
+  assert.ok(entries.length > 0);
+  const census = censusOf(root);
+  for (const entry of entries) assert.equal(typeRow(census, entry.type).guarded, "guarded", entry.type);
+});
+
+test("a field projection by a name unique across the kernel is an (i) site", () => {
+  const use = "namespace Kernel\ndef readGadget (g : Gadget) : Nat := g.gizmoCount\nend Kernel\n";
+  withTree({ "Kernel/Gadget.lean": gadget, "Kernel/Run/Use.lean": use }, (root) => {
+    const row = typeRow(censusOf(root), "Kernel.Gadget");
+    assert.equal(row.strict.sites, 1);
+    assert.equal(row.strict.buckets.get("field"), 1);
+    assert.equal(row.strict.mentionSites, 0);
+  });
+});
+
+test("a field name another type also declares is not attributed to either type when no binder types the projection", () => {
+  const twin = "namespace Kernel\nstructure Twin where\n  gizmoCount : Nat\nend Kernel\n";
+  const use = "namespace Kernel\ndef readDefault : Nat := (default : Gadget).gizmoCount\nend Kernel\n";
+  withTree({ "Kernel/Gadget.lean": gadget, "Kernel/Twin.lean": twin, "Kernel/Run/Use.lean": use }, (root) => {
+    const row = typeRow(censusOf(root), "Kernel.Gadget");
+    assert.equal(row.strict.sites, 0);
+    assert.equal(row.strict.mentionSites, 1);
+  });
+});
+
+test("a declaration that only mentions a type is an (ii) site", () => {
+  const use = "namespace Kernel\ndef holds (p : Plain) : Nat := 0\nend Kernel\n";
+  withTree({ "Kernel/Plain.lean": plain, "Kernel/Run/Use.lean": use }, (root) => {
+    const row = typeRow(censusOf(root), "Kernel.Plain");
+    assert.equal(row.strict.sites, 0);
+    assert.equal(row.strict.mentionSites, 1);
+    assert.equal(row.strict.mentionFiles, 1);
+  });
+});
+
+test("a Committed-style fact used in an absurd is listed with one discharge", () => {
+  const state = "namespace Kernel\nstructure State where\n  queuedTokens : List Nat\nend Kernel\n";
+  const fact = "namespace Kernel\ndef Committed (s : State) : Prop := s.queuedTokens = ∅\nend Kernel\n";
+  const use = `namespace Kernel
+theorem no_queued (s : State) (h : Committed s) (hq : 1 ∈ s.queuedTokens) : False := by
+  absurd hq
+  simp [Committed] at h
+end Kernel
+`;
+  withTree({ "Kernel/State.lean": state, "Kernel/Laws/Committed.lean": fact, "Kernel/Laws/Use.lean": use }, (root) => {
+    assert.deepEqual(censusOf(root).vacuity, [
+      { component: "queuedTokens", declaration: "Committed", kind: "def", at: "Kernel/Laws/Committed.lean:2", uses: 1, useFiles: 1, discharges: 1, fieldNameUnique: true },
+    ]);
+  });
+});
+
+test("a record with one field per hook is listed with the declarations that enumerate its fields", () => {
+  const hooks = "namespace Kernel\nstructure Hooks where\n  onEnter : Nat\n  onLeave : Nat\n  onFail : Nat\nend Kernel\n";
+  const record = "namespace Kernel\nstructure HookOps where\n  onEnter : Nat\n  onLeave : Nat\n  onFail : Nat\nend Kernel\n";
+  const instances = `namespace Kernel
+def allOps : HookOps :=
+  { onEnter := 1
+    onLeave := 2
+    onFail := 3 }
+def oneOp : HookOps :=
+  { onEnter := 1 }
+end Kernel
+`;
+  withTree({ "Kernel/Hooks.lean": hooks, "Kernel/Laws/Contract.lean": record, "Kernel/Proofs/Enum.lean": instances }, (root) => {
+    assert.deepEqual(censusOf(root).records, [
+      {
+        record: "HookOps", axis: "hook", fields: ["onEnter", "onLeave", "onFail"], instances: 2, enumerators: ["allOps"], files: 1, groups: 1,
+        at: "Kernel/Laws/Contract.lean:2",
+      },
+    ]);
+  });
+});
+
+test("the default output has the three sections under their headers", () => {
+  withTree({ "Kernel/Widget.lean": widget, "Kernel/Run/Use.lean": outsideWidgetUse }, (root) => {
+    const lines = formatCensus(censusOf(root)).split("\n");
+    assert.deepEqual(lines.filter((line) => line.startsWith("# ")), ["# types", "# vacuity", "# obligations"]);
+    const row = lines.find((line) => line.startsWith("Kernel.Widget\t"));
+    assert.ok(row !== undefined);
+    assert.equal(row.split("\t").length, lines[lines.indexOf("# types") + 1]?.split("\t").length);
+  });
+});
+
+test("delta mode reports exactly the seeded added constructor use and nothing else", () => {
+  const added = "namespace Kernel\ndef extra (w : Widget) : Nat :=\n  match w with\n  | .haltWidget => 2\n  | .spinWidget => 3\nend Kernel\n";
+  withTree({ "Kernel/Widget.lean": widget, "Kernel/Gadget.lean": gadget, "Kernel/Run/Use.lean": outsideWidgetUse }, (repository) => {
+    git(repository, "init", "--quiet");
+    git(repository, "add", "-A");
+    git(repository, "commit", "--quiet", "-m", "base");
+    writeTree(repository, { "Kernel/Step/Extra.lean": added });
+    git(repository, "add", "-A");
+    git(repository, "commit", "--quiet", "-m", "seeded use");
+
+    const delta = formatDelta(takeCensus(readKernelFromGit(repository, "HEAD~1")), censusOf(repository));
+    assert.equal(delta, [
+      "# types delta",
+      "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files",
+      "Kernel.Widget\t1->2 (+1)\t1->2 (+1)\tStep:0->1\tKernel/Step/Extra.lean\t",
+      "",
+      "hub-census: 1 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed",
+      "",
+    ].join("\n"));
+
+    const against = (...args: ReadonlyArray<string>): { status: number; out: string; err: string } => {
+      let out = "";
+      let err = "";
+      const status = main(["--root", repository, ...args], (text) => { out += text; }, (text) => { err += text; });
+      return { status, out, err };
+    };
+    assert.deepEqual(against("--base", "HEAD~1"), { status: 0, out: delta, err: "" });
+    assert.match(against("--base", "HEAD").out, /^hub-census: 0 types with new strict \(i\) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed\n$/u);
+    assert.equal(against("--base", "HEAD~1", "--types", "Gadget").out, "hub-census: 0 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed\n");
+    assert.match(against("--base", "HEAD~1", "--types", "Kernel.Widget,Gadget").out, /^# types delta\n.*\nKernel\.Widget\t/u);
+
+    const spawned = spawnSync("node", [script, "--root", repository, "--base", "HEAD~1"], { encoding: "utf8" });
+    assert.equal(spawned.status, 0, spawned.stderr);
+    assert.equal(spawned.stdout, delta);
+  });
+});
+
+test("an unreadable input is reported with status 1 and a usage error with status 2", () => {
+  withTree({ "Kernel/Widget.lean": widget }, (repository) => {
+    const run = (...args: ReadonlyArray<string>): { status: number; err: string } => {
+      let err = "";
+      return { status: main(args, () => undefined, (text) => { err += text; }), err };
+    };
+    git(repository, "init", "--quiet");
+    git(repository, "add", "-A");
+    git(repository, "commit", "--quiet", "-m", "base");
+    assert.equal(run("--root", repository, "--base", "no-such-ref").status, 1);
+    assert.equal(run("--root", repository, "--base=--upload-pack=x").status, 1);
+    assert.equal(run("--root", path.join(repository, "missing")).status, 1);
+    assert.equal(run("--root", repository, "--unknown").status, 2);
+    assert.match(run("--root", repository, "--base", "no-such-ref").err, /^hub-census: git ls-tree/u);
+  });
+});

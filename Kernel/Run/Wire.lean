@@ -12,10 +12,11 @@ namespace Kernel.Run
 
 open Lean (Json toJson)
 
-/-- An already public reference (`Host.publicRef`, `Population.occurrence`): the schema's `occurrenceId`. -/
+/-- An already public reference (`Host.publicRef`, `Population.occurrence`): the schema's `occurrenceId`, its `role`
+absent for the element's own counter. -/
 def referenceJson (ref : OccurrenceRef) : Json :=
-  Json.mkObj [("processInstanceId", Json.str ref.processInstanceId), ("elementId", Json.str ref.element.value),
-    ("activation", toJson ref.activation)]
+  Json.mkObj ([("processInstanceId", Json.str ref.processInstanceId), ("elementId", Json.str ref.element.value),
+    ("activation", toJson ref.activation)] ++ ref.role.spelled?.toList.map (("role", Json.str ·)))
 
 /-- A present value, or JSON null: the schema's nullable members. -/
 def nullable {α : Type} (value : Option α) (encode : α → Json) : Json :=

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ContinuationParallelSignalCrossing"
+  targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:parallel-signal-crossing">
+  <bpmn:signal id="Signal_Go" name="go" />
+  <bpmn:process id="Process_ContinuationParallelSignalCrossing" isExecutable="true">
+    <bpmn:startEvent id="Started" />
+    <bpmn:sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Split" />
+    <bpmn:parallelGateway id="Split" />
+    <bpmn:sequenceFlow id="Flow_ToEach" sourceRef="Split" targetRef="Each" />
+    <bpmn:sequenceFlow id="Flow_ToThrow" sourceRef="Split" targetRef="Announce" />
+    <bpmn:subProcess id="Each" camunda:asyncBefore="true">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality>2</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+      <bpmn:startEvent id="EachStarted" />
+      <bpmn:sequenceFlow id="Flow_EachStarted" sourceRef="EachStarted" targetRef="HearGo" />
+      <bpmn:intermediateCatchEvent id="HearGo">
+        <bpmn:signalEventDefinition signalRef="Signal_Go" />
+      </bpmn:intermediateCatchEvent>
+      <bpmn:sequenceFlow id="Flow_Heard" sourceRef="HearGo" targetRef="EachDone" />
+      <bpmn:endEvent id="EachDone" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_EachDone" sourceRef="Each" targetRef="Review" />
+    <bpmn:userTask id="Review" name="Review the instances" />
+    <bpmn:sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="Reviewed" />
+    <bpmn:endEvent id="Reviewed" />
+    <bpmn:intermediateThrowEvent id="Announce">
+      <bpmn:signalEventDefinition signalRef="Signal_Go" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:sequenceFlow id="Flow_Announced" sourceRef="Announce" targetRef="Announced" />
+    <bpmn:endEvent id="Announced" />
+  </bpmn:process>
+</bpmn:definitions>

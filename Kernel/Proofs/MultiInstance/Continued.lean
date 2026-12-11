@@ -97,8 +97,8 @@ theorem unmoved_queued (moved : Unmoved s t) {request : BeginRequest} (inside : 
 
 /-- A reservation keeps `Continued`: it continues by its flows. -/
 theorem Continued.reserve {program : Program} (formed : WellFormed program s) (kept : Continued s) (element : ElementId)
-    (scope : ScopeOccurrenceId) : Continued (s.reserve element scope).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope
+    (scope : ScopeOccurrenceId) (role : ActivationRole := .element) : Continued (s.reserve element scope role).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role
   refine kept.move (reserves.occurrenceGrows formed.issuer) (fun o inside body on => ?_)
     fun _ inside _ _ => inside.shrink (fun _ held => reserves.signals ▸ held) fun _ held => reserves.tokens ▸ held
   rcases reserves.mem_occurrences inside with old | new
@@ -179,9 +179,6 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
     have named : other ∈ [request] := Laws.Step.mem_beginsOf.mpr new
     rw [List.mem_singleton.mp named]
     exact fits.1 body
-  takeCompletion s kept := by
-    rw [Laws.State.takeCompletion_eq]
-    exact kept.same (fun _ issued => issued) rfl rfl rfl
   enterScope s element _ locals owner formed stands _ kept := by
     have issued := (Laws.Step.enterScope_frame formed element stands locals owner).issued
     rw [Laws.State.enterScope_eq] at issued ⊢
@@ -211,7 +208,7 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
 
 /-- Subscriptions' reservations, queued occurrences, compensations and raises, and a Call's entry keep `Continued`. -/
 theorem continued_occursAlongside (program : Program) : OccursAlongside program Continued where
-  reserve _ element scope formed _ _ _ kept := kept.reserve formed element scope
+  reserve _ element scope role formed _ _ _ kept := kept.reserve formed element scope role
   occur _ _ _ _ _ _ _ _ _ kept := kept.signal _
   compensate _ _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ kept := kept.signal _
@@ -245,9 +242,6 @@ theorem grown_alongside (s0 : State) (program : Program) : Alongside program (Oc
     exact kept
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
-    exact kept
-  takeCompletion s kept := by
-    rw [Laws.State.takeCompletion_eq]
     exact kept
   enterScope s element _ locals owner formed stands _ kept :=
     kept.trans (Laws.Step.enterScope_frame formed element stands locals owner).issued

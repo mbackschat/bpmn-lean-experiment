@@ -48,9 +48,17 @@ def renameFailure (failure : InstanceFailure) : InstanceFailure :=
   { failure with occurrence := renameName r failure.occurrence
                  related := failure.related.map fun (role, name) => (role, renameName r name) }
 
+/-- Records keyed by their completion positions, each key and record renamed: a fresh position takes the committed
+number the commit gave it, and renamed positions stay distinct, so no two records meet under one key. -/
+def renameRecords {α : Type} (record : α → α) (records : Records α) : Records α :=
+  records.foldl (fun renamed completion value => renamed.insert (r completion) (record value)) ∅
+
+def renameChild (child : CompensableChild) : CompensableChild :=
+  { child with occurrence := renameKey r child.occurrence, completion := r child.completion, group := child.group.map r }
+
 def renameCompensable (record : Compensable) : Compensable :=
   { record with scope := renameScope r record.scope, occurrence := renameKey r record.occurrence
-                children := record.children.map fun child => { child with occurrence := renameKey r child.occurrence } }
+                completion := r record.completion, children := renameRecords r (renameChild r) record.children }
 
 def renameResume : Resume → Resume
   | .complete occurrence leave => .complete (renameId r occurrence) leave
@@ -64,9 +72,12 @@ def renameIteration : Iteration → Iteration
 
 /-- A compensation run renamed by `r`. -/
 def renameRun (run : CompensationRun) : CompensationRun :=
-  { run with scope := renameScope r run.scope, trigger := renameName r run.trigger, pending := run.pending.map (renameCompensable r)
-             running := run.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
-             leave := run.leave.map (renameId r), resume := run.resume.map (renameResume r) }
+  { run with scope := renameScope r run.scope, trigger := renameName r run.trigger
+             pending := renameRecords r (renameCompensable r) run.pending
+             running := run.running.foldl (fun renamed context record =>
+               renamed.insert (renameScope r context) (renameCompensable r record)) ∅
+             leave := run.leave.map (renameId r), resume := run.resume.map (renameResume r)
+             joins := renameRecords r id run.joins, readied := renameRecords r id run.readied }
 
 /-- The compensation runs a commit may move, from the smaller of the runs and the closure's marks: those it wrote
 (`Compensations.touchedRuns`), since only they may hold an identity it issued (`Laws.State.TouchedCommitted`). -/
@@ -74,6 +85,18 @@ def touchedRunsOf (compensation : Compensations) : List CompensationRun :=
   let marks := compensation.touchedRuns
   (touchedFound marks.contains marks.size (fun _ => marks.keys) compensation.runMap).map fun (key, record) =>
     record.toRun key
+
+/-- The retained records a commit may move, from the smaller of the records and the closure's marks: those it wrote
+(`Compensations.touchedRetained`), since only they may hold an identity it issued (`Laws.State.TouchedCommitted`). -/
+def touchedRetainedOf (compensation : Compensations) : List (Issue × Compensable) :=
+  let marks := compensation.touchedRetained
+  touchedFound marks.contains marks.size (fun _ => marks.keys) compensation.retained
+
+/-- The retained records with the ones the closure wrote renamed under their renamed completions; every other record
+keeps its committed key. -/
+def renameRetained (compensation : Compensations) : Records Compensable :=
+  let found := touchedRetainedOf compensation
+  moveFound found (found.map fun e => (r e.1, renameCompensable r e.2)) compensation.retained
 
 def renameSlots (slots : FeatureSlots) : FeatureSlots :=
   let parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
@@ -91,11 +114,16 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
     -- primitives, which shift the indexes at them alone
     compensation :=
       let found := touchedRunsOf slots.compensation
+      let retained := renameRetained r slots.compensation
+      let moved := touchedRetainedOf slots.compensation
       { slots.compensation.moveRuns found (found.map (renameRun r)) with
-        retained := let kept := slots.compensation.retained.length - slots.compensation.touchedRetained
-          slots.compensation.retained.take kept ++ (slots.compensation.retained.drop kept).map (renameCompensable r)
-        touchedRuns := ∅, touchedRetained := 0 }
-    instances := slots.instances.map fun data => { data with root := renameScope r data.root }
+        retained
+        retainedIn := retainedReindex slots.compensation.retainedIn slots.compensation.retained retained
+          (moved.map (·.1) ++ moved.map (r ·.1))
+        touchedRuns := ∅, touchedRetained := ∅ }
+    -- renamed at the scope occurrences the closure issued, which `renameState` reads off the issue table
+    -- (`renameInstances`)
+    instances := slots.instances
     -- the closure's marks, which only the renaming commit reads (`renameTouched`)
     touchedBodies := ∅ }
 
@@ -113,6 +141,15 @@ def touchedScopes (issued : TreeMap Issue ClaimSlot compare) : List ScopeOccurre
   issued.toList.filterMap fun (issue, slot) => match issue, slot with
     | .fresh _ _, .scope slot => some (slot.parent.child slot.element issue)
     | _, _ => none
+
+/-- The called instances renamed at the scope occurrences `scopes` the closure issued (`touchedScopes`), found from the
+smaller of the instances and `scopes` (`touchedFound`): a called instance's root is the scope occurrence its Call entered
+(`State.enterCalled`), so only a root the closure issued holds a fresh issue, and the commit never passes over the
+instances, whose count no index bounds. -/
+def renameInstances (scopes : List ScopeOccurrenceId) (instances : TreeMap ScopeOccurrenceId InstanceData compare) :
+    TreeMap ScopeOccurrenceId InstanceData compare :=
+  let found := touchedFound ScopeOccurrenceId.fresh scopes.length (fun _ => scopes) instances
+  moveFound found (found.map fun e => (renameScope r e.1, e.2)) instances
 
 /-- The item keys of the fresh item issues of `issued`, one per role, as `Laws.State.ItemIssued` ties every fresh item
 ordinal to its claim: the only item keys the commit's renaming moves. -/
@@ -163,10 +200,12 @@ def renameCause : Cause → Cause
 def renameTransition (transition : Transition) : Transition :=
   { transition with cause := renameCause r transition.cause, owner := renameScope r transition.owner
                     started := transition.started.map fun fact =>
-                      { fact with owner := renameScope r fact.owner, occurrence := renameKey r fact.occurrence }
+                      { fact with parent := fact.parent.map (renameKey r), occurrence := renameKey r fact.occurrence }
                     ended := transition.ended.map fun (key, terminal) => (renameKey r key, terminal)
                     ready := transition.ready.map (renameKey r)
-                    activated := transition.activated.map (renameKey r) }
+                    activated := transition.activated.map (renameKey r)
+                    instances := transition.instances.map fun fact =>
+                      { fact with processInstanceId := fact.processInstanceId.rename r, caller := fact.caller.map (renameKey r) } }
 
 /-- The entries of the families the commit may move, as it finds them (`touchedFound`), the parked arrivals looked up
 at the arrivals the renaming may move (`touchedArrivals`). -/
@@ -314,7 +353,8 @@ def renamedContent (position : Issue → Issue) (continuation : Continuation →
     -- with no arrival parked there is nothing to move, and the issue table is not walked
     slots := { renameSlots r state.slots with
       parkedIndex := if state.slots.parkedMap.isEmpty then state.slots.parkedIndex
-        else renameParkedIndex r state.slots.parkedMap state.slots.parkedIndex (touchedArrivals state.slots.parkedMap state.issued) }
+        else renameParkedIndex r state.slots.parkedMap state.slots.parkedIndex (touchedArrivals state.slots.parkedMap state.issued)
+      instances := renameInstances r (touchedScopes state.issued) state.slots.instances }
     offerSeed := state.offerSeed.map (renameScope r)
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
@@ -361,8 +401,8 @@ def touchedBodiesOf (issued : TreeMap Issue ClaimSlot compare) (occurrences : Na
 occurrences, and the Multi-Instance records the closure wrote or issued (`touchedBodiesOf`), each running instance
 renamed at the scope occurrences the closure issued (`touchedScopes`), standing or not, since a record may list an
 instance its completion has left before the record is written back (`Feature.MultiInstance.instanceCompleted`); the
-compensation runs and records the closure wrote (`renameSlots`, `touchedRunsOf`) and the called instances walked,
-whose count no index bounds; the closure's marks emptied. -/
+compensation runs and records the closure wrote (`renameSlots`, `touchedRunsOf`) and the called instances rooted in
+the scope occurrences it issued (`renameInstances`); the closure's marks emptied. -/
 def renameSlotsAt (issued : TreeMap Issue ClaimSlot compare) (found moved : TouchedFound) (slots : FeatureSlots) :
     FeatureSlots :=
   let walked := renameSlots r slots
@@ -374,7 +414,8 @@ def renameSlotsAt (issued : TreeMap Issue ClaimSlot compare) (found moved : Touc
       else renameParkedIndex r slots.parkedMap slots.parkedIndex found.arrivals
     heldMap := moveFound found.held moved.held slots.heldMap
     multiInstanceMap := moveFound bodies
-      (bodies.map fun (body, record) => (renameId r body, renameRecordAt r claims record)) slots.multiInstanceMap }
+      (bodies.map fun (body, record) => (renameId r body, renameRecordAt r claims record)) slots.multiInstanceMap
+    instances := renameInstances r claims slots.instances }
 
 /-- The commit's renaming (DC12, DC21): `renameState` whole when the closure issued at least as much as the state holds
 (`bulkRename`), else at the entries the closure touched (`touchedFoundOf`), each family moved there (`moveFound`) and

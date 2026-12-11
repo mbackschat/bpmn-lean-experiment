@@ -271,7 +271,7 @@ private theorem definitionAt_element {program : Program} {id : ElementId} {eleme
 /-- An occurrence's instance root has an entry: it is `State.root` or a called root (`Placed.rooted`, `Placed.entered`). -/
 private theorem entry_of_root {program : Program} {s : State} (formed : WellFormed program s) (placed : Placed program s)
     {x : ScopeOccurrenceId} (present : x ∈ Laws.State.scopeIds s) :
-    ∃ entry ∈ s.slots.instances, entry.root = s.instanceRoot x := by
+    ∃ data, s.slots.instances[s.instanceRoot x]? = some data := by
   rcases (Laws.State.instanceRoot_spec formed present).2.1 with ⟨root, member, named, called⟩ | rooted
   · rw [← named]
     exact placed.entered root member called
@@ -295,9 +295,9 @@ theorem ownersPlaced_of {program : Program} {s : State} (formed : WellFormed pro
   obtain ⟨root', member', called', owns'⟩ := owner'
   obtain ⟨element, found⟩ := declared (calls.activities root member called first one owns)
   obtain ⟨element', found'⟩ := declared (calls.activities root' member' called' second two owns')
-  obtain ⟨entry, recorded, at_⟩ := entry_of_root formed placed (formed.owned.occurrenceScopes first one)
-  have process := placed.occurrences first one entry recorded at_
-  have process' := placed.occurrences second two entry recorded (at_.trans rooted)
+  obtain ⟨data, recorded⟩ := entry_of_root formed placed (formed.owned.occurrenceScopes first one)
+  have process := placed.occurrences first one data recorded
+  have process' := placed.occurrences second two data (rooted ▸ recorded)
   rw [definitionAt_element found] at process
   rw [definitionAt_element found'] at process'
   rw [Laws.IL.publicId_element found, Laws.IL.publicId_element found'] at named
@@ -334,7 +334,7 @@ theorem body_owner_rejected :
                 [{ id := callItKey, element := ⟨"CallIt"⟩, scope := (.ofSegments []), activation := 1
                    position := 1, role := .multiInstanceBody }] } := fun roled => by
   have := roled (witnessCalled 2 (some callItKey)) (by simp [Laws.State.scopes_eq, witnessRoot, witnessCalled, Laws.State.ScopeOccurrenceId.ofSegments_inj]) rfl _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl
-  cases this
+  exact absurd (congrArg ActivationRole.isElement this) (by simp)
 
 /-- A called root owned by an occurrence of no Activity breaks `ActivityOwners`: the program holds no element. -/
 theorem nonActivity_owner_rejected (program : Program) :
@@ -621,8 +621,9 @@ theorem CallsFormed.entered (formed : WellFormed under s) (holds : CallsFormed p
 
 /-- Reserving an occurrence keeps the lane invariant: the reservation's identity is fresh, so it owns no called root. -/
 theorem CallsFormed.reserved (formed : WellFormed under s) (holds : CallsFormed program s) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) : CallsFormed program (s.reserve element scope).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope
+    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) (role : ActivationRole := .element) :
+    CallsFormed program (s.reserve element scope role).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role
   refine holds.carry (fun _ member _ => reserves.scopes ▸ member) fun root member _ call inside owned => ?_
   rcases reserves.mem_occurrences inside with old | new
   · exact .same old (reserves.instances _)
@@ -720,8 +721,6 @@ theorem callsFormed_alongside (program : Program) : Alongside program (CallsForm
   armGateway _ occurrence header _ _ _ _ held := held.signal (.armGateway occurrence.id header.id occurrence.scope)
   raise _ raised origin _ _ _ held := held.signal (.raise raised origin)
   signalBegin _ request _ _ _ held := held.signal (.begin request)
-  takeCompletion _ held := held.same (by rw [Laws.State.takeCompletion_eq]) (by rw [Laws.State.takeCompletion_eq]; exact fun _ member => member)
-    (by rw [Laws.State.takeCompletion_eq])
   enterScope _ element parent locals owner formed _ _ held := held.entered formed element parent locals owner
   reserve _ element _ formed stands _ _ held := held.reserved formed element stands.mem
   leaveScope le _ _ formed present _ held := held.left formed (Laws.State.leaveScope_left formed present)
@@ -748,7 +747,7 @@ theorem callsFormed_stores (program : Program) : StoresAlongside program (CallsF
 
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the lane invariant. -/
 theorem callsFormed_occursAlongside (program : Program) : OccursAlongside program (CallsFormed program) where
-  reserve _ element _ formed stands _ _ held := held.reserved formed element stands.mem
+  reserve _ element _ role formed stands _ _ held := held.reserved formed element stands.mem role
   occur _ element scope leave writes rule _ _ _ held := held.signal (.occur element scope leave writes rule)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := held.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _
@@ -783,7 +782,7 @@ def Formed (program : Program) (s : State) : Prop :=
 
 /-- An input starts from an empty journal, intents, draft and write log (`Step.onRunning`), which keeps `Formed`. -/
 theorem formed_reset {s : State} (holds : Formed program s) (committed : Laws.State.Committed s) :
-    Formed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    Formed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } :=
   ⟨Laws.State.reset_wellFormed holds.1 committed, holds.2.same rfl (fun _ inside => inside) rfl⟩
 
 /-- The completion pipeline's own phases keep the lane invariant where they keep `WellFormed`. -/

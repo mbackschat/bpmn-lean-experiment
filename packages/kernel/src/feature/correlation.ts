@@ -23,6 +23,7 @@ import {
   type Value,
 } from "../il/types.js";
 import {
+  compareScopeOccurrenceId,
   CriterionTargetTag,
   FailureTag,
   committed,
@@ -163,7 +164,7 @@ function criterionHolds(state: State, scope: ScopeOccurrenceId, criterion: Corre
     case CriterionTargetTag.LocalVariable:
       return holds(scope, target.name);
     case CriterionTargetTag.BusinessKey:
-      return names(state.slots.instances.find((entry) => entry.root === instance)?.businessKey ?? null);
+      return names(orderedGet(state.slots.instances, instance, compareScopeOccurrenceId)?.businessKey ?? null);
     case CriterionTargetTag.ProcessInstance:
       return names(instanceText(instanceOf(state, scope)));
   }

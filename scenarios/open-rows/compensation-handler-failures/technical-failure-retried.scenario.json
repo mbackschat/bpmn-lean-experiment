@@ -54,6 +54,30 @@
       }
     },
     {
+      "kind": "effectResult",
+      "commandId": "s03-effect-technical-failure-ServiceTask_Release1-1-run-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Release1",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "s03-effect-technical-failure-ServiceTask_Release1-1-run-3",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Release1",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
       "kind": "command",
       "commandId": "s04-retry-incident-ServiceTask_Release1-1",
       "occurrence": {

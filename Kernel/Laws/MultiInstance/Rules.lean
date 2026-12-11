@@ -95,7 +95,7 @@ def InstancesUnowned (s : State) (run : MultiInstanceRun) : Prop :=
 /-- No compensation run holds an active instance's scope occurrence as a running handler's context: a context is a scope
 occurrence entered afresh for its handler (`Compensation.beginHandler`), so releasing one never leaves an instance. -/
 def InstancesUnheld (s : State) (run : MultiInstanceRun) : Prop :=
-  ∀ scope, Iteration.active scope ∈ run.instances → ∀ other ∈ s.slots.compensation.runs, scope ∉ other.running.map (·.1)
+  ∀ scope, Iteration.active scope ∈ run.instances → ∀ other ∈ s.slots.compensation.runs, other.running.contains scope = false
 
 /-- An active instance's scope occurrence is no called instance's root: the body enters it directly below its own
 (`MultiInstance.beginInstances`), so its instances count their activations in the body's process instance
@@ -234,7 +234,7 @@ a lower activation after a higher one (`BeginsInOrder`). It is inductive strengt
 established because every reservation names a `Laws.IL.Reservable` element or a boundary's identifier
 (`Laws.IL.BoundaryOf`), which `IdsUnique` keeps apart from looping elements (root decision, 2026-11-14). -/
 def UnbegunUnlooped (program : Program) (s : State) : Prop :=
-  ∀ o ∈ s.occurrences, o.begun = false → ∀ loop, ¬ LoopOf program o.element loop
+  ∀ o ∈ s.occurrences, o.begun = false → o.role = .element → ∀ loop, ¬ LoopOf program o.element loop
 
 /-- Under `MultiInstanceCounters.cibLocals` each instance's scope occurrence is entered holding `loopCounter`, its
 zero-based index (CIB-INT-0018, `MultiInstanceActivityBehavior:76-78`): every active slot of `after` whose scope
@@ -242,7 +242,7 @@ occurrence was issued since `before` has a variable set there binding it. -/
 def SlotsCounted (before after : State) : Prop :=
   ∀ run ∈ after.slots.multiInstances, ∀ (index : Nat) (scope : ScopeOccurrenceId),
     run.instances[index]? = some (.active scope) → ¬ Laws.State.ScopeIssued before scope →
-    ∃ entries, after.variables[scope]? = some entries ∧ entries["loopCounter"]? = some (Value.int index)
+    ∃ entries, after.variables[scope]? = some entries ∧ entries["loopCounter"]? = some (Value.int index .integer)
 
 /-- The number of a body's filled slots. -/
 def filledCount (run : MultiInstanceRun) : Nat :=
@@ -265,10 +265,10 @@ scope occurrence, `bodyLocals`, the count, the active instances and the filled s
 (`MultiInstanceActivityBehavior:196-204`). -/
 def CountersHeld (instanceLocals bodyLocals : List (String × Value)) (run : MultiInstanceRun) (loop : MultiInstance)
     (index : Nat) : Prop :=
-  instanceLocals.lookup "loopCounter" = some (.int index) ∧
-    bodyLocals.lookup "nrOfInstances" = some (.int run.instances.length) ∧
-    bodyLocals.lookup "nrOfActiveInstances" = some (.int (activeCount loop.mode run)) ∧
-    bodyLocals.lookup "nrOfCompletedInstances" = some (.int (filledCount run))
+  instanceLocals.lookup "loopCounter" = some (.int index .integer) ∧
+    bodyLocals.lookup "nrOfInstances" = some (.int run.instances.length .integer) ∧
+    bodyLocals.lookup "nrOfActiveInstances" = some (.int (activeCount loop.mode run) .integer) ∧
+    bodyLocals.lookup "nrOfCompletedInstances" = some (.int (filledCount run) .integer)
 
 /-- Instances begin in generation order: within one input's journal the start facts of `element` in the process
 instance `processInstance` carry increasing activations, so with `NumberedInOrder` the instance of item `k` begins before
@@ -277,7 +277,7 @@ commit numbers activations in issue order (KD5), and a parallel body's begins fo
 order does not bound. -/
 def BeginsInOrder (facts : List StartedFact) (processInstance : InstanceName) (element : ElementId) : Prop :=
   ((facts.filter fun fact => fact.occurrence.processInstanceId == processInstance &&
-      fact.occurrence.element == element && fact.occurrence.role == .element).map
+      fact.occurrence.element == element && fact.occurrence.role.isElement).map
     (·.occurrence.activation)).Pairwise (compare · · = .lt)
 
 /-! ## Slot shapes -/
@@ -313,12 +313,12 @@ def FormKept : Value → Value → Prop
   | .stringList _, right =>
     match right with
     | .stringList _ => True
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => False
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => False
   | .list _, right =>
     match right with
     | .list _ => True
-    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .map _ => False
-  | .null, _ | .bool _, _ | .int _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .map _, _ => False
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .map _ => False
+  | .null _, _ | .bool _, _ | .int _ _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .map _, _ => False
 
 /-- Under `CollectionRead.sequentialReread` a later sequential instance holds the item at its index in the collection
 `current` read as it is generated, while the slot count stays the entry count and `run.members` the entry members

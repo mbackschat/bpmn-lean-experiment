@@ -2,7 +2,7 @@ import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { eventEnvelope, fixed, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
-import { declaredImplementation, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed } from "./binding.js";
+import { declaredImplementation, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operationOf } from "./binding.js";
 import {
   eventCondition, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueCopy, valueSource, variableCopies,
 } from "./data.js";
@@ -120,9 +120,19 @@ function bindingValue(binding: ElementRecord): KernelJson {
     : foreign(language, body);
 }
 
+/** A Correlation Property a key or binding names (`correlationPropertyRef`, BPMN 2.0.2 Tables 8.31 and 8.35). */
+function correlationProperty(owner: ElementRecord, property: ElementRecord): string {
+  if (property.$type !== "bpmn:CorrelationProperty") {
+    throw new ReadRefusal(ReadRefusalCode.SourceReference, optionalId(owner),
+      `correlationPropertyRef resolves to ${String(property.$type)}, expected bpmn:CorrelationProperty`);
+  }
+  return requireId(property);
+}
+
 /**
- * The criteria of the key whose Message flow reaches this element. An element that writes the Property a binding
- * reads initializes the key from the Message itself (BPMN 2.0.2 §8.4.2) and carries no criterion for that binding.
+ * The criteria of the key whose Message flow reaches this element, each with the Correlation Properties its key names
+ * and the one its binding binds (BPMN 2.0.2 §8.4.2), which admission compares. An element that writes the Property a
+ * binding reads initializes the key from the Message itself (§8.4.2) and carries no criterion for that binding.
  */
 function correlationCriteria(ctx: ReadContext, owner: ElementRecord, ownerId: string): KernelJson[] {
   const keys = messageFlowKeys(ctx, ownerId);
@@ -132,13 +142,19 @@ function correlationCriteria(ctx: ReadContext, owner: ElementRecord, ownerId: st
   return subscriptions.flatMap((candidate) => {
     const key = asElement(candidate.correlationKeyRef);
     if (key === undefined || !keys.includes(key)) return [];
+    const keyProperties = list(key, "correlationPropertyRef").map((property) => correlationProperty(key, property));
     return list(candidate, "correlationPropertyBinding").flatMap((binding) => {
       const value = bindingValue(binding);
       const name = asElement(asElement(value)?.variable)?.name;
-      return typeof name === "string" && written.has(name) ? [] : [{ key: requireId(key), value }];
+      // `tCorrelationPropertyBinding` requires the reference (`Semantic.xsd`), which the source schema checks.
+      const bound = reference(binding, "correlationPropertyRef", "bpmn:CorrelationProperty");
+      if (bound === null) throw new TypeError("a schema-valid Correlation Property Binding names its property");
+      return typeof name === "string" && written.has(name) ? []
+        : [{ key: requireId(key), keyProperties, property: requireId(bound), value }];
     });
   });
 }
+
 
 /**
  * The `MessageTrigger` of a Message Event Definition or Receive Task: the Message's identifier, which addresses it, its
@@ -147,7 +163,7 @@ function correlationCriteria(ctx: ReadContext, owner: ElementRecord, ownerId: st
  */
 export function messageTrigger(ctx: ReadContext, owner: ElementRecord, event: ElementRecord): KernelJson {
   const message = reference(owner, "messageRef", "bpmn:Message");
-  const operation = reference(owner, "operationRef", "bpmn:Operation");
+  const operation = operationOf(ctx, owner, message);
   return {
     messageRef: message === null ? null : requireId(message),
     name: message === null || typeof message.name !== "string" ? null : valueSource(message.name),
@@ -178,6 +194,23 @@ function timerExclusive(ctx: ReadContext, definition: ElementRecord): boolean | 
   return exclusive === null ? null : exclusive === "true";
 }
 
+/**
+ * The code of the Error or Escalation `declaration` an Event names, as the IL carries it, `null` for none. Whether an
+ * empty code is a code or none BPMN 2.0.2 leaves open: Tables 8.41 and 8.42 and the CMOF declare the code a mandatory
+ * `string`, `Semantic.xsd` an optional attribute, and the text gives a meaning only to "no errorCode" and to a code an
+ * Error "matches". A profile selecting `EmptyCodeReading` reads it as pinned CIB parses it, an Error's as the code `""`
+ * (`BpmnParse.java:510-513`) and an Escalation's as none (`:547-549`); any other refuses it as unreadable source.
+ */
+export function declaredCode(ctx: ReadContext, declaration: ElementRecord): string | null {
+  const attribute = declaration.$type === "bpmn:Error" ? "errorCode" : "escalationCode";
+  const code = text(declaration, attribute);
+  if (code !== "") return code;
+  if (!ctx.readsEmptyCodes) {
+    throw new ReadRefusal(ReadRefusalCode.SourceEmptyCode, optionalId(declaration), `${String(declaration.$type)}.${attribute}`);
+  }
+  return declaration.$type === "bpmn:Escalation" ? null : code;
+}
+
 function readTrigger(ctx: ReadContext, event: ElementRecord, definition: ElementRecord): KernelJson {
   const kind = kindOf(definition);
   switch (kind) {
@@ -196,7 +229,7 @@ function readTrigger(ctx: ReadContext, event: ElementRecord, definition: Element
     case EventDefinitionKind.Error: {
       const error = reference(definition, "errorRef", "bpmn:Error");
       return ctor("error", { payload: {
-        code: error === null ? null : text(error, "errorCode"),
+        code: error === null ? null : declaredCode(ctx, error),
         codeVariable: ctx.attribute(definition, "errorCodeVariable"),
         messageVariable: ctx.attribute(definition, "errorMessageVariable"),
       } });
@@ -204,7 +237,7 @@ function readTrigger(ctx: ReadContext, event: ElementRecord, definition: Element
     case EventDefinitionKind.Escalation: {
       const escalation = reference(definition, "escalationRef", "bpmn:Escalation");
       return ctor("escalation", { payload: {
-        code: escalation === null ? null : text(escalation, "escalationCode"),
+        code: escalation === null ? null : declaredCode(ctx, escalation),
         codeVariable: ctx.attribute(definition, "escalationCodeVariable"),
       } });
     }
@@ -267,21 +300,19 @@ function executionListener(listener: ElementRecord): KernelJson {
  * CIB executes a Message throw with a declared implementation as a Service Task (`BpmnParse.java:1643-1653`,
  * `3174-3184`); without one it is an unbound pass-through. Beside a `camunda:delegateExpression` binding the throw
  * carries what else CIB would run, another implementation, a result variable and listeners, for admission to refuse;
- * its Event's parameters and asynchronous continuations are the Event's envelope's. It has no field for the Message or Operation it names, which CIB never reads,
- * so those are reported.
+ * its Event's parameters and asynchronous continuations are the Event's envelope's. It carries the Message and Operation
+ * it names, which CIB never reads.
  */
 function messageThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRecord): KernelJson {
   const declared = declaredImplementation(ctx, definition);
   const binding = declared === null ? null : effectBinding(ctx, definition);
   const key = declared === null ? null : delegateRoot(ctx, definition);
-  if (reference(definition, "messageRef", "bpmn:Message") !== null) {
-    ctx.noteNotCarried({ element: optionalId(event), fact: "messageRef" });
-  }
-  if (reference(definition, "operationRef", "bpmn:Operation") !== null) {
-    ctx.noteNotCarried({ element: optionalId(event), fact: "operationRef" });
-  }
+  const message = reference(definition, "messageRef", "bpmn:Message");
+  const operation = operationOf(ctx, definition, message);
   return {
     binding,
+    messageRef: message === null ? null : requireId(message),
+    operationRef: operation === null ? null : requireId(operation),
     keyed: declared !== null && keyed(ctx, definition),
     delegateRoot: key,
     fields: fieldInjections(ctx, definition),
@@ -319,13 +350,13 @@ function readThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRe
       const error = reference(definition, "errorRef", "bpmn:Error");
       const message = error === null ? null : ctx.attribute(error, "errorMessage");
       return ctor("error", { payload: {
-        code: error === null ? null : text(error, "errorCode"),
+        code: error === null ? null : declaredCode(ctx, error),
         message: message === null ? null : valueSource(message),
       } });
     }
     case EventDefinitionKind.Escalation: {
       const escalation = reference(definition, "escalationRef", "bpmn:Escalation");
-      return ctor("escalation", { payload: { code: escalation === null ? null : text(escalation, "escalationCode") } });
+      return ctor("escalation", { payload: { code: escalation === null ? null : declaredCode(ctx, escalation) } });
     }
     case EventDefinitionKind.Compensate:
       return ctor("compensation", { payload: {

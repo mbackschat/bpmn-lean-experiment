@@ -296,13 +296,15 @@ function requireBinding(value: unknown, label: string): void {
   requireKinded(readOwn(value, "value"), `${label}.value`);
 }
 
-/** `scenario.schema.json#/$defs/occurrenceId`. */
+/** `scenario.schema.json#/$defs/occurrenceId`, whose `role` is absent for the element's own counter. */
 function requireOccurrenceId(value: unknown, label: string): void {
   requireObject(value, label);
-  exact(value, label, ["processInstanceId", "elementId", "activation"]);
+  const role = Object.hasOwn(value, "role");
+  exact(value, label, ["processInstanceId", "elementId", "activation", ...(role ? ["role"] : [])]);
   requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`);
   requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`);
   requirePositiveSafeInteger(readOwn(value, "activation"), `${label}.activation`);
+  if (role && readOwn(value, "role") !== "multiInstanceBody") throw new TypeError(`${label}.role must be multiInstanceBody`);
 }
 
 /** `canonical-result.schema.json#/$defs/instanceFailure`: the failure's code, message, failed and related occurrences. */

@@ -245,7 +245,7 @@ K5b's discharge, per group kind:
   `Ghost.FanOut` leaves free, and the readiness keeps the parting above the run; it is a re-rooted item, so no
   `Birth.Provenance` obligation reads it, and `Keeps.signals` admits it at its readiness key. The parting's account covers
   the readiness, since the branch walk through the Compensation throw passes its handlers to the thrower's completion
-  (`Laws.Flow.Beyond.trigger`).
+  (`Laws.Flow.Besides.trigger`).
 
 The scratch models C1 (`X → Y → fork → S | Compensation End`, none Task handlers) and C2 (`X | Y → join → fork → S |
 Compensation End`) exercise it: the token to the End runs beside S's enabled idle check, and its drain ends in the run's

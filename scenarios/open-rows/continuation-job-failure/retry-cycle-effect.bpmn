@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_retry-cycle-effect" targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:retry-cycle-effect">
+  <process id="Process_retry-cycle-effect" name="A Service Task whose job, under a one-interval retry cycle, meets a gateway with no way out" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <serviceTask id="Charge" name="Charge"
+                 implementation="urn:bpmn-lean:effect:probe-v1"
+                 camunda:delegateExpression="${bpmnLeanEffectHandler}" camunda:asyncBefore="true">
+      <extensionElements>
+        <camunda:failedJobRetryTimeCycle>PT1M</camunda:failedJobRetryTimeCycle>
+      </extensionElements>
+    </serviceTask>
+    <exclusiveGateway id="Route" name="Route" gatewayDirection="Diverging" />
+    <endEvent id="RoutedLeft" name="Routed left" />
+    <endEvent id="RoutedRight" name="Routed right" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Charge" />
+    <sequenceFlow id="Flow_Charged" sourceRef="Charge" targetRef="Route" />
+    <sequenceFlow id="Flow_Left" sourceRef="Route" targetRef="RoutedLeft">
+      <conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_Right" sourceRef="Route" targetRef="RoutedRight">
+      <conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression>
+    </sequenceFlow>
+  </process>
+</definitions>

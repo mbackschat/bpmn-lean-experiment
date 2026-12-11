@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  FailureTag, FanOutEntryTag, ReceiverTag, SignalAddressTag, cascadeBound, fanOutBegin, PendingTag, timerInstanceId, type FanOutEntry,
+  FailureTag, FanOutEntryTag, ReceiverTag, SignalAddressTag, cascadeBound, compareStrings, fanOutBegin, PendingTag, timerInstanceId, type FanOutEntry,
   type FanOutMachine, type Program, type State,
 } from "@bpmn-lean/kernel";
 
@@ -20,6 +20,8 @@ import { firstDisagreement } from "./large-values.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
+const { emptyKeyShard: keys0, keyShardRead, keyShardWrite, noRecords } =
+  await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
 const binding = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 const { MemoryPopulation } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
   typeof import("../src/population-memory.ts");
@@ -38,10 +40,8 @@ type IngressState = import("../src/population.ts").IngressState<Wire>;
 const advance = (kernel: PopulationPort<never, never, Wire>, state: IngressState, atMs: number) => population.advance(kernel, frame, state, atMs);
 const answerWith = (kernel: PopulationPort<never, never, Wire>, state: IngressState, given: import("../src/population.ts").Answer) =>
   population.answer(kernel, frame, state, given, populationCapacity.receivers);
-const register = (state: IngressState, registration: import("../src/population.ts").ChainRegistration) =>
-  population.register(frame, state, registration);
 const registerDeployment = (kernel: PopulationPort<never, never, Wire>, state: IngressState, ...rest: [string, string,
-  import("../src/population.ts").DeploymentCandidate, number]) => population.registerDeployment(kernel, frame, state, ...rest);
+  import("../src/population.ts").DeploymentCandidate, number]) => population.registerDeployment(kernel, frame, state, noRecords, ...rest);
 /** A command accepted for the queue, as `[state, ticket]`, or `[state, null]` when the ingress refused it. */
 function enqueueCommand(state: IngressState, commandId: string, kind: string, command: JsonValue, digest: string): readonly [IngressState, number | null] {
   const enqueued = population.enqueueCommand(frame, state, commandId, kind, command, digest, []);
@@ -54,9 +54,12 @@ function answerOf(answered: { readonly answer: JsonValue } | { readonly refused:
   return answered.answer;
 }
 
-/** A port that answers only the questions `answers` names, so a rule that asks anything else fails loudly. */
+/**
+ * A port that answers only the questions `answers` names, so a rule that asks anything else fails loudly; the empty
+ * compact registry is a constant, not a question.
+ */
 function port(answers: Partial<PopulationPort<never, never, Wire>>): PopulationPort<never, never, Wire> {
-  return new Proxy(answers, {
+  return new Proxy({ emptyRegistry: null, ...answers }, {
     get: (target, name: string) => {
       const answer = (target as Record<string, unknown>)[name];
       if (answer === undefined) throw new TypeError(`unexpected kernel question ${name}`);
@@ -84,9 +87,10 @@ test("a fan-out stopped at the host's budget answers the host's capacity, and at
     const last = entries.at(-1);
     return last?.tag === FanOutEntryTag.Failed ? last.failure.code : null;
   };
-  assert.equal(code(binding.hostCapacityEntries([delivered, stop], true, populationCapacity.receivers)), population.fanOutCapacityCode);
-  assert.equal(code(binding.hostCapacityEntries([delivered, stop], true, cascadeBound)), "population-cascade-bound");
-  assert.deepEqual(binding.hostCapacityEntries([delivered], false, populationCapacity.receivers), [delivered]);
+  const host = population.fanOutCapacityCode;
+  assert.equal(code(binding.hostCapacityEntries([delivered, stop], true, populationCapacity.receivers, host)), host);
+  assert.equal(code(binding.hostCapacityEntries([delivered, stop], true, cascadeBound, host)), "population-cascade-bound");
+  assert.deepEqual(binding.hostCapacityEntries([delivered], false, populationCapacity.receivers, host), [delivered]);
 });
 
 test("a fan-out machine of 10,000 pending items crosses the wire flat and comes back equal", () => {
@@ -120,71 +124,64 @@ test("a full queue refuses a command before acceptance, and an emit is not count
     "a repeated emit is one hand-off");
 });
 
-test("a new chain beyond the registration count is refused, whatever it would carry", () => {
-  const address = { occurrence: occurrence(0), signal: { name: "S" } };
-  // Held directly: at this count the registrations alone exceed the continuation bound, so registering them one by one
-  // stops at that bound first (`host.capacity.continuation`), and the count is checked before any measure.
-  const registrations = Array.from({ length: populationCapacity.registrations }, (_, index) =>
-    ({ workflowId: `W${String(index)}`, processInstanceId: `I${String(index)}`, deploymentId: 1, revision: 1, addresses: [address] }));
-  const state: IngressState = { ...emptyIngress, registrations };
-  assert.equal(register(state, { workflowId: "Wnew", processInstanceId: "Inew", deploymentId: 1, revision: 1, addresses: [address] })[1],
-    population.registrationCapacityCode);
-});
-
-test("a registration that would leave no room for an answer under the continuation bound is refused; one exactly at it is held", () => {
-  const address = { occurrence: occurrence(0), signal: { name: "S" } };
-  const registration = (index: number, workflowId = `W${String(index)}`) =>
-    ({ workflowId, processInstanceId: `I${String(index)}`, deploymentId: 1, revision: 1, addresses: [address] });
-  const bytes = (state: IngressState) => carry.restingIngressBytes(frame, state);
-  // What an admission may fill: the continuation bound less the room the answer in flight may take.
-  const bound = chainCapacity.continuationBytes - carry.answerReserve(frame);
-  const entry = bytes({ ...emptyIngress, registrations: [registration(0)] }) - bytes(emptyIngress);
-  // Longer ordinals widen later entries by up to eight bytes.
-  const count = Math.floor((bound - bytes(emptyIngress)) / (entry + 9)) - 1;
-  const base: IngressState = { ...emptyIngress, registrations: Array.from({ length: count }, (_, index) => registration(index)) };
-  const unpadded = bytes({ ...base, registrations: [...base.registrations, registration(count, "W")] });
-  const fits = registration(count, `W${"x".repeat(bound - unpadded)}`);
-  const [held, refusal] = register(base, fits);
-  assert.equal(refusal, null);
-  assert.equal(bytes(held), bound, "exact fit");
-  const [unchanged, over] = register(base, { ...fits, workflowId: `${fits.workflowId}x` });
-  assert.ok(unchanged === base, "a refused registration leaves the ingress as it was");
-  assert.equal(over, carry.ingressContinuationCode);
-  assert.equal(register(held, { ...fits, revision: 2 })[1], null, "a held chain keeps its addresses at a later revision");
-  const [cleared] = register(held, { ...fits, revision: 2, addresses: [] });
-  assert.equal(cleared.registrations.length, count);
-  const [stale] = register(cleared, { ...registration(1), revision: 0, addresses: [] });
-  assert.equal(stale, cleared, "an earlier revision never overwrites a later one");
-});
-
 test("a deployment request answers once, conflicts with other content, and supersedes its key's consumed Timer starts", () => {
+  // A compact registry of [key, deploymentId] pairs, the last of a key its current deployment, kept as key records.
+  const held = (registry: Wire) => (registry ?? []) as [string, number][];
   const kernel = port({
-    registerSummary: (_registry, deploymentId, candidate) => ({ summary: candidate, key: String(candidate), versions: [[String(candidate), deploymentId]] }),
+    registerSummary: (registry, deploymentId, candidate) => ({ summary: candidate, key: String(candidate),
+      versions: [[String(candidate), deploymentId]], registry: [...held(registry), [String(candidate), deploymentId]] }),
+    currentOf: (registry, key) => held(registry).findLast(([heldKey]) => heldKey === key)?.[1] ?? null,
+    registryReads: (candidate) => ({ keys: [String(candidate)], names: [] }),
+    projectedRegistry: (_readings, records) => records.flatMap((record) => record.current === null ? [] : [[record.key, record.current.deploymentId]]),
+    registryRecords: (registry) => [...new Map(held(registry)).entries()]
+      .map(([key, deploymentId]) => ({ key, count: 1, current: { deploymentId, messageStartNames: [] } })),
+    readingsOf: () => null,
   });
-  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [{ deploymentId: 1, startEvent: "T", dueMs: 60_000 }] };
-  const [first, deployed] = registerDeployment(kernel, state, "r1", "d1", { summary: "Orders", identifierBytes: 8 }, 0);
+  let keys = keys0;
+  const orders = { summary: "Orders", identifierBytes: 8, identityBytes: 8 };
+  let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [[1, 0, 60_000, []]] };
+  // As the ingress registers a request: its shard's record, if any, answers it; otherwise the ingress decides.
+  let records: import("../src/population-keys.ts").DeploymentRequestRecord[] = [];
+  const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population.ts").DeploymentCandidate, atMs: number) => {
+    const known = records.find((record) => record.deploymentRequestId === deploymentRequestId) ?? null;
+    const read = "summary" in candidate ? keyShardRead(keys, { keys: [String(candidate.summary)], names: [] }) : noRecords;
+    const registered = population.requestAnswered(state, digest,
+      population.registerDeployment(kernel, frame, state, read, deploymentRequestId, digest, candidate, atMs), known, null);
+    state = registered.state;
+    if (registered.writes !== null) [keys] = keyShardWrite(keys, registered.writes);
+    if (registered.writes !== null) records = [...records, ...registered.writes.requests];
+    return registered.answer;
+  };
+  const deployed = deploy("r1", "d1", orders, 0);
   assert.deepEqual(deployed, { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 });
-  assert.deepEqual(registerDeployment(kernel, first, "r1", "d1", { summary: "Orders", identifierBytes: 8 }, 5)[1], deployed);
-  assert.deepEqual(registerDeployment(kernel, first, "r1", "other", { summary: "Orders", identifierBytes: 8 }, 5)[1], { refused: population.deploymentRequestConflictCode });
-  const [refused, refusal] = registerDeployment(kernel, first, "r2", "d2", { refused: "deployment.messageStartName" }, 5);
+  const first = state;
+  assert.deepEqual(deploy("r1", "d1", orders, 5), deployed);
+  assert.deepEqual(deploy("r1", "other", orders, 5), { refused: population.deploymentRequestConflictCode });
+  assert.equal(state, first, "a repeated request changes nothing");
+  const refusal = deploy("r2", "d2", { refused: "deployment.messageStartName" }, 5);
   assert.deepEqual(refusal, { refused: "deployment.messageStartName" });
-  state = refused;
   assert.equal(state.deployments, 2, "a refused deployment takes its ordinal");
+  assert.deepEqual(population.registeredDeploymentIds(state), [1]);
   assert.equal(state.timers.length, 1);
-  const [redeployed, again] = registerDeployment(kernel, state, "r3", "d3", { summary: "Orders", identifierBytes: 8 }, 10);
-  assert.deepEqual(again, { deploymentId: 3, versions: [["Orders", 3]], deployedAtMs: 10 });
-  assert.deepEqual(population.deploymentOf(redeployed, "r2"), refusal);
-  assert.equal(population.deploymentOf(redeployed, "never"), null);
-  assert.deepEqual(redeployed.timers, [], "a superseded deployment's occurrences can never decide a verdict again");
+  assert.deepEqual(deploy("r3", "d3", orders, 10), { deploymentId: 3, versions: [["Orders", 3]], deployedAtMs: 10 });
+  assert.deepEqual(deploy("r2", "d2", { refused: "deployment.messageStartName" }, 15), refusal, "a refused request answers alike");
+  assert.deepEqual(records.map((record) => record.deploymentRequestId), ["r1", "r2", "r3"]);
+  assert.deepEqual(state.timers, [], "a superseded deployment's occurrences can never decide a verdict again");
 });
 
-test("a Timer start firing that would add an occurrence past the ledger's capacity is refused", () => {
+test("a Timer start firing that would add an entry past the ledger's capacity is refused", () => {
   const view: CommandView = { kind: "timerStart", commandId: "fire", deploymentId: 1, startEvent: "T", dueMs: 60_000 };
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null });
-  const timers = Array.from({ length: populationCapacity.timerOccurrences }, (_, index) => ({ deploymentId: 1, startEvent: "T", dueMs: index }));
-  const [state, ticket] = enqueueCommand({ ...emptyIngress, timers }, "fire", "timerStart", {}, "d");
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null, projectedRegistry: () => null,
+    summaryKey: () => "K", timerStartIndex: () => 0, nextTimerOccurrence: () => null });
+  // One start's watermark and the occurrences consumed past it fill the ledger; the firing would list one more.
+  const timers: import("../src/population-timers.ts").TimerLedger = [[1, 0, null, Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1)]];
+  const [state, ticket] = enqueueCommand({ ...emptyIngress, deployments: 1, currentIds: [1], timers }, "fire", "timerStart", {}, "d");
   assert.ok(ticket !== null);
-  const [settled, action] = advance(kernel, state, 60_000);
+  const [reading, read] = advance(kernel, state, 60_000);
+  assert.equal(read?.kind, "readDeployment");
+  const [keyed, keyRead] = advance(kernel, answerWith(kernel, reading, { kind: "deployment", summary: "S" }), 60_000);
+  assert.equal(keyRead?.kind, "readRegistry");
+  const [settled, action] = advance(kernel, answerWith(kernel, keyed, { kind: "registry", records: noRecords }), 60_000);
   assert.equal(action, null);
   assert.deepEqual(takeAnswer(settled, ticket)?.[1],
     { commandId: "fire", ordinal: 1, atMs: 60_000, resolution: { kind: "rejected", code: population.timerLedgerCapacityCode }, chain: null });
@@ -194,7 +191,7 @@ test("a broadcast whose first snapshot exceeds the receivers one command may rea
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: false };
   const snapshot = Array.from({ length: populationCapacity.receivers + 1 }, (_, index) => index);
   const kernel = port({
-    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), currentDeployments: () => [], broadcastEmission: () => null,
+    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
     emissionAddress: () => null, emissionVariables: () => null, linearize: () => snapshot, broadcastBegin: () => "machine",
   });
   const [state, ticket] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
@@ -205,10 +202,43 @@ test("a broadcast whose first snapshot exceeds the receivers one command may rea
   assert.deepEqual(takeAnswer(answered, ticket)?.[1], { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "rejected", code: population.fanOutCapacityCode }, chain: null });
 });
 
+// Finding 8 of the cold audit: a scan's pages all enter the ingress's Event History, so a scan stops once its receivers
+// pass the cap (`scanPages`), and an answer beyond the cap is refused for the cap before any whole-answer check reads
+// the receivers it no longer holds (owner decision 2026-12-10). Every such outcome is a refusal without commit.
+test("a broadcast scan beyond the receivers one command may reach is refused for the cap before its variables are checked", () => {
+  const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: true };
+  const kernel = port({
+    ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
+    emissionAddress: () => null, emissionVariables: () => null, linearize: () => [], broadcastBegin: () => "machine",
+  });
+  const [state, ticket] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
+  assert.ok(ticket !== null);
+  const [scanning, scan] = advance(kernel, state, 0);
+  assert.equal(scan?.kind, "scanSignal", "a broadcast's scan, which may stop past the cap");
+  const receivers = Array.from({ length: populationCapacity.receivers + 1 }, (_, index) => index);
+  const answered = answerWith(kernel, scanning, { kind: "signalScan", starts: [],
+    chains: [{ workflowId: "w", instanceId: "i", receivers, refusesVariables: true }] } as never);
+  assert.deepEqual(takeAnswer(answered, ticket)?.[1], { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "rejected", code: population.fanOutCapacityCode }, chain: null });
+});
+
+// CIB-LIM-0158: a scan whose next page the ingress's Run could not record within its Event History budget, where
+// rolling over gives it no more room, answers `historyBudget` (`budgetedScan` in `population-ingress.ts`).
+test("a publication whose scan passed the Run's history budget is refused with the budget's code, before any receiver", () => {
+  const view: CommandView = { kind: "publish", commandId: "m", definition: null, executions: true, starts: true, channel: null, name: "M" };
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "publish" }), publicationRefusal: () => null, publication: () => null });
+  const [state, ticket] = enqueueCommand(emptyIngress, "m", "publish", {}, "d");
+  assert.ok(ticket !== null);
+  const [scanning, scan] = advance(kernel, state, 0);
+  assert.equal(scan?.kind, "scanMessage");
+  const answered = answerWith(kernel, scanning, { kind: "historyBudget", least: null });
+  assert.deepEqual(takeAnswer(answered, ticket)?.[1], { commandId: "m", ordinal: 1, atMs: 0, resolution: { kind: "rejected", code: population.historyBudgetCode }, chain: null });
+  assert.deepEqual(advance(kernel, answered, 0)[1], null, "nothing is delivered or started after the refusal");
+});
+
 test("a publication two chains refuse answers the least refusal code, not the first registered chain's", () => {
   const view: CommandView = { kind: "publish", commandId: "p", definition: null, executions: true, starts: false, channel: null, name: "M" };
   const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "publish" }), publicationRefusal: () => null,
-    currentDeployments: () => [], publication: () => "publication" });
+    publication: () => "publication" });
   const [state, ticket] = enqueueCommand(emptyIngress, "p", "publish", {}, "d");
   assert.ok(ticket !== null);
   const [scanning, scan] = advance(kernel, state, 0);
@@ -231,7 +261,7 @@ test("a caller whose chain configuration differs from the ingress's is refused, 
 test("an ingress continuing as new releases every waiting Update, so no answer outlives the Update it was for", () => {
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: false };
   const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastEmission: () => null,
-    emissionAddress: () => null, emissionVariables: () => null, currentDeployments: () => [], linearize: () => [],
+    emissionAddress: () => null, emissionVariables: () => null, linearize: () => [],
     broadcastBegin: () => null });
   let [state] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
   [state] = enqueueCommand(state, "c", "broadcast", {}, "d");
@@ -302,7 +332,8 @@ test("a chain a population delivery steps keeps the registration that delivery m
     chains.set("I", { deploymentId: 1, program, state });
     memory.committed("I", 1, program, state, stimulus.commandId);
   }
-  const addresses = () => memory.ingress.registrations.find((registration) => registration.workflowId === "I")?.addresses.length;
+  const addresses = () => memory.shards.flatMap((shard) => shard.registrations)
+    .find((registration) => registration.workflowId === "I")?.addresses.length;
   assert.equal(addresses(), 1, "the correlated catch waits alone");
   const answer = answerOf(memory.command("p", "publish", {
     kind: "publish", commandId: "p", address: { channel }, variables: [], mode: "executionsOnly",
@@ -401,6 +432,27 @@ test("an echo cascade up to the receivers one command may reach settles without 
   assert.equal(counts.machineWire, 0, "the memory population never continues as new, so it never encodes the machine");
 });
 
+// Only an input that is no population input emits (population ingress, Process Workflow row): a delivery's or a
+// population start's intents return in its answer and the fan-out cascades them. The echoes would otherwise go on as
+// emits without end, so the step budget fails such a driver rather than hanging it. The positive control offers the
+// same state as the chain's own input, which the observation must see as an emit.
+test("a population delivery's thrown Signals return in its answer and cascade, never offered as an emit", async () => {
+  let held: Map<string, PopulationChain<Program, State>> | null = null;
+  const { kernel } = countingPort(200);
+  const { memory, broadcast } = await echoPopulation(kernel, 6, (chains) => {
+    held = chains;
+    return heldChains(chains);
+  });
+  const answer = broadcast();
+  assert.ok(answer.resolution.entries.filter((entry) => entry.kind === "delivered").length > 2,
+    "the echoes the deliveries threw reached receivers beyond the two the broadcast found");
+  for (const workflowId of ["Echo_A", "Echo_B"]) assert.deepEqual(memory.held(workflowId), [], `${workflowId} offered no emit`);
+  assert.ok(memory.ingress.ledger.every((entry) => entry.kind === "command"), "the ingress settled no emit");
+  const echoA = held!.get("Echo_A")!;
+  memory.committed("Echo_A", echoA.deploymentId, echoA.program, echoA.state, "own-input");
+  assert.equal(memory.held("Echo_A").length, 1, "the same state as the chain's own input is offered as an emit");
+});
+
 /** A chain store that refuses every candidate after the first `commits`, as a capacity bound of the host would. */
 function refusingAfter(commits: number) {
   return (chains: Map<string, PopulationChain<Program, State>>) => {
@@ -436,9 +488,58 @@ test("a cascade whose delivery the host refuses midway ends there and settles wi
   assert.ok(entries.slice(11).every((entry) => entry.kind !== "delivered"), "nothing is delivered after the refusal");
 });
 
-// Each instance a cascade starts takes an identity that embeds its emitter's (`cascadeInstanceId`, #126), so one entry
-// grows with the cascade's depth and its answer quadratically: about 900 KB at 200 receivers (measured 2026-11-13).
-test("a cascade of Signal starts that rethrow their Signal stops at the Query bound, and the ingress goes on", async () => {
+// CIB-LIM-0158: a cascade snapshot its Run could not record within the history budget, once rolling over gives it no
+// more room, stops the cascade as a spent fan-out does, at the receiver the whole snapshot would reach first. The
+// ingress reads only the snapshot's first chain for it (`budgetedScan`), which must linearize to that same receiver.
+test("a cascade whose snapshot passed the Run's history budget stops at the receiver it would reach first, its earlier receivers committed", async () => {
+  class AtSnapshot extends Error {}
+  const kernel: PopulationPort<Program, State, FanOutMachine> = {
+    ...binding.populationPort,
+    fanOutNext: (machine) => {
+      const next = binding.populationPort.fanOutNext(machine);
+      if (next.kind === "snapshot") throw new AtSnapshot();
+      return next;
+    },
+  };
+  let held = new Map<string, PopulationChain<Program, State>>();
+  const { memory, broadcast } = await echoPopulation(kernel, populationCapacity.receivers, (chains) => {
+    held = chains;
+    return heldChains(chains);
+  });
+  // The broadcast reaches Echo_A first, whose echo is the cascade's first snapshot; the driver stops before it.
+  assert.throws(broadcast, AtSnapshot);
+  const real = binding.populationPort;
+  const [scanning, action] = population.advance(real, frame, memory.ingress, 10);
+  assert.ok(action?.kind === "scanSnapshot", "a cascade's snapshot is next");
+  assert.equal(action.reach, populationCapacity.receivers - 1, "it reads only as far as the cascade's remaining reach");
+  const answers = [...held].map(([workflowId, chain]) => ({ workflowId, instanceId: real.instanceIdOf(chain.state), refusesVariables: false,
+    receivers: real.signalReceivers(chain.program, chain.state, action.address, action.emitter) })).reverse();
+  // Echo_A's own echo does not reach it: the snapshot holds Echo_B only.
+  assert.deepEqual(answers.map((chain) => [chain.instanceId, chain.receivers.length]), [["Echo_B", 1], ["Echo_A", 0]]);
+  const first = real.receiverView(real.linearize(answers.map((chain) => [chain.instanceId, chain.receivers] as const), [])[0]!);
+  assert.ok(first.kind === "occurrence" && first.occurrence.processInstanceId === "Echo_B", "the whole snapshot reaches Echo_B first");
+  const reaching = answers.filter((chain) => chain.receivers.length > 0);
+  const least = reaching.filter((chain) => reaching.every((other) => compareStrings(chain.instanceId, other.instanceId) <= 0));
+  const stopped = population.answer(real, frame, scanning, { kind: "historyBudget", least: { kind: "signalScan", chains: least, starts: [] } },
+    populationCapacity.receivers);
+  const [settled, next] = population.advance(real, frame, stopped, 10);
+  assert.equal(next, null, "the cascade reaches no receiver after its stop");
+  const answer = settled.ledger.find((entry) => entry.kind === "command" && entry.commandId === "echo");
+  type Reference = { readonly processInstanceId?: string };
+  const entries = (answer?.kind === "command" ? answer.answer.resolution : null) as { kind: string; entries: { kind: string;
+    target?: Reference & { readonly occurrence?: Reference }; outcome?: string; code?: string }[] } | null;
+  assert.equal(entries?.kind, "fanOut");
+  assert.deepEqual(entries?.entries.map((entry) => [entry.kind,
+    entry.target?.processInstanceId ?? entry.target?.occurrence?.processInstanceId, entry.outcome ?? null, entry.code ?? null]), [
+    ["delivered", "Echo_A", null, null], ["failed", "Echo_B", "unsupported", population.historyBudgetCode]],
+  "Echo_A's delivery stays committed, Echo_B is never reached, and the stop names the receiver the snapshot reaches first");
+});
+
+/**
+ * A population of one process the Signal *go* starts, which throws *go* again and holds a User Task, so each start
+ * starts the next, under its program's identity bound or `identityBytes`; the answer to broadcasting *go*.
+ */
+async function relayPopulation(identityBytes: number | null) {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t:relay">
   <signal id="Signal_Go" name="go" />
@@ -454,7 +555,9 @@ test("a cascade of Signal starts that rethrow their Signal stops at the Query bo
     bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
-  const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
+  const decoded = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
+  const program = identityBytes === null ? decoded
+    : { ...decoded, options: { ...decoded.options, bounds: { ...decoded.options.bounds, instanceIdentityBytes: identityBytes } } };
   const memory = new MemoryPopulation(binding.populationPort, kernelPort.hostView, populationCapacity.receivers,
     heldChains(new Map<string, PopulationChain<Program, State>>()), frame);
   memory.deploy("d", "digest", program, 0);
@@ -462,10 +565,39 @@ test("a cascade of Signal starts that rethrow their Signal stops at the Query bo
   const answer = answerOf(memory.command("go", "broadcast", go, "go", 10)) as { resolution: { entries: { kind: string; code?: string }[] } };
   const entries = answer.resolution.entries;
   assert.deepEqual(entries.slice(0, -1).map((entry) => entry.kind), entries.slice(0, -1).map(() => "started"));
+  return { memory, answer, entries };
+}
+
+// Each instance a cascade starts takes an identity that embeds its emitter's (`cascadeInstanceId`, #126), so it grows
+// with the cascade's depth until a start would pass the identity bound (OD14).
+test("a cascade of Signal starts that rethrow their Signal stops at the identity bound, and the ingress goes on", async () => {
+  const { memory, entries } = await relayPopulation(null);
+  assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.instanceIdentityBoundCode]);
+  const later = answerOf(memory.command("none", "evaluateConditions", { kind: "evaluateConditions", commandId: "none", variables: [] }, "n", 20)) as
+    { resolution: { kind: string; code?: string } };
+  assert.deepEqual(later.resolution, { kind: "rejected", code: "no-conditional-start" }, "the ingress takes the next command");
+});
+
+// Under a bound of 16 KiB the answer, whose entries grow with the depth, reaches the Query bound first: about 900 KB at
+// 200 receivers (measured 2026-11-13).
+test("a cascade of Signal starts that rethrow their Signal stops at the Query bound, and the ingress goes on", async () => {
+  const { memory, answer, entries } = await relayPopulation(16_384);
   assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.fanOutCapacityCode]);
   assert.ok(entries.length < populationCapacity.receivers, `the bytes stop it before the receiver cap (${String(entries.length)} entries)`);
   assert.ok(capacity.canonicalBytes({ kind: "settled", answer }) <= chainCapacity.queryBytes, "the answer fits the Query bound");
   const later = answerOf(memory.command("none", "evaluateConditions", { kind: "evaluateConditions", commandId: "none", variables: [] }, "n", 20)) as
     { resolution: { kind: string; code?: string } };
   assert.deepEqual(later.resolution, { kind: "rejected", code: "no-conditional-start" }, "the ingress takes the next command");
+});
+
+test("a job definition's overriding priority settles unsupported with the kernel's code and reads nothing", () => {
+  const command = { commandId: "o", deploymentId: 1, definition: { element: "S", subject: "element", kind: "timer" }, priority: "7", cascade: false };
+  const decoded = binding.populationPort.decodeCommand("overrideJobPriority", command);
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view: decoded.view, command: null }) });
+  const [state, ticket] = enqueueCommand({ ...emptyIngress, deployments: 1, currentIds: [1] }, "o", "overrideJobPriority", {}, "d");
+  assert.ok(ticket !== null);
+  const [settled, action] = advance(kernel, state, 10);
+  assert.equal(action, null);
+  assert.deepEqual(takeAnswer(settled, ticket)?.[1],
+    { commandId: "o", ordinal: 1, atMs: 10, resolution: { kind: "unsupported", code: "job-priority-override" }, chain: null });
 });

@@ -87,24 +87,25 @@ const kernelTargets: ReadonlySet<DifferentialTarget> = new Set([DifferentialTarg
 
 /**
  * What two targets both observe beyond the shared canonical result: the kernel-only fields when both are kernels; and,
- * when one is retained CIB evidence, the CIB observation boundary: no effect wait arguments (CIB-OP-0013) and a root
- * List of Strings in the legacy `stringList` kind (CIB-OP-0015).
+ * when one is retained CIB evidence, the CIB observation boundary: no field the observation policy classifies
+ * `not-claimed` (`unclaimed`), and a root List of Strings in the legacy `stringList` kind (CIB-OP-0015).
  */
 type Observed = Readonly<{ kernelFields: boolean; cibEvidence: boolean }>;
 
-type OpenWaitKey = readonly [string, string, number, string];
+type OpenWaitKey = readonly [string, string, number, string, string];
 
+/** The schema's canonical key; an absent `role`, the element's own counter, reads as the empty string, so it sorts first. */
 function openWaitKey(wait: unknown): OpenWaitKey {
   const record = isJsonRecord(wait) ? wait : {};
   const id = isJsonRecord(record["id"]) ? record["id"] : {};
   const detail = isJsonRecord(record["detail"]) ? record["detail"] : {};
-  return [String(id["processInstanceId"]), String(id["elementId"]), Number(id["activation"]), String(detail["kind"])];
+  return [String(id["processInstanceId"]), String(id["elementId"]), Number(id["activation"]), String(id["role"] ?? ""), String(detail["kind"])];
 }
 
 function compareOpenWaits(left: unknown, right: unknown): number {
   const [a, b] = [openWaitKey(left), openWaitKey(right)];
   return compareCanonicalStrings(a[0], b[0]) || compareCanonicalStrings(a[1], b[1]) || a[2] - b[2] ||
-    compareCanonicalStrings(a[3], b[3]);
+    compareCanonicalStrings(a[3], b[3]) || compareCanonicalStrings(a[4], b[4]);
 }
 
 /**
@@ -116,7 +117,8 @@ function compareOpenWaits(left: unknown, right: unknown): number {
  */
 function comparable(observation: unknown, observed: Observed): unknown {
   if (!isJsonRecord(observation)) return observation;
-  const { code, scopes, broadcasts, ...rest } = observation;
+  const { code, scopes, broadcasts, ...rest } = (observed.cibEvidence ? unclaimed(observation) : observation) as
+    Readonly<Record<string, unknown>>;
   const kept: Readonly<Record<string, unknown>> = observed.kernelFields
     ? {
       ...rest, ...(code === undefined ? {} : { code }), ...(scopes === undefined ? {} : { scopes }),
@@ -129,6 +131,66 @@ function comparable(observation: unknown, observed: Observed): unknown {
   return Array.isArray(waits)
     ? { ...rooted, openWaits: waits.map((wait) => comparableWait(wait, observed)).sort(compareOpenWaits) }
     : rooted;
+}
+
+/** A record without the named members. */
+function without(record: Readonly<Record<string, unknown>>, members: ReadonlyArray<string>): Readonly<Record<string, unknown>> {
+  return Object.fromEntries(Object.entries(record).filter(([member]) => !members.includes(member)));
+}
+
+/**
+ * The members of a value, by its `kind`, that no CIB observation holds: an Integer's Java class, which the runner hands
+ * over but observes none of (CIB-CFG-0009), a typed null's type, which it refuses as input and observes as an untyped
+ * null, and a Double's or a Date's payload, whose host carrier fails its projection.
+ */
+const unobservedValueMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
+  ["integer", ["carrier"]], ["null", ["carrier", "type"]], ["double", ["bits"]], ["date", ["epochMs"]],
+]);
+
+/**
+ * The members of a wait detail, by its `kind`, that the runner writes only at the kernel's default: an effect's arguments,
+ * which the asynchronous continuation has not mapped yet (CIB-OP-0013), and its Send descriptor; a Signal's reference,
+ * as CIB addresses a Signal by name; a Message's correlation criteria and a Conditional's last value, which CIB's
+ * subscription does not expose; and an incident's Timer subject, which no projected wait has.
+ */
+const unobservedDetailMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
+  ["effect", ["arguments", "send"]], ["signal", ["signalRef"]], ["message", ["criteria", "messageName"]],
+  ["conditional", ["lastValue"]], ["incident", ["timer", "cause"]],
+]);
+
+/** A value tree, at every depth, without the members of each value its kind lists in `unobservedValueMembers`. */
+function observedValue(json: unknown): unknown {
+  if (Array.isArray(json)) return json.map(observedValue);
+  if (!isJsonRecord(json)) return json;
+  const kept = without(json, unobservedValueMembers.get(json["kind"]) ?? []);
+  return Object.fromEntries(Object.entries(kept).map(([member, value]) => [member, observedValue(value)]));
+}
+
+/**
+ * An open wait without the members no CIB observation holds: the called definition's tenant and digest. Its `role` is
+ * claimed, as the runner tells a continuation job's wait from its element's (CIB-OP-0008).
+ */
+function observedWait(wait: unknown): unknown {
+  if (!isJsonRecord(wait)) return wait;
+  const definition = isJsonRecord(wait["definition"]) ? { definition: without(wait["definition"], ["tenant", "sourceSha256"]) } : {};
+  const detail = wait["detail"];
+  if (!isJsonRecord(detail)) return { ...wait, ...definition };
+  const effect = detail["kind"] === "incident" && isJsonRecord(detail["effect"])
+    ? { effect: without(detail["effect"], ["arguments", "send"]) }
+    : {};
+  return { ...wait, ...definition, detail: { ...without(detail, unobservedDetailMembers.get(detail["kind"]) ?? []), ...effect } };
+}
+
+/**
+ * A state as retained CIB evidence can hold it: without every field the [observation policy](../../../docs/CIB-OBSERVATION-POLICY.md)
+ * classifies `not-claimed`, which the runner writes only at the kernel's default or never, so the kernel's value is no
+ * CIB fact; kernels and Temporal still compare each of them. The state's `failure` is one: the runner never projects a
+ * `failed` status, which `status` still separates. `scopes` and `broadcasts` are kernel-only and dropped by the caller.
+ */
+function unclaimed(state: Readonly<Record<string, unknown>>): unknown {
+  const observed = observedValue(without(state, ["failure"])) as Readonly<Record<string, unknown>>;
+  const waits = observed["openWaits"];
+  return Array.isArray(waits) ? { ...observed, openWaits: waits.map(observedWait) } : observed;
 }
 
 /** One observation as retained CIB Seven evidence observes it, the comparable form against such evidence. */
@@ -154,21 +216,11 @@ function cibBindings(bindings: ReadonlyArray<unknown>): ReadonlyArray<unknown> {
 
 /**
  * A Human Task's candidate users and groups are multisets: CIB Seven lists its candidate identity links in no stable
- * order (two runs of one scenario in one engine differ), so the order is no semantic claim. An effect wait's arguments,
- * and those of the effect an incident wait carries, are left out against retained CIB evidence, which cannot observe
- * them before the continuation job runs the input mappings, nor after a failed job rolled them back (CIB-OP-0013).
+ * order (two runs of one scenario in one engine differ), so the order is no semantic claim.
  */
 function comparableWait(wait: unknown, observed: Observed): unknown {
   if (!isJsonRecord(wait) || !isJsonRecord(wait["detail"])) return wait;
   const detail = wait["detail"];
-  if (detail["kind"] === "effect" && observed.cibEvidence) {
-    const { arguments: _unobserved, ...observable } = detail;
-    return { ...wait, detail: observable };
-  }
-  if (detail["kind"] === "incident" && isJsonRecord(detail["effect"]) && observed.cibEvidence) {
-    const { arguments: _unobserved, ...observable } = detail["effect"];
-    return { ...wait, detail: { ...detail, effect: observable } };
-  }
   if (detail["kind"] !== "userTask") return wait;
   const sorted = (list: unknown) => Array.isArray(list) ? [...list].map(String).sort(compareCanonicalStrings) : list;
   const inputs = detail["inputs"];

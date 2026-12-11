@@ -184,7 +184,7 @@ function calling(): Json {
       flow("f1", "S", "T"), flow("f2", "T", "E"), flow("n1", "N", "NT"), flow("n2", "NT", "NE"),
       flow("c1", "CS", "CW"), flow("c2", "CW", "CE"), flow("h1", "CHS", "CHU"), flow("h2", "CHU", "CHE"),
     ],
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CW", "CE", "CH"], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CW", "CE", "CH"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   });
 }
 

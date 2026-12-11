@@ -64,9 +64,9 @@ def RecordPlaced (program : Program) (s : State) (record : Compensable) : Prop :
 
 /-- A compensation run as the lane reads one. -/
 def RunHeldPlaced (program : Program) (s : State) (run : CompensationRun) : Prop :=
-  (run.scope ∈ scopeIds s → ∀ record ∈ run.pending, ∀ element ∈ recordElements record,
+  (run.scope ∈ scopeIds s → ∀ record ∈ run.pending.values, ∀ element ∈ recordElements record,
     PlacedIn program s element run.scope) ∧ ResumePlaced program s run.resume ∧
-    (run.pending ≠ [] → Laws.State.ScopeIssued s run.scope)
+    (run.pending ≠ ∅ → Laws.State.ScopeIssued s run.scope)
 
 /-- A Multi-Instance run as the lane reads one. -/
 def BodyPlaced (program : Program) (s : State) (run : MultiInstanceRun) : Prop :=
@@ -92,11 +92,10 @@ structure OccurrenceFits (program : Program) (s t : State) (occurrence : Occurre
 
 /-- What the lane says of the scope occurrences and instance entries alone. -/
 structure Standing (program : Program) (s : State) : Prop where
-  rooted : ∃ entry ∈ s.slots.instances, entry.root = State.root
-  entered : ∀ root ∈ s.scopes, root.calledInstance.isSome → ∃ entry ∈ s.slots.instances, entry.root = root.id
-  rootsApart : (s.slots.instances.map (·.root)).Nodup
-  rootsIssued : ∀ entry ∈ s.slots.instances, Laws.State.ScopeIssued s entry.root
-  rootDefinition : ∀ entry ∈ s.slots.instances, entry.root = State.root ↔ entry.definition = none
+  rooted : ∃ data, s.slots.instances[State.root]? = some data
+  entered : ∀ root ∈ s.scopes, root.calledInstance.isSome → ∃ data, s.slots.instances[root.id]? = some data
+  rootsIssued : ∀ root ∈ s.slots.instances, Laws.State.ScopeIssued s root
+  rootDefinition : ∀ root data, s.slots.instances[root]? = some data → (root = State.root ↔ data.definition = none)
   scopes : ∀ entry ∈ s.scopes, ∀ element parent, entry.element = some element → entry.parent = some parent →
     parent ∈ scopeIds s → PlacedIn program s element parent
   calledApart : CalledApart program s
@@ -105,7 +104,7 @@ structure Standing (program : Program) (s : State) : Prop where
 
 /-- A lane state's standing part. -/
 theorem PlacedLane.standing {program : Program} {s : State} (lane : PlacedLane program s) : Standing program s :=
-  ⟨lane.placed.rooted, lane.placed.entered, lane.rootsApart, lane.rootsIssued, lane.rootDefinition, lane.scopes,
+  ⟨lane.placed.rooted, lane.placed.entered, lane.rootsIssued, lane.rootDefinition, lane.scopes,
     lane.calledApart, lane.rootBare, lane.rootsStanding⟩
 
 /-- The instance root of a scope occurrence of a well-formed state was issued. -/
@@ -168,7 +167,8 @@ are rooted at identities `s` has not issued, and whose occurrence records and wo
 theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane program s) (standing : Standing program t)
     (grows : Laws.State.ScopeGrows s t) (present : ∀ x ∈ scopeIds t, x ∈ scopeIds s ∨ ¬ Laws.State.ScopeIssued s x)
     (roots : ∀ x ∈ scopeIds t, x ∈ scopeIds s → t.instanceRoot x = s.instanceRoot x)
-    (instances : ∀ entry ∈ t.slots.instances, entry ∈ s.slots.instances ∨ ¬ Laws.State.ScopeIssued s entry.root)
+    (instances : ∀ root data, t.slots.instances[root]? = some data →
+      s.slots.instances[root]? = some data ∨ ¬ Laws.State.ScopeIssued s root)
     (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∨ OccurrenceFits program s t o)
     (lying : ∀ o ∈ t.occurrences, o.scope ∈ scopeIds t)
     (flowScopes : ∀ flow scope, Token.flow flow scope ∈ (Laws.State.allQueuedTokens t) → Token.flow flow scope ∈ (Laws.State.allQueuedTokens s) →
@@ -176,17 +176,17 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
     (signals : ∀ signal ∈ (Laws.State.allSignals t), signal ∈ (Laws.State.allSignals s) ∨ SignalPlaced program t signal)
     (tokens : ∀ token ∈ (Laws.State.allQueuedTokens t), token ∈ (Laws.State.allQueuedTokens s) ∨ TokenPlaced program t token)
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs ∨ RunHeldPlaced program t run)
-    (retained : ∀ record ∈ t.slots.compensation.retained,
-      record ∈ s.slots.compensation.retained ∨ RecordPlaced program t record)
+    (retained : ∀ record ∈ t.slots.compensation.retained.values,
+      record ∈ s.slots.compensation.retained.values ∨ RecordPlaced program t record)
     (bodies : ∀ run ∈ t.slots.multiInstances, run ∈ s.slots.multiInstances ∨ BodyPlaced program t run)
     (parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked ∨ WaitPlaced program t waiting) :
     PlacedLane program t := by
   have move : ∀ {element x}, x ∈ scopeIds t → x ∈ scopeIds s → PlacedIn program s element x →
-      PlacedIn program t element x := fun stands old placed entry member root => by
-    rcases instances entry member with kept | fresh
-    · exact placed entry kept (root.trans (roots _ stands old))
-    · rw [root, roots _ stands old] at fresh
-      exact absurd (instanceRoot_issued formed old) fresh
+      PlacedIn program t element x := fun stands old placed data found => by
+    rw [roots _ stands old] at found
+    rcases instances _ data found with kept | fresh
+    · exact placed data kept
+    · exact absurd (instanceRoot_issued formed old) fresh
   have guarded : ∀ {element x}, Laws.State.ScopeIssued s x → x ∈ scopeIds t → (x ∈ scopeIds s → PlacedIn program s element x) →
       PlacedIn program t element x := fun below stands placed => by
     rcases present _ stands with old | fresh
@@ -217,7 +217,7 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
         · exact absurd named (unclaimed.1 request queued)
         · exact absurd ((formed.claimed.named request queued).2 o.id named).1 fresh
       · exact absurd below fresh
-  refine ⟨⟨⟨standing.rooted, standing.entered, fun o member => ?_⟩, standing.rootsApart, standing.rootsIssued,
+  refine ⟨⟨⟨standing.rooted, standing.entered, fun o member => ?_⟩, standing.rootsIssued,
     standing.rootDefinition, standing.scopes, fun o member => ?_, fun waiting member => ?_, fun run member => ?_⟩,
     fun flow scope target member ends => ?_, fun request queued stands => ?_, fun element scope leave pending => ?_,
     fun host element scope queued stands => ?_, fun occurrence gateway scope queued stands => ?_,
@@ -273,7 +273,10 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
         fun present => lane.records record old present element named
     · exact placed.1 stands
   · rcases runs run member with old | placed
-    · have pending : run.pending ≠ [] := fun empty => by rw [empty] at inside; cases inside
+    · have pending : run.pending ≠ ∅ := fun empty => by
+        rw [empty] at inside
+        obtain ⟨_, found⟩ := Laws.State.Keyed.mem_values_iff.mp inside
+        simp at found
       exact fun element named => guarded (lane.issued _ (.inr (.inr (.inr (.inl ⟨run, old, rfl, pending⟩))))) stands
         fun present => lane.pending run old present record inside element named
     · exact placed.1 stands record inside
@@ -324,8 +327,8 @@ theorem PlacedLane.within (formed : WellFormed program s) (lane : PlacedLane pro
     (signals : ∀ signal ∈ (Laws.State.allSignals t), signal ∈ (Laws.State.allSignals s) ∨ SignalPlaced program t signal)
     (tokens : ∀ token ∈ (Laws.State.allQueuedTokens t), token ∈ (Laws.State.allQueuedTokens s) ∨ TokenPlaced program t token)
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs ∨ RunHeldPlaced program t run)
-    (retained : ∀ record ∈ t.slots.compensation.retained,
-      record ∈ s.slots.compensation.retained ∨ RecordPlaced program t record)
+    (retained : ∀ record ∈ t.slots.compensation.retained.values,
+      record ∈ s.slots.compensation.retained.values ∨ RecordPlaced program t record)
     (bodies : ∀ run ∈ t.slots.multiInstances, run ∈ s.slots.multiInstances ∨ BodyPlaced program t run)
     (parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked ∨ WaitPlaced program t waiting) :
     PlacedLane program t := by
@@ -341,17 +344,16 @@ theorem PlacedLane.within (formed : WellFormed program s) (lane : PlacedLane pro
     · exact ⟨twin, kept, same, alike.1⟩
     · rw [unbegun owner present named] at begun; cases begun
     · exact absurd (named ▸ formed.issued.occurrences owner present) fresh
-  refine lane.carry formed ⟨?_, ?_, ?_, fun entry member => grows.issued (lane.rootsIssued entry
+  refine lane.carry formed ⟨?_, ?_, fun root member => grows.issued (lane.rootsIssued root
     (instances ▸ member)), ?_, fun entry member element parent named link stands =>
     (lane.scopes entry (scopes ▸ member) element parent named link (ids ▸ stands)).same scopeMap
-      (fun _ inside => instances ▸ inside), fun entry member called => ?_, ?_,
-    fun entry member => ids ▸ lane.rootsStanding entry (instances ▸ member)⟩ grows
+      (fun _ _ found => instances ▸ found), fun entry member called => ?_, ?_,
+    fun root member => ids ▸ lane.rootsStanding root (instances ▸ member)⟩ grows
     (fun _ member => .inl (ids ▸ member)) (fun x _ _ => instanceRoot_congr scopeMap x)
-    (fun _ member => .inl (instances ▸ member)) occurrences (fun o member => ?_)
+    (fun _ _ found => .inl (instances ▸ found)) occurrences (fun o member => ?_)
     (fun _ _ _ old => ids ▸ flow_present formed old) signals tokens runs retained bodies parked
   · rw [instances]; exact lane.placed.rooted
   · rw [scopes, instances]; exact lane.placed.entered
-  · rw [instances]; exact lane.rootsApart
   · rw [instances]; exact lane.rootDefinition
   · have apart := lane.calledApart entry (scopes ▸ member) called
     refine ⟨apart.1, fun owner inside owns => ?_⟩
@@ -369,14 +371,14 @@ theorem PlacedLane.shrink (formed : WellFormed program s) (lane : PlacedLane pro
     (out : ScopeOccurrenceId → Prop) (upward : ∀ x y, y ∈ scopeIds s → Laws.State.Within s x y → out y → out x)
     (rootStays : ¬ out State.root) (fewer : Laws.State.ScopesSub t.scopeMap s.scopeMap)
     (scopes : ∀ entry, entry ∈ t.scopes ↔ entry ∈ s.scopes ∧ ¬ out entry.id)
-    (instances : t.slots.instances.Sublist s.slots.instances)
-    (entries : ∀ entry ∈ s.slots.instances, ¬ out entry.root → entry ∈ t.slots.instances)
-    (rootsIn : ∀ entry ∈ t.slots.instances, ¬ out entry.root)
+    (instances : Laws.State.Keyed.Sub t.slots.instances s.slots.instances)
+    (entries : ∀ root data, s.slots.instances[root]? = some data → ¬ out root → t.slots.instances[root]? = some data)
+    (rootsIn : ∀ root ∈ t.slots.instances, ¬ out root)
     (grows : Laws.State.ScopeGrows s t) (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∧ ¬ out o.scope)
     (tokens : ∀ token ∈ (Laws.State.allQueuedTokens t), token ∈ (Laws.State.allQueuedTokens s) ∧ ¬ out token.busyScope)
     (signals : ∀ signal ∈ (Laws.State.allSignals t), signal ∈ (Laws.State.allSignals s))
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs)
-    (retained : ∀ record ∈ t.slots.compensation.retained, record ∈ s.slots.compensation.retained)
+    (retained : ∀ record ∈ t.slots.compensation.retained.values, record ∈ s.slots.compensation.retained.values)
     (bodies : ∀ run ∈ t.slots.multiInstances, run ∈ s.slots.multiInstances)
     (parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked) : PlacedLane program t := by
   have present : ∀ {x}, x ∈ scopeIds t → x ∈ scopeIds s ∧ ¬ out x := fun member => by
@@ -392,16 +394,15 @@ theorem PlacedLane.shrink (formed : WellFormed program s) (lane : PlacedLane pro
       ⟨inside, fun outside => (present member).2 (upward x entry.id (List.mem_map.mpr ⟨entry, inside, rfl⟩) within
         outside)⟩
   have move : ∀ {element x}, x ∈ scopeIds t → PlacedIn program s element x → PlacedIn program t element x :=
-    fun member placed => placed.transport (fun _ inside => instances.subset inside)
-      (roots _ member (present member).1)
-  refine lane.carry formed ⟨?_, fun root member called => ?_, (instances.map (·.root)).nodup lane.rootsApart,
-    fun entry member => grows.issued (lane.rootsIssued entry (instances.subset member)),
-    fun entry member => lane.rootDefinition entry (instances.subset member),
+    fun member placed => placed.transport instances (roots _ member (present member).1)
+  refine lane.carry formed ⟨?_, fun root member called => ?_,
+    fun root member => grows.issued (lane.rootsIssued root (sub_mem instances member)),
+    fun root data found => lane.rootDefinition root data (instances _ _ found),
     fun entry member element parent named link stands => move stands (lane.scopes entry ((scopes entry).mp member).1
       element parent named link (present stands).1), fun entry member called => ?_,
     fun entry member => lane.rootBare entry ((scopes entry).mp member).1,
-    fun entry member => stays (lane.rootsStanding entry (instances.subset member)) (rootsIn entry member)⟩ grows
-    (fun _ member => .inl (present member).1) roots (fun _ member => .inl (instances.subset member))
+    fun root member => stays (lane.rootsStanding root (sub_mem instances member)) (rootsIn root member)⟩ grows
+    (fun _ member => .inl (present member).1) roots (fun _ _ found => .inl (instances _ _ found))
     (fun o member => .inl (occurrences o member).1)
     (fun o member => stays (formed.owned.occurrenceScopes o (occurrences o member).1) (occurrences o member).2)
     (fun flow x member _ => stays (flow_present formed (tokens _ member).1)
@@ -409,11 +410,11 @@ theorem PlacedLane.shrink (formed : WellFormed program s) (lane : PlacedLane pro
     (fun _ member => .inl (signals _ member)) (fun _ member => .inl (tokens _ member).1)
     (fun _ member => .inl (runs _ member)) (fun _ member => .inl (retained _ member))
     (fun _ member => .inl (bodies _ member)) (fun _ member => .inl (parked _ member))
-  · obtain ⟨entry, member, rooted⟩ := lane.placed.rooted
-    exact ⟨entry, entries entry member (rooted ▸ rootStays), rooted⟩
+  · obtain ⟨data, found⟩ := lane.placed.rooted
+    exact ⟨data, entries _ _ found rootStays⟩
   · obtain ⟨old, free⟩ := (scopes root).mp member
-    obtain ⟨entry, inside, rooted⟩ := lane.placed.entered root old called
-    exact ⟨entry, entries entry inside (rooted ▸ free), rooted⟩
+    obtain ⟨data, found⟩ := lane.placed.entered root old called
+    exact ⟨data, entries _ _ found free⟩
   · have apart := lane.calledApart entry ((scopes entry).mp member).1 called
     exact ⟨apart.1, fun owner inside owns => apart.2 owner (occurrences owner inside).1 owns⟩
 
@@ -423,8 +424,8 @@ what entering a scope occurrence or a called root does. -/
 theorem PlacedLane.grown (formed : WellFormed program s) (lane : PlacedLane program s) {entry : ScopeOccurrence}
     {added : Option InstanceData} (scopeMap : t.scopeMap = s.scopeMap.insert entry.id entry)
     (fresh : Laws.State.ScopeFresh s t entry.id)
-    (instances : t.slots.instances = s.slots.instances ++ added.toList)
-    (rootedNew : ∀ data, added = some data → data.root = entry.id ∧ data.definition.isSome)
+    (instances : t.slots.instances = added.elim s.slots.instances (s.slots.instances.insert entry.id ·))
+    (definedNew : ∀ data, added = some data → data.definition.isSome)
     (enteredNew : entry.calledInstance.isSome → added.isSome)
     (parentIssued : ∀ parent, entry.parent = some parent → Laws.State.ScopeIssued s parent)
     (placedNew : ∀ element parent, entry.element = some element → entry.parent = some parent →
@@ -457,24 +458,41 @@ theorem PlacedLane.grown (formed : WellFormed program s) (lane : PlacedLane prog
   have roots : ∀ x ∈ scopeIds t, x ∈ scopeIds s → t.instanceRoot x = s.instanceRoot x := fun x _ old =>
     instanceRoot_wider formed old (by rw [scopeMap]; exact Laws.State.scopesKeyed_insert formed.distinct.scopesKeyed entry)
       fun other inside => (scopes other).mpr (.inl inside)
-  have newRoot : ∀ data ∈ t.slots.instances, data ∈ s.slots.instances ∨ data.root = entry.id ∧ data.definition.isSome :=
-    fun data member => by
-      rw [instances] at member
-      rcases List.mem_append.mp member with old | new
+  have newRoot : ∀ root data, t.slots.instances[root]? = some data →
+      s.slots.instances[root]? = some data ∨ root = entry.id ∧ data.definition.isSome := fun root data found => by
+    rw [instances] at found
+    rcases added with _ | new
+    · exact .inl found
+    · rcases getElem?_insert_cases found with ⟨rooted, rfl⟩ | old
+      · exact .inr ⟨rooted, definedNew _ rfl⟩
       · exact .inl old
-      · exact .inr (rootedNew data (Option.mem_toList.mp new))
+  have newKey : ∀ root ∈ t.slots.instances, root ∈ s.slots.instances ∨ root = entry.id := fun root member => by
+    obtain ⟨data, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp member)
+    exact (newRoot root data found).imp
+      (fun old => Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [old]; rfl)) And.left
+  have keep : Laws.State.Keyed.Sub s.slots.instances t.slots.instances := fun root data found => by
+    rw [instances]
+    rcases added with _ | new
+    · exact found
+    · show (s.slots.instances.insert entry.id new)[root]? = some data
+      have apart : compare entry.id root ≠ .eq := fun same => by
+        have issued := lane.rootsIssued root (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl))
+        rw [← Std.LawfulEqCmp.eq_of_compare same] at issued
+        exact fresh.1 issued
+      rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right apart]
+      exact found
   have move : ∀ {element x}, x ∈ scopeIds s → PlacedIn program s element x → PlacedIn program t element x :=
-    fun old placed data member root => by
-      rcases newRoot data member with kept | ⟨rooted, -⟩
-      · exact placed data kept (root.trans (roots _ (held old) old))
-      · rw [roots _ (held old) old, rooted] at root
-        exact absurd (root ▸ instanceRoot_issued formed old) fresh.1
+    fun old placed data found => by
+      rw [roots _ (held old) old] at found
+      rcases newRoot _ data found with kept | ⟨rooted, -⟩
+      · exact placed data kept
+      · exact absurd (rooted ▸ instanceRoot_issued formed old) fresh.1
   have scopesT : ∀ other ∈ t.scopes, other ∈ s.scopes ∨ other = entry := fun other member => (scopes other).mp member
-  refine lane.carry formed ⟨?_, fun root member called => ?_, ?_, fun data member => ?_, fun data member => ?_,
+  refine lane.carry formed ⟨?_, fun root member called => ?_, fun root member => ?_, fun root data found => ?_,
     fun other member element parent named link stands => ?_, fun other member called => ?_, fun other member => ?_,
-    fun data member => (newRoot data member).elim (fun old => held (lane.rootsStanding data old))
-      fun new => (ids _).mpr (.inr new.1)⟩
-    fresh.2.2 (fun x member => ?_) roots (fun data member => (newRoot data member).imp id fun new => by
+    fun root member => (newKey root member).elim (fun old => held (lane.rootsStanding root old))
+      fun new => (ids _).mpr (.inr new)⟩
+    fresh.2.2 (fun x member => ?_) roots (fun root data found => (newRoot root data found).imp id fun new => by
       rw [new.1]; exact fresh.1)
     (fun o member => .inl (occurrences ▸ member))
     (fun o member => held (formed.owned.occurrenceScopes o (occurrences ▸ member)))
@@ -482,25 +500,18 @@ theorem PlacedLane.grown (formed : WellFormed program s) (lane : PlacedLane prog
     (fun _ member => .inl (signals ▸ member)) (fun _ member => .inl (tokens ▸ member))
     (fun _ member => .inl (compensation ▸ member)) (fun _ member => .inl (compensation ▸ member))
     (fun _ member => .inl (bodies ▸ member)) (fun _ member => .inl (parked ▸ member))
-  · obtain ⟨data, member, rooted⟩ := lane.placed.rooted
-    exact ⟨data, instances ▸ List.mem_append_left _ member, rooted⟩
+  · obtain ⟨data, found⟩ := lane.placed.rooted
+    exact ⟨data, keep _ _ found⟩
   · rcases scopesT root member with old | rfl
-    · obtain ⟨data, inside, rooted⟩ := lane.placed.entered root old called
-      exact ⟨data, instances ▸ List.mem_append_left _ inside, rooted⟩
+    · obtain ⟨data, found⟩ := lane.placed.entered root old called
+      exact ⟨data, keep _ _ found⟩
     · obtain ⟨data, same⟩ := Option.isSome_iff_exists.mp (enteredNew called)
-      exact ⟨data, by rw [instances, same]; simp, (rootedNew data same).1⟩
-  · rw [instances, List.map_append]
-    refine List.nodup_append.mpr ⟨lane.rootsApart, ?_, fun a inside b new => ?_⟩
-    · cases added <;> simp
-    · obtain ⟨data, member, rfl⟩ := List.mem_map.mp inside
-      obtain ⟨other, picked, rfl⟩ := List.mem_map.mp new
-      rw [(rootedNew other (Option.mem_toList.mp picked)).1]
-      exact fun same => fresh.1 (same ▸ lane.rootsIssued data member)
-  · rcases newRoot data member with old | ⟨rooted, -⟩
-    · exact fresh.2.2.issued (lane.rootsIssued data old)
+      exact ⟨data, by rw [instances, same]; exact Std.ExtTreeMap.getElem?_insert_self⟩
+  · rcases newKey root member with old | rooted
+    · exact fresh.2.2.issued (lane.rootsIssued root old)
     · rw [rooted]; exact fresh.2.1
-  · rcases newRoot data member with old | ⟨rooted, defined⟩
-    · exact lane.rootDefinition data old
+  · rcases newRoot root data found with old | ⟨rooted, defined⟩
+    · exact lane.rootDefinition root data old
     · rw [rooted]
       refine ⟨fun same => absurd (same ▸ rootIssued) fresh.1,
         fun none_ => ?_⟩
@@ -605,7 +616,7 @@ theorem PlacedLane.queue (lane : PlacedLane program s) (scopeMap : t.scopeMap = 
     (signals : ∀ signal ∈ (Laws.State.allSignals t), signal ∈ (Laws.State.allSignals s) ∨ SignalPlaced program t signal) : PlacedLane program t := by
   have scopes := Laws.State.scopes_congr scopeMap
   have place : ∀ {element x}, PlacedIn program s element x → PlacedIn program t element x :=
-    fun placed => placed.same scopeMap fun _ inside => instances ▸ inside
+    fun placed => placed.same scopeMap fun _ _ found => instances ▸ found
   have ids : scopeIds t = scopeIds s := by unfold scopeIds; rw [scopes]
   have begins : ∀ request, Queued s request → request.scope ∈ scopeIds t → BeginPlaced program t request :=
     fun request queued stands => have placed := lane.begins request queued (ids ▸ stands)
@@ -615,8 +626,8 @@ theorem PlacedLane.queue (lane : PlacedLane program s) (scopeMap : t.scopeMap = 
   have issued : ∀ {y : ScopeOccurrenceId}, Laws.State.ScopeIssued s y → Laws.State.ScopeIssued t y :=
     (Laws.State.ScopeGrows.of_same ids ordinals table).issued
   refine ⟨⟨⟨by rw [instances]; exact lane.placed.rooted, by rw [scopes, instances]; exact lane.placed.entered,
-    fun o member => place (lane.placed.occurrences o (occurrences o member))⟩, by rw [instances]; exact lane.rootsApart,
-    fun entry member => issued (lane.rootsIssued entry (instances ▸ member)), by rw [instances]; exact lane.rootDefinition,
+    fun o member => place (lane.placed.occurrences o (occurrences o member))⟩,
+    fun root member => issued (lane.rootsIssued root (instances ▸ member)), by rw [instances]; exact lane.rootDefinition,
     fun entry member element parent named link stands => place (lane.scopes entry (scopes ▸ member) element parent named
       link (ids ▸ stands)), fun o member => lane.incoming o (occurrences o member),
     fun waiting member o inside named target ends => place (lane.parked waiting (slots ▸ member) o (occurrences o inside)
@@ -631,7 +642,7 @@ theorem PlacedLane.queue (lane : PlacedLane program s) (scopeMap : t.scopeMap = 
     fun run member stands => place (lane.runs run (slots ▸ member) (ids ▸ stands)),
     fun raised origin queued stands => ?_, fun x work => ?_,
     fun waiting member o inside named => lane.waits waiting (slots ▸ member) o (occurrences o inside) named,
-    fun entry member => ids ▸ lane.rootsStanding entry (instances ▸ member)⟩
+    fun root member => ids ▸ lane.rootsStanding root (instances ▸ member)⟩
   · rcases queued with signalled | deferred
     · rcases signals _ signalled with old | new
       · exact begins request (.inl old) stands
@@ -675,7 +686,7 @@ theorem SignalPlaced.same {signal : Signal} (placed : SignalPlaced program s sig
     (ordinals : t.scopeOrdinals = s.scopeOrdinals) (table : Laws.State.TableGrows s t) : SignalPlaced program t signal := by
   have scopes := Laws.State.scopes_congr scopeMap
   have place : ∀ {element x}, PlacedIn program s element x → PlacedIn program t element x :=
-    fun placed => placed.same scopeMap fun _ inside => instances ▸ inside
+    fun placed => placed.same scopeMap fun _ _ found => instances ▸ found
   have ids : scopeIds t = scopeIds s := by unfold scopeIds; rw [scopes]
   have issued : ∀ {y}, Laws.State.ScopeIssued s y → Laws.State.ScopeIssued t y :=
     (Laws.State.ScopeGrows.of_same ids ordinals table).issued
@@ -702,11 +713,6 @@ theorem PlacedLane.signalled {signal : Signal} (lane : PlacedLane program s) (pl
     listExtended (list := Laws.State.allSignals s)
       (fun x member => by rw [List.mem_singleton.mp member]; exact placed.same rfl rfl rfl rfl (.refl _)) x
       (by rwa [Laws.State.allSignals_append] at member)
-
-/-- Issuing an identifier keeps the lane. -/
-theorem PlacedLane.takeCompletion (lane : PlacedLane program s) : PlacedLane program s.takeCompletion.1 := by
-  rw [Laws.State.takeCompletion_eq]
-  exact lane.queue rfl rfl rfl (.refl _) (fun _ member => member) rfl rfl listKept
 
 /-- Dropping an occurrence's record keeps the lane. -/
 theorem PlacedLane.withoutRecord (lane : PlacedLane program s) (id : OccurrenceId) :

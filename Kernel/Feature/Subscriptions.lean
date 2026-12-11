@@ -1,7 +1,6 @@
 module
 
 public import Kernel.Hooks
-public import Kernel.IL.Timer
 public import Kernel.Feature.Subscriptions.Conditions
 public import Kernel.Feature.Subscriptions.Delivery
 
@@ -55,11 +54,13 @@ def resolveName (ctx : Ctx) (context : EvalContext) : Option ValueSource → Exc
     | .value value =>
       match value with
       -- dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
-      | .string "" | .null => .error (.unsupported "message-name-empty")
-      | .string text => .ok (some text)
+      | .string "" | .null _ => .error (.unsupported "message-name-empty")
+      | .string text =>
+        -- dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
+        if nameWithinBound text then .ok (some text) else .error (.unsupported "message-name-bound")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "message-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -77,11 +78,13 @@ def signalAddress (ctx : Ctx) (context : EvalContext) (trigger : SignalTrigger) 
     | .value value =>
       match value with
       -- dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
-      | .string "" | .null => .error (.unsupported "signal-name-empty")
-      | .string text => .ok (.named text)
+      | .string "" | .null _ => .error (.unsupported "signal-name-empty")
+      | .string text =>
+        -- dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
+        if nameWithinBound text then .ok (.named text) else .error (.unsupported "signal-name-bound")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -101,7 +104,7 @@ def timerText (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failu
       | .string text => .ok (text, true)
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .null | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
         .error (.rolledBack "timer-value-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
@@ -334,25 +337,30 @@ def admitFiring (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscri
   -- Only `Conditions.fireAll` fires a Conditional item, once its predicate held and its contest is resolved.
   | .condition _ => if view.conditional.isSome then .ok (state, []) else .error (.rejected "not-a-conditional-subscription")
 
+/-- A cycle Timer's next occurrence (`Timer.successor`: one period, or the next Cron match, after the deadline it fired
+at, never after the firing's own time), `none` once its count is spent or for a Timer that failed before, whose first
+failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
+(`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none (`TimerEntity.java:85-86`). -/
+def followUp (timer : TimerDetail) : Option TimerDetail :=
+  match timer.retries, timer.recurrence with
+  | none, some recurrence =>
+    (Timer.successor timer.deadlineMs recurrence).map fun (next, followed) =>
+      { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining } }
+  | some _, _ | none, none => none
+
 /-- What remains of a fired subscription that does not interrupt: a Message subscription stays open with the same
-identity, a cycle Timer opens its next occurrence (`Timer.successor`: one period, or the next Cron match, after the
-deadline it fired at, never after the firing's own time) keeping its attachment, until its count is spent, and any
-other Timer closes. The result is the reservation the firing may begin, `none` when the item stays open, whose
-identity then remains the subscription's. -/
+identity, a cycle Timer opens its next occurrence (`followUp`) keeping its attachment, and any other Timer closes. The
+result is the reservation the firing may begin, `none` when the item stays open, whose identity then remains the
+subscription's. -/
 def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId :=
-  let view := item.kind.view
-  match view.deadlineMs, view.recurrence with
-  | some deadlineMs, some recurrence =>
+  match item.kind.view.timer with
+  | none => (state, none)
+  | some timer =>
     let closed := state.closeItem item.id
-    match Timer.successor deadlineMs recurrence with
+    match followUp timer with
     | none => (closed, some item.id.occurrence)
-    | some (next, followed) =>
-      let (state, _) := closed.openSubscription
-        (.timer { deadlineMs := next, recurrence := some { recurrence with remaining := followed.remaining } })
-        item.element item.scope item.attachedTo item.passive
-      (state, some item.id.occurrence)
-  | some _, none => (state.closeItem item.id, some item.id.occurrence)
-  | none, _ => (state, none)
+    | some next =>
+      ((closed.openSubscription (.timer next) item.element item.scope item.attachedTo item.passive).1, some item.id.occurrence)
 
 /-- A boundary fired: an interrupting one cancels its host, a non-interrupting one leaves it running; either way the
 boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2 §13.5.3, §10.5.6). -/
@@ -399,8 +407,78 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
       else afterFiring state item
     .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner }))
 
-/-- `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event. -/
+/-- An asynchronous continuation's job ran (PLAN:J design D): its item closes and its anchor, an unbegun reservation on the
+element's job counter, completes, whose facts the published journal drops (`Host.publicJournal`). An `after` job's
+anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
+`asyncAfter` its anchor's counter stood for (`Flow.leaveBy`); a `before` job's leaves by none, and the element begins
+afresh where the job stood, arriving by the flow the arrival came by. A flow the element does not list, or one that
+does not end at it, is an invariant failure. -/
+def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Outcome :=
+  let element := ctx.program.element? item.element
+  match job.phase with
+  | .after flow =>
+    if element.any (·.outgoing.contains flow) then
+      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows [flow]) [] .outward))
+    else .error (.semanticFailure .invariant "job-flow-unlisted")
+  | .before incoming =>
+    if ctx.program.target? incoming == some item.element then
+      .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
+        (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
+    else .error (.semanticFailure .invariant "job-arrival-elsewhere")
+
+/-- `Hooks.setJobRetries`: the job or Timer item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
+(`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's deadline is its job's due
+date): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
+`TimerDetail.failures`), whose cancellation the profile fixes now, as an effect incident's (`Feature.Work.effectResult`);
+a rise above none resolves it, and nothing holds a job's open (`JobDetail.incidentHeld`). A cycle Timer's first failure
+also arms its next occurrence (`followUp`), on the subscription the Timer's element is, a boundary or a start Event. -/
+def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (dueMs : Option Nat) (state : State) : Outcome :=
+  match item.kind.view.job, item.kind.view.timer with
+  | some job, _ =>
+    let opens := retries == 0 && job.retries != some 0
+    .ok (state.rekindItem item.id (.job { job with
+      retries := some retries, dueMs := dueMs.getD job.dueMs, incidentHeld := false
+      failures := if opens then job.failures + 1 else job.failures
+      cancellable := if opens then ctx.program.options.incidentProcessCancellation else job.cancellable }))
+  | none, some timer =>
+    let opens := retries == 0 && timer.retries != some 0
+    let failed : OpenKind := .timer { timer with
+      deadlineMs := dueMs.getD timer.deadlineMs, retries := some retries
+      failures := if opens then timer.failures + 1 else timer.failures
+      cancellable := if opens then ctx.program.options.incidentProcessCancellation else timer.cancellable }
+    match followUp timer with
+    | none => .ok (state.rekindItem item.id failed)
+    | some next =>
+      match ctx.program.boundary? item.element, (ctx.program.element? item.element).bind (·.start?) with
+      | none, none => .error (.semanticFailure .invariant "timer-follow-up-without-subscription")
+      | some _, _ | none, some _ =>
+        .ok ((state.openSubscription (.timer next) item.element item.scope item.attachedTo item.passive).1.rekindItem
+          item.id failed)
+  | none, none => .error (.semanticFailure .invariant "job-retries-without-job")
+
+/-- Whether the item is a job, an asynchronous continuation's or a Timer's, without retries left. CIB's job executor
+acquires no such job (`Job.xml:193,367`), though `executeJob` would run one, so its firing is refused (CIB-LIM-0133); a
+Timer whose incident is open is one, and stays a known Timer. -/
+def retriesExhausted (view : WaitView) : Bool :=
+  view.job.any (·.retries == some 0) || view.timer.any (·.incidentOpen)
+
+/-- Whether `fired` fires a job due at `dueMs` (`JobDetail.dueMs`): at that time, which the clock has reached, as a Timer's
+firing must name its deadline (`admitFiring`); CIB's job executor acquires a job only once it is due, and the CIB
+runner executes one only at its due date (`CibSevenCommandExecutor.java:326`). A host that wakes later states the later
+time as the input's own (`Step.inputHead`). -/
+def jobDue (fired : Fired) (dueMs : Nat) (state : State) : Bool :=
+  match fired with
+  | .timer at_ => at_ == dueMs && dueMs ≤ state.logicalTimeMs
+  | .message _ | .signal _ | .condition _ => false
+
+/-- `Hooks.trigger`: an item without retries left is refused (`retriesExhausted`); otherwise the item's element is a
+boundary, a catch Event or an Event Sub-Process start Event, or the item is an asynchronous continuation's job
+(`fireJob`), which fires only when due (`jobDue`). -/
 def trigger (hooks : SubscriptionsHooks) (ctx : Ctx) (item : OpenItem) (fired : Fired) (state : State) : Outcome :=
+  if retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted") else
+  match item.kind.view.job with
+  | some job => if jobDue fired job.dueMs state then fireJob ctx item job state else .error (.rejected "job-not-due")
+  | none =>
   match ctx.program.boundary? item.element with
   | some (_, boundary) => fireBoundary hooks ctx boundary item fired state
   | none =>
@@ -462,7 +540,7 @@ def catches (raised : Raised) (trigger : Trigger) : Option Catch :=
     let (code, message) ← errorFacts? raised
     let rank ← codePrecedence catcher.code code
     pure { rank, writes := caughtVariable catcher.codeVariable (.string code) ++
-      caughtVariable catcher.messageVariable (match message with | some text => .string text | none => .null) }
+      caughtVariable catcher.messageVariable (match message with | some text => .string text | none => .null .untyped) }
   | .escalation catcher => do
     let code ← escalationCode? raised
     let rank ← codePrecedence catcher.code code

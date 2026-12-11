@@ -38,10 +38,12 @@ theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (
             (call.scope.child call.element (.fresh state.issuing state.issueNext)) (some call.id)
           variables := state.variables.insert (call.scope.child call.element (.fresh state.issuing state.issueNext))
             (Variables.ofBindings variables)
+          draft := { state.draft with instances := state.draft.instances ++
+            [{ processInstanceId := (state.instanceOf call.scope).calledBy (program.publicId call.element) call.activation
+               definition, businessKey, caller := state.keyOf call }] }
           slots := { state.slots with
-            instances := state.slots.instances ++
-              [{ root := call.scope.child call.element (.fresh state.issuing state.issueNext), definition := some definition,
-                 businessKey := businessKey }] }
+            instances := state.slots.instances.insert (call.scope.child call.element (.fresh state.issuing state.issueNext))
+              { businessKey, definition := some definition } }
           busyCount := busyUnmark (busyMark state.busyCount (call.scope.child call.element (.fresh state.issuing state.issueNext)).parent?.toList)
             ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent))
           idled := idleReport state.idled state.issuing (call.scope.child call.element (.fresh state.issuing state.issueNext) ::
@@ -64,9 +66,8 @@ theorem enterCalled_root (state : State) (program : Program) (call : Occurrence)
     (definition : DefinitionRef) (businessKey : Option String) :
     (∃ root ∈ (state.enterCalled program call variables definition businessKey).1.scopes,
       root.id = (state.enterCalled program call variables definition businessKey).2 ∧ root.calledInstance.isSome) ∧
-    { root := (state.enterCalled program call variables definition businessKey).2, businessKey := businessKey,
-      definition := some definition } ∈
-      (state.enterCalled program call variables definition businessKey).1.slots.instances := by
+    (state.enterCalled program call variables definition businessKey).1.slots.instances[
+      (state.enterCalled program call variables definition businessKey).2]? = some { businessKey, definition := some definition } := by
   simp only [State.enterCalled, enterScope_eq, Keyed.modify_insert_self, scopes_eq]
   refine ⟨⟨_, mem_scopeList.mpr ⟨_, Std.ExtTreeMap.getElem?_insert_self⟩, ?_, ?_⟩, by simp⟩ <;>
     simp

@@ -167,7 +167,7 @@ theorem thrower_counted {state : State} (formed : Laws.State.WellFormed program 
     (member : occurrence ∈ state.occurrences) (role : occurrence.role = .element) :
     Laws.State.Counted state
       { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element,
-        activation := occurrence.activation } := by
+        activation := occurrence.activation, role := .element } := by
   have counted := formed.occurrencesCounted occurrence member
   unfold Laws.State.key at counted
   rw [role] at counted

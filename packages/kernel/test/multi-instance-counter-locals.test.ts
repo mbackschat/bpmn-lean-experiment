@@ -10,7 +10,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { runScenario } from "./lean-paired.ts";
+import { admit, decodeProgram, runScenario, step, stimulusFromJson, variablesOf } from "./lean-paired.ts";
+
+import {
+  activity, append, base, callWork, definitionRef, end, flow, loop, mapping, scope, start as startEvent, task, text, userWork, variable,
+  wired, withFlows, withOptions,
+} from "./admission-refusal-support.ts";
 
 type Json = Record<string, unknown>;
 
@@ -28,7 +33,7 @@ function program(mode: string, options: Json = cib): Json {
     ...slice,
     options: { ...(slice["options"] as Json), ...options },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
       { activity: { header: header("T", "serviceTask"), payload: {
         work: { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [] } } },
         envelope: { incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: {
@@ -37,9 +42,9 @@ function program(mode: string, options: Json = cib): Json {
           asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null,
           inputDataItemName: "item", associations: [],
           behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [],
-        }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null } } } },
+        }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null } } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
     ],
     flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true }],
   };
@@ -85,8 +90,54 @@ test("a sequential body keeps one active instance and the count from entry (CIB-
   ]);
 });
 
+/** Per state, the class of every counter local published in any scope, `unknown` where it names none. */
+function counterClasses(json: Json, stimuli: Json[]): string[][] {
+  const counters = new Set(["loopCounter", "nrOfInstances", "nrOfActiveInstances", "nrOfCompletedInstances"]);
+  const trace = (runScenario(json, { kind: "scenario", id: "mi", profile: "p", stimuli }) as { trace: Json[] }).trace;
+  return trace.filter((entry) => entry["kind"] === "state").map((state) => (state["scopes"] as Json[]).flatMap((entry) =>
+    (entry["variables"] as Json[]).filter((variable) => counters.has(String(variable["name"])))
+      .map((variable) => `${String(variable["name"])}:${String((variable["value"] as Json)["carrier"] ?? "unknown")}`)));
+}
+
+test("every counter local is a Java Integer: at begin, at a parallel completion and at the next sequential instance", () => {
+  // CIB autoboxes the `int` it computes (`MultiInstanceActivityBehavior.java:76-77`, `:196-198`).
+  const integers = (count: number): string[] => [
+    "nrOfActiveInstances:integer", "nrOfCompletedInstances:integer", "nrOfInstances:integer", ...Array<string>(count).fill("loopCounter:integer"),
+  ];
+  assert.deepEqual(counterClasses(program("parallel"), [start, result(2)]), [integers(3), integers(2)]);
+  assert.deepEqual(counterClasses(program("sequential"), [start, result(1)]), [integers(1), integers(1)]);
+});
+
 test("under the standards counters no counter is held", () => {
   assert.deepEqual(scopes(program("parallel", { ...cib, evaluator: "simpleBoolean", multiInstanceCounters: "none",
     multiInstanceInputFailure: "hold", multiInstanceCount: "integer" }), [start])[0],
   ["multiInstanceInstance:1 item=a", "multiInstanceInstance:2 item=b", "multiInstanceInstance:3 item=c"]);
+});
+
+test("a Call's input copying a counter by source hands the called instance a Java Integer", () => {
+  // `camunda:in source` copies the counter's typed value into the called instance (CIB-INT-0018: the class travels with
+  // a copied counter); only a top-level JUEL result is written of unknown class.
+  const looped = task(scope("T", "embedded", {}, { multiInstance: loop({ outputDataItem: null }) }))(base());
+  const calling = activity("C", callWork({ calledElement: text("Q"), inputs: [
+    mapping("seenCounter", variable("loopCounter"), "callVariable"), mapping("seenCount", variable("nrOfInstances"), "callVariable"),
+  ] }), {}, "T");
+  const program = withOptions({
+    ...withFlows(append(looped, startEvent("TS", null, [], "T"), calling, end("TE", "none", "T"), startEvent("QS"), activity("QU", userWork()), end("QE")),
+      flow("t0", "TS", "C"), flow("t1", "C", "TE"), flow("q0", "QS", "QU"), flow("q1", "QU", "QE")),
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QU", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  }, cib);
+  const decoded = decodeProgram(wired(program));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.equal(admit(decoded.value), null);
+  const stimulus = stimulusFromJson({ ...start, variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b"] } }] });
+  assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+  const outcome = step(decoded.value, null, stimulus.value[1]);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  const copied = variablesOf(outcome.value.variables).flatMap(([, entries]) =>
+    entries.filter(([name]) => name === "seenCounter" || name === "seenCount"));
+  const key = ([name, value]: readonly [string, unknown]): string => `${name}${JSON.stringify(value)}`;
+  assert.deepEqual(copied.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)), [
+    ["seenCounter", { tag: "int", value: 0, carrier: "integer" }], ["seenCounter", { tag: "int", value: 1, carrier: "integer" }],
+    ["seenCount", { tag: "int", value: 2, carrier: "integer" }], ["seenCount", { tag: "int", value: 2, carrier: "integer" }],
+  ]);
 });

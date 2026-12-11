@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_JobHost" targetNamespace="urn:bpmn-lean:scenarios:timer-boundary-hosts:job-host">
+  <message id="Message_Withdraw" name="withdraw" />
+  <process id="Process_JobHost" name="An asyncBefore User Task whose boundaries arm when its job runs" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <userTask id="Review" name="Review" camunda:asyncBefore="true" />
+    <boundaryEvent id="Late" name="Late" attachedToRef="Review">
+      <timerEventDefinition id="Late_Timer">
+        <timeDuration>PT10S</timeDuration>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <boundaryEvent id="Withdrawn" name="Withdrawn" attachedToRef="Review">
+      <messageEventDefinition id="Withdrawn_Message" messageRef="Message_Withdraw" />
+    </boundaryEvent>
+    <endEvent id="Reviewed" name="Reviewed" />
+    <endEvent id="Chased" name="Chased" />
+    <endEvent id="Dropped" name="Dropped" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Review" />
+    <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="Reviewed" />
+    <sequenceFlow id="Flow_Late" sourceRef="Late" targetRef="Chased" />
+    <sequenceFlow id="Flow_Withdrawn" sourceRef="Withdrawn" targetRef="Dropped" />
+  </process>
+</definitions>

@@ -191,7 +191,7 @@ def Opens (hooks : Hooks) (program : Program) (input : Input) (start : State) : 
     Step.step hooks program (some before) input = .ok after ∧
     Laws.Step.RunsTransition hooks (Laws.Step.inputCtx hooks program input) transition ∧
     Step.onRunning hooks (Laws.Step.inputCtx hooks program input) running (some before) transition = .ok after ∧
-    Step.advanceClock (Step.inputHead running).2.1 { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } =
+    Step.advanceClock (Step.inputHead running).2.1 { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } =
       .ok clocked ∧
     Step.microStep hooks (Laws.Step.inputCtx hooks program input) (.ofRoot .input) (.input (Step.inputHead running).1)
       none State.root transition clocked = .ok start
@@ -213,7 +213,7 @@ def OpensAttempt (hooks : Hooks) (program : Program) (input : Input) (start : St
         { element, scope := State.root, trigger := payload.trigger }) initial = .ok start) ∨
   ∃ before running transition clocked, Committed hooks program before ∧ before.status = .running ∧
     Laws.Step.RunsTransition hooks (Laws.Step.inputCtx hooks program input) transition ∧
-    Step.advanceClock (Step.inputHead running).2.1 { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } =
+    Step.advanceClock (Step.inputHead running).2.1 { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } =
       .ok clocked ∧
     Step.microStep hooks (Laws.Step.inputCtx hooks program input) (.ofRoot .input) (.input (Step.inputHead running).1)
       none State.root transition clocked = .ok start
@@ -247,7 +247,8 @@ under the run log that records the input's micro-step, and the closure context `
 are runs of the closure relation (probe P18), so no bijection of unit keys renames one schedule's queues into another's;
 the results are compared once committed (`Step.orderJournal`). -/
 def CommitsAgree (hooks : Hooks) : Prop :=
-  ∀ (program : Program) (input : Input) (start left right : State) (outcome outcome' : Except Failure (State × Step.RunLog)),
+  ∀ (program : Program) (input : Input) (start left right : State)
+    (outcome outcome' : Except Failure (State × Step.RunLog)),
     program.options.branchSchedule = .orderInvariant → Laws.Flow.Apart program → OpensAttempt hooks program input start →
     Runs hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start outcome →
     Runs hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start outcome' →
@@ -267,7 +268,10 @@ failures). Runs carry no bound, so `Step.settle`'s own refusal by its bounds is 
 a `settle` that fails where another schedule commits fails by its fuel or its work bound, and the work bound charges
 each micro-step the size of the whole state, so one schedule can exceed it where another commits (KD8 finding 1, an
 owner decision since K3 measured a closure's issued identities linear in its micro-steps, flat or growing). Not yet true of the kernel either: `Step.deferred` reads `State.crossed`, so whether a
-unit fails can depend on which boundary the schedule crossed first (probes P01 and P13; DC8, until J retires it). -/
+unit fails can depend on which boundary the schedule crossed first (probes P01 and P13). Under `orderInvariant`
+admission refuses every crossed mark (DC8 and root decision OD-1, `Admission.Work.deferredContinuation`), so on an
+admitted program `deferred` is the identity (`Laws.AdmissionRegistry.unmarked_of_admit`, `Laws.Step.deferred_unmarked`),
+which K5b's proof takes from admission (T53). -/
 def FailureSideAgrees (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start : State) (committed : State × Step.RunLog)
     (outcome : Except Failure (State × Step.RunLog)),

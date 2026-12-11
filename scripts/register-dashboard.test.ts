@@ -24,6 +24,11 @@ test("a withdrawn entry is not counted and an open candidate is counted in its o
   ]);
 });
 
+test("two entries under one identifier are reported", () => {
+  const entries = entry("CIB-LIM-0001", "Reviewed limitation") + entry("CIB-LIM-0001", "Reviewed limitation");
+  assert.deepEqual(dashboardFindings(dashboard("0 | 0", "1 | 0") + entries), ["CIB-LIM-0001: 2 entries"]);
+});
+
 test("an entry whose lane has no dashboard row is reported", () => {
   assert.deepEqual(dashboardFindings(dashboard("0 | 0", "0 | 0") + entry("CIB-OP-0001", "Permitted detail")), [
     "Permitted operational details: no dashboard row",

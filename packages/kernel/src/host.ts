@@ -11,11 +11,16 @@ import {
   elementEnvelope,
   elementEvent,
   elementHeader,
+  elementBodyStanding,
+  elementJobAfter,
+  elementJobBefore,
   elementScope,
   elementStart,
   eventPayloadCatch,
   eventPayloadThrow,
   programChildren,
+  programElement,
+  programProcessOf,
   programPublicId,
   scopeKindStart,
   SignalPayload,
@@ -31,6 +36,10 @@ import {
   type CorrelationCriterion,
   type DefinitionRef,
   type ElementId,
+  type FlowId,
+  JobDefinitionKind,
+  type JobDefinitionKey,
+  JobSubject,
   type Program,
   type Subscription,
   type Throw,
@@ -39,6 +48,7 @@ import {
 } from "./il/types.js";
 import { resolve, type Resolved } from "./il/timer.js";
 import {
+  ActivationRole,
   instanceOf, instanceText,
   instanceRoot,
   messageChannelEquals,
@@ -58,7 +68,10 @@ import {
   type WaitView,
   breadthUnitKey, issueNotAfter, itemsInOrder, ownVariables, type OccurrenceName,
   issueNumber,
-  compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedInsertIfNew, type ScopeOccurrenceId,
+  compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedMapValues, type ScopeOccurrenceId,
+  roleMember,
+  activationRolePublished,
+  type JobPhase, JobPhaseTag,
 } from "./state.js";
 import { messageTriggerChannel } from "./hooks.js";
 
@@ -157,7 +170,40 @@ export interface CorrelatedChannel {
 export interface Capabilities {
   readonly starts: readonly StartCapability[];
   readonly correlatedChannels: readonly CorrelatedChannel[];
+  readonly jobDefinitions: readonly JobDefinitionKey[];
   readonly relations: readonly string[];
+}
+
+/**
+ * Lean's `jobDefinitions`: the job definitions of the root process, in document order and per element its `asyncBefore`
+ * job, its `asyncAfter` job, then each Timer it declares, a boundary's under the boundary. Which positions stand jobs is
+ * the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
+ * its own deployed definition, and an Event Sub-Process's Timer start is published under the Event Sub-Process.
+ */
+export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
+  return program.elements.filter((element) => programProcessOf(program, elementHeader(element)) === null).flatMap((element) => {
+    const job = (id: ElementId, kind: JobDefinitionKind, subject: JobSubject = JobSubject.Element): JobDefinitionKey =>
+      ({ element: programPublicId(program, id), subject, kind });
+    const timed = (subscription: Subscription | null): boolean => subscription !== null && triggerTimer(subscription.trigger) !== null;
+    const id = elementHeader(element).id;
+    const event = elementEvent(element);
+    const scope = elementScope(element);
+    const own = [
+      event === null ? null : eventPayloadCatch(event[1]),
+      elementStart(element)?.[1].subscription ?? null,
+      scope === null ? null : scopeKindStart(scope[1].kind),
+    ];
+    return [
+      // A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
+      ...(elementJobBefore(element)
+        ? [job(id, JobDefinitionKind.AsyncBefore, elementBodyStanding(element) ? JobSubject.MultiInstanceBody : JobSubject.Element)]
+        : []),
+      ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter)] : []),
+      ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
+      ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => timed(boundary.subscription))
+        .map((boundary) => job(boundary.id, JobDefinitionKind.Timer)),
+    ];
+  });
 }
 
 /** `catches` grouped by channel, each channel once, in the order of its first catch. */
@@ -198,7 +244,7 @@ export function definitionCapabilities(program: Program): Capabilities {
       ? []
       : [[messageTriggerChannel(trigger), { element: programPublicId(program, element), criteria: trigger.correlation }] as const];
   });
-  return { starts, correlatedChannels: byChannel(correlated), relations: program.options.relations };
+  return { starts, correlatedChannels: byChannel(correlated), jobDefinitions: jobDefinitions(program), relations: program.options.relations };
 }
 
 /**
@@ -284,10 +330,15 @@ function publicTransition(
   return {
     ...transition,
     element: transition.element === null ? null : programPublicId(program, transition.element),
-    started: started.map((fact) => ({ ...fact, occurrence: publicKey(program, fact.occurrence) })),
+    started: started.map((fact) => ({
+      ...fact, occurrence: publicKey(program, fact.occurrence), parent: fact.parent === null ? null : publicKey(program, fact.parent),
+    })),
     ended: ended.map(([key, terminal]) => [publicKey(program, key), terminal] as const),
     ready: ready.map((key) => publicKey(program, key)),
-    activated: transition.activated.filter((key) => programPublishesOccurrences(program, key.element)).map((key) => publicKey(program, key)),
+    activated: transition.activated.filter((key) => publicFact(program, key)).map((key) => publicKey(program, key)),
+    ...(transition.instances === undefined ? {} : {
+      instances: transition.instances.map((fact) => ({ ...fact, caller: fact.caller === null ? null : publicKey(program, fact.caller) })),
+    }),
   };
 }
 
@@ -311,14 +362,35 @@ function currentInputs(state: State, item: OpenItem, view: WaitView): WaitView {
   return { ...view, userTask: { ...view.userTask, inputs } };
 }
 
-/**
- * The called definition of each process instance by its root scope occurrence, the first instance with a root winning as
- * a search of `slots.instances` would: built once per view, so an open wait looks its definition up by key
- * (`Host.definitionsByRoot`).
- */
+/** The called definition of each process instance by its root scope occurrence (`Host.definitionsByRoot`). */
 function definitionsByRoot(state: State): OrderedMap<ScopeOccurrenceId, DefinitionRef | null> {
-  return state.slots.instances.reduce<OrderedMap<ScopeOccurrenceId, DefinitionRef | null>>(
-    (byRoot, data) => orderedInsertIfNew(byRoot, data.root, data.definition, compareScopeOccurrenceId), null);
+  return orderedMapValues(state.slots.instances, (data) => data.definition);
+}
+
+/**
+ * Lean's `Host.publicFlow`: a flow's identifier as its author wrote it, read against `element`, an element of its
+ * process. A copy of another deployment's process renames its flows as its elements, `<id>@<deploymentId>`
+ * (`Admission.Data.origin`; `carriedId` in `packages/bpmn-source/src/kernel-reader/assembly.ts`), so the suffix the
+ * element's identifier carries past its authored one is dropped. Flows of two copies cannot collide: admission refuses a
+ * repeated flow identifier anywhere in the program (`il.reference`, `Admission.Flow.references`), so only their
+ * published, authored identifiers coincide, as their elements' do.
+ */
+function publicFlow(program: Program, element: ElementId, flow: FlowId): FlowId {
+  const found = programElement(program, element);
+  if (found === null) return flow;
+  const { id, origin } = elementHeader(found);
+  if (!id.startsWith(origin.sourceId)) return flow;
+  const suffix = id.slice(origin.sourceId.length);
+  return suffix !== "" && flow.endsWith(suffix) ? flow.slice(0, flow.length - suffix.length) : flow;
+}
+
+/** Lean's `Host.publicJob`: a job wait's view with its phase's flow as its author wrote it, as `publicRef` publishes its element. */
+function publicJob(program: Program, element: ElementId, view: WaitView): WaitView {
+  if (view.job === null) return view;
+  const phase: JobPhase = view.job.phase.tag === JobPhaseTag.Before
+    ? { tag: JobPhaseTag.Before, incoming: publicFlow(program, element, view.job.phase.incoming) }
+    : { tag: JobPhaseTag.After, flow: publicFlow(program, element, view.job.phase.flow) };
+  return { ...view, job: { ...view.job, phase } };
 }
 
 function openWait(program: Program, state: State, definitions: OrderedMap<ScopeOccurrenceId, DefinitionRef | null>, item: OpenItem): OpenWait {
@@ -327,22 +399,33 @@ function openWait(program: Program, state: State, definitions: OrderedMap<ScopeO
       processInstanceId: instanceText(instanceOf(state, item.scope)),
       element: item.element,
       activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
+      ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
     }),
     definition: orderedGet(definitions, instanceRoot(state, item.scope), compareScopeOccurrenceId) ?? null,
-    view: currentInputs(state, item, openKindView(item.kind)),
+    view: publicJob(program, item.element, currentInputs(state, item, openKindView(item.kind))),
   };
 }
 
 /**
- * The journal as published: no start or end of an occurrence its element does not publish (`programPublishesOccurrences`,
- * the observation contract's Link exception), and no transition acting on such an element once nothing is left in it.
+ * Lean's `Host.publicFact`: whether publication carries a journal fact of the occurrence `key`: its element publishes
+ * occurrences (`programPublishesOccurrences`, the observation contract's Link exception) and its role is published
+ * (`activationRolePublished`: a job's anchor stands for no activity instance, as CIB's job has none, DECISIONS-J item 7).
+ * The one decision of every filter of the published journal.
+ */
+function publicFact(program: Program, key: OccurrenceKey): boolean {
+  return programPublishesOccurrences(program, key.element) && activationRolePublished(key.role);
+}
+
+/**
+ * The journal as published: no fact of an occurrence publication does not carry (`publicFact`), and no transition acting
+ * on an element that publishes no occurrences once nothing is left in it.
  */
 function publicJournal(program: Program, journal: readonly Transition[]): Transition[] {
   const published: Transition[] = [];
   for (const transition of journal) {
-    const started = transition.started.filter((fact) => programPublishesOccurrences(program, fact.occurrence.element));
-    const ended = transition.ended.filter(([key]) => programPublishesOccurrences(program, key.element));
-    const ready = transition.ready.filter((key) => programPublishesOccurrences(program, key.element));
+    const started = transition.started.filter((fact) => publicFact(program, fact.occurrence));
+    const ended = transition.ended.filter(([key]) => publicFact(program, key));
+    const ready = transition.ready.filter((key) => publicFact(program, key));
     const kept = transition.element === null || programPublishesOccurrences(program, transition.element) ||
       started.length > 0 || ended.length > 0 || ready.length > 0;
     if (kept) published.push(publicTransition(program, transition, started, ended, ready));

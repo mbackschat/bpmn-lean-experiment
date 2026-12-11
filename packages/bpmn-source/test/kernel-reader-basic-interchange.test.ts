@@ -262,8 +262,8 @@ test("a Receive Task carries its Data Outputs, its count of OutputSets and its M
     ((payloadOf(await programOf(model(task, roots)), "R").work as Json).receive as Json).payload as Json;
   const declared = await receive(`<bpmn:receiveTask id="R" messageRef="Msg">${io}</bpmn:receiveTask>`);
   assert.deepEqual([declared.dataOutputs, declared.outputSets, (declared.message as Json).itemRef],
-    [[{ id: "Out", name: "reply", itemRef: { id: "Item_Reply", isCollection: true }, collection: true, unboundReference: false, unassociated: false },
-      { id: "Bare", name: null, itemRef: null, collection: false, unboundReference: false, unassociated: false }], 2, { id: "Item_Reply", isCollection: true }]);
+    [[{ id: "Out", name: "reply", itemRef: { id: "Item_Reply", isCollection: true }, collection: true, unboundReference: false, unassociated: false, dataStore: null },
+      { id: "Bare", name: null, itemRef: null, collection: false, unboundReference: false, unassociated: false, dataStore: null }], 2, { id: "Item_Reply", isCollection: true }]);
   const bare = await receive(`<bpmn:receiveTask id="R"/>`);
   assert.deepEqual([bare.dataOutputs, bare.outputSets, (bare.message as Json).itemRef], [[], 0, null]);
 });

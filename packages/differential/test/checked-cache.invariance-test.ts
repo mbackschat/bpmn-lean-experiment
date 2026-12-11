@@ -122,6 +122,18 @@ test("the field table covers every state field and index row of the Lean state",
   assert.deepEqual(fieldTableGaps(freshState(), await readFile(fieldsLeanPath, "utf8")), []);
 });
 
+// A fresh state leaves the compensation records' maps empty, so the first test cannot see them; one entry each makes
+// their key orders required.
+test("the field table orders the compensation records' keyed families", async () => {
+  const state = freshState();
+  const tree = (key: unknown, value: unknown): unknown => kernel.orderedInsert(null, key, value, () => 0);
+  const holding = { ...state, slots: { ...state.slots, compensation: {
+    ...state.slots.compensation, retained: tree(1, { completion: 1 }), touchedRetained: tree(1, true),
+    retainedIn: tree("s", tree(1, true)),
+  } } } as State;
+  assert.deepEqual(fieldTableGaps(holding, await readFile(fieldsLeanPath, "utf8")), []);
+});
+
 test("the field table names a state field no Lean row classifies and a Lean index row nothing checks", async () => {
   const fieldsLean = await readFile(fieldsLeanPath, "utf8");
   const state = freshState();
@@ -172,6 +184,7 @@ const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.Compensations.holders": null,
   "Kernel.Compensations.resumes": null,
   "Kernel.Compensations.triggers": null,
+  "Kernel.Compensations.retainedIn": "scenarios/open-rows/transaction-and-error-exits/error-end-in-subprocess.scenario.json",
   "Kernel.State.reporting": "scenarios/root-parallel-forks/onboarding-documents-first.scenario.json",
   "Kernel.Step.reofferIndexed": "offer-witness",
   "Kernel.Compensations.removeReach": "resume-witness",

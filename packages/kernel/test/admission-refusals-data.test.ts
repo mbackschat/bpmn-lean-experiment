@@ -44,7 +44,7 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
     ...withFlows(append(called, authored(start(id("QS")), "QS"), authored(activity(id("QT"), "manual", { boundaries: [late] }), "QT"),
       authored(end(id("QE")), "QE")), flow(id("q1"), id("QS"), id("QT")), flow(id("q2"), id("QT"), id("QE")),
     flow(id("q3"), id("QB"), id("QE"))),
-    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true, declarations: [] }],
+    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   };
 };
 
@@ -55,7 +55,7 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
 const copying = (copies: Json, deploymentErrors: string) => (program: Json): Json => {
   const called = task(activity("T", callWork({ calledElement: text("Q"), ...copies })))(withOptions(program, { deploymentErrors }));
   return { ...withFlows(append(called, start("QS"), end("QE")), flow("q1", "QS", "QE")),
-    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [] }] };
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
 };
 
 /** `T` becomes a Sub-Process declaring `items`, with the envelope `env`, whose instance runs `TS → inner → TE`. */
@@ -569,6 +569,19 @@ export const rows: readonly Row[] = [
     description: "a Data Object Reference that references no Data Object, which an association reads",
     mutate: declares({ ...itemDecl("Ref"), collection: null, unboundReference: true }),
     control: declares({ ...itemDecl("Ref"), collection: null }),
+  },
+  // BPMN 2.0.2 §10.4.2: a Data Store's data persists beyond the Process, which no instance variable holds.
+  {
+    code: "data.store",
+    description: "a Data Store Reference that references no Data Store, which an association reads",
+    mutate: declares({ ...itemDecl("Ref"), collection: null, dataStore: { store: null } }),
+    control: declares({ ...itemDecl("Ref"), collection: null }),
+  },
+  {
+    code: "data.store",
+    description: "a Data Store Reference to a Data Store, refused before its isCollection is compared",
+    mutate: declares({ ...itemDecl("Ref", itemRef("Order", true)), dataStore: { store: "Db" } }),
+    control: declares({ ...itemDecl("Ref", itemRef("Order", true)), collection: true }),
   },
   // BPMN 2.0.2 §10.4.2: no Data Association fills an unassociated Data Input nor reads an unassociated Data Output.
   {

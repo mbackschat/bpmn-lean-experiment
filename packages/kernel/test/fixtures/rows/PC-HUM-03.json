@@ -50,6 +50,7 @@
       "CIB-CFG-0013",
       "CIB-CFG-0014",
       "CIB-CFG-0015",
+      "CIB-CFG-0022",
       "CIB-DEV-0001",
       "CIB-DEV-0002",
       "CIB-EXT-0001",
@@ -71,6 +72,7 @@
       "CIB-EXT-0022",
       "CIB-EXT-0023",
       "CIB-EXT-0025",
+      "CIB-EXT-0026",
       "CIB-EXT-0028",
       "CIB-EXT-0030",
       "CIB-EXT-0031",
@@ -135,6 +137,7 @@
       "CIB-INT-0038",
       "CIB-INT-0039",
       "CIB-INT-0043",
+      "CIB-INT-0097",
       "CIB-LIM-0001",
       "CIB-LIM-0002",
       "CIB-LIM-0003",
@@ -159,6 +162,7 @@
       "CIB-LIM-0084",
       "CIB-LIM-0085",
       "CIB-LIM-0097",
+      "CIB-LIM-0120",
       "CIB-OP-0001",
       "CIB-OP-0005",
       "CIB-OP-0006",
@@ -180,14 +184,16 @@
       "canonicalBytes": 16384,
       "textBytes": 1024,
       "instanceIdentityBytes": 1024,
-      "scriptAnswers": 64
+      "scriptAnswers": 64,
+      "closureSteps": 100000,
+      "closureWork": 10000000
     },
     "undeclaredWrite": "atInstanceRoot",
     "errorPathOutputs": "mapped",
     "raisedCallOutputs": "atCalledRoot",
     "technicalFailure": "incident",
     "incidentProcessCancellation": true,
-    "continuationFailure": "rolledBack",
+    "continuationFailure": "incident",
     "conditionOrder": "beforeOutputs",
     "messageCorrelation": "apiCriteria",
     "deliveryVariables": "installs",
@@ -242,6 +248,7 @@
     "initiator": "installsActor",
     "structuredParameters": "built",
     "defaultRetryCycle": null,
+    "defaultJobRetries": 3,
     "inertExtensions": [
       {
         "name": {
@@ -1191,6 +1198,22 @@
         },
         "form": "attribute",
         "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://www.omg.org/spec/BPMN/20100524/MODEL",
+          "localName": "operationRef"
+        },
+        "form": "attribute",
+        "readOn": []
+      },
+      {
+        "name": {
+          "namespace": "http://www.omg.org/spec/BPMN/20100524/MODEL",
+          "localName": "errorRef"
+        },
+        "form": "attribute",
+        "readOn": []
       }
     ]
   },
@@ -1223,7 +1246,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -1280,7 +1307,11 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "standardLoop": null
+            "standardLoop": null,
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -1315,7 +1346,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -1341,7 +1376,13 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
+  "scriptResources": [],
   "retainedExtensions": [],
   "declarations": [],
-  "deploymentFacts": []
+  "deploymentFacts": [],
+  "priorities": {
+    "job": null,
+    "task": null
+  },
+  "jobPriorityOverrides": []
 }

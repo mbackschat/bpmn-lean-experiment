@@ -14,11 +14,19 @@ import type {
   IngressState,
 } from "./population.js";
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { KeyedRegistration, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
+import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
+import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
 export const populationIngressWorkflowType = "runPopulationIngress";
 /** The Workflow type that holds one registered deployment's program and answers Queries over it. */
 export const deploymentWorkflowType = "runDeployment";
+/** The Workflow type of one registry shard of a population (`population-registry.ts`). */
+export const registryShardWorkflowType = "runRegistryShard";
+/** The Workflow type of one key shard of a population (`population-keys.ts`). */
+export const keyShardWorkflowType = "runKeyShard";
 /** The Workflow type a Timer start's Schedule action starts: it fires one occurrence through the population. */
 export const timerFiringWorkflowType = "runTimerStartFiring";
 
@@ -30,20 +38,41 @@ export interface PopulationScope {
 
 /**
  * `config` is the configuration of the chains the ingress starts; `rolloverEvents` overrides the history length at which
- * it continues as new, so a test can force a rollover; `carried` is its state across Continue-As-New.
+ * it continues as new, so a test can force a rollover; `continuationBytes` lowers the bound its argument stays within,
+ * so a test fills the ingress with few inputs, since nothing it holds at rest grows with its inputs' identifiers;
+ * `historyBytes` lowers its Event History byte budget (`population-history.ts`), so a test reaches it with small
+ * populations; `carried` is its state across Continue-As-New.
  */
 export interface PopulationIngressArgs {
   readonly population: string;
   readonly config: HostConfig;
   readonly rolloverEvents: number | null;
+  readonly continuationBytes: number | null;
+  readonly historyBytes: number | null;
   readonly carried: IngressState<Wire> | null;
 }
 
+/** `summary` is the deployment's registered summary, which the ingress reads from it whenever it needs one. */
 export interface DeploymentArgs {
   readonly population: string;
   readonly deploymentId: number;
   readonly program: JsonValue;
+  readonly summary: Wire;
 }
+
+/** One registry shard's argument; `carried` its state across Continue-As-New. */
+export interface KeyShardArgs {
+  readonly population: string;
+  readonly shard: number;
+  readonly carried: KeyShardState | null;
+}
+
+export interface RegistryShardArgs {
+  readonly population: string;
+  readonly shard: number;
+  readonly carried: RegistryShardState | null;
+}
+
 
 /** A registered deployment: its deploy ordinal and the program it was registered with. */
 export interface RegisteredDeployment {
@@ -106,9 +135,10 @@ export interface SignalQuestion {
 }
 
 /** One chain's answer to a Signal scan. */
+/** A chain's Signal answer as its Query gives it, its receivers packed (`PackedReceivers`). */
 export interface ChainSignalAnswer {
   readonly instanceId: string | null;
-  readonly receivers: readonly Wire[];
+  readonly receivers: PackedReceivers;
   readonly refusesVariables: boolean;
 }
 
@@ -124,9 +154,19 @@ export interface PopulationStartArgs {
   readonly request: Wire;
 }
 
+/** A scan's page from `from` on, the first when `null` (`population-scan.ts`). */
 export interface ScanRequest {
   readonly population: string;
   readonly action: Extract<Action, { readonly kind: "scanSignal" | "scanMessage" | "scanMessageStarts" | "scanConditionalStarts" }>;
+  readonly from: ScanCursor | null;
+}
+
+/** A page of a cascade's snapshot from `from` on, its chains and starts in the kernel's order until they hold `want` receivers. */
+export interface SnapshotRequest {
+  readonly population: string;
+  readonly action: Extract<Action, { readonly kind: "scanSnapshot" }>;
+  readonly from: SnapshotCursor | null;
+  readonly want: number;
 }
 
 export interface DeliverRequest {
@@ -143,9 +183,13 @@ export interface PopulationStartRequest {
   readonly request: Wire;
 }
 
+/**
+ * A chain's registration as its Workflow sends it: its distinct addresses, values and all, as `internStrings` writes
+ * them, so a name or value its addresses repeat is sent once; the Activity forwards their keys (`keyedRegistration`).
+ */
 export interface RegistrationRequest {
   readonly population: string;
-  readonly registration: ChainRegistration;
+  readonly registration: Omit<ChainRegistration, "addresses"> & { readonly addresses: JsonValue };
 }
 
 /** An emit offer; `handedBack` is the ingress Run that last handed the chain's deferred emits back (`emitUpdateId`). */
@@ -185,6 +229,33 @@ export interface StartDeploymentRequest {
   readonly population: string;
   readonly deploymentId: number;
   readonly program: JsonValue;
+  readonly summary: Wire;
+}
+
+/**
+ * A registration a shard applies: `admitsNew` whether the population's count takes a new chain, `keyRoom` the address
+ * keys the population's count lets it add (`addressKeyRoom`).
+ */
+export interface ShardRegistrationRequest {
+  readonly population: string;
+  readonly registration: KeyedRegistration;
+  readonly admitsNew: boolean;
+  readonly keyRoom: number;
+}
+
+/** A shard's answer to a registration, beside the shard the registration's Workflow ID spreads to. */
+export interface RegisteredInShard extends ShardRegistered {
+  readonly shard: number;
+}
+
+export interface DeploymentRequestRead {
+  readonly population: string;
+  readonly deploymentRequestId: string;
+}
+
+export interface DeploymentRead {
+  readonly population: string;
+  readonly deploymentId: number;
 }
 
 /**
@@ -205,8 +276,21 @@ export interface TimerFiringRequest extends TimerFiringArgs {
 }
 
 /** The Activities the population ingress and its chains call; each only transports and retries transport failures. */
+export interface KeyShardRead {
+  readonly population: string;
+  readonly shard: number;
+  readonly ask: RegistryAsk;
+}
+
+export interface KeyShardWrite {
+  readonly population: string;
+  readonly shard: number;
+  readonly writes: KeyWrites;
+}
+
 export interface PopulationActivities {
-  readonly scanPopulation: (request: ScanRequest) => Promise<Answer>;
+  readonly scanPopulation: (request: ScanRequest) => Promise<ScanPage>;
+  readonly scanSnapshot: (request: SnapshotRequest) => Promise<SnapshotPage>;
   readonly deliverPopulation: (request: DeliverRequest) => Promise<ReachOutcome | { readonly kind: "gone" }>;
   readonly startPopulation: (request: PopulationStartRequest) => Promise<PopulationStartAnswer>;
   readonly readPopulationIntents: (request: IntentsRequest) => Promise<HeldIntents | null>;
@@ -217,6 +301,21 @@ export interface PopulationActivities {
   /** Hands a chain's deferred emits back; a chain that no longer exists needs no wake. */
   readonly wakePopulationEmit: (request: WakeRequest) => Promise<void>;
   readonly startDeployment: (request: StartDeploymentRequest) => Promise<void>;
+  /** Applies a chain's registration in its registry shard, starting the shard if none runs. */
+  readonly registerInShard: (request: ShardRegistrationRequest) => Promise<RegisteredInShard>;
+  /** A deployment request's record in its key shard, `null` for none; the deployment's key writes record it. */
+  readonly readDeploymentRequest: (request: DeploymentRequestRead) => Promise<DeploymentRequestRecord | null>;
+  /** A deployment's registered summary, `null` when its Workflow holds none. */
+  readonly readDeployment: (request: DeploymentRead) => Promise<Wire | null>;
+  /** The records one key shard holds of an ask; a shard that never started holds none. */
+  readonly readKeyShard: (request: KeyShardRead) => Promise<RegistryRecords>;
+  /** The refusal one key shard would give a deployment's changed records, `null` when it has room (`keyShardRoom`). */
+  readonly keyShardRoom: (request: KeyShardWrite) => Promise<string | null>;
+  /**
+   * One key shard's records replaced by a deployment's changed records, the shard started if none runs; the shard's
+   * refusal, `null` when it took them (`keyShardWrite`).
+   */
+  readonly writeKeyShard: (request: KeyShardWrite) => Promise<string | null>;
   /** Submits a firing's `timerStart` and returns the population's answer to it. */
   readonly fireTimerStart: (request: TimerFiringRequest) => Promise<CommandAnswer>;
 }

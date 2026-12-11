@@ -21,18 +21,20 @@ export {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type Issuer, type MessageChannel,
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
-  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, type JobSubject, JobSubjectTag,
+  type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, jobIncidentOpen, jobSuspension, openIncident, timerIncidentOpen,
+  type StoredSuspension, SuspensionState, suspensionOf, type JobPhase, JobPhaseTag,
 } from "./state/wait.js";
 import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
 export {
-  type BroadcastIntent, type CommandAction, CommandActionTag, type CommandInput, type ConditionChoice, type CorrelationMatch, type CriterionTarget,
+  type BroadcastIntent, type CommandAction, CommandActionTag, type CommandInput, type CommandSubject, CommandSubjectTag, type ConditionChoice, type CorrelationMatch, type CriterionTarget,
   CriterionTargetTag, type DeliveryInput, type DeliveryTrigger, DeliveryTriggerTag, type EffectInput,
   type EffectOutcome, EffectOutcomeTag, type EvalContext, type Input, noStartTrigger, type OccurrenceRef, nameRef,
   type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput,
 } from "./state/input.js";
 import {
-  type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
+  type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
+  compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
@@ -44,14 +46,15 @@ export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedT
 import { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag } from "./state/token.js";
 export { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag };
 import {
-  type Cause, CauseTag, marks, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
 } from "./state/journal.js";
 export {
-  type Cause, CauseTag, marks, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, type InstanceFact, instanceFacts, type StartedFact, Terminal, type Transition,
 };
 export {
-  type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
+  type Compensable, type CompensableChild, type Records, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, type CompensationRun, type Compensations, compensationsDropReach, compensationsDropScopes, compensationsGet, compensationsHeld,
   compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutReach, compensationsPutRun, compensationsRemoveReach, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
+  compensationsDropRetainedIn, compensationsRetainedWithin, retainedOf, retainedReindex, type RetainedIndex,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
@@ -96,7 +99,9 @@ export {
   committedOrdinal, type FreshIssue, freshIssue, occurrenceAnchor, tokenUnit,
   type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, occurrenceIdScope, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
   type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
-  compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, sameInstanceName,
+  compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, roleRank, sameInstanceName, type NamedRole, roleMember, spelledRole,
+  activationRoleIsBody, activationRoleIsElement, activationRoleIsJob, activationRolePublished, activationRoleSharesCounter,
+  activationRoleSpelled,
 } from "./state/key.js";
 export {
   type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, compareOccurrenceKey, committedScope, finishUnit, idleUnit, type Issued, type IssuingUnit, issuerFor, issuerUnit,
@@ -240,6 +245,8 @@ export interface Draft {
   readonly cancelled: readonly Occurrence[];
   readonly ready: readonly OccurrenceKey[];
   readonly activated: readonly OccurrenceKey[];
+  /** Absent when empty, since the host encodes committed state whole; read through `instanceFacts`. */
+  readonly instances?: readonly InstanceFact[];
 }
 
 export const emptyDraft: Draft = { started: [], ended: [], cancelled: [], ready: [], activated: [] };
@@ -285,17 +292,17 @@ export interface State {
    */
   readonly issued: IssueTable;
   readonly activations: OrderedMap<ActivationSlot, number>;
-  /** The next compensation completion number (`takeCompletion`), taken in run order as a record completes. */
-  readonly nextCompletion: number;
   /**
-   * `nextCompletion` when the closure in progress began (`step.ts`'s `onRunning`), the closure stamp of every record it
+   * `nextOrder` when the closure in progress began (`step.ts`'s `onRunning`), the closure stamp of every record it
    * completes (`Compensable.closure`): records of one closure share it, and a later closure's is greater whenever an
-   * earlier one completed a record.
+   * earlier one completed a record, since a record's completion is an order position the commit numbers from `nextOrder`
+   * (DC13).
    */
   readonly completionBase: number;
   /**
-   * The counter of issued order positions (DC13): an open item's `position` is the running unit's issue in the position
-   * slot (`issuePosition`), numbered from here at commit in the closure's position order, which advances it.
+   * The counter of issued order positions (DC13): an open item's `position` and a compensation record's `completion` are
+   * the running unit's issues in the position slot (`issuePosition`), numbered from here at commit in the closure's
+   * position order, which advances it.
    */
   readonly nextOrder: number;
   readonly logicalTimeMs: number;
@@ -370,18 +377,6 @@ export interface State {
 /** Lean's `RefIndex` (`State.refs`): an occurrence's identity under its public key, which no two occurrences share. */
 export type RefIndex = OrderedMap<OccurrenceKey, OccurrenceId>;
 
-/**
- * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
- * completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel reads the
- * marks only here and where an effect records its issuer (`asyncBefore` in `feature/work.ts`).
- */
-export function crossed(program: Program, state: State): boolean {
-  const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>
-    started.some((fact) => marks(program, fact.occurrence)[0]) ||
-      ended.some(([key, terminal]) => terminal === Terminal.Completed && marks(program, key)[1]);
-  return orderedAny(state.transitions, (_, transition) => marked(transition.started, transition.ended)) ||
-    marked(state.draft.started, state.draft.ended);
-}
 
 export type Outcome = Result<State>;
 
@@ -403,7 +398,10 @@ export function keyed(bindings: readonly Binding[]): readonly Binding[] {
 
 export const root: ScopeOccurrenceId = rootScope;
 
-/** A fresh process instance: one root scope occurrence with the given variables (`variablesOfBindings`). */
+/**
+ * A fresh process instance: one root scope occurrence with the given variables (`variablesOfBindings`), and its own
+ * instance record in the draft, so the start's first micro-step publishes it.
+ */
 export function initial(instanceId: string, variables: readonly Binding[], businessKey: string | null = null): State {
   return {
     instanceId,
@@ -420,7 +418,6 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     issuing: null,
     issueNext: 0,
     issued: null, activations: null,
-    nextCompletion: 1,
     completionBase: 1,
     nextOrder: 1,
     logicalTimeMs: 0,
@@ -433,14 +430,14 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       parked: null, parkedIndex: null, parkedBy: null, touchedBodies: null,
       held: null,
       multiInstances: null,
-      compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null, touchedRuns: null, touchedRetained: 0 },
-      instances: [{ root, businessKey, definition: null }],
+      compensation: { retained: null, runs: null, holders: null, resumes: null, triggers: null, touchedRuns: null, touchedRetained: null, retainedIn: null },
+      instances: orderedInsert(null, root, { businessKey, definition: null }, compareScopeOccurrenceId),
     },
     failure: null,
     journal: [],
     intents: [],
     transitions: null, offerRounds: null,
-    draft: emptyDraft,
+    draft: { ...emptyDraft, instances: [{ processInstanceId: instanceId, definition: null, businessKey, caller: null }] },
     busyCount: null,
     idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, offerSeed: null, calledIn: null, leftInstances: null, refs: null,
   };
@@ -479,11 +476,6 @@ export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurre
 export function deferBegins(state: State, requests: readonly BeginRequest[]): State {
   const deferred = requests.map((request): Token => ({ tag: TokenTag.Begin, request, scope: request.scope })).reverse();
   return { ...state, batchTokens: [...state.batchTokens, ...deferred], busyCount: busyMark(state.busyCount, deferred.map((token) => token.scope)) };
-}
-
-/** The next compensation completion number (`nextCompletion`), counted up in run order. */
-export function takeCompletion(state: State): readonly [State, number] {
-  return [{ ...state, nextCompletion: state.nextCompletion + 1 }, state.nextCompletion];
 }
 
 /**
@@ -629,18 +621,21 @@ export function activate(state: State, processInstance: InstanceName, element: E
 }
 
 /**
- * A reservation for `element` in `scope`: issued and numbered now, begun only when its trigger arrives. Its key is fresh,
+ * A reservation for `element` in `scope`, numbered on its element's `role` counter: issued and numbered now, begun only when
+ * its trigger arrives; a job's anchor (`ActivationRole.Job`) begins only as its job's run completes it. Its key is fresh,
  * so it joins the occurrences without displacing one (`insertIfNew`, so that no state loses a record to it).
  */
-export function reserve(state: State, element: ElementId, scope: ScopeOccurrenceId): readonly [State, Occurrence] {
+export function reserve(
+  state: State, element: ElementId, scope: ScopeOccurrenceId, role: ActivationRole = ActivationRole.Element,
+): readonly [State, Occurrence] {
   const [keyed, id, ordinal] = issueOccurrence(state, scope, element);
-  const [issued, activation] = activate(keyed, instanceOf(state, scope), element, ActivationRole.Element);
+  const [issued, activation] = activate(keyed, instanceOf(state, scope), element, role);
   const occurrence: Occurrence = {
     id,
     element,
     scope,
     activation,
-    role: ActivationRole.Element,
+    role,
     position: ordinal,
     continuation: flowContinuation,
     incoming: null,
@@ -667,6 +662,20 @@ export function keyOf(state: State, occurrence: Occurrence): OccurrenceKey {
   };
 }
 
+/**
+ * Lean's `State.parentKey`: the public key of the occurrence that owns the nearest scope occurrence from `scope` outward,
+ * `null` once the search reaches its process instance's root or a scope occurrence that no longer stands.
+ */
+export function parentKey(state: State, scope: ScopeOccurrenceId): OccurrenceKey | null {
+  for (let current = scope; current !== root; current = scopeParent(current) ?? root) {
+    const entry = scopeOf(state, current);
+    if (entry === null || entry.calledInstance !== null) return null;
+    const owner = entry.occurrence === null ? null : occurrenceOf(state, entry.occurrence);
+    if (owner !== null) return keyOf(state, owner);
+  }
+  return null;
+}
+
 /** Lean's `State.refsOf`: the reference index of `state`'s occurrences, built in one pass, what the bulk renaming writes. */
 export function refsOf(state: State): RefIndex {
   return orderedEntries(state.occurrences).reduce<RefIndex>((refs, [, occurrence]) =>
@@ -679,9 +688,9 @@ export function refsErase(state: State, refs: RefIndex, id: OccurrenceId): RefIn
   return occurrence === undefined ? refs : orderedErase(refs, keyOf(state, occurrence), compareOccurrenceKey);
 }
 
-/** The journal fact that `occurrence` started, at the moment it begins. */
-function recordStart(state: State, occurrence: Occurrence, sourceType: string): State {
-  const fact: StartedFact = { occurrence: keyOf(state, occurrence), owner: occurrence.scope, sourceType };
+/** The journal fact that `occurrence` started under `parent`, at the moment it begins. */
+function recordStart(state: State, occurrence: Occurrence, parent: OccurrenceKey | null, sourceType: string): State {
+  const fact: StartedFact = { occurrence: keyOf(state, occurrence), parent, sourceType };
   return { ...state, draft: { ...state.draft, started: [...state.draft.started, fact] } };
 }
 
@@ -701,6 +710,7 @@ export function beginOccurrence(
   role: ActivationRole,
   sourceType: string,
 ): readonly [State, Occurrence] {
+  const parent = parentKey(state, request.scope);
   const reserved = request.reserved === null ? null : occurrenceOf(state, request.reserved);
   let current = state;
   let occurrence: Occurrence;
@@ -733,7 +743,7 @@ export function beginOccurrence(
   const begun: Occurrence = { ...occurrence, scope: request.scope, continuation: request.continuation, incoming: request.incoming, begun: true };
   const reporting = reachReported(current, () => [], [begun.id]);
   const refs = orderedInsert(refsErase(current, current.refs, begun.id), keyOf(current, begun), begun.id, compareOccurrenceKey);
-  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), ...busyPut(current, begun), reporting, refs }, begun, sourceType), begun];
+  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), ...busyPut(current, begun), reporting, refs }, begun, parent, sourceType), begun];
 }
 
 /**
@@ -751,7 +761,7 @@ export function startReserved(state: State, occurrence: Occurrence, sourceType: 
   if (occurrence.begun) return [state, occurrence];
   const begun: Occurrence = { ...occurrence, begun: true };
   const reporting = reachReported(state, () => [], [begun.id]);
-  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun), ...busyPut(state, begun), reporting }, begun, sourceType), begun];
+  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun), ...busyPut(state, begun), reporting }, begun, parentKey(state, occurrence.scope), sourceType), begun];
 }
 
 /**
@@ -785,7 +795,10 @@ export function openItem(state: State, kind: OpenKind, occurrence: Occurrence): 
   return openItemKey(state, kind, occurrence)[0];
 }
 
-/** A subscription item for `element`, with a fresh reservation; `host` is the occurrence it hangs on. */
+/**
+ * A subscription item for `element`, with a fresh reservation numbered on the element's `role` counter (a job's on its job
+ * counter, `openJob`); `host` is the occurrence it hangs on.
+ */
 export function openSubscription(
   state: State,
   kind: OpenKind,
@@ -793,8 +806,9 @@ export function openSubscription(
   scope: ScopeOccurrenceId,
   host: OccurrenceId | null,
   passive: boolean,
+  role: ActivationRole = ActivationRole.Element,
 ): readonly [State, OpenItem] {
-  const [reserved, occurrence] = reserve(state, element, scope);
+  const [reserved, occurrence] = reserve(state, element, scope, role);
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Subscription);
   const item: OpenItem = { id, position, kind, element, scope, attachedTo: host, passive };
@@ -849,7 +863,7 @@ export function enterScope(
  */
 export function childrenOf(state: State, program: Program, scope: ScopeOccurrenceId): readonly Element[] {
   const occurrence = scopeOf(state, scope);
-  const bound = state.slots.instances.find((entry) => entry.root === scope)?.definition ?? null;
+  const bound = orderedGet(state.slots.instances, scope, compareScopeOccurrenceId)?.definition ?? null;
   if (occurrence !== null && occurrence.calledInstance !== null && bound !== null) {
     const process = program.processes.find((candidate) => definitionRefEquals(candidate.definition, bound));
     return process === undefined ? [] : programProcessChildren(program, process);

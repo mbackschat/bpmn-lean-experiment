@@ -19,19 +19,20 @@ const header = (id: string, sourceType: string, parent: string | null = null): J
   ({ id, origin: { definition: null, sourceId: id }, sourceType, parent });
 const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json => ({
   incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, ...over,
 });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
   dueDate: null, followUpDate: null, priority: null, description: null } } };
 
 /** `Start → S → End`; `S` loops over `items` and runs `Inner → Review → InnerEnd`. */
-function program(mode: string, kind: Json | string = "embedded", loop: Json = {}): Json {
+function program(mode: string, kind: Json | string = "embedded", loop: Json = {}, options: Json = {}): Json {
   return {
     ...slice,
     options: { ...(slice["options"] as Json), evaluator: "juel", multiInstanceBinding: "loopReferences",
-      multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" },
+      multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
+      ...options },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_S"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_S"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
       { scope: { header: header("S", "subProcess"), payload: { kind, children: ["Inner", "Review", "InnerEnd"],
         localVariables: [], items: [], envelope: envelope(["To_S"], ["To_End"], { multiInstance: {
           mode, count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: "item",
@@ -40,12 +41,12 @@ function program(mode: string, kind: Json | string = "embedded", loop: Json = {}
           inputDataItemName: null, associations: [],
           behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [], ...loop,
         } }) } } },
-      { start: { header: header("Inner", "startEvent", "S"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      { start: { header: header("Inner", "startEvent", "S"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
       { activity: { header: header("Review", "userTask", "S"), payload: { work: user, envelope: envelope(["To_Review"], ["To_InnerEnd"]) } } },
       { event: { header: header("InnerEnd", "endEvent", "S"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_InnerEnd"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+        incoming: ["To_InnerEnd"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
     ],
     flows: [
       { id: "To_S", source: "Start", target: "S", condition: null, immediate: true },
@@ -97,4 +98,24 @@ test("a Transaction loop runs its instances as a Sub-Process loop does", () => {
 test("a Sub-Process loop naming an output data item no instance fills is refused", () => {
   assert.deepEqual(journey(program("parallel", "embedded", { outputDataItem: "result" }), [start]),
     [["unsupported", "multiInstance.instanceResult"]]);
+});
+
+test("a submission that rewrites an instance's loopCounter with its value continues only as a Java Integer, in both modes", () => {
+  // The submission reaches the instance's own `loopCounter` (CIB-EXT-0005). CIB's sequential body reads it back as an
+  // `Integer` (`SequentialMultiInstanceActivityBehavior.java:48`), so another class fails there; the kernel claims no
+  // value but the one it wrote (CIB-LIM-0020).
+  const installs = { submission: "installsVariables", undeclaredWrite: "atInstanceRoot" };
+  const rewrite = (carrier: Json): Json => ({ ...complete(1), action: { kind: "completeUserTask",
+    values: [{ name: "loopCounter", value: { kind: "integer", value: 0, ...carrier } }] } });
+  const outcome = (json: Json, carrier: Json): unknown => {
+    const trace = (runScenario(json, { kind: "scenario", id: "mi", profile: "p", stimuli: [start, rewrite(carrier)] }) as { trace: Json[] }).trace;
+    const command = trace.filter((entry) => entry["kind"] === "command").at(-1);
+    return [command?.["outcome"], command?.["code"] ?? null];
+  };
+  for (const mode of ["parallel", "sequential"]) {
+    const json = program(mode, "embedded", {}, installs);
+    assert.deepEqual(outcome(json, {}), ["unsupported", "multiInstance.resultShadowsInstance"], mode);
+    assert.deepEqual(outcome(json, { carrier: "long" }), ["unsupported", "multiInstance.resultShadowsInstance"], mode);
+    assert.deepEqual(outcome(json, { carrier: "integer" }), ["committed", null], mode);
+  }
 });

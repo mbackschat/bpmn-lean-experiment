@@ -11,9 +11,10 @@ coherent with it by a law in `WellFormed`, and outside content and `Frame`; a bo
 read of the content it summarizes. `strip`, the content projection, reads this table alone, so adding an index is one
 row: its field, the content it summarizes and how `strip` erases it.
 
-A List-typed content field names why its order is semantic, or the K0.12 container change that removes the order
-(`ListOrder`), because an order of entry across units is schedule order in content (probes P02, P09, P10, P12, P13:
-compensation records, variables, `held` and the activation counter). A key type, one with a lawful order, has no rows:
+A List-typed content field names why its order is semantic, or the container change that removes the order and the
+open PLAN stage that owes it as `PLAN:<stage>` (`ListOrder`, `scripts/kernel-field-deferrals.test.ts`), because an
+order of entry across units is schedule order in content (probes P02, P09, P10, P12, P13: compensation records,
+variables, `held` and the activation counter). A key type, one with a lawful order, has no rows:
 its fields are its key's components, which its order and the key laws cover; a value an inductive constructor carries is
 part of the field that holds it. `scripts/kernel-fields.lean` fails a field without a row, a row without a field, an
 index row whose summarized fields are not content, and a List-typed content field without an order reason, and checks
@@ -31,7 +32,8 @@ inductive ListOrder where
   /-- The order is semantic, for the reason given: an order one unit writes sequentially, a model's order or the run
   order the commit fixes, never an order of entry across units. -/
   | semantic (reason : String)
-  /-- The order is storage order, not meaning, until the K0.12 container change named keys the field (DC29). -/
+  /-- The order is storage order, not meaning, until the container change named keys the field (DC29); the change names
+  the open PLAN stage that owes it as `PLAN:<stage>`. -/
   | container (change : String)
 
 /-- A field's class (DC29). -/
@@ -49,7 +51,7 @@ structure Field where
 /-- A content row whose order is semantic. -/
 abbrev ordered (field : Lean.Name) (reason : String) : Field := ⟨field, .content (some (.semantic reason))⟩
 
-/-- A content row whose storage order a K0.12 container change removes. -/
+/-- A content row whose storage order a later container change removes, naming its open PLAN stage. -/
 abbrev keyedLater (field : Lean.Name) (change : String) : Field := ⟨field, .content (some (.container change))⟩
 
 /-- A content row that holds no list. -/
@@ -72,7 +74,6 @@ def stateRows : List Field := [
   content ``Kernel.State.issueNext,
   content ``Kernel.State.issued,
   content ``Kernel.State.activations,
-  content ``Kernel.State.nextCompletion,
   content ``Kernel.State.completionBase,
   content ``Kernel.State.nextOrder,
   content ``Kernel.State.logicalTimeMs,
@@ -160,16 +161,23 @@ def journalRows : List Field := [
   ordered ``Kernel.Transition.ended "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.ready "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.activated "one unit's facts in the order it produced them",
+  ordered ``Kernel.Transition.instances "one unit's facts in the order it produced them",
   -- `Draft`
   ordered ``Kernel.Draft.started "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.ended "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.cancelled "the running unit's cancellations in its cancellation order, which `Hooks.cancelled` runs in (DC25)",
   ordered ``Kernel.Draft.ready "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.activated "the running unit's facts in the order it produces them",
+  ordered ``Kernel.Draft.instances "the running unit's facts in the order it produces them",
   -- `StartedFact`
   content ``Kernel.StartedFact.occurrence,
-  content ``Kernel.StartedFact.owner,
-  content ``Kernel.StartedFact.sourceType]
+  content ``Kernel.StartedFact.parent,
+  content ``Kernel.StartedFact.sourceType,
+  -- `InstanceFact`
+  content ``Kernel.InstanceFact.processInstanceId,
+  content ``Kernel.InstanceFact.definition,
+  content ``Kernel.InstanceFact.businessKey,
+  content ``Kernel.InstanceFact.caller]
 
 /-- The rows of the feature slots. -/
 def slotRows : List Field := [
@@ -182,7 +190,7 @@ def slotRows : List Field := [
   content ``Kernel.FeatureSlots.multiInstanceMap,
   content ``Kernel.FeatureSlots.touchedBodies,
   content ``Kernel.FeatureSlots.compensation,
-  keyedLater ``Kernel.FeatureSlots.instances "keyed by the instance's root scope occurrence; no K0.12 group names it yet",
+  content ``Kernel.FeatureSlots.instances,
   -- `Parked`
   content ``Kernel.Parked.occurrence,
   content ``Kernel.Parked.flow,
@@ -200,7 +208,7 @@ def slotRows : List Field := [
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with active := ∅ } } }⟩,
   ordered ``Kernel.MultiInstanceRecord.results "the result names one sequential body's instances left, one instance after another",
   -- `Compensations`
-  keyedLater ``Kernel.Compensations.retained "K0.12 group 3b: compensation records keyed",
+  content ``Kernel.Compensations.retained,
   content ``Kernel.Compensations.runMap,
   content ``Kernel.Compensations.touchedRuns,
   content ``Kernel.Compensations.touchedRetained,
@@ -210,10 +218,12 @@ def slotRows : List Field := [
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with resumes := ∅ } } }⟩,
   ⟨``Kernel.Compensations.triggers, .index [``Kernel.Compensations.runMap]
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with triggers := ∅ } } }⟩,
+  ⟨``Kernel.Compensations.retainedIn, .index [``Kernel.Compensations.retained]
+    fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with retainedIn := ∅ } } }⟩,
   -- `InstanceData`
-  content ``Kernel.InstanceData.root,
   content ``Kernel.InstanceData.businessKey,
-  content ``Kernel.InstanceData.definition]
+  content ``Kernel.InstanceData.definition,
+  content ``Kernel.InstanceData.suspension]
 
 /-- The rows of the compensation records. -/
 def compensationRows : List Field := [
@@ -224,23 +234,25 @@ def compensationRows : List Field := [
   content ``Kernel.Compensable.occurrence,
   content ``Kernel.Compensable.completion,
   content ``Kernel.Compensable.closure,
+  content ``Kernel.Compensable.rank,
   content ``Kernel.Compensable.snapshot,
-  keyedLater ``Kernel.Compensable.children "K0.12 group 3b: compensation records keyed",
+  content ``Kernel.Compensable.children,
   -- `RunRecord`
-  keyedLater ``Kernel.RunRecord.pending "K0.12 group 3b: compensation records keyed",
-  keyedLater ``Kernel.RunRecord.running "K0.12 group 3b: running handlers keyed by their context scope occurrence",
+  content ``Kernel.RunRecord.pending,
+  content ``Kernel.RunRecord.running,
   content ``Kernel.RunRecord.leave,
   content ``Kernel.RunRecord.resume,
-  keyedLater ``Kernel.RunRecord.joins "K0.12 group 3b: completion numbers read as a set, in the order of pending",
-  keyedLater ``Kernel.RunRecord.readied "K0.12 group 3b: completion numbers read as a set, in the order advances marked them",
+  content ``Kernel.RunRecord.joins,
+  content ``Kernel.RunRecord.readied,
   -- `CompensableChild`
   content ``Kernel.CompensableChild.subject,
   content ``Kernel.CompensableChild.handler,
   content ``Kernel.CompensableChild.occurrence,
   content ``Kernel.CompensableChild.completion,
   content ``Kernel.CompensableChild.closure,
+  content ``Kernel.CompensableChild.rank,
   content ``Kernel.CompensableChild.snapshot,
-  ordered ``Kernel.CompensableChild.group "a group key: completion numbers outermost first, a path"]
+  ordered ``Kernel.CompensableChild.group "a group key: completion positions outermost first, a path"]
 
 /-- The table, kept in blocks under guard 6's literal bound; rows follow each structure's field order. -/
 def fields : List Field :=

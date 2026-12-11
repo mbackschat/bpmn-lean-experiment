@@ -626,7 +626,6 @@
         "schedule": {
           "enum": [
             "plainSuccess",
-            "failAfterMutationOnce",
             "incidentReportRetrySuccess",
             "incidentReportCancel"
           ]

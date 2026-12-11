@@ -18,6 +18,7 @@
  * closed (BPMN 2.0.2 §10.5.6: a gateway takes only its first event).
  */
 import {
+  untypedNull,
   MalformedTimer,
   MessageNames,
   SignalNames,
@@ -36,6 +37,7 @@ import {
   programChildren,
   programElement,
   programTarget,
+  elementOutgoing,
   valueSourceLiteral,
   type Boundary,
   type ElementId,
@@ -69,11 +71,15 @@ import {
   failedWith,
   initial,
   leaveFlows,
+  JobPhaseTag,
+  type JobDetail,
   leaveOutgoing,
   messageChannelEquals,
   occurrenceOf,
   openItemKey,
   openKindView,
+  timerIncidentOpen,
+  type WaitView,
   openSubscription,
   ownScope,
   optionalChannelEquals,
@@ -108,9 +114,9 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
-  messageTriggerChannel, ctxPositionLe, disarm, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  messageTriggerChannel, ctxPositionLe, disarm, rekindItem, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, nameWithinBound, successor,
 } from "../hooks.js";
-import { ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, successor } from "../il/timer.js";
 import { armed, conditionOf, evaluateItem, fireAll, predicateHolds, resolveContests } from "./subscriptions/conditions.js";
 import { payloadBindings, signalDelivered, signalVariables } from "./subscriptions/delivery.js";
 
@@ -149,9 +155,11 @@ function resolveName(ctx: Ctx, context: EvalContext, name: ValueSource | null): 
               // dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
               return failed(FailureTag.Unsupported, "message-name-empty");
             case ValueTag.String:
-              if (evaluation.result.value !== "") return committed(evaluation.result.value);
               // dynamic-only(extension CIB-INT-0024): the resolved name is the run's data.
-              return failed(FailureTag.Unsupported, "message-name-empty");
+              if (evaluation.result.value === "") return failed(FailureTag.Unsupported, "message-name-empty");
+              // dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
+              if (!nameWithinBound(evaluation.result.value)) return failed(FailureTag.Unsupported, "message-name-bound");
+              return committed(evaluation.result.value);
             case ValueTag.Double:
             case ValueTag.Date:
               // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
@@ -207,9 +215,11 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
                   // dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
                   return failed(FailureTag.Unsupported, "signal-name-empty");
                 case ValueTag.String:
-                  if (evaluation.result.value !== "") return committed({ tag: SignalAddressTag.Named, name: evaluation.result.value });
                   // dynamic-only(extension CIB-EXT-0041): the resolved name is the run's data.
-                  return failed(FailureTag.Unsupported, "signal-name-empty");
+                  if (evaluation.result.value === "") return failed(FailureTag.Unsupported, "signal-name-empty");
+                  // dynamic-only(capacity CIB-LIM-0142): the resolved name is the run's data.
+                  if (!nameWithinBound(evaluation.result.value)) return failed(FailureTag.Unsupported, "signal-name-bound");
+                  return committed({ tag: SignalAddressTag.Named, name: evaluation.result.value });
                 case ValueTag.Double:
                 case ValueTag.Date:
                   // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
@@ -310,7 +320,10 @@ function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<Ti
       const armedTimer = armTimer(arming.values.nowMs, classified.parsed);
       // dynamic-only(capacity CIB-LIM-0003): the deadline depends on the arming instant.
       if (armedTimer === null) return failed(FailureTag.Unsupported, "timer-deadline");
-      return committed({ deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null, retries: null });
+      return committed({
+        deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null, retries: null, failures: 0,
+        cancellable: false,
+      });
     }
     case ClassifiedTag.Outside:
       // dynamic-only(via dynamicCode): an evaluated lexeme's code is the run-time twin of its admission refusal
@@ -643,25 +656,36 @@ function admitFiring(hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscrip
 }
 
 /**
+ * Lean's `followUp`: a cycle Timer's next occurrence (`il/timer.ts#successor`: one period, or the next Cron match, after
+ * the deadline it fired at, never after the firing's own time), `null` once its count is spent or for a Timer that
+ * failed before, whose first failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
+ * (`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none
+ * (`TimerEntity.java:85-86`).
+ */
+function followUp(timer: TimerDetail): TimerDetail | null {
+  const recurrence = timer.recurrence;
+  if (timer.retries !== null || recurrence === null) return null;
+  const followed = successor(timer.deadlineMs, recurrence);
+  return followed === null ? null : {
+    deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null, failures: 0,
+    cancellable: false,
+  };
+}
+
+/**
  * What remains of a fired subscription that does not interrupt: a Message subscription stays open with the same
- * identity, a cycle Timer opens its next occurrence (`il/timer.ts#successor`: one period, or the next Cron match, after
- * the deadline it fired at, never after the firing's own time) keeping its attachment, until its count is spent, and
- * any other Timer closes. The result is the reservation the firing may begin, `null` when the item stays open, whose
- * identity then remains the subscription's.
+ * identity, a cycle Timer opens its next occurrence (`followUp`) keeping its attachment, and any other Timer closes. The
+ * result is the reservation the firing may begin, `null` when the item stays open, whose identity then remains the
+ * subscription's.
  */
 function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceId | null] {
-  const view = openKindView(item.kind);
-  if (view.deadlineMs === null) return [state, null];
+  const timer = openKindView(item.kind).timer;
+  if (timer === null) return [state, null];
   const closed = closeItem(state, item.id);
-  const recurrence = view.recurrence;
-  if (recurrence === null) return [closed, item.id.occurrence];
-  const followed = successor(view.deadlineMs, recurrence);
-  if (followed === null) return [closed, item.id.occurrence];
-  const next: OpenKind = {
-    tag: OpenKindTag.Timer,
-    detail: { deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null },
-  };
-  return [openSubscription(closed, next, item.element, item.scope, item.attachedTo, item.passive)[0], item.id.occurrence];
+  const next = followUp(timer);
+  if (next === null) return [closed, item.id.occurrence];
+  const kind: OpenKind = { tag: OpenKindTag.Timer, detail: next };
+  return [openSubscription(closed, kind, item.element, item.scope, item.attachedTo, item.passive)[0], item.id.occurrence];
 }
 
 /**
@@ -720,8 +744,115 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   }));
 }
 
-/** `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event. */
+/**
+ * Lean's `retriesExhausted`: whether the item is a job, an asynchronous continuation's or a Timer's, without retries left.
+ * CIB's job executor acquires no such job (`Job.xml:193,367`), though `executeJob` would run one, so its firing is
+ * refused (CIB-LIM-0133); a Timer whose incident is open is one, and stays a known Timer.
+ */
+function retriesExhausted(view: WaitView): boolean {
+  return view.job?.retries === 0 || (view.timer !== null && timerIncidentOpen(view.timer));
+}
+
+/**
+ * Lean's `fireJob`: an asynchronous continuation's job ran (PLAN:J design D): its item closes and its anchor, a reservation
+ * on the element's job counter, completes, whose facts the published journal drops (`publicJournal`). An `After` job's
+ * anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
+ * `asyncAfter` its anchor's counter stood for (`leaveBy`); a `Before` job's leaves by none, and the element begins afresh
+ * where the job stood, arriving by the flow the arrival came by. A flow the element does not list, or one that does not
+ * end at it, is an invariant failure.
+ */
+function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcome {
+  const element = programElement(ctx.program, item.element);
+  const phase = job.phase;
+  switch (phase.tag) {
+    case JobPhaseTag.After:
+      return element !== null && elementOutgoing(element).includes(phase.flow)
+        ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([phase.flow]), [], WriteRule.Outward)))
+        : semanticFailure(SemanticCause.Invariant, "job-flow-unlisted");
+    case JobPhaseTag.Before:
+      return programTarget(ctx.program, phase.incoming) === item.element
+        ? committed(signal(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)),
+          { tag: SignalTag.Begin, request: beginRequest({ element: item.element, scope: item.scope, incoming: phase.incoming }) }))
+        : semanticFailure(SemanticCause.Invariant, "job-arrival-elsewhere");
+  }
+  return assertNever(phase);
+}
+
+/**
+ * Lean's `setJobRetries` (`Hooks.setJobRetries`): the job or Timer item keeps waiting with `retries` left, CIB's
+ * `JobEntity#setRetries` (`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's
+ * deadline is its job's due date): a fall to none opens its incident, as its next generation
+ * (`failures`), whose cancellation the profile fixes now, as an effect incident's (`effectResult` in `feature/work.ts`);
+ * a rise above none resolves it, and nothing holds a job's open (`incidentHeld`). A cycle Timer's first failure also
+ * arms its next occurrence (`followUp`), on the subscription the Timer's element is, a boundary or a start Event.
+ */
+export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: number | null, state: State): Outcome {
+  const view = openKindView(item.kind);
+  const job = view.job;
+  if (job !== null) {
+    const opens = retries === 0 && job.retries !== 0;
+    return committed(rekindItem(state, item.id, {
+      tag: OpenKindTag.Job,
+      detail: {
+        ...job,
+        retries,
+        dueMs: dueMs ?? job.dueMs,
+        incidentHeld: false,
+        failures: opens ? job.failures + 1 : job.failures,
+        cancellable: opens ? ctx.program.options.incidentProcessCancellation : job.cancellable,
+      },
+    }));
+  }
+  const timer = view.timer;
+  if (timer === null) return semanticFailure(SemanticCause.Invariant, "job-retries-without-job");
+  const opens = retries === 0 && timer.retries !== 0;
+  const failed: OpenKind = {
+    tag: OpenKindTag.Timer,
+    detail: {
+      ...timer,
+      deadlineMs: dueMs ?? timer.deadlineMs,
+      retries,
+      failures: opens ? timer.failures + 1 : timer.failures,
+      cancellable: opens ? ctx.program.options.incidentProcessCancellation : timer.cancellable,
+    },
+  };
+  const next = followUp(timer);
+  if (next === null) return committed(rekindItem(state, item.id, failed));
+  const element = programElement(ctx.program, item.element);
+  if (programBoundary(ctx.program, item.element) === null && (element === null || elementStart(element) === null)) {
+    return semanticFailure(SemanticCause.Invariant, "timer-follow-up-without-subscription");
+  }
+  const armed = openSubscription(state, { tag: OpenKindTag.Timer, detail: next }, item.element, item.scope, item.attachedTo, item.passive)[0];
+  return committed(rekindItem(armed, item.id, failed));
+}
+
+/**
+ * Lean's `jobDue`: whether `fired` fires a job due at `dueMs`: at that time, which the clock has reached, as a Timer's
+ * firing must name its deadline (`admitFiring`); CIB's job executor acquires a job only once it is due, and the CIB
+ * runner executes one only at its due date (`CibSevenCommandExecutor.java:326`). A host that wakes later states the later
+ * time as the input's own.
+ */
+function jobDue(fired: Fired, dueMs: number, state: State): boolean {
+  switch (fired.tag) {
+    case FiredTag.Timer:
+      return fired.logicalTimeMs === dueMs && dueMs <= state.logicalTimeMs;
+    case FiredTag.Message:
+    case FiredTag.Signal:
+    case FiredTag.Condition:
+      return false;
+  }
+  return assertNever(fired);
+}
+
+/**
+ * `Hooks.trigger`: the item's element is a boundary, a catch Event or an Event Sub-Process start Event, or the item is an
+ * asynchronous continuation's job (`fireJob`), which fires only when due (`jobDue`).
+ */
 export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fired: Fired, state: State): Outcome {
+  const view = openKindView(item.kind);
+  if (retriesExhausted(view)) return failed(FailureTag.Rejected, "job-retries-exhausted");
+  const job = view.job;
+  if (job !== null) return jobDue(fired, job.dueMs, state) ? fireJob(ctx, item, job, state) : failed(FailureTag.Rejected, "job-not-due");
   const boundary = programBoundary(ctx.program, item.element);
   if (boundary !== null) return fireBoundary(hooks, ctx, boundary[1], item, fired, state);
   const element = programElement(ctx.program, item.element);
@@ -804,7 +935,7 @@ export function catches(raised: Raised, trigger: Trigger): Catch | null {
       const facts = errorFacts(raised);
       const rank = facts === null ? null : codePrecedence(trigger.payload.code, facts[0]);
       if (facts === null || rank === null) return null;
-      const message: Value = facts[1] === null ? { tag: ValueTag.Null } : { tag: ValueTag.String, value: facts[1] };
+      const message: Value = facts[1] === null ? untypedNull : { tag: ValueTag.String, value: facts[1] };
       return {
         rank,
         writes: [

@@ -14,7 +14,8 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 
 const str = (value: string) => ({ tag: "string", value });
-const int = (value: number) => ({ tag: "int", value });
+/** A decision output under `integer`: `IntegerDataTypeTransformer` always gives `Variables.integerValue` (`:32-39`). */
+const int = (value: number) => ({ tag: "int", value, carrier: "integer" });
 const none = { tag: "null" };
 const decisionFailed = { ok: false, failure: { tag: "rolledBack", code: "decision-failed" } };
 const unsupported = (code: string) => ({ ok: false, failure: { tag: "unsupported", code } });
@@ -159,6 +160,29 @@ test("string conversion: Booleans and integers as their text, a number output li
   assert.deepEqual(rootValue(run(branch, { value: b(true) }), "grade"), str("t"));
   assert.deepEqual(rootValue(run(branch, { value: n(7) }), "grade"), str("seven"));
   assert.deepEqual(run(branch, { value: { kind: "decimal", coefficient: "75", scale: 1 } }), unsupported("decision-conversion-kind"));
+});
+
+test("an integer output is a Java Integer, from a number literal and from text", () => {
+  const forms = oneOutput([input("score")], [
+    rule("number", [tests(eq(lit.num(1)))], [lit.num(3)]),
+    rule("text", [tests(eq(lit.num(2)))], [lit.str("3")]),
+  ], "unique", "integer");
+  assert.deepEqual(rootValue(run(forms, { score: s("1") }), "grade"), int(3));
+  assert.deepEqual(rootValue(run(forms, { score: s("2") }), "grade"), int(3));
+  assert.deepEqual(rootValue(run(forms, { score: s("1") }, { resultMapping: "collectEntries" }), "grade"),
+    { tag: "list", items: [int(3)] });
+});
+
+/** `count` rules that all match, each writing its index under `grade`, under COLLECT. */
+const matchingRules = (count: number) => oneOutput([input("score")],
+  Array.from({ length: count }, (_, index) => rule(`r${index}`, [any], [lit.num(index)])), "collect", "integer");
+
+test("a mapped result outside the value domain is unsupported, one more matching rule than containerMembers", () => {
+  for (const resultMapping of ["collectEntries", "resultList"]) {
+    assert.deepEqual(run(matchingRules(33), { score: s("1") }, { resultMapping }), unsupported("decision-result-outside-domain"));
+    const within = rootValue(run(matchingRules(32), { score: s("1") }, { resultMapping }), "grade") as { tag: string; items: unknown[] };
+    assert.equal(within.items.length, 32);
+  }
 });
 
 test("a dash and an empty entry both match", () => {

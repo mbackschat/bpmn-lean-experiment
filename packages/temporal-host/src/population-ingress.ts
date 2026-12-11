@@ -1,12 +1,17 @@
 /**
- * The population ingress Workflow and the deployment Workflow ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)).
+ * The population ingress Workflow, the deployment Workflow, the registry shard Workflow and the key shard Workflow
+ * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)).
  *
  * The ingress takes deployments, chain registrations, population commands and emitted hand-offs as Updates and runs the
  * driver of `population.ts` from its main loop, one action at a time, each through one Activity. Its handlers change
  * only ingress state and never wait on a chain or on the main loop, except a command's handler, which waits for its own
  * answer; so the only wait edges run from a chain to an ingress handler and from the main loop to a chain's population
- * handler or wake handler, and the wait graph is acyclic. A deployment's registration is serialized with every other: it
- * takes the next ordinal, starts the deployment's Workflow and only then becomes visible to commands.
+ * handler or wake handler, and the wait graph is acyclic. A chain's registration waits on its registry shard's Update,
+ * which waits on nothing, and near the population's count on the registrations already at their shards. A deployment's
+ * registration is serialized with every other: it reads the key and name records it registers over from the key shards
+ * and its request's record from its shard, takes the next ordinal, starts the deployment's Workflow, only then becomes
+ * visible to commands, writes the records it changed to the key shards, and records its answer in the shard. A command's
+ * read of a key record is serialized with the deployments, so it never sees one written midway.
  *
  * An emit the ingress cannot hold is deferred, not refused: its reference waits in this Run's memory, in arrival order,
  * and the Run accepts it as soon as a settled item or a shrunk registration leaves room; its chain, which already has its
@@ -24,7 +29,10 @@
  * beyond the bound defers the rollover until it settles. Once the rollover measured the whole carry, the machine in flight
  * included, a command or deployment it takes must keep that whole carry within the bound (`rollingAdmits`).
  *
- * The deployment Workflow holds one registered deployment's program, never steps, and answers Queries over it.
+ * The deployment Workflow holds one registered deployment's program and registered summary, never steps, and answers
+ * Queries over them. A registry shard holds its chains' registrations and its deployment requests' records
+ * (`population-registry.ts`); it answers lookups a page at a time and continues as new on its own. A key shard holds the
+ * compact registry's records of the keys and names spread to it (`population-keys.ts`); only deployments write them.
  */
 import {
   ApplicationFailure,
@@ -38,60 +46,87 @@ import {
 
 import type {
   Answer,
-  ChainRegistration,
   CommandAnswer,
   DeploymentAnswer,
   DeploymentArgs,
   EmitReference,
   IngressState,
+  KeyShardArgs,
   PopulationActivities,
   PopulationIngressArgs,
+  RegistryShardArgs,
+  ScanRequest,
 } from "./population-contract.js";
 import {
+  addressKeyRoom,
   admitWaiting,
+  admitsNewRegistration,
   advance,
   answer,
   commandRefusal,
   configurationConflict,
-  deploymentOf,
+  deploymentCandidate,
+  deploymentWrites,
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
   populationCapacity,
   populationResult,
-  register,
   registerDeployment,
   registeredDeploymentIds,
+  registrationCapacityCode,
+  registrationProceeds,
+  registrationRefusal,
+  requestAnswered,
   sameEmit,
   startedDeployment,
   takeAnswer,
+  withRegistered,
   type Action,
+  type PendingRegistrations,
   type Queued,
 } from "./population.js";
 import {
   IngressCapacityExceeded,
   carriedState,
+  continuationBound,
   fittedIngress,
   ingressContinuationCode,
+  loweredContinuation,
   releaseHandlers,
   resumedState,
   rollingAdmits,
 } from "./population-carry.js";
+import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import {
+  askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
+  registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
+} from "./population-keys.js";
+import { emptyShard, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
+import { budgetedScan, historyBound, historyRoom, loweredHistory, type ScanRun } from "./population-history.js";
+import { scanPages } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
   deploymentProgramQuery,
   deploymentSignalStartsQuery,
+  deploymentSummaryQuery,
+  keyShardReadQuery,
+  keyShardRequestQuery,
+  keyShardRoomQuery,
+  keyShardWriteUpdate,
   populationCommandUpdate,
   populationEmitUpdate,
   populationRegisterUpdate,
   populationBacklogQuery,
-  populationDeploymentQuery,
   populationDeploymentsQuery,
   populationResultQuery,
   registerDeploymentUpdate,
+  registryIdentityLookupQuery,
+  registryLookupQuery,
+  registryRegisterUpdate,
   rejectionType,
 } from "./protocol.js";
 
@@ -109,11 +144,33 @@ function rejection(code: string): ApplicationFailure {
  * The failure of an emit or registration that reached a Run continuing as new: a transport failure its chain's Activity
  * retries until the next Run takes it.
  */
-function rollingOver(): ApplicationFailure {
-  return ApplicationFailure.create({ message: "the population ingress is continuing as new", type: "PopulationIngressRollingOver" });
+function rollingOver(workflow = "the population ingress"): ApplicationFailure {
+  return ApplicationFailure.create({ message: `${workflow} is continuing as new`, type: "PopulationIngressRollingOver" });
 }
 
-async function perform(population: PopulationIngressArgs, action: Action): Promise<Answer> {
+/** The key shards' records of `ask`, one read for each shard it spreads to. */
+async function readAsked(population: string, ask: RegistryAsk): Promise<RegistryRecords> {
+  const found = await Promise.all(askByShard(ask, keyShardOf).map(([shard, part]) => activities.readKeyShard({ population, shard, ask: part })));
+  return found.reduce(withRecords, noRecords);
+}
+
+/** Every record a registration reading `wanted` needs, read round by round (`registrationReads`). */
+async function readRegistration(population: string, wanted: RegistryAsk): Promise<RegistryRecords> {
+  const reads = registrationReads(wanted);
+  let step = reads.next();
+  while (step.done !== true) step = reads.next(await readAsked(population, step.value));
+  return step.value;
+}
+
+/** The first refusal a key shard would give `writes`, `null` when every shard it changes has room. */
+async function keysRoom(population: string, writes: KeyWrites | null): Promise<string | null> {
+  if (writes === null) return null;
+  const rooms = await Promise.all(writesByShard(writes, keyShardOf).map(([shard, part]) =>
+    activities.keyShardRoom({ population, shard, writes: part })));
+  return rooms.find((room) => room !== null) ?? null;
+}
+
+async function perform(population: PopulationIngressArgs, action: Action, run: ScanRun): Promise<Answer | null> {
   switch (action.kind) {
     case "readIntents": {
       const held = await activities.readPopulationIntents({ workflowId: action.workflowId, commandId: action.commandId });
@@ -123,10 +180,18 @@ async function perform(population: PopulationIngressArgs, action: Action): Promi
       await activities.settlePopulationEmit({ workflowId: action.workflowId, commandId: action.commandId });
       return { kind: "settled" };
     case "scanSignal":
+    case "scanSnapshot":
     case "scanMessage":
     case "scanMessageStarts":
     case "scanConditionalStarts":
-      return activities.scanPopulation({ population: population.population, action });
+      return budgetedScan(population.population, action, run, {
+        page: (scan, from) => activities.scanPopulation({ population: population.population, action: scan, from }),
+        snapshot: (scan, from, want) => activities.scanSnapshot({ population: population.population, action: scan, from, want }),
+      });
+    case "readDeployment":
+      return { kind: "deployment", summary: await activities.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
+    case "readRegistry":
+      return { kind: "registry", records: await readAsked(population.population, action.ask) };
     case "deliver":
       return { kind: "reached", outcome: await activities.deliverPopulation(action) };
     case "start":
@@ -151,11 +216,20 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   let state: IngressState<M> = args.carried === null ? emptyIngress : resumedState(port, args.carried);
   const frame = {
     population: args.population, config: args.config, rolloverEvents: args.rolloverEvents,
-    continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes,
+    continuationBytes: continuationBound(args.continuationBytes), historyBytes: historyBound(args.historyBytes),
+    queryBytes: chainCapacity.queryBytes,
   };
   let rolling = false;
-  /** Serializes registrations: each takes its ordinal and starts its Workflow before the next is considered. */
+  /**
+   * Serializes registrations: each takes its ordinal, starts its Workflow and writes its key records before the next is
+   * considered.
+   */
   let registering: Promise<unknown> = Promise.resolve();
+  const serialized = <T>(work: () => Promise<T>): Promise<T> => {
+    const turn = registering.then(work);
+    registering = turn.catch(() => undefined);
+    return turn;
+  };
   /** This Run's deferred hand-offs, in arrival order; never carried (see the module comment). */
   let waiting: readonly EmitReference[] = [];
   /** Accepts the waiting hand-offs that now fit, in order; their chains learn of it when each settles. */
@@ -178,60 +252,97 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   };
 
   setHandler(populationResultQuery, (commandId) => populationResult(state, commandId));
-  setHandler(populationDeploymentQuery, (deploymentRequestId) => deploymentOf(state, deploymentRequestId));
   setHandler(populationDeploymentsQuery, () => registeredDeploymentIds(state));
   setHandler(populationBacklogQuery, () => state.queue.length + (state.current === null ? 0 : 1) + waiting.length);
   /** Whether the ingress may take `candidate` now: while it continues as new, only if it can still carry it whole. */
   const admits = (candidate: IngressState<M>): boolean => !rolling || rollingAdmits(port, frame, candidate);
 
   setHandler(registerDeploymentUpdate, (request) => {
-    const turn = registering.then(async (): Promise<DeploymentAnswer> => {
+    return serialized(async (): Promise<DeploymentAnswer> => {
       const program = kernel.decodeProgram(request.program);
       const refusal = kernel.admit(program);
       const candidate = refusal === null
-        ? { summary: port.deploymentSummary(program), identifierBytes: port.identifierBytes(program) } : { refused: refusal };
+        ? deploymentCandidate(port, program) : { refused: refusal };
       // One instant for both evaluations: Workflow time advances across the Activity's await, and the answer's
       // `deployedAtMs` must be the one the registry records and `deployment` reports.
       const atMs = Date.now();
-      const [next, deployed] = registerDeployment(port, frame, state, request.deploymentRequestId, request.digest, candidate, atMs);
-      if (next === state) return deployed;
-      if (!admits(next)) return { refused: ingressContinuationCode };
-      if (!("deploymentId" in deployed)) {
-        state = next;
-        return deployed;
+      const records = "summary" in candidate ? await readRegistration(args.population, port.registryReads(candidate.summary)) : noRecords;
+      const evaluate = () => registerDeployment(port, frame, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
+      // The room is measured for the writes the request leaves whatever the ingress's own room, which other inputs change
+      // during the awaits: an evaluation refused for that room before them may be taken after them.
+      const measured = deploymentWrites(port, state, records, request.deploymentRequestId, request.digest, candidate, atMs);
+      const [known, keysRefusal] = await Promise.all([
+        activities.readDeploymentRequest({ population: args.population, deploymentRequestId: request.deploymentRequestId }),
+        keysRoom(args.population, measured),
+      ]);
+      // Only deployments change the key shards' records, the readings and the ordinal, and they are serialized here, so
+      // evaluating again after the reads gives the records the shards measured, over the state the ingress holds now.
+      const settled = requestAnswered(state, request.digest, evaluate(), known, keysRefusal);
+      if (settled.state === state) return settled.answer;
+      if (!admits(settled.state)) return { refused: ingressContinuationCode };
+      let registered = settled;
+      if (settled.summary !== null && "deploymentId" in settled.answer) {
+        const { deploymentId } = settled.answer;
+        await activities.startDeployment({ population: args.population, deploymentId, program: request.program, summary: settled.summary });
+        // The room the ordinal needs may have gone while the Workflow started.
+        registered = startedDeployment(port, frame, state, records, request.deploymentRequestId, request.digest, candidate, atMs,
+          deploymentId, admits);
       }
-      await activities.startDeployment({ population: args.population, deploymentId: deployed.deploymentId, program: request.program });
-      // Only registrations change the deployment ordinal, and they are serialized here, so the ordinal is still the one
-      // the Workflow started under; the room it needs may not be.
-      const [registered, answer] = startedDeployment(port, frame, state, request.deploymentRequestId, request.digest, candidate,
-        atMs, deployed.deploymentId, admits);
-      state = registered;
-      return answer;
+      state = registered.state;
+      // The records change once the ingress holds the deployment, before it answers: a command reads them only between
+      // deployments, and a repeated request never finds a record the ingress refused.
+      const writes = registered.writes;
+      if (writes !== null) {
+        if (canonicalJson(writes) !== canonicalJson(measured)) throw new TypeError("a deployment applied writes the key shards did not measure");
+        const refusals = await Promise.all(writesByShard(writes, keyShardOf).map(([shard, part]) =>
+          activities.writeKeyShard({ population: args.population, shard, writes: part })));
+        // The shards measured these writes and only serialized deployments write, so a refusal marks a broken invariant:
+        // the shard kept its records, and the ingress fails closed rather than hold a deployment whose records are missing.
+        const refused = refusals.find((refusal) => refusal !== null);
+        if (refused !== undefined) throw new TypeError(`a key shard refused a deployment's measured writes: ${refused}`);
+      }
+      // A new version frees the Timer start ledger entries of the deployment it supersedes.
+      admitNow();
+      return registered.answer;
     });
-    registering = turn.catch(() => undefined);
-    return turn;
   }, {
     validator: (request) => {
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
       if (canonicalBytes(request.program) > chainCapacity.programBytes) throw rejection(capacityCode(CapacityBound.Program));
+      let program: P;
       try {
-        kernel.decodeProgram(request.program);
+        program = kernel.decodeProgram(request.program);
       } catch (error) {
         throw rejection(`malformed-program: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (!port.publishedWithinBound(program)) {
+        throw rejection(capacityCode(CapacityBound.ElementIdentifier));
       }
     },
   });
 
-  setHandler(populationRegisterUpdate, (registration) => {
-    const [next, refused] = register(frame, state, registration);
-    state = next;
-    // A registration that shrank or left frees room.
-    admitNow();
-    return refused;
+  /** Registrations at their shards, which may each add a chain to the count, and the address keys they hold. */
+  let pending: PendingRegistrations = { registrations: 0, keys: 0 };
+  setHandler(populationRegisterUpdate, async (registration) => {
+    const refused = registrationRefusal(state, registration);
+    if (refused !== null) return refused;
+    // Near either count a registration waits for those at their shards, so the count decides what it adds exactly.
+    const keys = registration.addresses.length;
+    await condition(() => registrationProceeds(state, pending, keys));
+    const admitsNew = admitsNewRegistration(state, pending.registrations);
+    const keyRoom = addressKeyRoom(state, pending.keys);
+    pending = { registrations: pending.registrations + 1, keys: pending.keys + keys };
+    try {
+      const outcome = await activities.registerInShard({ population: args.population, registration, admitsNew, keyRoom });
+      state = withRegistered(state, outcome.shard, outcome);
+      return outcome.refused;
+    } finally {
+      pending = { registrations: pending.registrations - 1, keys: pending.keys - keys };
+    }
   }, {
     // A registration may grow the carry the rollover measured; its chain's Activity retries into the next Run.
-    validator: (_registration: ChainRegistration) => {
+    validator: (_registration: KeyedRegistration) => {
       if (rolling) throw rollingOver();
     },
   });
@@ -301,10 +412,17 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       throw error;
     }
   };
+  const scanRun: ScanRun = {
+    room: (bytes, events) => historyRoom(frame.historyBytes, { bytes: workflowInfo().historySize, events: workflowInfo().historyLength },
+      bytes, events),
+    mayRoll: () => acted && carriable(),
+  };
+  /** A scan asked for more room than this Run's history leaves (`budgetedScan`); its action runs again in the next Run. */
+  let scanRollover = false;
   for (;;) {
     // An item in flight that the ingress could not carry holds the rollover until it settles; with none, nothing left
     // could shrink the state, which admission should have made impossible, so the ingress fails closed.
-    if (rolloverDue() && carriable()) {
+    if ((scanRollover || rolloverDue()) && carriable()) {
       rolling = true;
       // Hands the waiting emits back before the Run ends; no emit is deferred again while it rolls (the validator).
       await handBack();
@@ -313,7 +431,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const fitted = fittedIngress(port, frame, releaseHandlers(state));
       if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
       // The released handlers' commands answer through the ledger, which `populationResult` reads.
-      return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({ ...args, carried: carriedState(port, fitted) });
+      return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
+        ...args, continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes), carried: carriedState(port, fitted),
+      });
     }
     const [next, action] = closed(() => advance(port, frame, state, Date.now()));
     state = next;
@@ -322,7 +442,14 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       await condition(() => state.queue.length > 0 || rolloverDue());
       continue;
     }
-    const answered = await perform(args, action);
+    // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
+    // the records read agree with the current deployments the ingress holds when it applies them.
+    const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action, scanRun)) : perform(args, action, scanRun));
+    // The unanswered action leaves the state as `advance` left it, so the next Run's driver asks for it again.
+    if (answered === null) {
+      scanRollover = true;
+      continue;
+    }
     state = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
     admitNow();
     acted = true;
@@ -336,6 +463,7 @@ export function createRunDeployment<P, S, I, M>(
   return async (args) => {
     const program = kernel.decodeProgram(args.program);
     setHandler(deploymentProgramQuery, (): JsonValue => args.program);
+    setHandler(deploymentSummaryQuery, () => args.summary);
     setHandler(deploymentSignalStartsQuery, (address, variables) => ({
       receivers: port.signalStartReceivers(program, args.deploymentId, address, variables),
       refusesVariables: port.refusesSignalVariables(program),
@@ -344,5 +472,54 @@ export function createRunDeployment<P, S, I, M>(
     setHandler(deploymentConditionalStartsQuery, () => port.conditionalStarts(program));
     // A deployment is held for good: it answers Queries and never receives an Update, so its history stays one task.
     await condition(() => false);
+  };
+}
+
+/** The key shard Workflow: only deployments write its records, and it continues as new when its history asks. */
+export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
+  return async (args) => {
+    let state = args.carried ?? emptyKeyShard;
+    let rolling = false;
+    setHandler(keyShardWriteUpdate, (writes) => {
+      const [next, refused] = keyShardWrite(state, writes);
+      state = next;
+      return refused;
+    }, {
+      // An Update reaching a Run continuing as new fails as transport does; its Activity's retry reaches the next Run.
+      validator: (_writes: KeyWrites) => {
+        if (rolling) throw rollingOver("the key shard");
+      },
+    });
+    setHandler(keyShardReadQuery, (ask) => keyShardRead(state, ask));
+    setHandler(keyShardRoomQuery, (writes) => keyShardRoom(state, writes));
+    setHandler(keyShardRequestQuery, (deploymentRequestId) => keyShardRequest(state, deploymentRequestId));
+    await condition(() => workflowInfo().continueAsNewSuggested);
+    rolling = true;
+    await condition(allHandlersFinished);
+    return continueAsNew<(next: KeyShardArgs) => Promise<void>>({ ...args, carried: state });
+  };
+}
+
+/** The registry shard Workflow: its Updates change only its own state, and it continues as new when its history asks. */
+export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<void> {
+  return async (args) => {
+    const frame = { population: args.population, shard: args.shard };
+    let state = args.carried ?? emptyShard;
+    let rolling = false;
+    // An Update reaching a Run continuing as new fails as transport does; its Activity's retry reaches the next Run.
+    const validator = (_input: unknown): void => {
+      if (rolling) throw rollingOver("the registry shard");
+    };
+    setHandler(registryRegisterUpdate, ({ registration, admitsNew, keyRoom }) => {
+      const [next, outcome] = shardRegister(frame, state, registration, admitsNew, registrationCapacityCode, keyRoom);
+      state = next;
+      return outcome;
+    }, { validator });
+    setHandler(registryLookupQuery, (lookup, from) => shardLookup(state, lookup, from));
+    setHandler(registryIdentityLookupQuery, (lookup, after, limit) => shardIdentityLookup(state, lookup, after, limit));
+    await condition(() => workflowInfo().continueAsNewSuggested);
+    rolling = true;
+    await condition(allHandlersFinished);
+    return continueAsNew<(next: RegistryShardArgs) => Promise<void>>({ ...args, carried: state });
   };
 }

@@ -35,12 +35,12 @@ theorem placing_held (refs : ReferencesPlaced program) :
 theorem PlacedIn.ofHeld {held : State} {element : ElementId} {x : ScopeOccurrenceId}
     (placed : PlacedIn program held element x) (formed : WellFormed program s) (present : x ∈ scopeIds s)
     (heldFormed : WellFormed program held) (scopes : ∀ entry ∈ s.scopes, entry ∈ held.scopes)
-    (instances : ∀ entry ∈ s.slots.instances, entry ∈ held.slots.instances) : PlacedIn program s element x :=
+    (instances : Laws.State.Keyed.Sub s.slots.instances held.slots.instances) : PlacedIn program s element x :=
   placed.transport instances (instanceRoot_wider formed present heldFormed.distinct.scopesKeyed scopes).symm
 
 /-- The instance root of a standing scope occurrence of a lane state has an instance entry. -/
 theorem instanceRoot_entered (formed : WellFormed program s) (lane : PlacedLane program s) {x : ScopeOccurrenceId}
-    (present : x ∈ scopeIds s) : ∃ entry ∈ s.slots.instances, entry.root = s.instanceRoot x := by
+    (present : x ∈ scopeIds s) : ∃ data, s.slots.instances[s.instanceRoot x]? = some data := by
   obtain ⟨name, chain, reading, rest⟩ := Laws.State.instanceIn_exists formed present
   rw [instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem]
   unfold chainRoot
@@ -56,8 +56,8 @@ theorem instanceRoot_entered (formed : WellFormed program s) (lane : PlacedLane 
 theorem PlacedIn.unique (formed : WellFormed program s) (lane : PlacedLane program s) {first second : ElementId}
     {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) (one : PlacedIn program s first x)
     (two : PlacedIn program s second x) : definitionAt program first = definitionAt program second := by
-  obtain ⟨entry, member, rooted⟩ := instanceRoot_entered formed lane present
-  exact (one entry member rooted).trans (two entry member rooted).symm
+  obtain ⟨data, found⟩ := instanceRoot_entered formed lane present
+  exact (one data found).trans (two data found).symm
 
 /-- An occurrence of a lane state is placed where it lies. -/
 theorem occurrence_placed (lane : PlacedLane program s) {o : Occurrence} (member : o ∈ s.occurrences) :
@@ -158,6 +158,19 @@ theorem gatewayOf_placed (lane : PlacedLane program s) {occurrence : Occurrence}
     rw [Laws.IL.element?_header typed']
     exact lane.parked waiting waits occurrence member named.symm target ends
 
+/-- A record map holding an entry is not empty. -/
+theorem nonempty_of_found {records : Records Compensable} {completion : Issue} {record : Compensable}
+    (found : records[completion]? = some record) : records ≠ ∅ := fun empty => by
+  rw [empty] at found
+  simp at found
+
+/-- A record map that is not empty holds a record. -/
+theorem exists_of_nonempty {records : Records Compensable} (nonempty : records ≠ ∅) : ∃ record, record ∈ records.values :=
+  Classical.byContradiction fun none_ => nonempty (Std.ExtTreeMap.ext_getElem? fun k => by
+    cases found : records[k]? with
+    | none => simp
+    | some record => exact absurd ⟨record, Laws.State.Keyed.mem_values_iff.mpr ⟨k, found⟩⟩ none_)
+
 /-- What a lane state holds anchors work only at an issued scope occurrence. -/
 theorem anchoredBy_issued (formed : WellFormed program s) (lane : PlacedLane program s) {anchor : ElementId}
     {x : ScopeOccurrenceId} (anchored : Laws.Flow.AnchoredBy program s anchor x) : Laws.State.ScopeIssued s x := by
@@ -170,8 +183,8 @@ theorem anchoredBy_issued (formed : WellFormed program s) (lane : PlacedLane pro
   · exact formed.issued.scopes entry member
   · exact formed.issued.scopes root member
   · exact lane.issued _ (.inr (.inr (.inr (.inr ⟨run, member, rfl⟩))))
-  · obtain ⟨record, pending, -⟩ := rest
-    exact lane.issued _ (.inr (.inr (.inr (.inl ⟨run, member, rfl, List.ne_nil_of_mem pending⟩))))
+  · obtain ⟨completion, record, pending, -⟩ := rest
+    exact lane.issued _ (.inr (.inr (.inr (.inl ⟨run, member, rfl, nonempty_of_found pending⟩))))
 
 /-- Work is anchored only at an issued scope occurrence (`Laws.Flow.Anchored`). -/
 theorem anchored_issued (refs : ReferencesPlaced program) (formed : WellFormed program s)
@@ -230,7 +243,8 @@ theorem recordFrom_issued (formed : WellFormed program s) (lane : PlacedLane pro
     have below : Laws.State.ScopeIssued s at_ := by
       rcases holding with ⟨retained, rfl⟩ | ⟨run, member, pending, rfl⟩
       · exact lane.issued _ (.inr (.inr (.inl ⟨source, retained, rfl⟩)))
-      · exact lane.issued _ (.inr (.inr (.inr (.inl ⟨run, member, rfl, List.ne_nil_of_mem pending⟩))))
+      · obtain ⟨completion, found⟩ := Laws.State.Keyed.mem_values_iff.mp pending
+        exact lane.issued _ (.inr (.inr (.inr (.inl ⟨run, member, rfl, nonempty_of_found found⟩))))
     rcases instanceLinked_present formed linked with rfl | ⟨-, there⟩
     · exact below
     · exact present_issued formed there

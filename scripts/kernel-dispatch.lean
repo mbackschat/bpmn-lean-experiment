@@ -40,6 +40,7 @@ def owners : List (Name × List Name) := [
   (`Kernel.Element, [`Kernel.Step, `Kernel.AdmissionRegistry, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.EventRole, [`Kernel.Step, `Kernel.AdmissionRegistry, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Input, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
+  (`Kernel.ActivationRole, [`Kernel.State, `Kernel.Step, `Kernel.Laws.State, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Signal, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.Continuation, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
   (`Kernel.HostRequest, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Proofs.Step]),
@@ -60,7 +61,8 @@ def owners : List (Name × List Name) := [
   (`Kernel.JuelUnary, [`Kernel.Feature.Data, `Kernel.Admission.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
   (`Kernel.JuelCall, [`Kernel.Feature.Data, `Kernel.Admission.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
   (`Kernel.JuelMethod, [`Kernel.Feature.Data, `Kernel.Admission.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
-  (`Kernel.Feature.Data.Juel.JVal, [`Kernel.Feature.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step])]
+  (`Kernel.Feature.Data.Juel.JVal, [`Kernel.Feature.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
+  (`Kernel.Population.Command, [`Kernel.Population, `Kernel.Laws.Population, `Kernel.Proofs.Step])]
 
 def guarded (type : Name) : Bool := owners.any (·.1 == type)
 

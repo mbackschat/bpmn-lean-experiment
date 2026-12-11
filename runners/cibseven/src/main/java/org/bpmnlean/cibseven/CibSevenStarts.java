@@ -25,10 +25,12 @@ import org.cibseven.bpm.engine.impl.util.ClockUtil;
 final class CibSevenStarts {
 
   private final ProcessEngine engine;
+  private final CibSevenJobRuns jobRuns;
   private final Date logicalEpoch;
 
-  CibSevenStarts(ProcessEngine engine, Date logicalEpoch) {
+  CibSevenStarts(ProcessEngine engine, CibSevenJobRuns jobRuns, Date logicalEpoch) {
     this.engine = engine;
+    this.jobRuns = jobRuns;
     this.logicalEpoch = logicalEpoch;
   }
 
@@ -168,7 +170,7 @@ final class CibSevenStarts {
     if (due.after(ClockUtil.getCurrentTime())) {
       ClockUtil.setCurrentTime(due);
     }
-    CibSevenAuthentication.executeJob(engine, jobs.getFirst().getId());
+    jobRuns.execute(jobs.getFirst().getId());
     var started = startedSince(before);
     if (started.size() != 1) {
       throw new IllegalStateException("Timer start did not create exactly one instance");

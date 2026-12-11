@@ -16,15 +16,19 @@ export type JsonValue =
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
 
-/** A public occurrence identity (`Kernel.Run.referenceJson`). */
+/**
+ * A public occurrence identity (`Kernel.Run.referenceJson`): `role` names the counter that numbered it, absent for the
+ * element's own, so a Multi-Instance body stays apart from its first instance.
+ */
 export interface OccurrenceId {
   readonly processInstanceId: string;
   readonly elementId: string;
   readonly activation: number;
+  readonly role?: "multiInstanceBody";
 }
 
-/** A journal key (`Kernel.Run.keyJson`): a Multi-Instance body and its instances number apart under `role`. */
-export interface OccurrenceKey extends OccurrenceId {
+/** A journal key (`Kernel.Run.keyJson`): a Multi-Instance body and its instances number apart under `role`, always written. */
+export interface OccurrenceKey extends Omit<OccurrenceId, "role"> {
   readonly role: string;
 }
 
@@ -34,12 +38,20 @@ export interface Binding {
   readonly value: JsonValue;
 }
 
-/** `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. */
+/**
+ * `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation and one
+ * run left. `retries` is the runs of its job left once one failed, `null` before the first failure: each failed run is
+ * an input of its own, after which the effect waits for its next run, so the pair names one run. `dueMs` is the
+ * logical time that run is due at once a retry cycle moved it (`camunda:failedJobRetryTimeCycle`), `null` when it is
+ * due at once: CIB's job executor acquires no job before its due date.
+ */
 export interface EffectView {
   readonly protocol: string;
   readonly operation: string;
   readonly arguments: readonly Binding[];
   readonly failures: number;
+  readonly retries: number | null;
+  readonly dueMs: number | null;
 }
 
 export interface IncidentView {
@@ -70,9 +82,22 @@ export interface CauseView {
   readonly [field: string]: JsonValue;
 }
 
+/** `parent` is the occurrence owning the nearest enclosing scope when this one began, null at its instance's root. */
 export interface StartedView {
   readonly occurrence: OccurrenceKey;
+  readonly parent: OccurrenceKey | null;
   readonly sourceType: string;
+}
+
+/**
+ * A process instance began (`Kernel.Run.transitionJson`): `definition` is null for the program's own process, which the
+ * root instance runs, and `caller` null for the root instance.
+ */
+export interface InstanceView {
+  readonly processInstanceId: string;
+  readonly definition: JsonValue;
+  readonly businessKey: string | null;
+  readonly caller: OccurrenceKey | null;
 }
 
 export interface EndedView {
@@ -82,8 +107,8 @@ export interface EndedView {
 
 /**
  * One micro-step's occurrence facts (`Kernel.Run.transitionJson`); `ready`, absent when empty, names the occurrences the
- * micro-step leaves in BPMN's Ready state (held, PD2), and `activated`, absent when empty, those it moves from Ready to
- * Active (released, BPMN 2.0.2 §10.4.2).
+ * micro-step leaves in BPMN's Ready state (held, PD2), `activated`, absent when empty, those it moves from Ready to
+ * Active (released, BPMN 2.0.2 §10.4.2), and `instances`, absent when empty, the process instances it began.
  */
 export interface TransitionView {
   readonly cause: CauseView;
@@ -92,6 +117,7 @@ export interface TransitionView {
   readonly ended: readonly EndedView[];
   readonly ready?: readonly OccurrenceKey[];
   readonly activated?: readonly OccurrenceKey[];
+  readonly instances?: readonly InstanceView[];
 }
 
 /** One open wait's address (`Kernel.Run.addressJson`): its Message channel and literal name, or its Signal address. */
@@ -210,6 +236,16 @@ export type ReceiverView =
   | { readonly kind: "start"; readonly deploymentId: number; readonly startEvent: string };
 
 /** A population command's definition selector: the current deployment of a key, or one deployment. */
+/**
+ * A process key's record of the compact registry (`Kernel.Population.CompactRegistry`): the number of registered
+ * deployments containing it and, for a root key, its current deployment's entry.
+ */
+export interface KeyRecord {
+  readonly key: string;
+  readonly count: number;
+  readonly current: { readonly deploymentId: number; readonly messageStartNames: readonly string[] } | null;
+}
+
 export type SelectorView = { readonly processKey: string } | { readonly deploymentId: number };
 
 /**
@@ -229,7 +265,9 @@ export type CommandView =
     }
   | { readonly kind: "broadcast"; readonly commandId: string; readonly address: JsonValue; readonly hasVariables: boolean }
   | { readonly kind: "evaluateConditions"; readonly commandId: string; readonly definition: SelectorView | null }
-  | { readonly kind: "timerStart"; readonly commandId: string; readonly deploymentId: number; readonly startEvent: string; readonly dueMs: number };
+  | { readonly kind: "timerStart"; readonly commandId: string; readonly deploymentId: number; readonly startEvent: string; readonly dueMs: number }
+  /** A job definition's overriding priority, which the kernel answers `unsupported` with `code` while priorities are refused. */
+  | { readonly kind: "overrideJobPriority"; readonly commandId: string; readonly code: string };
 
 /** What `fanOutNext` names: a receiver to reach, an intent's snapshot to take, or the finished entries. */
 export type FanOutStep =
@@ -284,27 +322,80 @@ export interface PopulationPort<P, S, M> {
   readonly decodeCommand: (kind: string, json: JsonValue) => { readonly view: CommandView; readonly command: Wire };
   // The ingress, over deployment summaries.
   readonly deploymentSummary: (program: P) => Wire;
-  /** The canonical bytes of the program's longest element identifier, which bounds any element or start event it names. */
-  readonly identifierBytes: (program: P) => number;
-  /** The registered summary and its versions, or the kernel's refusal (`deployment.messageStartName`). */
-  readonly registerSummary: (registry: readonly Wire[], deploymentId: number, candidate: Wire, atMs: number) =>
-    { readonly summary: Wire; readonly key: string; readonly versions: readonly (readonly [string, number])[] } | { readonly refused: string };
-  readonly currentDeployments: (registry: readonly Wire[]) => readonly number[];
   /**
-   * A publication's refusal when `criteriaRefusal` refuses its criteria under the reading of any deployment in `registry`,
-   * decided once for the command before any receiver or start is sought (`Kernel.Population.Messages.publish`), else
-   * `null`: the receiver scan reads refused criteria as no match.
+   * The canonical bytes of the program's longest published identifier (`publishedWithinBound`), which bounds any
+   * element or start event it names.
    */
-  readonly publicationRefusal: (registry: readonly Wire[], command: Wire) => ResolutionParts | null;
+  readonly identifierBytes: (program: P) => number;
+  /**
+   * Whether every identifier and name the host publishes of the program is within its bound, else a deployment or start
+   * is refused `host.capacity.elementIdentifier`: an element's or boundary's, a sequence flow's, or a referenced
+   * Message's, Interface's, Operation's or Signal's identifier within `chainCapacity.elementIdentifierBytes` UTF-8 bytes,
+   * and a literal Message or Signal name or a published Signal namespace within the kernel's `nameWithinBound`
+   * characters (CIB-LIM-0142).
+   */
+  readonly publishedWithinBound: (program: P) => boolean;
+  /** The UTF-8 bytes an instance identity of the program may take at most (`Bounds.instanceIdentityBytes`, OD14). */
+  readonly identityBytes: (program: P) => number;
+  /**
+   * The compact registry of no deployment (`Kernel.Population.CompactRegistry`). The ingress keeps only a registry's
+   * readings, at most one per Message correlation reading; its key records live in the key shards (`population-keys.ts`).
+   */
+  readonly emptyRegistry: Wire;
+  /**
+   * The process keys and Message start names whose records a registration of the summary `candidate` reads: its root key
+   * and every key it contains, and its root Message start names
+   * (`Kernel.Laws.Population.Deploy.registerSummary_agrees`).
+   */
+  readonly registryReads: (candidate: Wire) => { readonly keys: readonly string[]; readonly names: readonly string[] };
+  /** The root process key of a registered summary, whose record a Timer start check reads. */
+  readonly summaryKey: (summary: Wire) => string;
+  /**
+   * The part of the compact registry the key records `records` hold, with the readings of `readings`: over records read
+   * for a registration's or a Timer start's keys and names, the kernel answers as over the whole registry
+   * (`Kernel.Laws.Population.Deploy.registerSummary_agrees`, `Kernel.Laws.Population.timerStartCheck_agrees`).
+   */
+  readonly projectedRegistry: (readings: Wire, records: readonly KeyRecord[]) => Wire;
+  /** The key records of a compact registry part, each key's count and current entry. */
+  readonly registryRecords: (registry: Wire) => readonly KeyRecord[];
+  /** `registry` holding only its readings. */
+  readonly readingsOf: (registry: Wire) => Wire;
+  /**
+   * The registered summary and its versions, or the kernel's refusal (`deployment.messageStartName`), over the part of
+   * the compact registry of the deployments registered before it that the registration reads (`registryReads`);
+   * `registry` is that part with the summary registered.
+   */
+  readonly registerSummary: (registry: Wire, deploymentId: number, candidate: Wire, atMs: number) =>
+    { readonly summary: Wire; readonly key: string; readonly versions: readonly (readonly [string, number])[]; readonly registry: Wire } |
+    { readonly refused: string };
+  /** The ordinal of the deployment current for `key`, `null` when none registered it. */
+  readonly currentOf: (registry: Wire, key: string) => number | null;
+  /**
+   * A publication's refusal when `publicationFormRefusal` refuses its form, or else `criteriaRefusal` its criteria under
+   * the reading of any registered deployment, decided once for the command before any receiver or start is sought
+   * (`Kernel.Population.Messages.publish`), else `null`: the receiver scan reads refused criteria as no match.
+   */
+  readonly publicationRefusal: (registry: Wire, command: Wire) => ResolutionParts | null;
   /**
    * A publication's refusal when `startCriteriaRefusal` refuses its criteria under the reading of `summary`, the
    * deployment of its sole start candidate, decided where it falls through to that start, else `null`.
    */
   readonly startRefusal: (summary: Wire, command: Wire) => ResolutionParts | null;
-  readonly timerStartCheck: (registry: readonly Wire[], deploymentId: number, startEvent: string, dueMs: number, atMs: number,
+  /** The kernel's verdict on a Timer start firing `deployment`'s `startEvent`, the deployment `null` when not registered. */
+  readonly timerStartCheck: (registry: Wire, deployment: Wire | null, startEvent: string, dueMs: number, atMs: number,
     consumed: boolean) => string | null;
   readonly startedInstanceId: (commandId: string, deploymentId: number, startEvent: string) => string;
   readonly timerInstanceId: (deploymentId: number, startEvent: string, dueMs: number) => string;
+  /**
+   * The next due instant of the registered deployment `summary`'s root Timer start strictly after `afterMs`, its first
+   * when `afterMs` is `null`, or `null` when it has none (`timerOccurrences`).
+   */
+  readonly nextTimerOccurrence: (summary: Wire, startEvent: string, afterMs: number | null) => number | null;
+  /**
+   * The position of the root Timer start `startEvent` among the registered deployment `summary`'s Timer starts, the one
+   * the kernel's check resolves (`timerStartCheck`), or `null` when it has none; the Timer start ledger names a start by it.
+   */
+  readonly timerStartIndex: (summary: Wire, startEvent: string) => number | null;
   readonly emissionStartedId: (emission: Wire, commandId: string, deploymentId: number, startEvent: string) => string;
   readonly linearize: (waiting: readonly (readonly [string, readonly Wire[]])[], starts: readonly (readonly [number, readonly Wire[]])[]) => readonly Wire[];
   readonly receiverView: (receiver: Wire) => ReceiverView;
@@ -326,6 +417,8 @@ export interface PopulationPort<P, S, M> {
   readonly machineOf: (wire: Wire) => M;
   /** The machine with no receiver left to spend, so its next step stops at its next receiver as at its bound. */
   readonly fanOutSpent: (machine: M) => M;
+  /** The receivers the fan-out may still reach before it stops at the next. */
+  readonly fanOutReach: (machine: M) => number;
   /**
    * The canonical bytes of the largest stop entry (`failed`, `unsupported`, `host.population.fanOutCapacity`) a receiver
    * renders to whose instance identifier and element or start event identifier take at most these canonical bytes.
@@ -339,8 +432,8 @@ export interface PopulationPort<P, S, M> {
   readonly skippedEntry: (target: Wire) => Wire;
   readonly failedEntry: (receiver: Wire, failure: Wire) => Wire;
   readonly startedEntry: (summary: Wire, instanceId: string, startEvent: string) => Wire;
-  /** `entries` with the stop of a fan-out the host's `budget` cut short coded as the host's capacity. */
-  readonly hostCapacityEntries: (entries: readonly Wire[], stopped: boolean, budget: number) => readonly Wire[];
+  /** `entries` with the stop of a fan-out the host's `budget` cut short coded as the host's `code`. */
+  readonly hostCapacityEntries: (entries: readonly Wire[], stopped: boolean, budget: number, code: string) => readonly Wire[];
   readonly renderResolution: (parts: ResolutionParts) => JsonValue;
   readonly renderEntries: (entries: readonly Wire[]) => JsonValue;
   /** The Message delivery of `command`, a publication, to `target` on `channel`. */

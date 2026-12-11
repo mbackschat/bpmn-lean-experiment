@@ -65,16 +65,26 @@ function recordingClient(failure: Error): { readonly client: Client; readonly id
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
-  scanPopulation: { population: longest, action: { kind: "scanMessage", chains: ["chain"], publication: {} } } as never,
+  scanPopulation: { population: longest, action: { kind: "scanMessage", lookup: { kind: "signal", address: {} }, publication: {} }, from: null } as never,
+  scanSnapshot: { population: longest, action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
+    variables: [], emitter: null, reach: 0 }, from: null, want: 1 } as never,
   deliverPopulation: { workflowId: "chain", deliveryId: canonicalJson(["populationDelivery", "command", longest, 1]), delivery: {} } as never,
   startPopulation: { population: longest, config: {}, deploymentId: 1, instanceId: longest, request: {} } as never,
   readPopulationIntents: { workflowId: "chain", commandId: longest },
   settlePopulationEmit: { workflowId: "chain", commandId: longest },
-  registerPopulation: { population: longest, registration: {} } as never,
+  registerPopulation: { population: longest, registration: { workflowId: "chain", processInstanceId: longest, deploymentId: 1, revision: 1,
+    addresses: { strings: [], body: [] } } },
   emitPopulation: { population: longest, reference: { workflowId: "chain", commandId: longest, count: 1, digest: "" }, handedBack: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", commandIds: ["command"] } },
-  startDeployment: { population: longest, deploymentId: 1, program: {} },
+  startDeployment: { population: longest, deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest } as never,
+  registerInShard: { population: longest, registration: { workflowId: longest }, admitsNew: true, keyRoom: 65_536 } as never,
+  readDeploymentRequest: { population: longest, deploymentRequestId: longest },
+  readDeployment: { population: longest, deploymentId: 1 },
+  readKeyShard: { population: longest, shard: 1_023, ask: { keys: [longest], names: [] } },
+  keyShardRoom: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] }, requests: [] } },
+  writeKeyShard: { population: longest, shard: 1_023, writes: { ordinal: 4_096, records: { keys: [], names: [] },
+    requests: [{ deploymentRequestId: longest, digest: longest, answer: { refused: "x" } }] } },
 };
 
 async function outcome(name: keyof PopulationActivities, client: Client): Promise<unknown> {

@@ -1,7 +1,10 @@
 /**
  * The population ingress's pure decisions ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)):
- * its deployment registry, chain registrations, command ledger and queue, consumed Timer start occurrences, and the
- * driver that runs one command or emitted hand-off at a time as a serialized fan-out.
+ * its deployment ordinals and the compact registry's readings, whose key and name records the key shards hold
+ * (`population-keys.ts`), the count of chain registrations its registry shards hold (`population-registry.ts`), its
+ * command ledger and queue, consumed Timer start occurrences, and the driver that runs one command or emitted hand-off
+ * at a time as a serialized fan-out. Every deployment's summary lives in its
+ * deployment Workflow and a request's answer in a registry shard, so the ingress grows with neither.
  *
  * The driver is a state machine over plain JSON, except the in-flight fan-out machine, which stays the binding's value
  * between actions (`IngressState`): `advance` takes the next queued item and runs every step that needs no
@@ -14,30 +17,91 @@
 import { leastRefusal } from "@bpmn-lean/kernel";
 
 import { canonicalJson } from "./canonical-json.js";
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
+import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
+import type { RegistryLookup, WaitAddress } from "./population-registry.js";
+import { scanReceivers } from "./population-scan.js";
+import {
+  consumeTimer, emptyTimerLedger, timerConsumed, timerLedgerEntries, withoutDeployments, type NextOccurrence, type TimerLedger,
+} from "./population-timers.js";
 import type {
-  CommandView, JsonValue, MessageScan, OccurrenceId, PopulationPort, WaitAddressView, ReachOutcome, ResolutionParts,
-  SelectorView, Wire,
+  CommandView, JsonValue, MessageScan, OccurrenceId, PopulationPort, ReachOutcome, ResolutionParts,
+  KeyRecord, SelectorView, Wire,
 } from "./port.js";
 
 /** Host restrictions of the ingress, each refused with a stable code, never a meaning of the construct. */
 export const populationCapacity = {
   receivers: 1_000,
   registrations: 8_192,
+  /**
+   * The address keys the registrations hold together, eight a chain at the registration count: a chain holds a key per
+   * distinct address of its open waits, which its state row bounds, about 414 in the cheapest wait measured (633 bytes of
+   * its 256 KiB state, 2026-12-09; a measurement that explains this figure, not a bound), so this, not the chain count,
+   * bounds what the registry shards hold (`registryCapacity.shards`).
+   */
+  addressKeys: 65_536,
   deployments: 4_096,
   ledger: 1_024,
   queue: 256,
   timerOccurrences: 4_096,
+  /**
+   * The UTF-8 bytes of a deployment request's identifier and digest, of each process key and of each root Message start
+   * name a deployment holds at most: the registry and key shards' records grow with them. A key and a name are as wide as
+   * CIB's columns (`ACT_RE_PROCDEF.KEY_` and `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255)), measured in bytes; an
+   * identifier as wide as CIB's deployment name (`ACT_RE_DEPLOYMENT.NAME_`); a digest is a SHA-256 in hex, as the engine
+   * forms it.
+   */
+  deploymentRequestIdBytes: 255,
+  deploymentDigestBytes: 64,
+  processKeyBytes: 255,
+  messageStartNameBytes: 255,
+  /**
+   * The distinct process keys (its root and every other process of its definitions) and root Message start names one
+   * deployment holds at most, each the least power of two at or above twice the most one model of the corpus, the
+   * retained scenarios and the external sources the corpus reads holds, and at least 4: 5 keys and 2 names among 3,849
+   * definitions (measured 2026-12-09, CIB-LIM-0141). They size the key shards (`keyShardCapacity.shards`).
+   */
+  deploymentKeys: 16,
+  deploymentMessageStarts: 4,
+  /**
+   * The keys whose current deployment subscribes one root Message start name at most. Where names address (the cibseven
+   * profiles, CIB-LIM-0028) a second key's subscription is refused anyway, so a name lists one key; where they do not, this
+   * bounds a name record (CIB-LIM-0141).
+   */
+  messageStartSubscribers: 64,
 } as const;
 
 export const queueFullCode = "host.population.queueFull";
+/**
+ * A command refused while emitted hand-offs wait for room the next drain frees: unlike `host.capacity.continuation`,
+ * which every retry meets again, it ends as the hand-offs are taken (#142).
+ */
+export const handOffsWaitingCode = "host.population.handOffsWaiting";
+/** The refusals before acceptance that a drain ends, so a caller retries them as it retries transport. */
+export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode]);
 export const registrationCapacityCode = "host.population.registrationCapacity";
 export const deploymentCapacityCode = "host.population.deploymentCapacity";
 export const fanOutCapacityCode = "host.population.fanOutCapacity";
+/**
+ * A scan whose next page the ingress's Run could not record within its Event History budget, even when it rolled over
+ * first where it could carry the item (`population-history.ts`, CIB-LIM-0158): refused before any receiver, or, at a
+ * cascade's snapshot, the cascade's stop.
+ */
+export const historyBudgetCode = "host.population.historyBudget";
 export const timerLedgerCapacityCode = "host.population.timerLedgerCapacity";
+/** A deployment request whose identifier, digest, a process key or a root Message start name passes its byte bound. */
+export const deploymentRequestIdBoundCode = "host.population.deploymentRequestIdBound";
+export const deploymentDigestBoundCode = "host.population.deploymentDigestBound";
+export const processKeyBoundCode = "host.population.processKeyBound";
+export const messageStartNameBoundCode = "host.population.messageStartNameBound";
+/** A deployment with more process keys or root Message start names than `populationCapacity` admits (CIB-LIM-0141). */
+export const deploymentKeysBoundCode = "host.population.deploymentKeysBound";
+export const deploymentMessageStartsBoundCode = "host.population.deploymentMessageStartsBound";
+/** A deployment that would make a root Message start name's subscribers pass `populationCapacity.messageStartSubscribers`. */
+export const messageStartSubscribersBoundCode = "host.population.messageStartSubscribersBound";
 /** A deployment request identifier registered again with another definition digest. */
 export const deploymentRequestConflictCode = "host.population.deploymentRequestConflict";
 /** The code a delivery to a chain that no longer exists fails with. */
@@ -47,23 +111,27 @@ export const chainGoneCode = "workflow-closed";
  * identity): the start is refused, never attached to the other chain or waited on.
  */
 export const instanceIdentityInUseCode = "host.population.instanceIdentityInUse";
+/**
+ * A population start or a chain registration naming an instance identity longer than the population's identity bound,
+ * the largest `Bounds.instanceIdentityBytes` of its deployments (OD14): the fan-out's stop reserve holds an identity of
+ * that bound at most (`stopRoom`).
+ */
+export const instanceIdentityBoundCode = "host.population.instanceIdentityBound";
 /** A caller's chain configuration differs from the one its population's ingress runs with. */
 export const configurationConflictCode = "host.population.configurationConflict";
 
-/** A registered deployment, or a refused one (`summary` null), which still took its deploy ordinal. */
-export interface RegistryEntry {
-  readonly deploymentRequestId: string;
-  readonly digest: string;
-  readonly deploymentId: number;
-  readonly answer: DeploymentAnswer;
-  readonly key: string | null;
-  readonly summary: Wire | null;
-  /** The canonical bytes of its program's longest element identifier (`PopulationPort.identifierBytes`), 0 if refused. */
-  readonly identifierBytes: number;
-}
+/**
+ * A deployment to register: its summary, the bytes of its longest identifier and its identity bound, or the refusal of
+ * its admission.
+ */
+export type DeploymentCandidate =
+  | { readonly summary: Wire; readonly identifierBytes: number; readonly identityBytes: number }
+  | { readonly refused: string };
 
-/** A deployment to register: its summary and the bytes of its longest identifier, or the refusal of its admission. */
-export type DeploymentCandidate = { readonly summary: Wire; readonly identifierBytes: number } | { readonly refused: string };
+/** The candidate a program admission accepted registers as. */
+export function deploymentCandidate<P, S, M>(port: PopulationPort<P, S, M>, program: P): DeploymentCandidate {
+  return { summary: port.deploymentSummary(program), identifierBytes: port.identifierBytes(program), identityBytes: port.identityBytes(program) };
+}
 
 /** A registered deployment's ordinal, each key's version and its deploy time, the origin of its Timer starts. */
 export type DeploymentAnswer =
@@ -76,7 +144,7 @@ export interface ChainRegistration {
   readonly processInstanceId: string;
   readonly deploymentId: number;
   readonly revision: number;
-  readonly addresses: readonly WaitAddressView[];
+  readonly addresses: readonly WaitAddress[];
 }
 
 /** The Signals one committed input of a chain left, which the ingress reads from the chain when it reaches them. */
@@ -112,9 +180,11 @@ export type Settled =
   | { readonly kind: "command"; readonly commandId: string; readonly digest: string; readonly answer: CommandAnswer }
   | { readonly kind: "emit"; readonly workflowId: string; readonly commandId: string; readonly entries: JsonValue };
 
+/** The occurrence a Timer start firing consumes once its instance starts: `start` is `startEvent`'s ledger position. */
 export interface ConsumedTimer {
   readonly deploymentId: number;
   readonly startEvent: string;
+  readonly start: number;
   readonly dueMs: number;
 }
 
@@ -132,11 +202,20 @@ export type Phase<M> =
   | { readonly kind: "messageDeliver"; readonly workflowId: string; readonly target: Wire; readonly channel: Wire }
   | { readonly kind: "broadcastScan" }
   | { readonly kind: "conditionsScan"; readonly deployments: readonly number[] }
+  /** A Timer start of a registered deployment, whose summary the check reads from the deployment's Workflow. */
+  | { readonly kind: "timerDeployment" }
+  /** Then the record of that summary's key, whose current deployment the check reads. */
+  | { readonly kind: "timerRegistry"; readonly key: string }
+  /** A command's process key selector, whose current deployment the key's record names. */
+  | { readonly kind: "selectorRegistry"; readonly key: string }
   | { readonly kind: "rootStart"; readonly deploymentId: number; readonly startEvent: string; readonly instanceId: string;
       readonly request: Wire; readonly consumes: ConsumedTimer | null }
   | { readonly kind: "fanOut"; readonly machine: M; readonly budget: number; readonly finish: Finish; readonly answer: AnswerBytes;
-      /** Spent by its answer's bytes: its stop is the host's (`fanOutCapacityCode`) whatever `budget` is. */
-      readonly spent: boolean };
+      /**
+       * The host code its stop records once a host bound spent it, whatever `budget` is: `fanOutCapacityCode` by its
+       * answer's bytes, `historyBudgetCode` at a snapshot its Run's history could not hold; `null` while only `budget` does.
+       */
+      readonly stop: string | null };
 
 
 /** The item being run: its command decoded, its ordinal, the receivers' chains learned so far and its reach count. */
@@ -150,6 +229,10 @@ export interface InFlight<M> {
   /** The chain of each snapshot receiver not yet reached, by occurrence key; a reached receiver's route is dropped. */
   readonly routes: readonly (readonly [string, string])[];
   readonly reached: number;
+  /** The summaries of deployments the item read from their deployment Workflows, by deploy ordinal. */
+  readonly summaries: readonly (readonly [number, Wire])[];
+  /** The current deployment the command's process key selector named when its record was read, `null` for none. */
+  readonly named: number | null;
 }
 
 /**
@@ -162,11 +245,30 @@ export interface IngressState<M> {
   readonly ordinal: number;
   /** The ordinal of the last deployment, refused ones included. */
   readonly deployments: number;
-  readonly registry: readonly RegistryEntry[];
-  readonly registrations: readonly ChainRegistration[];
+  /** The ordinals refused deployments took, ascending. */
+  readonly refused: readonly number[];
+  /**
+   * The current deployments' ordinals, in deploy order. With `refused` it holds at most one number per deployment
+   * ordinal (`populationCapacity.deployments`), whatever the keys' lengths.
+   */
+  readonly currentIds: readonly number[];
+  /**
+   * The compact registry's readings (`PopulationPort.readingsOf`), at most one per Message correlation reading, `null`
+   * before the first deployment; its key and name records live in the key shards (`population-keys.ts`).
+   */
+  readonly readings: Wire | null;
+  /** The largest instance identity bound and element identifier of the registered programs (`stopRoom`). */
+  readonly identityBytes: number;
+  readonly identifierBytes: number;
+  /**
+   * Each registry shard's latest count of registrations, by shard, which together are counted against
+   * `populationCapacity.registrations` (`registeredChains`).
+   */
+  readonly registered: readonly ShardCount[];
   readonly ledger: readonly Settled[];
   readonly queue: readonly Queued[];
-  readonly timers: readonly ConsumedTimer[];
+  /** The consumed Timer start occurrences of current deployments, as watermarks (`population-timers.ts`). */
+  readonly timers: TimerLedger;
   readonly tickets: number;
   /**
    * Answers not yet read by the Update that waits for them, by ticket. Only a waiting Update's item has a ticket, so
@@ -177,16 +279,33 @@ export interface IngressState<M> {
 }
 
 export const emptyIngress: IngressState<never> = {
-  ordinal: 0, deployments: 0, registry: [], registrations: [], ledger: [], queue: [], timers: [], tickets: 0, answers: [], current: null,
+  ordinal: 0, deployments: 0, refused: [], currentIds: [], readings: null, identityBytes: 0, identifierBytes: 0, registered: [], ledger: [], queue: [],
+  timers: emptyTimerLedger, tickets: 0, answers: [], current: null,
 };
 
-/** What the driver needs answered: a read from or an input to one chain, a scan, or a start. */
+/**
+ * What the driver needs answered: a read from or an input to one chain, a scan of the chains the registry shards find
+ * by `lookup` or of deployments, a deployment's summary, or a start.
+ */
 export type Action =
   | { readonly kind: "readIntents"; readonly workflowId: string; readonly commandId: string }
   | { readonly kind: "settleEmit"; readonly workflowId: string; readonly commandId: string }
-  | { readonly kind: "scanSignal"; readonly chains: readonly string[]; readonly deployments: readonly number[];
+  /**
+   * A broadcast's scan, refused past the receivers one command may reach, so it may stop once it passes them (`scanPages`),
+   * as a Conditional evaluation's may.
+   */
+  | { readonly kind: "scanSignal"; readonly lookup: RegistryLookup; readonly deployments: readonly number[];
       readonly address: Wire; readonly variables: Wire; readonly emitter: string | null }
-  | { readonly kind: "scanMessage"; readonly chains: readonly string[]; readonly publication: Wire }
+  /**
+   * A cascade's snapshot, read in the kernel's order only until it holds one receiver more than `reach`, the cascade's
+   * remaining reach (`population-snapshot.ts`).
+   */
+  | { readonly kind: "scanSnapshot"; readonly lookup: RegistryLookup; readonly deployments: readonly number[];
+      readonly address: Wire; readonly variables: Wire; readonly emitter: string | null; readonly reach: number }
+  | { readonly kind: "scanMessage"; readonly lookup: RegistryLookup; readonly publication: Wire }
+  | { readonly kind: "readDeployment"; readonly deploymentId: number }
+  /** The key shards' records of `ask`; deployments write them, so the read waits for none to be under way. */
+  | { readonly kind: "readRegistry"; readonly ask: RegistryAsk }
   | { readonly kind: "scanMessageStarts"; readonly deployments: readonly number[]; readonly message: Wire }
   | { readonly kind: "scanConditionalStarts"; readonly deployments: readonly number[] }
   | { readonly kind: "deliver"; readonly workflowId: string; readonly deliveryId: string; readonly delivery: Wire }
@@ -200,10 +319,12 @@ export interface ChainSignals {
   readonly refusesVariables: boolean;
 }
 
+/** A deployment's Signal start receivers, with its registered summary when it has any, which a start reads. */
 export interface DeploymentSignals {
   readonly deploymentId: number;
   readonly receivers: readonly Wire[];
   readonly refusesVariables: boolean;
+  readonly summary: Wire | null;
 }
 
 /**
@@ -215,92 +336,248 @@ export type ReachAnswer = ReachOutcome | { readonly kind: "gone" } | { readonly 
 export type Answer =
   | { readonly kind: "intents"; readonly instanceId: string | null; readonly intents: readonly Wire[] }
   | { readonly kind: "settled" }
-  | { readonly kind: "signalScan"; readonly chains: readonly ChainSignals[]; readonly starts: readonly DeploymentSignals[] }
+  | SignalScan
   | { readonly kind: "messageScan"; readonly chains: readonly { readonly workflowId: string; readonly scan: MessageScan }[] }
-  | { readonly kind: "messageStarts"; readonly starts: readonly { readonly deploymentId: number; readonly candidates: readonly (readonly [string, Wire])[] }[] }
+  | { readonly kind: "messageStarts"; readonly starts: readonly { readonly deploymentId: number; readonly summary: Wire;
+      readonly candidates: readonly (readonly [string, Wire])[] }[] }
   /** Each deployment's root Conditional starts by public identifier, in the order the action named the deployments. */
-  | { readonly kind: "conditionalStarts"; readonly starts: readonly { readonly deploymentId: number; readonly startEvents: readonly string[] }[] }
-  | { readonly kind: "reached"; readonly outcome: ReachAnswer };
+  | { readonly kind: "conditionalStarts"; readonly starts: readonly { readonly deploymentId: number; readonly summary: Wire;
+      readonly startEvents: readonly string[] }[] }
+  /** A deployment's registered summary, which its Workflow holds; `null` for none. */
+  | { readonly kind: "deployment"; readonly summary: Wire | null }
+  | { readonly kind: "registry"; readonly records: RegistryRecords }
+  | { readonly kind: "reached"; readonly outcome: ReachAnswer }
+  /**
+   * A scan the Run's Event History budget cut short; `least`, at a cascade's snapshot only, holds the snapshot's least
+   * chain or, without one, its least deployment, so it linearizes to the receiver the cascade would reach first.
+   */
+  | { readonly kind: "historyBudget"; readonly least: SignalScan | null };
 
-// Registry and registrations.
-
-function summaries<M>(state: IngressState<M>): Wire[] {
-  return state.registry.flatMap((entry) => entry.summary === null ? [] : [entry.summary]);
+export interface SignalScan {
+  readonly kind: "signalScan";
+  readonly chains: readonly ChainSignals[];
+  readonly starts: readonly DeploymentSignals[];
 }
 
-function registeredEntry<M>(state: IngressState<M>, deploymentId: number): RegistryEntry | undefined {
-  return state.registry.find((entry) => entry.deploymentId === deploymentId && entry.summary !== null);
+// Deployments and registrations.
+
+function readingsOf<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): Wire {
+  return state.readings ?? port.emptyRegistry;
+}
+
+/** Whether `deploymentId` is a registered deployment: an ordinal taken that no refusal took. */
+function isRegistered<M>(state: IngressState<M>, deploymentId: number): boolean {
+  return Number.isInteger(deploymentId) && deploymentId >= 1 && deploymentId <= state.deployments && !state.refused.includes(deploymentId);
 }
 
 /**
- * Register a deployment `candidate` (its kernel summary) under the caller's request identifier at `atMs`: the next deploy
- * ordinal and each key's version, or the kernel's refusal, which also takes its ordinal, as does a candidate admission
- * already refused (population contract §2.3). The same request again answers
- * as before. A registered deployment supersedes its key's earlier deployments, so their consumed Timer start
- * occurrences can never decide a verdict again and leave the ledger.
+ * The registered summary of `deploymentId` the item in flight read from its deployment Workflow, `null` when it read
+ * none: the compact registry keeps only each current deployment's entry.
  */
+function summaryOf<M>(state: IngressState<M>, deploymentId: number): Wire | null {
+  return state.current?.summaries.find(([held]) => held === deploymentId)?.[1] ?? null;
+}
+
+function requireSummary<M>(state: IngressState<M>, deploymentId: number): Wire {
+  const summary = summaryOf(state, deploymentId);
+  if (summary === null) throw new TypeError(`deployment ${String(deploymentId)} is not registered`);
+  return summary;
+}
+
+/**
+ * The deployment request `deploymentRequestId` registered as: `state` with its ordinal taken, its answer, the record its
+ * registry shard keeps (`null` when it took no ordinal or answered before), the registered summary its deployment
+ * Workflow holds and the key and name records it changes (each `null` unless it registered).
+ */
+/** `writes` are the records the request leaves, its own record among them, `null` when it leaves none. */
+export interface DeploymentRegistration<M> {
+  readonly state: IngressState<M>;
+  readonly answer: DeploymentAnswer;
+  readonly summary: Wire | null;
+  readonly writes: KeyWrites | null;
+}
+
+/**
+ * Register a deployment `candidate` (its kernel summary) under the caller's request identifier at `atMs`, over `read`,
+ * the key shards' records of what the registration reads (`registryAskNext`): the next deploy ordinal and each key's
+ * version, or the kernel's refusal, which also takes its ordinal, as does a candidate admission already refused
+ * (population contract §2.3). The request's shard decides it then (`requestAnswered`). A registered deployment
+ * supersedes its key's current one, whose consumed Timer start occurrences can never decide a verdict again and leave
+ * the ledger.
+ */
+/** The code of the first byte bound a deployment request passes (`populationCapacity`), `null` for none. */
+function boundRefusal<P, S, M>(port: PopulationPort<P, S, M>, deploymentRequestId: string, digest: string,
+  candidate: DeploymentCandidate): string | null {
+  if (utf8Bytes(deploymentRequestId) > populationCapacity.deploymentRequestIdBytes) return deploymentRequestIdBoundCode;
+  if (utf8Bytes(digest) > populationCapacity.deploymentDigestBytes) return deploymentDigestBoundCode;
+  if (!("summary" in candidate)) return null;
+  const { keys, names } = port.registryReads(candidate.summary);
+  if (keys.length > populationCapacity.deploymentKeys) return deploymentKeysBoundCode;
+  if (names.length > populationCapacity.deploymentMessageStarts) return deploymentMessageStartsBoundCode;
+  if (keys.some((key) => utf8Bytes(key) > populationCapacity.processKeyBytes)) return processKeyBoundCode;
+  if (names.some((name) => utf8Bytes(name) > populationCapacity.messageStartNameBytes)) return messageStartNameBoundCode;
+  return null;
+}
+
 export function registerDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>,
-  deploymentRequestId: string, digest: string, candidate: DeploymentCandidate,
-  atMs: number): readonly [IngressState<M>, DeploymentAnswer] {
-  const known = state.registry.find((entry) => entry.deploymentRequestId === deploymentRequestId);
-  if (known !== undefined) return [state, known.digest === digest ? known.answer : { refused: deploymentRequestConflictCode }];
-  if (state.registry.length >= populationCapacity.deployments) return [state, { refused: deploymentCapacityCode }];
-  const [next, answer] = withDeployment(port, state, deploymentRequestId, digest, candidate, atMs);
-  const fitted = admittedAtRest(frame, next);
-  return fitted === null ? [state, { refused: ingressContinuationCode }] : [fitted, answer];
+  read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number): DeploymentRegistration<M> {
+  const proposed = proposedDeployment(port, state, read, deploymentRequestId, digest, candidate, atMs);
+  const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, summary: null, writes: null });
+  if ("refused" in proposed) return unchanged(proposed);
+  const fitted = admittedAtRest(frame, proposed.state);
+  return fitted === null ? unchanged({ refused: ingressContinuationCode }) : { ...proposed, state: fitted };
+}
+
+/**
+ * The records a deployment request leaves if the ingress takes it, `null` if its own bounds refuse it. They follow from
+ * the deployments the ingress holds, never from its room at rest, which other inputs change while the request waits on
+ * the key shards: so the room the shards measure for them (`keyShardRoom`) is the room the writes it applies need,
+ * whichever evaluation applies them. Deployments are serialized, so the deployments it holds do not change meanwhile.
+ */
+export function deploymentWrites<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, read: RegistryRecords,
+  deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number): KeyWrites | null {
+  const proposed = proposedDeployment(port, state, read, deploymentRequestId, digest, candidate, atMs);
+  return "refused" in proposed ? null : proposed.writes;
+}
+
+function proposedDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, read: RegistryRecords,
+  deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number):
+  (DeploymentRegistration<M> & { readonly writes: KeyWrites }) | { readonly refused: string } {
+  const bound = boundRefusal(port, deploymentRequestId, digest, candidate);
+  if (bound !== null) return { refused: bound };
+  if (state.deployments >= populationCapacity.deployments) return { refused: deploymentCapacityCode };
+  const [next, answer, summary, records] = withDeployment(port, state, read, candidate, atMs);
+  if (records.names.some((record) => record.keys.length > populationCapacity.messageStartSubscribers)) {
+    return { refused: messageStartSubscribersBoundCode };
+  }
+  return { state: next, answer, summary, writes: { ordinal: next.deployments, records, requests: [{ deploymentRequestId, digest, answer }] } };
+}
+
+/**
+ * `registration` as the key shards decide it: `known`, the record the request's shard holds, answers again, another
+ * digest is a conflict (population contract §2.3); `room`, the refusal a key shard would give the records the request
+ * leaves (`keyShardRoom`), refuses it before it takes an ordinal. Either leaves `state` as it was.
+ */
+export function requestAnswered<M>(state: IngressState<M>, digest: string, registration: DeploymentRegistration<M>,
+  known: DeploymentRequestRecord | null, room: string | null): DeploymentRegistration<M> {
+  const unchanged = (answer: DeploymentAnswer): DeploymentRegistration<M> => ({ state, answer, summary: null, writes: null });
+  if (known !== null) return unchanged(known.digest === digest ? known.answer : { refused: deploymentRequestConflictCode });
+  return registration.writes !== null && room !== null ? unchanged({ refused: room }) : registration;
 }
 
 /**
  * A deployment request evaluated again once its Workflow started under ordinal `started`, since the ingress took other
  * inputs meanwhile; `admits` is the rollover's own test (`rollingAdmits`). A request it no longer takes is refused and
- * still consumes `started`: that Workflow holds this program, and a later request under the ordinal would find it
- * (`USE_EXISTING`). The consumed ordinal grows the state at rest by at most one digit, which the item in flight absorbs
- * as it absorbs its own ordinal's (`restingIngressBytes`).
+ * still consumes `started`, recording nothing, so it may be made again: that Workflow holds this program, and a later
+ * request under the ordinal would find it (`USE_EXISTING`). The consumed ordinal grows the state at rest by at most one
+ * digit, which the item in flight absorbs as it absorbs its own ordinal's (`restingIngressBytes`).
  */
 export function startedDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>,
-  deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number, started: number,
-  admits: (candidate: IngressState<M>) => boolean): readonly [IngressState<M>, DeploymentAnswer] {
-  const [next, answer] = registerDeployment(port, frame, state, deploymentRequestId, digest, candidate, atMs);
-  if (next !== state && admits(next)) return [next, answer];
-  const consumed = { ...state, deployments: started };
-  return [admittedAtRest(frame, consumed) ?? consumed, { refused: ingressContinuationCode }];
+  read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number, started: number,
+  admits: (candidate: IngressState<M>) => boolean): DeploymentRegistration<M> {
+  const registered = registerDeployment(port, frame, state, read, deploymentRequestId, digest, candidate, atMs);
+  if (registered.state !== state && admits(registered.state)) return registered;
+  const consumed = { ...state, deployments: started, refused: [...state.refused, started] };
+  return { state: admittedAtRest(frame, consumed) ?? consumed, answer: { refused: ingressContinuationCode }, summary: null, writes: null };
 }
 
-function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, deploymentRequestId: string, digest: string,
-  candidate: DeploymentCandidate, atMs: number): readonly [IngressState<M>, DeploymentAnswer] {
+function withDeployment<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, read: RegistryRecords,
+  candidate: DeploymentCandidate, atMs: number): readonly [IngressState<M>, DeploymentAnswer, Wire | null, RegistryRecords] {
   const deploymentId = state.deployments + 1;
-  const outcome = "refused" in candidate ? candidate : port.registerSummary(summaries(state), deploymentId, candidate.summary, atMs);
-  const base = { deploymentRequestId, digest, deploymentId };
-  if ("refused" in outcome) {
-    const answer = { refused: outcome.refused };
-    return [{ ...state, deployments: deploymentId, registry: [...state.registry, { ...base, answer, key: null, summary: null, identifierBytes: 0 }] }, answer];
-  }
+  const refusedAt = (refusal: string): readonly [IngressState<M>, DeploymentAnswer, null, RegistryRecords] =>
+    [{ ...state, deployments: deploymentId, refused: [...state.refused, deploymentId] }, { refused: refusal }, null, noRecords];
+  if ("refused" in candidate) return refusedAt(candidate.refused);
+  // The part of the compact registry the records hold answers as the whole registry
+  // (`Kernel.Laws.Population.Deploy.registerSummary_agrees`).
+  const registry = port.projectedRegistry(readingsOf(port, state), read.keys);
+  const outcome = port.registerSummary(registry, deploymentId, candidate.summary, atMs);
+  if ("refused" in outcome) return refusedAt(outcome.refused);
   const answer = { deploymentId, versions: outcome.versions, deployedAtMs: atMs };
-  const superseded = new Set(state.registry.filter((entry) => entry.key === outcome.key).map((entry) => entry.deploymentId));
+  const superseded = port.currentOf(registry, outcome.key);
   return [{
     ...state,
     deployments: deploymentId,
-    registry: [...state.registry, { ...base, answer, key: outcome.key, summary: outcome.summary, identifierBytes: "refused" in candidate ? 0 : candidate.identifierBytes }],
-    timers: state.timers.filter((timer) => !superseded.has(timer.deploymentId)),
-  }, answer];
+    currentIds: [...state.currentIds.filter((held) => held !== superseded), deploymentId],
+    readings: port.readingsOf(outcome.registry),
+    identityBytes: Math.max(state.identityBytes, candidate.identityBytes),
+    identifierBytes: Math.max(state.identifierBytes, candidate.identifierBytes),
+    timers: superseded === null ? state.timers : withoutDeployments(state.timers, new Set([superseded])),
+  }, answer, outcome.summary, registryWrites(read, port.registryRecords(outcome.registry), outcome.key)];
+}
+
+/** The deploy ordinals of the registered deployments, in deploy order; a refused request holds an ordinal but no deployment. */
+export function registeredDeploymentIds<M>(state: IngressState<M>): readonly number[] {
+  return Array.from({ length: state.deployments }, (_, index) => index + 1).filter((deploymentId) => !state.refused.includes(deploymentId));
 }
 
 /**
- * `state` with a chain's registration: a later or equal revision replaces the chain's, no addresses removes it, and a
- * chain beyond the capacity is refused with `registrationCapacity`, one the ingress could no longer carry with
- * `host.capacity.continuation`.
+ * The refusal of a chain's registration before its shard is asked: an identity past the population's identity bound
+ * (`instanceIdentityBoundCode`). A registration that removes the chain is never refused.
  */
-export function register<M>(frame: IngressFrame, state: IngressState<M>, registration: ChainRegistration): readonly [IngressState<M>, string | null] {
-  const held = state.registrations.find((entry) => entry.workflowId === registration.workflowId);
-  if (held !== undefined && held.revision > registration.revision) return [state, null];
-  const others = state.registrations.filter((entry) => entry.workflowId !== registration.workflowId);
-  if (registration.addresses.length === 0) return [{ ...state, registrations: others }, null];
-  if (held === undefined && others.length >= populationCapacity.registrations) return [state, registrationCapacityCode];
-  const next = { ...state, registrations: [...others, registration] };
-  // A chain re-registers at every commit; one that does not grow cannot take the ingress past the bound.
-  if (held !== undefined && canonicalBytes(registration) <= canonicalBytes(held)) return [next, null];
-  const fitted = admittedAtRest(frame, next);
-  return fitted === null ? [state, ingressContinuationCode] : [fitted, null];
+export function registrationRefusal<M>(state: IngressState<M>, registration: { readonly processInstanceId: string; readonly addresses: readonly unknown[] }): string | null {
+  if (registration.addresses.length === 0) return null;
+  return utf8Bytes(registration.processInstanceId) > state.identityBytes ? instanceIdentityBoundCode : null;
+}
+
+/**
+ * Whether a registration that may add a chain is admitted against the population's count, with `pending` registrations
+ * still at their shards; a shard refuses only a new chain that is not admitted (`registrationCapacityCode`), so an
+ * update or a removal is never refused by the count.
+ */
+export function admitsNewRegistration<M>(state: IngressState<M>, pending: number): boolean {
+  return registeredChains(state) + pending < populationCapacity.registrations;
+}
+
+/**
+ * The address keys a registration may add, with registrations holding `pendingKeys` keys still at their shards, each
+ * counted whole since its shard decides how many it adds; a shard refuses a registration adding more
+ * (`addressKeyCapacityCode`), so a removal or a registration holding fewer keys is never refused by the count.
+ */
+export function addressKeyRoom<M>(state: IngressState<M>, pendingKeys: number): number {
+  return populationCapacity.addressKeys - registeredAddressKeys(state) - pendingKeys;
+}
+
+/** Registrations at their shards: how many, and the address keys they hold together. */
+export interface PendingRegistrations {
+  readonly registrations: number;
+  readonly keys: number;
+}
+
+/**
+ * Whether a registration holding `keys` address keys goes to its shard now, beside the `pending` ones at theirs. Alone it
+ * always does, and its shard decides by both counts exactly; beside others only while the chain count takes one more and
+ * the key room left holds all its keys, so concurrent registrations never pass either count.
+ */
+export function registrationProceeds<M>(state: IngressState<M>, pending: PendingRegistrations, keys: number): boolean {
+  return pending.registrations === 0 ||
+    (admitsNewRegistration(state, pending.registrations) && addressKeyRoom(state, pending.keys) >= keys);
+}
+
+/** The address keys the registry shards hold. */
+export function registeredAddressKeys<M>(state: IngressState<M>): number {
+  return state.registered.reduce((sum, shard) => sum + shard.keys, 0);
+}
+
+/** A registry shard's count of registrations and of the address keys they hold, at its `version`. */
+export interface ShardCount {
+  readonly count: number;
+  readonly keys: number;
+  readonly version: number;
+}
+
+/** The chain registrations the registry shards hold. */
+export function registeredChains<M>(state: IngressState<M>): number {
+  return state.registered.reduce((sum, shard) => sum + shard.count, 0);
+}
+
+/** `state` with shard `shard`'s count, unless the ingress already holds a later one. */
+export function withRegistered<M>(state: IngressState<M>, shard: number, outcome: ShardCount): IngressState<M> {
+  const held = state.registered[shard];
+  if (held !== undefined && held.version >= outcome.version) return state;
+  const registered = Array.from({ length: Math.max(state.registered.length, shard + 1) },
+    (_, index) => state.registered[index] ?? { count: 0, keys: 0, version: 0 });
+  registered[shard] = { count: outcome.count, keys: outcome.keys, version: outcome.version };
+  return { ...state, registered };
 }
 
 // Queue and ledger.
@@ -311,13 +588,14 @@ export type Enqueued<M> = { readonly state: IngressState<M>; readonly ticket: nu
 /**
  * Accept a command for the queue, or refuse it before acceptance: a command beyond the stimulus bound, a full queue,
  * or one the ingress could no longer carry across Continue-As-New. While emitted hand-offs wait (`waiting`, see
- * `enqueueEmit`) every command is refused that way: the room that frees is theirs first, in arrival order.
+ * `enqueueEmit`) every command is refused with `handOffsWaitingCode`: the room that frees is theirs first, in arrival
+ * order.
  */
 export function enqueueCommand<M>(frame: IngressFrame, state: IngressState<M>, commandId: string, commandKind: string, command: JsonValue,
   digest: string, waiting: readonly EmitReference[]): Enqueued<M> {
   const refusal = commandRefusal(state, command);
   if (refusal !== null) return { refused: refusal };
-  if (waiting.length > 0) return { refused: ingressContinuationCode };
+  if (waiting.length > 0) return { refused: handOffsWaitingCode };
   const ticket = state.tickets + 1;
   const fitted = admittedAtRest(frame,
     { ...state, tickets: ticket, queue: [...state.queue, { kind: "command", ticket, commandId, commandKind, command, digest }] });
@@ -380,16 +658,6 @@ export function admitWaiting<M>(frame: IngressFrame, state: IngressState<M>, wai
   return { state: admitted, taken: waiting.slice(0, count), waiting: waiting.slice(count) };
 }
 
-/** The answer a registered or refused deployment request received, `null` for a request never registered. */
-export function deploymentOf<M>(state: IngressState<M>, deploymentRequestId: string): DeploymentAnswer | null {
-  return state.registry.find((entry) => entry.deploymentRequestId === deploymentRequestId)?.answer ?? null;
-}
-
-/** The deploy ordinals of the registered deployments, in deploy order; a refused request holds an ordinal but no deployment. */
-export function registeredDeploymentIds<M>(state: IngressState<M>): readonly number[] {
-  return state.registry.flatMap((entry) => entry.summary === null ? [] : [entry.deploymentId]);
-}
-
 /**
  * The refusal of a caller whose chain configuration differs from the one the ingress was started with: the chains the
  * ingress starts never run under a configuration their caller did not give.
@@ -431,6 +699,24 @@ function startFailure<P, S, M>(port: PopulationPort<P, S, M>, outcome: Exclude<R
   }
 }
 
+/** The failure a population start of `instanceId` records when the identity is past the population's bound, else null. */
+function identityFailure<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, instanceId: string): Wire | null {
+  return utf8Bytes(instanceId) > state.identityBytes ? port.capacityFailure(instanceIdentityBoundCode) : null;
+}
+
+/** `state` with the summaries among `read` the item in flight does not hold yet, kept for it. */
+function withSummaries<M>(state: IngressState<M>, read: readonly (readonly [number, Wire | null])[]): IngressState<M> {
+  const current = inFlight(state);
+  const added = read.flatMap(([deploymentId, summary]) =>
+    summary === null || current.summaries.some(([held]) => held === deploymentId) ? [] : [[deploymentId, summary] as const]);
+  return added.length === 0 ? state : { ...state, current: { ...current, summaries: [...current.summaries, ...added] } };
+}
+
+/** `state` with the summaries a Signal scan read for the deployments whose starts it reaches. */
+function withSignalSummaries<M>(state: IngressState<M>, answer: Extract<Answer, { kind: "signalScan" }>): IngressState<M> {
+  return withSummaries(state, answer.starts.map((start) => [start.deploymentId, start.summary] as const));
+}
+
 function inFlight<M>(state: IngressState<M>): InFlight<M> {
   if (state.current === null) throw new TypeError("no population item is in flight");
   return state.current;
@@ -440,8 +726,11 @@ function withPhase<M>(state: IngressState<M>, phase: Phase<M>, extra: Partial<Pi
   return { ...state, current: { ...inFlight(state), ...extra, phase } };
 }
 
+/** An occurrence's key, its role only when it names one, so an instance's key keeps its bytes. */
 function occurrenceKey(occurrence: OccurrenceId): string {
-  return canonicalJson([occurrence.processInstanceId, occurrence.elementId, occurrence.activation]);
+  return canonicalJson([
+    occurrence.processInstanceId, occurrence.elementId, occurrence.activation, ...(occurrence.role === undefined ? [] : [occurrence.role]),
+  ]);
 }
 
 /** Settle the command in flight with `parts`; `chain` is the chain a Message delivery reached. */
@@ -459,13 +748,25 @@ function rejected<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
   return resolve(port, state, { kind: "rejected", code });
 }
 
-/** The deployments a selector names: one, none (`definition-not-deployed`) or, without one, every current deployment. */
-function scope<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, selector: SelectorView | null): readonly number[] | null {
-  const current = port.currentDeployments(summaries(state));
-  if (selector === null) return current;
-  if ("deploymentId" in selector) return registeredEntry(state, selector.deploymentId) === undefined ? null : [selector.deploymentId];
-  const named = current.filter((deploymentId) => registeredEntry(state, deploymentId)?.key === selector.processKey);
-  return named.length === 0 ? null : named;
+/**
+ * The deployments a selector names: one, none (`definition-not-deployed`) or, without one, every current deployment. A
+ * process key names the deployment its record named when the command read it (`selectorRegistry`).
+ */
+function scope<M>(state: IngressState<M>, selector: SelectorView | null): readonly number[] | null {
+  if (selector === null) return state.currentIds;
+  if ("deploymentId" in selector) return isRegistered(state, selector.deploymentId) ? [selector.deploymentId] : null;
+  const named = inFlight(state).named;
+  return named === null ? null : [named];
+}
+
+/** The command in flight once its selector's deployments are known: refused when it names none, else its first scan. */
+function scoped<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): IngressState<M> {
+  const view = inFlight(state).view;
+  if (view?.kind !== "publish" && view?.kind !== "evaluateConditions") throw new TypeError("no selector");
+  const deployments = scope(state, view.definition);
+  if (deployments === null) return rejected(port, state, "definition-not-deployed");
+  if (view.kind === "evaluateConditions") return withPhase(state, { kind: "conditionsScan", deployments });
+  return withPhase(state, view.executions ? { kind: "messageScan" } : { kind: "messageStarts" });
 }
 
 /** Take the next queued item at `atMs`: a command takes the next ordinal, and a repeated one answers from the ledger. */
@@ -474,11 +775,11 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
   if (item === undefined) return state;
   const base = { ...state, queue };
   if (item.kind === "emit") {
-    return { ...base, current: { item, ordinal: 0, atMs, command: null, view: null, phase: { kind: "intents" }, routes: [], reached: 0 } };
+    return { ...base, current: { item, ordinal: 0, atMs, command: null, view: null, phase: { kind: "intents" }, routes: [], reached: 0, summaries: [], named: null } };
   }
   const { view, command } = port.decodeCommand(item.commandKind, item.command);
   const ordinal = state.ordinal + 1;
-  const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "messageScan" } as Phase<M>, routes: [], reached: 0 } };
+  const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "messageScan" } as Phase<M>, routes: [], reached: 0, summaries: [], named: null } };
   const recorded = state.ledger.find((entry) => entry.kind === "command" && entry.commandId === view.commandId);
   if (recorded !== undefined && recorded.kind === "command") {
     // A repeated command answers its recorded resolution and changes nothing (population contract §7).
@@ -488,50 +789,69 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
   }
   switch (view.kind) {
     case "publish": {
-      const refusal = port.publicationRefusal(summaries(state), command);
+      const refusal = port.publicationRefusal(readingsOf(port, state), command);
       if (refusal !== null) return resolve(port, started, refusal);
-      if (scope(port, state, view.definition) === null) return rejected(port, started, "definition-not-deployed");
-      return withPhase(started, view.executions ? { kind: "messageScan" } : { kind: "messageStarts" });
+      return selected(port, started, view.definition);
     }
     case "broadcast":
       return withPhase(started, { kind: "broadcastScan" });
-    case "evaluateConditions": {
-      const deployments = scope(port, state, view.definition);
-      if (deployments === null) return rejected(port, started, "definition-not-deployed");
-      return withPhase(started, { kind: "conditionsScan", deployments });
-    }
-    case "timerStart": {
-      const consumed = state.timers.some((timer) => timer.deploymentId === view.deploymentId && timer.startEvent === view.startEvent &&
-        timer.dueMs === view.dueMs);
-      const refusal = port.timerStartCheck(summaries(state), view.deploymentId, view.startEvent, view.dueMs, atMs, consumed);
-      if (refusal !== null) return rejected(port, started, refusal);
-      if (state.timers.length >= populationCapacity.timerOccurrences) return rejected(port, started, timerLedgerCapacityCode);
-      const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, dueMs: view.dueMs };
-      if (admittedAtRest(frame, { ...started, timers: [...state.timers, consumes] }) === null) {
-        return rejected(port, started, ingressContinuationCode);
-      }
-      const instanceId = port.timerInstanceId(view.deploymentId, view.startEvent, view.dueMs);
-      return withPhase(started, {
-        kind: "rootStart", deploymentId: view.deploymentId, startEvent: view.startEvent, instanceId,
-        request: port.timerStartRequest(instanceId, view.startEvent),
-        consumes,
-      });
-    }
+    case "evaluateConditions":
+      return selected(port, started, view.definition);
+    case "timerStart":
+      // A registered deployment's summary is in its Workflow: the check reads it first (`timerDeployment`).
+      return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, frame, started, null, []);
+    case "overrideJobPriority":
+      return resolve(port, started, { kind: "unsupported", code: view.code });
   }
 }
 
-function signalChains<M>(state: IngressState<M>, address: JsonValue): string[] {
-  const key = canonicalJson(address);
-  return state.registrations.filter((entry) => entry.addresses.some((held) => held.signal !== undefined && canonicalJson(held.signal) === key))
-    .map((entry) => entry.workflowId);
+/** The command in flight with its process key selector's record read first (`selectorRegistry`), else scoped at once. */
+function selected<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, selector: SelectorView | null): IngressState<M> {
+  return selector !== null && "processKey" in selector ? withPhase(state, { kind: "selectorRegistry", key: selector.processKey }) : scoped(port, state);
 }
 
-function messageChains<M>(state: IngressState<M>, view: Extract<CommandView, { kind: "publish" }>, deployments: readonly number[] | null): string[] {
-  const channel = view.channel === null ? null : canonicalJson(view.channel);
-  return state.registrations.filter((entry) => (deployments === null || deployments.includes(entry.deploymentId)) &&
-    entry.addresses.some((held) => held.message !== undefined &&
-      (channel === null ? held.message.name === view.name : canonicalJson(held.message.channel) === channel)))
-    .map((entry) => entry.workflowId);
+/**
+ * The Timer start in flight checked against its deployment's registered `summary` (`null` for none) over the key
+ * records `records` of its key, and its root start when the kernel lets it fire and the ledger takes its occurrence.
+ */
+function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, summary: Wire | null,
+  records: readonly KeyRecord[]): IngressState<M> {
+  const current = inFlight(state);
+  const view = current.view;
+  if (view?.kind !== "timerStart") throw new TypeError("not a Timer start");
+  // Without a summary or a start of that name the kernel refuses before it reads consumption (`timerStartCheck`).
+  const start = summary === null ? null : port.timerStartIndex(summary, view.startEvent);
+  const consumed = start !== null && timerConsumed(state.timers, view.deploymentId, start, view.dueMs);
+  // Over its key's record the check answers as over the whole registry (`Kernel.Laws.Population.timerStartCheck_agrees`).
+  const registry = port.projectedRegistry(readingsOf(port, state), records);
+  const refusal = port.timerStartCheck(registry, summary, view.startEvent, view.dueMs, current.atMs, consumed);
+  if (refusal !== null) return rejected(port, state, refusal);
+  if (start === null) throw new TypeError("the kernel let a Timer start fire that its deployment does not hold");
+  const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, start, dueMs: view.dueMs };
+  const timers = consumedLedger(port, state, consumes);
+  if (timerLedgerEntries(timers) > populationCapacity.timerOccurrences) return rejected(port, state, timerLedgerCapacityCode);
+  if (admittedAtRest(frame, { ...state, timers }) === null) return rejected(port, state, ingressContinuationCode);
+  const instanceId = port.timerInstanceId(view.deploymentId, view.startEvent, view.dueMs);
+  const refusedIdentity = identityFailure(port, state, instanceId);
+  if (refusedIdentity !== null) {
+    return resolve(port, state, { kind: "fanOut", entries: [port.failedEntry(port.startReceiver(view.deploymentId, view.startEvent), refusedIdentity)] });
+  }
+  return withPhase(state, {
+    kind: "rootStart", deploymentId: view.deploymentId, startEvent: view.startEvent, instanceId,
+    request: port.timerStartRequest(instanceId, view.startEvent),
+    consumes,
+  });
+}
+
+/** The Timer start ledger once `occurrence` is consumed, its start's due instants read from its deployment's summary. */
+function consumedLedger<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, occurrence: ConsumedTimer): TimerLedger {
+  const summary = summaryOf(state, occurrence.deploymentId);
+  const next: NextOccurrence = (afterMs) => summary === null ? null : port.nextTimerOccurrence(summary, occurrence.startEvent, afterMs);
+  return consumeTimer(state.timers, occurrence.deploymentId, occurrence.start, occurrence.dueMs, next);
+}
+
+function messageLookup(view: Extract<CommandView, { kind: "publish" }>, deployments: readonly number[] | null): RegistryLookup {
+  return { kind: "message", name: view.name, channel: view.channel, deployments };
 }
 
 function deliveryId<M>(current: InFlight<M>): string {
@@ -552,7 +872,7 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
   const next = port.fanOutNext(phase.machine);
   switch (next.kind) {
     case "done": {
-      const entries = port.hostCapacityEntries(next.entries, next.stopped, phase.spent ? 0 : phase.budget);
+      const entries = port.hostCapacityEntries(next.entries, next.stopped, phase.stop === null ? phase.budget : 0, phase.stop ?? fanOutCapacityCode);
       const finish = phase.finish;
       switch (finish.kind) {
         case "committed": return [resolve(port, state, { kind: "committed", target: finish.target, cascade: entries }, finish.chain), null];
@@ -566,8 +886,9 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
     }
     case "snapshot":
       return [state, {
-        kind: "scanSignal", chains: signalChains(state, next.address), deployments: port.currentDeployments(summaries(state)),
+        kind: "scanSnapshot", lookup: { kind: "signal", address: next.address }, deployments: state.currentIds,
         address: port.emissionAddress(next.emission), variables: port.emissionVariables(next.emission), emitter: next.emitter,
+        reach: port.fanOutReach(phase.machine),
       }];
     case "reach": {
       const view = next.view;
@@ -575,25 +896,26 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
         const workflowId = current.routes.find(([key]) => key === occurrenceKey(view.occurrence))?.[1];
         if (workflowId === undefined) {
           const target = port.skippedEntry(port.receiverTarget(next.receiver));
-          if (!roomFor(port, state, phase, entryBytes(port, target), 0, limit)) return [withPhase(state, spent(port, phase)), null];
+          if (!roomFor(port, state, phase, entryBytes(port, target), limit)) return [withPhase(state, spent(port, phase, fanOutCapacityCode)), null];
           return [withPhase(state, recorded(port, phase, target, [], "")), null];
         }
         if (next.emission === null) throw new TypeError("an occurrence is reached only by a Signal");
         // Reached only with room for the entry it commits with; one that fails commits nothing (`answered`).
         const delivered = port.deliveredEntry(port.receiverTarget(next.receiver));
-        if (!roomFor(port, state, phase, entryBytes(port, delivered), 0, limit)) return [withPhase(state, spent(port, phase)), null];
+        if (!roomFor(port, state, phase, entryBytes(port, delivered), limit)) return [withPhase(state, spent(port, phase, fanOutCapacityCode)), null];
         return [state, { kind: "deliver", workflowId, deliveryId: deliveryId(current),
           delivery: port.signalDelivery(next.emission, port.receiverTarget(next.receiver)) }];
       }
       const instanceId = next.emission === null
         ? port.startedInstanceId(commandIdOfFlight(current), view.deploymentId, view.startEvent)
         : port.emissionStartedId(next.emission, commandIdOfFlight(current), view.deploymentId, view.startEvent);
-      const summary = registeredEntry(state, view.deploymentId)?.summary;
-      if (summary === undefined || summary === null) throw new TypeError(`deployment ${String(view.deploymentId)} is not registered`);
-      const started = port.startedEntry(summary, instanceId, view.startEvent);
-      if (!roomFor(port, state, phase, entryBytes(port, started), canonicalBytes(instanceId), limit)) {
-        return [withPhase(state, spent(port, phase)), null];
-      }
+      const summary = requireSummary(state, view.deploymentId);
+      // A start past the identity bound is never made: its failure is recorded as the start's would be.
+      const refusedIdentity = identityFailure(port, state, instanceId);
+      const entry = refusedIdentity === null
+        ? port.startedEntry(summary, instanceId, view.startEvent) : port.failedEntry(next.receiver, refusedIdentity);
+      if (!roomFor(port, state, phase, entryBytes(port, entry), limit)) return [withPhase(state, spent(port, phase, fanOutCapacityCode)), null];
+      if (refusedIdentity !== null) return [withPhase(state, recorded(port, phase, entry, [], "")), null];
       if (next.emission === null) {
         if (current.command === null) throw new TypeError("a start the command names needs its command");
         return [state, { kind: "start", deploymentId: view.deploymentId, instanceId, request: port.conditionStart(current.command, instanceId, view.startEvent) }];
@@ -630,11 +952,11 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
       }
       case "messageScan": {
         if (view?.kind !== "publish" || current.command === null) throw new TypeError("not a publication");
-        return [state, { kind: "scanMessage", chains: messageChains(state, view, scopeOf(port, state, view)), publication: port.publication(current.command) }];
+        return [state, { kind: "scanMessage", lookup: messageLookup(view, view.definition === null ? null : scope(state, view.definition)), publication: port.publication(current.command) }];
       }
       case "messageStarts": {
         if (view?.kind !== "publish" || current.command === null) throw new TypeError("not a publication");
-        return [state, { kind: "scanMessageStarts", deployments: scope(port, state, view.definition) ?? [], message: port.messageAddress(current.command) }];
+        return [state, { kind: "scanMessageStarts", deployments: scope(state, view.definition) ?? [], message: port.messageAddress(current.command) }];
       }
       case "messageDeliver":
         if (current.command === null) throw new TypeError("not a publication");
@@ -642,12 +964,19 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
           delivery: port.messageDelivery(current.command, phase.target, phase.channel) }];
       case "broadcastScan": {
         if (view?.kind !== "broadcast" || current.command === null) throw new TypeError("not a broadcast");
-        return [state, { kind: "scanSignal", chains: signalChains(state, view.address), deployments: port.currentDeployments(summaries(state)),
+        return [state, { kind: "scanSignal", lookup: { kind: "signal", address: view.address }, deployments: state.currentIds,
           address: port.emissionAddress(port.broadcastEmission(current.command)),
           variables: port.emissionVariables(port.broadcastEmission(current.command)), emitter: null }];
       }
       case "conditionsScan":
         return [state, { kind: "scanConditionalStarts", deployments: phase.deployments }];
+      case "timerDeployment": {
+        if (view?.kind !== "timerStart") throw new TypeError("not a Timer start");
+        return [state, { kind: "readDeployment", deploymentId: view.deploymentId }];
+      }
+      case "timerRegistry":
+      case "selectorRegistry":
+        return [state, { kind: "readRegistry", ask: { keys: [phase.key], names: [] } }];
       case "rootStart":
         return [state, { kind: "start", deploymentId: phase.deploymentId, instanceId: phase.instanceId, request: phase.request }];
       case "fanOut": {
@@ -678,10 +1007,6 @@ function settledFit<M>(frame: IngressFrame, before: IngressState<M>, after: Ingr
   return fitted;
 }
 
-function scopeOf<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, view: Extract<CommandView, { kind: "publish" }>): readonly number[] | null {
-  return view.definition === null ? null : scope(port, state, view.definition);
-}
-
 /** The receivers a Signal scan found, each chain's own routed to it, linearized by the kernel. */
 function signalSnapshot<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>, answer: Extract<Answer, { kind: "signalScan" }>):
   readonly [readonly Wire[], readonly (readonly [string, string])[]] {
@@ -697,20 +1022,40 @@ function signalSnapshot<P, S, M>(port: PopulationPort<P, S, M>, current: InFligh
 }
 
 /**
+ * The item in flight once its scan passed the Run's Event History budget: a scan no receiver precedes is refused without
+ * commit, and a cascade's snapshot stops the cascade as its spent receivers would, at the receiver it would reach first,
+ * which `least` linearizes to; with no receiver the snapshot reaches none and the cascade goes on.
+ */
+const unreachedScans: ReadonlySet<Phase<unknown>["kind"]> = new Set(["messageScan", "messageStarts", "broadcastScan", "conditionsScan"]);
+
+function overBudget<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, least: SignalScan | null): IngressState<M> {
+  const current = inFlight(state);
+  const phase = current.phase;
+  if (phase.kind === "fanOut" && least !== null && port.fanOutNext(phase.machine).kind === "snapshot") {
+    const [snapshot] = signalSnapshot(port, current, least);
+    const stopped = spent(port, phase, historyBudgetCode);
+    return withPhase(state, { ...stopped, machine: port.fanOutSnapshot(stopped.machine, snapshot) });
+  }
+  if (least === null && unreachedScans.has(phase.kind)) return rejected(port, state, historyBudgetCode);
+  throw new TypeError(`no ${phase.kind} step scans that far`);
+}
+
+/**
  * Record `answer` to the action the item in flight needed; `receivers` is the most receivers one command may reach, the
  * host's capacity (`populationCapacity.receivers`) on Temporal. Fits the item it settles as `advance` does.
  */
 export function answer<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, given: Answer,
   receivers: number): IngressState<M> {
-  return settledFit(frame, state, answered(port, state, given, receivers, answerReserve(frame)));
+  return settledFit(frame, state, answered(port, frame, state, given, receivers, answerReserve(frame)));
 }
 
-function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, given: Answer, receivers: number,
+function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, given: Answer, receivers: number,
   limit: number): IngressState<M> {
   const current = inFlight(state);
   const phase = current.phase;
   const view = current.view;
   const capacity = receivers;
+  if (given.kind === "historyBudget") return overBudget(port, state, given.least);
   switch (phase.kind) {
     case "intents": {
       if (given.kind !== "intents" || current.item.kind !== "emit") break;
@@ -742,13 +1087,17 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
       if (candidates.length > 1) return resolve(port, state, { kind: "ambiguous" });
       const [only] = candidates;
       if (only === undefined) return resolve(port, state, { kind: "noMatch" });
-      const summary = registeredEntry(state, only.deploymentId)?.summary;
-      if (summary === undefined || summary === null) throw new TypeError(`deployment ${String(only.deploymentId)} is not registered`);
+      const summary = given.starts.find((start) => start.deploymentId === only.deploymentId)?.summary;
+      if (summary === undefined) throw new TypeError(`deployment ${String(only.deploymentId)} answered no summary`);
       const refusal = port.startRefusal(summary, current.command);
       if (refusal !== null) return resolve(port, state, refusal);
       const instanceId = port.startedInstanceId(commandIdOfFlight(current), only.deploymentId, only.startEvent);
-      return withPhase(state, { kind: "rootStart", deploymentId: only.deploymentId, startEvent: only.startEvent, instanceId,
-        request: port.messageStart(current.command, instanceId, only.startEvent, only.channel), consumes: null });
+      const refusedIdentity = identityFailure(port, state, instanceId);
+      if (refusedIdentity !== null) {
+        return resolve(port, state, { kind: "fanOut", entries: [port.failedEntry(port.startReceiver(only.deploymentId, only.startEvent), refusedIdentity)] });
+      }
+      return withPhase(withSummaries(state, [[only.deploymentId, summary]]), { kind: "rootStart", deploymentId: only.deploymentId,
+        startEvent: only.startEvent, instanceId, request: port.messageStart(current.command, instanceId, only.startEvent, only.channel), consumes: null });
     }
     case "messageDeliver": {
       if (given.kind !== "reached") break;
@@ -771,6 +1120,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
     }
     case "broadcastScan": {
       if (given.kind !== "signalScan" || view?.kind !== "broadcast" || current.command === null) break;
+      // Past the cap first: the capped scan stopped there, so no whole-answer check below may read it.
+      if (scanReceivers(given) > capacity) return rejected(port, state, fanOutCapacityCode);
       const reachedRefusing = [...given.chains.filter((chain) => chain.instanceId !== null), ...given.starts]
         .some((reached) => reached.receivers.length > 0 && reached.refusesVariables);
       if (view.hasVariables && reachedRefusing) return rejected(port, state, "broadcast-variables-not-admitted");
@@ -780,10 +1131,11 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
       if (snapshot.length > capacity) return rejected(port, state, fanOutCapacityCode);
       const fanning = fanningOut(port, current, machine, capacity, { kind: "fanOut", prefix: [] });
       if (!stoppable(port, state, fanning, limit)) return rejected(port, state, fanOutCapacityCode);
-      return withPhase(state, fanning, { routes });
+      return withPhase(withSignalSummaries(state, given), fanning, { routes });
     }
     case "conditionsScan": {
       if (given.kind !== "conditionalStarts" || current.command === null) break;
+      if (scanReceivers(given) > capacity) return rejected(port, state, fanOutCapacityCode);
       const starts = given.starts.flatMap((deployment) =>
         deployment.startEvents.map((startEvent) => port.startReceiver(deployment.deploymentId, startEvent)));
       if (starts.length === 0) return rejected(port, state, "no-conditional-start");
@@ -792,12 +1144,24 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
       if (starts.length > capacity) return rejected(port, state, fanOutCapacityCode);
       const fanning = fanningOut(port, current, machine, capacity, { kind: "fanOut", prefix: [] });
       if (!stoppable(port, state, fanning, limit)) return rejected(port, state, fanOutCapacityCode);
-      return withPhase(state, fanning);
+      return withPhase(withSummaries(state, given.starts.map((start) => [start.deploymentId, start.summary] as const)), fanning);
+    }
+    case "timerDeployment": {
+      if (given.kind !== "deployment" || view?.kind !== "timerStart") break;
+      if (given.summary === null) return timerChecked(port, frame, state, null, []);
+      return withPhase(withSummaries(state, [[view.deploymentId, given.summary]]), { kind: "timerRegistry", key: port.summaryKey(given.summary) });
+    }
+    case "timerRegistry":
+      if (given.kind !== "registry" || view?.kind !== "timerStart") break;
+      return timerChecked(port, frame, state, requireSummary(state, view.deploymentId), given.records.keys);
+    case "selectorRegistry": {
+      if (given.kind !== "registry") break;
+      const named = given.records.keys.find((record) => record.key === phase.key)?.current?.deploymentId ?? null;
+      return scoped(port, { ...state, current: { ...current, named } });
     }
     case "rootStart": {
       if (given.kind !== "reached") break;
-      const summary = registeredEntry(state, phase.deploymentId)?.summary;
-      if (summary === undefined || summary === null) throw new TypeError(`deployment ${String(phase.deploymentId)} is not registered`);
+      const summary = requireSummary(state, phase.deploymentId);
       const receiver = port.startReceiver(phase.deploymentId, phase.startEvent);
       const outcome = given.outcome;
       if (outcome.kind !== "committed") {
@@ -806,29 +1170,28 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
         return resolve(port, state, { kind: "fanOut", entries: [port.failedEntry(receiver, failure)] });
       }
       const entry = port.startedEntry(summary, phase.instanceId, phase.startEvent);
-      const timers = phase.consumes === null ? state.timers : [...state.timers, phase.consumes];
+      const timers = phase.consumes === null ? state.timers : consumedLedger(port, state, phase.consumes);
       // The started entry is a receiver the bound counts (`Kernel.Population.Signals.cascadeCommitted`).
       const budget = capacity - 1;
       return withPhase({ ...state, timers }, fanningOut(port, current, port.cascadeBegin(commandIdOfFlight(current), outcome.instanceId,
-        outcome.intents, budget), budget, { kind: "fanOut", prefix: [entry] }, canonicalBytes(phase.instanceId)), { reached: current.reached + 1 });
+        outcome.intents, budget), budget, { kind: "fanOut", prefix: [entry] }), { reached: current.reached + 1 });
     }
     case "fanOut": {
       const next = port.fanOutNext(phase.machine);
       if (next.kind === "snapshot" && given.kind === "signalScan") {
         const [snapshot, routes] = signalSnapshot(port, current, given);
-        return withPhase(state, { ...phase, machine: port.fanOutSnapshot(phase.machine, snapshot) }, { routes });
+        return withPhase(withSignalSummaries(state, given), { ...phase, machine: port.fanOutSnapshot(phase.machine, snapshot) }, { routes });
       }
       if (next.kind !== "reach" || given.kind !== "reached") break;
       const outcome = given.outcome;
       const reached = current.reached + 1;
       // A receiver that committed was reached only with room for its entry (`fanOutAction`); one that did not commits
       // nothing, so when its entry leaves no room the fan-out stops at it instead.
-      const unless = (entry: Wire, instanceIdBytes: number): Phase<M> | null =>
-        roomFor(port, state, phase, entryBytes(port, entry), instanceIdBytes, limit) ? null : spent(port, phase);
-      const record = (entry: Wire, intents: readonly Wire[], emitter: string, instanceIdBytes = 0): IngressState<M> =>
-        withPhase(state, recorded(port, phase, entry, intents, emitter, instanceIdBytes), { reached });
+      const unless = (entry: Wire): Phase<M> | null => roomFor(port, state, phase, entryBytes(port, entry), limit) ? null : spent(port, phase, fanOutCapacityCode);
+      const record = (entry: Wire, intents: readonly Wire[], emitter: string): IngressState<M> =>
+        withPhase(state, recorded(port, phase, entry, intents, emitter), { reached });
       const uncommitted = (entry: Wire, extra: Partial<Pick<InFlight<M>, "routes">> = {}): IngressState<M> =>
-        withPhase(state, unless(entry, 0) ?? recorded(port, phase, entry, [], ""), { reached, ...extra });
+        withPhase(state, unless(entry) ?? recorded(port, phase, entry, [], ""), { reached, ...extra });
       if (next.view.kind === "occurrence") {
         const target = port.receiverTarget(next.receiver);
         const key = occurrenceKey(next.view.occurrence);
@@ -846,13 +1209,12 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
         break;
       }
       if (outcome.kind === "passed") return withPhase(state, { ...phase, machine: port.fanOutPass(phase.machine) }, { reached });
-      const summary = registeredEntry(state, next.view.deploymentId)?.summary;
-      if (summary === undefined || summary === null) throw new TypeError(`deployment ${String(next.view.deploymentId)} is not registered`);
+      const summary = requireSummary(state, next.view.deploymentId);
       const instanceId = next.emission === null
         ? port.startedInstanceId(commandIdOfFlight(current), next.view.deploymentId, next.view.startEvent)
         : port.emissionStartedId(next.emission, commandIdOfFlight(current), next.view.deploymentId, next.view.startEvent);
       if (outcome.kind === "committed") {
-        return record(port.startedEntry(summary, instanceId, next.view.startEvent), outcome.intents, outcome.instanceId, canonicalBytes(instanceId));
+        return record(port.startedEntry(summary, instanceId, next.view.startEvent), outcome.intents, outcome.instanceId);
       }
       return uncommitted(port.failedEntry(next.receiver, startFailure(port, outcome)));
     }

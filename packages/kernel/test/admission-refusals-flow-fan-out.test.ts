@@ -244,7 +244,7 @@ const calledRaising = (caughtInside: boolean): [Json[], Json[]] => [[
 const carried = (program: Json): Json =>
   ({ ...program, processes: [{ definition: definitionRef("Q"), children: ["QS", "QA", "QE", "QBE"].filter((id) =>
     (program.elements as Json[]).some((element) => ((Object.values(element)[0] as Json).header as Json).id === id)), variables: [],
-    executable: true, declarations: [] }] });
+    executable: true, declarations: [], priorities: { job: null, task: null } }] });
 
 /** A root Parallel fork into the Call `C` of `Q` and the User Task `B` (review change 5). */
 const callBeside = (caughtInside: boolean) => (program: Json): Json => {

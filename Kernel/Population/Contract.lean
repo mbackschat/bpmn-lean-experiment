@@ -54,7 +54,15 @@ inductive PublishMode where
   | startOnly
   deriving DecidableEq
 
-/-- A Message publication; `criteria` are read as the profile's `messageCorrelation` says. -/
+/-- How many receivers a publication correlates: exactly one, or every one it reaches (CIB's `correlateAll`). -/
+inductive PublicationCardinality where
+  | exactlyOne
+  | all
+  deriving DecidableEq
+
+/-- A Message publication; `criteria` are read as the profile's `messageCorrelation` says. `variables`,
+`localVariables` and `triggeredScopeVariables` are CIB's three variable targets, as a delivery carries them
+(`DeliveryInput`); the last two and `cardinality := .all` are refused until H2 (`publicationFormRefusal`). -/
 structure Publication where
   commandId : String
   definition : Option DefinitionSelector
@@ -66,6 +74,9 @@ structure Publication where
   mode : PublishMode
   /-- The publisher's issuing user (`Input.issuer`), which every delivery and start the publication causes carries. -/
   issuer : Option Issuer := none
+  localVariables : List (String × Value) := []
+  triggeredScopeVariables : List (String × Value) := []
+  cardinality : PublicationCardinality := .exactlyOne
 
 /-- A receiver of a fan-out: a waiting occurrence, or a start Event of a deployment. -/
 inductive Receiver where
@@ -97,17 +108,30 @@ structure TimerStart where
   startEvent : String
   dueMs : Nat
 
+/-- CIB's overriding priority of a deployment's job definition (`ManagementService.java:1102`, `:1132`, `:1150`):
+`priority` the decimal text of a Java `long`, `none` clearing the override, and `cascade` setting the definition's
+existing jobs' priority too. The population answers it `unsupported` (`job-priority-override`) until the kernel
+evaluates priorities (CIB-LIM-0173); the command fixes the shape a program's `jobPriorityOverrides` is written from. -/
+structure JobPriorityOverrideCommand where
+  commandId : String
+  deploymentId : Nat
+  definition : JobDefinitionKey
+  priority : Option String
+  cascade : Bool
+
 inductive Command where
   | publish (publication : Publication)
   | broadcast (broadcast : Broadcast)
   | evaluateConditions (evaluation : ConditionEvaluation)
   | timerStart (timerStart : TimerStart)
+  | overrideJobPriority (command : JobPriorityOverrideCommand)
 
 def Command.commandId : Command → String
   | .publish sent => sent.commandId
   | .broadcast sent => sent.commandId
   | .evaluateConditions sent => sent.commandId
   | .timerStart sent => sent.commandId
+  | .overrideJobPriority sent => sent.commandId
 
 /-- One receiver of a fan-out, each its own unit of commitment; `skipped` was gone before its turn. -/
 inductive FanOutEntry where
@@ -157,6 +181,17 @@ structure DeploymentResult where
   versions : List (String × Nat)
   outcome : DeploymentOutcome
 
+/-- What a withdrawal answers: the deployment withdrawn, or why it is refused. -/
+inductive WithdrawalOutcome where
+  | withdrawn
+  | rejected (code : String)
+  | unsupported (code : String)
+
+structure WithdrawalResult where
+  deploymentId : Nat
+  atMs : Nat
+  outcome : WithdrawalOutcome
+
 structure Instance where
   deployment : Deployment
   state : State
@@ -170,6 +205,12 @@ inductive Stimulus where
   | deployRefused (definitionRef : String) (ref : DeploymentRef) (code : String) (atMs : Nat)
   | input (instanceId : String) (definitionRef : String) (commandId : String) (input : Input)
   | command (command : Command) (atMs : Nat) (digest : String)
+  /-- The withdrawal of the registered deployment `deploymentId` at `atMs`, CIB's deletion of a deployment
+  (`RepositoryService#deleteDeployment`): the registry then restores the previous deployment of each key it was current
+  for, with its Message, Signal and Conditional starts, a restored Timer start counting from `atMs`, and numbers later
+  versions by the highest remaining one (`AbstractDefinitionDeployer.java:322-328`). Refused until P2
+  (`Population.apply`). -/
+  | withdraw (deploymentId : Nat) (atMs : Nat)
 
 structure Result where
   deployments : List DeploymentResult
@@ -180,6 +221,8 @@ structure Result where
   inputFailures : List (String × RecordedFailure)
   /-- The committed instance inputs whose intents reached a receiver, with the fan-out of those intents. -/
   inputCascades : List (String × List FanOutEntry)
+  /-- Every withdrawal in scenario order. -/
+  withdrawals : List WithdrawalResult := []
 
 /-- The identity of the instance a command starts at `startEvent` of a deployment
 (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): each part prefixed by its UTF-8 byte
@@ -194,11 +237,13 @@ def startedInstanceId (commandId : String) (deploymentId : Nat) (startEvent : St
 command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): `startedInstanceId`'s
 parts, then the throw's own occurrence `emitter` as one length-prefixed key
 `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `State.calledInstanceId` writes an
-occurrence, so two throws of one cascade never start the same instance. -/
+occurrence, and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by
+absence, so two throws of one cascade never start the same instance. -/
 def cascadeInstanceId (commandId : String) (deploymentId : Nat) (startEvent : String) (emitter : OccurrenceRef) :
     String :=
+  let role := (emitter.role.spelled?.map (":" ++ ·)).getD ""
   let key := s!"{emitter.processInstanceId.utf8ByteSize}:{emitter.processInstanceId}:" ++
-    s!"{emitter.element.value.utf8ByteSize}:{emitter.element.value}:{emitter.activation}"
+    s!"{emitter.element.value.utf8ByteSize}:{emitter.element.value}:{emitter.activation}{role}"
   s!"{startedInstanceId commandId deploymentId startEvent}:{key.utf8ByteSize}:{key}"
 
 end Kernel.Population

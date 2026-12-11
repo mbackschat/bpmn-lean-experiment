@@ -9,6 +9,7 @@ import type {
   FlowNodeOccurrenceKey,
   FlowNodeOccurrencePage,
   FlowNodeOccurrenceTerminalKind,
+  ProcessInstanceRecord,
   PublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
 
@@ -251,6 +252,7 @@ export function canonicalBatchText(batch: FlowNodeOccurrenceBatch): string {
       revision: transition.revision,
       started: transition.started.map((started) => ({
         occurrence: keyValue(started.occurrence),
+        parent: started.parent === null ? null : keyValue(started.parent),
         sourceType: started.sourceType,
       })),
       ended: transition.ended.map((ended) => ({
@@ -259,6 +261,7 @@ export function canonicalBatchText(batch: FlowNodeOccurrenceBatch): string {
       })),
       ...(transition.ready === undefined ? {} : { ready: transition.ready.map(keyValue) }),
       ...(transition.activated === undefined ? {} : { activated: transition.activated.map(keyValue) }),
+      ...(transition.instances === undefined ? {} : { instances: transition.instances.map(instanceValue) }),
     })),
   });
 }
@@ -273,6 +276,24 @@ export function canonicalOccurrenceText(
     sourceType: occurrence.sourceType,
     terminal: occurrence.terminal,
   });
+}
+
+function instanceValue(record: ProcessInstanceRecord): ProcessInstanceRecord {
+  const { definition } = record;
+  return {
+    processInstanceId: record.processInstanceId,
+    definition: definition === null ? null : {
+      key: definition.key,
+      namespace: definition.namespace,
+      version: definition.version,
+      versionTag: definition.versionTag,
+      deployment: definition.deployment,
+      tenant: definition.tenant,
+      sourceSha256: definition.sourceSha256,
+    },
+    businessKey: record.businessKey,
+    caller: record.caller === null ? null : keyValue(record.caller),
+  };
 }
 
 function keyValue(key: FlowNodeOccurrenceKey): FlowNodeOccurrenceKey {

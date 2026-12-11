@@ -74,7 +74,7 @@ def mappingReads (mappings : List Mapping) : NameSet :=
 /-- The variable inputs of the decision table a Business Rule Task's work names, or `none` where a name cannot be told:
 a decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
 Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
-`decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation. -/
+`decision.literalExpression`, `decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation. -/
 def decisionInputs (program : Program) (work : RuleWork) : Option (List String) := do
   let key ← work.decision.literal?
   let decision ← program.decision? key
@@ -84,6 +84,7 @@ def decisionInputs (program : Program) (work : RuleWork) : Option (List String) 
       | .variable name => some name
       | .foreign _ => none
     if names.length == table.inputs.length then some names else none
+  | .literalExpression _ => none
   | .foreign _ => none
 
 /-- What `element`'s work reads beside its mappings (`Work.reader?`): every name for a Script Task, whose effect opens

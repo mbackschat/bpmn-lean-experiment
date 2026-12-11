@@ -107,6 +107,7 @@ structure Draft where
   cancelled : List Occurrence := []
   ready : List OccurrenceKey := []
   activated : List OccurrenceKey := []
+  instances : List InstanceFact := []
 
 /-- The reference index's shape (`State.refs`): an occurrence's identity under its public key, which no two
 occurrences share (`Laws.State.Distinct.keys`). -/
@@ -151,16 +152,13 @@ structure State where
   the commit numbered on it. Keyed by the slot, process instance first, so one instance's counters are one key range
   the commit prunes when the instance is left (`Step.orderJournal`). Only the commit writes it (`Step.advanceCounters`). -/
   activations : TreeMap ActivationSlot Nat compare := ∅
-  /-- The next compensation completion number (`takeCompletion`), taken in run order as a record completes, which only the
-  sites that order records read. -/
-  nextCompletion : Nat := 1
-  /-- `nextCompletion` when the closure in progress began (`Step.onRunning`), the closure stamp of every record it
-  completes (`Compensable.closure`): records of one closure share it, and a later closure's is greater whenever an
-  earlier one completed a record. -/
+  /-- `nextOrder` when the closure in progress began (`Step.onRunning`), the closure stamp of every record it completes
+  (`Compensable.closure`): records of one closure share it, and a later closure's is greater whenever an earlier one
+  completed a record, since a record's completion is an order position the commit numbers from `nextOrder` (DC13). -/
   completionBase : Nat := 1
-  /-- The counter of issued order positions (DC13): an open item's `position` is the running unit's issue in the
-  position slot (`issuePosition`), numbered from here at commit in the closure's position order (`ClaimSlot.position`),
-  which advances it. -/
+  /-- The counter of issued order positions (DC13): an open item's `position` and a compensation record's `completion`
+  are the running unit's issues in the position slot (`issuePosition`), numbered from here at commit in the closure's
+  position order (`ClaimSlot.position`), which advances it. -/
   nextOrder : Nat := 1
   logicalTimeMs : Nat := 0
   /-- The running micro-step's batch of signals, in the order it queued them; moved into `queuedSignals` like
@@ -259,16 +257,6 @@ structure State where
   (`State.renameTouched`) rebuilds it or moves it at the entries the closure touched. -/
   refs : RefIndex := ∅
 
-/-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
-completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel reads the marks
-only here and where an effect records its issuer (`Feature.Work.asyncBefore`). -/
-def crossed (program : Program) (state : State) : Bool :=
-  let marked (started : List StartedFact) (ended : List (OccurrenceKey × Terminal)) :=
-    started.any (fun fact => (marks program fact.occurrence).1) ||
-      ended.any fun (key, terminal) => terminal == .completed && (marks program key).2
-  state.transitions.any (fun _ transition => marked transition.started transition.ended) ||
-    marked state.draft.started state.draft.ended
-
 abbrev Outcome := Except Failure State
 
 /-- `bindings` with only the last binding of each name, where that binding stands: the bindings `Variables.ofBindings`
@@ -298,12 +286,14 @@ while no arrival is parked, since only a parked join slot is offered again and p
   if state.slots.parkedMap.isEmpty then state.reporting
   else scopes ++ ids.map (·.scope) ++ state.reporting
 
-/-- A fresh process instance: one root scope occurrence with the given variables (`Variables.ofBindings`). -/
+/-- A fresh process instance: one root scope occurrence with the given variables (`Variables.ofBindings`), and its
+own instance record in the draft, so the start's first micro-step publishes it. -/
 def initial (instanceId : String) (variables : List (String × Value)) (businessKey : Option String := none) : State :=
   { instanceId
     scopeMap := (∅ : ScopeMap).insert root { id := root, element := none, position := 0 }
     variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert root (Variables.ofBindings variables)
-    slots := { instances := [{ root, businessKey }] } }
+    slots := { instances := (∅ : TreeMap ScopeOccurrenceId InstanceData compare).insert root { businessKey } }
+    draft := { instances := [{ processInstanceId := .named instanceId, definition := none, businessKey, caller := none }] } }
 
 def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : State :=
   let tokens := flows.map (Token.flow · scope)
@@ -316,10 +306,6 @@ def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : Sta
 def deferBegins (state : State) (requests : List BeginRequest) : State :=
   let tokens := (requests.map Token.begin).reverse
   { state with batchTokens := state.batchTokens ++ tokens, busyCount := busyMark state.busyCount (tokens.map (·.busyScope)) }
-
-/-- The next compensation completion number (`nextCompletion`), counted up in run order. -/
-def takeCompletion (state : State) : State × Nat :=
-  ({ state with nextCompletion := state.nextCompletion + 1 }, state.nextCompletion)
 
 /-- The one issuer of every identity inside a closure (DC12): the running unit's next issue, recorded in the issue table
 with the slot it takes its committed ordinal in at commit. -/
@@ -475,13 +461,15 @@ def refsErase (state : State) (refs : RefIndex) (id : OccurrenceId) : RefIndex :
   | some occurrence => refs.erase (state.keyOf occurrence)
   | none => refs
 
-/-- A reservation for `element` in `scope`: issued and numbered now, begun only when its trigger arrives. Its key is
-fresh, so it joins the occurrences without displacing one (`insertIfNew`, so that no state loses a record to it). -/
-def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : State × Occurrence :=
+/-- A reservation for `element` in `scope`, numbered on its element's `role` counter: issued and numbered now, begun only
+when its trigger arrives; a job's anchor (`ActivationRole.job`) never begins. Its key is fresh, so it joins the
+occurrences without displacing one (`insertIfNew`, so that no state loses a record to it). -/
+def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
+    State × Occurrence :=
   let inst := state.instanceOf scope
   let (state, id) := state.issueOccurrence scope element
-  let (state, activation) := state.activate inst element .element
-  let occurrence : Occurrence := { id, element, scope, activation, position := id.ordinal, begun := false }
+  let (state, activation) := state.activate inst element role
+  let occurrence : Occurrence := { id, element, scope, activation, position := id.ordinal, role, begun := false }
   ({ state with occurrenceMap := state.occurrenceMap.insertIfNew occurrence.id occurrence
                 refs := if state.occurrenceMap.contains occurrence.id then state.refs
                   else state.refs.insert (state.keyOf occurrence) occurrence.id
@@ -501,10 +489,27 @@ def busyPut (state : State) (occurrence : Occurrence) : TreeMap ScopeOccurrenceI
 def idlePut (state : State) (occurrence : Occurrence) : IdleReports :=
   idleReport state.idled state.issuing ((state.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy)
 
-/-- The journal fact that `occurrence` started, at the moment it begins. -/
-private def recordStart (state : State) (occurrence : Occurrence) (sourceType : String) : State :=
+/-- The public key of the occurrence that owns the nearest scope occurrence from `scope` outward, `none` once the search
+reaches its process instance's root (the process root or a called root) or a scope occurrence that no longer stands.
+A Multi-Instance instance's and a compensation context's scope occurrence own none, so the search climbs past them. -/
+def parentKey (state : State) (scope : ScopeOccurrenceId) : Option OccurrenceKey :=
+  let rec go : (segments : List ScopeSegment) → (scope : ScopeOccurrenceId) → scope.segments = segments → Option OccurrenceKey
+    | [], _, _ => none
+    | _ :: rest, scope, segments =>
+      match state.scopeOf? scope with
+      | none => none
+      | some entry =>
+        if entry.calledInstance.isSome then none
+        else match entry.occurrence.bind state.occurrence? with
+          | some owner => some (state.keyOf owner)
+          | none => go rest (scope.up segments) rfl
+  go scope.segments scope rfl
+
+/-- The journal fact that `occurrence` started under `parent`, at the moment it begins. -/
+private def recordStart (state : State) (occurrence : Occurrence) (parent : Option OccurrenceKey) (sourceType : String) :
+    State :=
   { state with draft := { state.draft with
-      started := state.draft.started ++ [{ occurrence := state.keyOf occurrence, owner := occurrence.scope, sourceType }] } }
+      started := state.draft.started ++ [{ occurrence := state.keyOf occurrence, parent, sourceType }] } }
 
 /-- The journal fact that `occurrence` ended. -/
 def recordEnd (state : State) (key : OccurrenceKey) (terminal : Terminal) : State :=
@@ -515,6 +520,7 @@ with another scope occurrence (DC26), or a fresh occurrence numbered under `role
 so an armed subscription's number is its occurrence's number. -/
 def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     State × Occurrence :=
+  let parent := state.parentKey request.scope
   let reservedOccurrence := request.reserved.bind state.occurrence?
   let (state, occurrence) :=
     match reservedOccurrence with
@@ -546,7 +552,7 @@ def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationR
     occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun
     refs := state.refsErase state.refs begun.id |>.insert (state.keyOf begun) begun.id
     reporting := state.reachReported [] [begun.id] }
-  (recordStart entered begun sourceType, begun)
+  (recordStart entered begun parent sourceType, begun)
 
 /-- Start a reservation's occurrence where it stands: the journal fact only. -/
 def startReserved (state : State) (occurrence : Occurrence) (sourceType : String) : State × Occurrence :=
@@ -556,7 +562,7 @@ def startReserved (state : State) (occurrence : Occurrence) (sourceType : String
     let entered := { state with
       occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun
       reporting := state.reachReported [] [begun.id] }
-    (recordStart entered begun sourceType, begun)
+    (recordStart entered begun (state.parentKey occurrence.scope) sourceType, begun)
 
 /-- A fresh key for an item of `occurrence` in `role`: the running unit's next issue, which the commit renames to the
 occurrence's next item ordinal (DC12). -/
@@ -588,10 +594,11 @@ def openItemKey (state : State) (kind : OpenKind) (occurrence : Occurrence) : St
 def openItem (state : State) (kind : OpenKind) (occurrence : Occurrence) : State :=
   (state.openItemKey kind occurrence).1
 
-/-- A subscription item for `element`, with a fresh reservation; `host` is the occurrence it hangs on. -/
+/-- A subscription item for `element`, with a fresh reservation numbered on the element's `role` counter (a job's on its
+job counter, `Feature.Flow.openJob`); `host` is the occurrence it hangs on. -/
 def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (host : Option OccurrenceId) (passive : Bool) : State × OpenItem :=
-  let (state, occurrence) := state.reserve element scope
+    (host : Option OccurrenceId) (passive : Bool) (role : ActivationRole := .element) : State × OpenItem :=
+  let (state, occurrence) := state.reserve element scope role
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .subscription
   let item : OpenItem := { id, position, kind, element, scope, attachedTo := host, passive }
@@ -634,7 +641,7 @@ Call bound (its `slots.instances` entry), not the Call Activity's, since a calle
 (BPMN 2.0.2 §13.3.4); otherwise the children of its element. -/
 def childrenOf (state : State) (program : Program) (scope : ScopeOccurrenceId) : List Element :=
   let occurrence := state.scopeOf? scope
-  let bound := (state.slots.instances.find? (·.root == scope)).bind (·.definition)
+  let bound := state.slots.instances[scope]?.bind (·.definition)
   match occurrence.bind (·.calledInstance), bound with
   | some _, some definition =>
     ((program.processes.find? (·.definition == definition)).map program.processChildren).getD []

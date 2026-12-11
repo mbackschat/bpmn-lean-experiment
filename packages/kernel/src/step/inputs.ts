@@ -5,67 +5,132 @@
  * input's payload carries its time, ranking and issuer.
  */
 import {
+  untypedNull,
   assertNever, type Bounds, elementActivity, elementStart, Initiator, type Program, programChildren, programElement, programPublicId, utf8ByteSize,
   type Value, ValueTag,
 } from "../il/types.js";
 import {
-  ActivationRole, CommandActionTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, ownScope,
+  ActivationRole, CommandActionTag, CommandSubjectTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, localScope, ownScope,
   semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
   type Binding, type StartInput,
-  type OpenItem, type IncidentDetail, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
+  type OpenItem, jobSuspension, openIncident, openKindView, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
+  spelledRole,
 } from "../state.js";
 import { admitThen, itemDetailOf, itemOf, ownItems, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
-/** The begun occurrence with the public identity `ref`, the instance rather than the body of a Multi-Instance element. */
+/**
+ * Lean's `occurrenceOf?`: the occurrence with the public identity `ref`, a begun one or a reservation an open item holds,
+ * a Multi-Instance body or an instance as the reference's role names.
+ */
 function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence | null {
   return refOccurrences(ctx, state, ref).find((occurrence) =>
-    (occurrence.begun || ownItems(state, occurrence.id).some((item) => item.id.occurrence === occurrence.id)) && occurrence.role === ActivationRole.Element && occurrence.activation === ref.activation &&
+    (occurrence.begun || ownItems(state, occurrence.id).some((item) => item.id.occurrence === occurrence.id)) && occurrence.role === spelledRole(ref) && occurrence.activation === ref.activation &&
     programPublicId(ctx.program, occurrence.element) === ref.element &&
     instanceText(instanceOf(state, occurrence.scope)) === ref.processInstanceId) ?? null;
 }
 
+/**
+ * Lean's `command`: a command's transition. Every action but a variable command names an occurrence
+ * (`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals
+ * first, as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`); its other
+ * forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
+ * (`variable-local`), which writes the occurrence's own scope occurrence (`localScope`), refused for good where the
+ * occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
+ * refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
+ * is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
+ * for, `jobSuspension`; a job no open item holds is `unknown-job`).
+ */
 export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: State): Outcome {
-  const incident = (resolve: (item: OpenItem, detail: IncidentDetail) => Outcome): Outcome => {
-    const found = itemDetailOf(ctx, state, input.occurrence, (view) => view.incident);
-    return found === null ? failed(FailureTag.Rejected, "unknown-incident") : resolve(found[0], found[1]);
+  const subject = input.subject;
+  const atOccurrence = (act: (ref: OccurrenceRef) => Outcome): Outcome =>
+    subject.tag === CommandSubjectTag.Occurrence ? act(subject.ref) : failed(FailureTag.Rejected, "command-subject-instance");
+  // One address for every open incident, an incident item's or a failed job's (`openIncident`): its occurrence, and its
+  // generation, which a command its issuer took from an earlier incident fails to name.
+  const incident = (resolve: (item: OpenItem, current: number, cancellable: boolean) => Outcome): Outcome => atOccurrence((ref) => {
+    const found = itemDetailOf(ctx, state, ref, openIncident);
+    return found === null ? failed(FailureTag.Rejected, "unknown-incident") : resolve(found[0], found[1][0], found[1][1]);
+  });
+  const stale = (): Outcome => failed(FailureTag.Rejected, "incident-generation-stale");
+  const userTask = (act: (item: OpenItem) => Outcome): Outcome => atOccurrence((ref) => {
+    const item = itemOf(ctx, state, ref, (view) => view.userTask);
+    return item === null ? failed(FailureTag.Rejected, "unknown-user-task") : act(item);
+  });
+  const variables = (isLocal: boolean, act: (scope: ScopeOccurrenceId) => Signal): Outcome => {
+    // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; an instance's variable command is H3's
+    if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "variable-subject-instance");
+    const occurrence = occurrenceOfRef(ctx, state, subject.ref);
+    if (occurrence === null) return failed(FailureTag.Rejected, "unknown-occurrence");
+    if (isLocal) {
+      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a local variable command is H3's
+      if (localScope(state, occurrence.id) !== null) return failed(FailureTag.Unsupported, "variable-local");
+      // dynamic-only(mechanism CIB-LIM-0099): an input, which no admission sees; the kernel keeps no per-path frame
+      return failed(FailureTag.Unsupported, "variable-local-without-scope");
+    }
+    return committed(enqueue(state, act(ownScope(state, occurrence.id, occurrence.scope))));
   };
-  // A variable command acts from the occurrence's own scope outward, its input-mapped locals first, as CIB's
-  // `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`).
-  const variables = (act: (scope: ScopeOccurrenceId) => Signal): Outcome => {
-    const occurrence = occurrenceOfRef(ctx, state, input.occurrence);
-    return occurrence === null
-      ? failed(FailureTag.Rejected, "unknown-occurrence")
-      : committed(enqueue(state, act(ownScope(state, occurrence.id, occurrence.scope))));
+  const suspension = (): Outcome => {
+    // dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
+    if (subject.tag === CommandSubjectTag.ProcessInstance) return failed(FailureTag.Unsupported, "suspension-instance");
+    if (itemOf(ctx, state, subject.ref, jobSuspension) === null) return failed(FailureTag.Rejected, "unknown-job");
+    // dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
+    return failed(FailureTag.Unsupported, "suspension-job");
   };
   const action = input.action;
   switch (action.tag) {
-    case CommandActionTag.CompleteUserTask: {
-      const item = itemOf(ctx, state, input.occurrence, (view) => view.userTask);
-      if (item === null) return failed(FailureTag.Rejected, "unknown-user-task");
-      const element = programElement(ctx.program, item.element);
-      const activity = element === null ? null : elementActivity(element);
-      if (activity === null) return semanticFailure(SemanticCause.Invariant, "activity-item-without-activity");
-      return hooks.completeUserTask(ctx, activity[0], activity[1], item, action.values, state);
-    }
+    case CommandActionTag.CompleteUserTask:
+      return userTask((item) => {
+        const element = programElement(ctx.program, item.element);
+        const activity = element === null ? null : elementActivity(element);
+        if (activity === null) return semanticFailure(SemanticCause.Invariant, "activity-item-without-activity");
+        return hooks.completeUserTask(ctx, activity[0], activity[1], item, action.values, state);
+      });
     case CommandActionTag.RetryIncident:
-      return incident((item, detail) => {
-        // The kernel holds no job's retry count or due date (AD8): a retry runs the failed work once more, at once.
+      return incident((item, current) => {
+        // A retry runs the failed work once more, at once: no due date, and one retry, which an effect's incident can
+        // count only so (AD8), so a failed job's and a failed Timer's too (R4).
         if (action.retries !== 1) return failed(FailureTag.Rejected, "incident-retry-count");
         if (action.dueMs !== null) return failed(FailureTag.Rejected, "incident-retry-due");
-        return hooks.retryIncident(ctx, item, detail, action.generation, state);
+        if (action.generation !== current) return stale();
+        const view = openKindView(item.kind);
+        if (view.incident !== null) return hooks.retryIncident(ctx, item, view.incident, state);
+        if (view.job !== null || view.timer !== null) return hooks.setJobRetries(ctx, item, action.retries, null, state);
+        return semanticFailure(SemanticCause.Invariant, "incident-without-failure");
       });
     case CommandActionTag.CancelIncidentProcess:
-      return incident((_item, detail) => hooks.cancelIncidentProcess(ctx, detail, action.generation, state));
+      return incident((_item, current, cancellable) => {
+        if (action.generation !== current) return stale();
+        return cancellable
+          ? hooks.cancelIncidentProcess(ctx, state)
+          : failed(FailureTag.Rejected, "incident-process-cancellation-unavailable");
+      });
     case CommandActionTag.SetVariables:
-      return admitThen(ctx.program.options.bounds, action.values.map(([, value]) => value), () => variables((scope) => ({ tag: SignalTag.Write, scope, writes: action.values, rule: WriteRule.Outward })));
+      return admitThen(ctx.program.options.bounds, action.values.map(([, value]) => value),
+        () => variables(action.isLocal, (scope) => ({ tag: SignalTag.Write, scope, writes: action.values, rule: WriteRule.Outward })));
     case CommandActionTag.RemoveVariables:
-      return variables((scope) => ({ tag: SignalTag.Remove, scope, names: action.names }));
+      return variables(action.isLocal, (scope) => ({ tag: SignalTag.Remove, scope, names: action.names }));
+    case CommandActionTag.RaiseError:
+      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Error is H3's
+      return userTask(() => failed(FailureTag.Unsupported, "user-task-raise-error"));
+    case CommandActionTag.RaiseEscalation:
+      // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's
+      return userTask(() => failed(FailureTag.Unsupported, "user-task-raise-escalation"));
+    case CommandActionTag.Suspend:
+    case CommandActionTag.Activate:
+      return suspension();
   }
   return assertNever(action);
 }
 
+/**
+ * Lean's `deliverEffectResult`: an effect result on the open effect it names. A retry cycle moves a failed effect's next
+ * run (`EffectDetail.dueMs`), which CIB's job executor acquires only once due, so a result before then is refused as a
+ * job's early firing is (`jobDue` in `feature/subscriptions.ts`).
+ */
 export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, state: State): Outcome {
   const item = itemOf(ctx, state, input.occurrence, (view) => view.effect);
-  return item === null ? failed(FailureTag.Rejected, "unknown-effect") : hooks.effectResult(ctx, item, input.outcome, state);
+  if (item === null) return failed(FailureTag.Rejected, "unknown-effect");
+  const dueMs = openKindView(item.kind).effect?.dueMs ?? null;
+  if (dueMs !== null && state.logicalTimeMs < dueMs) return failed(FailureTag.Rejected, "job-not-due");
+  return hooks.effectResult(ctx, item, input.outcome, state);
 }
 
 /**
@@ -90,7 +155,7 @@ export function startVariables(program: Program, input: StartInput): readonly Bi
   if (program.options.initiator !== Initiator.InstallsActor) return input.variables;
   const name = rootInitiator(program);
   if (name === null) return input.variables;
-  const actor: Value = input.issuer === null ? { tag: ValueTag.Null } : { tag: ValueTag.String, value: input.issuer.userId };
+  const actor: Value = input.issuer === null ? untypedNull : { tag: ValueTag.String, value: input.issuer.userId };
   return [[name, actor], ...input.variables];
 }
 

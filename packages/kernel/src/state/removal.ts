@@ -5,7 +5,7 @@
  * layer, above `state.ts`, whose callers import it directly.
  */
 import {
-  busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
+  orderedFilter, busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
   occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
   parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope, calledRoot,
@@ -14,7 +14,7 @@ import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDr
 import { below, clearedItems, clearedOccurrences, heldWithin, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
-import { compensationsDropReach, featureSlotsClear, parkedReport, type Held, type ScopeOccurrenceId } from "./slots.js";
+import { compensationsDropReach, compensationsDropRetainedIn, featureSlotsClear, parkedReport, type Held, type ScopeOccurrenceId } from "./slots.js";
 
 /** The closure's order of positions (`ctxPositionLe`), which orders the scope occurrences a removal leaves (DC25). */
 type PositionLe = (left: Issue, right: Issue) => boolean;
@@ -196,11 +196,8 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
     variables: orderedErase(cleared.variables, scope, compareScopeOccurrenceId),
     slots: {
       ...cleared.slots,
-      compensation: {
-        ...cleared.slots.compensation,
-        retained: cleared.slots.compensation.retained.filter((record) => record.scope !== scope),
-      },
-      instances: cleared.slots.instances.filter((instance) => instance.root !== scope),
+      compensation: compensationsDropRetainedIn(cleared.slots.compensation, [scope]),
+      instances: orderedErase(cleared.slots.instances, scope, compareScopeOccurrenceId),
     },
   };
 }

@@ -1,7 +1,7 @@
 /**
  * PD2 (T13): the host view's journal publishes only public fields. A transition names its cause, the element it acted
- * on and the occurrences it began and ended; a begun occurrence its key and source type; an idle cause nothing more. The
- * kernel's scope-occurrence ordinals (`owner`, `idle.scope`) are internal identities, so a consumer that stored them
+ * on, the occurrences it began and ended and the process instances it began; a begun occurrence its key, its parent's
+ * key and source type; an idle cause nothing more. The kernel's scope-occurrence ordinals (`owner`, `idle.scope`) are internal identities, so a consumer that stored them
  * would bind to numbering the kernel may change. It runs through lean-paired.ts, so the Lean kernel answers it too.
  *
  * DC12's in-closure identities: an identity issued inside a closure is keyed by its issuing unit until the commit
@@ -46,11 +46,13 @@ test("the journal publishes no internal scope-occurrence ordinal", () => {
   const run = runHostView(review(), scenario) as Json;
   const journal = (run.hostViews as Json[]).flatMap((view) => view.journal as Json[]);
   assert.ok(journal.some((transition) => transition.cause.kind === "idle"), "the run ends through an idle cause");
-  for (const transition of journal) {
-    assert.deepEqual(Object.keys(transition).sort(), ["cause", "element", "ended", "started"], JSON.stringify(transition));
-    for (const fact of transition.started as Json[]) assert.deepEqual(Object.keys(fact).sort(), ["occurrence", "sourceType"]);
+  journal.forEach((transition, index) => {
+    // The start's first micro-step also journals the root instance's record (S13 (1)), whose fields are all public.
+    const keys = index === 0 ? ["cause", "element", "ended", "instances", "started"] : ["cause", "element", "ended", "started"];
+    assert.deepEqual(Object.keys(transition).sort(), keys, JSON.stringify(transition));
+    for (const fact of transition.started as Json[]) assert.deepEqual(Object.keys(fact).sort(), ["occurrence", "parent", "sourceType"]);
     if (transition.cause.kind === "idle") assert.deepEqual(transition.cause, { kind: "idle" });
-  }
+  });
 });
 
 /**

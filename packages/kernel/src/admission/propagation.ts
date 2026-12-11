@@ -1,6 +1,6 @@
 /** Admission of throw Events, transcribed from `Kernel/Admission/Propagation.lean`. A refusal carries a stable code. */
 import {
-  CompensationReferenceScope, ExpressionTag, MappingDialect, MessageThrowForms, ImplementationKeys, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
+  CompensationReferenceScope, DeploymentErrors, ExpressionTag, MappingDialect, MessageThrowForms, ImplementationKeys, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
   allVariables, assertNever, copiedMappings,
   type ElementId, type EventEnvelope, type Expression,
   type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type ValueSource,
@@ -184,6 +184,11 @@ export function unlistedThrow(form: UnlistedThrow): string {
   return assertNever(form);
 }
 
+/** The refusal of a thrown Error whose code is empty under `DeploymentErrors.cibDeployment` (CIB-LIM-0121). */
+export function emptyCode(options: ProfileOptions, code: string | null): string | null {
+  return code === "" && options.deploymentErrors === DeploymentErrors.CibDeployment ? "deployment.throw.error.emptyCode" : null;
+}
+
 /**
  * `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
  * §10.3.5, §10.5.5 Cancel Event; `BpmnParse#parseEndEvents` refuses it elsewhere), whose Cancel boundary directs the flow
@@ -197,7 +202,9 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
     case ThrowTag.Terminate:
       return { ...nothingThrown, endOnly: "throw.intermediate.terminate" };
     // A thrown Error or Escalation without a code, which BPMN 2.0.2 requires of an executable Process's throw (Tables
-    // 8.41, 8.42): the reader carries none when the reference or its code is absent.
+    // 8.41, 8.42): the reader carries none when the reference or its code is absent, and for an empty Escalation code,
+    // which CIB-INT-0097 reads as none. CIB refuses deploying an Error End whose code is empty, which CIB-INT-0097 reads
+    // as the code `""` (`BpmnParse.java:3146-3152`, CIB-LIM-0121).
     case ThrowTag.Escalation:
       return { ...nothingThrown, raises: true, escalates: true,
         refusal: record.payload.code === null ? "throw.escalation.withoutCode" : null };
@@ -206,7 +213,8 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
     case ThrowTag.Error:
       return { ...nothingThrown, raises: true, errorCode: { code: record.payload.code }, endOnly: "throw.intermediate.error",
         refusal: record.payload.code === null ? "throw.error.withoutCode"
-          : record.payload.message !== null && record.payload.message.tag === ValueSourceTag.Expression ? "throw.error.message" : null };
+          : record.payload.message !== null && record.payload.message.tag === ValueSourceTag.Expression ? "throw.error.message"
+          : emptyCode(options, record.payload.code) };
     case ThrowTag.Message:
       return { ...nothingThrown, refusal: messageThrow(options, site, record.payload), raises: record.payload.binding !== null };
     case ThrowTag.Signal:

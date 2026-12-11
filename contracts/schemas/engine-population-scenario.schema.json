@@ -55,6 +55,9 @@
             "$ref": "#/$defs/deploy"
           },
           {
+            "$ref": "#/$defs/withdraw"
+          },
+          {
             "$ref": "#/$defs/publish"
           },
           {
@@ -65,6 +68,9 @@
           },
           {
             "$ref": "#/$defs/timerStart"
+          },
+          {
+            "$ref": "#/$defs/overrideJobPriority"
           }
         ]
       }
@@ -116,6 +122,27 @@
         },
         "definitionRef": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
+        },
+        "at": {
+          "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
+        }
+      }
+    },
+    "withdraw": {
+      "description": "Withdraws the registered deployment deploymentId at the step's logical time, CIB's deletion of a deployment: the registry would restore the previous deployment of each key it was current for. Refused until P2 as unsupported deployment-withdrawal, and rejected as deployment-not-registered for a deployment no deploy registered.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "deploymentId"
+      ],
+      "properties": {
+        "kind": {
+          "const": "withdraw"
+        },
+        "deploymentId": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
         },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
@@ -191,6 +218,14 @@
         "variables": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings"
         },
+        "localVariables": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings",
+          "description": "Variables set on the receiving execution itself (CIB's setVariablesLocal); refused as publication-variables-local until H2."
+        },
+        "triggeredScopeVariables": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/bindings",
+          "description": "Variables set on the scope the firing triggers (CIB's setVariablesToTriggeredScope); refused as publication-variables-triggered-scope until H2."
+        },
         "businessKey": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
         },
@@ -199,6 +234,13 @@
             "any",
             "executionsOnly",
             "startOnly"
+          ]
+        },
+        "cardinality": {
+          "description": "How many receivers the publication correlates: exactlyOne (absent) or all, CIB's correlateAll, which is refused as publication-correlate-all until a reviewed contract admits it.",
+          "enum": [
+            "exactlyOne",
+            "all"
           ]
         },
         "issuer": {
@@ -339,6 +381,78 @@
         },
         "dueMs": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
+        },
+        "at": {
+          "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
+        }
+      }
+    },
+    "overrideJobPriority": {
+      "description": "Sets or clears the overriding priority of one of a deployment's job definitions, as CIB's ManagementService#setOverridingJobPriorityForJobDefinition and #clearOverridingJobPriorityForJobDefinition do; answered unsupported (job-priority-override) while the kernel refuses priorities (CIB-LIM-0173).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "commandId",
+        "deploymentId",
+        "definition",
+        "priority",
+        "cascade"
+      ],
+      "properties": {
+        "kind": {
+          "const": "overrideJobPriority"
+        },
+        "commandId": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/commandId"
+        },
+        "deploymentId": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/positiveSafeInteger"
+        },
+        "definition": {
+          "description": "The job definition as the deployed definition publishes it: its element's public identifier, subject and kind.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "element",
+            "subject",
+            "kind"
+          ],
+          "properties": {
+            "element": {
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
+            },
+            "subject": {
+              "enum": [
+                "element",
+                "multiInstanceBody"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "asyncBefore",
+                "asyncAfter",
+                "timer"
+              ]
+            }
+          }
+        },
+        "priority": {
+          "description": "The decimal text of a Java long, or null to clear the override.",
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]{0,18})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cascade": {
+          "description": "Whether the definition's existing jobs take the priority too.",
+          "type": "boolean"
         },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",

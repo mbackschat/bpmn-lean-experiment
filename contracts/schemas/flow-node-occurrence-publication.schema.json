@@ -140,11 +140,23 @@
       "additionalProperties": false,
       "required": [
         "occurrence",
+        "parent",
         "sourceType"
       ],
       "properties": {
         "occurrence": {
           "$ref": "#/$defs/occurrenceKey"
+        },
+        "parent": {
+          "description": "The occurrence that owns the nearest enclosing scope (a Sub-Process, a Multi-Instance body, an Activity), written when this one began; null at its process instance's root, a called instance's included.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/occurrenceKey"
+            }
+          ]
         },
         "sourceType": {
           "$ref": "#/$defs/nonemptyString"
@@ -166,6 +178,115 @@
           "enum": [
             "completed",
             "cancelled"
+          ]
+        }
+      }
+    },
+    "calledDefinition": {
+      "description": "The definition a Call bound for a called instance (`Kernel.DefinitionRef`): its process key, the namespace of the Definitions that declare it, the version and version tag of its deployment, that deployment's ordinal, its tenant and its source digest.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "namespace",
+        "version",
+        "versionTag",
+        "deployment",
+        "tenant",
+        "sourceSha256"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/nonemptyString"
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/positiveSafeInteger"
+            }
+          ]
+        },
+        "versionTag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deployment": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/nonnegativeSafeInteger"
+            }
+          ]
+        },
+        "tenant": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceSha256": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/sha256"
+            }
+          ]
+        }
+      }
+    },
+    "processInstanceRecord": {
+      "description": "A process instance began: its identity, its definition (null for the page's own definition, which the root instance runs), its business key and the Call occurrence that called it (null for the root instance).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "processInstanceId",
+        "definition",
+        "businessKey",
+        "caller"
+      ],
+      "properties": {
+        "processInstanceId": {
+          "$ref": "#/$defs/nonemptyString"
+        },
+        "definition": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/calledDefinition"
+            }
+          ]
+        },
+        "businessKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "caller": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/occurrenceKey"
+            }
           ]
         }
       }
@@ -208,6 +329,14 @@
           "minItems": 1,
           "items": {
             "$ref": "#/$defs/occurrenceKey"
+          }
+        },
+        "instances": {
+          "description": "The process instances this micro-step began: the root instance in the start's first micro-step, a called instance where its Call enters it. Absent when the micro-step begins none.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/processInstanceRecord"
           }
         }
       }

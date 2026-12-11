@@ -49,6 +49,14 @@
         "$ref": "#/$defs/inputCascade"
       }
     },
+    "withdrawals": {
+      "description": "Every withdrawal step in step order with its outcome; absent when the scenario withdraws nothing.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/withdrawal"
+      }
+    },
     "processStates": {
       "description": "Every instance's state, ordered by instance identifier.",
       "type": "array",
@@ -424,6 +432,58 @@
         },
         "code": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
+        }
+      }
+    },
+    "withdrawal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deploymentId",
+        "at",
+        "outcome"
+      ],
+      "properties": {
+        "deploymentId": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
+        },
+        "at": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
+        },
+        "outcome": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "withdrawn"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "code"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "rejected",
+                    "unsupported"
+                  ]
+                },
+                "code": {
+                  "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
+                }
+              }
+            }
+          ]
         }
       }
     }

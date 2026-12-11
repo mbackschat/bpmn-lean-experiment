@@ -205,7 +205,7 @@ theorem enters_frame (formed : WellFormed program s) {entry : ScopeOccurrence} {
       enters.instanceId (formed.owned.occurrenceScopes o member)
       fun e inside _ => (members e).mpr (.inl inside))
   refine .quiet enters.instanceId issued (countsGrow_same enters.activations) table
-    (by simp [endKeys, enters.transitions, enters.draft]) (fun o' inside => ?_) fun o member _ => ?_
+    (by simp [endKeys, enters.transitions, enters.ended]) (fun o' inside => ?_) fun o member _ => ?_
   · rw [enters.occurrences] at inside
     exact .inl ⟨o', inside, rfl, keyed o' inside, fun _ => rfl⟩
   · rw [occurrenceIds, enters.occurrences]
@@ -220,7 +220,7 @@ theorem enterScope_frame (formed : WellFormed program s) (element : ElementId) {
   -- back from a bare metavariable.
   refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) {
       occurrenceOrdinals := rfl, scopeMap := rfl, variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩,
-      tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
+      tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := .same rfl } ?_ (by simp) issued
     (.insert_insert formed.issuer rfl)
   exact Laws.State.scopes_fresh formed
@@ -232,7 +232,7 @@ theorem enterCalled_frame (formed : WellFormed program s) (called : Program) {ca
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at issued ⊢
   refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) {
       occurrenceOrdinals := rfl, scopeMap := rfl, variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩,
-      tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
+      tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, started := rfl, ended := rfl, status := rfl, failure := rfl,
       instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed,
         fun _ _ found => found⟩ }
     ?_ (by simp) issued (.insert_insert formed.issuer rfl)
@@ -241,8 +241,9 @@ theorem enterCalled_frame (formed : WellFormed program s) (called : Program) {ca
 /-- A reservation in a scope occurrence that stands is a fresh occurrence under a key never issued, whose public key
 the counters had not issued. -/
 theorem reserve_frame (formed : WellFormed program s) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) : EndsStep s (s.reserve element scope).1 none := by
-  have reserves := Laws.State.reserve_reserves s element scope
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (role : ActivationRole := .element) :
+    EndsStep s (s.reserve element scope role).1 none := by
+  have reserves := Laws.State.reserve_reserves s element scope role
   have activated := reserves.activated formed.activations
   refine .quiet reserves.instanceId (reserves.occurrenceGrows formed.issuer) (countsGrow_activated activated)
     (reserves.table formed.issuer) (by simp [endKeys, reserves.transitions, reserves.draft]) (fun o' inside => ?_) fun o member _ => ?_
@@ -359,13 +360,13 @@ theorem beginOccurrence_frame (formed : WellFormed program s) {request : BeginRe
       rcases begins.source with ⟨reserved, facts⟩ | ⟨reserved, rekeyed⟩ | fresh
       · have named : reserved.id ∈ Laws.State.names request := by simp [Laws.State.names, facts.named]
         obtain ⟨_, beginnable⟩ := (admitted.2.1 reserved.id named).1
-        obtain ⟨unbegun, _, sameInstance⟩ := beginnable reserved facts.member rfl
+        obtain ⟨unbegun, _, sameInstance, _⟩ := beginnable reserved facts.member rfl
         refine .inl ⟨reserved, facts.member, facts.id, ?_, fun begun => by simp [unbegun] at begun⟩
         simp [key, begins.instances, begins.scope, sameInstance present, facts.element, facts.activation,
           facts.role]
       · have named : reserved.id ∈ Laws.State.names request := by simp [Laws.State.names, rekeyed.named]
         obtain ⟨_, beginnable⟩ := (admitted.2.1 reserved.id named).1
-        obtain ⟨unbegun, _, sameInstance⟩ := beginnable reserved rekeyed.member rfl
+        obtain ⟨unbegun, _, sameInstance, _⟩ := beginnable reserved rekeyed.member rfl
         have absent : reserved.id ∉ occurrenceIds t := by
           rw [occurrenceIds, ((begins.occurrences formed.distinct.occurrencesKeyed).map _).mem_iff, List.map_append,
             List.mem_append]
@@ -497,6 +498,7 @@ private theorem leaveOwned_frame {record : Occurrence} :
           Laws.State.sibling_outside formed firstMember entryMember firstLink entryLink other⟩, entryLink⟩
     obtain ⟨commutes, frame, rest⟩ := leaveOwned_frame rest (t.leaveScope le first.id)
       (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (Laws.State.leaveScope_indexed formed.holders first.id)
+        (Laws.State.leaveScope_retainedIn formed.retainedIn first.id)
         (Laws.State.leaveScope_tokensIn formed.tokensIn first.id)
         (Laws.State.leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (Laws.State.leaveScope_attached formed.rangeKeyed formed.attached first.id)

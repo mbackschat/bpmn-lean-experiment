@@ -210,6 +210,31 @@ that no reservation `Step` begins is a throw Event's. -/
 @[expose] def Catches (element : Element) : Prop :=
   (element.event?.bind (·.2.catch?)).isSome = true ∨ element.start?.isSome = true
 
+/-- What a job's anchor may reserve (`Program.jobAnchorable`). -/
+@[expose] def JobAnchorable (program : Program) (element : ElementId) : Prop := program.jobAnchorable element = true
+
+/-- A job's anchor is no Event's. -/
+theorem JobAnchorable.unevented {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
+    ((program.element? element).bind (·.event?)).isSome = false := by
+  unfold JobAnchorable Program.jobAnchorable at anchorable
+  cases found : program.element? element with
+  | none => rfl
+  | some located =>
+    rw [found] at anchorable
+    have := (Bool.and_eq_true_iff.mp anchorable).1
+    simpa [Option.isNone_iff_eq_none] using this
+
+/-- A job's anchor is no start Event's. -/
+theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
+    ((program.element? element).bind (·.start?)).isSome = false := by
+  unfold JobAnchorable Program.jobAnchorable at anchorable
+  cases found : program.element? element with
+  | none => rfl
+  | some located =>
+    rw [found] at anchorable
+    have := (Bool.and_eq_true_iff.mp anchorable).2
+    simpa [Option.isNone_iff_eq_none] using this
+
 /-- What a subscription may reserve: a boundary, or a catching element of the program without an envelope, a catch
 Event or a start. -/
 @[expose] def Reservable (program : Program) (element : ElementId) : Prop :=

@@ -319,11 +319,11 @@ open Kernel.Laws.State (processRoot subScope rootScope childScope)
 attribute [local simp] Laws.State.scopes_eq
 
 /-- A present null shadows an outer binding of its name. -/
-theorem null_shadows : Reads [("a", .null), ("a", .int 1)] "a" (some .null) :=
-  ⟨fun _ same => ⟨[], [("a", .int 1)], by simp_all, by simp⟩, fun absent => by simp at absent⟩
+theorem null_shadows : Reads [("a", .null .untyped), ("a", .int 1 .unknown)] "a" (some (.null .untyped)) :=
+  ⟨fun _ same => ⟨[], [("a", .int 1 .unknown)], by simp_all, by simp⟩, fun absent => by simp at absent⟩
 
 /-- Reading the outer binding behind a present null is rejected. -/
-theorem outer_read_rejected : ¬ Reads [("a", .null), ("a", .int 1)] "a" (some (.int 1)) := fun law => by
+theorem outer_read_rejected : ¬ Reads [("a", .null .untyped), ("a", .int 1 .unknown)] "a" (some (.int 1 .unknown)) := fun law => by
   obtain ⟨nearer, rest, split, outside⟩ := law.1 _ rfl
   cases nearer
   · simp at split
@@ -331,7 +331,7 @@ theorem outer_read_rejected : ¬ Reads [("a", .null), ("a", .int 1)] "a" (some (
     simp at split
     exact outside first (by simp) (by simp [← split.1])
 
-theorem absent_reads_nothing : Reads [("a", .int 1)] "b" none := ⟨fun _ none => by simp at none, fun _ => by simp⟩
+theorem absent_reads_nothing : Reads [("a", .int 1 .unknown)] "b" none := ⟨fun _ none => by simp at none, fun _ => by simp⟩
 
 /-- A variable set of one binding. -/
 abbrev single (name : String) (value : Value) : Variables := (∅ : Variables).insert name value
@@ -341,7 +341,7 @@ def framesOf (rootEntries subEntries : Variables) : TreeMap ScopeOccurrenceId Va
   ((∅ : TreeMap ScopeOccurrenceId _ compare).insert processRoot rootEntries).insert subScope subEntries
 
 def framesWith (entries : Variables) : State :=
-  { instanceId := "p", scopeMap := Laws.State.sampleScopes, variables := framesOf entries (single "b" (.int 2)) }
+  { instanceId := "p", scopeMap := Laws.State.sampleScopes, variables := framesOf entries (single "b" (.int 2 .unknown)) }
 
 def frames (rootValue : Value) : State := framesWith (single "a" rootValue)
 
@@ -397,65 +397,65 @@ theorem root_holds {entries : Variables} {name : String} {value : Value}
     obtain rfl := Option.some.inj (framesOf_root.symm.trans held)
     exact only⟩
 
-theorem writes_nearest : WritesNearest processRoot subScope "a" (.int 5) processRoot (frames (.int 1)) (frames (.int 5)) :=
+theorem writes_nearest : WritesNearest processRoot subScope "a" (.int 5 .unknown) processRoot (frames (.int 1 .unknown)) (frames (.int 5 .unknown)) :=
   fun _ => ⟨root_holds (by simp), root_rewrite_keeps _ _⟩
 
 /-- A write that creates a local in the writing scope instead of reaching the owner is rejected. -/
 theorem local_write_rejected :
-    ¬ WritesNearest processRoot subScope "a" (.int 5) processRoot (frames (.int 1))
-      { frames (.int 1) with variables := framesOf (single "a" (.int 1)) ((single "b" (.int 2)).insert "a" (.int 5)) } :=
+    ¬ WritesNearest processRoot subScope "a" (.int 5 .unknown) processRoot (frames (.int 1 .unknown))
+      { frames (.int 1 .unknown) with variables := framesOf (single "a" (.int 1 .unknown)) ((single "b" (.int 2 .unknown)).insert "a" (.int 5 .unknown)) } :=
   fun law => by
-    have := (law root_owns_a).1.2 (single "a" (.int 1)) framesOf_root
+    have := (law root_owns_a).1.2 (single "a" (.int 1 .unknown)) framesOf_root
     simp at this
 
-theorem nobody_declares_z : ∀ owner, ¬ NearestOwner (frames (.int 1)) processRoot subScope "z" owner :=
+theorem nobody_declares_z : ∀ owner, ¬ NearestOwner (frames (.int 1 .unknown)) processRoot subScope "z" owner :=
   fun _ nearest => by
     obtain ⟨entries, found, bound⟩ := nearest.2.2.1
     rcases framesOf_cases found with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
       simp [Std.ExtTreeMap.mem_insert, Std.LawfulEqCmp.compare_eq_iff_eq] at bound
 
 theorem undeclared_refused :
-    UndeclaredWrite false true processRoot subScope "z" (.int 5) (frames (.int 1)) (.error (.semanticFailure .model "undeclared-write")) :=
+    UndeclaredWrite false true processRoot subScope "z" (.int 5 .unknown) (frames (.int 1 .unknown)) (.error (.semanticFailure .model "undeclared-write")) :=
   fun _ => ⟨fun _ _ => rfl, fun choice => by simp at choice⟩
 
 /-- Creating an undeclared name the profile refuses is rejected. -/
 theorem undeclared_created_rejected :
-    ¬ UndeclaredWrite false true processRoot subScope "z" (.int 5) (frames (.int 1)) (.ok (frames (.int 1))) :=
+    ¬ UndeclaredWrite false true processRoot subScope "z" (.int 5 .unknown) (frames (.int 1 .unknown)) (.ok (frames (.int 1 .unknown))) :=
   fun law => by simpa using (law nobody_declares_z).1 rfl rfl
 
-def created : State := framesWith ((single "a" (.int 1)).insert "z" (.int 5))
+def created : State := framesWith ((single "a" (.int 1 .unknown)).insert "z" (.int 5 .unknown))
 
 theorem undeclared_at_root :
-    UndeclaredWrite false false processRoot subScope "z" (.int 5) (frames (.int 1)) (.ok created) :=
+    UndeclaredWrite false false processRoot subScope "z" (.int 5 .unknown) (frames (.int 1 .unknown)) (.ok created) :=
   fun _ => ⟨fun _ refused => by simp at refused,
     fun _ => ⟨created, rfl, root_holds (by simp), root_rewrite_keeps _ _⟩⟩
 
 def removed : State := framesWith ∅
 
-theorem removes_nearest : RemovesNearest processRoot subScope "a" processRoot (frames (.int 1)) removed :=
+theorem removes_nearest : RemovesNearest processRoot subScope "a" processRoot (frames (.int 1 .unknown)) removed :=
   fun _ => ⟨fun entries found => by
       obtain rfl := Option.some.inj (framesOf_root.symm.trans found)
       simp,
     root_rewrite_keeps _ _⟩
 
 /-- A removal that leaves the owner's binding is rejected. -/
-theorem kept_binding_rejected : ¬ RemovesNearest processRoot subScope "a" processRoot (frames (.int 1)) (frames (.int 1)) :=
-  fun law => (law root_owns_a).1 (single "a" (.int 1)) framesOf_root (by simp)
+theorem kept_binding_rejected : ¬ RemovesNearest processRoot subScope "a" processRoot (frames (.int 1 .unknown)) (frames (.int 1 .unknown)) :=
+  fun law => (law root_owns_a).1 (single "a" (.int 1 .unknown)) framesOf_root (by simp)
 
-theorem removes_nothing : RemovesNothing processRoot subScope "z" (frames (.int 1)) (frames (.int 1)) := fun _ => rfl
+theorem removes_nothing : RemovesNothing processRoot subScope "z" (frames (.int 1 .unknown)) (frames (.int 1 .unknown)) := fun _ => rfl
 
 /-- Removing an undeclared name from another frame is rejected. -/
-theorem removes_other_rejected : ¬ RemovesNothing processRoot subScope "z" (frames (.int 1)) removed :=
+theorem removes_other_rejected : ¬ RemovesNothing processRoot subScope "z" (frames (.int 1 .unknown)) removed :=
   fun law => by
     have := congrArg (fun m => (m[processRoot]?).bind (·["a"]?)) (law nobody_declares_z)
     simp [removed, frames, framesWith, framesOf_root] at this
 
 /-- The Sub-Process `Sub` declares the item `P`; the root binds the identifier `P` as a variable, and `Sub`'s frame does not
 bind it yet. -/
-def itemBefore : State := framesWith (single "P" (.int 1))
+def itemBefore : State := framesWith (single "P" (.int 1 .unknown))
 
 def itemAfter : State :=
-  { itemBefore with variables := framesOf (single "P" (.int 1)) ((single "b" (.int 2)).insert "P" (.int 5)) }
+  { itemBefore with variables := framesOf (single "P" (.int 1 .unknown)) ((single "b" (.int 2 .unknown)).insert "P" (.int 5 .unknown)) }
 
 /-- The root occurrence has no parent, so it lies inside no other occurrence. -/
 theorem root_within {target : ScopeOccurrenceId} (within : Within itemBefore processRoot target) : target = processRoot :=
@@ -477,7 +477,7 @@ theorem sub_declares_p : DeclaringOccurrence itemBefore subScope ⟨"Sub"⟩ sub
         subst link
         exact absurd (root_within within) (by simp [subScope, processRoot])⟩
 
-theorem writes_item : WritesItem subScope ⟨"Sub"⟩ "P" (.int 5) subScope itemBefore itemAfter := fun _ =>
+theorem writes_item : WritesItem subScope ⟨"Sub"⟩ "P" (.int 5 .unknown) subScope itemBefore itemAfter := fun _ =>
   ⟨⟨Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp [itemAfter, framesOf_sub]), fun entries found => by
       obtain rfl := Option.some.inj (framesOf_sub.symm.trans found)
       simp⟩,
@@ -485,8 +485,8 @@ theorem writes_item : WritesItem subScope ⟨"Sub"⟩ "P" (.int 5) subScope item
 
 /-- A write the root's binding of the identifier captures, as a lookup by name would, is rejected. -/
 theorem captured_item_write_rejected :
-    ¬ WritesItem subScope ⟨"Sub"⟩ "P" (.int 5) subScope itemBefore (framesWith (single "P" (.int 5))) := fun law => by
-  have := (law sub_declares_p).1.2 (single "b" (.int 2)) framesOf_sub
+    ¬ WritesItem subScope ⟨"Sub"⟩ "P" (.int 5 .unknown) subScope itemBefore (framesWith (single "P" (.int 5 .unknown))) := fun law => by
+  have := (law sub_declares_p).1.2 (single "b" (.int 2 .unknown)) framesOf_sub
   simp [Std.LawfulEqCmp.compare_eq_iff_eq] at this
 
 end Kernel.Laws.Data

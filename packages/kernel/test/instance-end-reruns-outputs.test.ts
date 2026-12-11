@@ -127,7 +127,7 @@ test("a Terminate End inside a root Sub-Process with output parameters and no ou
 test("a called root's User Task with output parameters that ends its last path by no flow rolls back", () => {
   const caller = withFlows(append({ ...base(), elements: [start("S"), activity("T", callWork()), end("E")] },
     start("CS"), activity("CT", userWork(), { outputs: decision })), flow("cf1", "CS", "CT"));
-  const json = { ...caller, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true, declarations: [] }] };
+  const json = { ...caller, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
   const decoded = program(withOptions(json, cib));
   assert.deepEqual(complete(decoded, started(decoded), "CT", "call:1:I:1:T:1"), rolledBack);
 });

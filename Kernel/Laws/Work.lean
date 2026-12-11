@@ -82,8 +82,8 @@ def ErrorPathPatch (mapped : Bool) (patch : List (String × Value)) (outcome : E
 
 /-- The witness of `script-effect.test.ts`: the Sub-Process's `b` shadows the root's, and `a` comes first by name. -/
 theorem snapshot_nearest_first :
-    Snapshot [("b", .string "inner"), ("a", .int 1), ("b", .string "outer")]
-      [("a", .int 1), ("b", .string "inner")] := by
+    Snapshot [("b", .string "inner"), ("a", .int 1 .unknown), ("b", .string "outer")]
+      [("a", .int 1 .unknown), ("b", .string "inner")] := by
   refine ⟨by decide +kernel, fun name => ?_, fun entry member => ?_⟩
   · simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false]
     constructor
@@ -94,21 +94,21 @@ theorem snapshot_nearest_first :
 
 /-- The shadowed value is rejected. -/
 theorem snapshot_shadowed_rejected :
-    ¬ Snapshot [("b", .string "inner"), ("a", .int 1), ("b", .string "outer")]
-      [("a", .int 1), ("b", .string "outer")] :=
+    ¬ Snapshot [("b", .string "inner"), ("a", .int 1 .unknown), ("b", .string "outer")]
+      [("a", .int 1 .unknown), ("b", .string "outer")] :=
   fun ⟨_, _, values⟩ => by simpa [List.find?] using values ("b", .string "outer") (by simp)
 
 /-- A name given twice is rejected. -/
-theorem snapshot_repeated_rejected : ¬ Snapshot [("a", .int 1)] [("a", .int 1), ("a", .int 1)] :=
+theorem snapshot_repeated_rejected : ¬ Snapshot [("a", .int 1 .unknown)] [("a", .int 1 .unknown), ("a", .int 1 .unknown)] :=
   fun ⟨sorted, _⟩ => absurd sorted (by decide +kernel)
 
 /-- Nearest-owner order, the arguments' order before K0.12, is rejected. -/
 theorem snapshot_visible_order_rejected :
-    ¬ Snapshot [("b", .string "inner"), ("a", .int 1), ("b", .string "outer")]
-      [("b", .string "inner"), ("a", .int 1)] :=
+    ¬ Snapshot [("b", .string "inner"), ("a", .int 1 .unknown), ("b", .string "outer")]
+      [("b", .string "inner"), ("a", .int 1 .unknown)] :=
   fun ⟨sorted, _⟩ => absurd sorted (by decide +kernel)
 
-theorem patch_result : ScriptPatch (some "total") [("total", .int 2)] (.ok [("total", .int 2)]) :=
+theorem patch_result : ScriptPatch (some "total") [("total", .int 2 .unknown)] (.ok [("total", .int 2 .unknown)]) :=
   ⟨nofun, fun _ _ _ same => by simp at same; simp [same], fun distinct => by simp at distinct,
     fun _ ⟨_, member, differs⟩ => by simp at member; simp [member] at differs⟩
 
@@ -116,12 +116,12 @@ theorem patch_empty : ScriptPatch none [] (.ok []) :=
   ⟨fun _ => rfl, fun _ _ _ => nofun, fun distinct => by simp at distinct, fun _ ⟨_, member, _⟩ => by simp at member⟩
 
 /-- Writing a name without a result variable is rejected. -/
-theorem patch_without_result_rejected : ¬ ScriptPatch none [("total", .int 2)] (.ok [("total", .int 2)]) :=
-  fun law => by simpa using law.2.2.2 (by simp) ⟨("total", .int 2), by simp, by simp⟩
+theorem patch_without_result_rejected : ¬ ScriptPatch none [("total", .int 2 .unknown)] (.ok [("total", .int 2 .unknown)]) :=
+  fun law => by simpa using law.2.2.2 (by simp) ⟨("total", .int 2 .unknown), by simp, by simp⟩
 
 /-- Keeping the first of a twice-given result variable is rejected. -/
 theorem patch_twice_rejected :
-    ¬ ScriptPatch (some "total") [("total", .int 1), ("total", .int 2)] (.ok [("total", .int 1)]) :=
+    ¬ ScriptPatch (some "total") [("total", .int 1 .unknown), ("total", .int 2 .unknown)] (.ok [("total", .int 1 .unknown)]) :=
   fun law => by simpa using law.2.2.1 (by simp)
 
 theorem unsupported_result :
@@ -151,11 +151,11 @@ theorem retry_stale : Retry 2 1 (.error (.rejected "incident-generation-stale"))
 theorem retry_stale_rejected : ¬ Retry 2 1 (.ok ()) := fun law => by simpa using law.2 (by decide +kernel)
 
 theorem error_path_refused :
-    ErrorPathPatch false [("x", .int 1)] (.error (.rejected "error-path-outputs-not-accepted")) :=
+    ErrorPathPatch false [("x", .int 1 .unknown)] (.error (.rejected "error-path-outputs-not-accepted")) :=
   fun _ _ => rfl
 
 /-- Accepting an unmapped error path's outputs is rejected. -/
-theorem error_path_accepted_rejected : ¬ ErrorPathPatch false [("x", .int 1)] (.ok ()) := fun law => by
+theorem error_path_accepted_rejected : ¬ ErrorPathPatch false [("x", .int 1 .unknown)] (.ok ()) := fun law => by
   simpa using law rfl (by simp)
 
 /-! ## Preservation
@@ -292,33 +292,19 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
 
 /-- `Hooks.retryIncident` keeps `inv`. -/
 theorem retryIncident_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
-    {incident : IncidentDetail} {generation : Nat} {state after : State} (holds : inv state)
+    {incident : IncidentDetail} {state after : State} (holds : inv state)
     (member : item ∈ itemList state.openItems) (waits : item.kind.view.incident = some incident)
-    (ran : Feature.Work.retryIncident ctx item incident generation state = .ok after) : inv after := by
-  unfold Feature.Work.retryIncident Feature.Work.staleIncident at ran
+    (ran : Feature.Work.retryIncident ctx item incident state = .ok after) : inv after := by
+  unfold Feature.Work.retryIncident at ran
   split at ran
-  · cases ran
-  · split at ran
-    · cases ran
-      exact rekindItem_keeps ops holds member (.inr (by rw [waits]; rfl)) _
-    · cases ran
-    · cases ran
-
-/-- A Timer's incident, which no feature opens before the job model's stage (AD8), is refused when retried: the shape is
-carried, its retry is not chosen. -/
-theorem retryIncident_timer (ctx : Ctx) (item : OpenItem) (timer : TimerDetail) (generation : Nat) (cancellable : Bool)
-    (state : State) :
-    Feature.Work.retryIncident ctx item { subject := .job (.timer timer), generation, cancellable } generation state =
-      .error (.unsupported "timer-incident-retry") := by
-  simp [Feature.Work.retryIncident]
+  cases ran
+  exact rekindItem_keeps ops holds member (.inr (by rw [waits]; rfl)) _
 
 /-- `Hooks.cancelIncidentProcess` keeps `inv`. -/
-theorem cancelIncidentProcess_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {incident : IncidentDetail}
-    {generation : Nat} {state after : State} (holds : inv state)
-    (ran : Feature.Work.cancelIncidentProcess ctx incident generation state = .ok after) : inv after := by
-  unfold Feature.Work.cancelIncidentProcess Feature.Work.staleIncident at ran
-  repeat' split at ran
-  all_goals cases ran
+theorem cancelIncidentProcess_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {state after : State}
+    (holds : inv state) (ran : Feature.Work.cancelIncidentProcess ctx state = .ok after) : inv after := by
+  unfold Feature.Work.cancelIncidentProcess at ran
+  cases ran
   exact ops.cancel _ holds
 
 /-- A raising Activity's Error-path leave (`Feature.Work.mappedErrorOutputs`) writes through `write`, outward only, and
@@ -434,7 +420,7 @@ theorem called_keeps {inv : State → Prop} (ops : WorkOps program inv) {occurre
       Laws.State.enterCalled_root state program occurrence variables process.definition businessKey
     obtain ⟨child, child_inside, child_named⟩ := top
     rw [Laws.State.signal_eq]
-    exact ⟨⟨entry, armedScopes ▸ inside, named, called⟩, _, armedInstances ▸ recorded, rfl, process, listed, rfl, child,
+    exact ⟨⟨entry, armedScopes ▸ inside, named, called⟩, _, armedInstances ▸ recorded, process, listed, rfl, child,
       child_inside, child_named⟩
   have stands : ∃ entry ∈ (armed (state.enterCalled program occurrence variables process.definition businessKey).1).scopes,
       entry.id = (state.enterCalled program occurrence variables process.definition businessKey).2 := by

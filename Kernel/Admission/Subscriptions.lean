@@ -138,12 +138,27 @@ def signalAddress (options : ProfileOptions) (reading : Reading) (rootStart : Bo
     | .addresses, some (.expression body) =>
       if rootStart then some "start.signalNameExpression" else eventsExpression options reading "signal.nameExpression" body
 
+/-- What a host publishes of a Signal beside its identifier, which `publishedNameCharacters` bounds: under
+`SignalNames.identifier` its reference's namespace, part of the qualified address; under `addresses` its literal name, the
+address CIB keys by and persists (`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`). A name an expression gives is bounded where it is
+evaluated. -/
+def publishedSignalNames (options : ProfileOptions) (signalRef : Option QName) (name : Option ValueSource) : List String :=
+  match options.signalNames with
+  | .identifier => (signalRef.bind (·.«namespace»)).toList
+  | .addresses => (name.bind ValueSource.literal?).toList
+
 /-- A correlated catch, as the [specification](../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md)
-bounds it: one key bound to a variable, an Operation channel, and no output, since its payload is never written. Under
-`MessageCorrelation.apiCriteria` CIB executes no modeled key (CIB-LIM-0002), so one is refused rather than erased. -/
+bounds it: one key of one Correlation Property, bound to a variable, an Operation channel, and no output, since its
+payload is never written. A delivery's criterion names a key, not its partial keys, so a composite key, whose partial
+keys BPMN 2.0.2 §8.4.2 matches together, is refused; a binding relates to a property of its key (Table 8.35), so one of
+another property is refused. Under `MessageCorrelation.apiCriteria` CIB executes no modeled key (CIB-LIM-0002), so one is
+refused rather than erased. -/
 def correlatedCatch (options : ProfileOptions) (reading : Reading) (subscription : Subscription)
     (trigger : MessageTrigger) : Option String :=
   if options.messageCorrelation == .apiCriteria && !trigger.correlation.isEmpty then some "message.correlation.modeled"
+  else if trigger.correlation.any (·.keyProperties.length > 1) then some "message.correlation.compositeKey"
+  else if trigger.correlation.any fun criterion => !criterion.keyProperties.contains criterion.property then
+    some "message.correlation.bindingOutsideKey"
   else
   match trigger.correlation with
   | [] => message options reading false trigger
@@ -209,6 +224,11 @@ def carried (subscription : Subscription) : Option String :=
   if ((subscription.trigger.timer?).bind (·.exclusive)).isSome then some "job.exclusive"
   else if (subscription.trigger.message?).any mismatched then some "event.dataOutputItem"
   else none
+
+/-- Whether the kernel reads a `camunda:failedJobRetryTimeCycle` text as CIB does (`Timer.retryCycle`, read at a failed
+run by `Hooks.failedRun`): an empty one, which reads the profile's `defaultRetryCycle`, or one inside the subset. Any
+other is refused (`job.retryCycle`, `profile.defaultRetryCycle`). -/
+def retryCycleAdmitted (text : String) : Bool := text.isEmpty || (Timer.retryCycle text).isSome
 
 /-- Only a Message subscription writes what its delivery carries; any other trigger's outputs would be dropped. -/
 def subscriptionOutputs (subscription : Subscription) : Option String :=
@@ -427,7 +447,7 @@ def startInterrupts (start : Subscription) (declared : Bool) : Bool := declared 
 -- subscriptions structurally, as `startConditions` compares predicates; none holds a `Float` (a `Value.double` keeps its bits).
 deriving instance Repr for CycleDialect, TimerSchedule, TimerTrigger, ItemRef, CorrelationCriterion, MessageTrigger,
   QName, SignalTrigger, ConditionTrigger, ErrorTrigger, EscalationTrigger, UnlistedTrigger, Trigger, MappingDialect,
-  ParameterScript, ParameterEntry, ParameterNode, MappingSource, Mapping, ItemDecl, Subscription
+  ParameterScript, ParameterEntry, ParameterNode, MappingSource, Mapping, DataStoreRef, ItemDecl, Subscription
 
 /-- An Event Sub-Process's start subscription, which its kind carries (`ScopeKind.eventSubProcess`) and the run reads
 (`Kernel.Feature.Scopes.eventStart`), is the subscription of one of its start Events, `starts`, which admission reads

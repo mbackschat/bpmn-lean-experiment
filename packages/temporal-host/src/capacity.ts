@@ -24,6 +24,16 @@ export const chainCapacity = {
   pendingActivities: 32,
   pendingTimers: 64,
   programBytes: 192 * KiB,
+  /**
+   * The UTF-8 bytes of a program's longest element identifier, as CIB's `ACT_ID_` columns are varchar(255): every
+   * receiver of a population answer names its element, so the bound sizes those answers (CIB-LIM-0142). It covers
+   * every identifier the host publishes, a sequence flow's and a referenced Message's, Interface's, Operation's or
+   * Signal's too, which a job wait, a Message receiver's channel or a broadcast carries (`PopulationPort.publishedWithinBound`).
+   * It counts UTF-8 bytes, not the canonical bytes the other bounds count, which escape a control character in 6: harmless,
+   * since the program row bounds every identifier's canonical bytes too. A Message or Signal name is bounded in characters
+   * by the kernel's `nameWithinBound` instead.
+   */
+  elementIdentifierBytes: 255,
   startBytes: 64 * KiB,
   /** A caller's input, a population command, or a delivery or start the population derived. */
   stimulusBytes: 64 * KiB,
@@ -43,6 +53,7 @@ export const chainCapacity = {
 /** The refused bounds; each value is its refusal code's last segment. */
 export enum CapacityBound {
   Program = "program",
+  ElementIdentifier = "elementIdentifier",
   Start = "start",
   Stimulus = "stimulus",
   State = "state",

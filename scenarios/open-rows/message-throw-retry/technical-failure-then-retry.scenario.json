@@ -28,6 +28,30 @@
       }
     },
     {
+      "kind": "effectResult",
+      "commandId": "report-shipped-notice-failure-run-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Throw_ShippedNotice",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "report-shipped-notice-failure-run-3",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Throw_ShippedNotice",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
       "kind": "command",
       "commandId": "retry-shipped-notice",
       "occurrence": {

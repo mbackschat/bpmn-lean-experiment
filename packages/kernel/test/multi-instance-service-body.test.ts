@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { decodeProgram, rootScope, runScenario, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import { admit, decodeProgram, rootScope, runScenario, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 type Json = Record<string, unknown>;
@@ -56,7 +56,7 @@ function program(shape: Shape = {}): Json {
         work: { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [] } } },
         envelope: {
           incoming: ["To_T"], outgoing: [outOf], inputs: [], outputs: [], boundaries: [], multiInstance: shape.plain === true ? null : loop,
-          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, ...shape.envelope,
+          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, ...shape.envelope,
         },
       },
     },
@@ -64,21 +64,21 @@ function program(shape: Shape = {}): Json {
   const choice = (incoming: string): Json => ({
     gateway: {
       header: header("Choice", "exclusiveGateway"),
-      payload: { kind: { exclusive: { candidates: ["Never", "Nor"], default: null } }, incoming: [incoming], outgoing: ["Never", "Nor"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
+      payload: { kind: { exclusive: { candidates: ["Never", "Nor"], default: null } }, incoming: [incoming], outgoing: ["Never", "Nor"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } },
     },
   });
   const never = { simpleBoolean: { body: { literal: { value: false } } } };
   const elements: Json[] = [
-    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [into], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [into], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
     task,
     { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
       incoming: [...(shape.failingAfter === true ? [] : [outOf]), ...(shape.failingSibling === true || shape.failingAfter === true ? ["Never", "Nor"] : [])],
-      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
   ];
   const flows: Json[] = [{ id: outOf, source: "T", target: shape.failingAfter === true ? "Choice" : "End", condition: null, immediate: true }];
   if (shape.failingSibling === true) {
     elements.push(
-      { gateway: { header: header("Fork", "parallelGateway"), payload: { kind: "parallel", incoming: ["To_Fork"], outgoing: ["To_T", "To_Z"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
+      { gateway: { header: header("Fork", "parallelGateway"), payload: { kind: "parallel", incoming: ["To_Fork"], outgoing: ["To_T", "To_Z"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
       choice("To_Z"));
     flows.push({ id: "To_Fork", source: "Start", target: "Fork", condition: null, immediate: true },
       { id: "To_T", source: "Fork", target: "T", condition: null, immediate: true },
@@ -210,6 +210,21 @@ function startOutcome(json: Json, collection: Json): unknown {
 
 const asyncFailure = { tag: "unsupported", code: "async-boundary-failure" };
 
+/** The outcome of the body's job's run once the start of `collection` committed. */
+function bodyJobOutcome(json: Json, collection: Json): unknown {
+  const decoded = decodeProgram(json);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const input = stimulusFromJson(start(collection));
+  assert.ok(input.ok);
+  const started = step(decoded.value, null, input.value[1]);
+  assert.ok(started.ok, JSON.stringify(started));
+  const job = stimulusFromJson({ kind: "timerFire", commandId: "body-job", logicalTimeMs: 0,
+    occurrence: { processInstanceId: "I", elementId: "T", activation: 1, role: "job" } });
+  assert.ok(job.ok, job.ok ? "" : job.refusal);
+  const ran = step(decoded.value, started.value, job.value[1]);
+  return ran.ok ? "committed" : ran.failure;
+}
+
 test("an instance's begin crosses the loop's asyncBefore mark, not the envelope's asyncAfter mark", () => {
   const rolledBack = { tag: "rolledBack", code: "exclusive-gateway-no-outgoing-flow" };
   assert.deepEqual(startOutcome(program({ failingSibling: true }), items("a")), rolledBack);
@@ -217,18 +232,31 @@ test("an instance's begin crosses the loop's asyncBefore mark, not the envelope'
   assert.deepEqual(startOutcome(program({ failingSibling: true, envelope: { asyncAfter: true } }), items("a")), rolledBack);
 });
 
-test("the body's begin crosses the envelope's asyncBefore mark, not the loop's", () => {
+test("the body's begin waits for the envelope's asyncBefore job, so its failure is the job's run's, not the loop's", () => {
   const notAList = { kind: "string", value: "a" };
-  assert.deepEqual(startOutcome(program({ envelope: { asyncBefore: true } }), notAList), asyncFailure);
+  assert.deepEqual(startOutcome(program({ envelope: { asyncBefore: true } }), notAList), "committed");
+  assert.deepEqual(bodyJobOutcome(program({ envelope: { asyncBefore: true } }), notAList),
+    { tag: "semanticFailure", code: "multi-instance-collection", cause: "model" });
   assert.deepEqual(startOutcome(program({ loop: { asyncBefore: true } }), notAList),
     { tag: "semanticFailure", code: "multi-instance-collection", cause: "model" });
 });
 
-test("an instance's completion crosses the loop's asyncAfter mark", () => {
-  const stimuli = [start(items("a")), result(1)];
-  assert.deepEqual(journey(run(program({ failingAfter: true }), stimuli)).at(-1), ["result-1", "rolledBack", [1]]);
-  assert.deepEqual(journey(run(program({ failingAfter: true, loop: { asyncAfter: true } }), stimuli)).at(-1), ["result-1", "unsupported", [1]]);
-  assert.deepEqual(journey(run(program({ failingAfter: true, envelope: { asyncAfter: true } }), stimuli)).at(-1), ["result-1", "unsupported", [1]]);
+/** `json` under `BranchSchedule.declarationDepthFirst`, the schedule that admits an effect host's instance marks (DC8). */
+const depthFirst = (json: Json): Json => ({ ...json, options: { ...(json["options"] as Json), branchSchedule: "declarationDepthFirst" } });
+
+/** The first refusal of `json` under the depth-first schedule. */
+function refusedDepthFirst(json: Json): string | null {
+  const decoded = decodeProgram(depthFirst(json));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return admit(decoded.value);
+}
+
+test("a looping Service Task's asyncAfter, its body's or its instances', is refused under every schedule, its job meeting the hub", () => {
+  // CIB stands both as jobs; the kernel would cross them inside the input (CIB-LIM-0139), so admission refuses them.
+  const refused = "job.asynchronous.multiInstanceAfter";
+  assert.equal(refusedDepthFirst(program({ loop: { asyncAfter: true } })), refused);
+  assert.equal(refusedDepthFirst(program({ envelope: { asyncAfter: true } })), refused);
+  assert.equal(refusedDepthFirst(program({})), null);
 });
 
 /** The sequential program under `CollectionRead.sequentialReread`, which the profile admits only without aggregation. */
@@ -259,11 +287,10 @@ test("a sequential re-read gives the next instance the item at its index in the 
   assert.deepEqual(locals(state), [[["item", { tag: "string", value: "c" }]]]);
 });
 
-test("a re-read shorter than the next index fails the completion, after the loop's asyncAfter mark as unsupported", () => {
-  // CIB's iterator throws past the end (`MultiInstanceActivityBehavior.getElementAtIndex`); with the mark the re-read
-  // runs in the after-job, where the kernel reproduces no failed continuation (CIB-INT-0043).
+test("a re-read shorter than the next index fails the completion", () => {
+  // CIB's iterator throws past the end (`MultiInstanceActivityBehavior.getElementAtIndex`); the loop's asyncAfter mark,
+  // under which the re-read would run in the after-job, is refused (`job.asynchronous.multiInstanceAfter`).
   const stimuli = [start(items("a", "b")), replace("shorten", items("a")), result(1)];
   assert.deepEqual(journey(run(reread(), stimuli)).at(-1), ["result-1", "rolledBack", [1]]);
-  assert.deepEqual(journey(run(reread({ loop: { asyncAfter: true } }), stimuli)).at(-1), ["result-1", "unsupported", [1]]);
   assert.deepEqual(journey(run(program({ mode: "sequential" }), stimuli)).at(-1), ["result-1", "committed", [2]]);
 });

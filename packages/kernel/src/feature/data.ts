@@ -27,6 +27,8 @@ import {
 } from "../il/types.js";
 import { evaluateJuel } from "./data/juel.js";
 import {
+  compareScopeOccurrenceId,
+  orderedGet,
   HostAnswerTag,
   HostRequestTag,
   SemanticCause,
@@ -334,7 +336,7 @@ function write(ctx: Ctx, rule: WriteRule, scope: ScopeOccurrenceId, state: State
       const target = itemOwner(ctx, state, scope, name) ?? owner(state, scope, name);
       if (target !== null) return committed(setVariable(state, target, name, value));
       const root = instanceRoot(state, scope);
-      const definition = state.slots.instances.find((instance) => instance.root === root)?.definition ?? null;
+      const definition = orderedGet(state.slots.instances, root, compareScopeOccurrenceId)?.definition ?? null;
       if (programDeclares(ctx.program, definition, name)) return committed(setVariable(state, root, name, value));
       switch (ctx.program.options.undeclaredWrite) {
         case UndeclaredWrite.Refused:

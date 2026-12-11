@@ -6,14 +6,14 @@
  * Integers are 64-bit `bigint`s carrying their Java class; a rule that would build a Double, or reach a Java surface the
  * kernel does not represent, ends as `unsupported`. Strings are indexed and ordered in UTF-16 code units, as Java does.
  */
-import { assertNever, integerLexeme, isAscii, parseJavaInt, ValueTag, type Value } from "../../il/types.js";
+import { IntClass, assertNever, integerLexeme, isAscii, parseJavaInt, untypedNull, ValueTag, type Value } from "../../il/types.js";
 import {
   JuelBinary, JuelCallTag, JuelMethod, JuelNodeTag, JuelUnary, juelMethodCounts, type JuelCallNode, type JuelNode,
 } from "../../il/types/juel.js";
 import { EvaluationTag, type Evaluation } from "../../hooks.js";
 import type { EvalContext } from "../../state.js";
 import {
-  Carrier, EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, deciding, dotEe, double, elError, equalClass,
+  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, deciding, dotEe, double, elError, equalClass,
   equalRank, fail, fromValue, integer, isList, isMap, isNull, javaTrim, long, nullValue, numberClass, numberRank, ok,
   orderClass, orderRank, portable, siteValue, stopped, text, toBool, toDecimal, toLong, toText, unsupported,
   type Decimal, type Eval, type JVal,
@@ -198,10 +198,7 @@ function negate(value: JVal): Eval<JVal> {
       return parsed.ok ? ok(long(-parsed.value)) : stopped(parsed);
     }
     case JValTag.Int:
-      return ok(value.carrier === Carrier.Integer
-        ? { tag: JValTag.Int, value: BigInt.asIntN(32, -value.value), carrier: Carrier.Integer }
-        : value.carrier === Carrier.Long ? long(-value.value)
-        : { tag: JValTag.Int, value: BigInt.asIntN(64, -value.value), carrier: Carrier.Unknown });
+      return ok(negateInt(value.value, value.carrier));
     case JValTag.Bool:
     case JValTag.List:
     case JValTag.Map:
@@ -325,10 +322,10 @@ function equal(left: JVal, right: JVal): Eval<boolean> {
 }
 
 /**
- * Java `equals` of an evaluated value against a context value, three-valued: `null` when it depends on an Integer's
- * class, which a context value does not record, or on a Double or a Date, which no admitted run holds until A3. Every
- * comparison the evaluator makes has a context value on one side, an item or entry of a collection or the collection
- * itself, whose `equals` Java keeps symmetric; so two equal Integers always leave the answer to their classes.
+ * Java `equals` of an evaluated value against a context value, three-valued: `null` when it depends on the class of an
+ * Integer one side does not record, or on a Double or a Date, which no admitted run holds until A3. Every comparison
+ * the evaluator makes has a context value on one side, an item or entry of a collection or the collection itself, whose
+ * `equals` Java keeps symmetric; so two equal Integers leave the answer to their classes.
  */
 function javaEquals(left: JVal, value: Value): boolean | null {
   const converted = fromValue(value);
@@ -340,7 +337,9 @@ function javaEquals(left: JVal, value: Value): boolean | null {
   };
   switch (left.tag) {
     case JValTag.Int:
-      return !sameKind(left, right) ? false : left.value !== right.value ? false : null;
+      if (!sameKind(left, right) || left.value !== right.value) return false;
+      // `Integer`, `Long` and `Short.equals` (`integersEqual` in Lean): equal values of two known classes.
+      return left.carrier === IntClass.Unknown || right.carrier === IntClass.Unknown ? null : left.carrier === right.carrier;
     case JValTag.Decimal:
       return sameKind(left, right) && left.coefficient === right.coefficient && left.scale === right.scale;
     case JValTag.List: {
@@ -381,8 +380,19 @@ function some(answers: readonly (boolean | null)[]): boolean | null {
   return answers.includes(null) ? null : false;
 }
 
+/** Unary `-` of an Integer, in its class's width: `(short) -value` for a Short (`NumberOperations.java:171-173`). */
+function negateInt(value: bigint, carrier: IntClass): JVal {
+  switch (carrier) {
+    case IntClass.Integer: return { tag: JValTag.Int, value: BigInt.asIntN(32, -value), carrier };
+    case IntClass.Long: return long(-value);
+    case IntClass.Short: return { tag: JValTag.Int, value: BigInt.asIntN(16, -value), carrier };
+    case IntClass.Unknown: return { tag: JValTag.Int, value: BigInt.asIntN(64, -value), carrier };
+  }
+  return assertNever(carrier);
+}
+
 function decided(answer: boolean | null): Eval<boolean> {
-  // dynamic-only(capacity CIB-LIM-0010): an Integer's Java class is not recorded in a value.
+  // dynamic-only(capacity CIB-LIM-0010): an Integer's Java class is not recorded on one side of an `equals`.
   return answer === null ? unsupported("juel.integerCarrier") : ok(answer);
 }
 

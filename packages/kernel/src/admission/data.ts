@@ -94,8 +94,10 @@ function itemReference(access: ItemAccess, accessible: readonly string[], name: 
 }
 
 /**
- * A Data Object Reference naming no Data Object where an association or loop reads or writes it, which no item backs
- * (BPMN 2.0.2 Tables 10.53 and 12.21; `data.objectReferenceUnbound`); an Activity's Data Input or Output no Data
+ * A Data Store or Data Store Reference where an association or loop reads or writes it, whose data persists beyond the
+ * Process (BPMN 2.0.2 §10.4.2), which no instance variable holds (`data.store`, a forward-compatible restriction); a
+ * Data Object Reference naming no Data Object there, which no item backs (BPMN 2.0.2 Tables 10.53 and 12.21;
+ * `data.objectReferenceUnbound`); an Activity's Data Input or Output no Data
  * Association or loop reference binds, whose availability §10.4.2 leaves open or which it copies nowhere
  * (`data.ioUnassociated`, a forward-compatible restriction); then an ItemAwareElement whose `isCollection` differs from
  * its ItemDefinition's, which BPMN 2.0.2 forbids (Tables 10.52, 10.59, 10.60: it "MUST have the same value as the
@@ -103,6 +105,7 @@ function itemReference(access: ItemAccess, accessible: readonly string[], name: 
  * `isCollection`, are admitted. Pinned CIB reads neither attribute.
  */
 export function declaration(decl: ItemDecl): string | null {
+  if (decl.dataStore !== null) return "data.store";
   if (decl.unboundReference) return "data.objectReferenceUnbound";
   if (decl.unassociated) return "data.ioUnassociated";
   if (decl.itemRef === null || decl.collection === null) return null;

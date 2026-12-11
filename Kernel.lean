@@ -50,6 +50,7 @@ public import Kernel.IL.Timer
 public import Kernel.IL.Types
 public import Kernel.IL.Types.Decision
 public import Kernel.IL.Types.Expression
+public import Kernel.IL.Types.Jobs
 public import Kernel.IL.Types.Juel
 public import Kernel.IL.Types.Lexical
 public import Kernel.IL.Types.Message
@@ -100,6 +101,7 @@ public import Kernel.Laws.MultiInstance.Opening
 public import Kernel.Laws.MultiInstance.Rules
 public import Kernel.Laws.MultiInstance.Witnesses
 public import Kernel.Laws.Population
+public import Kernel.Laws.Population.Deploy
 public import Kernel.Laws.Population.Timers
 public import Kernel.Laws.Propagation
 public import Kernel.Laws.Propagation.Candidates
@@ -125,6 +127,7 @@ public import Kernel.Laws.State.Clear
 public import Kernel.Laws.State.Committed
 public import Kernel.Laws.State.Count
 public import Kernel.Laws.State.Counters
+public import Kernel.Laws.State.Crossing
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Enter
 public import Kernel.Laws.State.Fields
@@ -167,10 +170,12 @@ public import Kernel.Laws.State.Rename
 public import Kernel.Laws.State.Request
 public import Kernel.Laws.State.Reserve
 public import Kernel.Laws.State.Resumes
+public import Kernel.Laws.State.Retained
 public import Kernel.Laws.State.Root
 public import Kernel.Laws.State.Rounds
 public import Kernel.Laws.State.Sample
 public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.Submap
 public import Kernel.Laws.State.Subtree
 public import Kernel.Laws.State.Summarized
 public import Kernel.Laws.State.Token
@@ -221,6 +226,7 @@ public import Kernel.Laws.Step.Prune
 public import Kernel.Laws.Step.Raised
 public import Kernel.Laws.Step.Ran
 public import Kernel.Laws.Step.Release
+public import Kernel.Laws.Step.RenamedIndexes
 public import Kernel.Laws.Step.Rested
 public import Kernel.Laws.Step.ScopeEntry
 public import Kernel.Laws.Step.Settled
@@ -314,6 +320,7 @@ public import Kernel.State.Busy
 public import Kernel.State.CallDepth
 public import Kernel.State.Called
 public import Kernel.State.Criteria
+public import Kernel.State.Crossing
 public import Kernel.State.Failure
 public import Kernel.State.Input
 public import Kernel.State.Issue

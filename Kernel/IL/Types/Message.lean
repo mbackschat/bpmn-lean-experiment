@@ -20,8 +20,15 @@ structure ItemRef where
   isCollection : Bool
   deriving DecidableEq
 
+/-- A modeled correlation criterion (BPMN 2.0.2 §8.4.2): `key` is the CorrelationKey's identifier, `keyProperties` the
+CorrelationProperties that key names, its partial keys in document order (Table 8.31), `property` the one the
+subscription's binding binds (Table 8.35) and `value` the binding's data path. Admission refuses a key of several
+properties (`message.correlation.compositeKey`) and a binding of a property its key does not name
+(`message.correlation.bindingOutsideKey`). -/
 structure CorrelationCriterion where
   key : String
+  keyProperties : List String
+  property : String
   value : Expression
 
 /-- `messageRef` is the BPMN Message's identifier, `none` for an unspecified Message (a Receive Task without
@@ -37,6 +44,14 @@ structure MessageTrigger where
   operationRef : Option String := none
   itemRef : Option ItemRef := none
 
+/-- The Data Store an item declaration stands for (BPMN 2.0.2 §10.4.2, Tables 10.55 and 10.56): `store` is the
+identifier of the root Data Store, the declared element's own for a Data Store and its `dataStoreRef` for a Data Store
+Reference, `none` for a reference that names none. Data flowing into or out of a reference flows into or out of its
+Data Store, whose data persists beyond the Process, which no instance variable holds. A structure rather than a nested
+`Option`, whose `some none` and `none` would both encode as `null`. -/
+structure DataStoreRef where
+  store : Option String := none
+
 /-- An ItemAwareElement's declaration (BPMN 2.0.2 §10.4.1): a Data Object, Property, Data Input or Data Output, its
 `name`, which a catch Event's Data Output Association reads it by, its `itemSubjectRef` ItemDefinition and its own
 `isCollection`, `none` for a Property, which has none (`Semantic.xsd`, `tProperty`). Admission refuses an
@@ -48,7 +63,8 @@ backs; admission refuses it (`data.objectReferenceUnbound`). `unassociated` mark
 Data Association targets and its loop does not read (`loopDataInputRef`), or its Data Output that none reads and its
 loop does not write (`loopDataOutputRef`): BPMN 2.0.2 §10.4.2 fills an input and copies an output only through Data
 Associations, so it leaves open whether such an input is available and copies the output nowhere; admission refuses
-it (`data.ioUnassociated`). -/
+it (`data.ioUnassociated`). `dataStore` marks a Data Store or a Data Store Reference, declared in its own name where a
+Data Association end or a loop names it; admission refuses it (`data.store`). -/
 structure ItemDecl where
   id : String
   name : Option String := none
@@ -56,6 +72,7 @@ structure ItemDecl where
   collection : Option Bool := none
   unboundReference : Bool := false
   unassociated : Bool := false
+  dataStore : Option DataStoreRef := none
 
 structure EffectBinding where
   protocol : String

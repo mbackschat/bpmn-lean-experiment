@@ -25,9 +25,12 @@ def throwLeave (payload : EventPayload) : Leave :=
   | .finish => .flows []
   | .intermediate => .outgoing
 
-/-- The public identity of a trigger: the thrower's occurrence, as `origin` names it. -/
+/-- The public identity of a trigger: the thrower's occurrence, as `origin` names it. A thrower is a throw Event's
+occurrence or the Activity occurrence an effect's item waits for, each numbered under its element's own counter
+(`Laws.State.ItemRoles`), never a Multi-Instance body, which throws nothing itself. -/
 def throwerRef (state : State) (origin : Origin) : OccurrenceName :=
-  { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation }
+  { processInstanceId := state.instanceOf origin.scope, element := origin.element, activation := origin.activation
+    role := .element }
 
 /-- A Compensation throw compensates the Activities retained in its scope occurrence, or only its `activityRef`'s, and
 continues once all handlers have completed; only the synchronous form is implemented (`throw.compensation.asynchronous`
@@ -76,12 +79,14 @@ def thrownAddress (ctx : Ctx) (context : EvalContext) (record : SignalThrow) : E
     match ctx.evaluate context body with
     | .value value =>
       match value with
-      | .string text => .ok (.named text)
+      | .string text =>
+        -- dynamic-only(capacity CIB-LIM-0142): the evaluated name is the run's data.
+        if nameWithinBound text then .ok (.named text) else .error (.unsupported "signal-name-bound")
       -- dynamic-only(interpretation CIB-EXT-0040): the evaluated name is the run's data.
-      | .null => .error (.unsupported "signal-name-null")
+      | .null _ => .error (.unsupported "signal-name-null")
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
     | .request request => .error (.request request)
@@ -95,6 +100,7 @@ linearization of the population fixes for CIB's unordered `HashSet` (`EventSubsc
 Call of the closure entered, which is exact there; under `orderInvariant` by its name (KD1's structural key, P09), which
 no schedule changes, where a prospective identifier is only a lower bound a unit yet to run may raise. -/
 def ownReceivers (ctx : Ctx) (state : State) (address : SignalAddress) : List OpenItem :=
+  -- Linear in the open items, once per throw: priced debt in docs/PLAN.md#k0-landing-ledger.
   let reached := (itemList state.openItems).filter fun item => item.kind.view.signal.any (address.matches ·.address)
   let (before, same) : (InstanceName → InstanceName → Bool) × (InstanceName → InstanceName → Bool) :=
     match ctx.program.options.branchSchedule with
@@ -109,12 +115,18 @@ def ownReceivers (ctx : Ctx) (state : State) (address : SignalAddress) : List Op
 def thrownFiring (address : SignalAddress) (variables : List (String × Value)) : SignalFiring :=
   { trigger := .signal address .broadcast, variables }
 
+/-- A Signal throw fires its receivers in the thrower's own State and hands the population its broadcast. Past a mark the
+input crossed (`crossed`) it is `unsupported`: CIB throws it in the input's command or in the crossed mark's job, which
+runs after that command, so which receivers exist when it is thrown depends on which side of the job each lies, and the
+branch schedule runs the crossed side first when it is declared first (CIB-LIM-0139). -/
 def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (origin : Origin) (occurrence : Occurrence)
     (state : State) : Outcome := do
   let context := state.evalContext ctx.program occurrence.scope
   let businessKey ← ctx.evaluateBusinessKey context "signal-business-key-type" record.businessKey
   let variables ← signalPayload ctx context (state.visible ctx.program occurrence.scope) record
   let address ← thrownAddress ctx context record
+  -- dynamic-only(mechanism CIB-LIM-0139): whether a closure crossed a boundary before the throw depends on the run's data and order
+  if crossed ctx.program state then .error (.unsupported "signal-after-async-boundary")
   let issuer ← ctx.recordedIssuer state record.asynchronous
   let fired := (ownReceivers ctx state address).foldl (fun state item =>
     state.signal (.fire item.id (.signal (thrownFiring address variables)))) state
@@ -125,7 +137,8 @@ def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (ori
 `IntermediateThrowNoneEventActivityBehavior` does (CIB-INT-0027); bound, it opens one effect item, as CIB runs its
 delegate as a Service Task's (CIB-EXT-0039), and `Kernel.Feature.Work.effectResult` answers it: a throw Event has no
 envelope, so a success leaves with no outputs and a business failure raises from the throw's occurrence. The effect
-records the thrower's issuer (`Ctx.recordedIssuer`); admission refuses the throw's asynchronous continuations
+records the thrower's issuer (`Ctx.recordedIssuer`);
+admission refuses the throw's asynchronous continuations
 (`throw.message.asynchronous`). -/
 def throwMessage (ctx : Ctx) (record : MessageThrow) (occurrence : Occurrence) (leave : State → State) (state : State) :
     Outcome :=
@@ -133,7 +146,8 @@ def throwMessage (ctx : Ctx) (record : MessageThrow) (occurrence : Occurrence) (
   | none => .ok (leave state)
   | some binding => do
     let issuer ← ctx.recordedIssuer state false
-    .ok (state.openItem (.effect { protocol := binding.protocol, operation := binding.operation, issuer }) occurrence)
+    .ok (state.openItem (.effect { protocol := binding.protocol, operation := binding.operation, issuer })
+      occurrence)
 
 def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown : Throw) (occurrence : Occurrence)
     (state : State) : Outcome :=

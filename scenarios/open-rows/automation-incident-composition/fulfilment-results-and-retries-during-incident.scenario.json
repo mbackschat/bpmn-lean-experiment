@@ -50,6 +50,30 @@
     },
     {
       "kind": "effectResult",
+      "commandId": "fail-charge-run-2",
+      "occurrence": {
+        "processInstanceId": "Order_1",
+        "elementId": "Charge",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "fail-charge-run-3",
+      "occurrence": {
+        "processInstanceId": "Order_1",
+        "elementId": "Charge",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
       "commandId": "success-during-incident",
       "occurrence": {
         "processInstanceId": "Order_1",

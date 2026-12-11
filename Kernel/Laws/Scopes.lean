@@ -379,8 +379,8 @@ theorem disarm_ready {state : State} {scope : ScopeOccurrenceId} {inner : Option
   have sub := Laws.State.disarm_occurrences state host
   refine ⟨⟨?_, fun o member same => ?_⟩, ?_, fun found member same => lies found (sub.subset member) same⟩
   · rw [Laws.State.disarm_def]; exact issued
-  · obtain ⟨unbegun, free, inst⟩ := facts o (sub.subset member) same
-    refine ⟨unbegun, fun item inside => free item (Laws.State.disarm_items state host inside), fun present => ?_⟩
+  · obtain ⟨unbegun, free, inst, unjob⟩ := facts o (sub.subset member) same
+    refine ⟨unbegun, fun item inside => free item (Laws.State.disarm_items state host inside), fun present => ?_, unjob⟩
     have same : (state.disarm host).scopeMap = state.scopeMap := by rw [Laws.State.disarm_def]
     have named : (state.disarm host).instanceId = state.instanceId := by rw [Laws.State.disarm_def]
     rw [Laws.State.instanceOf_congr same named, Laws.State.instanceOf_congr same named]
@@ -609,18 +609,18 @@ def entering : State := { instanceId := "p", scopeMap := rootScopes, occurrenceM
 def entered : State :=
   { entering with
     scopeMap := sampleScopes
-    variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert subScope (Variables.ofBindings [("x", .int 1)]) }
+    variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert subScope (Variables.ofBindings [("x", .int 1 .unknown)]) }
 
-theorem enters_fresh : Enters true subProcess [("x", .int 1)] entering entered := fun _ =>
+theorem enters_fresh : Enters true subProcess [("x", .int 1 .unknown)] entering entered := fun _ =>
   ⟨childScope, by simp [entered], by simp [entering, rootScope, childScope, processRoot, subScope],
     rfl, by simp [childScope, subScope, processRoot, subProcess], by simp [entered, rootScope, childScope, subProcess],
     fun _ found => (Option.some.inj ((Std.ExtTreeMap.getElem?_insert_self (t := ∅)).symm.trans found)).symm⟩
 
-def staleLocals : Variables := Variables.ofBindings [("x", .int 1), ("old", .int 2)]
+def staleLocals : Variables := Variables.ofBindings [("x", .int 1 .unknown), ("old", .int 2 .unknown)]
 
 /-- A re-entered Scope that still holds a local of an earlier occurrence is rejected. -/
 theorem stale_local_rejected :
-    ¬ Enters true subProcess [("x", .int 1)] entering
+    ¬ Enters true subProcess [("x", .int 1 .unknown)] entering
       { entered with variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert subScope staleLocals } := fun law => by
   obtain ⟨fresh, mem, rest⟩ := law rfl
   obtain ⟨_, owned, more⟩ := rest

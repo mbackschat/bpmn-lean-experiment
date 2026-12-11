@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ContinuationParallelVariableCrossing"
+  targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:parallel-variable-crossing">
+  <bpmn:process id="Process_ContinuationParallelVariableCrossing" isExecutable="true">
+    <bpmn:startEvent id="Started" />
+    <bpmn:sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Split" />
+    <bpmn:parallelGateway id="Split" />
+    <bpmn:sequenceFlow id="Flow_ToEach" sourceRef="Split" targetRef="Each" />
+    <bpmn:sequenceFlow id="Flow_ToRaise" sourceRef="Split" targetRef="Raise" />
+    <bpmn:userTask id="Each" name="Handle one item" camunda:asyncBefore="true">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality>${count}</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_EachDone" sourceRef="Each" targetRef="Handled" />
+    <bpmn:endEvent id="Handled" />
+    <bpmn:task id="Raise" name="Raise the count">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="count">${3}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+    </bpmn:task>
+    <bpmn:sequenceFlow id="Flow_Raised" sourceRef="Raise" targetRef="Raised" />
+    <bpmn:endEvent id="Raised" />
+  </bpmn:process>
+</bpmn:definitions>

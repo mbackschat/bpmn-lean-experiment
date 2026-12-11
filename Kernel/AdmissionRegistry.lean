@@ -27,7 +27,7 @@ def associated (program : Program) (id : ElementId) : Bool :=
 /-- Refusals an Activity owes because of how it begins. A compensation handler begins as a token would
 (`Kernel.Feature.Work.arriveActivity`), so it may have inputs and do any admitted work. -/
 def activityOrigin (program : Program) (header : Header) (payload : ActivityPayload) : Option String :=
-  -- CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `marks` (`Kernel.State.Journal`) would read.
+  -- CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `marks` (`Kernel.State.Crossing`) would read.
   if payload.envelope.forCompensation && payload.envelope.multiInstance.isSome then some "compensation.handlerMultiInstance"
   else if Admission.Scopes.implicitChild program header && !Admission.Work.beginsWithoutToken payload.work then
     some "scope.implicitStart"
@@ -116,7 +116,8 @@ data. -/
 def boundaryData (program : Program) (host : Header) (boundaries : List Boundary) : Option String :=
   boundaries.findSome? fun boundary =>
     subscriptionData program host host.parent boundary.subscription <|>
-      Admission.Work.eventEnvelope "job.asynchronous.boundary" false boundary.envelope
+      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted "job.asynchronous.boundary" false
+        boundary.envelope
 
 /-- An element's own data: its envelope's mappings and its Call's, each at its site, and the outputs it writes in its
 scope, which `counterTarget` checks after `activityLoop` has refused a looping element's own outputs. A looping
@@ -262,6 +263,37 @@ def messages : Picks MessageTrigger :=
   { attached := (·.subscription.trigger.message?), received := (·.receive?.map (·.message)), handled := (·.trigger.message?),
     caught := (·.trigger.message?), started := (·.trigger.message?) }
 
+/-- Every Signal trigger of an element's subscriptions, whatever admission reads of it (`publishedReferences`,
+`publishedNames`). -/
+def signalTriggers : Picks SignalTrigger :=
+  { attached := fun boundary => (triggerView boundary.subscription.trigger).signal
+    handled := fun start => (triggerView start.trigger).signal
+    caught := fun subscription => (triggerView subscription.trigger).signal
+    started := fun start => (triggerView start.trigger).signal }
+
+/-- The Message, Interface, Operation and Signal identifiers the program's subscriptions and Signal throws reference, with
+repeats: what a host publishes of them beside an occurrence or start waiting on them and in a throw's broadcast. A
+Message throw's references reach no runtime output, so they are not listed. A pure query: the host applies its own
+bound. -/
+def publishedReferences (program : Program) : List String :=
+  (program.elements.flatMap fun element =>
+    (sites program messages element).flatMap (fun site =>
+        [site.trigger.messageRef, site.trigger.interfaceRef, site.trigger.operationRef]) ++
+      (sites program signalTriggers element).map (fun site => site.trigger.signalRef.map (·.localName)) ++
+      [((thrown element).bind (·.2.signal)).bind fun signal => signal.signalRef.map (·.localName)]).filterMap id
+
+/-- The literal Message names, and what the profile publishes of each Signal beside its identifier
+(`Admission.Subscriptions.publishedSignalNames`), of the program's subscriptions and Signal throws, with repeats; the host
+bounds each by `nameWithinBound`. A name an expression gives is bounded where it is evaluated. A Message throw's name
+reaches no runtime output, so it is not listed. -/
+def publishedNames (program : Program) : List String :=
+  let signalNames (trigger : SignalTrigger) :=
+    Admission.Subscriptions.publishedSignalNames program.options trigger.signalRef trigger.name
+  program.elements.flatMap fun element =>
+    (sites program messages element).filterMap (fun site => site.trigger.name.bind ValueSource.literal?) ++
+      (sites program signalTriggers element).flatMap (fun site => signalNames site.trigger) ++
+      ((((thrown element).bind (·.2.signal)).map signalNames).getD [])
+
 /-- The Signals admission reads where it admits them: a boundary's and a catch Event's (`caught`), an Event Sub-Process
 start's and a root start's (`triggered`). -/
 def signals (options : ProfileOptions) : Picks SignalTrigger :=
@@ -283,7 +315,7 @@ compensation handlers: its Compensation throws and Cancel Ends. -/
 def kindChecks (program : Program) (throws : List Element) : Element → Option String
   | .activity header payload =>
     envelopeData program header payload.envelope ((payload.work.receive?.map (·.dataOutputs)).getD []) <|>
-      Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
+      Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs Admission.Subscriptions.retryCycleAdmitted payload.envelope <|>
       (payload.work.call?.bind fun work =>
         Admission.Data.mappings program.options [(site program (some header.id), copiedMappings work.inputs),
           (site program (some header.id), copiedMappings work.outputs)] <|>
@@ -303,7 +335,7 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Scopes.boundaryDependency program header payload.envelope
   | .scope header payload =>
     envelopeData program header payload.envelope [] <|>
-      Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
+      Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs Admission.Subscriptions.retryCycleAdmitted payload.envelope <|>
       Admission.Scopes.scope program header payload <|>
       handlerPlacement program header payload.envelope (Admission.Scopes.eventSubProcess? payload).isSome <|>
       processEventSubProcess header payload <|>
@@ -334,10 +366,12 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
             (cancelSite program header) payload.placement record payload.alternativeThrows
         | .linkCatch _ => Admission.Flow.link program header payload
         | .linkThrow _ => Admission.Flow.link program header payload) <|>
-      Admission.Work.eventEnvelope "job.asynchronous.event" (payload.placement == .finish) payload.envelope
+      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted "job.asynchronous.event"
+        (payload.placement == .finish) payload.envelope
   | .gateway _ payload =>
     Admission.Flow.gateway program payload <|>
-      Admission.Work.eventEnvelope "job.asynchronous.gateway" false payload.envelope
+      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted "job.asynchronous.gateway" false
+        payload.envelope
   | .start header payload =>
     Admission.Work.startExtensions program.options
         { processLevel := header.parent.isNone, called := program.inCalledProcess header.id
@@ -347,13 +381,18 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       Admission.Scopes.subProcessStart program header payload <|> (payload.subscription.bind fun subscription =>
         Admission.Subscriptions.start program.options (subscriptionReading program (some header.id)) header.parent.isSome subscription <|>
           subscriptionData program header (some header.id) subscription) <|>
-      Admission.Work.eventEnvelope "job.asynchronous.start" false payload.envelope <|>
+      -- A process-level start's job is no job the kernel fails (`Population.timerStart`), so no cycle of it is read.
+      Admission.Work.eventEnvelope
+        (if header.parent.isSome then Admission.Subscriptions.retryCycleAdmitted else String.isEmpty)
+        "job.asynchronous.start" false payload.envelope <|>
       Admission.Flow.startFlows program header payload
 
 /-- An element's own check: its origin's (`Admission.Data.origin`), which every kind shares, then its kind's
-(`kindChecks`). `throws` is `kindChecks`'s. -/
+(`kindChecks`), then its asynchronous continuations' run order (`Admission.Work.deferredContinuation`). `throws` is
+`kindChecks`'s. -/
 def element (program : Program) (throws : List Element) (entry : Element) : Option String :=
-  Admission.Data.origin program entry.header <|> kindChecks program throws entry
+  Admission.Data.origin program entry.header <|> kindChecks program throws entry <|>
+    Admission.Work.deferredContinuation program.options.branchSchedule entry
 
 /-- Whether the program's shape reaches an abnormal scope end: a Terminate in a Sub-Process or at a called process's
 level (which ends the called instance, not the caller), or an interrupting Event Sub-Process. -/
@@ -412,12 +451,12 @@ closure of a run is held to by the closure law (`packages/differential/test/clos
 def closureReach (program : Program) (begun : List Admission.Flow.Visit) : Admission.Flow.Closure :=
   Admission.Flow.closureWalk (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
 
-/-- Whether `visits`, an answer of `closureReach`'s walk from `begun`, passes the walk checker
+/-- Whether `taken`, an answer of `closureReach`'s walk from `begun`, passes the walk checker
 (`Admission.Flow.walkChecked`), with which KD4's corpus guard
 (`packages/differential/test/walk-checker-corpus.integration-test.ts`) holds the search to the law. -/
-def closureChecked (program : Program) (begun visits : List Admission.Flow.Visit) : Bool :=
+def closureChecked (program : Program) (begun : List Admission.Flow.Visit) (taken : List Admission.Flow.Taken) : Bool :=
   Admission.Flow.walkChecked (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
-    visits
+    taken
 
 /-- Whether a looping element's instances race one another where they begin: the closure is
 `Admission.Flow`'s, the loop's mode and condition `Admission.MultiInstance`'s. -/
@@ -441,7 +480,9 @@ def calledProcessBinding (process : CalledProcess) : Option String :=
   if process.definition.tenant.isSome then some "process.definition.binding" else none
 
 /-- A process not marked executable (BPMN 2.0.2 Table 10.1 `isExecutable`) has no execution meaning; pinned
-`BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04). -/
+`BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04). The process-level check also refuses a process's
+priorities (`Admission.Work.priorities`) and a job definition's overriding priority (`job.priorityOverride`), which the
+kernel reads nowhere yet (S15). -/
 def executable (marked : Bool) : Option String :=
   if marked then none else some "process.notExecutable"
 
@@ -561,8 +602,15 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
   | .membership => unlocated (Admission.Scopes.membership program)
   | .options => unlocated (Admission.Profile.options
       { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
-        loopedHandler := loopedHandler program } program.options)
-  | .executable => levelRefusals program fun _ marked => AdmissionRegistry.executable marked
+        loopedHandler := loopedHandler program
+        defaultRetryCycleOutside := !program.options.defaultRetryCycle.all Admission.Subscriptions.retryCycleAdmitted }
+      program.options)
+  | .executable => levelRefusals program (fun _ marked => AdmissionRegistry.executable marked) ++
+      ((program.identity.processId, program.priorities) :: program.processes.map fun process =>
+        (process.definition.key, process.priorities)).filterMap (fun (id, carried) =>
+          (Admission.Work.priorities carried).map ({ code := ·, element := some id })) ++
+      (program.jobPriorityOverrides.head?.map fun override =>
+        { code := "job.priorityOverride", element := some override.definition.element }).toList
   | .declarations => located (program.declarations ++ program.processes.flatMap (·.declarations)) (·.id) Admission.Data.declaration
   | .retainedExtensions => program.retainedExtensions.filterMap fun extension =>
       (retainedExtension program.options extension).map

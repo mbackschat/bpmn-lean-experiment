@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "mi-service-sequential-technical-failure-retry",
-    "sha256": "a3b84642c460aac4bb94251feeba39ed31063c01dcab08d5217c3001edd21a8a"
+    "sha256": "06ae54a10403aa909ea9fb6bdb4d9fa63f58a6466626f354cdc3c757d65ec1f0"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "c18c7b8e99dfdfec51bec3638d08557809192bd7d9d033333713ebd46374f503"
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -38,6 +38,40 @@
       },
       {
         "afterCommandId": "s02-report-failure-ServiceTask_Notify-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "DataInput_Recipients",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "DataInput_Recipients",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-3",
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": [
@@ -149,6 +183,14 @@
         "tasks": []
       },
       {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-3",
+        "tasks": []
+      },
+      {
         "afterCommandId": "s03-effect-ServiceTask_Notify-2",
         "tasks": []
       },
@@ -181,6 +223,14 @@
       },
       {
         "afterCommandId": "s02-report-failure-ServiceTask_Notify-1",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-3",
         "jobs": []
       },
       {
@@ -221,6 +271,34 @@
       },
       {
         "afterCommandId": "s02-report-failure-ServiceTask_Notify-1",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Notify",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-2",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Notify",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-3",
         "jobs": [
           {
             "elementId": "ServiceTask_Notify",
@@ -306,19 +384,49 @@
         "jobs": [
           {
             "publicJobId": "17",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Notify",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "17",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Notify",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "17",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "5",
             "elementId": "ServiceTask_Notify",
             "incident": {
-              "publicIncidentId": "22",
+              "publicIncidentId": "29",
               "type": "failedJob",
               "configurationJobId": "17",
               "processInstanceId": "5",
               "elementId": "ServiceTask_Notify",
-              "causeIncidentId": "22",
-              "rootCauseIncidentId": "22"
+              "causeIncidentId": "29",
+              "rootCauseIncidentId": "29"
             }
           }
         ]
@@ -335,13 +443,13 @@
             "processInstanceId": "5",
             "elementId": "ServiceTask_Notify",
             "incident": {
-              "publicIncidentId": "22",
+              "publicIncidentId": "29",
               "type": "failedJob",
               "configurationJobId": "17",
               "processInstanceId": "5",
               "elementId": "ServiceTask_Notify",
-              "causeIncidentId": "22",
-              "rootCauseIncidentId": "22"
+              "causeIncidentId": "29",
+              "rootCauseIncidentId": "29"
             }
           }
         ]
@@ -366,7 +474,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "26",
+            "publicJobId": "33",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -397,6 +505,14 @@
         "state": "ACTIVE"
       },
       {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-3",
+        "state": "ACTIVE"
+      },
+      {
         "afterCommandId": "s03-effect-ServiceTask_Notify-2",
         "state": "ACTIVE"
       },
@@ -421,10 +537,26 @@
       {
         "afterCommandId": "s02-report-failure-ServiceTask_Notify-1",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 3,
+        "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "s02-report-failure-ServiceTask_Notify-1-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       },
       {
         "afterCommandId": "s05-effect-ServiceTask_Notify-1",
@@ -502,6 +634,90 @@
       {
         "kind": "command",
         "commandId": "s02-report-failure-ServiceTask_Notify-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "DataInput_Recipients",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ServiceTask_Notify",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-report-failure-ServiceTask_Notify-1-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "DataInput_Recipients",
+            "value": {
+              "kind": "stringList",
+              "value": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ServiceTask_Notify",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-report-failure-ServiceTask_Notify-1-run-3",
         "outcome": "committed"
       },
       {

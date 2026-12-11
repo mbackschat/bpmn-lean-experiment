@@ -127,9 +127,9 @@ theorem rootOnly_root {s : State}
 /-- What runs the called process is misplaced where a scope occurrence's instance root is the process root. -/
 theorem rootOnly_misplaced {s : State} {element : ElementId} {scope : ScopeOccurrenceId}
     (placed : PlacedIn (topCalled program definition) s element scope) (root : s.instanceRoot scope = State.root)
-    (entry : { root := State.root } ∈ s.slots.instances)
+    (entry : s.slots.instances[State.root]? = some {})
     (called : definitionAt (topCalled program definition) element = some definition) : False := by
-  have := placed _ entry root.symm
+  have := placed _ (root ▸ entry)
   rw [called] at this
   cases this
 
@@ -141,7 +141,7 @@ def staleComplete (f : FlowId) : State :=
   { instanceId := "I", scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
     occurrenceOrdinals := (∅ : TreeMap ScopeSlot Nat compare).insert { parent := State.root, element := ⟨"E"⟩ } 1
     batchSignals := [.occur ⟨"E"⟩ State.root .outgoing [] .outward, .complete staleKey (.flows [f]) [] .outward]
-    slots := { instances := [{ root := State.root }] } }
+    slots := { instances := rootInstances } }
 
 /-- The removed occurrence's number, the reservation's element and scope occurrence. -/
 def staleOccurrence : Occurrence := { id := staleKey, element := ⟨"E"⟩, scope := State.root, activation := 1, position := 1 }
@@ -159,7 +159,7 @@ theorem unpaired_emit_rejected (f : FlowId) (ends : (topCalled program definitio
   rw [Laws.State.emit_eq] at lane
   exact rootOnly_misplaced program definition
     (lane.tokens f State.root ⟨"T"⟩ (by simp [Laws.State.allQueuedTokens, staleComplete, staleOccurrence]) ends)
-    (rootOnly_root rfl) (by simp [staleComplete]) (topCalled_placed program definition)
+    (rootOnly_root rfl) (by simp [staleComplete, rootInstances]) (topCalled_placed program definition)
 
 /-- The key a first scope occurrence of `Y` takes below the process root. -/
 abbrev freshKey : ScopeOccurrenceId := State.root.child ⟨"Y"⟩ (.fresh (.ofRoot .seed) 0)
@@ -172,7 +172,7 @@ def pendingFresh : State :=
     occurrenceMap := Laws.State.ofOccurrences
       [{ id := ⟨State.root, ⟨"Y"⟩, 0⟩, element := ⟨"Y"⟩, scope := State.root, activation := 1, position := 1 }]
     batchSignals := [.occur ⟨"T"⟩ freshKey .outgoing [] .outward]
-    slots := { instances := [{ root := State.root }] } }
+    slots := { instances := rootInstances } }
 
 /-- `Y` is anchored at the process root by its occurrence there. -/
 theorem pendingFresh_anchored (inv : State → Prop) :
@@ -209,7 +209,7 @@ theorem unissued_enter_rejected :
       (.root { id := State.root, element := none, position := 0 } rootHeld rfl (by simp [Laws.State.root_eq]))
   have root := instanceRoot_chain reading keyed reading.mem
   exact rootOnly_misplaced program definition placed (by rw [root]; simp [chainRoot])
-    (by rw [entered]; simp [pendingFresh]) (topCalled_placed program definition)
+    (by rw [entered]; simp [pendingFresh, rootInstances]) (topCalled_placed program definition)
 
 /-- A queued reservation, read through `Laws.Step`'s projections, which tell it from every other signal without matching
 one here: it resumes nothing and reserves its element. -/
@@ -222,7 +222,7 @@ theorem occur_apart {signal : Signal} {element : ElementId} {scope : ScopeOccurr
 /-- A state holding only the process root, nothing in it, and only reservations queued for scope occurrences that do not
 stand and Multi-Instance runs held in such, keeps the lane: each clause reads its work only where it stands. -/
 theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, element := none, position := 0 }])
-    (instances : s.slots.instances = [{ root := State.root }]) (occurrences : s.occurrences = [])
+    (instances : s.slots.instances = rootInstances) (occurrences : s.occurrences = [])
     (tokens : Laws.State.allQueuedTokens s = []) (parked : s.slots.parked = []) (compensation : s.slots.compensation = {})
     (signals : ∀ signal ∈ (Laws.State.allSignals s), ∃ element scope, signal = .occur element scope .outgoing [] .outward ∧
       scope ≠ State.root ∧ Laws.State.ScopeIssued s scope)
@@ -230,11 +230,24 @@ theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, elem
     PlacedLane (topCalled program definition) s := by
   have only : ∀ x : ScopeOccurrenceId, x ∈ Laws.State.scopeIds s → x = State.root := fun x inside => by
     simpa [Laws.State.scopeIds, scopes] using inside
-  refine ⟨⟨⟨⟨{ root := State.root }, by simp [instances], rfl⟩, ?_, by simp [occurrences]⟩, by simp [instances],
-    by simpa [instances] using (rootOnly_historic scopes).issued_key (by simp [Laws.State.standingKeys, scopes]), by simp [instances, Laws.State.root_eq], ?_, by simp [occurrences], by simp [parked],
-    by simp [compensation]⟩, by simp [tokens], ?_, ?_, ?_, ?_, ?_, ?_, by simp [compensation], by simp [compensation],
+  refine ⟨⟨⟨⟨{}, by simp [instances, rootInstances]⟩, ?_, by simp [occurrences]⟩,
+    fun root member => by
+      rw [instances] at member
+      simp [rootInstances] at member
+      subst member
+      exact (rootOnly_historic scopes).issued_key (by simp [Laws.State.standingKeys, scopes]),
+    fun root data found => by
+      rw [instances] at found
+      rcases getElem?_insert_cases found with ⟨rfl, rfl⟩ | old
+      · simp [Laws.State.root_eq]
+      · simp at old, ?_, by simp [occurrences], by simp [parked],
+    by simp [compensation]⟩, by simp [tokens], ?_, ?_, ?_, ?_, ?_, ?_, by simp [compensation, Laws.State.Keyed.mem_values_iff], by simp [compensation],
     ?_, ?_, fun run member stands => absurd (only _ stands) (runs run member).1, ?_, ?_, by simp [parked],
-    by simp [RootsStanding, instances, Laws.State.scopeIds, scopes]⟩
+    fun root member => by
+      rw [instances] at member
+      simp [rootInstances] at member
+      subst member
+      simp [Laws.State.scopeIds, scopes]⟩
   · intro entry member called; simp [scopes] at member; subst member; simp at called
   · intro entry member element parent named; simp [scopes] at member; subst member; simp at named
   · intro request queued
@@ -296,7 +309,7 @@ theorem rootOnly_lane {s : State} (scopes : s.scopes = [{ id := State.root, elem
       have reserves := (occur_apart same).2
       change [] = _ at reserves
       cases reserves
-    · simp [compensation] at member
+    · simp [compensation, Laws.State.Keyed.mem_values_iff] at member
     · simp [compensation] at member
     · exact (runs run member).2
 
@@ -318,7 +331,7 @@ def leftReservation : State :=
   { instanceId := "I", scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
     scopeOrdinals := leftOrdinals
     queuedSignals := (∅ : TreeMap UnitKey Signal compare).insert (.ofRoot .input) (.occur ⟨"T"⟩ leftKey .outgoing [] .outward)
-    slots := { instances := [{ root := State.root }] } }
+    slots := { instances := rootInstances } }
 
 /-- `leftReservation` with its reservation taken off the queue. -/
 def leftTaken : State := { leftReservation with queuedSignals := leftReservation.queuedSignals.erase (.ofRoot .input) }
@@ -349,7 +362,7 @@ theorem unstood_reserve_rejected :
       simp [leftTaken, leftReservation, Laws.State.scopeList_single, Laws.State.root_eq, Laws.State.child_eq]
     exact rootOnly_misplaced program definition
       (reserves.placed ▸ reserves.kind ▸ after.placed.occurrences _ (reserves.reserved_mem_of_empty rfl))
-      (reserves.placed ▸ root) (by rw [reserves.slots]; simp [leftTaken, leftReservation]) (topCalled_placed program definition)
+      (reserves.placed ▸ root) (by rw [reserves.slots]; simp [leftTaken, leftReservation, rootInstances]) (topCalled_placed program definition)
 
 /-- A Multi-Instance run of `T`'s boundary held in `leftKey`. -/
 def leftRunRecord : MultiInstanceRun :=
@@ -362,7 +375,7 @@ def leftRuns : MultiInstanceMap := (∅ : MultiInstanceMap).insert leftRunRecord
 /-- The process root and `leftRunRecord`, whose `leftKey` was issued and left. -/
 def leftRun : State :=
   { instanceId := "I", scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }, scopeOrdinals := leftOrdinals
-    slots := { instances := [{ root := State.root }], multiInstanceMap := leftRuns } }
+    slots := { instances := rootInstances, multiInstanceMap := leftRuns } }
 
 /-- A subscription of `T`'s boundary anchored by the run in the left `leftKey` reserves under the process root, although
 the lane held and the boundary is reservable and anchored there. -/
@@ -390,7 +403,7 @@ theorem unstood_subscription_rejected :
       simp [leftRun, Laws.State.scopeList_single, Laws.State.root_eq, Laws.State.child_eq]
     exact rootOnly_misplaced program definition
       (reserves.placed ▸ reserves.kind ▸ after.placed.occurrences _ (reserves.reserved_mem_of_empty rfl))
-      (reserves.placed ▸ root) (by rw [reserves.slots]; simp [leftRun]) (topCalled_boundary program definition)
+      (reserves.placed ▸ root) (by rw [reserves.slots]; simp [leftRun, rootInstances]) (topCalled_boundary program definition)
 
 /-- `E`, which `topCalled` does not declare, runs the root process. -/
 theorem topCalled_undeclared : definitionAt (topCalled program definition) ⟨"E"⟩ = none := by

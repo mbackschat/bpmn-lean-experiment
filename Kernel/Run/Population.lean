@@ -117,6 +117,15 @@ def publishModeFromJson : String → Except String Population.PublishMode
   | "startOnly" => pure .startOnly
   | other => harnessRefusal "population-publication-mode" other
 
+/-- A publication's cardinality: absent is `exactlyOne`. -/
+def cardinalityFromJson : Option Json → Except String Population.PublicationCardinality
+  | none => pure .exactlyOne
+  | some json => do
+    match ← json.getStr? with
+    | "exactlyOne" => pure .exactlyOne
+    | "all" => pure .all
+    | other => harnessRefusal "population-publication-cardinality" other
+
 def publicationFromJson (json : Json) : Except String Population.Publication := do
   let address ← json.getObjVal? "address"
   let message : Population.MessageAddress ← match optional address "channel", optional address "name" with
@@ -131,7 +140,10 @@ def publicationFromJson (json : Json) : Except String Population.Publication := 
          variables := ← Codec.bindingsAt json "variables"
          businessKey := ← businessKeyOf json
          mode := ← publishModeFromJson (← json.getObjValAs? String "mode")
-         issuer := ← Codec.optionalIssuer json }
+         issuer := ← Codec.optionalIssuer json
+         localVariables := ← Codec.optionalBindings json "localVariables"
+         triggeredScopeVariables := ← Codec.optionalBindings json "triggeredScopeVariables"
+         cardinality := ← cardinalityFromJson (optional json "cardinality") }
 
 /-- A population command step, or `none` for another step kind. -/
 def populationCommandFromJson (json : Json) : String → Except String (Option Population.Command)
@@ -153,6 +165,12 @@ def populationCommandFromJson (json : Json) : String → Except String (Option P
                               deploymentId := ← json.getObjValAs? Nat "deploymentId"
                               startEvent := ← json.getObjValAs? String "startEvent"
                               dueMs := ← json.getObjValAs? Nat "dueMs" }))
+  | "overrideJobPriority" => do
+    pure (some (.overrideJobPriority { commandId := ← json.getObjValAs? String "commandId"
+                                       deploymentId := ← json.getObjValAs? Nat "deploymentId"
+                                       definition := ← json.getObjValAs? JobDefinitionKey "definition"
+                                       priority := ← json.getObjValAs? (Option String) "priority"
+                                       cascade := ← json.getObjValAs? Bool "cascade" }))
   | _ => pure none
 
 /-- An instance step's input. Its stimulus keeps its own `at`, which must equal the step's when both are given; a step
@@ -221,6 +239,7 @@ def stimuliOfPopulation (declared : List Declared) (sources : List DeploymentSou
       let (known, stimulus) ← instanceStimulus declared scripts json stepAt
       scripts := known
       stimuli := stimuli ++ [stimulus]
+    | "withdraw" => stimuli := stimuli ++ [.withdraw (← json.getObjValAs? Nat "deploymentId") clock]
     | kind =>
       match ← populationCommandFromJson json kind with
       | some command => stimuli := stimuli ++ [.command command clock (digests.getD index "")]
@@ -276,6 +295,13 @@ def deploymentResultJson (deployment : Population.DeploymentResult) : Json :=
       Json.mkObj [("key", Json.str key), ("version", toJson version)]).toArray),
     ("outcome", outcome)]
 
+def withdrawalJson (withdrawal : Population.WithdrawalResult) : Json :=
+  let outcome := match withdrawal.outcome with
+    | .withdrawn => Json.mkObj [("kind", "withdrawn")]
+    | .rejected code => Json.mkObj [("kind", "rejected"), ("code", Json.str code)]
+    | .unsupported code => Json.mkObj [("kind", "unsupported"), ("code", Json.str code)]
+  Json.mkObj [("deploymentId", toJson withdrawal.deploymentId), ("at", toJson withdrawal.atMs), ("outcome", outcome)]
+
 /-- The result document; `observe` renders an instance's state as the canonical result's state observation, whose
 failure is the document's. -/
 def populationResultJson (observe : Program → State → Except Failure Json) (scenarioId : String)
@@ -293,6 +319,8 @@ def populationResultJson (observe : Program → State → Except Failure Json) (
   let inputCascades := if result.inputCascades.isEmpty then [] else
     [("inputCascades", Json.arr (result.inputCascades.map fun (commandId, entries) =>
       Json.mkObj [("commandId", Json.str commandId), ("entries", Json.arr (entries.map fanOutEntryJson).toArray)]).toArray)]
-  .ok (Json.mkObj (inputFailures ++ inputCascades ++ fields))
+  let withdrawals := if result.withdrawals.isEmpty then [] else
+    [("withdrawals", Json.arr (result.withdrawals.map withdrawalJson).toArray)]
+  .ok (Json.mkObj (inputFailures ++ inputCascades ++ withdrawals ++ fields))
 
 end Kernel.Run

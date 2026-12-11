@@ -4,22 +4,30 @@
  * the population. Part of `state.ts`, which re-exports it.
  */
 import { type Bounds, type ElementId, type Value } from "../il/types.js";
-import { instanceText, issueNumber, type OccurrenceName } from "./key.js";
+import { instanceText, issueNumber, type NamedRole, type OccurrenceName, roleMember, spelledRole } from "./key.js";
 import { type Binding, InputTag, type Issuer, type MessageChannel, type SignalAddress } from "./wait.js";
 import { type Answers } from "./request.js";
 /** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
 
-/** The public identity of an occurrence: its process instance, the element and its activation number. */
+/**
+ * The public identity of an occurrence: its process instance, the element, its activation number and the counter that
+ * numbered it, so a Multi-Instance body and its first instance, which share element and activation, stay apart.
+ */
 export interface OccurrenceRef {
   readonly processInstanceId: string;
   readonly element: ElementId;
   readonly activation: number;
+  /** Absent for the element's own counter (`NamedRole`), as on the wire. */
+  readonly role?: NamedRole;
 }
 
 /** Lean's `OccurrenceName.toRef`: the public identity of the occurrence `name` names in a committed state. */
 export function nameRef(name: OccurrenceName): OccurrenceRef {
-  return { processInstanceId: instanceText(name.processInstanceId), element: name.element, activation: issueNumber(name.activation) };
+  return {
+    processInstanceId: instanceText(name.processInstanceId), element: name.element, activation: issueNumber(name.activation),
+    ...roleMember(spelledRole(name)),
+  };
 }
 
 // guard-exception(3): the start input's own statement of how it fired, not a second dispatch over `Trigger`.
@@ -83,7 +91,10 @@ export interface CorrelationMatch { readonly target: CriterionTarget; readonly e
 /**
  * A Message or Signal delivered to the subscription `occurrence` names. `variables` are the delivery's own variables
  * beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `step` rejects a non-empty list
- * (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.Installs`.
+ * (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.Installs`. CIB's three variable
+ * targets are three lists, since one correlation may set all three (`EventHandlerImpl.java:56-70`): `variables` outward
+ * from the receiving execution, `localVariables` on it, and `triggeredScopeVariables` on the scope the firing triggers;
+ * the last two are refused until H3 (`feature/subscriptions/delivery.ts#delivered`).
  */
 export interface DeliveryInput {
   readonly occurrence: OccurrenceRef;
@@ -91,6 +102,8 @@ export interface DeliveryInput {
   readonly correlation: readonly CorrelationMatch[];
   readonly payload: Value | null;
   readonly variables: readonly Binding[];
+  readonly localVariables: readonly Binding[];
+  readonly triggeredScopeVariables: readonly Binding[];
   /** The input's logical time (`Input.atMs`). */
   readonly atMs: number | null;
   /** The input's ranking of competing Conditional items (`Input.conditionChoices`). */
@@ -135,6 +148,10 @@ export enum CommandActionTag {
   CancelIncidentProcess = "cancelIncidentProcess",
   SetVariables = "setVariables",
   RemoveVariables = "removeVariables",
+  RaiseError = "raiseError",
+  RaiseEscalation = "raiseEscalation",
+  Suspend = "suspend",
+  Activate = "activate",
 }
 
 /**
@@ -142,16 +159,44 @@ export enum CommandActionTag {
  * issued against an incident that has since been resolved or reopened is rejected rather than applied to another one. A
  * retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry and no
  * due date are accepted (`step/inputs.ts`), since the kernel holds no job's retry count or due date (AD8).
+ *
+ * A variable command's `isLocal` is CIB's `setVariablesLocal`/`removeVariablesLocal` (`AbstractVariableScope.java:327-345`
+ * is the non-local search): a local write targets the addressed occurrence's own scope occurrence, never a per-path frame.
+ * `raiseError` and `raiseEscalation` are CIB's `TaskService.handleBpmnError`/`handleEscalation` on a User Task, which set
+ * `variables` on the task's execution and then throw from it (`TaskEntity.java:1771-1805`). `command` refuses every form
+ * but a current one until its stage (H3).
+ *
+ * `suspend` and `activate` are CIB's suspension of a process instance or a job and its reverse
+ * (`RuntimeService#suspendProcessInstanceById`, `ManagementService#suspendJobById`), which `SuspensionState` records;
+ * `command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2).
  */
 export type CommandAction =
   | { readonly tag: CommandActionTag.CompleteUserTask; readonly values: readonly Binding[] }
   | { readonly tag: CommandActionTag.RetryIncident; readonly generation: number; readonly retries: number; readonly dueMs: number | null }
   | { readonly tag: CommandActionTag.CancelIncidentProcess; readonly generation: number }
-  | { readonly tag: CommandActionTag.SetVariables; readonly values: readonly Binding[] }
-  | { readonly tag: CommandActionTag.RemoveVariables; readonly names: readonly string[] };
+  | { readonly tag: CommandActionTag.SetVariables; readonly values: readonly Binding[]; readonly isLocal: boolean }
+  | { readonly tag: CommandActionTag.RemoveVariables; readonly names: readonly string[]; readonly isLocal: boolean }
+  | { readonly tag: CommandActionTag.RaiseError; readonly code: string; readonly message: string | null; readonly variables: readonly Binding[] }
+  | { readonly tag: CommandActionTag.RaiseEscalation; readonly code: string; readonly variables: readonly Binding[] }
+  | { readonly tag: CommandActionTag.Suspend }
+  | { readonly tag: CommandActionTag.Activate };
+
+export enum CommandSubjectTag {
+  ProcessInstance = "processInstance",
+  Occurrence = "occurrence",
+}
+
+/**
+ * What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
+ * occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands
+ * act on an instance, and `command` refuses that form until its stage; every other action names an occurrence.
+ */
+export type CommandSubject =
+  | { readonly tag: CommandSubjectTag.ProcessInstance; readonly processInstanceId: string }
+  | { readonly tag: CommandSubjectTag.Occurrence; readonly ref: OccurrenceRef };
 
 export interface CommandInput {
-  readonly occurrence: OccurrenceRef;
+  readonly subject: CommandSubject;
   readonly action: CommandAction;
   readonly atMs: number | null;
   readonly conditionChoices: readonly ConditionChoice[];

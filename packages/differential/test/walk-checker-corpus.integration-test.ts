@@ -1,6 +1,6 @@
 /**
  * KD4's corpus guard: admission's closure walk, an untrusted search, and the walk checker, which reads the rules of
- * `Kernel.Laws.Flow.Reaches` (`closureChecked`), state the same relation on every model admission admits. Admission
+ * `Kernel.Laws.Flow.Walked` (`closureChecked`), state the same relation on every model admission admits. Admission
  * refuses a closure the checker rejects (`flow.concurrentInterference`), so a drift between the two is silent
  * over-refusal, never unsoundness, and only this guard notices it. Every unit start of an admitted program is walked,
  * entering and completing each element and firing each boundary, along `closureReach`'s ascending walk, whose rules
@@ -16,7 +16,7 @@ import { test } from "node:test";
 
 import { readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  VisitTag, closureChecked, closureReach, elementEnvelope, elementHeader, type Program, type Visit,
+  VisitTag, closureChecked, closureReach, elementEnvelope, elementHeader, type Program, type Taken, type Visit,
 } from "@bpmn-lean/kernel";
 
 import { externalRoot } from "../../../scripts/external-root.ts";
@@ -24,10 +24,10 @@ import { kernelAdmittedProgram, profileKernelOptions } from "./kernel-program.ts
 import { projectRoot } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, readSourceFor } from "./scenario-discovery.ts";
 
-/** A search's answer for the walk from `begun`: the visits it took. */
-type Search = (program: Program, begun: readonly Visit[]) => readonly Visit[];
+/** A search's answer for the walk from `begun`: the visits it took, each with the called instances it lies in. */
+type Search = (program: Program, begun: readonly Visit[]) => Readonly<{ taken: readonly Taken[] }>;
 
-const admissionSearch: Search = (program, begun) => closureReach(program, begun).visits;
+const admissionSearch: Search = (program, begun) => closureReach(program, begun);
 
 /** Every unit start of `program`: entering and completing each element, firing each boundary. */
 function unitStarts(program: Program): Visit[] {
@@ -44,7 +44,9 @@ function describe(visit: Visit): string {
 
 /** The unit starts of `program` whose answer from `search` the checker rejects. */
 function walkDrift(program: Program, search: Search): string[] {
-  return unitStarts(program).filter((start) => !closureChecked(program, [start], search(program, [start]))).map(describe);
+  return unitStarts(program).filter((start) => {
+    return !closureChecked(program, [start], search(program, [start]).taken);
+  }).map(describe);
 }
 
 type Admitted = Readonly<{ name: string; program: Program }>;
@@ -125,7 +127,8 @@ test("the walk checker accepts the closure walk's answer on every admitted model
 // The planted drift: a search that no longer lets a raise pass its host, a rule `Reaches` keeps (`Catcher`), as a search
 // whose reading of a catcher drifted from the law's would. The guard must name it on the retained corpus.
 test("names a search that drifts from the walk's rules", async () => {
-  const drifted: Search = (program, begun) => admissionSearch(program, begun).filter((visit) => visit.tag !== VisitTag.Passes);
+  const drifted: Search = (program, begun) =>
+    ({ taken: admissionSearch(program, begun).taken.filter(([visit]) => visit.tag !== VisitTag.Passes) });
   const programs = await retained;
   const report = driftReport(programs, drifted);
   assert.ok(report.length > 0, "a search that drops every passed host is reported");

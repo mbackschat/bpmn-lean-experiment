@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_ResultBounds" name="A result beyond the value domain" namespace="urn:bpmn-lean:business-rule-hit-policies:result-bounds">
+  <decision id="manyMatches" name="Thirty-three matching rules">
+    <decisionTable id="DecisionTable_manyMatches" hitPolicy="COLLECT">
+      <input id="Input_manyMatches" label="Score">
+        <inputExpression id="InputExpression_manyMatches" typeRef="integer"><text>score</text></inputExpression>
+      </input>
+      <output id="Output_manyMatches_n" name="n" typeRef="integer" />
+      <rule id="Rule_manyMatches_1">
+        <inputEntry id="InputEntry_manyMatches_1"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_1_1"><text>1</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_2">
+        <inputEntry id="InputEntry_manyMatches_2"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_2_1"><text>2</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_3">
+        <inputEntry id="InputEntry_manyMatches_3"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_3_1"><text>3</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_4">
+        <inputEntry id="InputEntry_manyMatches_4"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_4_1"><text>4</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_5">
+        <inputEntry id="InputEntry_manyMatches_5"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_5_1"><text>5</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_6">
+        <inputEntry id="InputEntry_manyMatches_6"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_6_1"><text>6</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_7">
+        <inputEntry id="InputEntry_manyMatches_7"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_7_1"><text>7</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_8">
+        <inputEntry id="InputEntry_manyMatches_8"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_8_1"><text>8</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_9">
+        <inputEntry id="InputEntry_manyMatches_9"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_9_1"><text>9</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_10">
+        <inputEntry id="InputEntry_manyMatches_10"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_10_1"><text>10</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_11">
+        <inputEntry id="InputEntry_manyMatches_11"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_11_1"><text>11</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_12">
+        <inputEntry id="InputEntry_manyMatches_12"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_12_1"><text>12</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_13">
+        <inputEntry id="InputEntry_manyMatches_13"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_13_1"><text>13</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_14">
+        <inputEntry id="InputEntry_manyMatches_14"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_14_1"><text>14</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_15">
+        <inputEntry id="InputEntry_manyMatches_15"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_15_1"><text>15</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_16">
+        <inputEntry id="InputEntry_manyMatches_16"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_16_1"><text>16</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_17">
+        <inputEntry id="InputEntry_manyMatches_17"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_17_1"><text>17</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_18">
+        <inputEntry id="InputEntry_manyMatches_18"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_18_1"><text>18</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_19">
+        <inputEntry id="InputEntry_manyMatches_19"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_19_1"><text>19</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_20">
+        <inputEntry id="InputEntry_manyMatches_20"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_20_1"><text>20</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_21">
+        <inputEntry id="InputEntry_manyMatches_21"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_21_1"><text>21</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_22">
+        <inputEntry id="InputEntry_manyMatches_22"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_22_1"><text>22</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_23">
+        <inputEntry id="InputEntry_manyMatches_23"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_23_1"><text>23</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_24">
+        <inputEntry id="InputEntry_manyMatches_24"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_24_1"><text>24</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_25">
+        <inputEntry id="InputEntry_manyMatches_25"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_25_1"><text>25</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_26">
+        <inputEntry id="InputEntry_manyMatches_26"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_26_1"><text>26</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_27">
+        <inputEntry id="InputEntry_manyMatches_27"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_27_1"><text>27</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_28">
+        <inputEntry id="InputEntry_manyMatches_28"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_28_1"><text>28</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_29">
+        <inputEntry id="InputEntry_manyMatches_29"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_29_1"><text>29</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_30">
+        <inputEntry id="InputEntry_manyMatches_30"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_30_1"><text>30</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_31">
+        <inputEntry id="InputEntry_manyMatches_31"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_31_1"><text>31</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_32">
+        <inputEntry id="InputEntry_manyMatches_32"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_32_1"><text>32</text></outputEntry>
+      </rule>
+      <rule id="Rule_manyMatches_33">
+        <inputEntry id="InputEntry_manyMatches_33"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_manyMatches_33_1"><text>33</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

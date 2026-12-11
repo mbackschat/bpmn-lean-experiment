@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Definitions_NegativeOutput" name="A negative Integer output" namespace="urn:bpmn-lean:business-rule-hit-policies:negative-output">
+  <decision id="minusOne" name="A negative Integer output">
+    <decisionTable id="DecisionTable_minusOne" hitPolicy="UNIQUE">
+      <input id="Input_minusOne" label="Score">
+        <inputExpression id="InputExpression_minusOne" typeRef="integer"><text>score</text></inputExpression>
+      </input>
+      <output id="Output_minusOne_points" name="points" typeRef="integer" />
+      <rule id="Rule_minusOne_1">
+        <inputEntry id="InputEntry_minusOne_1"><text>-</text></inputEntry>
+        <outputEntry id="OutputEntry_minusOne_1_1"><text>-1</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

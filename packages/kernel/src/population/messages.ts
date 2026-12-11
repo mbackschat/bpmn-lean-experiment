@@ -6,6 +6,9 @@
 import { MessageNames, assertNever, compareStrings, programPublicId, valueSourceLiteral, type ElementId, type Program } from "../il/types.js";
 import { ctxPositionLe, messageTriggerChannel, type Hooks } from "../hooks.js";
 import {
+  compareScopeOccurrenceId,
+  orderedGet,
+  ActivationRole,
   DeliveryTriggerTag,
   InputTag,
   StartTriggerTag,
@@ -30,6 +33,7 @@ import {
   failedWith,
   itemsInOrder,
   issueNumber,
+  roleMember,
 } from "../state.js";
 import { criteriaRefusal, startCriteriaRefusal } from "../state/criteria.js";
 import { step } from "../step.js";
@@ -38,6 +42,7 @@ import {
   DefinitionSelectorTag,
   FanOutEntryTag,
   MessageAddressTag,
+  PublicationCardinality,
   PublishMode,
   ReceiverTag,
   ResolutionTag,
@@ -59,8 +64,9 @@ import {
 export {
   cascadeInstanceId,
   current,
+  compactRegistryCurrent,
+  compactRegistryOf,
   currentDeployments,
-  currentSummary,
   deploymentSummaryOf,
   dueInstants,
   occurs,
@@ -71,6 +77,7 @@ export {
   timerStarts,
   type Broadcast,
   type DeploymentSummary,
+  type CompactRegistry,
   type ConditionEvaluation,
   type Deployment,
   type FanOutEntry,
@@ -88,6 +95,7 @@ export function occurrence(program: Program, state: State, item: OpenItem): Occu
     processInstanceId: instanceText(instanceOf(state, item.scope)),
     element: programPublicId(program, item.element),
     activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
+    ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
   };
 }
 
@@ -146,7 +154,7 @@ export function messageReceivers(
     const channel = message.tag === MessageAddressTag.Channel ? message.channel : view.name === message.name ? view.channel : null;
     const businessKey = publication.businessKey;
     const keyed = businessKey === null ||
-      state.slots.instances.find((instance) => instance.root === instanceRoot(state, item.scope))?.businessKey === businessKey;
+      orderedGet(state.slots.instances, instanceRoot(state, item.scope), compareScopeOccurrenceId)?.businessKey === businessKey;
     // A wait the business key excludes is not reached, so its key is never evaluated.
     if (channel === null || !keyed) continue;
     const accepts = hooks.correlates(ctx, item, channel, publication.criteria, state);
@@ -256,6 +264,25 @@ function startFor(
 }
 
 /**
+ * A publication's form that CIB's correlation builder offers and no stage admits yet: correlating every receiver it
+ * reaches (`correlateAll`), or variables set locally or on the triggered scope. Refused before anything else, since the
+ * form decides what the rest of the publication means.
+ */
+export function publicationFormRefusal(publication: Publication): Failure | null {
+  // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; correlating every receiver needs a reviewed contract
+  if (publication.cardinality === PublicationCardinality.All) return { tag: FailureTag.Unsupported, code: "publication-correlate-all" };
+  if (publication.localVariables.length > 0) {
+    // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a publication's local variables are H3's
+    return { tag: FailureTag.Unsupported, code: "publication-variables-local" };
+  }
+  if (publication.triggeredScopeVariables.length > 0) {
+    // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a triggered scope's variables are H3's
+    return { tag: FailureTag.Unsupported, code: "publication-variables-triggered-scope" };
+  }
+  return null;
+}
+
+/**
  * A publication's command-level refusal as its resolution: its criteria's (`criteriaRefusal`, `startCriteriaRefusal`) or
  * a reached subscription's (`messageReceivers`). Each only rejects or refuses as unsupported, so another failure is a
  * harness defect.
@@ -281,7 +308,8 @@ function refused(instances: readonly Instance[], failure: Failure): Refusable<re
  * the instances of its selected deployment, or of every deployment without a selector; when there is none and it is not
  * executions-only, start its sole start candidate. The delivery or start takes the command's logical time, so the step it
  * causes evaluates `now` and arms Timers from it. Zero is `noMatch` and several are `ambiguous`, either leaving every
- * instance unchanged; candidate order never picks a winner. Criteria `criteriaRefusal` refuses under the reading of any
+ * instance unchanged; candidate order never picks a winner. A form `publicationFormRefusal` refuses refuses the command
+ * first. Criteria `criteriaRefusal` refuses under the reading of any
  * registered deployment refuse the command before any receiver or start is sought (`rejected criteria-duplicate` or
  * `criteria-start-only`, or `unsupported`, which CIB answers by rolling the correlation back), a selector naming no
  * registered deployment `rejected definition-not-deployed`, and a reached subscription whose modeled key lies outside the
@@ -299,6 +327,8 @@ export function publish(
 ): Refusable<readonly [readonly Instance[], Resolution, string | null]> {
   const answer = (resolution: Resolution): Refusable<readonly [readonly Instance[], Resolution, string | null]> =>
     ({ ok: true, value: [instances, resolution, null] });
+  const formRefusal = publicationFormRefusal(publication);
+  if (formRefusal !== null) return refused(instances, formRefusal);
   const readings = registry.map((deployment) => deployment.program.options.messageCorrelation);
   const refusal = criteriaRefusal(readings, publication.mode === PublishMode.StartOnly, publication.criteria);
   if (refusal !== null) return refused(instances, refusal);
@@ -324,7 +354,8 @@ export function publish(
       tag: InputTag.Deliver,
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
-        payload: publication.payload, variables: publication.variables, atMs, conditionChoices: [], issuer: publication.issuer,
+        payload: publication.payload, variables: publication.variables, localVariables: publication.localVariables,
+        triggeredScopeVariables: publication.triggeredScopeVariables, atMs, conditionChoices: [], issuer: publication.issuer,
         answers: [],
       },
     };

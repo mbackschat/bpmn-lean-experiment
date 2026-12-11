@@ -106,7 +106,7 @@ const throwing = admitted({ ...append(replace(base(), "T", activity("T", userWor
         signalRef: qName("Sig"), name: text("S"), payload: [], businessKey: null, asynchronous: false,
       } } } } },
       placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [],
-      envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] },
+      envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } },
     },
   },
 }), flows: [flow("f0", "S", "Th"), flow("f1", "Th", "T"), flow("f2", "T", "E")] });

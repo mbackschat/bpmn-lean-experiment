@@ -64,6 +64,8 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "slots.held": by(kernel.compareOccurrenceId),
   "slots.multiInstances": by(kernel.compareOccurrenceId),
   "slots.touchedBodies": by(kernel.compareOccurrenceId),
+  "slots.instances": by(kernel.compareScopeOccurrenceId),
+  "slots.compensation.retained": by(kernel.compareIssue),
   "slots.compensation.runs": by(slots.compareRunKey),
   "slots.compensation.holders": by(kernel.compareScopeOccurrenceId),
   "slots.compensation.holders[]": by(slots.compareRunKey),
@@ -71,6 +73,9 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "slots.compensation.resumes[]": by(types.compareStrings),
   "slots.compensation.triggers": by(kernel.compareInstanceName),
   "slots.compensation.touchedRuns": by(slots.compareRunKey),
+  "slots.compensation.touchedRetained": by(kernel.compareIssue),
+  "slots.compensation.retainedIn": by(kernel.compareScopeOccurrenceId),
+  "slots.compensation.retainedIn[]": by(kernel.compareIssue),
 };
 
 function keyOrderAt(path: string): Order {
@@ -398,6 +403,10 @@ export const indexRows: readonly IndexRow[] = [
   {
     lean: "Kernel.Compensations.holders", read: (state) => state.slots.compensation.holders, index: pairWeights,
     law: (state) => pairWeights(kernel.holdersOf(state.slots.compensation.runs)),
+  },
+  {
+    lean: "Kernel.Compensations.retainedIn", read: (state) => state.slots.compensation.retainedIn, index: pairWeights,
+    law: (state) => pairWeights(kernel.retainedOf(state.slots.compensation.retained)),
   },
   {
     lean: "Kernel.Compensations.resumes", read: (state) => state.slots.compensation.resumes, index: reachWeights,

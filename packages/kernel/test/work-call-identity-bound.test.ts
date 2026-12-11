@@ -17,13 +17,13 @@ import type { Json } from "./admission-refusal-support.ts";
 
 const bounds = (instanceIdentityBytes: number): Json => ({
   bounds: { containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes,
-    scriptAnswers: 64 },
+    scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000 },
 });
 
 function started(instanceIdentityBytes: number) {
   const caller = append(task(activity("T", callWork()))(base()), start("CS"), end("CE"));
   const program = withFlows({ ...caller, processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [],
-    executable: true, declarations: [] }] }, flow("cf", "CS", "CE"));
+    executable: true, declarations: [], priorities: { job: null, task: null } }] }, flow("cf", "CS", "CE"));
   const decoded = decodeProgram(wired(withOptions(program, bounds(instanceIdentityBytes))));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const stimulus = stimulusFromJson({ commandId: "c", kind: "start", instanceId: "I", variables: [] });
@@ -56,7 +56,7 @@ function forked(instanceIdentityBytes: number) {
     flow("s", "S", "P"), flow("px", "P", "X"), flow("x", "X", "C"), ...tasks.flatMap((id) => [flow(`p${id}`, "P", id), flow(`c${id}`, id, "C")]),
     flow("c", "C", "E"), flow("h", "HS", "HE"), flow("cs", "CS", "CU"), flow("cu", "CU", "CE"),
   ])(base());
-  const program = { ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [] }] };
+  const program = { ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
   const decoded = decodeProgram(wired(withOptions(program, { ...bounds(instanceIdentityBytes), branchSchedule: "orderInvariant" })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const stimulus = stimulusFromJson({ commandId: "c", kind: "start", instanceId: "I", variables: [] });

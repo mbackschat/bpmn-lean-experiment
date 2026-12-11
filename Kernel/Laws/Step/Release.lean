@@ -160,11 +160,12 @@ theorem rearrive_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {state
   · cases ran
 
 /-- A committed release changed nothing, or ran its held occurrence's arrival again (`rearrive`) from the state without
-its held entry, the occurrence begun, of the element role and owning no scope occurrence, and recorded its activation. -/
+its held entry, the occurrence begun, of the element role and owning no scope occurrence the owner index lists, and
+recorded its activation. -/
 theorem releaseHeld_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {state after : State}
     (ran : releaseHeld hooks ctx id state = .ok after) :
     after = state ∨ ∃ occurrence next, state.occurrence? id = some occurrence ∧ occurrence.begun = true ∧
-      occurrence.role = .element ∧ (∀ scope ∈ state.scopes, scope.occurrence ≠ some id) ∧
+      occurrence.role = .element ∧ state.ownedBy id = [] ∧
       rearrive hooks ctx occurrence (state.takeHeld id) = .ok next ∧ after = recordActivation next occurrence := by
   unfold releaseHeld at ran
   simp only [bind, Except.bind] at ran
@@ -178,16 +179,15 @@ theorem releaseHeld_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {state af
   split at ran
   · cases ran
   rename_i ready
-  simp only [Bool.or_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq, List.any_eq_true, beq_iff_eq, not_or,
-    not_exists, not_and] at ready
+  simp only [Bool.or_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq, not_or, Bool.not_eq_false,
+    List.isEmpty_iff] at ready
   obtain ⟨⟨begun, role⟩, unowned⟩ := ready
   split at ran
   · cases ran
   rename_i next deferredOk
   split at ran
   · exact .inl (Except.ok.inj ran).symm
-  · refine .inr ⟨occurrence, next, found, by simpa using begun, by simpa using role, fun scope inside same => unowned
-      scope inside same, ?_, (Except.ok.inj ran).symm⟩
+  · refine .inr ⟨occurrence, next, found, by simpa using begun, by simpa using role, unowned, ?_, (Except.ok.inj ran).symm⟩
     exact deferred_ok deferredOk
 
 end Kernel.Laws.Step

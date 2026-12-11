@@ -5,6 +5,7 @@ public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
+public import Kernel.Laws.State.Crossing
 import Kernel.Laws.Admission.Data
 import Kernel.Laws.Admission.MultiInstance
 import Kernel.Laws.Admission.Propagation
@@ -21,7 +22,8 @@ set is caught here, whatever profile, if any, produced it.
 
 KD4's bridges meet here: the closure walk's `reading` states what the law states of every guarded type it reads, each
 field by its owner's bridge (`faithful`), and an admitted program's identifiers are its own (`canonical_of_admit`), so
-the walk checker is sound on every admitted program with no other premise (`checkedWalk_sound_admitted`).
+the walk checker is sound on every admitted program with no other premise (`checkedWalk_sound_admitted`,
+`checkedWalk_exposed_sound_admitted`).
 -/
 
 public section
@@ -59,7 +61,8 @@ theorem orderFree_of_admit {program : Program} (admitted : AdmissionRegistry.adm
     (invariant : program.options.branchSchedule = .orderInvariant) : OrderFree program.options := by
   let reach : Admission.Profile.Reach :=
     { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
-      loopedHandler := loopedHandler program }
+      loopedHandler := loopedHandler program
+      defaultRetryCycleOutside := !program.options.defaultRetryCycle.all Admission.Subscriptions.retryCycleAdmitted }
   refine orderFree_of_options (reach := reach) ?_ invariant
   have passed := findings_nil_of_admit admitted .options (by simp [Check.sequence])
   cases found : Admission.Profile.options reach program.options with
@@ -133,9 +136,23 @@ theorem checkedWalk_sound_admitted {program : Program} (admitted : AdmissionRegi
     (started : ∀ visit, unit.start visit → Laws.Admission.Flow.Seated program visit ∧
       ∃ first ∈ begun, Admission.Flow.visitKey first = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit))
     {visit : Laws.Flow.Visit} (reached : Laws.Flow.Reaches program unit visit) :
-    ∃ member ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).visits,
-      Admission.Flow.visitKey member = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit) :=
+    ∃ member ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).taken,
+      Admission.Flow.visitKey member.1 = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit) :=
   Laws.Admission.Flow.checkedWalk_sound (canonical_of_admit admitted) (faithful program) checked walked started reached
+
+/-- **KD4 on admitted programs, exposure.** The closure walk's `exposed`, when the checker accepts its answer, holds
+every element the law's account exposes (`Laws.Flow.Account.exposed`), on every program admission admits
+(`Kernel.Laws.Admission.Flow.checkedWalk_exposed_sound`). -/
+theorem checkedWalk_exposed_sound_admitted {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {walk : Admission.Flow.Walk} {begun : List Admission.Flow.Visit}
+    (checked : (Admission.Flow.checkedWalk (reading program) program walk begun).checked = true)
+    {unit : Laws.Flow.WorkUnit} (walked : unit.walk = Laws.Admission.Flow.lawWalk walk)
+    (started : ∀ visit, unit.start visit → Laws.Admission.Flow.Seated program visit ∧
+      ∃ first ∈ begun, Admission.Flow.visitKey first = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit))
+    {id : ElementId} (exposed : (unit.account program).exposed id) :
+    id ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).exposed :=
+  Laws.Admission.Flow.checkedWalk_exposed_sound (canonical_of_admit admitted) (faithful program) checked walked started
+    exposed
 
 /-- The order checks' bare `ancestors` search is settled on an admitted program: at the element count, the fuel they give
 it, it answers what it answers at any larger fuel. -/
@@ -291,6 +308,42 @@ theorem publicIdsApart_of_admit {program : Program} (admitted : AdmissionRegistr
       first.header.origin.sourceId = second.header.origin.sourceId → first.header.id = second.header.id :=
   fun _ firstMember _ secondMember process source => Laws.Admission.Data.origin_apart
     (origin_of_admit admitted firstMember) (origin_of_admit admitted secondMember) process source
+
+/-- An element that passed its own check passed its asynchronous continuations' (`Admission.Work.deferredContinuation`),
+which comes last. -/
+theorem deferred_of_element {program : Program} {throws : List Element} {element : Element}
+    (passed : AdmissionRegistry.element program throws element = none) :
+    Admission.Work.deferredContinuation program.options.branchSchedule element = none := by
+  simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
+  exact passed.2.2
+
+/-- **The crossing premise on admitted programs** (root decision OD-1, 2026-12-09). Under `orderInvariant` an admitted
+program carries no `asyncBefore` or `asyncAfter` mark no job stands for (DC8's positions, an effect host's `asyncBefore`
+and a compensation handler's marks, `Admission.Work.deferredPosition`): `Laws.State.Unmarked`, so no input crosses a
+transaction boundary (`Laws.State.crossed_unmarked`) and `Step.deferred` and `Ctx.recordedIssuer` read no run order
+there (T53). -/
+theorem unmarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (invariant : program.options.branchSchedule = .orderInvariant) : Laws.State.Unmarked program := by
+  unfold Laws.State.Unmarked
+  intro _ element _ found enveloped
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  rw [invariant] at passed
+  exact Laws.Admission.Work.unmarked_of_deferredPosition
+    (Laws.Admission.Work.deferredPosition_of_continuation passed) enveloped
+
+/-- **No crossed mark but an effect host's, on admitted programs** (root decision 2026-12-10, CIB-LIM-0139). Under every
+profile an admitted program carries no mark no job stands for but an effect host's `asyncBefore`, its own or its loop's
+(`Laws.State.EffectHostMarked`), so no key carries an `asyncAfter` mark and a key carrying an `asyncBefore` mark is an
+effect host's occurrence (`Laws.State.boundaryMarks_effectHostMarked`): the input that crosses it runs only the effect's
+wait past it, which stands for CIB's job (CIB-EXT-0001), and no crossed segment of other work exists to meet the rest of
+the closure. The `declarationDepthFirst` analogue of `unmarked_of_admit`. -/
+theorem effectHostMarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.State.EffectHostMarked program := by
+  unfold Laws.State.EffectHostMarked
+  intro _ element _ found enveloped handler
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  exact Laws.Admission.Work.effectHostMarked_of_deferredPosition positioned enveloped handler
 
 /-! Each lemma below names one check of an element's own; it alone reads where the check sits among the others, so a
 reordering breaks one lemma rather than every proof that reads the check. -/

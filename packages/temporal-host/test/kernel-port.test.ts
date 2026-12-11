@@ -163,8 +163,8 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
     const copy = JSON.parse(JSON.stringify(encoded)) as { body: { variables: [unknown, unknown[]][]; slots: { compensation: { retained: unknown[] } } } };
     copy.body.variables[0]![1] = set;
     copy.body.slots.compensation.retained.push({
-      subject: "A", handler: "H", scope: "", occurrence: null, completion: 0, closure: 0, snapshot,
-      children: [{ subject: "B", handler: null, occurrence: null, completion: 1, closure: 0, snapshot, group: [] }],
+      subject: "A", handler: "H", scope: "", occurrence: null, completion: 0, closure: 0, rank: [0, 0], snapshot,
+      children: [{ subject: "B", handler: null, occurrence: null, completion: 1, closure: 0, rank: [0, 0], snapshot, group: [] }],
     });
     return copy;
   };
@@ -222,6 +222,22 @@ test("a state whose entry carries a scope occurrence its key disagrees with is r
 // CIB-LIM-0053: an input the host makes states no ranking of competing Conditional items, so a contest its closure
 // raises stays `unsupported`; not `rejected`, it halts a durable chain as any unsupported arrival does
 // (`workflow-host.ts`, the arrival loop). The timer's firing arms two interrupting boundaries that are both true.
+// The closure's marks are not on the wire (`encodeState`): a committed state holds none, and the encoder refuses one that
+// does rather than drop it, so a mark the commit failed to clear cannot vanish across a host replacement.
+test("a state still holding a closure's compensation or Multi-Instance mark is refused at encode", async () => {
+  const { program, stimulus } = await scenarioProgram("scenarios/parallel-multi-instance/all.scenario.json");
+  const started = kernelPort.step(program, null, stimulus("start-parallel-risk-review-all"));
+  assert.ok(started.committed, "the start commits");
+  if (!started.committed) return;
+  const state = started.state;
+  const marked = (compensation: object, slots: object = {}): never =>
+    ({ ...state, slots: { ...state.slots, ...slots, compensation: { ...state.slots.compensation, ...compensation } } }) as never;
+  assert.doesNotThrow(() => kernelPort.encodeState(state));
+  assert.throws(() => kernelPort.encodeState(marked({ touchedRuns: {} })), /compensation mark/u);
+  assert.throws(() => kernelPort.encodeState(marked({ touchedRetained: {} })), /compensation mark/u);
+  assert.throws(() => kernelPort.encodeState(marked({}, { touchedBodies: {} })), /Multi-Instance mark/u);
+});
+
 test("a durable timer arrival that raises a Conditional contest is unsupported, not rejected", async () => {
   const condition = `<bpmn:conditionalEventDefinition><bpmn:condition xsi:type="bpmn:tFormalExpression">true</bpmn:condition></bpmn:conditionalEventDefinition>`;
   const xml = `<?xml version="1.0" encoding="UTF-8"?>

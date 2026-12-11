@@ -76,9 +76,14 @@ def effectFields (effect : EffectDetail) : List (String × Json) :=
     ("send", nullable effect.send fun send => Json.mkObj [("recipient", nullable send.recipient Json.str),
       ("correlation", Codec.bindingsToJson send.correlation)])]
 
-/-- A job publishes its due time, as CIB exposes a job's due date; its retries and failures are not observed (AD8). -/
+/-- A job publishes its side of its element, an `asyncAfter` job its flow, and its due time, as CIB's job definition,
+handler configuration and due date expose them; its retries and failures are not observed (AD8). A `before` job
+publishes no flow: CIB stores the arrival transition only on the `asyncBefore` job of an element also marked
+`asyncAfter` (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the CIB runner does not read. -/
 def jobFields (job : JobDetail) : List (String × Json) :=
-  [("dueMs", toJson job.dueMs)]
+  match job.phase with
+  | .before _ => [("phase", Json.str "before"), ("flow", Json.null), ("dueMs", toJson job.dueMs)]
+  | .after flow => [("phase", Json.str "after"), ("flow", Json.str flow.value), ("dueMs", toJson job.dueMs)]
 
 /-- A Timer wait's due time and, for a cycle, its recurrence. -/
 def timerFields (deadlineMs : Nat) (recurrence : Option TimerRecurrence) : List (String × Json) :=
@@ -87,11 +92,19 @@ def timerFields (deadlineMs : Nat) (recurrence : Option TimerRecurrence) : List 
       ("periodMs", nullable (Timer.periodMs? recurrence) toJson), ("cron", nullable (Timer.cron? recurrence) Json.str),
       ("remaining", nullable recurrence.remaining toJson)])]
 
-/-- What an incident's failure belongs to, published under its own member: `effect`, `job` or `timer`. -/
+/-- What an incident item's failure belongs to, published under its own member: `effect`. -/
 def subjectFields : IncidentSubject → List (String × Json)
   | .effect effect => [("effect", Json.mkObj (effectFields effect))]
-  | .job (.continuation job) => [("job", Json.mkObj (jobFields job))]
-  | .job (.timer timer) => [("timer", Json.mkObj (timerFields timer.deadlineMs timer.recurrence))]
+
+/-- An open incident's record (`WaitView.openIncident?`), built alike for an incident item and for a job or a Timer
+whose incident is open, which publishes its job under `job` and its Timer under `timer`: what failed, the generation,
+whether it publishes `cancelIncidentProcess` and, when its host reported one, the failure's message as `cause`. A job's
+or a Timer's incident has none: its failure is the model's own, whose Java exception text the kernel does not model. -/
+def incidentFields (view : WaitView) (generation : Nat) (cancellable : Bool) : List (String × Json) :=
+  ((view.incident.map (subjectFields ·.subject)) <|> (view.job.map fun job => [("job", Json.mkObj (jobFields job))]) <|>
+    (view.timer.map fun timer => [("timer", Json.mkObj (timerFields timer.deadlineMs timer.recurrence))])).getD [] ++
+    [("generation", toJson generation), ("cancellable", toJson cancellable)] ++
+    ((view.incident.bind (·.cause)).map fun cause => ("cause", Json.str cause)).toList
 
 def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
   [("name", nullable task.name Json.str)] ++ (task.description.map fun text => ("description", Json.str text)).toList ++
@@ -108,16 +121,17 @@ def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
 /-- A wait's detail kind and fields, read from the one view field its kind sets (`OpenKind.view`). -/
 def detail (view : WaitView) : Option (String × List (String × Json)) :=
   (view.userTask.map fun task => ("userTask", userTaskFields task)) <|>
-  (view.incident.map fun incident => ("incident", subjectFields incident.subject ++
-    [("generation", toJson incident.generation), ("cancellable", toJson incident.cancellable)])) <|>
+  (view.openIncident?.map fun (generation, cancellable) => ("incident", incidentFields view generation cancellable)) <|>
   (view.job.map fun job => ("job", jobFields job)) <|>
   (view.effect.map fun effect => ("effect", effectFields effect)) <|>
   (view.signal.map fun signal => ("signal", Codec.signalAddressToJson signal.address ++ [("payload", toJson signal.payload)])) <|>
   (view.conditional.map fun condition => ("conditional", [("variableName", nullable condition.variableName Json.str),
     ("variableEvents", toJson condition.variableEvents), ("lastValue", nullable condition.lastValue toJson)])) <|>
   (view.deadlineMs.map fun deadline => ("timer", timerFields deadline view.recurrence)) <|>
+  -- The resolved name is `messageName`, not `name`: the observation policy classifies a path for every kind writing it.
   (view.channel.map fun channel => ("message", [("channel", Codec.channelToJson channel),
-    ("payload", toJson view.payload), ("criteria", toJson view.criteria)]))
+    ("payload", toJson view.payload), ("criteria", toJson view.criteria)] ++
+    (view.name.map fun name => ("messageName", Json.str name)).toList))
 
 /-- One rendered open wait with the key of the canonical order. -/
 structure PublishedWait where
@@ -133,12 +147,14 @@ def renderWait (wait : Host.OpenWait) : PublishedWait :=
       ("input", nullable wait.view.input fun tag => Json.str (inputTagName tag)),
       ("detail", Json.mkObj (("kind", Json.str kind) :: fields))] }
 
-/-- The schema's canonical order: process instance, element (both in `String` order), activation, detail kind. -/
+/-- The schema's canonical order: process instance, element (both in `String` order), activation, role (the element's
+own counter, which the wire spells by absence, first), detail kind. -/
 def PublishedWait.canonicalLe (left right : PublishedWait) : Bool :=
   let (l, r) := (left.id, right.id)
   decide (l.processInstanceId < r.processInstanceId) || (l.processInstanceId == r.processInstanceId &&
     (decide (l.element.value < r.element.value) || (l.element.value == r.element.value &&
-      (l.activation < r.activation || (l.activation == r.activation && decide (left.kind ≤ right.kind))))))
+      (l.activation < r.activation || (l.activation == r.activation &&
+        (l.role.roleRank < r.role.roleRank || (l.role.roleRank == r.role.roleRank && decide (left.kind ≤ right.kind))))))))
 
 /-- A Signal an input threw to the population: kernel-only, since an observer sees an intent only through its
 receivers (PC-SIGNAL-01). -/
@@ -263,9 +279,7 @@ def run (programPath scenarioPath : String) : IO Json := do
 
 /-! ## Host-view mode -/
 
-def roleName : ActivationRole → String
-  | .element => "element"
-  | .multiInstanceBody => "multiInstanceBody"
+def roleName (role : ActivationRole) : String := role.spelled?.getD "element"
 
 def keyJson (key : OccurrenceKey) : Json :=
   Json.mkObj [("processInstanceId", Json.str key.processInstanceId.text), ("elementId", Json.str key.element.value),
@@ -276,7 +290,8 @@ def terminalName : Terminal → String
   | .cancelled => "cancelled"
 
 /-- A transition's cause and occurrence facts, public fields only (PD2): the kernel's scope-occurrence ordinals
-(`Transition.owner`, a started fact's `owner`, an idle cause's scope) are internal identities and never published. -/
+(`Transition.owner`, an idle cause's scope) are internal identities and never published; a started fact's parent is
+published as the parent occurrence's public key. -/
 def causeJson : Cause → Json
   | .input tag => Json.mkObj [("kind", "input"), ("input", Json.str (inputTagName tag))]
   | .signal name => Json.mkObj [("kind", "signal"), ("signal", Json.str name)]
@@ -288,11 +303,16 @@ def transitionJson (transition : Transition) : Json :=
   Json.mkObj ([("cause", causeJson transition.cause),
     ("element", match transition.element with | some element => Json.str element.value | none => Json.null),
     ("started", Json.arr (transition.started.map fun fact =>
-      Json.mkObj [("occurrence", keyJson fact.occurrence), ("sourceType", Json.str fact.sourceType)]).toArray),
+      Json.mkObj [("occurrence", keyJson fact.occurrence),
+        ("parent", nullable fact.parent keyJson),
+        ("sourceType", Json.str fact.sourceType)]).toArray),
     ("ended", Json.arr (transition.ended.map fun (key, terminal) =>
       Json.mkObj [("occurrence", keyJson key), ("terminal", Json.str (terminalName terminal))]).toArray)] ++
     (if transition.ready.isEmpty then [] else [("ready", Json.arr (transition.ready.map keyJson).toArray)]) ++
-    (if transition.activated.isEmpty then [] else [("activated", Json.arr (transition.activated.map keyJson).toArray)]))
+    (if transition.activated.isEmpty then [] else [("activated", Json.arr (transition.activated.map keyJson).toArray)]) ++
+    (if transition.instances.isEmpty then [] else [("instances", Json.arr (transition.instances.map fun fact =>
+      Json.mkObj [("processInstanceId", Json.str fact.processInstanceId.text), ("definition", nullable fact.definition toJson),
+        ("businessKey", nullable fact.businessKey Json.str), ("caller", nullable fact.caller keyJson)]).toArray)]))
 
 def waitJson (wait : Host.OpenWait) : Json :=
   let view := wait.view
@@ -307,9 +327,10 @@ def waitJson (wait : Host.OpenWait) : Json :=
     (if view.criteria.isEmpty then [] else [("criteria", Json.arr (view.criteria.map Json.str).toArray)]) ++
     optional "effect" view.effect (fun effect => Json.mkObj [("protocol", Json.str effect.protocol),
       ("operation", Json.str effect.operation), ("arguments", Codec.bindingsToJson effect.arguments),
-      ("failures", toJson effect.failures)]) ++
-    optional "incident" view.incident (fun incident => Json.mkObj [("generation", toJson incident.generation),
-      ("cancellable", toJson incident.cancellable)]) ++
+      ("failures", toJson effect.failures), ("retries", nullable effect.retries toJson),
+      ("dueMs", nullable effect.dueMs toJson)]) ++
+    optional "incident" view.openIncident? (fun (generation, cancellable) => Json.mkObj [("generation", toJson generation),
+      ("cancellable", toJson cancellable)]) ++
     optional "userTask" view.userTask (fun task => Json.mkObj (
       [("name", match task.name with | some name => Json.str name | none => Json.null)] ++
       optional "description" task.description Json.str ++
@@ -369,11 +390,18 @@ def startTriggerJson (start : Host.StartCapability) : Json :=
     Json.mkObj [("kind", Json.str (if start.schedule.isSome then "timer" else if start.signal then "signal"
       else if start.condition then "condition" else "none"))]
 
+def jobDefinitionJson (definition : JobDefinitionKey) : Json :=
+  Json.mkObj [("elementId", Json.str definition.element),
+    ("subject", Json.str (match definition.subject with | .element => "element" | .multiInstanceBody => "multiInstanceBody")),
+    ("kind", Json.str (match definition.kind with
+      | .asyncBefore => "asyncBefore" | .asyncAfter => "asyncAfter" | .timer => "timer"))]
+
 def capabilitiesJson (capabilities : Host.Capabilities) : Json :=
   Json.mkObj [("starts", Json.arr (capabilities.starts.map fun start =>
       Json.mkObj ([("startEventId", Json.str start.startEventId.value), ("trigger", startTriggerJson start)] ++
         (start.schedule.map fun schedule => ("schedule", resolvedTimerJson schedule)).toList)).toArray),
     ("correlatedChannels", Json.arr (capabilities.correlatedChannels.map correlatedChannelJson).toArray),
+    ("jobDefinitions", Json.arr (capabilities.jobDefinitions.map jobDefinitionJson).toArray),
     ("relations", Json.arr (capabilities.relations.map Json.str).toArray)]
 
 /-- The host-view run of `stimuli` over `program`: its result, host requirements, definition capabilities and the host
@@ -451,17 +479,20 @@ def committedState (program : Program) (stimuli : List Json) : Except String Sta
   | some state => pure state
   | none => throw "fixture-without-instance"
 
-/-- Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, over the summaries
-registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the refusal. -/
-def registrations (programs : List Program) (deploymentIds : List Nat) : Except String Json := do
+/-- Each program's summary (`deploymentSummary`) registered in order as `deploymentIds` names it, in the compact registry
+of the summaries registered before it, as the host's deployment ingress does: its own ordinal, then the versions or the
+refusal. When `projected`, each registers over only the part of that registry a host keeping its keys apart reads
+(`projectedPart`). -/
+def registrations (programs : List Program) (deploymentIds : List Nat) (projected : Bool) : Except String Json := do
   unless programs.length == deploymentIds.length do throw "fixture-deployment-count"
-  let (_, answers) := (programs.zip deploymentIds).foldl (init := (([] : List Population.DeploymentSummary), ([] : List Json)))
+  let (_, answers) := (programs.zip deploymentIds).foldl (init := (({} : Population.CompactRegistry), ([] : List Json)))
     fun (registry, answers) (program, deploymentId) =>
       let candidate := Population.deploymentSummary program
       let ordinal := ("ordinal", toJson candidate.deploymentId)
-      match Population.registerSummary registry deploymentId candidate with
+      let read := if projected then projectedPart registry (candidate.key :: candidate.keys) candidate.messageStartNames else registry
+      match Population.registerSummary read deploymentId candidate with
       | .ok (registered, versions) =>
-        (registry ++ [{ candidate with deploymentId := registered, versions }],
+        (registry.withSummary { candidate with deploymentId := registered, versions },
           answers ++ [Json.mkObj [ordinal, ("deploymentId", toJson registered), ("versions", toJson versions)]])
       | .error code => (registry, answers ++ [Json.mkObj [ordinal, ("refused", Json.str code)]])
   pure (Json.arr answers.toArray)
@@ -499,6 +530,7 @@ def admitAllAnswer (fixture : Json) : Except String Json := do
     ("skipped", Json.arr (report.skipped.map fun check => Json.num (AdmissionRegistry.Check.sequence.idxOf check)).toArray)]
 
 /-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `admitAll`, `rootStarts`, `refusesSignalVariables`,
+`publishedReferences`, `publishedNames`,
 `registerSummary` or
 `definitionCapabilities` (as the host view renders it) or `timerOccurrences`, or one of the population functions of
 `Kernel.Run.Fixture`, the Signal address codec's round trip (`signalAddress`) and the ranking a stimulus decodes to
@@ -512,7 +544,15 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
     let starts := Host.rootStarts (← onlyProgram (← fixturePrograms fixture))
     pure (Json.arr (starts.map fun (publicId, own) => Json.arr #[Json.str publicId, Json.str own.value]).toArray)
   | "refusesSignalVariables" => pure (Json.bool (Host.refusesSignalVariables (← onlyProgram (← fixturePrograms fixture))))
-  | "registerSummary" => registrations (← fixturePrograms fixture) (← input.getObjValAs? (List Nat) "deploymentIds")
+  | "publishedReferences" =>
+    let references := AdmissionRegistry.publishedReferences (← onlyProgram (← fixturePrograms fixture))
+    pure (Json.arr (references.map Json.str).toArray)
+  | "publishedNames" =>
+    let names := AdmissionRegistry.publishedNames (← onlyProgram (← fixturePrograms fixture))
+    pure (Json.arr (names.map Json.str).toArray)
+  | "registerSummary" =>
+    let projected := (← nullableAt input "projected" Json.getBool?).getD false
+    registrations (← fixturePrograms fixture) (← input.getObjValAs? (List Nat) "deploymentIds") projected
   | "definitionCapabilities" =>
     pure (capabilitiesJson (Host.definitionCapabilities (← onlyProgram (← fixturePrograms fixture))))
   | "timerOccurrences" => occurrenceAnswers (← fixturePrograms fixture) input
@@ -619,7 +659,7 @@ reads. -/
 def keyOrderProbe : Json :=
   let root : ScopeOccurrenceId := default
   let occurrence : OccurrenceId := { scope := root, element := ⟨"a"⟩, ordinal := 0 }
-  let name (activation : Issue) : OccurrenceName := { processInstanceId := default, element := ⟨"a"⟩, activation }
+  let name (activation : Issue) : OccurrenceName := { processInstanceId := default, element := ⟨"a"⟩, activation, role := .element }
   Json.mkObj [
     ("scopeOccurrence", Json.bool (listsReversed root (root.child ⟨"a"⟩ 0))),
     ("scopeSlot", Json.bool (listsReversed ({ parent := root, element := ⟨"a"⟩ } : ScopeSlot) { parent := root, element := ⟨"b"⟩ })),

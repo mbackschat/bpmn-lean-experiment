@@ -74,11 +74,12 @@ export const unlisted = (form: UnlistedTrigger | UnlistedThrow): Json => ({ unli
 export const itemRef = (id: string, isCollection = false): Json => ({ id, isCollection });
 /** An ItemAwareElement's declaration (`ItemDecl`); a `null` `collection` is a Property's, which has no `isCollection`. */
 export const itemDecl = (id: string, item: Json | null = null, collection: boolean | null = false, name: string | null = null): Json =>
-  ({ id, name, itemRef: item, collection, unboundReference: false, unassociated: false });
+  ({ id, name, itemRef: item, collection, unboundReference: false, unassociated: false, dataStore: null });
 /** `alternatives` are a Multiple Event's definitions after the first; `parallelMultiple` its Parallel Multiple mark. */
 export const subscription = (trigger: Json | string, outputs: Json[] = [], alternatives: Array<Json | string> = [], parallelMultiple = false): Json =>
   ({ trigger, outputs, alternatives, parallelMultiple, definitionRefs: [], dataOutputs: [] });
-export const criterion = (key: string, value: Json): Json => ({ key, value });
+/** A criterion of the key `key`, whose one Correlation Property `P` its binding binds, unless `over` says otherwise. */
+export const criterion = (key: string, value: Json, over: Json = {}): Json => ({ key, keyProperties: ["P"], property: "P", value, ...over });
 /** A message trigger an Operation carries, the channel a correlated catch needs. */
 export const channel = (over: Json = {}): Json => ({ messageRef: "M", name: text("M"), interfaceRef: "I", operationRef: "O", ...over });
 
@@ -89,12 +90,13 @@ const header = (id: string, sourceType: string, parent: string | null): Json =>
 
 export const envelope = (over: Json = {}): Json => ({
   incoming: ["f1"], outgoing: ["f2"], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
+  priorities: { job: null, task: null }, ...over,
 });
 
 /** An Event's or Gateway's `EventEnvelope` with `over` merged into the empty one. */
 export const eventEnvelope = (over: Json = {}): Json => ({
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], ...over,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, ...over,
 });
 
 export const boundary = (id: string, trigger: Json | string, over: Json = {}, outputs: Json[] = []): Json =>
@@ -133,7 +135,7 @@ export const callWork = (over: Json = {}): Json => {
   };
 };
 
-export const sendWork = (): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, delegateRoot: null, fields: [], recipient: null, correlation: [], messageRef: null, operationRef: null, properties: [] } } });
+export const sendWork = (over: Json = {}): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, declared: null, delegateRoot: null, resultVariable: null, fields: [], recipient: null, correlation: [], messageRef: null, operationRef: null, properties: [], ...over } } });
 export const scriptWork = (over: Json = {}): Json =>
   ({ script: { payload: { format: "js", source: "1", resultVariable: null, resource: null, ...over } } });
 export const ruleWork = (over: Json = {}): Json =>

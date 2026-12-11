@@ -18,29 +18,49 @@ import {
   deliveryUpdateId,
   deploymentWorkflowId,
   emitUpdateId,
+  keyShardWorkflowId,
+  keyedLookup,
+  keyedRegistration,
   populationIngressWorkflowId,
   processInstanceWorkflowId,
+  registrationUpdateId,
+  registryShardOf,
+  registryShardWorkflowId,
 } from "./population-address.js";
 import { PopulationClient } from "./population-client.js";
 import {
   deploymentWorkflowType,
-  type Answer,
+  keyShardWorkflowType,
+  registryShardWorkflowType,
   type DeploymentArgs,
   type HeldIntents,
+  type KeyShardArgs,
   type PopulationActivities,
   type PopulationIngressArgs,
+  type RegistryShardArgs,
   type ScanRequest,
+  type SnapshotRequest,
 } from "./population-contract.js";
+import { emptyKeyShard, keyShardOf, keyShardRoom, noRecords } from "./population-keys.js";
+import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
+import { expandStrings } from "./wire-codec.js";
+import { PageFill, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
+import { snapshotPage, type SnapshotPage } from "./population-snapshot.js";
 import { readPages } from "./capacity.js";
-import { queueFullCode } from "./population.js";
+import { drainingCodes } from "./population.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
   deploymentProgramQuery,
   deploymentSignalStartsQuery,
+  deploymentSummaryQuery,
   emitSettledUpdate,
   emitWakeUpdate,
+  keyShardReadQuery,
+  keyShardRequestQuery,
+  keyShardRoomQuery,
+  keyShardWriteUpdate,
   pendingIntentsQuery,
   populationDeliverUpdate,
   populationEmitUpdate,
@@ -49,6 +69,9 @@ import {
   populationSignalQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
+  registryIdentityLookupQuery,
+  registryLookupQuery,
+  registryRegisterUpdate,
 } from "./protocol.js";
 
 type Ingress = (args: PopulationIngressArgs) => Promise<void>;
@@ -79,46 +102,137 @@ function ingress(client: Client, population: string) {
 }
 
 type ScanAction = ScanRequest["action"];
+type RegistryShard = (args: RegistryShardArgs) => Promise<void>;
+type KeyShard = (args: KeyShardArgs) => Promise<void>;
 
-async function scan(client: Client, population: string, action: ScanAction): Promise<Answer> {
+function keyShardHandle(client: Client, population: string, shard: number) {
+  return client.workflow.getHandle<KeyShard>(keyShardWorkflowId(population, shard));
+}
+
+function shardHandle(client: Client, population: string, shard: number) {
+  return client.workflow.getHandle<RegistryShard>(registryShardWorkflowId(population, shard));
+}
+
+/** The registry shard `key` spreads to, started if none runs, for an Update. */
+function shardStart(client: Client, population: string, key: string, taskQueue: string): WithStartWorkflowOperation<RegistryShard> {
+  const shard = registryShardOf(key, registryCapacity.shards);
+  return new WithStartWorkflowOperation<RegistryShard>(registryShardWorkflowType, {
+    workflowId: registryShardWorkflowId(population, shard), taskQueue, workflowIdConflictPolicy: "USE_EXISTING",
+    args: [{ population, shard, carried: null }],
+  });
+}
+
+/**
+ * The answers `read` gives for the chains `lookup` finds from `at` on, in registry order, while `fill` takes them, and
+ * the cursor of the first chain the page has no room for, `null` when every chain joined. A chain answering `null`
+ * reaches nothing and stays out of the page, as the driver reads only the chains a scan reaches; a shard that never
+ * started holds no chain.
+ */
+async function chainPage<E>(client: Client, population: string, lookup: RegistryLookup, at: ScanCursor, fill: PageFill,
+  read: (workflowId: string) => Promise<E | null>): Promise<readonly [readonly E[], ScanCursor | null]> {
+  const entries: E[] = [];
+  const keyed = keyedLookup(lookup);
+  for (let shard = at.shard; shard < registryCapacity.shards; shard += 1) {
+    const handle = shardHandle(client, population, shard);
+    for (let from: number | null = shard === at.shard ? at.sequence : 0; from !== null;) {
+      const sequence: number = from;
+      const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, sequence));
+      if (page === null) break;
+      const answers = await Promise.all(page.chains.map(([workflowId]) => read(workflowId)));
+      for (const [index, answer] of answers.entries()) {
+        if (answer === null) continue;
+        if (!fill.take(answer)) return [entries, { shard, sequence: page.chains[index]![1], deployment: 0 }];
+        entries.push(answer);
+      }
+      from = page.next;
+    }
+  }
+  return [entries, null];
+}
+
+/** The answers `read` gives for the named deployments from index `from` on, as `chainPage` takes chains'. */
+async function deploymentPage<E>(deployments: readonly number[], from: number, fill: PageFill,
+  read: (deploymentId: number) => Promise<E>): Promise<readonly [readonly E[], ScanCursor | null]> {
+  const entries: E[] = [];
+  for (let start = from; start < deployments.length; start += registryCapacity.pageEntries) {
+    const answers = await Promise.all(deployments.slice(start, start + registryCapacity.pageEntries).map(read));
+    for (const [index, answer] of answers.entries()) {
+      if (!fill.take(answer)) return [entries, { shard: registryCapacity.shards, sequence: 0, deployment: start + index }];
+      entries.push(answer);
+    }
+  }
+  return [entries, null];
+}
+
+type SignalScanAction = Extract<ScanAction, { readonly kind: "scanSignal" }> | SnapshotRequest["action"];
+
+/** A chain's answer to a Signal scan, `null` when it is gone or reaches no receiver. */
+async function chainSignals(client: Client, action: SignalScanAction, workflowId: string): Promise<PackedChainSignals | null> {
+  const question = { address: action.address, emitter: action.emitter };
+  const answered = await unlessGone(() => client.workflow.getHandle(workflowId).query(populationSignalQuery, question));
+  return answered === null || answered.instanceId === null || answered.receivers.count === 0 ? null : { workflowId, ...answered };
+}
+
+/** A deployment's answer to a Signal scan; only a deployment whose starts the Signal reaches is read for the summary a start reads. */
+async function deploymentSignals(client: Client, population: string, action: SignalScanAction, deploymentId: number) {
+  const handle = client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
+  const answered = await handle.query(deploymentSignalStartsQuery, action.address, action.variables);
+  const summary = answered.receivers.length === 0 ? null : await handle.query(deploymentSummaryQuery);
+  return { deploymentId, ...answered, summary };
+}
+
+/** A page of a cascade's snapshot, read in the kernel's order through the registry shards' identity-ordered lookups. */
+function snapshot(client: Client, request: SnapshotRequest): Promise<SnapshotPage> {
+  const { population, action } = request;
+  const keyed = keyedLookup(action.lookup);
+  return snapshotPage({
+    shards: registryCapacity.shards,
+    // A shard that never started holds no chain.
+    lookup: async (shard, after, limit) =>
+      await unlessGone(() => shardHandle(client, population, shard).query(registryIdentityLookupQuery, keyed, after, limit)) ?? { chains: [], more: false },
+    chain: (workflowId) => chainSignals(client, action, workflowId),
+    deployment: (deploymentId) => deploymentSignals(client, population, action, deploymentId),
+  }, action.deployments, request.from, request.want);
+}
+
+/** The page of `action`'s answer from `from` on, the first page when `null`: the chains first, then the deployments. */
+async function scan(client: Client, population: string, action: ScanAction, from: ScanCursor | null): Promise<ScanPage> {
+  const at = from ?? { shard: 0, sequence: 0, deployment: 0 };
+  const fill = new PageFill();
   const chain = (workflowId: string) => client.workflow.getHandle(workflowId);
   const deployment = (deploymentId: number) => client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
   switch (action.kind) {
     case "scanSignal": {
-      const question = { address: action.address, emitter: action.emitter };
-      const [chains, starts] = await Promise.all([
-        Promise.all(action.chains.map(async (workflowId) => {
-          const answered = await unlessGone(() => chain(workflowId).query(populationSignalQuery, question));
-          return answered === null
-            ? { workflowId, instanceId: null, receivers: [], refusesVariables: false }
-            : { workflowId, ...answered };
-        })),
-        Promise.all(action.deployments.map(async (deploymentId) => {
-          const answered = await deployment(deploymentId)
-            .query(deploymentSignalStartsQuery, action.address, action.variables);
-          return { deploymentId, ...answered };
-        })),
-      ]);
-      return { kind: "signalScan", chains, starts };
+      const [chains, rest] = await chainPage(client, population, action.lookup, at, fill, (workflowId) => chainSignals(client, action, workflowId));
+      if (rest !== null) return { answer: { kind: "signalScan", chains, starts: [] }, next: rest };
+      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill,
+        (deploymentId) => deploymentSignals(client, population, action, deploymentId));
+      return { answer: { kind: "signalScan", chains, starts }, next };
     }
     case "scanMessage": {
-      const chains = await Promise.all(action.chains.map(async (workflowId) => {
-        const scan = await unlessGone(() => chain(workflowId).query(populationMessageQuery, action.publication));
-        return { workflowId, scan: scan ?? { kind: "receivers", receivers: [] } as const };
-      }));
-      return { kind: "messageScan", chains };
+      const [chains, next] = await chainPage(client, population, action.lookup, at, fill, async (workflowId) => {
+        const scanned = await unlessGone(() => chain(workflowId).query(populationMessageQuery, action.publication));
+        return scanned === null || (scanned.kind === "receivers" && scanned.receivers.count === 0) ? null : { workflowId, scan: scanned };
+      });
+      return { answer: { kind: "messageScan", chains }, next };
     }
     case "scanMessageStarts": {
-      const starts = await Promise.all(action.deployments.map(async (deploymentId) => {
-        const candidates = await deployment(deploymentId).query(deploymentMessageStartsQuery, action.message);
-        return { deploymentId, candidates };
-      }));
-      return { kind: "messageStarts", starts };
+      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill, async (deploymentId) => {
+        const [candidates, summary] = await Promise.all([
+          deployment(deploymentId).query(deploymentMessageStartsQuery, action.message), deployment(deploymentId).query(deploymentSummaryQuery),
+        ]);
+        return { deploymentId, summary, candidates };
+      });
+      return { answer: { kind: "messageStarts", starts }, next };
     }
     case "scanConditionalStarts": {
-      const starts = await Promise.all(action.deployments.map(async (deploymentId) =>
-        ({ deploymentId, startEvents: await deployment(deploymentId).query(deploymentConditionalStartsQuery) })));
-      return { kind: "conditionalStarts", starts };
+      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill, async (deploymentId) => {
+        const [startEvents, summary] = await Promise.all([
+          deployment(deploymentId).query(deploymentConditionalStartsQuery), deployment(deploymentId).query(deploymentSummaryQuery),
+        ]);
+        return { deploymentId, summary, startEvents };
+      });
+      return { answer: { kind: "conditionalStarts", starts }, next };
     }
   }
 }
@@ -154,6 +268,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     (request: Request): Promise<Result> => Promise.race([activity(request).catch(failingForGood), Context.current().cancelled]);
   return {
     scanPopulation: settling(activities.scanPopulation),
+    scanSnapshot: settling(activities.scanSnapshot),
     deliverPopulation: settling(activities.deliverPopulation),
     startPopulation: settling(activities.startPopulation),
     readPopulationIntents: settling(activities.readPopulationIntents),
@@ -163,12 +278,19 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     wakePopulationEmit: settling(activities.wakePopulationEmit),
     startDeployment: settling(activities.startDeployment),
     fireTimerStart: settling(activities.fireTimerStart),
+    registerInShard: settling(activities.registerInShard),
+    readDeploymentRequest: settling(activities.readDeploymentRequest),
+    readDeployment: settling(activities.readDeployment),
+    readKeyShard: settling(activities.readKeyShard),
+    keyShardRoom: settling(activities.keyShardRoom),
+    writeKeyShard: settling(activities.writeKeyShard),
   };
 }
 
 export function createPopulationActivities(): PopulationActivities {
   return settlingOnCancellation({
-    scanPopulation: async (request) => scan(Context.current().client, request.population, request.action),
+    scanPopulation: async (request) => scan(Context.current().client, request.population, request.action, request.from),
+    scanSnapshot: async (request) => snapshot(Context.current().client, request),
     deliverPopulation: async (request) => {
       const { client } = Context.current();
       const delivery = { deliveryId: request.deliveryId, delivery: request.delivery };
@@ -213,8 +335,12 @@ export function createPopulationActivities(): PopulationActivities {
       await unlessGone(() => client.workflow.getHandle(request.workflowId)
         .executeUpdate(emitSettledUpdate, { args: [request.commandId] }));
     },
-    registerPopulation: async (request) => ingress(Context.current().client, request.population)
-      .executeUpdate(populationRegisterUpdate, { args: [request.registration] }),
+    registerPopulation: async (request) => {
+      const registration = keyedRegistration({ ...request.registration,
+        addresses: expandStrings(request.registration.addresses) as unknown as readonly WaitAddress[] });
+      return ingress(Context.current().client, request.population)
+        .executeUpdate(populationRegisterUpdate, { args: [registration], updateId: registrationUpdateId(registration) });
+    },
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
     // the retry reaches the next Run.
     emitPopulation: async (request) => ingress(Context.current().client, request.population)
@@ -226,7 +352,7 @@ export function createPopulationActivities(): PopulationActivities {
     startDeployment: async (request) => {
       const { client, info } = Context.current();
       const args: DeploymentArgs = {
-        population: request.population, deploymentId: request.deploymentId, program: request.program,
+        population: request.population, deploymentId: request.deploymentId, program: request.program, summary: request.summary,
       };
       try {
         await client.workflow.start<(args: DeploymentArgs) => Promise<void>>(deploymentWorkflowType, {
@@ -237,6 +363,38 @@ export function createPopulationActivities(): PopulationActivities {
         if (!(error instanceof WorkflowExecutionAlreadyStartedError)) throw error;
       }
     },
+    registerInShard: async (request) => {
+      const { client, info } = Context.current();
+      const outcome = await client.workflow.executeUpdateWithStart(registryRegisterUpdate, {
+        args: [{ registration: request.registration, admitsNew: request.admitsNew, keyRoom: request.keyRoom }],
+        updateId: registrationUpdateId(request.registration),
+        startWorkflowOperation: shardStart(client, request.population, request.registration.workflowId, info.taskQueue),
+      });
+      return { ...outcome, shard: registryShardOf(request.registration.workflowId, registryCapacity.shards) };
+    },
+    readDeploymentRequest: async (request) => await unlessGone(() =>
+      keyShardHandle(Context.current().client, request.population, keyShardOf("request", request.deploymentRequestId))
+        .query(keyShardRequestQuery, request.deploymentRequestId)) ?? null,
+    readDeployment: async (request) => unlessGone(() => Context.current().client.workflow
+      .getHandle(deploymentWorkflowId(request.population, request.deploymentId)).query(deploymentSummaryQuery)),
+    readKeyShard: async (request) => await unlessGone(() => keyShardHandle(Context.current().client, request.population, request.shard)
+      .query(keyShardReadQuery, request.ask)) ?? noRecords,
+    keyShardRoom: async (request) => {
+      // A shard that never started is empty; the answer is boxed so its `null`, room found, is not read as gone.
+      const found = await unlessGone(async () => ({ room: await keyShardHandle(Context.current().client, request.population, request.shard)
+        .query(keyShardRoomQuery, request.writes) }));
+      return found === null ? keyShardRoom(emptyKeyShard, request.writes) : found.room;
+    },
+    writeKeyShard: async (request) => {
+      const { client, info } = Context.current();
+      return client.workflow.executeUpdateWithStart(keyShardWriteUpdate, {
+        args: [request.writes],
+        startWorkflowOperation: new WithStartWorkflowOperation<KeyShard>(keyShardWorkflowType, {
+          workflowId: keyShardWorkflowId(request.population, request.shard), taskQueue: info.taskQueue,
+          workflowIdConflictPolicy: "USE_EXISTING", args: [{ population: request.population, shard: request.shard, carried: null }],
+        }),
+      });
+    },
     fireTimerStart: async (request) => {
       const { client, info } = Context.current();
       const population = new PopulationClient(client, info.taskQueue, request.population, request.config);
@@ -244,9 +402,10 @@ export function createPopulationActivities(): PopulationActivities {
         commandId: request.commandId, deploymentId: request.deploymentId, startEvent: request.startEvent, dueMs: request.dueMs,
       });
       if (!("refused" in answer)) return answer;
-      // A full queue drains, so its refusal is retried; any other refusal before acceptance answers every retry alike.
+      // A full queue and waiting hand-offs drain, so their refusals are retried; any other refusal before acceptance
+      // answers every retry alike.
       throw ApplicationFailure.create({
-        message: answer.refused, type: "PopulationRefused", nonRetryable: answer.refused !== queueFullCode,
+        message: answer.refused, type: "PopulationRefused", nonRetryable: !drainingCodes.has(answer.refused),
       });
     },
   });

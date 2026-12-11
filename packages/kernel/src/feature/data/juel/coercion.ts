@@ -2,15 +2,8 @@
  * Data: Java's carriers for portable values and the EL coercions between them (`TypeConverterImpl`, EL §1.18), for
  * the Core JUEL evaluator; transcribed from `Kernel/Feature/Data/Juel/Coercion.lean`.
  */
-import { ValueTag, assertNever, isAscii, parseJavaLong, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
+import { IntClass, ValueTag, assertNever, carrierOf, intValue, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
 import { canonicalDecimal, integerBound } from "../../../hooks.js";
-
-/** Which Java class carries an Integer during one evaluation; only Java `equals` observes it. */
-export enum Carrier {
-  Long = "long",
-  Integer = "integer",
-  Unknown = "unknown",
-}
 
 export enum JValTag {
   Null = "null",
@@ -22,11 +15,14 @@ export enum JValTag {
   Map = "map",
 }
 
-/** A value during evaluation: a portable value with Java's carrier, a Decimal at any scale. */
+/**
+ * A value during evaluation: a portable value with Java's class of an Integer (`IntClass`), a Decimal at any scale.
+ * Java's `null` carries no type, so a typed null evaluates as `null`.
+ */
 export type JVal =
   | { readonly tag: JValTag.Null }
   | { readonly tag: JValTag.Bool; readonly value: boolean }
-  | { readonly tag: JValTag.Int; readonly value: bigint; readonly carrier: Carrier }
+  | { readonly tag: JValTag.Int; readonly value: bigint; readonly carrier: IntClass }
   | { readonly tag: JValTag.Decimal; readonly coefficient: bigint; readonly scale: bigint }
   | { readonly tag: JValTag.String; readonly value: string }
   | { readonly tag: JValTag.List; readonly items: readonly Value[] }
@@ -46,22 +42,28 @@ export const stopped = <T>(result: { readonly ok: false; readonly stop: Stop }):
 export const elError = "juel.error";
 export const nullValue: JVal = { tag: JValTag.Null };
 export const bool = (value: boolean): JVal => ({ tag: JValTag.Bool, value });
-export const long = (value: bigint): JVal => ({ tag: JValTag.Int, value: BigInt.asIntN(64, value), carrier: Carrier.Long });
-export const integer = (value: number): JVal => ({ tag: JValTag.Int, value: BigInt(value), carrier: Carrier.Integer });
+export const long = (value: bigint): JVal => ({ tag: JValTag.Int, value: BigInt.asIntN(64, value), carrier: IntClass.Long });
+export const integer = (value: number): JVal => ({ tag: JValTag.Int, value: BigInt(value), carrier: IntClass.Integer });
 export const text = (value: string): JVal => ({ tag: JValTag.String, value });
 /** Decimal scales beyond this bound are a kernel limit: exact arithmetic on them is unbounded work. */
 const scaleBound = 4096n;
 const maxSafe = BigInt(integerBound);
 
-/** The portable value of a result, or `null` outside the domain (DATA-SEMANTICS-SPEC "Values"). */
+/**
+ * The portable value of a result, or `null` outside the domain (DATA-SEMANTICS-SPEC "Values"). An Integer keeps the
+ * Java class the evaluation computed, as CIB keeps it at every store site (EXPRESSION-SEMANTICS-SPEC "Values during
+ * evaluation"): it evaluates to `Object` and stores that object, an input parameter through `setVariableLocal`
+ * (`InputParameter.java:46,51`) and an output parameter through `setVariable` (`OutputParameter.java:47,52`), whose
+ * serializer is chosen by its class (`PrimitiveValueSerializer.java:52-56`).
+ */
 export function portable(bounds: Bounds, value: JVal): Value | null {
   switch (value.tag) {
     case JValTag.Null:
-      return { tag: ValueTag.Null };
+      return untypedNull;
     case JValTag.Bool:
       return { tag: ValueTag.Bool, value: value.value };
     case JValTag.Int:
-      return value.value >= 0n && value.value <= maxSafe ? { tag: ValueTag.Int, value: Number(value.value) } : null;
+      return value.value >= 0n && value.value <= maxSafe ? intValue(Number(value.value), value.carrier) : null;
     case JValTag.Decimal:
       return canonicalDecimal(value.coefficient, value.scale)
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient, scale: Number(value.scale) }
@@ -77,7 +79,10 @@ export function portable(bounds: Bounds, value: JVal): Value | null {
 }
 
 
-/** A context value as Java sees it: Integers of unknown class, a `stringList` as the ArrayList of Strings it is in CIB. */
+/**
+ * A context value as Java sees it: an Integer of the class it was stored with, a typed null as Java's `null`, a
+ * `stringList` as the ArrayList of Strings it is in CIB.
+ */
 export function fromValue(value: Value): Eval<JVal> {
   switch (value.tag) {
     case ValueTag.Null:
@@ -85,7 +90,7 @@ export function fromValue(value: Value): Eval<JVal> {
     case ValueTag.Bool:
       return ok(bool(value.value));
     case ValueTag.Int:
-      return ok({ tag: JValTag.Int, value: BigInt(value.value), carrier: Carrier.Unknown });
+      return ok({ tag: JValTag.Int, value: BigInt(value.value), carrier: carrierOf(value) });
     case ValueTag.Decimal:
       return ok({ tag: JValTag.Decimal, coefficient: value.coefficient, scale: BigInt(value.scale) });
     case ValueTag.Double:
@@ -106,16 +111,17 @@ export function fromValue(value: Value): Eval<JVal> {
 
 /**
  * A result as the Multi-Instance count and collection sites read it, before the domain predicate: any Integer within
- * ±(2^53−1), and a Decimal at any scale, a negative one rescaled to 0.
+ * ±(2^53−1), of the class it evaluated to as `portable` keeps it, and a Decimal at any scale, a negative one rescaled
+ * to 0.
  */
 export function siteValue(value: JVal): Value | null {
   switch (value.tag) {
     case JValTag.Null:
-      return { tag: ValueTag.Null };
+      return untypedNull;
     case JValTag.Bool:
       return { tag: ValueTag.Bool, value: value.value };
     case JValTag.Int:
-      return value.value >= -maxSafe && value.value <= maxSafe ? { tag: ValueTag.Int, value: Number(value.value) } : null;
+      return value.value >= -maxSafe && value.value <= maxSafe ? intValue(Number(value.value), value.carrier) : null;
     case JValTag.Decimal:
       return value.scale < 0n
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient * 10n ** -value.scale, scale: 0 }

@@ -42,7 +42,7 @@ def candidateHolds (ctx : Ctx) (context : EvalContext) (candidate : FlowId) : Bo
       | .value result =>
         match result with
         | .bool value => value
-        | .null | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+        | .null _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
       | _ => false
 
 /-- A condition `Kernel.Feature.Flow` reads without failing has the value `candidateHolds` gives it. -/
@@ -154,6 +154,11 @@ structure FlowOps (program : Program) (inv : State → Prop) (src : State → Pr
   complete : ∀ state occurrence leave writes rule, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → LeaveOffered inv program state occurrence.id leave →
     inv (state.signal (.complete occurrence.id leave writes rule))
+  /-- An asynchronous continuation's job opened in a scope occurrence that stands, for an element, no Event, the scope
+  occurrence declares, on the element's job counter (`Feature.Flow.openJob`). -/
+  openJob : ∀ state element scope (detail : JobDetail), inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+    (∃ child ∈ state.childrenOf program scope, child.header.id = element) → Laws.IL.JobAnchorable program element →
+    inv (state.openSubscription (.job detail) element scope none false .job).1
 
 private theorem holding_mem {ctx : Ctx} {context : EvalContext} :
     ∀ (candidates found : List FlowId), Feature.Flow.holding ctx context candidates = .ok found →
@@ -216,6 +221,64 @@ theorem mem_queued {ctx : Ctx} {flows : List FlowId} {flow : FlowId} :
   unfold Feature.Flow.queued
   split <;> simp
 
+/-- Opening a job keeps the scope occurrences and the instance entries. -/
+theorem openSubscription_scopes (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (host : Option OccurrenceId) (passive : Bool) (role : ActivationRole) :
+    (state.openSubscription kind element scope host passive role).1.scopes = state.scopes ∧
+      (state.openSubscription kind element scope host passive role).1.slots.instances = state.slots.instances := by
+  have reserves := Laws.State.reserve_reserves state element scope role
+  rw [Laws.State.openSubscription_eq state kind element scope host passive role, Laws.State.putItem_eq]
+  exact ⟨reserves.scopes, by rw [Laws.State.reserve_slots state element scope role]⟩
+
+/-- Opening jobs one after another in a scope occurrence that stands keeps `inv`, the scope occurrences and the
+instance entries. -/
+private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
+    (scope : ScopeOccurrenceId) :
+    ∀ (jobs : List (ElementId × JobPhase)) (state after : State), inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+      jobs.foldlM (Feature.Flow.openJob ctx scope) state = .ok after →
+      inv after ∧ after.scopes = state.scopes ∧ after.slots.instances = state.slots.instances
+  | [], _, _, holds, _, ran => by cases ran; exact ⟨holds, rfl, rfl⟩
+  | job :: rest, state, after, holds, stands, ran => by
+    simp only [List.foldlM_cons, bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    rename_i opened next
+    unfold Feature.Flow.openJob at next
+    split at next
+    · rename_i checked
+      cases next
+      obtain ⟨declared, bare⟩ := Bool.and_eq_true_iff.mp checked
+      obtain ⟨child, member, named⟩ := List.any_eq_true.mp declared
+      have kept := openSubscription_scopes state (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope none
+        false .job
+      have opens := ops.openJob state job.1 scope { phase := job.2, dueMs := state.logicalTimeMs } holds stands
+        ⟨child, member, beq_iff_eq.mp named⟩ bare
+      have rest := openJobs_keeps ops scope rest _ after opens (kept.1 ▸ stands) ran
+      exact ⟨rest.1, rest.2.1.trans kept.1, rest.2.2.trans kept.2⟩
+    · cases next
+
+/-- `Feature.Flow.leaveBy` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came
+from: the jobs it opens keep the scope occurrences and instance entries a continuation's source reads. -/
+theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
+    {occurrence : Occurrence} {flows : List FlowId} {state after : State} (holds : inv state)
+    (stands : ∃ entry ∈ state.scopes, entry.id = occurrence.scope)
+    (continues : LeavesFrom src ctx.program state occurrence (.flows flows))
+    (ran : Feature.Flow.leaveBy ctx occurrence flows state = .ok after) : inv after := by
+  unfold Feature.Flow.leaveBy at ran
+  dsimp only at ran
+  split at ran
+  · exact (openJobs_keeps ops occurrence.scope _ state after holds stands ran).1
+  · simp only [bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    rename_i opened jobs
+    cases ran
+    obtain ⟨kept, scopes, instances⟩ := openJobs_keeps ops occurrence.scope _ state opened holds stands jobs
+    refine ops.emit _ _ _ kept (scopes ▸ stands) ?_
+    refine (continues.flows fun flow member => ?_).shrink (fun _ _ found => instances ▸ found)
+      (fun entry member => scopes ▸ member) rfl rfl rfl
+    exact (List.mem_filter.mp (mem_queued.mp member)).1
+
 /-- `Hooks.outflow` keeps `inv` from a scope occurrence that stands, continuing from where its occurrence came from. -/
 theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv src)
     {occurrence : Occurrence} {leave : Leave} {state after : State} (holds : inv state)
@@ -226,8 +289,7 @@ theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
   split at ran
   · split at ran
     · cases ran
-    cases ran
-    exact ops.emit _ _ _ holds stands (continues.flows fun _ member => mem_queued.mp member)
+    exact leaveBy_keeps ops holds stands continues ran
   · rename_i _
     split at ran
     · rename_i element found
@@ -237,9 +299,8 @@ theorem outflow_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
       | error failure => simp [selected, bind, Except.bind] at ran
       | ok flows =>
         simp only [selected, bind, Except.bind] at ran
-        cases ran
-        refine ops.emit _ _ _ holds stands (continues.listed fun flow member => .inl ⟨element, found, ?_⟩)
-        rcases ownFlows_lists selected flow (mem_queued.mp member) with listed | fallback
+        refine leaveBy_keeps ops holds stands (continues.listed fun flow member => .inl ⟨element, found, ?_⟩) ran
+        rcases ownFlows_lists selected flow member with listed | fallback
         · exact .inl listed
         · exact .inr (.inl fallback)
     · cases ran
@@ -303,7 +364,7 @@ theorem arriveLink_keeps {inv : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.p
       cases same
       obtain ⟨element, found, headed⟩ := named
       obtain ⟨link, sibling, event⟩ := linkCatches_siblings (catches ▸ List.mem_singleton_self _)
-      exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ h => h, .inl ⟨occurrence, member, rfl, occurrence, member, rfl,
+      exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inl ⟨occurrence, member, rfl, occurrence, member, rfl,
         .inr (.inl ⟨element, found, link, headed ▸ sibling, _, _, event, inside⟩)⟩⟩
     · cases ran
     · cases ran
@@ -459,7 +520,7 @@ theorem join_keeps {inv : State → Prop} {settled : State → OccurrenceId → 
       cases ran
       exact ops.complete _ _ _ _ _ holds own fun _ same flow inside => by
         cases same
-        exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ h => h, .inl ⟨occurrence, member, rfl,
+        exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inl ⟨occurrence, member, rfl,
           gateway_offered gateway member (fun _ waiting => waiting) (listed _ _ taken flow inside)⟩⟩
   rw [ite_eq_right short] at ran
   split at ran
@@ -519,13 +580,13 @@ theorem join_keeps {inv : State → Prop} {settled : State → OccurrenceId → 
     subst firingIs
     exact ops.complete _ _ _ _ _ kept (carried _ (carry _ parkedOwn)) fun _ equal flow inside => by
       cases equal
-      exact ⟨parked, parkedInv, fun _ h _ => h, fun _ h => h, fun _ h => h, .inl ⟨occurrence, present, rfl, offered flow inside⟩⟩
+      exact ⟨parked, parkedInv, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inl ⟨occurrence, present, rfl, offered flow inside⟩⟩
   · rw [named] at firingIs
     subst firingIs
     obtain ⟨settledHere, parkedHere, inScope⟩ := taken waiting consumedHere
     refine ops.complete _ _ _ _ _ kept (carried _ (carry _ settledHere)) fun _ equal flow inside => ?_
     cases equal
-    exact ⟨parked, parkedInv, fun _ h _ => h, fun _ h => h, fun _ h => h, .inr ⟨waiting, parkedHere, rfl, inScope ▸ offered flow inside⟩⟩
+    exact ⟨parked, parkedInv, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inr ⟨waiting, parkedHere, rfl, inScope ▸ offered flow inside⟩⟩
 
 /-- The flows an inclusive split takes its outgoing flows, its candidates and its default list. -/
 theorem inclusiveFlows_mem {ctx : Ctx} {candidates : List FlowId} {default : Option FlowId} {outgoing : List FlowId}
@@ -569,7 +630,7 @@ theorem arriveGateway_keeps {inv : State → Prop} {settled : State → Occurren
         refine ops.complete _ _ _ _ _ holds (ops.begun _ _ holds member begun) fun _ same taken inside => ?_
         cases same
         rw [List.mem_singleton.mp inside]
-        exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ h => h, .inl ⟨occurrence, member, rfl,
+        exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ _ h => h, .inl ⟨occurrence, member, rfl,
           gateway_offered gateway member (fun _ waiting => waiting)
           (listing _ (.inr ⟨candidates, default, .inl kind, takes flow picked⟩))⟩⟩
       · cases ran

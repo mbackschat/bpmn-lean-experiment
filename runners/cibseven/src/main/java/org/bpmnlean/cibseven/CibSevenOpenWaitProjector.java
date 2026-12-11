@@ -26,7 +26,12 @@ import org.bpmnlean.cibseven.ScenarioProtocol.DirectMessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.Effect;
 import org.bpmnlean.cibseven.ScenarioProtocol.EffectDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.FormField;
+import org.bpmnlean.cibseven.ScenarioProtocol.ActivationRole;
 import org.bpmnlean.cibseven.ScenarioProtocol.IncidentDetail;
+import org.bpmnlean.cibseven.ScenarioProtocol.IncidentJobSubject;
+import org.bpmnlean.cibseven.ScenarioProtocol.IncidentTimerSubject;
+import org.bpmnlean.cibseven.ScenarioProtocol.JobDetail;
+import org.bpmnlean.cibseven.ScenarioProtocol.JobPhase;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.OccurrenceId;
@@ -39,6 +44,10 @@ import org.bpmnlean.cibseven.ScenarioProtocol.UnspecifiedMessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.UserTaskDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.VariableBinding;
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.impl.bpmn.parser.BpmnParse;
+import org.cibseven.bpm.engine.impl.jobexecutor.AsyncContinuationJobHandler;
+import org.cibseven.bpm.engine.impl.jobexecutor.MessageJobDeclaration;
+import org.cibseven.bpm.engine.impl.persistence.entity.JobEntity;
 import org.cibseven.bpm.engine.impl.persistence.entity.TimerEntity;
 import org.cibseven.bpm.engine.runtime.EventSubscription;
 import org.cibseven.bpm.engine.runtime.Job;
@@ -46,14 +55,18 @@ import org.cibseven.bpm.engine.task.Task;
 import org.cibseven.bpm.model.bpmn.BpmnModelInstance;
 import org.cibseven.bpm.model.bpmn.instance.Activity;
 import org.cibseven.bpm.model.bpmn.instance.BaseElement;
+import org.cibseven.bpm.model.bpmn.instance.BusinessRuleTask;
 import org.cibseven.bpm.model.bpmn.instance.CatchEvent;
 import org.cibseven.bpm.model.bpmn.instance.ConditionalEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.Message;
 import org.cibseven.bpm.model.bpmn.instance.MessageEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.Operation;
 import org.cibseven.bpm.model.bpmn.instance.ReceiveTask;
+import org.cibseven.bpm.model.bpmn.instance.ScriptTask;
 import org.cibseven.bpm.model.bpmn.instance.SendTask;
+import org.cibseven.bpm.model.bpmn.instance.SequenceFlow;
 import org.cibseven.bpm.model.bpmn.instance.ServiceTask;
+import org.cibseven.bpm.model.bpmn.instance.SubProcess;
 import org.cibseven.bpm.model.bpmn.instance.UserTask;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputOutput;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputParameter;
@@ -72,7 +85,8 @@ final class CibSevenOpenWaitProjector {
   private static final Comparator<OccurrenceId> OCCURRENCE_ORDER =
       Comparator.comparing(OccurrenceId::processInstanceId, WireStrings::compare)
           .thenComparing(OccurrenceId::elementId, WireStrings::compare)
-          .thenComparingLong(OccurrenceId::activation);
+          .thenComparingLong(OccurrenceId::activation)
+          .thenComparingInt(id -> id.role() == null ? -1 : id.role().ordinal());
 
   /** The canonical wait order of `canonical-result.schema.json`. */
   static final Comparator<ProjectedWait> WAIT_ORDER =
@@ -375,31 +389,253 @@ final class CibSevenOpenWaitProjector {
       var elementId = definition.getActivityId();
       var executable = management.createJobQuery().jobId(job.getId()).executable().count() == 1;
       var handle = new JobHandle(job.getId(), instance.engineId(), elementId);
+      var effect = effectTask(instance, elementId, definition.getJobConfiguration());
       if (job instanceof TimerEntity timer) {
-        var deadlineMs = job.getDuedate().getTime() - logicalEpoch.getTime();
-        projection.timers().add(new TimerJob(elementId, deadlineMs, executable));
-        var activation =
-            occurrences.subscriptionActivation(instance, elementId, job.getExecutionId(), job.getId());
-        var recurrence =
-            remaining(recurrence(timer.getRepeat()), occurrences.chainFirings(instance.engineId(), job.getId()));
-        projection.waits().add(
-            wait(instance, elementId, activation, new TimerDetail(deadlineMs, recurrence), handle));
-      } else if (instance.model().getModelElementById(elementId) instanceof ServiceTask task) {
-        projectEffect(instance, occurrences, projection, job,
-            new DelegatedTask(
-                task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
-                task.getCamundaDelegateExpression()),
-            executable, handle);
-      } else if (instance.model().getModelElementById(elementId) instanceof SendTask task) {
-        projectEffect(instance, occurrences, projection, job,
-            new DelegatedTask(
-                task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
-                task.getCamundaDelegateExpression()),
-            executable, handle);
+        projectTimer(instance, occurrences, projection, timer, elementId, executable, handle);
+      } else if (effect != null) {
+        projectEffect(instance, occurrences, projection, job, effect, executable, handle);
       } else {
-        throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId);
+        switch (continuation(instance.model(), elementId, definition.getJobConfiguration())) {
+          case JOB -> projectContinuation(
+              instance, occurrences, projection, job, definition.getJobConfiguration(), elementId, executable, handle);
+          case CROSSED -> {
+            // A crossed mark's job whose release failed stands as CIB keeps it (CIB-EXT-0026): its job wait, or its
+            // incident once its retries are spent, where the kernel failed the effect on its own wait (CIB-EXT-0049).
+            // `crossedJobs` releases no such job again.
+            if (job.getExceptionMessage() == null) {
+              throw new IllegalStateException("Unreleased asynchronous continuation at " + elementId
+                  + ": the kernel crosses the mark inside the input, whose command releases CIB's job (CIB-LIM-0139)");
+            }
+            projectContinuation(
+                instance, occurrences, projection, job, definition.getJobConfiguration(), elementId, executable, handle);
+          }
+          case UNREAD -> throw new IllegalStateException("Unsupported asynchronous continuation at " + elementId);
+        }
       }
     }
+  }
+
+  /**
+   * The jobs of marks the kernel crosses inside the input (`Continuation.CROSSED`, CIB-LIM-0139), in the order CIB
+   * created them: read as `projectJobs` reads a job, so a job is released exactly where its projection would refuse it.
+   * A job whose run failed is none of them: it records the failure's message, which CIB clears only by a successful run,
+   * and stands as the job wait `projectJobs` publishes for it, which a scenario's stimulus runs. The runner's identifiers
+   * count up (`CibSevenEngineBundleFactory.ScenarioIds`), so their numeric order is creation
+   * order.
+   */
+  List<String> crossedJobs(List<Instance> instances) {
+    var management = engine.getManagementService();
+    var crossed = new ArrayList<String>();
+    for (var instance : instances) {
+      for (var job : management.createJobQuery().processInstanceId(instance.engineId()).list()) {
+        var definition =
+            management.createJobDefinitionQuery().jobDefinitionId(job.getJobDefinitionId()).singleResult();
+        if (definition == null) {
+          throw new IllegalStateException("Job has no public JobDefinition " + job.getJobDefinitionId());
+        }
+        var elementId = definition.getActivityId();
+        var configuration = definition.getJobConfiguration();
+        if (!(job instanceof TimerEntity)
+            && job.getExceptionMessage() == null
+            && effectTask(instance, elementId, configuration) == null
+            && continuation(instance.model(), elementId, configuration) == Continuation.CROSSED) {
+          crossed.add(job.getId());
+        }
+      }
+    }
+    crossed.sort(Comparator.comparingLong(Long::parseLong));
+    return crossed;
+  }
+
+  /** The delegated task an `asyncBefore` Service or Send Task job stands for, the kernel's effect; null otherwise. */
+  private static DelegatedTask effectTask(Instance instance, String elementId, String configuration) {
+    if (!MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)) {
+      return null;
+    }
+    return switch (instance.model().getModelElementById(elementId)) {
+      case ServiceTask task -> new DelegatedTask(
+          task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
+          task.getCamundaDelegateExpression());
+      case SendTask task -> new DelegatedTask(
+          task.getId(), task.getImplementation(), task.getAttributeValue("implementation"),
+          task.getCamundaDelegateExpression());
+      case null, default -> null;
+    };
+  }
+
+  /**
+   * A Timer job: the kernel's Timer wait, and once a failed firing spent its retries, an incident with the Timer as
+   * subject (`TimerDetail.incidentOpen`): CIB runs a Timer in a job (`TimerEntity` is a `JobEntity`), whose failed-job
+   * incident opens at zero retries (`JobEntity.java:312-330`). A Timer job that failed enters the incident evidence.
+   */
+  private void projectTimer(
+      Instance instance,
+      CibSevenOccurrences occurrences,
+      Projection projection,
+      TimerEntity timer,
+      String elementId,
+      boolean executable,
+      JobHandle handle) {
+    var deadlineMs = timer.getDuedate().getTime() - logicalEpoch.getTime();
+    projection.timers().add(new TimerJob(elementId, deadlineMs, executable));
+    var activation = occurrences.subscriptionActivation(instance, elementId, timer.getExecutionId(), timer.getId());
+    var recurrence =
+        remaining(recurrence(timer.getRepeat()), occurrences.chainFirings(instance.engineId(), timer.getId()));
+    var incidents =
+        engine.getRuntimeService().createIncidentQuery().processInstanceId(instance.engineId()).list().stream()
+            .filter(incident -> timer.getId().equals(incident.getConfiguration()))
+            .toList();
+    if (incidents.size() > 1) {
+      throw new IllegalStateException("Job " + timer.getId() + " has more than one incident");
+    }
+    var seen = incidentsByJob.computeIfAbsent(timer.getId(), ignored -> new LinkedHashSet<>());
+    incidents.forEach(incident -> seen.add(incident.getId()));
+    FailedJobIncident raw = null;
+    if (incidents.isEmpty()) {
+      projection.waits().add(wait(instance, elementId, activation, new TimerDetail(deadlineMs, recurrence), handle));
+    } else {
+      var incident = incidents.getFirst();
+      raw =
+          new FailedJobIncident(
+              incident.getId(), incident.getIncidentType(), incident.getConfiguration(),
+              incident.getProcessInstanceId(), incident.getActivityId(), incident.getCauseIncidentId(),
+              incident.getRootCauseIncidentId());
+      projection.waits().add(
+          wait(
+              instance, elementId, activation,
+              new IncidentDetail(
+                  new IncidentTimerSubject(deadlineMs, recurrence), seen.size(), incidentsCancellable),
+              handle));
+    }
+    // Only a failed Timer job enters the incident evidence, so a scenario whose Timers never fail keeps its evidence.
+    if (timer.getExceptionMessage() != null || raw != null) {
+      projection.incidents().add(
+          new IncidentJob(
+              timer.getId(), timer.getRetries(), executable, true, timer.getProcessInstanceId(), elementId, raw));
+    }
+  }
+
+  /** How the kernel reads a CIB continuation job that stands no effect. */
+  private enum Continuation {
+    /** The kernel's job wait (`Element.jobBefore`, `Element.jobAfter`). */
+    JOB,
+    /** A mark the kernel crosses inside the input (CIB-EXT-0027). */
+    CROSSED,
+    /**
+     * A mark on work this runner does not read: a Script Task's `asyncBefore`, whose job the kernel stands as an effect,
+     * and a Business Rule Task's that delegates instead of naming a decision, which the kernel reads as Service work.
+     */
+    UNREAD
+  }
+
+  /**
+   * Whether the kernel stands the mark as a job of its own (`Element.jobBefore`, `Element.jobAfter`,
+   * `packages/kernel/src/il/types.ts`): an `asyncBefore` an arrival by a flow meets, or an `asyncAfter` a completion
+   * leaves by a flow, on an Activity or a Sub-Process other than an Event Sub-Process, neither with a loop; and the
+   * `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`, `BpmnParse.java:185`)
+   * an arrival by a flow meets, whatever its work (`Element.bodyStanding`). Every other mark is one the kernel crosses:
+   * a body's `asyncAfter` and an instance's marks, an Event's or Gateway's, an Event Sub-Process's, an element begun
+   * without a flow (an implicit start or a compensation handler), and an `asyncAfter` with no outgoing flow. Under the
+   * CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the effect
+   * (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
+   */
+  private static Continuation continuation(BpmnModelInstance model, String elementId, String configuration) {
+    if (elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)) {
+      var looping = elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length());
+      return MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
+          && model.getModelElementById(looping) instanceof Activity activity
+          && !(activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())
+          && !activity.isForCompensation()
+          && model.getModelElementsByType(SequenceFlow.class).stream().anyMatch(flow -> flow.getTarget() == activity)
+          ? Continuation.JOB
+          : Continuation.CROSSED;
+    }
+    if (!(model.getModelElementById(elementId) instanceof Activity activity)
+        || activity.getLoopCharacteristics() != null
+        || (activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())) {
+      return Continuation.CROSSED;
+    }
+    // `FlowNode#getOutgoing` reads the optional `outgoing` child elements, which a model need not declare, so the flows
+    // are found by their `sourceRef` and `targetRef`.
+    var flows = model.getModelElementsByType(SequenceFlow.class);
+    if (MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
+      return flows.stream().anyMatch(flow -> flow.getSource() == activity) ? Continuation.JOB : Continuation.CROSSED;
+    }
+    if (flows.stream().noneMatch(flow -> flow.getTarget() == activity) || activity.isForCompensation()) {
+      return Continuation.CROSSED;
+    }
+    // A Business Rule Task naming a decision evaluates it in the job's run, which the kernel stands as a job of its own
+    // (`Work.standsAsJob`); one without a decision delegates as a Service Task does (`BpmnParse.java:2321-2324`).
+    return activity instanceof ScriptTask
+        || activity instanceof BusinessRuleTask rule && rule.getCamundaDecisionRef() == null
+        ? Continuation.UNREAD
+        : Continuation.JOB;
+  }
+
+  /**
+   * An asynchronous continuation's job that stands no effect: the kernel's job wait (`ActivationRole.job`), numbered on
+   * its element's job counter, due when CIB created it (`JobManager.java:77`; CIB gives it no due date,
+   * `JobDeclaration.java:233`), and an incident with the job as subject once its retries are spent. Its side is its job
+   * definition's configuration (`MessageJobDeclaration.ASYNC_BEFORE`, `ASYNC_AFTER`), and an `asyncAfter` job's flow the
+   * transition its handler configuration stores (`MessageJobDeclaration.java:74-81`), which it keeps for no
+   * `asyncBefore` job.
+   */
+  private void projectContinuation(
+      Instance instance,
+      CibSevenOccurrences occurrences,
+      Projection projection,
+      Job job,
+      String configuration,
+      String elementId,
+      boolean executable,
+      JobHandle handle) {
+    var phase = MessageJobDeclaration.ASYNC_AFTER.equals(configuration) ? JobPhase.AFTER : JobPhase.BEFORE;
+    String flow = null;
+    if (phase == JobPhase.AFTER) {
+      flow = new AsyncContinuationJobHandler()
+          .newConfiguration(((JobEntity) job).getJobHandlerConfigurationRaw())
+          .getTransitionId();
+      if (flow == null) {
+        throw new IllegalStateException("The asyncAfter job " + job.getId() + " at " + elementId + " names no flow");
+      }
+    }
+    var activation = occurrences.jobActivation(instance, elementId, job);
+    // A Multi-Instance body's job is CIB's activity `<id>#multiInstanceBody`, which publishes as its element's.
+    var publicId = elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)
+        ? elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length())
+        : elementId;
+    var due = job.getDuedate() != null ? job.getDuedate() : job.getCreateTime();
+    var dueMs = due.getTime() - logicalEpoch.getTime();
+    var incidents =
+        engine.getRuntimeService().createIncidentQuery().processInstanceId(instance.engineId()).list().stream()
+            .filter(incident -> job.getId().equals(incident.getConfiguration()))
+            .toList();
+    if (incidents.size() > 1) {
+      throw new IllegalStateException("Job " + job.getId() + " has more than one incident");
+    }
+    var seen = incidentsByJob.computeIfAbsent(job.getId(), ignored -> new LinkedHashSet<>());
+    incidents.forEach(incident -> seen.add(incident.getId()));
+    FailedJobIncident raw = null;
+    if (incidents.isEmpty()) {
+      projection.waits().add(
+          wait(instance, publicId, activation, ActivationRole.JOB, new JobDetail(phase, flow, dueMs), handle));
+    } else {
+      var incident = incidents.getFirst();
+      raw =
+          new FailedJobIncident(
+              incident.getId(), incident.getIncidentType(), incident.getConfiguration(),
+              incident.getProcessInstanceId(), incident.getActivityId(), incident.getCauseIncidentId(),
+              incident.getRootCauseIncidentId());
+      projection.waits().add(
+          wait(
+              instance, publicId, activation, ActivationRole.JOB,
+              new IncidentDetail(new IncidentJobSubject(phase, flow, dueMs), seen.size(), incidentsCancellable),
+              handle));
+    }
+    projection.incidents().add(
+        new IncidentJob(
+            job.getId(), job.getRetries(), executable, job.getDuedate() != null, job.getProcessInstanceId(),
+            elementId, raw));
   }
 
   private void projectEffect(
@@ -462,8 +698,19 @@ final class CibSevenOpenWaitProjector {
 
   private static ProjectedWait wait(
       Instance instance, String elementId, long activation, ScenarioProtocol.WaitDetail detail, Handle handle) {
+    return wait(instance, elementId, activation, null, detail, handle);
+  }
+
+  private static ProjectedWait wait(
+      Instance instance,
+      String elementId,
+      long activation,
+      ActivationRole role,
+      ScenarioProtocol.WaitDetail detail,
+      Handle handle) {
     return new ProjectedWait(
-        new OpenWait(new OccurrenceId(instance.stableId(), elementId, activation), instance.definition(), detail),
+        new OpenWait(
+            new OccurrenceId(instance.stableId(), elementId, activation, role), instance.definition(), detail),
         handle);
   }
 

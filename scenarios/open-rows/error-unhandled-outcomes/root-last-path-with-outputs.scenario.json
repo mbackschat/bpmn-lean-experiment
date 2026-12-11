@@ -36,8 +36,57 @@
           }
         ]
       }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "s02-fail-reserve-run-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Reserve",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "OUT_OF_STOCK",
+        "outputs": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "unavailable"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "s02-fail-reserve-run-3",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Reserve",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "OUT_OF_STOCK",
+        "outputs": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "unavailable"
+            }
+          }
+        ]
+      }
     }
   ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
   "provenance": {
     "normativeRefs": [
       "BPMN 2.0.2 §10.5.1",

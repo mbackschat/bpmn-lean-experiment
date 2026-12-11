@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "automation-incident-composition-fulfilment-results-and-retries-during-incident",
-    "sha256": "270718139365f1ab94039e78cfc98f83b29a0ab0024d2fa74990fe3c54226d07"
+    "sha256": "9c2f696f799275b400f87b08bc8e032d409b6f2be381911d15c5aeedc74ec10b"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "c18c7b8e99dfdfec51bec3638d08557809192bd7d9d033333713ebd46374f503"
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -49,6 +49,34 @@
       },
       {
         "afterCommandId": "fail-charge",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-charge-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-charge-run-3",
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": [
@@ -158,6 +186,14 @@
         "tasks": []
       },
       {
+        "afterCommandId": "fail-charge-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "fail-charge-run-3",
+        "tasks": []
+      },
+      {
         "afterCommandId": "success-during-incident",
         "tasks": []
       },
@@ -189,6 +225,14 @@
       },
       {
         "afterCommandId": "fail-charge",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-charge-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fail-charge-run-3",
         "jobs": []
       },
       {
@@ -233,6 +277,34 @@
       },
       {
         "afterCommandId": "fail-charge",
+        "jobs": [
+          {
+            "elementId": "Charge",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-charge-run-2",
+        "jobs": [
+          {
+            "elementId": "Charge",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-charge-run-3",
         "jobs": [
           {
             "elementId": "Charge",
@@ -343,19 +415,49 @@
         "jobs": [
           {
             "publicJobId": "13",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "7",
+            "elementId": "Charge",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-charge-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "13",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "7",
+            "elementId": "Charge",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fail-charge-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "13",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "7",
             "elementId": "Charge",
             "incident": {
-              "publicIncidentId": "24",
+              "publicIncidentId": "31",
               "type": "failedJob",
               "configurationJobId": "13",
               "processInstanceId": "7",
               "elementId": "Charge",
-              "causeIncidentId": "24",
-              "rootCauseIncidentId": "24"
+              "causeIncidentId": "31",
+              "rootCauseIncidentId": "31"
             }
           }
         ]
@@ -372,13 +474,13 @@
             "processInstanceId": "7",
             "elementId": "Charge",
             "incident": {
-              "publicIncidentId": "24",
+              "publicIncidentId": "31",
               "type": "failedJob",
               "configurationJobId": "13",
               "processInstanceId": "7",
               "elementId": "Charge",
-              "causeIncidentId": "24",
-              "rootCauseIncidentId": "24"
+              "causeIncidentId": "31",
+              "rootCauseIncidentId": "31"
             }
           }
         ]
@@ -395,13 +497,13 @@
             "processInstanceId": "7",
             "elementId": "Charge",
             "incident": {
-              "publicIncidentId": "24",
+              "publicIncidentId": "31",
               "type": "failedJob",
               "configurationJobId": "13",
               "processInstanceId": "7",
               "elementId": "Charge",
-              "causeIncidentId": "24",
-              "rootCauseIncidentId": "24"
+              "causeIncidentId": "31",
+              "rootCauseIncidentId": "31"
             }
           }
         ]
@@ -418,13 +520,13 @@
             "processInstanceId": "7",
             "elementId": "Charge",
             "incident": {
-              "publicIncidentId": "24",
+              "publicIncidentId": "31",
               "type": "failedJob",
               "configurationJobId": "13",
               "processInstanceId": "7",
               "elementId": "Charge",
-              "causeIncidentId": "24",
-              "rootCauseIncidentId": "24"
+              "causeIncidentId": "31",
+              "rootCauseIncidentId": "31"
             }
           }
         ]
@@ -449,7 +551,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "33",
+            "publicJobId": "40",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -471,6 +573,14 @@
       },
       {
         "afterCommandId": "fail-charge",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fail-charge-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fail-charge-run-3",
         "state": "ACTIVE"
       },
       {
@@ -498,10 +608,26 @@
       {
         "afterCommandId": "fail-charge",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 3,
+        "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "fail-charge-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "fail-charge-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       },
       {
         "afterCommandId": "complete-charge",
@@ -612,6 +738,84 @@
       {
         "kind": "command",
         "commandId": "fail-charge",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "Charge",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-charge-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "O-7"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "Charge",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fail-charge-run-3",
         "outcome": "committed"
       },
       {

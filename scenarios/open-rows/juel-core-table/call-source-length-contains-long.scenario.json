@@ -1,0 +1,71 @@
+{
+  "kind": "scenario",
+  "id": "juel-core-table-call-source-length-contains-long",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "juel-core-table-call-source-length",
+    "relativePath": "scenarios/open-rows/juel-core-table/call-source-length.bpmn",
+    "sha256": "2cceef37123b53626f0107a9740654e1da59f70ec648b535013bb7554e2937aa",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Probe_1",
+      "variables": [
+        {
+          "name": "ids",
+          "value": {
+            "kind": "list",
+            "value": [
+              {
+                "kind": "integer",
+                "value": 3,
+                "carrier": "long"
+              }
+            ]
+          }
+        },
+        {
+          "name": "word",
+          "value": {
+            "kind": "string",
+            "value": "abc"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-hold",
+      "occurrence": {
+        "processInstanceId": "call:7:Probe_1:25:CallActivity_SourceLength:1",
+        "elementId": "UserTask_Hold",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §10.3.5",
+      "BPMN 2.0.2 §10.3.6"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/JuelExpressionManager.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/JuelExpression.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/VariableScopeElResolver.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/scope/AbstractVariableScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/variable/serializer/PrimitiveValueSerializer.java",
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/AstMethod.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/model/CallableElementParameter.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/CallActivityBehavior.java"
+    ]
+  }
+}

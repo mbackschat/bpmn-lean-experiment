@@ -594,4 +594,44 @@ def dueInstants (originMs fromMs limit : Nat) : Resolved → List Nat
       | .admitted _ | .outside _ | .malformed _ => []
     | none, none => []
 
+/-! ## Retry cycles -/
+
+/-- A job's `camunda:failedJobRetryTimeCycle` as the kernel reads it: the retries its first failure gives the job and
+the intervals its failed runs wait, as CIB's `ParseUtil.parseRetryIntervals` reads them (`ParseUtil.java:76-105`). -/
+structure RetryCycle where
+  retries : Nat
+  intervals : List Duration
+  deriving DecidableEq
+
+/-- `chars` without the leading and trailing characters at or below a space, as Java's `String#trim`. -/
+def trimJava (chars : List Char) : List Char :=
+  ((chars.dropWhile (·.toNat ≤ 32)).reverse.dropWhile (·.toNat ≤ 32)).reverse
+
+/-- The cycle a text states, `none` outside the subset. CIB splits the text at commas, trimming each part
+(`StringUtil.split`): one `R<n>/<duration>` part gives `n` retries, Java's `Integer.MAX_VALUE` without `n`, and its
+period as the one interval; any other list of durations gives one retry more than it has intervals. An expression,
+which CIB evaluates at each failure, a repeat in a list, an empty list or part, and any lexeme outside the Timer
+subset are outside: for several of them CIB's parse or a later failure falls back to its standard strategy
+(`DefaultJobRetryCmd.java:70-76`) after it set the cycle's retries. -/
+def retryCycle (text : String) : Option RetryCycle :=
+  let parts := (splitJava text.toList ',').map trimJava
+  let duration (part : List Char) : Option Duration :=
+    match classifyDuration (String.ofList part) with
+    | .admitted (.duration value) => some value
+    | .admitted _ | .outside _ | .malformed _ => none
+  match parts with
+  | [] => none
+  | [part@('R' :: _)] =>
+    match classifyCycle (String.ofList part) with
+    | .admitted (.cycle period count) => some { retries := count.getD maxComponent, intervals := [period] }
+    | .admitted _ | .outside _ | .malformed _ => none
+  | _ => (parts.mapM duration).map fun intervals => { retries := intervals.length + 1, intervals }
+
+/-- The due time of the run after a failed one that found `retries` left, as CIB's `DefaultJobRetryCmd` picks it
+(`DefaultJobRetryCmd.java:113-118`): the interval the retries select, the last for every run past the list, after
+`nowMs`; `none` past `maxDeadlineMs`. -/
+def retryDue (cycle : RetryCycle) (retries nowMs : Nat) : Option Nat :=
+  let count := cycle.intervals.length
+  bounded (addDuration nowMs (cycle.intervals.getD (min (count - 1) (count - (retries - 1))) {}))
+
 end Kernel.Timer

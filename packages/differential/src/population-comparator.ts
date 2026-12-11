@@ -17,9 +17,10 @@
  *   (`CorrelateMessageCmd.java:57-95`).
  * - CIB keeps one clock for the population, so every instance's state shows the clock at the end of the run, which the
  *   caller passes as `clockMs`; the kernel keeps one per instance.
- * - The kernel's source digest of a called definition records which document its assembly copied a process from, which
- *   CIB, copying nothing, cannot observe.
- * - States compare as single-instance states against CIB evidence (`atCibBoundary`), ordered by instance.
+ * - A delivery's target names no role on either side: a delivery's target is never a Multi-Instance body, and the
+ *   runner writes none.
+ * - States compare as single-instance states against CIB evidence (`atCibBoundary`, which drops every field the policy
+ *   classifies `not-claimed`, the kernel's source digest of a called definition among them), ordered by instance.
  */
 import { atCibBoundary } from "./comparator.js";
 import type { ValueDisagreement } from "./structural-diff.js";
@@ -64,9 +65,18 @@ function fanOutEntries(entries: unknown): unknown {
     .sort(byCanonicalJson);
 }
 
+/** A resolution without its target's role, which neither side writes for a delivery (`not-claimed`). */
+function withoutTargetRole(resolution: unknown): unknown {
+  const answer = members(resolution);
+  if (!isJsonRecord(answer["target"])) return resolution;
+  const { role: _unclaimed, ...target } = answer["target"];
+  return { ...answer, target };
+}
+
 /** A kernel step as CIB records a command: its outcome class and the resolution CIB reports. */
 function kernelStep(step: unknown): unknown {
-  const { resolution, ...rest } = members(step);
+  const { resolution: recorded, ...rest } = members(step);
+  const resolution = withoutTargetRole(recorded);
   const answer = members(resolution);
   switch (answer["kind"]) {
     case "committed": {
@@ -93,26 +103,16 @@ function kernelStep(step: unknown): unknown {
 
 function cibStep(step: unknown): unknown {
   const fields = members(step);
-  const answer = members(fields["resolution"]);
-  return answer["kind"] === "fanOut"
-    ? { ...fields, resolution: { ...answer, entries: fanOutEntries(answer["entries"]) } }
-    : step;
-}
-
-/** A called definition's reference without the kernel's source digest. */
-function waitAtCib(wait: unknown): unknown {
-  const fields = members(wait);
-  return isJsonRecord(fields["definition"])
-    ? { ...fields, definition: { ...fields["definition"], sourceSha256: null } }
-    : wait;
+  if (fields["resolution"] === undefined) return step;
+  const answer = members(withoutTargetRole(fields["resolution"]));
+  return { ...fields, resolution: answer["kind"] === "fanOut" ? { ...answer, entries: fanOutEntries(answer["entries"]) } : answer };
 }
 
 function states(processStates: ReadonlyArray<unknown>, clockMs: number | null): ReadonlyArray<unknown> {
   return processStates
     .map((state) => {
       const fields = members(state);
-      const waits = Array.isArray(fields["openWaits"]) ? fields["openWaits"].map(waitAtCib) : fields["openWaits"];
-      return atCibBoundary({ ...fields, openWaits: waits, ...(clockMs === null ? {} : { logicalTimeMs: clockMs }) });
+      return atCibBoundary({ ...fields, ...(clockMs === null ? {} : { logicalTimeMs: clockMs }) });
     })
     .sort((left, right) =>
       compareCanonicalStrings(String(members(left)["instanceId"]), String(members(right)["instanceId"])));

@@ -384,9 +384,11 @@ def instances (program : Program) (body : Element) (loop : MultiInstance) (unit 
       (loop.completionCondition.isSome = true ∧ Ends program unit ∧ region = bodyRegion body)
     exposed := (· = body.header.id) }
 
-/-- A parallel task body's instance against another: its run's footprint, and what its completion makes beside. -/
+/-- A parallel task body's instance against another: its run's footprint, and what its completion makes beside and a
+Call's entry begins in its called instance. -/
 def taskInstances (program : Program) (body : Element) (loop : MultiInstance) : Account :=
-  let beside := ({ walk := branchWalk, start := Beyond program body } : WorkUnit).account program
+  let beside := ({ walk := branchWalk, start := fun visit => CalledEntry program body visit ∨ Beyond program body visit } :
+    WorkUnit).account program
   { beside with
     footprint := (· = runFootprint program body)
     withdraws := fun region => Unhandled program body region ∨ beside.withdraws region ∨
@@ -879,8 +881,8 @@ theorem split_race_not_apart {program : Program} {flow : Flow} {other : FlowId} 
     (runsLeft : ¬ Stops branchWalk left) (runsRight : ¬ Stops branchWalk right)
     (race : (runFootprint program left).races (runFootprint program right) = true) : ¬ Apart program := fun apart =>
   (apart.1 _ (mechanism_mem_all _) _ _ (.split member forks leaving distinct open_ .paths)).1
-    ⟨_, _, ⟨.enters left, .start ⟨left, toLeft, rfl⟩, .inl (.inr ⟨runsLeft, rfl⟩)⟩,
-      ⟨.enters right, .start ⟨right, toRight, rfl⟩, .inl (.inr ⟨runsRight, rfl⟩)⟩, race⟩
+    ⟨_, _, ⟨.enters left, [], .start ⟨left, toLeft, rfl⟩, .inl (.inr ⟨runsLeft, rfl⟩)⟩,
+      ⟨.enters right, [], .start ⟨right, toRight, rfl⟩, .inl (.inr ⟨runsRight, rfl⟩)⟩, race⟩
 
 /-- One Signal throw resuming an interrupting Event Sub-Process and a boundary of the Sub-Process it lies in is not
 `Apart` (CIB-INT-0044), the shape of #100's witness: a throw inside a Sub-Process whose Signal boundary does not

@@ -42,7 +42,7 @@ test("the base fixture passes guard 20", () => assert.deepEqual(refusalParityFin
 /** The owners a dynamic-only mark may name in guard 20's fixtures: one register entry and PLAN's stage table. */
 const ownerDocs: Readonly<Record<string, string>> = {
   "docs/CIB-BPMN-RELATION-REGISTER.md": "# Register\n\n### CIB-LIM-0001 — a limitation\n\n### CIB-INT-0002 — an interpretation\n",
-  "docs/PLAN.md": "# Plan\n\n| Stage | Content (design items) | Depends on |\n|---|---|---|\n| A3 value domain | Double | K3 |\n| J job model | jobs | K2 |\n\nAfter the table.\n| Z9 not a stage | - | - |\n",
+  "docs/PLAN.md": "# Plan\n\n| Stage | Content (design items) | Depends on |\n|---|---|---|\n| A3 value domain | Double | K3 |\n| J job model | jobs | K2 |\n| H2 population ingress | registry | K2 |\n\nAfter the table.\n| Z9 not a stage | - | - |\n\n## Landed stages\n\n| Stage | Landed |\n|---|---|\n| H2 population ingress | 2026-12-10 |\n",
 };
 
 function markedFlow(...marks: string[]): Readonly<Record<string, string>> {
@@ -80,6 +80,10 @@ test("guard 20 fails an owner that is neither a register entry nor a PLAN stage"
   assert.match(findings, /"code-0" names the owner CIB-LIM-0009, which is neither a register entry nor a PLAN stage/u);
   assert.match(findings, /"code-1" names the owner PLAN:Z9/u);
   assert.match(findings, /"code-2" names the owner J/u);
+});
+
+test("guard 20 fails a mark whose owner stage has landed, since a landed stage owes nothing", () => {
+  seeded(markedFlow("dynamic-only(mechanism PLAN:H2): owed by a closed stage"), /"code-0" names the owner PLAN:H2, a stage that has landed/u);
 });
 
 test("guard 20 fails one code given two classes across its sites in the two kernels", () => {

@@ -50,7 +50,7 @@ const inCalled = (copied: boolean) => (program: Json): Json => {
       copy(activity(`CT${suffix}`, ruleWork(), { incoming: [], outgoing: [] }), "CT"), copy(end(`CE${suffix}`), "CE")),
     flow(`cs${suffix}`, `CS${suffix}`, `CT${suffix}`), flow(`ce${suffix}`, `CT${suffix}`, `CE${suffix}`)),
     processes: [{ definition: definitionRef("Called", { deployment: copied ? 2 : null }),
-      children: [`CS${suffix}`, `CT${suffix}`, `CE${suffix}`], variables: [], executable: true, declarations: [] }],
+      children: [`CS${suffix}`, `CT${suffix}`, `CE${suffix}`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
   };
 };
 
@@ -84,8 +84,12 @@ const rows: Row[] = [
   { code: "decision.duplicateId", description: "one decision id in two carried resources",
     mutate: withRule({}, [resource([grades("d", "unique")]), resource([grades("d", "first")])]),
     control: withRule({}, [resource([grades("d", "unique")]), resource([grades("e", "first")])]) },
-  { code: "decision.logic", description: "a literal-expression decision",
-    mutate: withRule({}, [resource([decision("d", { foreign: { element: "literalExpression" } })])]), control: admitted },
+  { code: "decision.logic", description: "a decision without a table or a literal expression",
+    mutate: withRule({}, [resource([decision("d", { foreign: { element: "none" } })])]), control: admitted },
+  { code: "decision.literalExpression", description: "a literal-expression decision",
+    mutate: withRule({}, [resource([decision("d", { literalExpression: { value: {
+      variable: { name: "grade", typeRef: "string" }, language: null, text: "\"A\"" } } })])]),
+    control: admitted },
   { code: "decision.requirements", description: "a decision with an information requirement",
     mutate: withRule({}, [resource([{ ...grades("d", "unique"), requires: ["e"] }])]), control: admitted },
   { code: "decision.hitPolicy", description: "a PRIORITY table", mutate: withLogic(table("priority", [input("score")], [output("grade")], [])),
@@ -105,6 +109,11 @@ const rows: Row[] = [
   // A3 fills the `double` typeRef the IL carries; until then admission refuses it as it refuses the unread spelling.
   { code: "decision.typeRef", description: "an input typeRef double",
     mutate: withLogic(table("unique", [input("score", "double")], [output("grade")], [])) },
+  // A later level converts to the `long` and `date` typeRefs the IL carries; until then admission refuses both.
+  { code: "decision.typeRef", description: "an input typeRef long",
+    mutate: withLogic(table("unique", [input("score", "long")], [output("grade")], [])) },
+  { code: "decision.typeRef", description: "an output typeRef date",
+    mutate: withLogic(table("unique", [input("score")], [output("grade", "date")], [])) },
   { code: "decision.outputName", description: "a nameless output", mutate: withLogic(table("unique", [input("score")], [output(null)], [])) },
   { code: "decision.outputName", description: "two outputs of one name",
     mutate: withLogic(table("unique", [input("score")], [output("grade"), output("grade")], [])),
@@ -135,6 +144,14 @@ const rows: Row[] = [
     control: stringOutput(lit.bool(true), "boolean") },
   { code: "decision.number", description: "an integer output beyond int", mutate: stringOutput(lit.num(2147483648), "integer"),
     control: stringOutput(lit.num(2147483647), "integer") },
+  { code: "decision.negativeInteger", description: "a negative number output under integer",
+    mutate: stringOutput(lit.num(-1), "integer"), control: stringOutput(lit.num(-1), "string") },
+  { code: "decision.negativeInteger", description: "a negative integer text output under integer",
+    mutate: stringOutput(lit.str("-1"), "integer"), control: stringOutput(lit.str("-0"), "integer") },
+  { code: "decision.textTooLong", description: "a String output over textBytes",
+    mutate: stringOutput(lit.str("x".repeat(1025))), control: stringOutput(lit.str("x".repeat(1024))) },
+  { code: "decision.textTooLong", description: "an untyped String output over textBytes",
+    mutate: stringOutput(lit.str("é".repeat(513)), null), control: stringOutput(lit.str("é".repeat(512)), null) },
   { code: "decision.blankOutput", description: "a blank output entry", mutate: stringOutput("blank") },
   { code: "decision.schema", description: "a rule with fewer input entries than inputs",
     mutate: oneRule([input("score"), input("channel", "string")], [output("grade")], [any], [lit.str("x")]),

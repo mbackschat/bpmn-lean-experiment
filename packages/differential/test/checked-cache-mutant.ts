@@ -87,6 +87,11 @@ const mutants: Readonly<Record<string, Mutant>> = {
     from: "resumes: reachUnmark(compensation.resumes, runReach(erased)),",
     to: "resumes: compensation.resumes,",
   },
+  "Kernel.Compensations.retainedIn": {
+    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "compensationsDropRetainedIn",
+    from: "retainedIn: retainedReindex(compensation.retainedIn, compensation.retained, retained, keys) };",
+    to: "retainedIn: compensation.retainedIn };",
+  },
   "Kernel.State.reporting": {
     module: /\/packages\/kernel\/dist\/state\.js$/u, writer: "reachReported",
     from: "    if (state.slots.parked === null)\n        return list;\n", to: "    return list;\n",

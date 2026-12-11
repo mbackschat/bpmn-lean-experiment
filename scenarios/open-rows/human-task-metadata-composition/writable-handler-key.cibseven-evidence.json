@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "human-task-metadata-composition-writable-handler-key",
-    "sha256": "b5008309da2370fe667ca5cac96f036c2200a66c77ea33c07f8381bcb8803b81"
+    "sha256": "a0daa93afd187dacea677f32e897314fd41ba7d89dbadac257efa36504a27f52"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "c18c7b8e99dfdfec51bec3638d08557809192bd7d9d033333713ebd46374f503"
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -128,6 +128,43 @@
         ]
       }
     ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
+      },
+      {
+        "afterCommandId": "collect-with-handler-key",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "10",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Notify",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-notify",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "10",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "Notify",
+            "incident": null
+          }
+        ]
+      }
+    ],
     "historicProcessStates": [
       {
         "afterCommandId": "start",
@@ -142,7 +179,16 @@
         "state": "ACTIVE"
       }
     ],
-    "effectExecutions": []
+    "effectExecutions": [
+      {
+        "afterCommandId": "complete-notify",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 0,
+        "mutations": 0,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": 2
+      }
+    ]
   },
   "projection": {
     "id": "canonical-scenario-result"
@@ -150,7 +196,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "rolledBack"
+      "outcome": "committed"
     },
     "trace": [
       {
@@ -240,7 +286,7 @@
       {
         "kind": "command",
         "commandId": "complete-notify",
-        "outcome": "rolledBack"
+        "outcome": "committed"
       },
       {
         "kind": "state",

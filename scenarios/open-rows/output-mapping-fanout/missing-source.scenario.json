@@ -65,8 +65,99 @@
           }
         ]
       }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "result-compute-run-2",
+      "occurrence": {
+        "processInstanceId": "Run_1",
+        "elementId": "ServiceTask_Compute",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": [
+          {
+            "name": "structuredResult",
+            "value": {
+              "kind": "map",
+              "value": [
+                {
+                  "name": "city",
+                  "value": {
+                    "kind": "string",
+                    "value": "Berlin"
+                  }
+                },
+                {
+                  "name": "zip",
+                  "value": {
+                    "kind": "string",
+                    "value": "10115"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "textResult",
+            "value": {
+              "kind": "string",
+              "value": "T"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "result-compute-run-3",
+      "occurrence": {
+        "processInstanceId": "Run_1",
+        "elementId": "ServiceTask_Compute",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": [
+          {
+            "name": "structuredResult",
+            "value": {
+              "kind": "map",
+              "value": [
+                {
+                  "name": "city",
+                  "value": {
+                    "kind": "string",
+                    "value": "Berlin"
+                  }
+                },
+                {
+                  "name": "zip",
+                  "value": {
+                    "kind": "string",
+                    "value": "10115"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "textResult",
+            "value": {
+              "kind": "string",
+              "value": "T"
+            }
+          }
+        ]
+      }
     }
   ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
   "provenance": {
     "normativeRefs": [
       "BPMN 2.0.2 §10.3.3",

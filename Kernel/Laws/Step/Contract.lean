@@ -416,7 +416,7 @@ structure PipelineFrame (before after : State) : Prop where
   scopes : after.scopes = before.scopes
   begun : ∀ occurrence ∈ before.occurrences, occurrence.begun = true → occurrence ∈ after.occurrences
   items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems
-  instances : ∀ entry ∈ after.slots.instances, entry ∈ before.slots.instances
+  instances : Laws.State.Keyed.Sub after.slots.instances before.slots.instances
 
 /-- What each hook must keep of `inv`, given what `Step` establishes before it calls the hook: the occurrence it hands
 over stands (a begun occurrence, an idle scope occurrence's owner, a parked join's latest occurrence, the completing
@@ -497,12 +497,12 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) → hooks.completeUserTask ctx header payload item values state = .ok after → inv ctx.program after
   effectResult : ∀ ctx item outcome state after, inv ctx.program state → item ∈ itemList state.openItems →
     item.kind.view.effect.isSome = true → hooks.effectResult ctx item outcome state = .ok after → inv ctx.program after
-  retryIncident : ∀ ctx item detail generation state after, inv ctx.program state → item ∈ itemList state.openItems →
-    item.kind.view.incident = some detail → hooks.retryIncident ctx item detail generation state = .ok after → inv ctx.program after
-  cancelIncidentProcess : ∀ ctx detail generation state after, inv ctx.program state →
-    hooks.cancelIncidentProcess ctx detail generation state = .ok after → inv ctx.program after
-  failJob : ∀ ctx item job state after, inv ctx.program state → item ∈ itemList state.openItems →
-    item.kind.view.job = some job → hooks.failJob ctx item job state = .ok after → inv ctx.program after
+  retryIncident : ∀ ctx item detail state after, inv ctx.program state → item ∈ itemList state.openItems →
+    item.kind.view.incident = some detail → hooks.retryIncident ctx item detail state = .ok after → inv ctx.program after
+  cancelIncidentProcess : ∀ ctx state after, inv ctx.program state →
+    hooks.cancelIncidentProcess ctx state = .ok after → inv ctx.program after
+  setJobRetries : ∀ ctx item retries dueMs state after, inv ctx.program state → item ∈ itemList state.openItems →
+    hooks.setJobRetries ctx item retries dueMs state = .ok after → inv ctx.program after
   triggerActivity : ∀ ctx header payload item fired state after, inv ctx.program state → item ∈ itemList state.openItems →
     (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) → hooks.triggerActivity ctx header payload item fired state = .ok after → inv ctx.program after
   trigger : ∀ ctx item fired state after, inv ctx.program state → item ∈ itemList state.openItems →
@@ -616,6 +616,9 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   takeHeld : ∀ program state id, inv program state → inv program (state.takeHeld id)
   /-- A release that proceeds records its occurrence's activation (`Step.recordActivation`). -/
   recordActivation : ∀ program state occurrence, inv program state → inv program (recordActivation state occurrence)
+  /-- An occurrence the owner index lists as owning nothing owns no scope occurrence: what a release reads of
+  `State.ownedBy` (`Step.releaseHeld`). -/
+  ownsListed : ∀ program state id, inv program state → state.ownedBy id = [] → ∀ scope ∈ state.scopes, scope.occurrence ≠ some id
   armIssued : ∀ program state host element scope, inv program state → Signal.arm host element scope ∈ Laws.State.allSignals state →
     Laws.State.OccurrenceIssued state host ∧ Laws.State.ScopeIssued state scope ∧
       ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope
@@ -833,7 +836,7 @@ structure StateFacts : Prop where
     (state.reserve element scope).1.slots.instances = state.slots.instances
   /-- Removing an occurrence keeps no scope occurrence and no instance entry it did not have. -/
   removeOccurrence : ∀ (state : State) le id, (∀ entry ∈ (state.removeOccurrence le id).scopes, entry ∈ state.scopes) ∧
-    ∀ entry ∈ (state.removeOccurrence le id).slots.instances, entry ∈ state.slots.instances
+    Laws.State.Keyed.Sub (state.removeOccurrence le id).slots.instances state.slots.instances
   /-- A variable write or removal changes no scope occurrence, occurrence or open item. -/
   setVariable : ∀ (state : State) target name value, (state.setVariable target name value).scopes = state.scopes ∧
     (state.setVariable target name value).occurrences = state.occurrences ∧

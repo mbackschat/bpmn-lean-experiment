@@ -85,36 +85,90 @@ def workEnvelope (options : ProfileOptions) (work : Traits) (envelope : Envelope
   else if !envelope.compensationHandlers.isEmpty && !work.compensable then some "activity.compensationHandler"
   else none
 
+/-- An element's or a process's `camunda:jobPriority` and `camunda:taskPriority`, which CIB evaluates when it creates a
+job or an external task (`DefaultJobPriorityProvider.java:38-46`, `DefaultPriorityProvider.java:106-131`), are refused
+while carried (S15): the kernel evaluates no priority, and its job, Timer and effect details hold none yet. -/
+def priorities (carried : Priorities) : Option String :=
+  if carried.job.isSome then some "job.priority"
+  else if carried.task.isSome then some "work.taskPriority"
+  else none
+
 /-- An Activity or Scope compensates through one handler. BPMN 2.0.2 states no limit; CIB keeps one per Activity or
 scope (`BpmnParse.java:913-920`, `:1199-1201`, `:1754`). -/
 def handlerCount (envelope : Envelope) : Option String :=
   if envelope.compensationHandlers.length > 1 then some "compensation.handlerCount" else none
 
 /-- The settings of the jobs an asynchronous continuation creates, on the element and on its loop's instances: CIB's
-`camunda:exclusive` (`BpmnParse.java:4750-4752`) and `camunda:failedJobRetryTimeCycle`
-(`DefaultFailedJobParseListener.java:158-178`). The kernel reads neither, so both are refused while carried (AD3); a
-second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first. -/
-def jobs (envelope : Envelope) : Option String :=
+`camunda:exclusive` (`BpmnParse.java:4750-4752`), which the kernel does not read and so refuses while carried (AD3), and
+`camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`), refused where `admits` does not read it
+(`Admission.Subscriptions.retryCycleAdmitted`, which `Kernel.AdmissionRegistry` passes, as no admission module imports
+another); a second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first; then a
+priority, which the kernel neither evaluates nor publishes yet (`priorities`). -/
+def jobs (admits : String → Bool) (envelope : Envelope) : Option String :=
   let loopExclusive := (envelope.multiInstance.bind (·.exclusive)).isSome
   let cycles := [envelope.retryCycles, (envelope.multiInstance.map (·.retryCycles)).getD []]
   if cycles.any (·.length > 1) then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome || loopExclusive then some "job.exclusive"
-  else if cycles.any (!·.isEmpty) then some "job.retryCycle"
+  else if cycles.any (·.any (!admits ·)) then some "job.retryCycle"
+  else priorities envelope.priorities
+
+/-- The first position of the element whose mark no job stands for (`marks` in `Kernel.State.Crossing`), except, where
+`inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the job (`Element.effectHost`), and a
+compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a Multi-Instance body's `asyncBefore` no
+job stands for, as where no flow arrives (`multiInstanceBody`); an instance's `asyncBefore` (`multiInstanceInstance`);
+a body's or an instance's `asyncAfter`; a compensation handler's mark; an Event Sub-Process's; the `asyncBefore` of an
+element its scope begins without a flow; an `asyncAfter` with no outgoing flow; any other `asyncBefore` no job stands
+for, an effect host's. A looping handler's marks stay refused by the loop's arms, as CIB's are untraced there. -/
+def deferredPosition (inPlace : Bool) (element : Element) : Option String := do
+  let envelope ← element.envelope?
+  let loop := envelope.multiInstance
+  let after := envelope.asyncAfter || loop.any (·.asyncAfter)
+  -- An effect host's `asyncBefore` stands no job of its own (`Element.jobStanding`), so only the last arm refuses it.
+  let standing := envelope.asyncBefore && element.jobStanding
+  let unstood := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)
+  let hostWaits := inPlace && element.effectHost && !element.isCompensationActivity
+  let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
+  if loop.isSome && unstood then some "job.asynchronous.multiInstanceBody"
+  else if loop.any (·.asyncBefore) && !hostWaits then some "job.asynchronous.multiInstanceInstance"
+  else if loop.isSome && after then some "job.asynchronous.multiInstanceAfter"
+  else if element.isCompensationActivity && inPlace then none
+  else if element.isCompensationActivity && (standing || after) then some "job.asynchronous.compensationHandler"
+  else if eventSubProcess && (envelope.asyncBefore || after) then some "job.asynchronous.eventSubProcess"
+  else if standing && element.beginsImplicitly then some "job.asynchronous.implicitStart"
+  -- The last two arms read what `marks` reads: a non-looping element's marks are no job's only where these hold.
+  else if after && !(element.jobAfter && !element.outgoing.isEmpty) then some "job.asynchronous.noOutflow"
+  else if unstood && !hostWaits then some "job.asynchronous.effectHost"
   else none
+
+/-- An asynchronous continuation no job stands for, which the kernel would run inside the input that reaches it
+(CIB-EXT-0027, CIB-LIM-0139), is refused, so under every profile the only crossed mark of an admitted program is an
+effect host's `asyncBefore` (`Laws.AdmissionRegistry.effectHostMarked_of_admit`). Under `orderInvariant` that one is
+refused too (DC8, owner decision 2026-12-09; root decision OD-1, T53: the kernel still crosses it inside the input), as
+are a compensation handler's marks, so no admitted program there carries a mark `marks` reads
+(`Laws.AdmissionRegistry.unmarked_of_admit`). Under `declarationDepthFirst` an effect host's `asyncBefore` keeps its
+effect's wait (PLAN:J design D), and a plain compensation handler's marks are inert, as in CIB (CIB-LIM-0042). The jobs
+the refused positions need meet a hub (`FrameAlongside.signalBegin`, the Multi-Instance ordering laws; root decision
+2026-12-10, CIB-LIM-0139). -/
+def deferredContinuation (schedule : BranchSchedule) (element : Element) : Option String :=
+  match schedule with
+  | .declarationDepthFirst => deferredPosition true element
+  | .orderInvariant => deferredPosition false element
 
 /-- What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads, so each is refused
 while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
 (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable scope
 (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it, and whose
 lifting widens `Ctx.rerunsOutputs` (CIB-LIM-0006) to an intermediate Event with outputs, which CIB admits (`:4829`);
-then the job settings in `jobs`' order; then an asynchronous continuation, refused as `asynchronous` names it for the
-element's position (`job.asynchronous.<position>`). -/
-def eventEnvelope (asynchronous : String) (finish : Bool) (envelope : EventEnvelope) : Option String :=
+then the job settings in `jobs`' order, a retry cycle refused where `admits` does not read it; then an asynchronous
+continuation, refused as `asynchronous` names it for the element's position (`job.asynchronous.<position>`). -/
+def eventEnvelope (admits : String → Bool) (asynchronous : String) (finish : Bool) (envelope : EventEnvelope) :
+    Option String :=
   if finish && !envelope.outputs.isEmpty then some "event.inputOutput.endOutput"
   else if !(envelope.inputs.isEmpty && envelope.outputs.isEmpty) then some "event.inputOutput"
   else if envelope.retryCycles.length > 1 then some "job.retryCycleRepeated"
   else if envelope.exclusive.isSome then some "job.exclusive"
-  else if !envelope.retryCycles.isEmpty then some "job.retryCycle"
+  else if envelope.retryCycles.any (!admits ·) then some "job.retryCycle"
+  else if let some code := priorities envelope.priorities then some code
   else if envelope.asyncBefore || envelope.asyncAfter then some asynchronous
   else none
 
@@ -407,13 +461,17 @@ def script (options : ProfileOptions) (work : ScriptWork) : Option String :=
 
 /-- A declared implementation's text, which OD1 makes the opaque handler key: one Java's `trim` leaves empty names no
 handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when it
-runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; a topic written as
-an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`, `StringUtil.java:58-61`), a routing the host does
-not model, a forward-compatible restriction. -/
+runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; an external task
+whose topic is not the literal its text keys, an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`,
+`:4870-4876`), a routing the host does not model, a forward-compatible restriction; and an external task's error
+definitions, which CIB evaluates on the worker's completion and failure (`ExternalTaskEntity.java:519-545`), a raise the
+effect contract does not carry until H1. -/
 def declaredImplementation (bounds : Bounds) (declared : DeclaredImplementation) : Option String :=
   if declared.text.toList.all (· ≤ ' ') then some "work.service.blankImplementation"
   else if declared.text.utf8ByteSize > bounds.textBytes then some "work.service.implementationTooLong"
-  else if declared.family == .externalTask && sourceExpression declared.text then some "work.service.topicExpression"
+  else if declared.family == .externalTask && (declared.topic.bind (·.literal?)) != some declared.text then
+    some "work.service.topicExpression"
+  else if !declared.errorDefinitions.isEmpty then some "work.service.externalErrorDefinition"
   else none
 
 /-- A declared implementation's `camunda:properties`, read only by an external task's worker. -/

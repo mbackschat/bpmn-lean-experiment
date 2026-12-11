@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ContinuationJobAfter" targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:after-job">
+  <process id="Process_ContinuationJobAfter" name="An asyncAfter User Task whose job's run meets a gateway with no way out" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <userTask id="Review" name="Review" camunda:asyncAfter="true" />
+    <exclusiveGateway id="Route" name="Route" gatewayDirection="Diverging" />
+    <endEvent id="RoutedLeft" name="Routed left" />
+    <endEvent id="RoutedRight" name="Routed right" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Review" />
+    <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="Route" />
+    <sequenceFlow id="Flow_Left" sourceRef="Route" targetRef="RoutedLeft">
+      <conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_Right" sourceRef="Route" targetRef="RoutedRight">
+      <conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression>
+    </sequenceFlow>
+  </process>
+</definitions>

@@ -1,0 +1,82 @@
+{
+  "kind": "scenario",
+  "id": "juel-core-table-structured-leaf-contains-integer",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "juel-core-table-structured-leaf-class",
+    "relativePath": "scenarios/open-rows/juel-core-table/structured-leaf-class.bpmn",
+    "sha256": "904e72aa4bdf677e3d6a389388624f629c1ac0bb4734a21b0bcc7e24b73a4ab7",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Probe_1",
+      "variables": [
+        {
+          "name": "ids",
+          "value": {
+            "kind": "list",
+            "value": [
+              {
+                "kind": "integer",
+                "value": 3,
+                "carrier": "integer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "word",
+          "value": {
+            "kind": "string",
+            "value": "abc"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-store",
+      "occurrence": {
+        "processInstanceId": "Probe_1",
+        "elementId": "UserTask_Store",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-hold",
+      "occurrence": {
+        "processInstanceId": "Probe_1",
+        "elementId": "UserTask_Hold",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/JuelExpressionManager.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/JuelExpression.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/VariableScopeElResolver.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/scope/AbstractVariableScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/variable/serializer/PrimitiveValueSerializer.java",
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/AstMethod.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/OutputParameter.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/value/ListValueProvider.java"
+    ]
+  }
+}

@@ -1,0 +1,250 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "continuation-job-failure-retry-cycle-timer",
+    "sha256": "4928d57ddf55f8c5d13f8a3fa3fe15b644a191f34f9849fd98d7bde508feddbb"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "fire-wait-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 2000,
+        "variables": []
+      },
+      {
+        "afterCommandId": "fire-wait-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 7000,
+        "variables": []
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "fire-wait-1",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "fire-wait-2",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": [
+          {
+            "elementId": "Wait",
+            "dueDateDeltaMs": 2000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-wait-1",
+        "jobs": [
+          {
+            "elementId": "Wait",
+            "dueDateDeltaMs": 7000,
+            "executable": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-wait-2",
+        "jobs": [
+          {
+            "elementId": "Wait",
+            "dueDateDeltaMs": 12000,
+            "executable": false
+          }
+        ]
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
+      },
+      {
+        "afterCommandId": "fire-wait-1",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "9",
+            "retries": 1,
+            "executable": false,
+            "dueDatePresent": true,
+            "processInstanceId": "5",
+            "elementId": "Wait",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "fire-wait-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "9",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": true,
+            "processInstanceId": "5",
+            "elementId": "Wait",
+            "incident": {
+              "publicIncidentId": "18",
+              "type": "failedJob",
+              "configurationJobId": "9",
+              "processInstanceId": "5",
+              "elementId": "Wait",
+              "causeIncidentId": "18",
+              "rootCauseIncidentId": "18"
+            }
+          }
+        ]
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fire-wait-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "fire-wait-2",
+        "state": "ACTIVE"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Wait_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Wait_1",
+              "elementId": "Wait",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 2000,
+              "recurrence": null
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fire-wait-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Wait_1",
+        "status": "running",
+        "logicalTimeMs": 2000,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Wait_1",
+              "elementId": "Wait",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "timer",
+              "deadlineMs": 7000,
+              "recurrence": null
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "fire-wait-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Wait_1",
+        "status": "running",
+        "logicalTimeMs": 7000,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Wait_1",
+              "elementId": "Wait",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "incident",
+              "timer": {
+                "deadlineMs": 12000,
+                "recurrence": null
+              },
+              "generation": 1,
+              "cancellable": true
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

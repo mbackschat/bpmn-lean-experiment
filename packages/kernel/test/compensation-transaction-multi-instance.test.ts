@@ -9,6 +9,7 @@ import { test } from "node:test";
 
 import { boundary, end, flow, gateway, loop, scope, start, variable } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { valuesOf } from "./lean-paired.ts";
 import { chain, complete, driveFrom, handlerTask, parts, userTask, waiting } from "./compensation-support.ts";
 
 /** `items` bound to `count` Strings `i0`, `i1`, …. */
@@ -50,7 +51,7 @@ test("a parallel body's Cancel compensates that body only while the others go on
   assert.deepEqual(waiting(driveFrom(program, items(3), ...cancelled, complete("HW"))), ["Cancelled"]);
   const finished = driveFrom(program, items(3), ...cancelled, complete("HW"), complete("Cancelled"));
   assert.ok(finished.ok && finished.value.status === "completed", JSON.stringify(finished));
-  assert.deepEqual(finished.value.slots.compensation.retained, []);
+  assert.deepEqual(valuesOf(finished.value.slots.compensation.retained), []);
 });
 
 for (const [order, first, second] of [["first", 1, 2], ["second", 2, 1]] as const) {

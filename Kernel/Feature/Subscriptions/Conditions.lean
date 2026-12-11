@@ -30,7 +30,7 @@ def predicateHolds (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (cond
     | .bool value => .ok value
     -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
-    | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
+    | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
       .error (.rolledBack "condition-not-boolean")
   | .failure code =>
     if code == "unknown-variable" || code == "juel.propertyNotFound" then .ok false else .error (.rolledBack code)
@@ -214,7 +214,8 @@ def offer (ctx : Ctx) (state : State) (write : WriteEvent) (item : OpenItem) : O
     if passes trigger write && state.inSubtree write.scope (homeScope state item) then some (item, trigger) else none
 
 /-- The keys of the open items of each element whose Conditional trigger passes `write`, keyed within the write's scope
-occurrence: one key range of the element index (DC21) per such element. -/
+occurrence: one key range of the element index (DC21) per such element. The fold visits one entry per element that holds an
+open item, bounded by the program's elements, not by the items. -/
 def conditionalWithin (ctx : Ctx) (state : State) (write : WriteEvent) : TreeMap ItemKey Unit compare :=
   state.elements.foldl (fun (keys : TreeMap ItemKey Unit compare) element items =>
     match conditionOf? ctx ⟨element⟩ with

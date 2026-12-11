@@ -59,6 +59,13 @@ const rows: readonly Row[] = [
   { site: "a Timer catch's duration", result: "an unclaimed result", program: timerCatch(unclaimed), expect: ["unsupported", "juel.nonAsciiText"] },
   { site: "a Timer catch's duration", result: "a failure", program: timerCatch(read("x")), expect: ["rolledBack", "unknown-variable"] },
   { site: "a Conditional catch's predicate", result: "an unclaimed result", program: conditionCatch(unclaimed), expect: ["unsupported", "juel.nonAsciiText"] },
+  // CIB persists a subscription's name in `ACT_RU_EVENT_SUBSCR.EVENT_NAME_`, varchar(255), which counts characters, and
+  // the host publishes every name: 255 code points pass and 256 do not, a two-byte "é" and an astral "𝄞" counting once.
+  { site: "a Signal throw's name", result: "a name of 255 characters", program: throwing({ name: computed(read("x")) }), variables: [["x", str("é".repeat(255))]], expect: ["committed", null] },
+  { site: "a Signal throw's name", result: "a name past 255 characters", program: throwing({ name: computed(read("x")) }), variables: [["x", str("é".repeat(256))]], expect: ["unsupported", "signal-name-bound"] },
+  { site: "a Signal catch's name", result: "a name past 255 characters", program: signalCatch(read("x")), variables: [["x", str("s".repeat(256))]], expect: ["unsupported", "signal-name-bound"] },
+  { site: "a Message catch's name", result: "a name of 255 astral characters", program: messageCatch(read("x")), variables: [["x", str("𝄞".repeat(255))]], expect: ["committed", null] },
+  { site: "a Message catch's name", result: "a name past 255 characters", program: messageCatch(read("x")), variables: [["x", str("m".repeat(256))]], expect: ["unsupported", "message-name-bound"] },
 ];
 
 /** The deployment's outcome, then the Start command's outcome and code. */
@@ -73,3 +80,16 @@ for (const row of rows) {
     assert.deepEqual(startOutcome(row.program, row.variables ?? []), [["committed", null], [...row.expect]]);
   });
 }
+
+/** The published detail of `T`'s open wait after the Start. */
+function waitDetail(program: Json, variables: ReadonlyArray<[string, Json]>): Json {
+  const stimuli = [{ kind: "start", commandId: "start", instanceId: "I", variables: variables.map(([name, value]) => ({ name, value })) }];
+  const { trace } = runScenario(wired(program), { kind: "scenario", id: "site", profile: "p", stimuli }) as { trace: Json[] };
+  const state = trace.findLast((entry) => entry["kind"] === "state")!;
+  return (state["openWaits"] as Json[]).find((wait) => (wait["id"] as Json)["elementId"] === "T")!["detail"] as Json;
+}
+
+test("a Message wait publishes the name its subscription resolved, and none where names describe", () => {
+  assert.equal(waitDetail(messageCatch(read("x")), [["x", str("Order-42")]])["messageName"], "Order-42");
+  assert.equal("messageName" in waitDetail(catching(message(channel())), []), false);
+});

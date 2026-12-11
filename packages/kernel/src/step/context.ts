@@ -5,7 +5,7 @@
  * publication, broadcast or evaluation.
  */
 import { type Program } from "../il/types.js";
-import { ScopeRole, type Ctx, type Hooks } from "../hooks.js";
+import { ScopeRole, type Ctx, type Hooks, unranked } from "../hooks.js";
 import {
   type Answers, breadthUnitKey, compensationsHeld, instanceRunning, occurrenceOf, scopeOf, type Issuer, type ScopeOccurrenceId, type State,
 } from "../state.js";
@@ -35,6 +35,6 @@ export function issuerContext(hooks: Hooks, program: Program, issuer: Issuer | n
   return {
     program, evaluate: (context, expression) => hooks.evaluate(issuer, { ...context, answers }, expression),
     construct: (context, nodes) => hooks.construct(issuer, { ...context, answers }, nodes), catches: hooks.catches,
-    eventStart: hooks.eventStart, scopeRole, conditionChoices: [], issuer, issuerOrder: breadthUnitKey, parkedRuns: null,
+    eventStart: hooks.eventStart, scopeRole, conditionChoices: [], issuer, issuerOrder: breadthUnitKey, issueRank: unranked, parkedRuns: null,
   };
 }

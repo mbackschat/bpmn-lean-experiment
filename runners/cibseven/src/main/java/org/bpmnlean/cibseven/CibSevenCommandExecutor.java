@@ -21,6 +21,7 @@ import org.bpmnlean.cibseven.ScenarioProtocol.Deliver;
 import org.bpmnlean.cibseven.ScenarioProtocol.EffectDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.EffectResult;
 import org.bpmnlean.cibseven.ScenarioProtocol.IncidentDetail;
+import org.bpmnlean.cibseven.ScenarioProtocol.JobDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageDelivery;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.RemoveVariables;
@@ -35,6 +36,10 @@ import org.bpmnlean.cibseven.ScenarioProtocol.UnspecifiedMessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.UserTaskDetail;
 import org.cibseven.bpm.engine.MismatchingMessageCorrelationException;
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.impl.ProcessEngineImpl;
+import org.cibseven.bpm.engine.impl.bpmn.parser.DefaultFailedJobParseListener;
+import org.cibseven.bpm.engine.impl.bpmn.parser.FailedJobRetryConfiguration;
+import org.cibseven.bpm.engine.impl.persistence.entity.JobEntity;
 import org.cibseven.bpm.engine.impl.util.ClockUtil;
 import org.cibseven.bpm.engine.runtime.MessageCorrelationResult;
 
@@ -47,8 +52,10 @@ import org.cibseven.bpm.engine.runtime.MessageCorrelationResult;
 final class CibSevenCommandExecutor {
 
   private static final String DELETE_REASON = "bpmn-lean-incident-root-cancellation";
+  private static final int MAX_RELEASES = 1000;
 
   private final ProcessEngine engine;
+  private final CibSevenJobRuns jobs;
   private final CibSevenStateProjector projector;
   private final CibSevenScriptedEffect effects;
   private final CibEffectExecutionSchedule schedule;
@@ -58,18 +65,61 @@ final class CibSevenCommandExecutor {
 
   CibSevenCommandExecutor(
       ProcessEngine engine,
+      CibSevenJobRuns jobs,
       CibSevenStateProjector projector,
       CibSevenScriptedEffect effects,
       CibEffectExecutionSchedule schedule,
       ScenarioProtocol.Options options,
       Date logicalEpoch) {
     this.engine = engine;
+    this.jobs = jobs;
     this.projector = projector;
     this.effects = effects;
     this.schedule = schedule;
     this.incidentsEnabled = options.incidentsEnabled();
     this.incidentsCancellable = options.incidentsCancellable();
     this.logicalEpoch = logicalEpoch;
+  }
+
+  /**
+   * Runs the job of every mark the kernel crosses inside the input (CIB-LIM-0139), as part of the command that left it:
+   * CIB stands each such mark as a job (CIB-EXT-0027) no stimulus names, and the kernel's committed state is CIB's once
+   * those jobs have run, unauthenticated as CIB's job executor runs them. A job a release leaves is released in turn,
+   * at most `MAX_RELEASES` in one command, a bound no reviewed model reaches. A release that fails is recorded as CIB's
+   * job executor records it (CIB-EXT-0026): CIB rolls the run back and lowers the job's retries in a command of its own,
+   * opening the failed-job incident at zero, and the command commits; the failed job then stands as a job wait a
+   * scenario's stimulus runs, never released again (`CibSevenOpenWaitProjector#crossedJobs`). The kernel fails the effect on
+   * its own wait instead (CIB-EXT-0049), a classified disagreement.
+   */
+  void releaseCrossed(String engineRootId, String stableRootId) {
+    var management = engine.getManagementService();
+    for (var released = 0; ; released++) {
+      var crossed = projector.crossedJobs(engineRootId, stableRootId).stream()
+          .filter(id -> management.createJobQuery().jobId(id).executable().count() == 1)
+          .toList();
+      if (crossed.isEmpty()) {
+        return;
+      }
+      if (released == MAX_RELEASES) {
+        throw new IllegalStateException("More than " + MAX_RELEASES + " crossed marks' jobs in one command");
+      }
+      var jobId = crossed.getFirst();
+      // `crossedJobs` reads no job that failed before, so this run is the job's first.
+      var before = management.createJobQuery().jobId(jobId).singleResult().getRetries();
+      try {
+        jobs.execute(jobId);
+      } catch (RuntimeException failure) {
+        CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+        if (!incidentsEnabled) {
+          throw new IllegalStateException("A failing crossed mark's job needs the scenario's options.incidents", failure);
+        }
+        var after = management.createJobQuery().jobId(jobId).singleResult();
+        if (!lowered(after, before, true)) {
+          throw new IllegalStateException("CIB did not decrement the failed job " + jobId + " of a crossed mark", failure);
+        }
+        requireIncidentAtZero(after.getProcessInstanceId(), jobId, after.getRetries());
+      }
+    }
   }
 
   record Execution(CommandOutcome outcome, EffectExecutionSnapshot evidence) {
@@ -263,11 +313,17 @@ final class CibSevenCommandExecutor {
    * Advances the controlled clock to the firing's time (`at`, else the deadline), never backwards, and executes the
    * job only after the engine's executable query admits it. A job is executable before the clock moves only when its
    * deadline is not after the current clock (a zero or past Timer, PC-TIMER-01); any other executable job is a
-   * harness defect.
+   * harness defect. A firing that fails runs the Timer job once, as CIB's job executor would (CIB-EXT-0026): CIB rolls
+   * its work back and lowers its retries in a command of its own (`FailedJobListener`, `DefaultJobRetryCmd.java:82-91`),
+   * opening its failed-job incident at zero, and a cycle's first failure creates the next cycle's job
+   * (`RepeatingFailedJobListener.java:57-70`); the input itself commits.
    */
   Execution timerFire(String engineRootId, String stableRootId, TimerFire fire) {
     var wait = open(engineRootId, stableRootId, fire.occurrence());
     var nowMs = ClockUtil.getCurrentTime().getTime() - logicalEpoch.getTime();
+    if (wait != null && wait.openWait().detail() instanceof JobDetail jobDetail) {
+      return runContinuation(wait, jobDetail, fire, nowMs);
+    }
     if (wait == null
         || !(wait.openWait().detail() instanceof TimerDetail detail)
         || detail.deadlineMs() != fire.logicalTimeMs()
@@ -286,9 +342,60 @@ final class CibSevenCommandExecutor {
       throw new IllegalStateException("Timer job was not executable when the controlled clock reached its due date");
     }
     var before = timerJobs(job);
-    CibSevenAuthentication.executeJob(engine, job.jobId());
+    var unfired = management.createJobQuery().jobId(job.jobId()).singleResult();
+    var retries = unfired.getRetries();
+    var first = unfired.getExceptionMessage() == null;
+    try {
+      jobs.execute(job.jobId());
+    } catch (RuntimeException failure) {
+      CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+      // Without the profile's incident creation the failing job's lifecycle is not CIB-EXT-0026's, so the scenario
+      // must declare it rather than answer a rollback no cibseven profile selects.
+      if (!incidentsEnabled) {
+        throw new IllegalStateException("A failing Timer job needs the scenario's options.incidents", failure);
+      }
+      var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
+      if (!lowered(failed, retries, first)) {
+        throw new IllegalStateException("CIB did not decrement the failed Timer job", failure);
+      }
+      var followers = timerJobs(job).stream().filter(id -> !before.contains(id)).toList();
+      projector.occurrences().timerFailed(job.engineInstanceId(), job.elementId(), job.jobId(), followers);
+      return Execution.of(COMMITTED);
+    }
     var successors = timerJobs(job).stream().filter(id -> !before.contains(id)).toList();
     projector.occurrences().timerFired(job.engineInstanceId(), job.elementId(), job.jobId(), successors);
+    return Execution.of(COMMITTED);
+  }
+
+  /**
+   * Runs an asynchronous continuation's job once, as CIB's job executor would (CIB-EXT-0026): a run that fails rolls
+   * its work back and lowers the job's retries in a command of its own (`FailedJobListener`,
+   * `DefaultJobRetryCmd.java:82-91`), opening the failed-job incident at zero; the input itself commits.
+   */
+  private Execution runContinuation(ProjectedWait wait, JobDetail detail, TimerFire fire, long nowMs) {
+    if (!(wait.handle() instanceof JobHandle job)
+        || detail.dueMs() != fire.logicalTimeMs()
+        || fire.firedAtMs() < fire.logicalTimeMs()
+        || fire.firedAtMs() < nowMs) {
+      return Execution.of(REJECTED);
+    }
+    ClockUtil.setCurrentTime(new Date(logicalEpoch.getTime() + fire.firedAtMs()));
+    var management = engine.getManagementService();
+    var unrun = management.createJobQuery().jobId(job.jobId()).singleResult();
+    var before = unrun.getRetries();
+    var first = unrun.getExceptionMessage() == null;
+    try {
+      jobs.execute(job.jobId());
+    } catch (RuntimeException failure) {
+      CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+      if (!incidentsEnabled) {
+        throw new IllegalStateException("A failing continuation job needs the scenario's options.incidents", failure);
+      }
+      var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
+      if (!lowered(failed, before, first)) {
+        throw new IllegalStateException("CIB did not decrement the failed continuation job", failure);
+      }
+    }
     return Execution.of(COMMITTED);
   }
 
@@ -310,8 +417,8 @@ final class CibSevenCommandExecutor {
   }
 
   /**
-   * Executes an open effect's job with the stimulus's outcome. A technical failure runs the job until CIB exhausts
-   * its retries and opens the failed-job incident; it needs the scenario's `options.incidents`.
+   * Executes an open effect's job once with the stimulus's outcome, one kernel input per execution: a technical failure
+   * lowers the job's retries and opens the failed-job incident at zero, and needs the scenario's `options.incidents`.
    */
   Execution effectResult(String engineRootId, String stableRootId, EffectResult result) {
     var wait = open(engineRootId, stableRootId, result.occurrence());
@@ -321,7 +428,14 @@ final class CibSevenCommandExecutor {
       return Execution.of(REJECTED);
     }
     var management = engine.getManagementService();
-    var initialRetries = management.createJobQuery().jobId(job.jobId()).singleResult().getRetries();
+    var unrun = management.createJobQuery().jobId(job.jobId()).singleResult();
+    // A retry cycle moves a failed run's job (`DefaultJobRetryCmd.java:119`), which CIB's job executor acquires only
+    // once due, so no result for it exists earlier; the kernel refuses one too (`job-not-due`).
+    if (unrun.getDuedate() != null && unrun.getDuedate().after(ClockUtil.getCurrentTime())) {
+      return Execution.of(REJECTED);
+    }
+    var initialRetries = unrun.getRetries();
+    var first = unrun.getExceptionMessage() == null;
     Long retriesAfterFirstFailure = null;
     effects.arm(result.occurrence().elementId(), result.outcome());
     try {
@@ -329,9 +443,9 @@ final class CibSevenCommandExecutor {
         if (!incidentsEnabled) {
           throw new IllegalStateException("A technical failure needs the scenario's options.incidents");
         }
-        retriesAfterFirstFailure = failUntilIncident(job);
+        retriesAfterFirstFailure = failOnce(job, initialRetries, first);
       } else {
-        retriesAfterFirstFailure = executeToCompletion(job, initialRetries);
+        retriesAfterFirstFailure = executeToCompletion(job, initialRetries, first);
       }
     } finally {
       effects.disarm();
@@ -347,65 +461,100 @@ final class CibSevenCommandExecutor {
             retriesAfterFirstFailure));
   }
 
-  private Long executeToCompletion(JobHandle job, int initialRetries) {
+  private Long executeToCompletion(JobHandle job, int initialRetries, boolean first) {
     var management = engine.getManagementService();
-    Long retriesAfterFirstFailure = null;
     try {
-      CibSevenAuthentication.executeJob(engine, job.jobId());
+      jobs.execute(job.jobId());
     } catch (RuntimeException failure) {
-      if (schedule != CibEffectExecutionSchedule.FAIL_AFTER_MUTATION_ONCE) {
-        throw failure;
+      // The continuation a delivered result reaches failed inside the job, which CIB retains with one retry fewer:
+      // CIB-EXT-0026's reading, one failed run as a technical failure's, whose incident opens at zero.
+      CibSevenEngineScenarioRunner.requireNoIntegrityViolation(failure);
+      // Without the profile's incident creation the failing job's lifecycle is not CIB-EXT-0026's, so the scenario
+      // must declare it rather than answer a rollback no cibseven profile selects.
+      if (!incidentsEnabled) {
+        throw new IllegalStateException("A delivered result's failing continuation needs the scenario's options.incidents", failure);
       }
       var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
-      if (failed == null || failed.getRetries() != initialRetries - 1) {
-        throw new IllegalStateException("CIB did not retain and decrement the failed Service Task job", failure);
+      if (!lowered(failed, initialRetries, first)) {
+        throw failure;
       }
-      retriesAfterFirstFailure = (long) failed.getRetries();
-      CibSevenAuthentication.executeJob(engine, job.jobId());
+      requireIncidentAtZero(job.engineInstanceId(), job.jobId(), failed.getRetries());
+      return (long) failed.getRetries();
     }
     if (management.createJobQuery().jobId(job.jobId()).count() != 0) {
       throw new IllegalStateException("CIB retained the Service Task job after its result");
     }
-    return retriesAfterFirstFailure;
+    return null;
   }
 
-  private Long failUntilIncident(JobHandle job) {
+  /**
+   * Runs a technical failure's one execution of the effect's job: CIB rolls the run back and lowers the job's retries
+   * (`DefaultJobRetryCmd`), opening its failed-job incident at zero; the retries left, or null when a boundary whose
+   * Error code names the failure's exception class caught it and completed the job.
+   */
+  private Long failOnce(JobHandle job, int before, boolean first) {
     var management = engine.getManagementService();
-    Long retriesAfterFirstFailure = null;
-    while (true) {
-      var current = Objects.requireNonNull(
-          management.createJobQuery().jobId(job.jobId()).singleResult(), "technical failure completed the job");
-      if (current.getRetries() == 0) {
-        break;
+    try {
+      jobs.execute(job.jobId());
+    } catch (RuntimeException expected) {
+      CibSevenEngineScenarioRunner.requireNoIntegrityViolation(expected);
+      var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
+      if (!lowered(failed, before, first)) {
+        throw new IllegalStateException("CIB did not decrement the failed public job", expected);
       }
-      var before = current.getRetries();
-      try {
-        CibSevenAuthentication.executeJob(engine, job.jobId());
-      } catch (RuntimeException expected) {
-        CibSevenEngineScenarioRunner.requireNoIntegrityViolation(expected);
-        var failed = management.createJobQuery().jobId(job.jobId()).singleResult();
-        if (failed == null || failed.getRetries() != before - 1) {
-          throw new IllegalStateException("CIB did not decrement the failed public job", expected);
-        }
-        if (retriesAfterFirstFailure == null) {
-          retriesAfterFirstFailure = (long) failed.getRetries();
-        }
-        continue;
-      }
-      // A boundary whose Error code names the failure's exception class or a superclass catches it and completes the
-      // job (`ErrorEventDefinition#catchesException`, `BpmnExceptionHandler#propagateExceptionAsError`): CIB's answer.
-      if (management.createJobQuery().jobId(job.jobId()).count() != 0) {
-        throw new IllegalStateException("A scripted technical failure neither failed nor completed the job");
-      }
-      return retriesAfterFirstFailure;
+      requireIncidentAtZero(job.engineInstanceId(), job.jobId(), failed.getRetries());
+      return (long) failed.getRetries();
     }
+    // A boundary whose Error code names the failure's exception class or a superclass catches it and completes the
+    // job (`ErrorEventDefinition#catchesException`, `BpmnExceptionHandler#propagateExceptionAsError`): CIB's answer.
+    if (management.createJobQuery().jobId(job.jobId()).count() != 0) {
+      throw new IllegalStateException("A scripted technical failure neither failed nor completed the job");
+    }
+    return null;
+  }
+
+  /**
+   * Whether a failed run lowered the job's retries exactly as CIB's `DefaultJobRetryCmd` does
+   * (`DefaultJobRetryCmd.java:94-123`): by one, or, on the job's first failure (no exception recorded before it) under a
+   * `camunda:failedJobRetryTimeCycle`, to the cycle's retries less one, read from CIB's parsed configuration of the job's
+   * activity (`DefaultFailedJobParseListener.FAILED_JOB_CONFIGURATION`).
+   */
+  private boolean lowered(org.cibseven.bpm.engine.runtime.Job failed, int before, boolean first) {
+    return failed != null && decremented(failed.getRetries(), before, first, cycleRetries(failed));
+  }
+
+  /** The retries a failed run leaves, as `DefaultJobRetryCmd` sets them, against the run's `retries`. */
+  static boolean decremented(Integer retries, int before, boolean first, Integer cycleRetries) {
+    return retries != null && retries == (first && cycleRetries != null ? cycleRetries : before) - 1;
+  }
+
+  /** The retries of the retry cycle CIB parsed for the job's activity, or null when it has none. */
+  private Integer cycleRetries(org.cibseven.bpm.engine.runtime.Job job) {
+    var configuration = ((ProcessEngineImpl) engine).getProcessEngineConfiguration().getCommandExecutorTxRequired()
+        .execute(context -> {
+          var definition = context.getProcessEngineConfiguration().getDeploymentCache()
+              .findDeployedProcessDefinitionById(job.getProcessDefinitionId());
+          var activity = definition.findActivity(((JobEntity) job).getActivityId());
+          return activity == null ? null
+              : activity.getProperties().get(DefaultFailedJobParseListener.FAILED_JOB_CONFIGURATION);
+        });
+    if (configuration == null) {
+      return null;
+    }
+    if (configuration.getExpression() != null) {
+      throw new IllegalStateException("A retry cycle expression has no count the runner can check");
+    }
+    return configuration.getRetries();
+  }
+
+  /** A failed job without retries left carries exactly one failed-job incident, and one with retries left none. */
+  private void requireIncidentAtZero(String engineInstanceId, String jobId, int retries) {
     var incidents =
-        engine.getRuntimeService().createIncidentQuery().processInstanceId(job.engineInstanceId()).list().stream()
-            .filter(incident -> job.jobId().equals(incident.getConfiguration()))
+        engine.getRuntimeService().createIncidentQuery().processInstanceId(engineInstanceId).list().stream()
+            .filter(incident -> jobId.equals(incident.getConfiguration()))
             .toList();
-    if (incidents.size() != 1) {
-      throw new IllegalStateException("CIB did not open one failed-job incident: " + List.copyOf(incidents));
+    if (incidents.size() != (retries == 0 ? 1 : 0)) {
+      throw new IllegalStateException("CIB's failed-job incidents do not match the job's retries: " + List.copyOf(incidents));
     }
-    return retriesAfterFirstFailure;
   }
 }

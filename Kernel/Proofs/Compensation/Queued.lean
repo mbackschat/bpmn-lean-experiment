@@ -4,8 +4,8 @@ public import Kernel.Proofs.Compensation.Formed
 
 /-! # Proofs: the queued readiness work fits its run (#196 L1b)
 
-`Signal.compensationReady` names a run by its key and the work by an ordinal: below the run's joins' length the join at
-that index, at the length the run's end (DC30). `Compensation.ready` refuses work that names a join not readied
+`Signal.compensationReady` names a run by its key and the work by an ordinal: the join of that readiness ordinal, or the
+run's end where no join has it (`joinAt`, DC30). `Compensation.ready` refuses work that names a join not readied
 (`compensation-join-unreadied`), a join with no pending record (`compensation-join-missing`) or an end the run does
 not hold (`compensation-end-unheld`), and does nothing once the run went. `ReadinessFits` is what makes those three
 arms unreachable: each queued work of a run that stands names a readied join or the run's held end (`Fits`), no two
@@ -46,12 +46,17 @@ theorem mem_readied {s : State} {scope : ScopeOccurrenceId} {trigger : Occurrenc
 theorem readied_fewer {s t : State} (signals : Fewer (allSignals t) (allSignals s)) : Fewer (readied t) (readied s) :=
   signals.filterMap _
 
-/-- The work at `ordinal` of `run` lands (Q1): at a join of the run that is readied, or, at the joins' length, at the
+/-- The join the readiness work at `ordinal` of `run` names, as `Compensation.ready` looks it up: the last join in
+completion order whose readiness ordinal is `ordinal`, none when no join has it, where the work is the run's end. -/
+def joinAt (run : CompensationRun) (ordinal : Nat) : Option Issue :=
+  run.joins.foldl (fun found completion at_ => if at_ == ordinal then some completion else found) none
+
+/-- The work at `ordinal` of `run` lands (Q1): at a join of the run that is readied, or, where it names no join, at the
 run's held end, which `Compensation.holdEnd` queues once nothing is pending and the run's one running context, issued, is
 left. -/
 def Fits (s : State) (run : CompensationRun) (ordinal : Nat) : Prop :=
-  (∃ completion, run.joins[ordinal]? = some completion ∧ completion ∈ run.readied) ∨
-    (ordinal = run.joins.length ∧ run.pending = [] ∧ ∃ context record, run.running = [(context, record)] ∧
+  (∃ completion, joinAt run ordinal = some completion ∧ completion ∈ run.readied) ∨
+    (joinAt run ordinal = none ∧ run.pending = ∅ ∧ ∃ context record, run.running.toList = [(context, record)] ∧
       context ∉ scopeIds s ∧ ScopeIssued s context)
 
 /-- The queued readiness work keyed apart from every new run (Q3): its trigger is held by no queued compensation or
@@ -157,7 +162,7 @@ theorem ReadinessFits.leaveScope (le : Issue → Issue → Bool) {program : Prog
     (fits : ReadinessFits s) (well : WellFormed program s) (present : scope ∈ scopeIds s) :
     ReadinessFits (s.leaveScope le scope) := by
   have left := Laws.State.leaveScope_left (le := le) well present
-  obtain ⟨-, runs, -⟩ := Laws.State.leaveScope_compensation (le := le) well.distinct.scopesKeyed scope
+  obtain ⟨runs, -⟩ := Laws.State.leaveScope_compensation (le := le) well.distinct.scopesKeyed scope
   have kept : ∀ x ∈ scopeIds (s.leaveScope le scope), x ∈ scopeIds s := fun x inside => by
     obtain ⟨entry, member, rfl⟩ := List.mem_map.mp inside
     exact List.mem_map.mpr ⟨entry, ((left.scopes entry).mp member).1, rfl⟩
@@ -296,6 +301,7 @@ theorem bodyPhases_readied (phases : Laws.Step.BodyPhases WellFormed) : Laws.Ste
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [Laws.Step.recordActivation_eq]; exact holds.2.same⟩
   armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
   armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
+  ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
   armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1
   endRecorded _ _ status failure holds := phases.endRecorded _ _ status failure holds.1
   admittedSignal _ _ unit request holds := phases.admittedSignal _ _ unit request holds.1
@@ -413,16 +419,14 @@ theorem queued_fits {precedes : Compensable → Compensable → Prop} {s : State
     (fits : ReadinessFits s) {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
     (queued : Signal.compensationReady scope trigger ordinal ∈ allSignals s)
     {owner : CompensationRun} (member : owner ∈ s.slots.compensation.runs) (keyed : owner.key = { scope, trigger }) :
-    (∃ completion record, owner.joins[ordinal]? = some completion ∧ completion ∈ owner.readied ∧
-        owner.pending.find? (·.completion == completion) = some record) ∨
-      (owner.joins[ordinal]? = none ∧ ∃ context record, owner.running = [(context, record)]) := by
+    (∃ completion record, joinAt owner ordinal = some completion ∧ owner.readied.contains completion = true ∧
+        owner.pending[completion]? = some record) ∨
+      (joinAt owner ordinal = none ∧ ∃ context record, owner.running.toList = [(context, record)]) := by
   rcases fits.fits _ (mem_readied queued) owner member keyed with ⟨completion, joined, readied⟩ | ⟨length, -, ended⟩
-  · obtain ⟨witness, pending, named, -⟩ := formed.readied owner member completion readied
-    cases inPending : owner.pending.find? (·.completion == completion) with
-    | some record => exact .inl ⟨completion, record, joined, readied, inPending⟩
-    | none => exact absurd (List.find?_eq_none.mp inPending witness pending) (by simp [named])
+  · obtain ⟨record, pending, -⟩ := formed.readied owner member completion readied
+    exact .inl ⟨completion, record, joined, Std.ExtTreeMap.contains_iff_mem.mpr readied, pending⟩
   · obtain ⟨context, record, running, -⟩ := ended
-    exact .inr ⟨List.getElem?_eq_none_iff.mpr (Nat.le_of_eq length.symm), context, record, running⟩
+    exact .inr ⟨length, context, record, running⟩
 
 /-- **A readiness unit finds what its work names**: the work `Step` takes off a queue where the lane relation and the
 pair held (its contract field's `Laws.State.Popped`) finds what `queued_fits` says, the popped state holding the
@@ -432,9 +436,9 @@ theorem popped_fits {precedes : Compensable → Compensable → Prop} {state : S
     (popped : Laws.State.Popped (fun s => Formed precedes s ∧ ReadinessFits s)
       (.compensationReady scope trigger ordinal) state)
     {owner : CompensationRun} (member : owner ∈ state.slots.compensation.runs) (keyed : owner.key = { scope, trigger }) :
-    (∃ completion record, owner.joins[ordinal]? = some completion ∧ completion ∈ owner.readied ∧
-        owner.pending.find? (·.completion == completion) = some record) ∨
-      (owner.joins[ordinal]? = none ∧ ∃ context record, owner.running = [(context, record)]) := by
+    (∃ completion record, joinAt owner ordinal = some completion ∧ owner.readied.contains completion = true ∧
+        owner.pending[completion]? = some record) ∨
+      (joinAt owner ordinal = none ∧ ∃ context record, owner.running.toList = [(context, record)]) := by
   obtain ⟨queue, unit, held, taken⟩ := popped
   obtain ⟨queued, rfl⟩ := taken
   exact queued_fits held.1 held.2 (Laws.State.mem_allSignals_of queued) member keyed
@@ -458,7 +462,8 @@ theorem unheld_end_rejected :
     have fit := fits.fits _ (mem_readied (scope := rootScope) (trigger := thrownBy) (ordinal := 0) (by simp [Laws.State.allSignals, holdingState])) pendingRun
       (by simp [holdingState]) (Laws.State.key_mk pendingRun)
     rcases fit with ⟨_, joined, _⟩ | ⟨_, idle, _⟩
-    · simp [pendingRun] at joined
+    · simp only [joinAt, pendingRun, Std.ExtTreeMap.foldl_eq_foldl_toList] at joined
+      simp at joined
     · simp [pendingRun] at idle
 
 /-- One work queued twice breaks Q2. -/

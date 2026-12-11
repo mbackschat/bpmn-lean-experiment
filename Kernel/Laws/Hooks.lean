@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Hooks
+public import Kernel.Laws.State.Crossing
 public import Kernel.Laws.Data.Values
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Summarized
@@ -23,6 +24,14 @@ open Kernel
 /-- `Ctx.positionLe` restated: `Issue.notAfter` under the context's order of units. -/
 theorem positionLe_eq (ctx : Ctx) : ctx.positionLe = Issue.notAfter ctx.issuerOrder := by
   simp only [Ctx.positionLe]
+
+/-- In a program with no mark no job stands for, an effect records the running input's issuer, whatever its
+occurrence's key (`behind`, which `Feature.Work.asyncBefore` reads): under `orderInvariant` that is every admitted
+program (`Laws.AdmissionRegistry.unmarked_of_admit`), so the issuer reads no run order (T53's twin). -/
+theorem recordedIssuer_unmarked {ctx : Ctx} (unmarked : Laws.State.Unmarked ctx.program) (state : State)
+    (key : OccurrenceKey) : ctx.recordedIssuer state (behind ctx.program key) = .ok ctx.issuer := by
+  unfold Ctx.recordedIssuer
+  split <;> simp_all [Laws.State.behind_unmarked unmarked, Laws.State.crossed_unmarked unmarked]
 
 /-- An expression evaluated from `scope` reads the variables visible from it and the logical time. -/
 theorem evalContext_eq (state : State) (program : Program) (scope : ScopeOccurrenceId) :
@@ -67,8 +76,8 @@ theorem mem_refOccurrences {ctx : Ctx} {state : State} {ref : OccurrenceRef} {oc
 reference index holds under the reference's public key, found by its identity, sorted by identity. -/
 theorem refOccurrences_eq (ctx : Ctx) (state : State) (ref : OccurrenceRef) : ctx.refOccurrences state ref =
     ((ctx.program.publicNamed ref.element).filterMap fun element =>
-      (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation } :
-        OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt := by
+      (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation
+                     role := ref.role } : OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt := by
   unfold Ctx.refOccurrences; rfl
 
 /-- An item of an occurrence's key range stands. -/
@@ -90,7 +99,8 @@ theorem itemDetail?_some {α : Type} {ctx : Ctx} {state : State} {ref : Occurren
     {item : OpenItem} {value : α} (found : itemDetail? ctx state ref detail = some (item, value)) :
     item ∈ itemList state.openItems ∧ ctx.program.publicId item.element = ref.element ∧
       (state.occurrence? item.id.occurrence).map (·.activation) = some (.committed ref.activation) ∧
-      (state.instanceOf item.scope).text = ref.processInstanceId := by
+      (state.instanceOf item.scope).text = ref.processInstanceId ∧
+      (state.occurrence? item.id.occurrence).map (·.role) = some ref.role := by
   unfold itemDetail? at found
   obtain ⟨candidate, member, made⟩ := List.exists_of_findSome?_eq_some found
   split at made
@@ -98,7 +108,8 @@ theorem itemDetail?_some {α : Type} {ctx : Ctx} {state : State} {ref : Occurren
     obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp made
     obtain ⟨rfl, _⟩ := Prod.mk.inj same
     simp only [Bool.and_eq_true, beq_iff_eq] at matches_
-    exact ⟨mem_ownItemsIn member, matches_.1.1, matches_.1.2, matches_.2⟩
+    exact ⟨mem_ownItemsIn member, matches_.1.1.1, matches_.1.1.2, matches_.1.2,
+      Laws.State.ActivationRole.any_sharesCounter_iff.mp matches_.2⟩
   · simp at made
 
 /-- **The item an input addresses opened first** among the items of the occurrences its reference may name that match
@@ -110,7 +121,8 @@ theorem itemDetail?_first {α : Type} {ctx : Ctx} {state : State} {ref : Occurre
         earlier ++ item :: later ∧
       ∀ other ∈ earlier, ctx.program.publicId other.element = ref.element →
         (state.occurrence? other.id.occurrence).map (·.activation) = some (.committed ref.activation) →
-        (state.instanceOf other.scope).text = ref.processInstanceId → detail other.kind.view = none := by
+        (state.instanceOf other.scope).text = ref.processInstanceId →
+        (state.occurrence? other.id.occurrence).map (·.role) = some ref.role → detail other.kind.view = none := by
   unfold itemDetail? at found
   obtain ⟨earlier, first, later, chosen⟩ := List.findSome?_eq_some_iff.mp found
   obtain ⟨split, picked, before⟩ := chosen
@@ -119,10 +131,10 @@ theorem itemDetail?_first {α : Type} {ctx : Ctx} {state : State} {ref : Occurre
     · obtain ⟨_, _, pair⟩ := Option.map_eq_some_iff.mp picked
       exact (Prod.mk.inj pair).1
     · cases picked
-  refine ⟨earlier, later, same ▸ split, fun other inside element activation named => ?_⟩
+  refine ⟨earlier, later, same ▸ split, fun other inside element activation named role => ?_⟩
   have skipped := before other inside
-  simp only [element, activation, named, beq_self_eq_true, Bool.and_self, ↓reduceIte, Option.map_eq_none_iff]
-    at skipped
+  simp only [element, activation, named, Laws.State.ActivationRole.any_sharesCounter_iff.mpr role, beq_self_eq_true,
+    Bool.and_self, ↓reduceIte, Option.map_eq_none_iff] at skipped
   exact skipped
 
 /-- `itemDetail?` is the first match among the items of the occurrences the reference may name, in their opening order:
@@ -132,7 +144,8 @@ theorem itemDetail?_eq {α : Type} (ctx : Ctx) (state : State) (ref : Occurrence
       (inOpenOrder ctx.positionLe ((ctx.refOccurrences state ref).flatMap (state.ownItems ·.id))).findSome? fun item =>
         if ctx.program.publicId item.element == ref.element &&
             ((state.occurrence? item.id.occurrence).map (·.activation)) == some (.committed ref.activation) &&
-            (state.instanceOf item.scope).text == ref.processInstanceId
+            (state.instanceOf item.scope).text == ref.processInstanceId &&
+            (state.occurrence? item.id.occurrence).any (·.role.sharesCounter ref.role)
         then (detail item.kind.view).map (item, ·) else none := by
   unfold itemDetail?; rfl
 
@@ -147,6 +160,20 @@ theorem item?_mem {α : Type} {ctx : Ctx} {state : State} {occurrence : Occurren
   obtain ⟨⟨_, value⟩, made, same⟩ := Option.map_eq_some_iff.mp found
   cases same
   exact itemDetail?_mem made
+
+/-- An item one of two lookups finds is open. -/
+theorem item?_orElse_mem {α β : Type} {ctx : Ctx} {state : State} {occurrence : OccurrenceRef}
+    {first : WaitView → Option α} {second : WaitView → Option β} {item : OpenItem}
+    (found : (item? ctx state occurrence first <|> item? ctx state occurrence second) = some item) :
+    item ∈ itemList state.openItems := by
+  cases taken : item? ctx state occurrence first with
+  | some found' =>
+    rw [taken] at found
+    cases found
+    exact item?_mem taken
+  | none =>
+    rw [taken] at found
+    exact item?_mem found
 
 /-- The start `chooseStart` picks is one of the fired starts. -/
 theorem chooseStart_mem {named : Option ElementId} {fired : List ElementId} {start : ElementId}
@@ -351,8 +378,8 @@ mutual
 counted by hand. -/
 private theorem valueBytes_some : ∀ {value : Value} {bytes : Nat}, valueBytes value = some bytes →
     Laws.Data.jsonBytes value = bytes
-  | .null, _, made => by
-    simp only [valueBytes, Option.some.injEq] at made
+  | .null type, _, made => by
+    cases type <;> simp only [valueBytes, Option.some.injEq, reduceCtorEq] at made
     subst made
     unfold Laws.Data.jsonBytes
     decide +kernel
@@ -362,12 +389,14 @@ private theorem valueBytes_some : ∀ {value : Value} {bytes : Nat}, valueBytes 
     rw [bool_bytes]
     unfold Laws.Data.jsonBytes
     congr 1
-  | .int value, _, made => by
+  | .int value carrier, _, made => by
     simp only [valueBytes, Option.some.injEq] at made
     subst made
     rw [Laws.Data.toString_int_bytes]
     unfold Laws.Data.jsonBytes
-    congr 1
+    generalize carrier.wireName = name
+    cases name <;> simp only [Option.map_none, Option.map_some, Option.getD_none, Option.getD_some] <;> congr 1 <;>
+      try congr 1
   | .decimal coefficient scale, _, made => by
     simp only [valueBytes, Option.some.injEq] at made
     subst made
@@ -446,19 +475,19 @@ mutual
 private theorem domainNodes_some {bounds : Bounds} : ∀ {depth : Nat} {value : Value} {count : Nat},
     domainNodes bounds depth value = some count →
     Laws.Data.Portable bounds depth value ∧ Laws.Data.nodes value = count
-  | depth, .null, _, made => by
-    simp only [domainNodes, Option.some.injEq] at made
+  | depth, .null type, _, made => by
+    cases type <;> simp only [domainNodes, Option.some.injEq, reduceCtorEq] at made
     exact ⟨.null depth, by rw [← made]; rfl⟩
   | depth, .bool value, _, made => by
     simp only [domainNodes, Option.some.injEq] at made
     exact ⟨.bool depth value, by rw [← made]; rfl⟩
-  | depth, .int value, _, made => by
+  | depth, .int value carrier, _, made => by
     simp only [domainNodes] at made
     split at made
     · rename_i bounded
       simp [integerBound] at bounded
       simp only [Option.some.injEq] at made
-      exact ⟨.int depth value bounded.1 (of_decide_eq_true bounded.2), by rw [← made]; rfl⟩
+      exact ⟨.int depth value carrier bounded.1 (of_decide_eq_true bounded.2), by rw [← made]; rfl⟩
     · cases made
   | depth, .decimal coefficient scale, _, made => by
     simp only [domainNodes] at made
@@ -588,7 +617,7 @@ theorem evaluateMappings_failed {ctx : Ctx} {context : EvalContext} {mapping : M
     ctx.evaluateMappings context [mapping] = match mapping.dialect with
       | .dataAssociation => .ok none
       | .ioParameter => .error (.rolledBack code)
-      | .callVariable => .ok (some (lastWrites [(mapping.target, .null)])) := by
+      | .callVariable => .ok (some (lastWrites [(mapping.target, .null .untyped)])) := by
   unfold Ctx.evaluateMappings Ctx.evaluateMappingsWith
   simp only [List.foldlM_cons, List.foldlM_nil, unresolved]
   cases mapping.dialect <;> rfl

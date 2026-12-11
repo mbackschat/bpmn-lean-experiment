@@ -3,8 +3,10 @@ import {
   requireExactKeys,
   requireNonemptyString,
   requireNonnegativeSafeInteger,
+  requireNullableNonemptyString,
   requireObject,
   requirePositiveSafeInteger,
+  requireString,
 } from "./decoder-primitives.js";
 import {
   FlowNodeOccurrencePublicationResultKind,
@@ -18,6 +20,7 @@ import type {
   FlowNodeOccurrencePublicationDecodeContext,
   FlowNodeOccurrencePublicationRequest,
   FlowNodeOccurrencePublicationResult,
+  ProcessInstanceRecord,
 } from "./flow-node-occurrence-publications.js";
 import { isDenseFlowNodeArray } from "./flow-node-publication-decoder-primitives.js";
 import {
@@ -131,7 +134,7 @@ function requirePage(value: unknown, context: FlowNodeOccurrencePublicationDecod
   if ((batches.length === 0) !== (requested === through)) {
     throw new TypeError("flow-node occurrence publication page batch count contradicts its range");
   }
-  const lifecycle = new PageLifecycle();
+  const lifecycle = new PageLifecycle(context.processInstanceId);
   let cursor = requested;
   for (const [index, batch] of batches.entries()) {
     cursor = requireBatch(batch, cursor, lifecycle, `flow-node occurrence publication page.batches[${index}]`)
@@ -163,8 +166,10 @@ function requireBatch(
     requireObject(transition, itemLabel);
     const held = Object.hasOwn(transition, "ready");
     const released = Object.hasOwn(transition, "activated");
+    const begun = Object.hasOwn(transition, "instances");
     exact(transition, itemLabel, [
       "revision", "started", "ended", ...(held ? ["ready"] : []), ...(released ? ["activated"] : []),
+      ...(begun ? ["instances"] : []),
     ]);
     const revision = requirePositiveSafeInteger(readOwn(transition, "revision"), `${itemLabel}.revision`);
     if (revision <= prior || revision > through) {
@@ -173,14 +178,35 @@ function requireBatch(
     prior = revision;
     const started = readOwn(transition, "started");
     const ended = readOwn(transition, "ended");
-    if (!isDenseFlowNodeArray(started) || !isDenseFlowNodeArray(ended) || (started.length + ended.length === 0 && !held && !released)) {
-      throw new TypeError(`${itemLabel} must start, end, make Ready or activate at least one occurrence`);
+    if (!isDenseFlowNodeArray(started) || !isDenseFlowNodeArray(ended) ||
+        (started.length + ended.length === 0 && !held && !released && !begun)) {
+      throw new TypeError(`${itemLabel} must start, end, make Ready or activate an occurrence, or begin a process instance`);
+    }
+    if (begun) {
+      const instances = readOwn(transition, "instances");
+      // One current representation, as for `ready`: a micro-step that begins no process instance omits the list.
+      if (!isDenseFlowNodeArray(instances) || instances.length === 0) {
+        throw new TypeError(`${itemLabel}.instances must be a nonempty dense array`);
+      }
+      instances.forEach((record, recordIndex) => {
+        const recordLabel = `${itemLabel}.instances[${recordIndex}]`;
+        lifecycle.begin(requireInstanceRecord(record, recordLabel), recordLabel);
+      });
     }
     started.forEach((start, startIndex) => {
       const startLabel = `${itemLabel}.started[${startIndex}]`;
       requireObject(start, startLabel);
-      exact(start, startLabel, ["occurrence", "sourceType"]);
-      lifecycle.start(requireKey(readOwn(start, "occurrence"), `${startLabel}.occurrence`), startLabel);
+      exact(start, startLabel, ["occurrence", "parent", "sourceType"]);
+      const occurrence = requireKey(readOwn(start, "occurrence"), `${startLabel}.occurrence`);
+      const parent = readOwn(start, "parent");
+      if (parent !== null) {
+        const parentKey = requireKey(parent, `${startLabel}.parent`);
+        if (parentKey.processInstanceId !== occurrence.processInstanceId ||
+            flowNodeOccurrenceKeyText(parentKey) === flowNodeOccurrenceKeyText(occurrence)) {
+          throw new TypeError(`${startLabel}.parent must be another occurrence of its process instance`);
+        }
+      }
+      lifecycle.start(occurrence, startLabel);
       requireNonemptyString(readOwn(start, "sourceType"), `${startLabel}.sourceType`);
     });
     if (released) {
@@ -222,11 +248,26 @@ function requireBatch(
  * occurrence that began or became Ready before it, so neither needs its earlier fact in the page.
  */
 class PageLifecycle {
+  readonly #processInstanceId: string;
+  readonly #begun = new Set<string>();
   readonly #started = new Set<string>();
   readonly #ended = new Set<string>();
   readonly #ready = new Set<string>();
   readonly #activated = new Set<string>();
   readonly #stepActivated = new Map<string, string>();
+
+  constructor(processInstanceId: string) {
+    this.#processInstanceId = processInstanceId;
+  }
+
+  /** A process instance begins once; only the page's own instance begins without a caller. */
+  begin(record: ProcessInstanceRecord, label: string): void {
+    if (this.#begun.has(record.processInstanceId)) throw new TypeError(`${label} begins a process instance again`);
+    if ((record.caller === null) !== (record.processInstanceId === this.#processInstanceId)) {
+      throw new TypeError(`${label} has a caller exactly when it is not the page's process instance`);
+    }
+    this.#begun.add(record.processInstanceId);
+  }
 
   start(key: FlowNodeOccurrenceKey, label: string): void {
     const text = flowNodeOccurrenceKeyText(key);
@@ -264,6 +305,39 @@ class PageLifecycle {
     }
     this.#stepActivated.clear();
   }
+}
+
+/** A record names a definition exactly when it names a caller: the root instance runs the page's own definition. */
+function requireInstanceRecord(value: unknown, label: string): ProcessInstanceRecord {
+  requireObject(value, label);
+  exact(value, label, ["processInstanceId", "definition", "businessKey", "caller"]);
+  requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`);
+  const businessKey = readOwn(value, "businessKey");
+  if (businessKey !== null) requireString(businessKey, `${label}.businessKey`);
+  const caller = readOwn(value, "caller");
+  if (caller !== null) requireKey(caller, `${label}.caller`);
+  const definition = readOwn(value, "definition");
+  if ((definition === null) !== (caller === null)) {
+    throw new TypeError(`${label} must name a definition exactly when it names a caller`);
+  }
+  if (definition !== null) requireCalledDefinition(definition, `${label}.definition`);
+  return value as ProcessInstanceRecord;
+}
+
+function requireCalledDefinition(value: unknown, label: string): void {
+  requireObject(value, label);
+  exact(value, label, ["key", "namespace", "version", "versionTag", "deployment", "tenant", "sourceSha256"]);
+  requireNonemptyString(readOwn(value, "key"), `${label}.key`);
+  for (const field of ["namespace", "versionTag", "tenant"] as const) {
+    const text = readOwn(value, field);
+    if (text !== null) requireString(text, `${label}.${field}`);
+  }
+  const version = readOwn(value, "version");
+  if (version !== null) requirePositiveSafeInteger(version, `${label}.version`);
+  const deployment = readOwn(value, "deployment");
+  if (deployment !== null) requireNonnegativeSafeInteger(deployment, `${label}.deployment`);
+  const digest = requireNullableNonemptyString(readOwn(value, "sourceSha256"), `${label}.sourceSha256`);
+  if (digest !== null && !/^[0-9a-f]{64}$/u.test(digest)) throw new TypeError(`${label}.sourceSha256 must be a SHA-256 digest`);
 }
 
 function requireKey(value: unknown, label: string): FlowNodeOccurrenceKey {

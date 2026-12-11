@@ -71,7 +71,7 @@ function pageWithTransitions(transitions: readonly unknown[]) {
   };
 }
 
-const start = (occurrence: unknown) => ({ occurrence, sourceType: "task" });
+const start = (occurrence: unknown, parent: unknown = null) => ({ occurrence, parent, sourceType: "task" });
 const end = (occurrence: unknown, terminal = "completed") => ({ occurrence, terminal });
 
 test("decodes the exact occurrence page, request, and every closed result arm", () => {
@@ -212,16 +212,17 @@ test("keeps each step's revision inside its batch and in increasing order", () =
 });
 
 test("requires every step to begin or end an occurrence and every fact to be exact", () => {
-  rejectPage(singleStepPage([], []), /must start, end, make Ready or activate at least one occurrence/u);
-  rejectPage(singleStepPage("none", []), /must start, end, make Ready or activate at least one occurrence/u);
-  rejectPage(singleStepPage([], new Array<unknown>(1)), /must start, end, make Ready or activate at least one occurrence/u);
+  rejectPage(singleStepPage([], []), /must start, end, make Ready or activate an occurrence, or begin a process instance/u);
+  rejectPage(singleStepPage("none", []), /must start, end, make Ready or activate an occurrence, or begin a process instance/u);
+  rejectPage(singleStepPage([], new Array<unknown>(1)), /must start, end, make Ready or activate an occurrence, or begin a process instance/u);
 
   const rejectedStarts: Array<[unknown, RegExp]> = [
     [{ ...start(startEvent), owner: 0 }, /public fields/u],
     [{ ...start(startEvent), sourceType: "" }, /must not be empty/u],
     [{ ...start(startEvent), sourceType: null }, /must be a string/u],
     [{ ...start(startEvent), terminal: "completed" }, /public fields/u],
-    [{ occurrence: startEvent }, /public fields/u],
+    [{ occurrence: startEvent, sourceType: "task" }, /public fields/u],
+    [{ occurrence: startEvent, parent: null }, /public fields/u],
     [{ sourceType: "task" }, /public fields/u],
   ];
   for (const [fact, message] of rejectedStarts) rejectPage(singleStepPage([fact], []), message);
@@ -266,6 +267,58 @@ test("accepts an occurrence of a called instance, whose key names its own proces
   const called = { ...reviewTask, processInstanceId: "called-instance-9" };
   const page = singleStepPage([start(called)], []);
   assert.deepEqual(decodePage(page), page);
+});
+
+test("decodes a started occurrence's parent and refuses one in another process instance, itself or an inexact key (S13)", () => {
+  const scope = { ...startEvent, elementId: "SubProcess_1" };
+  const body = { ...reviewTask, role: "multiInstanceBody" };
+  const nested = pageWithTransitions([
+    { revision: 1, started: [start(scope), start(reviewTask, scope)], ended: [] },
+    { revision: 2, started: [start(body), start({ ...reviewTask, activation: 2 }, body)], ended: [] },
+  ]);
+  assert.deepEqual(decodePage(nested), nested);
+  const unseen = singleStepPage([start(reviewTask, scope)], []);
+  assert.deepEqual(decodePage(unseen), unseen, "a parent that began before the page is named by key alone");
+
+  const another = /parent must be another occurrence of its process instance/u;
+  rejectPage(singleStepPage([start(reviewTask, { ...scope, processInstanceId: "called-instance-9" })], []), another);
+  rejectPage(singleStepPage([start(reviewTask, reviewTask)], []), another);
+  rejectPage(singleStepPage([start(reviewTask, { ...scope, owner: 0 })], []), /public fields/u);
+  rejectPage(singleStepPage([start(reviewTask, "SubProcess_1")], []), /must be an object/u);
+});
+
+test("decodes the process-instance records a step begins and refuses an inconsistent, repeated or inexact one (S13)", () => {
+  const root = { processInstanceId: publicationIdentity.processInstanceId, definition: null, businessKey: "B-1", caller: null };
+  const definition = {
+    key: "Called", namespace: "urn:x", version: 2, versionTag: "v2", deployment: 0, tenant: null, sourceSha256: "d".repeat(64),
+  };
+  const called = { processInstanceId: "called-instance-9", definition, businessKey: null, caller: reviewTask };
+  const withInstances = (instances: unknown) =>
+    pageWithTransitions([{ revision: 1, started: [], ended: [], instances }]);
+  for (const page of [withInstances([root]), withInstances([called]), withInstances([root, called])]) {
+    assert.deepEqual(decodePage(page), page, "a step that only begins a process instance is a step");
+  }
+  assert.deepEqual(decodePage(occurrencePage()), occurrencePage(), "the start's first step carries the root's record");
+
+  rejectPage(withInstances([]), /instances must be a nonempty dense array/u);
+  rejectPage(withInstances(null), /instances must be a nonempty dense array/u);
+  rejectPage(withInstances([root, root]), /begins a process instance again/u);
+  rejectPage(pageWithTransitions([
+    { revision: 1, started: [], ended: [], instances: [called] },
+    { revision: 2, started: [], ended: [], instances: [called] },
+  ]), /begins a process instance again/u);
+  const either = /must name a definition exactly when it names a caller/u;
+  rejectPage(withInstances([{ ...root, definition }]), either);
+  rejectPage(withInstances([{ ...called, definition: null }]), either);
+  const caller = /has a caller exactly when it is not the page's process instance/u;
+  rejectPage(withInstances([{ ...root, processInstanceId: "called-instance-9" }]), caller);
+  rejectPage(withInstances([{ ...called, processInstanceId: publicationIdentity.processInstanceId }]), caller);
+  rejectPage(withInstances([{ ...root, owner: 0 }]), /public fields/u);
+  rejectPage(withInstances([{ ...called, definition: { ...definition, profile: "x" } }]), /public fields/u);
+  rejectPage(withInstances([{ ...called, definition: { ...definition, version: 0 } }]), /positive safe integer/u);
+  rejectPage(withInstances([{ ...called, definition: { ...definition, sourceSha256: "D".repeat(64) } }]), /SHA-256 digest/u);
+  rejectPage(withInstances([{ ...called, caller: { ...reviewTask, role: "body" } }]), /role is unknown/u);
+  rejectPage(withInstances([{ ...root, businessKey: 7 }]), /must be a string/u);
 });
 
 test("shows no occurrence starting or ending twice in a page, but lets a page end one it did not see begin", () => {
@@ -448,8 +501,12 @@ test("keeps role, terminal and member names synchronized with the producer schem
   const released = { revision: 2, started: [], ended: [], activated: [reviewTask] };
   assert.deepEqual(
     keys(schema.flowNodeOccurrenceTransition),
-    [...new Set([...Object.keys(heldOccurrenceBatch.transitions[1]), ...Object.keys(released)])].toSorted(),
+    [...new Set([...Object.keys(heldOccurrenceBatch.transitions[1]), ...Object.keys(released), ...Object.keys(first)])].toSorted(),
   );
+  assert.deepEqual(keys(schema.processInstanceRecord), Object.keys(first.instances[0]).toSorted());
+  assert.deepEqual(keys(schema.calledDefinition), [
+    "deployment", "key", "namespace", "sourceSha256", "tenant", "version", "versionTag",
+  ]);
   assert.deepEqual(keys(schema.flowNodeOccurrenceStart), Object.keys(first.started[0]).toSorted());
   assert.deepEqual(keys(schema.flowNodeOccurrenceEnd), Object.keys(second.ended[0]).toSorted());
   assert.deepEqual(keys(schema.occurrenceKey), Object.keys(startEvent).toSorted());

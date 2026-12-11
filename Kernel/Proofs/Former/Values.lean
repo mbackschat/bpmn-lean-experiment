@@ -25,7 +25,7 @@ any write (DATA-SEMANTICS-SPEC "Values"): a start's variables or a variable comm
 def ValuesRejectedWhole (hooks : Hooks) : Prop :=
   ∀ (program : Program) (before : Option State) (input : Input) (values : List (String × Value)),
     ((∃ payload : StartInput, input = .start payload ∧ payload.variables = values) ∨
-      ∃ payload : CommandInput, input = .command payload ∧ payload.action = .setVariables values) →
+      ∃ payload : CommandInput, input = .command payload ∧ ∃ isLocal, payload.action = .setVariables values isLocal) →
     (∀ formed, before = some formed → WellFormed program formed) →
     (∃ binding ∈ values, ¬ Laws.Data.InDomain program.options.bounds binding.2) →
     ∃ code, Step.step hooks program before input = .error (.rejected code)
@@ -62,7 +62,7 @@ theorem failedSourcesRead : FailedSourcesRead := by
   · simp only [association]; rfl
   · simp only [parameter]; rfl
   · simp only [copied, Laws.Hooks.lastWrites_eq, Laws.State.keyed_single, List.mergeSort_singleton]
-    show Except.ok ((some [(mapping.target, Value.null)]).bind (·.lookup mapping.target)) = _
+    show Except.ok ((some [(mapping.target, Value.null .untyped)]).bind (·.lookup mapping.target)) = _
     simp
 
 end Kernel.Proofs.Former

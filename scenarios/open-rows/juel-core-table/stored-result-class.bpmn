@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_StoredResultClass" targetNamespace="urn:bpmn-lean:scenarios:juel-core-table:stored-result-class">
+  <process id="Process_StoredResultClass" name="One stored result per probe, selected by the start variable probe, read after a wait" isExecutable="true">
+    <startEvent id="StartEvent_Start" name="Probe selected" />
+    <sequenceFlow id="Flow_Start_Select" sourceRef="StartEvent_Start" targetRef="Gateway_Select" />
+    <exclusiveGateway id="Gateway_Select" name="Select probe" gatewayDirection="Diverging" default="Flow_NoProbe" />
+    <userTask id="UserTask_StoreLength" name="store length">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="n">${word.length()}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <userTask id="UserTask_StoreSum" name="store sum">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="n">${k+1}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <userTask id="UserTask_StoreProperty" name="store property">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="n">${m.count}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <exclusiveGateway id="Gateway_Merge" name="Merge" gatewayDirection="Converging" />
+    <userTask id="UserTask_Hold" name="Hold the stored result across a wait" />
+    <userTask id="UserTask_Read" name="Read the stored result">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="hit">${ids.contains(n)}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <endEvent id="EndEvent_Done" />
+    <sequenceFlow id="Flow_ToStoreLength" sourceRef="Gateway_Select" targetRef="UserTask_StoreLength">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'stored-length-contains'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_ToStoreSum" sourceRef="Gateway_Select" targetRef="UserTask_StoreSum">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'stored-sum-contains'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_ToStoreProperty" sourceRef="Gateway_Select" targetRef="UserTask_StoreProperty">
+      <conditionExpression xsi:type="tFormalExpression">${probe == 'stored-property-contains'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_NoProbe" sourceRef="Gateway_Select" targetRef="Gateway_Merge" />
+    <sequenceFlow id="Flow_StoreLength_Merge" sourceRef="UserTask_StoreLength" targetRef="Gateway_Merge" />
+    <sequenceFlow id="Flow_StoreSum_Merge" sourceRef="UserTask_StoreSum" targetRef="Gateway_Merge" />
+    <sequenceFlow id="Flow_StoreProperty_Merge" sourceRef="UserTask_StoreProperty" targetRef="Gateway_Merge" />
+    <sequenceFlow id="Flow_Merge_Hold" sourceRef="Gateway_Merge" targetRef="UserTask_Hold" />
+    <sequenceFlow id="Flow_Hold_Read" sourceRef="UserTask_Hold" targetRef="UserTask_Read" />
+    <sequenceFlow id="Flow_Read_Done" sourceRef="UserTask_Read" targetRef="EndEvent_Done" />
+  </process>
+</definitions>

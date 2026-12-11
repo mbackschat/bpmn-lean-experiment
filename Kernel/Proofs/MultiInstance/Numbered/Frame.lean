@@ -114,12 +114,6 @@ theorem NumberedBy.removeVariable {below : Issue → Issue → Prop} {program : 
     (.of_kept same.queues) fun _ pending => .inl (pending_kept same.queues
       (congrArg (·.compensation.runs) same.slots) pending))
 
-/-- Issuing an identity keeps `Numbered`. -/
-theorem NumberedBy.takeCompletion {below : Issue → Issue → Prop} {program : Program} {s : State} (held : NumberedBy below program s) : NumberedBy below program s.takeCompletion.1 := by
-  rw [Laws.State.takeCompletion_eq]
-  exact held.shrink (.same (.refl _) (fun _ inside => inside) (.refl _) (.of_kept (.of_eq rfl rfl rfl rfl))
-    fun _ pending => .inl pending)
-
 /-- A change that moves nothing `Numbered` reads but the queued signals and tokens, keeping the begins among them, and
 adds only reservations pending of elements that do not loop keeps `Numbered`. -/
 theorem NumberedBy.unmoved {below : Issue → Issue → Prop} {program : Program} {s t : State} (held : NumberedBy below program s)

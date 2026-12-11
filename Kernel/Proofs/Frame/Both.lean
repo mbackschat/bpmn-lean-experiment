@@ -88,7 +88,6 @@ theorem frameAlongside_both (a : FrameAlongside program A) (b : FrameAlongside p
   signalBegin s request formed fits anchored held :=
     ⟨a.signalBegin s request formed fits (anchored.mono left) held.1,
       b.signalBegin s request formed fits (anchored.mono right) held.2⟩
-  takeCompletion s held := ⟨a.takeCompletion s held.1, b.takeCompletion s held.2⟩
   enterScope s element parent locals owner formed stands anchored held :=
     ⟨a.enterScope s element parent locals owner formed stands (anchored.mono left) held.1,
       b.enterScope s element parent locals owner formed stands (anchored.mono right) held.2⟩
@@ -135,9 +134,9 @@ theorem alongside_both (a : Alongside program A) (b : Alongside program B) : Alo
 /-- `OccursAlongside` of two properties together. -/
 theorem occursAlongside_both (a : OccursAlongside program A) (b : OccursAlongside program B) :
     OccursAlongside program fun s => A s ∧ B s where
-  reserve s element scope formed stands reservable anchored held :=
-    ⟨a.reserve s element scope formed stands reservable (anchored.mono left) held.1,
-      b.reserve s element scope formed stands reservable (anchored.mono right) held.2⟩
+  reserve s element scope role formed stands on anchored held :=
+    ⟨a.reserve s element scope role formed stands on (anchored.mono left) held.1,
+      b.reserve s element scope role formed stands on (anchored.mono right) held.2⟩
   occur s element scope leave writes rule formed origin anchored held :=
     ⟨a.occur s element scope leave writes rule formed (origin.imp_right (pendingIn_mono fun _ both => both.1))
         (anchored.mono left) held.1,

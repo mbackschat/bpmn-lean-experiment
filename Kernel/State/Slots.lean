@@ -165,22 +165,37 @@ def MultiInstanceRun.toRecord (run : MultiInstanceRun) : MultiInstanceRecord :=
 
 /-- A record a completed Sub-Process's record keeps (`Compensable.children`), flat: the `Compensable` it was, without a
 scope occurrence, which it takes only when its holder's handler or group begins, and its group key `group`, the
-completion numbers of the kept records it lies within, outermost first, `[]` for one its holder keeps directly. The
+completion positions of the kept records it lies within, outermost first, `[]` for one its holder keeps directly. The
 key, not a nested list, says which records a begun record keeps in turn, so no state type nests. -/
 structure CompensableChild where
   subject : ElementId
   handler : Option ElementId
   occurrence : OccurrenceKey
-  completion : Nat := 0
+  completion : Issue := .committed 0
   closure : Nat := 0
+  rank : Nat × Nat := (0, 0)
   snapshot : Variables := ∅
-  group : List Nat := []
+  group : List Issue := []
+
+/-- Compensation records keyed by their completion position (DC13): content with no order of entry, so two units that
+complete records leave one map in either order. A reader that orders records sorts them (`retainedBefore`). -/
+abbrev Records (α : Type) := TreeMap Issue α compare
+
+/-- `records` without the ones keyed `taken`. -/
+def Records.without {α : Type} (records : Records α) (taken : List Issue) : Records α :=
+  taken.foldl (fun records key => records.erase key) records
+
+/-- `records` with `added` under their completions (`key`). -/
+def Records.adding {α β : Type} (records : Records α) (key : β → Issue) (value : β → α) (added : List β) : Records α :=
+  added.foldl (fun records entry => records.insert (key entry) (value entry)) records
 
 /-- A completed Activity or Scope whose compensation handler may still run: it completed in `scope`, and its
-handler restores `snapshot` ([BPMN 2.0.2 §13.5.5](../docs/reference/bpmn-2.0.2/README.md)). `completion` numbers the
-records in the order they completed, a kept record's key (`CompensableChild.group`) and the order under
-`BranchSchedule.declarationDepthFirst`; `closure` stamps the closure it completed in (`State.completionBase`), which
-under `orderInvariant` orders records of different closures (`Feature.Compensation.completedBefore`). `children` keeps the records of a completed Sub-Process at every depth, each under its group key,
+handler restores `snapshot` ([BPMN 2.0.2 §13.5.5](../docs/reference/bpmn-2.0.2/README.md)). `completion` is the
+record's order position (DC13), issued by the unit that completed it and numbered at commit in the closure's position
+order: its key among the records (`Records`) and a kept record's group key (`CompensableChild.group`). `closure`
+stamps the closure it completed in (`State.completionBase`) and `rank` its completion's place in that closure's run
+order, which together order the records (`Feature.Compensation.completedBefore`). `children` keeps the records of a
+completed Sub-Process at every depth, each under its group key,
 for its handler to trigger recursively (§13.5.5; CIB moves them into an event-scope tree,
 `CompensationUtil.createEventScopeExecution`). A record without a `handler` is a group whose compensation runs its
 children. `occurrence` is the subject occurrence's complete key, its role included, since a Multi-Instance body and its
@@ -191,26 +206,32 @@ structure Compensable where
   handler : Option ElementId
   scope : ScopeOccurrenceId
   occurrence : OccurrenceKey
-  completion : Nat := 0
+  completion : Issue := .committed 0
   closure : Nat := 0
+  /-- The completion's place in its closure's run order (`Ctx.issueRank`, DC13): under `declarationDepthFirst` the
+  `orderKey` of the unit that completed the record and of its issue, so `(closure, rank)` orders records as they
+  completed once the commit has renamed their positions; `(0, 0)` under `orderInvariant`, whose order reads no log. -/
+  rank : Nat × Nat := (0, 0)
   snapshot : Variables := ∅
-  children : List CompensableChild := []
+  children : Records CompensableChild := ∅
 
 /-- One compensation trigger in progress for the records retained in `scope`: handlers still `pending`, and those
-`running` in their own context scope occurrence. Once all completed, the occurrence `leave` is cancelled and
-`resume`'s occurrence completes. `joins` holds the completion numbers of the run's records whose handler waits for two
-or more of the run's other handlers, whose start is readiness work under `BranchSchedule.orderInvariant` (DC30), and
-`readied` those of them whose readiness is queued: still pending, so a handler that waits for one of them waits on,
-and never started by an advance, only by their own readiness unit. -/
+`running` in their own context scope occurrence, each keyed by it. Once all completed, the occurrence `leave` is
+cancelled and `resume`'s occurrence completes. `joins` holds the completion positions of the run's records whose handler
+waits for two or more of the run's other handlers, whose start is readiness work under `BranchSchedule.orderInvariant`
+(DC30), each with its readiness ordinal, its place among them in the run's record order when the run began; `readied`
+those of them whose readiness is queued: still pending, so a handler that waits for one of them waits on, and never
+started by an advance, only by their own readiness unit. Every one is keyed content with no order of entry, so two
+units that advance one run leave one record in either order. -/
 structure CompensationRun where
   trigger : OccurrenceName
   scope : ScopeOccurrenceId
-  pending : List Compensable
-  running : List (ScopeOccurrenceId × Compensable) := []
+  pending : Records Compensable
+  running : TreeMap ScopeOccurrenceId Compensable compare := ∅
   leave : Option OccurrenceId
   resume : Option Resume
-  joins : List Nat := []
-  readied : List Nat := []
+  joins : Records Nat := ∅
+  readied : Records Unit := ∅
 
 /-- The occurrence a run's readiness key names beside its scope occurrence (DC30): its trigger's, the Compensation
 throw the run resumes, or for a caught Cancel the Transaction occurrence it leaves, the one occurrence whose rollback the
@@ -253,17 +274,17 @@ instance : Std.LawfulEqOrd RunKey where
 /-- The key that anchors the run keys of `scope`, which lead with it (`Ord RunKey`): a key range read of them starts
 here (DC21). -/
 def RunKey.scopeAnchor (scope : ScopeOccurrenceId) : RunKey :=
-  { scope, trigger := { processInstanceId := .named "", element := ⟨""⟩, activation := .committed 0 } }
+  { scope, trigger := { processInstanceId := .named "", element := ⟨""⟩, activation := .committed 0, role := .element } }
 
 /-- A compensation run's record under its key (`RunMap`): the `CompensationRun` without its scope occurrence and
 trigger, which the key holds, so one run per key holds by type. -/
 structure RunRecord where
-  pending : List Compensable
-  running : List (ScopeOccurrenceId × Compensable) := []
+  pending : Records Compensable
+  running : TreeMap ScopeOccurrenceId Compensable compare := ∅
   leave : Option OccurrenceId
   resume : Option Resume
-  joins : List Nat := []
-  readied : List Nat := []
+  joins : Records Nat := ∅
+  readied : Records Unit := ∅
 
 /-- The run of key `key` whose record is `record`. -/
 def RunRecord.toRun (record : RunRecord) (key : RunKey) : CompensationRun :=
@@ -318,7 +339,7 @@ def runList (runs : RunMap) : List CompensationRun := runs.toList.map fun (key, 
 def RunMap.put (runs : RunMap) (run : CompensationRun) : RunMap := runs.insert run.key run.toRecord
 
 /-- The handler and group contexts a run's record holds running. -/
-def RunRecord.contexts (record : RunRecord) : List ScopeOccurrenceId := record.running.map (·.1)
+def RunRecord.contexts (record : RunRecord) : List ScopeOccurrenceId := record.running.keys
 
 /-- The running-context index (DC21, DC29) of a `RunMap`: under each handler or group context, the keys of the runs
 whose `running` holds it, so a reader finds a context's run by one lookup instead of searching every run (K12q: five
@@ -336,6 +357,32 @@ def holdersUnmark (holders : Holders) (key : RunKey) (contexts : List ScopeOccur
     let rest := (holders.getD context ∅).erase key
     if rest.isEmpty then holders.erase context else holders.insert context rest) holders
 
+/-- The retained records' index (DC21): under each scope occurrence that holds one, the keys of the records retained
+in it, so a reader finds a scope occurrence's records by one lookup instead of passing over every record, which a
+closure may do at every completion (measured 2026-12-10: 5.4 s against 3.8 s for 14,000 completions beside 640
+records). Absent and empty buckets read alike; `retainedUnmark` erases a bucket it empties. It summarizes
+`Compensations.retained`, and `Laws.State.RetainedIndexed` is its coherence law. -/
+abbrev RetainedIndex := TreeMap ScopeOccurrenceId (TreeMap Issue Unit compare) compare
+
+/-- `index` with the record `record` under its scope occurrence, at `key`. -/
+def retainedMark (index : RetainedIndex) (key : Issue) (record : Compensable) : RetainedIndex :=
+  index.insert record.scope ((index.getD record.scope ∅).insert key ())
+
+/-- `index` without the record `record` at `key`, a bucket left empty erased. -/
+def retainedUnmark (index : RetainedIndex) (key : Issue) (record : Compensable) : RetainedIndex :=
+  let rest := (index.getD record.scope ∅).erase key
+  if rest.isEmpty then index.erase record.scope else index.insert record.scope rest
+
+/-- `index` moved from the records `before` to the records `after` at the keys `keys` alone: every record `before`
+holds at one of them unmarked, then every record `after` holds there marked, so a key named twice moves once. -/
+def retainedReindex (index : RetainedIndex) (before after : Records Compensable) (keys : List Issue) : RetainedIndex :=
+  let unmarked := keys.foldl (fun index key => (before[key]?).elim index (retainedUnmark index key)) index
+  keys.foldl (fun index key => (after[key]?).elim index (retainedMark index key)) unmarked
+
+/-- The index of `records`, built in one pass: what a host restores a decoded state's index to. -/
+def retainedOf (records : Records Compensable) : RetainedIndex :=
+  records.foldl (fun index key record => retainedMark index key record) ∅
+
 /-- `Kernel.Feature.Compensation`'s data: the retained records and the triggers in progress, with the running-context
 index `holders` of the runs, their resume index `resumes` (DC21): under each scope occurrence, how many of the
 occurrences the runs' resumes hold suspended there are positions of each key (`RunRecord.reach`), which an Inclusive
@@ -343,18 +390,18 @@ join's reach counts beside `State.reachIn` (`Feature.Flow.positions`, `Laws.Stat
 index `triggers` (DC21, DC24): how many runs each process instance name throws in, which the commit reads where it asks
 whether a closure still names an instance (`Step.instanceLive`, `Laws.State.TriggersCounted`). It lives in the slot,
 as the runs do, so a compensation primitive writes the slot alone. `touchedRuns` names the runs a closure wrote and
-`touchedRetained` counts the trailing retained records it may have written, as every writer keeps a sublist of the
-records and appends (`State.retain`); these are the only ones that may hold an identity it issued, so the commit
-renames only them (`State.renameSlots`, `Laws.State.TouchedCommitted`); both are empty in every committed state
-(`Step.orderJournal`, `Step.compact`). -/
+`touchedRetained` names the retained records it wrote, by key (`State.retain`); these are the only ones that may hold
+an identity it issued, so the commit renames only them (`State.renameSlots`, `Laws.State.TouchedCommitted`); both are empty in every committed state
+(`Step.orderJournal`, `Step.compact`). `retainedIn` indexes the retained records by scope occurrence (`RetainedIndex`). -/
 structure Compensations where
-  retained : List Compensable := []
+  retained : Records Compensable := ∅
   runMap : RunMap := ∅
   holders : Holders := ∅
   resumes : ReachIndex := ∅
   triggers : TreeMap InstanceName Nat compare := ∅
   touchedRuns : TreeMap RunKey Unit compare := ∅
-  touchedRetained : Nat := 0
+  touchedRetained : Records Unit := ∅
+  retainedIn : RetainedIndex := ∅
 
 /-- The runs in key order (`runList`). -/
 abbrev Compensations.runs (compensation : Compensations) : List CompensationRun := runList compensation.runMap
@@ -365,7 +412,7 @@ def Compensations.putRun (compensation : Compensations) (run : CompensationRun) 
   let replaced := (compensation.runMap[run.key]?).toList.flatMap (·.contexts)
   { compensation with
       runMap := compensation.runMap.put run
-      holders := holdersMark (holdersUnmark compensation.holders run.key replaced) run.key (run.running.map (·.1))
+      holders := holdersMark (holdersUnmark compensation.holders run.key replaced) run.key run.running.keys
       resumes := reachUnmark (reachMark compensation.resumes run.toRecord.reach)
         ((compensation.runMap[run.key]?).toList.flatMap RunRecord.reach)
       triggers := countUnmark (countMark compensation.triggers [run.trigger.processInstanceId])
@@ -388,7 +435,7 @@ def Compensations.moveRuns (found moved : List CompensationRun) (compensation : 
 for the commit's renaming. -/
 def Compensations.unholdContext (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) : Compensations :=
   { compensation with
-      runMap := compensation.runMap.modify key fun record => { record with running := record.running.filter (·.1 != context) }
+      runMap := compensation.runMap.modify key fun record => { record with running := record.running.erase context }
       holders := holdersUnmark compensation.holders key [context]
       touchedRuns := compensation.touchedRuns.insert key () }
 
@@ -407,10 +454,20 @@ def Compensations.dropReach (compensation : Compensations) (inside : List ScopeO
   inside.flatMap fun scope =>
     ((rangeValues compensation.runMap (RunKey.scopeAnchor scope) (·.scope == scope)).flatMap RunRecord.reach).map (·.1)
 
-/-- The scope occurrences `scopes` as a keyed set, built once, so that asking whether a scope occurrence is one of them
-is one lookup, never a pass over the list (DC21). -/
-def scopeSet (scopes : List ScopeOccurrenceId) : TreeMap ScopeOccurrenceId Unit compare :=
-  scopes.foldl (fun set scope => set.insert scope ()) ∅
+/-- The records retained in one of the scope occurrences `scopes`, in key order: each scope occurrence's keys read off
+the index (`retainedIn`), each record looked up by key and kept only if it lies in one of them, so what it reads needs
+no invariant (DC29: read as the retained records in `scopes`, `Laws.State.retainedWithin_eq`). -/
+def Compensations.retainedWithin (compensation : Compensations) (scopes : List ScopeOccurrenceId) : List Compensable :=
+  let keys := scopes.foldl (fun keys scope => (compensation.retainedIn.getD scope ∅).foldl (fun keys key _ => keys.insert key ()) keys)
+    (∅ : TreeMap Issue Unit compare)
+  keys.keys.filterMap fun key => (compensation.retained[key]?).filter (scopes.contains ·.scope)
+
+/-- The records retained in the scope occurrences `scopes` gone, each scope occurrence's keys read off the index and
+each record erased by key, the index moved at them alone (DC21). -/
+def Compensations.dropRetainedIn (compensation : Compensations) (scopes : List ScopeOccurrenceId) : Compensations :=
+  let keys := scopes.flatMap fun scope => (compensation.retainedIn.getD scope ∅).keys
+  let retained := keys.foldl (·.erase ·) compensation.retained
+  { compensation with retained, retainedIn := retainedReindex compensation.retainedIn compensation.retained retained keys }
 
 /-- The runs whose scope occurrence lies in `inside` gone, each through `removeRun`, so every index shifts at the runs
 it drops alone: a scope occurrence's runs are one key range (`RunKey.scopeAnchor`), read in O((runs + 1) · log size)
@@ -426,7 +483,7 @@ the read checks holds `context`, so an incoherent index finds no run rather than
 of `runs` holding it, `Laws.State.holder?_find`). -/
 def Compensations.holder? (compensation : Compensations) (context : ScopeOccurrenceId) : Option CompensationRun :=
   ((compensation.holders.getD context ∅).minKey?).bind fun key => (compensation.runMap[key]?).bind fun record =>
-    if record.running.any (·.1 == context) then some (record.toRun key) else none
+    if record.running.contains context then some (record.toRun key) else none
 
 /-- Whether some run holds the context `context` (`holder?`; DC29: read as whether some run of `runs` does,
 `Laws.State.held_any`). -/
@@ -436,7 +493,7 @@ def Compensations.held (compensation : Compensations) (context : ScopeOccurrence
 /-- The record whose handler or group runs in the context scope occurrence `context`, of the first run holding it: the
 one record a context restores, since a run begins each record it takes in a context of its own. -/
 def Compensations.restoredIn? (compensation : Compensations) (context : ScopeOccurrenceId) : Option Compensable :=
-  (compensation.holder? context).bind fun run => (run.running.find? (·.1 == context)).map (·.2)
+  (compensation.holder? context).bind fun run => run.running[context]?
 
 /-- An occurrence waiting at a join, with the flow its token arrived on. -/
 structure Parked where
@@ -547,12 +604,13 @@ def clearRuns (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiI
     (inside : List ScopeOccurrenceId) : MultiInstanceMap :=
   inside.foldl (clearRun owner) runs
 
-/-- A process instance's own facts: its root scope occurrence, its business key and, for a called instance, the
-definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03, PC-MESSAGE-08). -/
+/-- A process instance's own facts, under its root scope occurrence (`FeatureSlots.instances`): its business key, for a
+called instance the definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03,
+PC-MESSAGE-08), and whether it is suspended (`SuspensionState`). -/
 structure InstanceData where
-  root : ScopeOccurrenceId
   businessKey : Option String := none
   definition : Option DefinitionRef := none
+  suspension : SuspensionState := .active
 
 /-- Feature-owned data. `parkedMap` holds the occurrences that reached a join and wait for its other incoming flows
 (`Kernel.Feature.Flow`), by occurrence, `FeatureSlots.parked` its list view; `heldMap` holds those at an Activity whose InputSet is unavailable
@@ -570,7 +628,9 @@ structure FeatureSlots where
   multiInstanceMap : MultiInstanceMap := ∅
   touchedBodies : TreeMap OccurrenceId Unit compare := ∅
   compensation : Compensations := {}
-  instances : List InstanceData := []
+  /-- Each process instance's facts under its root scope occurrence: content with no order of entry, so two Calls that
+  enter instances leave one map in either order. -/
+  instances : TreeMap ScopeOccurrenceId InstanceData compare := ∅
 
 /-- The parked arrivals in key order (`parkedList`). -/
 abbrev FeatureSlots.parked (slots : FeatureSlots) : List Parked := parkedList slots.parkedMap
@@ -590,11 +650,10 @@ def FeatureSlots.keptAlive (slots : FeatureSlots) : List ScopeOccurrenceId :=
 /-- The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
 arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
 occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs by the owner of each (`owner`,
-`clearRuns`); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a
-pass over the list. One of the three places that enumerate the slots. -/
+`clearRuns`), the called instances by the key of each child, and the retained compensation records of each child as
+the keys the index lists there (`Compensations.dropRetainedIn`). One of the three places that enumerate the slots. -/
 def FeatureSlots.clear (slots : FeatureSlots) (owner : ScopeOccurrenceId → Option OccurrenceId)
     (inside nested : List ScopeOccurrenceId) : FeatureSlots :=
-  let children := scopeSet nested
   { parkedMap := inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope))
       slots.parkedMap
     parkedIndex := inside.foldl ParkedIndex.clearScope slots.parkedIndex
@@ -602,8 +661,7 @@ def FeatureSlots.clear (slots : FeatureSlots) (owner : ScopeOccurrenceId → Opt
     heldMap := inside.foldl (fun held scope => eraseRange held (OccurrenceId.anchor scope) (·.scope == scope)) slots.heldMap
     multiInstanceMap := clearRuns owner slots.multiInstanceMap inside
     touchedBodies := slots.touchedBodies
-    compensation := { slots.compensation.dropScopes inside with
-      retained := slots.compensation.retained.filter (!children.contains ·.scope) }
-    instances := slots.instances.filter (!children.contains ·.root) }
+    compensation := (slots.compensation.dropScopes inside).dropRetainedIn nested
+    instances := nested.foldl (·.erase ·) slots.instances }
 
 end Kernel

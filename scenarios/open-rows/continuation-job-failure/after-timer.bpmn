@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_ContinuationJobTimer" targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:after-timer">
+  <process id="Process_ContinuationJobTimer" name="A Timer whose firing meets a gateway with no way out" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <intermediateCatchEvent id="Wait" name="Wait">
+      <timerEventDefinition id="Wait_Timer">
+        <timeDuration xsi:type="tFormalExpression">PT2S</timeDuration>
+      </timerEventDefinition>
+    </intermediateCatchEvent>
+    <exclusiveGateway id="Route" name="Route" gatewayDirection="Diverging" />
+    <endEvent id="RoutedLeft" name="Routed left" />
+    <endEvent id="RoutedRight" name="Routed right" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Wait" />
+    <sequenceFlow id="Flow_Waited" sourceRef="Wait" targetRef="Route" />
+    <sequenceFlow id="Flow_Left" sourceRef="Route" targetRef="RoutedLeft">
+      <conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_Right" sourceRef="Route" targetRef="RoutedRight">
+      <conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression>
+    </sequenceFlow>
+  </process>
+</definitions>

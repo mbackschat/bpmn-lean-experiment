@@ -7,6 +7,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.JsonValue;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import java.util.Objects;
 
@@ -190,13 +191,44 @@ public final class ScenarioProtocol {
     }
   }
 
-  public record OccurrenceId(String processInstanceId, String elementId, long activation) {
+  /** The counter an occurrence is numbered on; absent on the wire for the element's own counter. */
+  public enum ActivationRole implements ScenarioWireValue {
+    MULTI_INSTANCE_BODY("multiInstanceBody"),
+    JOB("job");
+
+    private final String wireValue;
+
+    ActivationRole(String wireValue) {
+      this.wireValue = wireValue;
+    }
+
+    @Override
+    @JsonValue
+    public String wireValue() {
+      return wireValue;
+    }
+
+    @JsonCreator
+    public static ActivationRole fromWireValue(String value) {
+      return ScenarioWireValue.parse(ActivationRole.class, value);
+    }
+  }
+
+  public record OccurrenceId(
+      String processInstanceId,
+      String elementId,
+      long activation,
+      @JsonInclude(JsonInclude.Include.NON_NULL) ActivationRole role) {
     public OccurrenceId {
       Objects.requireNonNull(processInstanceId, "processInstanceId");
       Objects.requireNonNull(elementId, "elementId");
       if (activation < 1 || activation > MAX_SAFE_WIRE_INTEGER) {
         throw new IllegalArgumentException("activation must be a positive safe wire integer");
       }
+    }
+
+    public OccurrenceId(String processInstanceId, String elementId, long activation) {
+      this(processInstanceId, elementId, activation, null);
     }
   }
 
@@ -582,9 +614,64 @@ public final class ScenarioProtocol {
     }
   }
 
-  public record IntegerValue(long value) implements VariableValue {
+  /**
+   * An Integer and the Java class its `carrier` names, which the engine stores and Java `equals` observes; null when it
+   * names none, which the engine receives as `Long` (CIB-CFG-0009). An observed Integer names none.
+   */
+  public record IntegerValue(long value, @JsonInclude(JsonInclude.Include.NON_NULL) IntegerCarrier carrier)
+      implements VariableValue {
     public IntegerValue {
-      ScenarioVariableValueProjection.requireInteger(value);
+      ScenarioVariableValueProjection.requireInteger(value, carrier);
+    }
+
+    public IntegerValue(long value) {
+      this(value, null);
+    }
+
+    /**
+     * The wire form, read as a tree member so that an explicit null class is refused as the kernel's `intClassOf`
+     * refuses it, while an absent one stays the one spelling of none.
+     */
+    @JsonCreator
+    static IntegerValue fromWire(@JsonProperty("value") long value, @JsonProperty("carrier") JsonNode carrier) {
+      if (carrier == null) {
+        return new IntegerValue(value, null);
+      }
+      if (!carrier.isTextual()) {
+        throw new IllegalArgumentException("integer carrier must be absent or a class name");
+      }
+      return new IntegerValue(value, IntegerCarrier.fromWireValue(carrier.textValue()));
+    }
+  }
+
+  /** The scenario schema's `integerCarrier`: the Java class of an Integer, each bounding its value to its range. */
+  public enum IntegerCarrier implements ScenarioWireValue {
+    INTEGER("integer", Integer.MAX_VALUE),
+    LONG("long", Long.MAX_VALUE),
+    SHORT("short", Short.MAX_VALUE);
+
+    private final String wireValue;
+    private final long maximum;
+
+    IntegerCarrier(String wireValue, long maximum) {
+      this.wireValue = wireValue;
+      this.maximum = maximum;
+    }
+
+    /** The largest value of the class; the wire's Integers are nonnegative, so the minimum is never reached. */
+    long maximum() {
+      return maximum;
+    }
+
+    @Override
+    @JsonValue
+    public String wireValue() {
+      return wireValue;
+    }
+
+    @JsonCreator
+    public static IntegerCarrier fromWireValue(String value) {
+      return ScenarioWireValue.parse(IntegerCarrier.class, value);
     }
   }
 
@@ -726,7 +813,8 @@ public final class ScenarioProtocol {
     @JsonSubTypes.Type(value = ConditionalDetail.class, name = "conditional"),
     @JsonSubTypes.Type(value = TimerDetail.class, name = "timer"),
     @JsonSubTypes.Type(value = EffectDetail.class, name = "effect"),
-    @JsonSubTypes.Type(value = IncidentDetail.class, name = "incident")
+    @JsonSubTypes.Type(value = IncidentDetail.class, name = "incident"),
+    @JsonSubTypes.Type(value = JobDetail.class, name = "job")
   })
   public sealed interface WaitDetail
       permits UserTaskDetail,
@@ -735,7 +823,8 @@ public final class ScenarioProtocol {
           ConditionalDetail,
           TimerDetail,
           EffectDetail,
-          IncidentDetail {
+          IncidentDetail,
+          JobDetail {
     InputKind input();
 
     /** The `kind` wire name, the last key of the canonical wait order. */
@@ -887,13 +976,52 @@ public final class ScenarioProtocol {
     }
   }
 
-  public record IncidentDetail(Effect effect, long generation, boolean cancellable)
+  /** The failed job an incident replaces: what its job wait publishes (`JobDetail`). */
+  public record IncidentJobSubject(JobPhase phase, String flow, long dueMs) {
+    public IncidentJobSubject {
+      requireJob(phase, flow, dueMs);
+    }
+  }
+
+  private static void requireJob(JobPhase phase, String flow, long dueMs) {
+    if (phase == null || (phase == JobPhase.BEFORE) != (flow == null) || flow != null && flow.isEmpty()) {
+      throw new IllegalArgumentException("a before job has no flow and an after job a non-empty one");
+    }
+    if (dueMs < 0 || dueMs > MAX_SAFE_WIRE_INTEGER) {
+      throw new IllegalArgumentException("dueMs must be a non-negative safe wire integer");
+    }
+  }
+
+  /** The Timer whose failed job an incident replaces: its due time and, for a cycle, its recurrence. */
+  public record IncidentTimerSubject(long deadlineMs, Recurrence recurrence) {}
+
+  /** An incident names its subject by exactly one member: the failed effect, the failed job or the failed Timer. */
+  public record IncidentDetail(
+      @JsonInclude(JsonInclude.Include.NON_NULL) Effect effect,
+      @JsonInclude(JsonInclude.Include.NON_NULL) IncidentJobSubject job,
+      @JsonInclude(JsonInclude.Include.NON_NULL) IncidentTimerSubject timer,
+      long generation,
+      boolean cancellable)
       implements WaitDetail {
     public IncidentDetail {
-      Objects.requireNonNull(effect, "effect");
+      if ((effect != null ? 1 : 0) + (job != null ? 1 : 0) + (timer != null ? 1 : 0) != 1) {
+        throw new IllegalArgumentException("an incident names exactly one subject");
+      }
       if (generation < 1) {
         throw new IllegalArgumentException("incident generation must be positive");
       }
+    }
+
+    public IncidentDetail(Effect effect, long generation, boolean cancellable) {
+      this(effect, null, null, generation, cancellable);
+    }
+
+    public IncidentDetail(IncidentJobSubject job, long generation, boolean cancellable) {
+      this(null, job, null, generation, cancellable);
+    }
+
+    public IncidentDetail(IncidentTimerSubject timer, long generation, boolean cancellable) {
+      this(null, null, timer, generation, cancellable);
     }
 
     @Override
@@ -904,6 +1032,49 @@ public final class ScenarioProtocol {
     @Override
     public String kindName() {
       return "incident";
+    }
+  }
+
+  /** Which side of its element a job stands on: in place of an arrival (`asyncBefore`) or after its completion. */
+  public enum JobPhase implements ScenarioWireValue {
+    BEFORE("before"),
+    AFTER("after");
+
+    private final String wireValue;
+
+    JobPhase(String wireValue) {
+      this.wireValue = wireValue;
+    }
+
+    @Override
+    @JsonValue
+    public String wireValue() {
+      return wireValue;
+    }
+
+    @JsonCreator
+    public static JobPhase fromWireValue(String value) {
+      return ScenarioWireValue.parse(JobPhase.class, value);
+    }
+  }
+
+  /**
+   * An asynchronous continuation's job, run by a `timerFire`: its side, an `asyncAfter` job's flow and its due time. A
+   * `before` job has no flow, as CIB keeps none for it (`MessageJobDeclaration.java:74-81`).
+   */
+  public record JobDetail(JobPhase phase, String flow, long dueMs) implements WaitDetail {
+    public JobDetail {
+      requireJob(phase, flow, dueMs);
+    }
+
+    @Override
+    public InputKind input() {
+      return InputKind.TIMER_FIRE;
+    }
+
+    @Override
+    public String kindName() {
+      return "job";
     }
   }
 

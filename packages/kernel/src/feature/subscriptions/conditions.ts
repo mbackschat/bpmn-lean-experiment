@@ -358,7 +358,8 @@ function depth(state: State, item: OpenItem): number {
 /**
  * Lean's `candidateKeys`: the keys of the open items of each element whose Conditional trigger passes `write`, keyed
  * within the write's scope occurrence (one key range of the element index per such element, DC21), with those of the
- * items attached to the occurrence that owns it, whose home scope it may be (`homeScope`), each once, in key order.
+ * items attached to the occurrence that owns it, whose home scope it may be (`homeScope`), each once, in key order. The
+ * fold visits one entry per element that holds an open item, bounded by the program's elements, not by the items.
  */
 function candidateKeys(ctx: Ctx, state: State, write: WriteEvent): ItemKey[] {
   const add = (keys: OrderedMap<ItemKey, true>, key: ItemKey): OrderedMap<ItemKey, true> =>

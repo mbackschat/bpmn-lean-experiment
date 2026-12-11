@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "output-mapping-fanout-late-invalid-output",
-    "sha256": "15640b3a7cbb7cf2c2bd03e76f3a6daf82eabcd7ef7951892b24cf7366918bf6"
+    "sha256": "284bd93929d1e9aaedbed57e3d9ef33216647dff2b35a46d59ed8f970c52980d"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "c18c7b8e99dfdfec51bec3638d08557809192bd7d9d033333713ebd46374f503"
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -46,6 +46,34 @@
             }
           }
         ]
+      },
+      {
+        "afterCommandId": "result-compute-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "seed",
+            "value": {
+              "kind": "string",
+              "value": "s0"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "result-compute-run-3",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "seed",
+            "value": {
+              "kind": "string",
+              "value": "s0"
+            }
+          }
+        ]
       }
     ],
     "taskQueries": [
@@ -56,6 +84,14 @@
       {
         "afterCommandId": "result-compute",
         "tasks": []
+      },
+      {
+        "afterCommandId": "result-compute-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "result-compute-run-3",
+        "tasks": []
       }
     ],
     "timerJobs": [
@@ -65,6 +101,14 @@
       },
       {
         "afterCommandId": "result-compute",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "result-compute-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "result-compute-run-3",
         "jobs": []
       }
     ],
@@ -96,6 +140,104 @@
             "dueDatePresent": false
           }
         ]
+      },
+      {
+        "afterCommandId": "result-compute-run-2",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Compute",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "result-compute-run-3",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Compute",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false
+          }
+        ]
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Compute",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "result-compute",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Compute",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "result-compute-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Compute",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "result-compute-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Compute",
+            "incident": {
+              "publicIncidentId": "51",
+              "type": "failedJob",
+              "configurationJobId": "12",
+              "processInstanceId": "5",
+              "elementId": "ServiceTask_Compute",
+              "causeIncidentId": "51",
+              "rootCauseIncidentId": "51"
+            }
+          }
+        ]
       }
     ],
     "historicProcessStates": [
@@ -106,9 +248,42 @@
       {
         "afterCommandId": "result-compute",
         "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "result-compute-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "result-compute-run-3",
+        "state": "ACTIVE"
       }
     ],
-    "effectExecutions": []
+    "effectExecutions": [
+      {
+        "afterCommandId": "result-compute",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 1,
+        "mutations": 1,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "result-compute-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "result-compute-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
+      }
+    ]
   },
   "projection": {
     "id": "canonical-scenario-result"
@@ -116,7 +291,7 @@
   "result": {
     "outcome": {
       "kind": "semantic",
-      "outcome": "rolledBack"
+      "outcome": "committed"
     },
     "trace": [
       {
@@ -165,7 +340,7 @@
       {
         "kind": "command",
         "commandId": "result-compute",
-        "outcome": "rolledBack"
+        "outcome": "committed"
       },
       {
         "kind": "state",
@@ -198,6 +373,88 @@
               "send": null
             },
             "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "result-compute-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "seed",
+            "value": {
+              "kind": "string",
+              "value": "s0"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "ServiceTask_Compute",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "result-compute-run-3",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "seed",
+            "value": {
+              "kind": "string",
+              "value": "s0"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "ServiceTask_Compute",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "incident",
+              "effect": {
+                "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+                "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+                "arguments": [],
+                "failures": 1,
+                "send": null
+              },
+              "generation": 1,
+              "cancellable": true
+            },
+            "input": "command"
           }
         ]
       }

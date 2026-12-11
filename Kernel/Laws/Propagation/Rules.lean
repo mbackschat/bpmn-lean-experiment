@@ -167,7 +167,7 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   compensate : ∀ state occurrence scope activity trigger leave, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → BegunFrom inv state occurrence → (∀ selected, leave = .flows selected → selected = []) →
     trigger = { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element,
-                activation := occurrence.activation } →
+                activation := occurrence.activation, role := .element } →
     inv (state.signal (.compensate scope activity trigger none (some (.complete occurrence.id leave))))
   /-- A Terminate End's clearing of its scope occurrence, keeping its own begun occurrence. -/
   terminate : ∀ le state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
@@ -270,7 +270,7 @@ def CancelTaken (ctx : Ctx) (origin : Origin) (passed after : State) : Prop :=
     ∃ rolledBack terminating, (∃ entry ∈ passed.scopes, entry.id = rolledBack) ∧
       (terminating = passed ∨ ∃ activity, occurrence.occurrence = some activity ∧ terminating = passed.disarm activity) ∧
       after = (terminating.clearInside ctx.positionLe rolledBack).signal (.compensate rolledBack none
-        { processInstanceId := passed.instanceOf origin.scope, element := origin.element, activation := origin.activation }
+        { processInstanceId := passed.instanceOf origin.scope, element := origin.element, activation := origin.activation, role := .element }
         occurrence.occurrence (some (.occur boundary.id parent (.flows boundary.outgoing))))
 
 /-- `after` holds `before`'s queued signals followed only by signals `allowed` admits. -/
@@ -332,7 +332,7 @@ theorem boundaryFire_keeps {program : Program} {inv : State → Prop} (ops : Pro
         exact ⟨ops.cancel _ _ holds, ops.signalOccurrences _ _, anchored.weaken holds
           (Laws.State.signal_grows _ _)
           (fun _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).1] at inside)
-          (fun _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).2] at inside)⟩
+          (fun _ _ inside => by rwa [Option.elim_some, (ops.signalFrame _ _).2] at inside)⟩
     · exact ⟨holds, rfl, anchored⟩
   exact ⟨ops.occur _ _ _ _ _ _ interrupted.1 bounded
       (.inl ⟨interrupted.2.2, fun _ same flow inside => by cases same; exact listed flow inside⟩),

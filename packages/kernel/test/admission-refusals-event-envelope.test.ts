@@ -62,7 +62,16 @@ const rows: Row[] = [
     control: eventGatewayWith({}),
   },
   { code: "job.exclusive", description: "a start Event declaring camunda:exclusive", mutate: startWith({ exclusive: false }), control: startWith({}) },
-  { code: "job.retryCycle", description: "an End Event with a camunda:failedJobRetryTimeCycle", mutate: endWith({ retryCycles: ["R3/PT1M"] }), control: endWith({}) },
+  {
+    code: "job.priority", description: "a Gateway with a camunda:jobPriority, which the kernel does not evaluate",
+    mutate: gatewayWith({ priorities: { job: { literal: { value: "1" } }, task: null } }), control: gatewayWith({}),
+  },
+  {
+    code: "job.retryCycle", description: "an End Event whose camunda:failedJobRetryTimeCycle repeats a calendar period",
+    mutate: endWith({ retryCycles: ["R3/P1M"] }), control: endWith({ retryCycles: ["R3/PT1M"] }),
+  },
+  // A process-level start's job is no job the kernel fails, so no cycle of it is read.
+  { code: "job.retryCycle", description: "a process-level start Event with a camunda:failedJobRetryTimeCycle", mutate: startWith({ retryCycles: ["R3/PT1M"] }), control: startWith({ retryCycles: [""] }) },
   {
     code: "job.retryCycleRepeated",
     description: "a Gateway with two camunda:failedJobRetryTimeCycle elements",

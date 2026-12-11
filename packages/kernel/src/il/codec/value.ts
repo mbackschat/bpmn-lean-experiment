@@ -4,7 +4,10 @@
  * and a `Value` in the scenario contract's `variableValue` form. Part of `il/codec.ts`, which re-exports what other
  * modules read.
  */
-import { ValueTag, assertNever, compareStrings, type Value } from "../types.js";
+import {
+  IntClass, NullTypeTag, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, nullValue, valueNullType,
+  type NullType, type Value,
+} from "../types.js";
 import type { Binding } from "../../state.js";
 
 export type JsonValue =
@@ -292,13 +295,80 @@ export function mapDecoded<A, B>(decoded: Decoded<A>, wrap: (value: A) => B): De
   return decoded.ok ? accept(wrap(decoded.value)) : decoded;
 }
 
+/**
+ * An Integer's optional `carrier` member (`Codec.intClassOf`): absent is `Unknown`, and `Unknown` itself has no name,
+ * so the wire spells each class one way.
+ */
+function intClassOf(json: unknown): Decoded<IntClass> {
+  const named = (json as Record<string, unknown>)["carrier"];
+  if (named === undefined) return accept(IntClass.Unknown);
+  const name = string.decode(named);
+  if (!name.ok) return name;
+  const carrier = intClasses(name.value);
+  return carrier === undefined ? refuseDecoding(`unknown integer carrier ${name.value}`) : accept(carrier);
+}
+
+const intClasses = kindTable<Exclude<IntClass, IntClass.Unknown>, IntClass>({
+  [IntClass.Integer]: IntClass.Integer,
+  [IntClass.Long]: IntClass.Long,
+  [IntClass.Short]: IntClass.Short,
+});
+
+/**
+ * A null's optional `type` member and, for an Integer type, its optional `carrier` (`Codec.nullTypeOf`): absent is the
+ * untyped null. A member the type does not take is refused by strict decoding, which re-encodes the value.
+ */
+function nullTypeOf(json: unknown): Decoded<NullType> {
+  const named = (json as Record<string, unknown>)["type"];
+  if (named === undefined) return accept<NullType>({ tag: NullTypeTag.Untyped });
+  const name = string.decode(named);
+  if (!name.ok) return name;
+  const decode = nullTypes(name.value);
+  return decode === undefined ? refuseDecoding(`unknown null type ${name.value}`) : decode(json);
+}
+
+const nullTypes = kindTable<"boolean" | "integer" | "double" | "string" | "date", (json: unknown) => Decoded<NullType>>({
+  boolean: () => accept<NullType>({ tag: NullTypeTag.Boolean }),
+  integer: (json) => mapDecoded(intClassOf(json), (carrier): NullType => ({ tag: NullTypeTag.Int, carrier })),
+  double: () => accept<NullType>({ tag: NullTypeTag.Double }),
+  string: () => accept<NullType>({ tag: NullTypeTag.String }),
+  date: () => accept<NullType>({ tag: NullTypeTag.Date }),
+});
+
+/** The members a typed null adds: `type`, then an Integer type's `carrier` (`Codec.nullTypeMembers`). */
+function nullTypeMembers(type: NullType): Readonly<Record<string, JsonValue>> {
+  switch (type.tag) {
+    case NullTypeTag.Untyped: return {};
+    case NullTypeTag.Boolean: return { type: "boolean" };
+    case NullTypeTag.Int: {
+      const carrier = intClassWireName(type.carrier);
+      return carrier === null ? { type: "integer" } : { carrier, type: "integer" };
+    }
+    case NullTypeTag.Double: return { type: "double" };
+    case NullTypeTag.String: return { type: "string" };
+    case NullTypeTag.Date: return { type: "date" };
+  }
+  return assertNever(type);
+}
+
 const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new Map<
   string,
   (json: unknown) => Decoded<Value>
 >([
-  ["null", () => accept<Value>({ tag: ValueTag.Null })],
+  ["null", (json) => mapDecoded(nullTypeOf(json), (type): Value => nullValue(type))],
   ["boolean", (json) => mapDecoded(bool.decode(objValD(json, "value")), (value) => ({ tag: ValueTag.Bool, value }))],
-  ["integer", (json) => mapDecoded(int.decode(objValD(json, "value")), (value) => ({ tag: ValueTag.Int, value }))],
+  [
+    "integer",
+    (json) => {
+      const value = int.decode(objValD(json, "value"));
+      if (!value.ok) return value;
+      const carrier = intClassOf(json);
+      if (!carrier.ok) return carrier;
+      return intClassInRange(carrier.value, value.value)
+        ? accept<Value>(intValue(value.value, carrier.value))
+        : refuseDecoding(`integer ${value.value} outside its carrier's range`);
+    },
+  ],
   [
     "decimal",
     (json) => {
@@ -360,11 +430,13 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
 function valueToJson(value: Value): JsonValue {
   switch (value.tag) {
     case ValueTag.Null:
-      return { kind: "null" };
+      return { kind: "null", ...nullTypeMembers(valueNullType(value)) };
     case ValueTag.Bool:
       return { kind: "boolean", value: value.value };
-    case ValueTag.Int:
-      return { kind: "integer", value: value.value };
+    case ValueTag.Int: {
+      const carrier = intClassWireName(carrierOf(value));
+      return carrier === null ? { kind: "integer", value: value.value } : { carrier, kind: "integer", value: value.value };
+    }
     case ValueTag.Decimal:
       return { kind: "decimal", coefficient: value.coefficient.toString(), scale: value.scale };
     case ValueTag.Double:

@@ -210,6 +210,7 @@
       ]
     },
     "occurrenceId": {
+      "description": "An occurrence's public identity. role names the counter that numbered it and is present only for a Multi-Instance body, which shares elementId and activation with its first instance; absent, the occurrence is numbered under its element's own counter.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -228,6 +229,12 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
+        },
+        "role": {
+          "enum": [
+            "multiInstanceBody",
+            "job"
+          ]
         }
       }
     },
@@ -290,6 +297,14 @@
         }
       ]
     },
+    "integerCarrier": {
+      "description": "The Java class of an Integer, absent when unknown.",
+      "enum": [
+        "integer",
+        "long",
+        "short"
+      ]
+    },
     "integerValue": {
       "type": "object",
       "additionalProperties": false,
@@ -305,8 +320,60 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "carrier": {
+          "$ref": "#/$defs/integerCarrier"
         }
-      }
+      },
+      "description": "An Integer. `carrier` names its Java class (Integer, Long or Short), which CIB keeps and Java `equals` observes; absent, the class is unknown (Kernel.IntClass). An Integer or Short carrier bounds the value to Java's int or short range.",
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "carrier": {
+                "const": "integer"
+              }
+            },
+            "required": [
+              "carrier"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "carrier": {
+                "const": "short"
+              }
+            },
+            "required": [
+              "carrier"
+            ]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            }
+          }
+        }
+      ]
     },
     "booleanValue": {
       "type": "object",
@@ -333,6 +400,32 @@
       "properties": {
         "kind": {
           "const": "null"
+        },
+        "type": {
+          "enum": [
+            "boolean",
+            "integer",
+            "double",
+            "string",
+            "date"
+          ]
+        },
+        "carrier": {
+          "$ref": "#/$defs/integerCarrier"
+        }
+      },
+      "description": "A null. `type` names the kind of a typed null (CIB's typed value holding null, such as an empty `long` form field), with an Integer type's optional `carrier`; absent, the null is untyped. The kernel admits no typed null as input yet (value-outside-domain).",
+      "dependentSchemas": {
+        "carrier": {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "integer"
+            }
+          }
         }
       }
     },
@@ -740,7 +833,6 @@
       "required": [
         "kind",
         "commandId",
-        "occurrence",
         "action"
       ],
       "properties": {
@@ -752,6 +844,9 @@
         },
         "occurrence": {
           "$ref": "#/$defs/occurrenceId"
+        },
+        "processInstanceId": {
+          "$ref": "#/$defs/nonEmptyString"
         },
         "action": {
           "$ref": "#/$defs/commandAction"
@@ -765,7 +860,30 @@
         "issuer": {
           "$ref": "#/$defs/issuer"
         }
-      }
+      },
+      "description": "A command addresses an occurrence by its public identity or a process instance by its identifier, exactly one; only a variable command acts on a process instance, which the kernel refuses as unsupported `variable-subject-instance` until its stage (H3).",
+      "oneOf": [
+        {
+          "properties": {
+            "occurrence": {
+              "$ref": "#/$defs/occurrenceId"
+            }
+          },
+          "required": [
+            "occurrence"
+          ]
+        },
+        {
+          "properties": {
+            "processInstanceId": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          },
+          "required": [
+            "processInstanceId"
+          ]
+        }
+      ]
     },
     "commandAction": {
       "oneOf": [
@@ -836,6 +954,10 @@
             },
             "values": {
               "$ref": "#/$defs/bindings"
+            },
+            "local": {
+              "description": "CIB's `set`/`removeVariablesLocal`: the occurrence's own scope occurrence, never the search outward; the kernel refuses it as unsupported (`variable-local` until H3, `variable-local-without-scope` for an occurrence that owns no scope occurrence, CIB-LIM-0099).",
+              "type": "boolean"
             }
           }
         },
@@ -855,6 +977,79 @@
               "items": {
                 "$ref": "#/$defs/nonEmptyString"
               }
+            },
+            "local": {
+              "description": "CIB's `set`/`removeVariablesLocal`: the occurrence's own scope occurrence, never the search outward; the kernel refuses it as unsupported (`variable-local` until H3, `variable-local-without-scope` for an occurrence that owns no scope occurrence, CIB-LIM-0099).",
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.handleBpmnError` on a User Task: its variables set on the task's execution, then the Error thrown from it; the kernel refuses it as unsupported `user-task-raise-error` until its stage (H3).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "code"
+          ],
+          "properties": {
+            "kind": {
+              "const": "raiseError"
+            },
+            "code": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "message": {
+              "type": "string"
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
+            }
+          }
+        },
+        {
+          "description": "CIB's `TaskService.handleEscalation` on a User Task: its variables set on the task's execution, then the Escalation thrown from it; the kernel refuses it as unsupported `user-task-raise-escalation` until its stage (H3).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "code"
+          ],
+          "properties": {
+            "kind": {
+              "const": "raiseEscalation"
+            },
+            "code": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "variables": {
+              "$ref": "#/$defs/bindings"
+            }
+          }
+        },
+        {
+          "description": "CIB's `RuntimeService.suspendProcessInstanceById` or `ManagementService.suspendJobById`, addressed to a process instance or to a job's occurrence; the kernel refuses it as unsupported (`suspension-instance`, `suspension-job`) until the owner scopes suspension's behaviour, and a job no open item holds as rejected `unknown-job`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "suspend"
+            }
+          }
+        },
+        {
+          "description": "CIB's `RuntimeService.activateProcessInstanceById` or `ManagementService.activateJobById`, addressed to a process instance or to a job's occurrence; the kernel refuses it as unsupported (`suspension-instance`, `suspension-job`) until the owner scopes suspension's behaviour, and a job no open item holds as rejected `unknown-job`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "activate"
             }
           }
         }
@@ -894,6 +1089,14 @@
         "variables": {
           "$ref": "#/$defs/bindings",
           "description": "Variables the delivery carries beside its payload; the kernel installs them under a profile that selects DeliveryVariables.installs and otherwise rejects a non-empty list as delivery-variables-not-admitted."
+        },
+        "localVariables": {
+          "$ref": "#/$defs/bindings",
+          "description": "Variables a Message delivery sets on the receiving execution itself (CIB's setVariablesLocal); refused as delivery-variables-local until H3, and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
+        },
+        "triggeredScopeVariables": {
+          "$ref": "#/$defs/bindings",
+          "description": "Variables a Message delivery sets on the scope its firing triggers (CIB's setVariablesToTriggeredScope); refused as delivery-variables-triggered-scope until H3, and rejected as delivery-variables-not-admitted on a Signal or where the profile installs no delivered variables."
         },
         "at": {
           "$ref": "#/$defs/logicalTime"

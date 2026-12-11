@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, ButtonVariant, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 
-import { HostLimitUnit, hostRestrictions } from "../../../../model-corpus/host-restrictions.ts";
+import { HostLimitUnit, HostRestrictionKind, hostRestrictions } from "../../../../model-corpus/host-restrictions.ts";
 import type { HostLimit } from "../../../../model-corpus/host-restrictions.ts";
 import {
   BpmnCapabilitySupport,
@@ -169,29 +169,19 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
       <InlineDisclosure title="Hosted engine restrictions">
         <section className={styles.families} aria-label="Hosted engine restriction overview">
           <p>The kernel executes these, but the hosted engine refuses them with a stable host code. It runs each process instance as a chain of Temporal Workflow Runs whose capacity limits a large or busy instance can meet. An open issue tracks each restriction.</p>
-          <div className={`${styles.tableOwner} ${styles.hostTable}`}>
-            <table>
-              <caption>Hosted engine — restrictions and limits</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Code</th>
-                  <th scope="col">What it refuses</th>
-                  <th scope="col">Limit</th>
-                  <th scope="col">Tracked in</th>
-                </tr>
-              </thead>
-              <tbody>
-                {hostRestrictions.map((restriction) => (
-                  <tr key={restriction.code} data-host-restriction-code={restriction.code}>
-                    <th scope="row" data-label="Code"><code>{restriction.code}</code></th>
-                    <td data-label="What it refuses">{restriction.restriction}</td>
-                    <td data-label="Limit">{limitLabel(restriction.limit)}</td>
-                    <td data-label="Tracked in">{`Issue #${String(restriction.issue)}`}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <HostRestrictionTable kind={HostRestrictionKind.Restriction} caption="Hosted engine — restrictions and limits" />
+        </section>
+        <section className={styles.families} aria-label="Hosted engine caller errors">
+          <p>The hosted engine also refuses a request that contradicts what it already holds. These are errors in the request, not limits on what a process may do, so no issue tracks them: correcting the request resolves them.</p>
+          <HostRestrictionTable kind={HostRestrictionKind.CallerError} caption="Hosted engine — errors in a request" />
+        </section>
+        <section className={styles.families} aria-label="Hosted engine configuration refusals">
+          <p>The hosted engine refuses a process that needs a capability its operator configured the Workers not to serve. No issue tracks these: the operator configures the Workers to serve the capability, or the process runs where they do.</p>
+          <HostRestrictionTable kind={HostRestrictionKind.Configuration} caption="Hosted engine — capabilities not configured" />
+        </section>
+        <section className={styles.families} aria-label="Hosted engine transient refusals">
+          <p>These refusals end on their own as a population works through what it holds, so no issue tracks them: retry the request as you would retry a transport failure.</p>
+          <HostRestrictionTable kind={HostRestrictionKind.Transient} caption="Hosted engine — refusals that end on their own" />
         </section>
       </InlineDisclosure>
       <InlineDisclosure title="Outside the Practical CIB7 target">
@@ -255,11 +245,44 @@ function reachLabel(reach: OutsideTargetReachValue): string {
   }
 }
 
+/** The hosted engine's rows of one kind: a restriction with its limit and issue, a transient refusal with its limit. */
+function HostRestrictionTable({ kind, caption }: { kind: HostRestrictionKind; caption: string }) {
+  const tracked = kind === HostRestrictionKind.Restriction;
+  const limited = kind === HostRestrictionKind.Restriction || kind === HostRestrictionKind.Transient;
+  const tableClass = tracked ? styles.hostTable : limited ? styles.hostTransientTable : styles.hostCallerTable;
+  return (
+    <div className={`${styles.tableOwner} ${tableClass}`}>
+      <table>
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Code</th>
+            <th scope="col">What it refuses</th>
+            {limited ? <th scope="col">Limit</th> : null}
+            {tracked ? <th scope="col">Tracked in</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {hostRestrictions.filter((restriction) => restriction.kind === kind).map((restriction) => (
+            <tr key={restriction.code} data-host-restriction-code={restriction.code} data-host-restriction-kind={restriction.kind}>
+              <th scope="row" data-label="Code"><code>{restriction.code}</code></th>
+              <td data-label="What it refuses">{restriction.restriction}</td>
+              {limited ? <td data-label="Limit">{limitLabel(restriction.limit)}</td> : null}
+              {restriction.issue === null ? null : <td data-label="Tracked in">{`Issue #${String(restriction.issue)}`}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function limitLabel(limit: HostLimit | null): string {
   if (limit === null) return "No numeric limit";
   switch (limit.unit) {
     case HostLimitUnit.Bytes:
-      return `${String(limit.value / 1_024)} KiB`;
+      // A column-width limit such as 255 bytes is no whole number of KiB.
+      return limit.value % 1_024 === 0 ? `${String(limit.value / 1_024)} KiB` : `${limit.value.toLocaleString("en-US")} bytes`;
     case HostLimitUnit.Count:
       return limit.value.toLocaleString("en-US");
   }

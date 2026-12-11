@@ -1,0 +1,92 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-after-timer",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "continuation-job-timer",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/after-timer.bpmn",
+    "sha256": "32220c14e1007debd499ac4aecf3613d7cfb33dc57a21ddf7f163fa63fb9ab97",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Wait_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-wait-1",
+      "occurrence": {
+        "processInstanceId": "Wait_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "logicalTimeMs": 2000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-wait-2",
+      "occurrence": {
+        "processInstanceId": "Wait_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "logicalTimeMs": 2000
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-wait-3",
+      "occurrence": {
+        "processInstanceId": "Wait_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "logicalTimeMs": 2000
+    },
+    {
+      "kind": "command",
+      "commandId": "retry-wait",
+      "occurrence": {
+        "processInstanceId": "Wait_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "action": {
+        "kind": "retryIncident",
+        "generation": 1
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "fire-wait-4",
+      "occurrence": {
+        "processInstanceId": "Wait_1",
+        "elementId": "Wait",
+        "activation": 1
+      },
+      "logicalTimeMs": 2000
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.6",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/TimerEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/JobEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/FailedJobListener.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/SetJobRetriesCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ExclusiveGatewayActivityBehavior.java"
+    ]
+  }
+}

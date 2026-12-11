@@ -47,6 +47,8 @@ class Table {
 }
 
 const int = (value: number): Value => ({ kind: "integer", value });
+/** An Integer of a named Java class: an input naming it, or a result keeping the class the evaluation computed. */
+const classed = (value: number, carrier: string): Value => ({ kind: "integer", value, carrier });
 const str = (value: string): Value => ({ kind: "string", value });
 const bool = (value: boolean): Value => ({ kind: "boolean", value });
 const nil: Value = { kind: "null" };
@@ -66,6 +68,8 @@ const context: [string, Value][] = [
   ["nothing", nil], ["flag", bool(true)], ["price", decimal(15n, 1)], ["numbers", list(int(3), int(5))],
   ["texts", list(str("x"), str("y"))], ["order", map(["id", str("A-1")], ["lines", list(map(["sku", str("S")]))])],
   ["emoji", str("a\u{1F600}b")], ["big", int(9007199254740991)],
+  ["longs", list(classed(3, "long"), classed(5, "long"))], ["ints", list(classed(3, "integer"))], ["shorts", list(classed(3, "short"))],
+  ["mixed", list(classed(3, "long"), int(5))], ["longMap", map(["k", classed(3, "long")])],
 ];
 
 const rows: readonly Row[] = [
@@ -73,14 +77,14 @@ const rows: readonly Row[] = [
   { name: "text alone", build: (t) => t.text("hello"), expect: { value: str("hello") } },
   { name: "composite renders each part as text", build: (t) => t.composite(t.text("n="), t.id("a"), t.text("/"), t.nil()), expect: { value: str("n=7/") } },
   { name: "composite renders a Decimal by BigDecimal.toString", build: (t) => t.composite(t.text(""), t.id("price")), expect: { value: str("1.5") } },
-  { name: "integer literal", build: (t) => t.int("42"), expect: { value: int(42) } },
+  { name: "integer literal", build: (t) => t.int("42"), expect: { value: classed(42, "long") } },
   { name: "floating literal is refused", build: (t) => t.float("1.5"), expect: { unsupported: "expression.juel.floatLiteral" } },
   { name: "malformed integer lexeme", build: (t) => t.int("9223372036854775808"), expect: { unsupported: "expression.juel.malformed" } },
   // Arithmetic (NumberOperations; EL §1.7)
-  { name: "Integer arithmetic and precedence", build: (t) => t.bin("add", t.id("a"), t.bin("mul", t.id("b"), t.int("2"))), expect: { value: int(13) } },
-  { name: "numeric text in arithmetic", build: (t) => t.bin("add", t.id("s"), t.int("1")), expect: { value: int(8) } },
-  { name: "both null add to zero", build: (t) => t.bin("add", t.nil(), t.nil()), expect: { value: int(0) } },
-  { name: "null as zero", build: (t) => t.bin("add", t.id("nothing"), t.int("1")), expect: { value: int(1) } },
+  { name: "Integer arithmetic and precedence", build: (t) => t.bin("add", t.id("a"), t.bin("mul", t.id("b"), t.int("2"))), expect: { value: classed(13, "long") } },
+  { name: "numeric text in arithmetic", build: (t) => t.bin("add", t.id("s"), t.int("1")), expect: { value: classed(8, "long") } },
+  { name: "both null add to zero", build: (t) => t.bin("add", t.nil(), t.nil()), expect: { value: classed(0, "long") } },
+  { name: "null as zero", build: (t) => t.bin("add", t.id("nothing"), t.int("1")), expect: { value: classed(1, "long") } },
   { name: "text with e that is no Double fails", build: (t) => t.bin("add", t.str("hello"), t.int("1")), expect: { failure: "juel.error" } },
   { name: "text that is a Double is unsupported", build: (t) => t.bin("gt", t.bin("add", t.str("1.5"), t.int("1")), t.int("2")), expect: { unsupported: "juel.double" } },
   // `Double.valueOf` takes a type suffix only after a numeral, never after NaN or Infinity (`FloatingDecimal.readJavaFormatString`)
@@ -122,7 +126,7 @@ const rows: readonly Row[] = [
   { name: "Integer as a Boolean fails", build: (t) => t.un("not", t.id("a")), expect: { failure: "juel.error" } },
   { name: "empty of an empty String", build: (t) => t.un("empty", t.id("blank")), expect: { value: bool(true) } },
   { name: "empty of a missing name fails", build: (t) => t.un("empty", t.id("missing")), expect: { failure: "unknown-variable" } },
-  { name: "choice evaluates one branch", build: (t) => t.choice(t.id("flag"), t.int("1"), t.id("missing")), expect: { value: int(1) } },
+  { name: "choice evaluates one branch", build: (t) => t.choice(t.id("flag"), t.int("1"), t.id("missing")), expect: { value: classed(1, "long") } },
   // Identifiers and property access (AstIdentifier, AstProperty; EL §1.6)
   { name: "missing name fails as unknown-variable", build: (t) => t.id("missing"), expect: { failure: "unknown-variable" } },
   { name: "Map key by dot", build: (t) => t.dot(t.id("order"), "id"), expect: { value: str("A-1") } },
@@ -136,7 +140,7 @@ const rows: readonly Row[] = [
   { name: "String bean property is unsupported", build: (t) => t.at(t.id("word"), t.str("empty")), expect: { unsupported: "juel.beanProperty" } },
   { name: "Map with a non-String key", build: (t) => t.at(t.id("order"), t.int("1")), expect: { unsupported: "juel.indexType" } },
   // Methods (AstMethod; the closed list)
-  { name: "length counts UTF-16 units", build: (t) => t.call(t.id("emoji"), "length"), expect: { value: int(4) } },
+  { name: "length counts UTF-16 units", build: (t) => t.call(t.id("emoji"), "length"), expect: { value: classed(4, "integer") } },
   { name: "substring inside a surrogate pair", build: (t) => t.call(t.id("emoji"), "substring", t.int("2")), expect: { unsupported: "juel.surrogateSplit" } },
   { name: "substring out of range fails", build: (t) => t.call(t.id("word"), "substring", t.int("2"), t.int("9")), expect: { failure: "juel.error" } },
   { name: "multi-character replace", build: (t) => t.call(t.id("word"), "replace", t.str("bc"), t.str("xyz")), expect: { value: str("axyz") } },
@@ -144,21 +148,33 @@ const rows: readonly Row[] = [
   { name: "trim strips controls and spaces", build: (t) => t.call(t.str("\t a \u0001"), "trim"), expect: { value: str("a") } },
   { name: "ASCII upper case", build: (t) => t.call(t.id("word"), "toUpperCase"), expect: { value: str("ABC") } },
   { name: "non-ASCII case mapping is unsupported", build: (t) => t.call(t.str("é"), "toUpperCase"), expect: { unsupported: "juel.nonAsciiText" } },
-  { name: "indexOf on a String", build: (t) => t.call(t.id("word"), "indexOf", t.str("c")), expect: { value: int(2) } },
+  { name: "indexOf on a String", build: (t) => t.call(t.id("word"), "indexOf", t.str("c")), expect: { value: classed(2, "integer") } },
   { name: "String length equals a Long literal", build: (t) => t.bin("eq", t.call(t.id("word"), "length"), t.int("3")), expect: { value: bool(true) } },
   { name: "List contains of an Integer-class value", build: (t) => t.call(t.id("numbers"), "contains", t.call(t.id("word"), "length")), expect: { unsupported: "juel.integerCarrier" } },
   { name: "List contains of a String", build: (t) => t.call(t.id("texts"), "contains", t.str("y")), expect: { value: bool(true) } },
   { name: "List contains of an unequal Integer", build: (t) => t.call(t.id("numbers"), "contains", t.int("4")), expect: { value: bool(false) } },
   { name: "List get out of range fails", build: (t) => t.call(t.id("texts"), "get", t.int("2")), expect: { failure: "juel.error" } },
-  // Every Java `equals` the evaluator makes has a context value on one side, whose Integers have no class.
+  // Every Java `equals` the evaluator makes has a context value on one side; these Integers' inputs name no class.
   { name: "List indexOf of an unequal Integer", build: (t) => t.bin("lt", t.call(t.id("numbers"), "indexOf", t.int("4")), t.int("0")), expect: { value: bool(true) } },
   { name: "List indexOf of an equal Long literal", build: (t) => t.call(t.id("numbers"), "indexOf", t.int("3")), expect: { unsupported: "juel.integerCarrier" } },
+  // An Integer whose input named its class decides `equals` against a known class (CIB-LIM-0010's retained witnesses).
+  { name: "List contains of an Integer-class value among Longs", build: (t) => t.call(t.id("longs"), "contains", t.call(t.id("word"), "length")), expect: { value: bool(false) } },
+  { name: "List indexOf of an equal Long literal among Longs", build: (t) => t.call(t.id("longs"), "indexOf", t.int("3")), expect: { value: classed(0, "integer") } },
+  { name: "List equals a List of Longs", build: (t) => t.call(t.id("longs"), "equals", t.id("longs")), expect: { value: bool(true) } },
+  { name: "Lists of Longs compare equal", build: (t) => t.bin("eq", t.id("longs"), t.id("longs")), expect: { value: bool(true) } },
+  { name: "Map containsValue of an equal Long literal", build: (t) => t.call(t.id("longMap"), "containsValue", t.int("3")), expect: { value: bool(true) } },
+  { name: "Map equals a Map of Longs", build: (t) => t.call(t.id("longMap"), "equals", t.id("longMap")), expect: { value: bool(true) } },
+  { name: "List contains of a Long literal among Integers", build: (t) => t.call(t.id("ints"), "contains", t.int("3")), expect: { value: bool(false) } },
+  { name: "List indexOf of an Integer-class value among Integers", build: (t) => t.call(t.id("ints"), "indexOf", t.call(t.id("word"), "length")), expect: { value: classed(0, "integer") } },
+  { name: "List contains of a Long literal among Shorts", build: (t) => t.call(t.id("shorts"), "contains", t.int("3")), expect: { value: bool(false) } },
+  { name: "an equal Integer of unknown class leaves contains undecided", build: (t) => t.call(t.id("mixed"), "contains", t.int("5")), expect: { unsupported: "juel.integerCarrier" } },
+  { name: "a List of Longs against one of unknown class stays undecided", build: (t) => t.call(t.id("longs"), "equals", t.id("numbers")), expect: { unsupported: "juel.integerCarrier" } },
   { name: "List equals an equal List of Strings", build: (t) => t.call(t.id("texts"), "equals", t.id("texts")), expect: { value: bool(true) } },
   { name: "List equals a List of Integers of unknown class", build: (t) => t.call(t.id("numbers"), "equals", t.id("numbers")), expect: { unsupported: "juel.integerCarrier" } },
   { name: "Map equals a List", build: (t) => t.call(t.id("order"), "equals", t.id("texts")), expect: { value: bool(false) } },
   { name: "Map containsValue of a String", build: (t) => t.call(t.id("order"), "containsValue", t.str("A-1")), expect: { value: bool(true) } },
   { name: "Map get and containsKey", build: (t) => t.bin("and", t.call(t.id("order"), "containsKey", t.str("id")), t.bin("eq", t.call(t.id("order"), "get", t.str("id")), t.str("A-1"))), expect: { value: bool(true) } },
-  { name: "size is on Lists and Maps", build: (t) => t.call(t.id("order"), "size"), expect: { value: int(2) } },
+  { name: "size is on Lists and Maps", build: (t) => t.call(t.id("order"), "size"), expect: { value: classed(2, "integer") } },
   { name: "method on a null receiver fails", build: (t) => t.call(t.id("nothing"), "length"), expect: { failure: "juel.propertyNotFound" } },
   { name: "method on a wrong receiver", build: (t) => t.call(t.id("a"), "length"), expect: { unsupported: "juel.methodReceiver" } },
   { name: "String lacks a List method", build: (t) => t.call(t.id("word"), "size"), expect: { failure: "juel.error" } },

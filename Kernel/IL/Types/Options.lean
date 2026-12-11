@@ -113,7 +113,7 @@ inductive ImplicitCompensation where
 
 /-- What an Error leaving a Sub-Process does to the compensable work completed inside it. -/
 inductive ErrorExitCompensation where
-  /-- BPMN 2.0.2 §10.3.5 and presumed abort: the records end with the Sub-Process, as in CIB
+  /-- BPMN 2.0.2 §10.3.5, outcome 2 (an Error causes no compensation): the records end with the Sub-Process, as in CIB
   (`SubProcessActivityBehavior.java:61-66` retains only on completion). -/
   | drops
   /-- BPMN 2.0.2 §10.7.3, §13.5.5: compensation of all contained Activities runs by default. -/
@@ -559,6 +559,17 @@ structure Bounds where
   (`script-answer-bound`), so the host's reruns of one input stay bounded and one kernel run of the recorded input
   reproduces the outcome (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 7). -/
   scriptAnswers : Nat := 64
+  /-- Micro-steps one input's closure runs at most (`Step.closureBound`): a closure that does not settle within them is
+  `unsupported "closure-bound"`, committing nothing, never truncated (CIB-LIM-0016). The closure budget is a host
+  capacity (O-T65) a program carries, so an instance keeps the budget it started with. -/
+  closureSteps : Nat := 100000
+  /-- State entries (`State.entryCount`) one closure's micro-steps may run over together at most
+  (`Step.closureWorkBound`), refused as `closureSteps` is. A micro-step scans the state's lists, and a closure can grow
+  them at every micro-step (a split whose one branch loops back while the other waits), so `closureSteps` alone lets a
+  closure cost time quadratic in its length: 100000 such steps took 77 s to 200 s in the TypeScript kernel (measured
+  2026-11-10). The longest closure of the retained scenarios runs over 12008 entries (`automatic-loop-long-burst`); a
+  closure of constant small size still meets `closureSteps` first. -/
+  closureWork : Nat := 10000000
 
 /-- An XML QName as the reader resolved it: the namespace its prefix is bound to (the Definitions' `targetNamespace`
 for an unprefixed name), and its local part, which names an element by its id (BPMN 2.0.2 §15.3.2). -/
@@ -650,9 +661,13 @@ structure ProfileOptions where
   startForm : StartForm := .refused
   initiator : Initiator := .refused
   structuredParameters : StructuredParameters := .refused
-  /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
-  admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
+  /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none or an empty
+  one (AD8, `Hooks.retryCycleOf`); admission refuses one outside what the kernel reads (`profile.defaultRetryCycle`). -/
   defaultRetryCycle : Option String := none
+  /-- The runs a job has before its incident opens where no retry cycle sets them (`Hooks.failedRun`): the retries CIB
+  gives every job it creates, an effect's included (`JobEntity.java:69`, `DEFAULT_RETRIES`), 3 where a profile selects
+  CIB-CFG-0022, else one run, since BPMN 2.0.2 defines no retry. -/
+  defaultJobRetries : Nat := 1
   /-- AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass, each on every
   element type outside its entry's `readOn`; every other is refused (`extension.retained`). The reader derives it from
   the selected relations, each stating why the item has no effect at the observation boundary where it passes: CIB-AGR-0034

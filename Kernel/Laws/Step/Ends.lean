@@ -314,13 +314,13 @@ theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → P
     exact ⟨closedFree item (leftFrame.items item inLeft), identity ▸ detached item inLeft⟩
   have inWritten := writtenFrame.begun _ (leftFrame.begun _ inClosed begunFlag) begunFlag
   -- The source, carried from the state the completion ran on to every later state of the pipeline.
-  have toWritten : ∀ (later : State), (∀ entry ∈ later.slots.instances, entry ∈ written.slots.instances) →
+  have toWritten : ∀ (later : State), (Laws.State.Keyed.Sub later.slots.instances written.slots.instances) →
       (∀ entry ∈ later.scopes, entry ∈ written.scopes) →
       Laws.Flow.LeavesFrom (src ctx.program) ctx.program later (state.startReserved occurrence sourceType).2 selected :=
     fun later instances scopes => (((source occurrence member named).chosen
       (by rw [← begunElement]; exact (contract none).select _ _ _ _ _ choosing)).shrink
-      (fun entry inside => by
-        have := closedFrame.instances _ (leftFrame.instances _ (writtenFrame.instances _ (instances entry inside)))
+      (by
+        have := closedFrame.instances.trans (leftFrame.instances.trans (writtenFrame.instances.trans instances))
         rwa [reservedInstances] at this)
       (fun entry inside => by
         have := scopes entry inside
@@ -340,7 +340,7 @@ theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → P
     rw [Laws.State.keyOf_eq] at continuing endedScopes endedInstances
     exact continueAfter_keeps (contract none) ⟨pipeline.recordEnd _ _ _ _ removedFormed, recorded⟩
       ⟨entry, endedScopes.symm ▸ inside, entryNamed⟩
-      (toWritten _ (fun entry member => removedInstances entry (endedInstances ▸ member))
+      (toWritten _ (fun k v found => removedInstances k v (endedInstances ▸ found))
         (fun entry member => removedScopes entry (endedScopes ▸ member))) continuing
   | @left _ _ retained _ _ retaining continuing =>
     obtain ⟨retainedHolds, retainedFrame⟩ := (contract none).completed _ _ _ _ writtenHolds inWritten retaining
@@ -352,7 +352,7 @@ theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → P
     rw [identity] at removedFormed removedStands exempt
     obtain ⟨removedScopes, removedInstances⟩ := facts.removeOccurrence retained ctx.positionLe id
     obtain ⟨continuedFormed, continuedKept⟩ := continueAfter_keeps (contract _) ⟨removedFormed, exempt⟩ removedStands
-      (toWritten _ (fun entry member => retainedFrame.instances _ (removedInstances entry member))
+      (toWritten _ (retainedFrame.instances.trans removedInstances)
         (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing
     have keyed : key retained (state.startReserved occurrence sourceType).2 =
         key written (state.startReserved occurrence sourceType).2 :=

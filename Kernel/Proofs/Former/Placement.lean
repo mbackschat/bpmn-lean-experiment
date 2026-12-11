@@ -20,28 +20,53 @@ open Kernel
 open Kernel.Laws.IL (definitionAt)
 open Kernel.Laws.State (WellFormed Within scopeIds InstanceIn)
 
-/-- `element` belongs to the process the instance `scope` lies in runs: the definition every instance entry of its
+/-- A key of a map below another is a key of that one. -/
+theorem sub_mem {after before : TreeMap ScopeOccurrenceId InstanceData compare} (sub : Laws.State.Keyed.Sub after before)
+    {k : ScopeOccurrenceId} (member : k ∈ after) : k ∈ before := by
+  obtain ⟨data, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp member)
+  exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [sub _ _ found]; rfl)
+
+/-- A found key is a key. -/
+theorem mem_of_found {m : TreeMap ScopeOccurrenceId InstanceData compare} {k : ScopeOccurrenceId} {data : InstanceData}
+    (found : m[k]? = some data) : k ∈ m :=
+  Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)
+
+/-- A key is found. -/
+theorem found_of_mem {m : TreeMap ScopeOccurrenceId InstanceData compare} {k : ScopeOccurrenceId} (member : k ∈ m) :
+    ∃ data, m[k]? = some data :=
+  Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp member)
+
+/-- An entry of a map with one more insert is the inserted one or an old one. -/
+theorem getElem?_insert_cases {m : TreeMap ScopeOccurrenceId InstanceData compare} {k x : ScopeOccurrenceId}
+    {new value : InstanceData} (found : (m.insert k new)[x]? = some value) : (x = k ∧ value = new) ∨ m[x]? = some value := by
+  rw [Std.ExtTreeMap.getElem?_insert] at found
+  split at found
+  · rename_i same
+    exact .inl ⟨(Std.LawfulEqCmp.eq_of_compare same).symm, (Option.some.inj found).symm⟩
+  · exact .inr found
+
+/-- `element` belongs to the process the instance `scope` lies in runs: the definition the instance entry of its
 instance root records. -/
 def PlacedIn (program : Program) (s : State) (element : ElementId) (scope : ScopeOccurrenceId) : Prop :=
-  ∀ entry ∈ s.slots.instances, entry.root = s.instanceRoot scope → definitionAt program element = entry.definition
+  ∀ data, s.slots.instances[s.instanceRoot scope]? = some data → definitionAt program element = data.definition
 
 /-- Placement moves to a state whose instance entries are among the state's, where the scope occurrence keeps its root. -/
 theorem PlacedIn.transport {program : Program} {s t : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    (placed : PlacedIn program s element scope) (instances : ∀ entry ∈ t.slots.instances, entry ∈ s.slots.instances)
+    (placed : PlacedIn program s element scope) (instances : Laws.State.Keyed.Sub t.slots.instances s.slots.instances)
     (root : t.instanceRoot scope = s.instanceRoot scope) : PlacedIn program t element scope :=
-  fun entry member same => placed entry (instances entry member) (same.trans root)
+  fun data found => placed data (root ▸ instances _ data found)
 
 /-- An element of the same process as a placed one is placed where it is. -/
 theorem PlacedIn.alike {program : Program} {s : State} {element other : ElementId} {scope : ScopeOccurrenceId}
     (placed : PlacedIn program s element scope) (same : definitionAt program other = definitionAt program element) :
     PlacedIn program s other scope :=
-  fun entry member root => same.trans (placed entry member root)
+  fun data found => same.trans (placed data found)
 
 /-- Placement where one scope occurrence lies is placement where another of the same instance root lies. -/
 theorem PlacedIn.rooted {program : Program} {s : State} {element : ElementId} {scope other : ScopeOccurrenceId}
     (placed : PlacedIn program s element scope) (root : s.instanceRoot other = s.instanceRoot scope) :
     PlacedIn program s element other :=
-  fun entry member same => placed entry member (same.trans root)
+  fun data found => placed data (root ▸ found)
 
 /-! ## Instance roots through a chain -/
 
@@ -173,7 +198,7 @@ theorem instanceRoot_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (x :
 /-- Placement moves to a state with the same scope occurrences whose instance entries are among the state's. -/
 theorem PlacedIn.same {program : Program} {s t : State} {element : ElementId} {scope : ScopeOccurrenceId}
     (placed : PlacedIn program s element scope) (scopes : t.scopeMap = s.scopeMap)
-    (instances : ∀ entry ∈ t.slots.instances, entry ∈ s.slots.instances) : PlacedIn program t element scope :=
+    (instances : Laws.State.Keyed.Sub t.slots.instances s.slots.instances) : PlacedIn program t element scope :=
   placed.transport instances (instanceRoot_congr scopes scope)
 
 end Kernel.Proofs.Former

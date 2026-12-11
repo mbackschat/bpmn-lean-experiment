@@ -69,22 +69,25 @@ def instanceCounts (index : Nat) : List (String × Nat) :=
   (multiInstanceCounterNames.take 1).map (·, index)
 
 /-- `counts` as the execution locals CIB holds them in (`MultiInstanceActivityBehavior:196-198`) under
-`MultiInstanceCounters.cibLocals`; the standards reading holds none, Table 10.30's counts being instance attributes no
-expression names. -/
+`MultiInstanceCounters.cibLocals`, each a Java `Integer`, the class CIB autoboxes its `int` counts as (`:76-77`); the
+standards reading holds none, Table 10.30's counts being instance attributes no expression names. -/
 def counterLocals (ctx : Ctx) (counts : List (String × Nat)) : List (String × Value) :=
   match ctx.program.options.multiInstanceCounters with
   | .none => []
-  | .cibLocals => counts.map fun (name, count) => (name, .int count)
+  | .cibLocals => counts.map fun (name, count) => (name, .int count .integer)
 
-/-- Whether `variables` hold exactly the counter locals of `counts`. -/
+/-- Whether `variables` hold exactly the counter locals of `counts`, each with its value and its class. -/
 def holdsCounts (ctx : Ctx) (variables : List (String × Value)) (counts : List (String × Nat)) : Bool :=
-  (counterLocals ctx counts).all fun (name, _) =>
-    match variables.lookup name, counts.lookup name with
-    | some actual, some expected =>
+  (counterLocals ctx counts).all fun (name, expected) =>
+    match variables.lookup name with
+    | some actual =>
       match actual with
-      | .int actual => actual == expected
-      | .null | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
-    | _, _ => false
+      | .int actual carrier =>
+        match expected with
+        | .int expected expectedClass => actual == expected && carrier == expectedClass
+        | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+      | .null _ | .bool _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => false
+    | none => false
 
 /-- Queue the begins of instances already entered, in item order. Under `declarationDepthFirst` a parallel body defers
 them onto the closure's work stack, instance 0 on top: CIB creates every instance's execution, then starts them from the
@@ -117,16 +120,16 @@ def beginInstances (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run
 /-- Whether an input collection is a String List (`MultiInstanceRun.strings`). -/
 def stringsOf : Value → Bool
   | .stringList _ => true
-  | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => false
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => false
 
 /-- The output collection of `outputs` in the form of the input collection: a String List of Strings when it was
 one (`strings`), else a List. -/
 def outputCollection (strings : Bool) (outputs : List Value) : Value :=
   if strings then .stringList (outputs.filterMap fun
     | .string text => some text
-    | .null => none
+    | .null _ => none
     | .bool _ => none
-    | .int _ => none
+    | .int _ _ => none
     | .decimal _ _ | .double _ | .date _ => none
     | .stringList _ => none
     | .list _ => none
@@ -155,13 +158,13 @@ def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
   match rule with
   | .integer =>
     match value with
-    | .int count => counted count
+    | .int count _ => counted count
     -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
-    | .null | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => notANumber
+    | .null _ | .bool _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ => notANumber
   | .javaInt =>
     match value with
-    | .int count => counted count
+    | .int count _ => counted count
     | .decimal coefficient scale =>
       -- dynamic-only(extension CIB-LIM-0010): CIB's `BigDecimal.intValue` truncates a fraction.
       if coefficient % 10 ^ scale != 0 then .error (.unsupported "multiInstance.fractionalCount")
@@ -172,7 +175,7 @@ def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
       else match parseJavaInt? text with
         | some parsed => counted parsed
         | none => notANumber
-    | .null | .bool _ | .stringList _ | .list _ | .map _ => notANumber
+    | .null _ | .bool _ | .stringList _ | .list _ | .map _ => notANumber
     -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
     | .double _ | .date _ => .error (.unsupported "value-kind")
 
@@ -242,7 +245,7 @@ def submitted (loop : MultiInstance) (run : MultiInstanceRun) (writes : List (St
     if run.strings then
       match value with
       | .string _ => .ok (some value)
-      | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
+      | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ =>
         .error (.rejected "instance-output-kind")
     else .ok (some value)
   | _, _ => .error (.rejected "undeclared-output")
@@ -311,7 +314,7 @@ def stops (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : N
         | .bool holds => .ok holds
         -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
         | .double _ | .date _ => .error (.unsupported "value-kind")
-        | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
+        | .null _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
           .error (.rolledBack "multiInstance.completionNotBoolean")
       | .failure code => .error (.rolledBack code)
       | .unsupported code => .error (.unsupported code)
@@ -357,8 +360,8 @@ def nextItems (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (next 
           | some members =>
             if next < members.length then .ok members.toArray else .error (.rolledBack "multiInstance.collectionShortened")
         match value with
-        | .null => removed
-        | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => read
+        | .null _ => removed
+        | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .list _ | .map _ => read
 
 /-- `Hooks.instanceCompleted`: fill the instance's slot, evaluate the completion condition in the instance's scope
 occurrence, leave it, then finish, close early or continue, updating the body's counter locals first. -/

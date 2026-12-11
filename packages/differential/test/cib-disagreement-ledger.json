@@ -178,13 +178,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/business-rule-hit-policies/after-timer-failure.cibseven-evidence.json",
-    "firstDifference": "trace[4].logicalTimeMs",
-    "owners": [
-      "CIB-OP-0017"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/business-rule-hit-policies/unknown-decision.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -604,6 +597,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/compensation-order-and-multiplicity/depth-first-completion.cibseven-evidence.json",
+    "firstDifference": "trace[4].variables.length",
+    "owners": [
+      "CIB-LIM-0050"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/compensation-order-and-multiplicity/user-handler-two-items.cibseven-evidence.json",
     "firstDifference": "trace[8].openWaits.length",
     "owners": [
@@ -818,6 +818,13 @@
     "firstDifference": "result.steps[0].outcome",
     "owners": [
       "CIB-INT-0033"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/continuation-job-failure/multi-instance-body-failure.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.dueMs",
+    "owners": [
+      "CIB-EXT-0049"
     ]
   },
   {
@@ -1046,7 +1053,7 @@
   },
   {
     "evidence": "scenarios/open-rows/human-task-metadata-composition/undeclared-handler-key.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
+    "firstDifference": "trace[6].openWaits.length",
     "owners": [
       "CIB-LIM-0017"
     ]
@@ -1873,6 +1880,20 @@
   {
     "evidence": "scenarios/open-rows/multi-instance-instance-sites/nested-output-writes-counter.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0020"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-instance-sites/parallel-counter-class.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-instance-sites/sequential-counter-same-value.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
     "owners": [
       "CIB-LIM-0020"
     ]

@@ -13,18 +13,12 @@ public section
 
 namespace Kernel.Feature.Data.Juel
 
-/-- Which Java class carries an Integer during one evaluation; only Java `equals` observes it. -/
-inductive Carrier where
-  | long
-  | integer
-  | unknown
-  deriving DecidableEq
-
-/-- A value during evaluation: a portable value with Java's carrier, a Decimal at any scale. -/
+/-- A value during evaluation: a portable value with Java's class of an Integer (`IntClass`), a Decimal at any
+scale. Java's `null` carries no type, so a typed null evaluates as `null`. -/
 inductive JVal where
   | null
   | bool (value : Bool)
-  | int (value : Int) (carrier : Carrier)
+  | int (value : Int) (carrier : IntClass)
   | decimal (coefficient scale : Int)
   | string (value : String)
   | list (items : List Value)
@@ -50,6 +44,7 @@ def malformed {α : Type} : Eval α := limit "expression.juel.malformed"
 
 def wrap64 (value : Int) : Int := (value + 9223372036854775808) % 18446744073709551616 - 9223372036854775808
 def wrap32 (value : Int) : Int := (value + 2147483648) % 4294967296 - 2147483648
+def wrap16 (value : Int) : Int := (value + 32768) % 65536 - 32768
 def long (value : Int) : JVal := .int (wrap64 value) .long
 def integer (value : Int) : JVal := .int value .integer
 /-- Decimal scales beyond this bound are a kernel limit: exact arithmetic on them is unbounded work. -/
@@ -164,11 +159,12 @@ def decimalText (text : String) : Eval (Int × Int) :=
 
 /-! ## Values -/
 
-/-- A context value as Java sees it: Integers of unknown class, a `stringList` as the ArrayList of Strings it is in CIB. -/
+/-- A context value as Java sees it: an Integer of the class it was stored with, a typed null as Java's `null`, a
+`stringList` as the ArrayList of Strings it is in CIB. -/
 def fromValue : Value → Eval JVal
-  | .null => .ok .null
+  | .null _ => .ok .null
   | .bool value => .ok (.bool value)
-  | .int value => .ok (.int value .unknown)
+  | .int value carrier => .ok (.int value carrier)
   | .decimal coefficient scale => .ok (.decimal coefficient scale)
   -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
   | .double _ | .date _ => limit "value-kind"
@@ -178,22 +174,27 @@ def fromValue : Value → Eval JVal
   | .map entries => .ok (.map entries)
 
 /-- A result as the Multi-Instance count and collection sites read it, before the domain predicate: any Integer within
-±(2^53−1), the bound the TypeScript kernel's numbers share, and a Decimal at any scale, a negative one rescaled to 0. -/
+±(2^53−1), the bound the TypeScript kernel's numbers share, of the class it evaluated to as `portable` keeps it, and a
+Decimal at any scale, a negative one rescaled to 0. -/
 def siteValue : JVal → Option Value
-  | .null => some .null
+  | .null => some (.null .untyped)
   | .bool value => some (.bool value)
-  | .int value _ => if value.natAbs ≤ 9007199254740991 then some (.int value) else none
+  | .int value carrier => if value.natAbs ≤ 9007199254740991 then some (.int value carrier) else none
   | .decimal coefficient scale =>
     some (if scale < 0 then .decimal (coefficient * 10 ^ scale.natAbs) 0 else .decimal coefficient scale.toNat)
   | .string value => some (.string value)
   | .list items => some (.list items)
   | .map entries => some (.map entries)
 
-/-- The portable value of a result, or `none` outside the domain (DATA-SEMANTICS-SPEC "Values"). -/
+/-- The portable value of a result, or `none` outside the domain (DATA-SEMANTICS-SPEC "Values"). An Integer keeps the
+Java class the evaluation computed, as CIB keeps it at every store site (EXPRESSION-SEMANTICS-SPEC "Values during
+evaluation"): it evaluates to `Object` and stores that object, an input parameter through `setVariableLocal`
+(`InputParameter.java:46,51`) and an output parameter through `setVariable` (`OutputParameter.java:47,52`), whose
+serializer is chosen by its class (`PrimitiveValueSerializer.java:52-56`). -/
 def portable (bounds : Bounds) : JVal → Option Value
-  | .null => some .null
+  | .null => some (.null .untyped)
   | .bool value => some (.bool value)
-  | .int value _ => if 0 ≤ value && value ≤ integerBound then some (.int value) else none
+  | .int value carrier => if 0 ≤ value && value ≤ integerBound then some (.int value carrier) else none
   | .decimal coefficient scale =>
     if canonicalDecimal coefficient scale then some (.decimal coefficient scale.toNat) else none
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some (.string value) else none

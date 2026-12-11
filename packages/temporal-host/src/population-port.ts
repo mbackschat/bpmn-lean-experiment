@@ -7,6 +7,8 @@
  * encoded machine never grows with its stack.
  */
 import {
+  ActivationRole,
+  referenceJson,
   CommandTag,
   DefinitionSelectorTag,
   DeliveryTriggerTag,
@@ -26,7 +28,6 @@ import {
   channelToJson,
   conditionalStartVerdict,
   criteriaRefusal,
-  currentSummary,
   definitionCapabilities,
   deploymentSummary,
   elementActivity,
@@ -42,12 +43,21 @@ import {
   hooks,
   hostView,
   inOrder,
+  jobPriorityOverrideCode,
   linearizeReceivers,
   messageReceivers,
   messageStartCandidates,
   populationCommandFromJson,
+  publicationFormRefusal,
+  nameWithinBound,
+  publishedNames,
+  publishedReferences,
   reachOccurrence,
   refusesSignalVariables,
+  compactRegistryCurrent,
+  compactRegistryCount,
+  compactRegistryWith,
+  emptyCompactRegistry,
   registerSummary,
   resolutionJson,
   rootStarts,
@@ -58,12 +68,14 @@ import {
   startedInstanceId,
   step,
   timerInstanceId,
+  timerOccurrences,
   timerStartCheck,
   type Binding,
   type BroadcastIntent,
   type Command,
   type DefinitionSelector,
   type DeploymentSummary,
+  type CompactRegistry,
   type Emission,
   type FanOutEntry,
   type FanOutMachine,
@@ -84,27 +96,37 @@ import {
   type Value,
 } from "@bpmn-lean/kernel";
 
-import { canonicalBytes } from "./capacity.js";
+import { canonicalBytes, chainCapacity, utf8Bytes } from "./capacity.js";
 import { assertNever } from "./host-machine.js";
 import { hostRecorded } from "./kernel-port.js";
 import { fanOutCapacityCode } from "./population.js";
 import type {
-  CommandView, FanOutStep, JsonValue, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, Wire,
+  CommandView, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, Wire,
 } from "./port.js";
 import { fromWire, toWire } from "./wire-codec.js";
 
 /**
- * The canonical bytes of the program's longest element identifier: every element's own and authored identifier and
- * every boundary's, which are all an occurrence or a start can name.
+ * Every identifier the host publishes of the program: each element's own and authored identifier and each boundary's,
+ * which an occurrence or a start names; each sequence flow's, which a job wait and an incident name; and the Messages,
+ * Interfaces, Operations and Signals a subscription or Signal throw references, which an open wait, a Message scan's
+ * receiver and a broadcast name. All are BPMN BaseElement identifiers.
  */
-function identifierBytes(program: Program): number {
-  let longest = 0;
+function* elementIdentifiers(program: Program): Generator<string> {
   for (const element of program.elements) {
     const header = elementHeader(element);
     const envelope = elementActivity(element)?.[1].envelope ?? elementScope(element)?.[1].envelope ?? null;
-    const identifiers = [header.id, header.origin.sourceId, ...(envelope?.boundaries ?? []).flatMap((boundary) => [boundary.id, boundary.sourceId])];
-    for (const identifier of identifiers) longest = Math.max(longest, canonicalBytes(identifier));
+    yield header.id;
+    yield header.origin.sourceId;
+    for (const boundary of envelope?.boundaries ?? []) yield* [boundary.id, boundary.sourceId];
   }
+  for (const flow of program.flows) yield flow.id;
+  yield* publishedReferences(program);
+}
+
+/** The longest of the program's published identifiers by `measure`. */
+function longestIdentifier(program: Program, measure: (identifier: string) => number): number {
+  let longest = 0;
+  for (const identifier of elementIdentifiers(program)) longest = Math.max(longest, measure(identifier));
   return longest;
 }
 
@@ -114,7 +136,10 @@ function stopEntryBytes(instanceIdBytes: number, identifierBytes: number): numbe
   const failure: RecordedFailure = { tag: FailureTag.Unsupported, code: fanOutCapacityCode };
   const largest = Number.MAX_SAFE_INTEGER;
   const receivers: Receiver[] = [
-    { tag: ReceiverTag.Occurrence, ref: { processInstanceId: text(instanceIdBytes), element: text(identifierBytes), activation: largest } },
+    {
+      tag: ReceiverTag.Occurrence,
+      ref: { processInstanceId: text(instanceIdBytes), element: text(identifierBytes), activation: largest, role: ActivationRole.MultiInstanceBody },
+    },
     { tag: ReceiverTag.Start, deploymentId: largest, startEvent: text(identifierBytes) },
   ];
   return Math.max(...receivers.map((target) => canonicalBytes(fanOutEntryJson({ tag: FanOutEntryTag.Failed, target, failure }))));
@@ -174,7 +199,7 @@ export function machineFromWire(wire: Wire): FanOutMachine {
 const decode = <T>(wire: Wire): T => fromWire(wire) as T;
 
 function reference(ref: OccurrenceRef): ReceiverView {
-  return { kind: "occurrence", occurrence: { processInstanceId: ref.processInstanceId, elementId: ref.element, activation: ref.activation } };
+  return { kind: "occurrence", occurrence: referenceJson(ref) as unknown as OccurrenceId };
 }
 
 function receiverView(receiver: Receiver): ReceiverView {
@@ -219,19 +244,21 @@ function commandView(command: Command): CommandView {
       const fired = command.timerStart;
       return { kind: "timerStart", commandId: fired.commandId, deploymentId: fired.deploymentId, startEvent: fired.startEvent, dueMs: fired.dueMs };
     }
+    case CommandTag.OverrideJobPriority:
+      return { kind: "overrideJobPriority", commandId: command.command.commandId, code: jobPriorityOverrideCode() };
   }
   return assertNever(command);
 }
 
 /**
  * `entries` as the host answers them: when the fan-out stopped at its budget and that budget, the host's, is below the
- * kernel's cascade bound, the stop entry's code is the host's capacity, since the kernel would have gone on; a stop at
+ * kernel's cascade bound, the stop entry's code is the host's `code`, since the kernel would have gone on; a stop at
  * the kernel's own bound keeps the kernel's code.
  */
-export function hostCapacityEntries(entries: readonly FanOutEntry[], stopped: boolean, budget: number): readonly FanOutEntry[] {
+export function hostCapacityEntries(entries: readonly FanOutEntry[], stopped: boolean, budget: number, code: string): readonly FanOutEntry[] {
   const last = entries.at(-1);
   if (!stopped || budget >= cascadeBound || last === undefined || last.tag !== FanOutEntryTag.Failed) return entries;
-  return [...entries.slice(0, -1), { ...last, failure: { tag: FailureTag.Unsupported, code: fanOutCapacityCode } }];
+  return [...entries.slice(0, -1), { ...last, failure: { tag: FailureTag.Unsupported, code } }];
 }
 
 /** Whether a finished fan-out stopped at its bound: its last entry is the stop `machineStop` records. */
@@ -329,36 +356,67 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     return { view: commandView(command), command: toWire(command) };
   },
   deploymentSummary: (program) => toWire(deploymentSummary(program)),
-  identifierBytes,
+  identifierBytes: (program) => longestIdentifier(program, canonicalBytes),
+  // Identifiers keep the byte measure: the reader admits only ASCII identifiers, so their bytes are the characters CIB's
+  // columns count; a name may hold any text, so it is counted in characters (code points) as `EVENT_NAME_` counts them.
+  publishedWithinBound: (program) =>
+    longestIdentifier(program, utf8Bytes) <= chainCapacity.elementIdentifierBytes && publishedNames(program).every(nameWithinBound),
+  identityBytes: (program) => program.options.bounds.instanceIdentityBytes,
+  emptyRegistry: toWire(emptyCompactRegistry),
   registerSummary: (registry, deploymentId, candidate, atMs) => {
-    const summaries = registry.map((wire) => decode<DeploymentSummary>(wire));
+    const compact = decode<CompactRegistry>(registry);
     const summary = decode<DeploymentSummary>(candidate);
-    const registered = registerSummary(summaries, deploymentId, summary);
+    const registered = registerSummary(compact, deploymentId, summary);
     if (!registered.ok) return { refused: registered.error };
     const { versions } = registered.value;
-    return { summary: toWire({ ...summary, deploymentId, versions, deployedAtMs: atMs }), key: summary.key, versions };
+    const summarized: DeploymentSummary = { ...summary, deploymentId, versions, deployedAtMs: atMs };
+    return { summary: toWire(summarized), key: summary.key, versions, registry: toWire(compactRegistryWith(compact, summarized)) };
   },
-  currentDeployments: (registry) => {
-    const summaries = registry.map((wire) => decode<DeploymentSummary>(wire));
-    const keys = [...new Set(summaries.map((summary) => summary.key))];
-    return summaries.filter((summary) => keys.some((key) => currentSummary(summaries, key)?.deploymentId === summary.deploymentId))
-      .map((summary) => summary.deploymentId);
+  registryReads: (candidate) => {
+    const summary = decode<DeploymentSummary>(candidate);
+    return { keys: [...new Set([summary.key, ...summary.keys])], names: [...new Set(summary.messageStartNames)] };
   },
+  summaryKey: (summary) => decode<DeploymentSummary>(summary).key,
+  projectedRegistry: (readings, records) => toWire({
+    counts: records.flatMap((record) => record.count === 0 ? [] : [[record.key, record.count] as const]),
+    current: records.flatMap((record) => record.current === null ? []
+      : [{ deploymentId: record.current.deploymentId, key: record.key, messageStartNames: record.current.messageStartNames }]),
+    readings: decode<CompactRegistry>(readings).readings,
+  } satisfies CompactRegistry),
+  registryRecords: (registry) => {
+    const compact = decode<CompactRegistry>(registry);
+    const keys = [...new Set([...compact.counts.map(([key]) => key), ...compact.current.map((entry) => entry.key)])];
+    return keys.map((key) => {
+      const current = compactRegistryCurrent(compact, key);
+      return { key, count: compactRegistryCount(compact, key),
+        current: current === null ? null : { deploymentId: current.deploymentId, messageStartNames: current.messageStartNames } };
+    });
+  },
+  readingsOf: (registry) => toWire({ ...emptyCompactRegistry, readings: decode<CompactRegistry>(registry).readings }),
+  currentOf: (registry, key) => compactRegistryCurrent(decode<CompactRegistry>(registry), key)?.deploymentId ?? null,
   publicationRefusal: (registry, command) => {
     const issued = decode<Command>(command);
     if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
-    const readings = registry.map((wire) => decode<DeploymentSummary>(wire).messageCorrelation);
-    return criteriaRefusalParts(criteriaRefusal(readings, issued.publication.mode === PublishMode.StartOnly, issued.publication.criteria));
+    const readings = decode<CompactRegistry>(registry).readings;
+    return criteriaRefusalParts(publicationFormRefusal(issued.publication)
+      ?? criteriaRefusal(readings, issued.publication.mode === PublishMode.StartOnly, issued.publication.criteria));
   },
   startRefusal: (summary, command) => {
     const issued = decode<Command>(command);
     if (issued.tag !== CommandTag.Publish) throw new TypeError("not a publication");
     return criteriaRefusalParts(startCriteriaRefusal(decode<DeploymentSummary>(summary).messageCorrelation, issued.publication.criteria));
   },
-  timerStartCheck: (registry, deploymentId, startEvent, dueMs, atMs, consumed) =>
-    timerStartCheck(registry.map((wire) => decode<DeploymentSummary>(wire)), deploymentId, startEvent, dueMs, atMs, consumed),
+  timerStartCheck: (registry, deployment, startEvent, dueMs, atMs, consumed) =>
+    timerStartCheck(decode<CompactRegistry>(registry), deployment === null ? null : decode<DeploymentSummary>(deployment), startEvent, dueMs, atMs,
+      consumed),
   startedInstanceId,
   timerInstanceId,
+  nextTimerOccurrence: (summary, startEvent, afterMs) =>
+    timerOccurrences(decode<DeploymentSummary>(summary), startEvent, afterMs === null ? 0 : afterMs + 1, 1)?.[0] ?? null,
+  timerStartIndex: (summary, startEvent) => {
+    const index = decode<DeploymentSummary>(summary).timerStarts.findIndex(([id]) => id === startEvent);
+    return index < 0 ? null : index;
+  },
   emissionStartedId: (emission, commandId, deploymentId, startEvent) =>
     emissionStartedId(decode<Emission>(emission), commandId, deploymentId, startEvent),
   linearize: (waiting, starts) => linearizeReceivers(
@@ -396,6 +454,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   machineWire: machineToWire,
   machineOf: machineFromWire,
   fanOutSpent: (machine) => ({ ...machine, budget: 0 }),
+  fanOutReach: (machine) => machine.budget,
   stopEntryBytes,
   occurrenceReceiver: (target) => toWire({ tag: ReceiverTag.Occurrence, ref: decode<OccurrenceRef>(target) } satisfies Receiver),
   receiverTarget: (receiver) => {
@@ -414,8 +473,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     if (version === undefined) throw new TypeError(`deployment ${String(registered.deploymentId)} has no version of its key`);
     return toWire({ tag: FanOutEntryTag.Started, instanceId, deploymentId: registered.deploymentId, version, startEvent } satisfies FanOutEntry);
   },
-  hostCapacityEntries: (entries, stopped, budget) =>
-    hostCapacityEntries(entries.map((wire) => decode<FanOutEntry>(wire)), stopped, budget).map(toWire),
+  hostCapacityEntries: (entries, stopped, budget, code) =>
+    hostCapacityEntries(entries.map((wire) => decode<FanOutEntry>(wire)), stopped, budget, code).map(toWire),
   renderResolution: (resolution) => resolutionJson(parts(resolution)) as JsonValue,
   renderEntries: (entries) => entries.map((wire) => fanOutEntryJson(decode<FanOutEntry>(wire)) as JsonValue),
   messageDelivery: (command, target, channel) => {
@@ -482,8 +541,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       tag: InputTag.Deliver,
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
-        payload: publication.payload as Value | null, variables: publication.variables, atMs, conditionChoices: [], issuer: null,
-        answers: [],
+        payload: publication.payload as Value | null, variables: publication.variables, localVariables: publication.localVariables,
+        triggeredScopeVariables: publication.triggeredScopeVariables, atMs, conditionChoices: [], issuer: null, answers: [],
       },
     }));
   },

@@ -28,7 +28,8 @@ namespace Kernel.Laws.Admission.Flow
 
 open Kernel Kernel.Laws.IL
 open Kernel.Admission.Flow (chainOf holdsId callersOf callerClosure originsOf ancestors declaredIn handler callers
-  catching signalled conditional conditionalCatches startingSubProcesses onwardVisits entering runsThrough contribution
+  catching signalled conditional conditionalCatches startingSubProcesses onwardVisits entering calledEntry calledLevel
+  runsThrough contribution
   visitKey continuing flowTargets routing regionHolds removesChecked mayRemove Reading)
 
 /-! ## Statement -/
@@ -644,6 +645,63 @@ theorem entering_mem {reading : Reading} {program : Program} (faithful : Faithfu
     refine List.mem_append_right _ ?_
     simp only [faithful.mayRunNone _ runsNone, ite_true, List.mem_singleton, ofLaw]
 
+theorem calledLevel_mem {program : Program} {element : Element} {level : List Element}
+    (called : Laws.Flow.CalledLevel program element level) {child : Element} (inside : child ∈ level) :
+    child ∈ calledLevel program element := by
+  obtain ⟨work, call, ⟨process, bound, rfl⟩⟩ := called
+  simp only [Kernel.Admission.Flow.calledLevel, call, Option.map_some, Option.getD_some]
+  exact List.mem_flatMap.mpr ⟨process, bound, inside⟩
+
+theorem calledEntry_mem {program : Program} {element : Element} {visit : Laws.Flow.Visit}
+    (entered : Laws.Flow.CalledEntry program element visit) : ofLaw visit ∈ calledEntry program element := by
+  simp only [Kernel.Admission.Flow.calledEntry]
+  cases entered with
+  | start level child has none =>
+    refine List.mem_append_left _ (List.mem_map.mpr ⟨_, ?_, rfl⟩)
+    simp only [Kernel.Admission.Flow.calledStarts]
+    exact List.mem_filter.mpr ⟨calledLevel_mem level child, by simp only [has, Option.any_some, none, Option.isNone_none]⟩
+  | conditional level start starting picked =>
+    exact List.mem_append_right _
+      (List.mem_map.mpr ⟨_, startingSubProcesses_mem (calledLevel_mem level start) starting picked, rfl⟩)
+
+/-- The chain a Call's entry gives its called instance, as the law states it (`Laws.Flow.Walked.enters`). -/
+theorem calledChain_eq {id : ElementId} {chain : List ElementId} :
+    Kernel.Admission.Flow.calledChain id chain = if id ∈ chain then [] else id :: chain := by
+  simp only [Kernel.Admission.Flow.calledChain, List.contains_iff_mem]
+
+/-- A visit the law's walk makes on its own way from `element`, lying in the called instances `chain` names, is among
+`onwardAlong` with its chain, given what `continuing` reads (`onwardVisits_mem`). -/
+theorem onwardAlong_mem {reading : Reading} {program : Program} (faithful : Faithful reading program)
+    {walk : Kernel.Admission.Flow.Walk} {element : Element}
+    (listed : ∀ {target}, Laws.Flow.Continuing program element target → target ∈ continuing program element)
+    (empty : (∀ target, ¬ Laws.Flow.Continuing program element target) → continuing program element = [])
+    {chain tag : List ElementId} {visit : Laws.Flow.Visit}
+    (onward : Laws.Flow.OnwardAlong program (lawWalk walk) chain element visit tag) :
+    (ofLaw visit, tag) ∈ Kernel.Admission.Flow.onwardAlong reading program walk element chain := by
+  have quietOf : ¬ Laws.Flow.Handler element → handler reading element = false := fun notHandler =>
+    Bool.eq_false_iff.mpr fun holds => notHandler (handler_sound faithful holds)
+  cases onward with
+  | blind onward =>
+    simp only [Kernel.Admission.Flow.onwardAlong]
+    exact List.mem_map.mpr ⟨_, onwardVisits_mem faithful listed empty onward, rfl⟩
+  | next continues =>
+    simp only [Kernel.Admission.Flow.onwardAlong]
+    exact List.mem_append_left _ (List.mem_map.mpr ⟨_, listed continues, rfl⟩)
+  | parent ascends nowhere notHandler named into located =>
+    have ascends : walk.ascends = true := ascends
+    have into : _ = true := into
+    simp only [Kernel.Admission.Flow.onwardAlong]
+    refine List.mem_append_right _ ?_
+    simp only [ascends, empty nowhere, List.map_nil, List.isEmpty_nil, quietOf notHandler, Bool.not_false,
+      Bool.and_self, ite_true, named, into, located, Option.map_some, Option.toList_some, List.mem_singleton, ofLaw]
+  | starter ascends nowhere notHandler parentless into located =>
+    have ascends : walk.ascends = true := ascends
+    have into : _ = true := into
+    simp only [Kernel.Admission.Flow.onwardAlong]
+    refine List.mem_append_right _ ?_
+    simp only [ascends, empty nowhere, List.map_nil, List.isEmpty_nil, quietOf notHandler, Bool.not_false,
+      Bool.and_self, ite_true, parentless, into, located, Option.map_some, Option.toList_some, List.mem_singleton, ofLaw]
+
 /-! ## Seated visits -/
 
 theorem targets_seated {program : Program} {flow : FlowId} {target : Element}
@@ -693,15 +751,34 @@ theorem handlersOf_seated {program : Program} {thrower found : Element}
   | here inside => exact levelHeld _ inside
   | inside _ _ child => exact mem_children child
 
-theorem after_seated {program : Program} {walk : Laws.Flow.Walk} {element : Element} {visit : Laws.Flow.Visit}
-    (member : element ∈ program.elements) (after : Laws.Flow.After program walk element visit) : Seated program visit := by
-  rcases after with onward | beyond
-  · cases onward with
+theorem catcherAlong_seated {program : Program} {chain tag : List ElementId} {element : Element}
+    {visit : Laws.Flow.Visit} (catcher : Laws.Flow.CatcherAlong program chain element visit tag) :
+    element ∈ program.elements → Seated program visit := by
+  induction catcher with
+  | blind catcher => exact catcher_seated catcher
+  | here holds => exact catcher_seated (.here holds)
+  | passes located => exact fun _ => element?_mem located
+  | outward located _ outer => exact fun _ => outer (element?_mem located)
+
+theorem onwardAlong_seated {program : Program} {walk : Laws.Flow.Walk} {chain tag : List ElementId} {element : Element}
+    {visit : Laws.Flow.Visit} (onward : Laws.Flow.OnwardAlong program walk chain element visit tag) :
+    Seated program visit := by
+  cases onward with
+  | blind onward =>
+    cases onward with
     | next continues => exact let ⟨_, _, targets⟩ := continues; targets_seated targets
     | parent _ _ _ _ _ located => exact element?_mem located
     | caller _ _ _ _ _ inCalls => exact inCalls
-  · cases beyond with
-    | raised _ catcher => exact catcher_seated catcher member
+  | next continues => exact let ⟨_, _, targets⟩ := continues; targets_seated targets
+  | parent _ _ _ _ _ located => exact element?_mem located
+  | starter _ _ _ _ _ located => exact element?_mem located
+
+theorem beyondAlong_seated {program : Program} {chain tag : List ElementId} {element : Element} {visit : Laws.Flow.Visit}
+    (member : element ∈ program.elements) (beyond : Laws.Flow.BeyondAlong program chain element visit tag) :
+    Seated program visit := by
+  rcases beyond with ⟨_, catcher⟩ | ⟨_, besides⟩
+  · exact catcherAlong_seated catcher member
+  · cases besides with
     | compensated _ holds => exact handlersOf_seated holds
     | fellow _ _ _ _ _ holds => exact handlersOf_seated holds
     | trigger _ inThrowers => exact inThrowers
@@ -716,23 +793,43 @@ theorem entering_seated {program : Program} {element : Element} {visit : Laws.Fl
   | start _ child => exact mem_children child
   | empty => exact member
 
-/-- Every visit the law's walk reaches from seated starts is seated. -/
-theorem reaches_seated {program : Program} {unit : Laws.Flow.WorkUnit}
-    (started : ∀ visit, unit.start visit → Seated program visit) {visit : Laws.Flow.Visit}
-    (reached : Laws.Flow.Reaches program unit visit) : Seated program visit := by
+theorem calledEntry_seated {program : Program} {element : Element} {visit : Laws.Flow.Visit}
+    (entered : Laws.Flow.CalledEntry program element visit) : Seated program visit := by
+  cases entered with
+  | start level child =>
+    obtain ⟨_, _, ⟨_, _, rfl⟩⟩ := level
+    exact Laws.IL.mem_processChildren child
+  | conditional level start =>
+    obtain ⟨_, _, ⟨_, _, rfl⟩⟩ := level
+    exact Laws.IL.mem_processChildren start
+
+/-- Every visit the law's walk reaches from seated starts is seated, in whatever called instance. -/
+theorem walked_seated {program : Program} {unit : Laws.Flow.WorkUnit}
+    (started : ∀ visit, unit.start visit → Seated program visit) {visit : Laws.Flow.Visit} {chain : List ElementId}
+    (reached : Laws.Flow.Walked program unit visit chain) : Seated program visit := by
   induction reached with
   | start begins => exact started _ begins
   | completes _ step earlier =>
-    rcases step with after | ⟨_, _, same⟩
-    · exact after_seated earlier after
+    rcases step with onward | beyond | ⟨_, _, same, _⟩
+    · exact onwardAlong_seated onward
+    · exact beyondAlong_seated earlier beyond
     · exact same ▸ earlier
   | enters _ step earlier =>
-    rcases step with entered | ⟨_, after⟩
+    rcases step with ⟨entered, _⟩ | ⟨called, _⟩ | ⟨_, onward | beyond⟩
     · exact entering_seated earlier entered
-    · exact after_seated earlier after
+    · exact calledEntry_seated called
+    · exact onwardAlong_seated onward
+    · exact beyondAlong_seated earlier beyond
   | fires _ _ targets => exact targets_seated targets
   | released _ earlier => exact earlier
   | arms _ _ _ caught => exact programCatching_seated caught
+
+/-- Every visit the law's walk reaches from seated starts is seated. -/
+theorem reaches_seated {program : Program} {unit : Laws.Flow.WorkUnit}
+    (started : ∀ visit, unit.start visit → Seated program visit) {visit : Laws.Flow.Visit}
+    (reached : Laws.Flow.Reaches program unit visit) : Seated program visit :=
+  let ⟨_, walked⟩ := reached
+  walked_seated started walked
 
 /-! ## Fuel the order checks read
 

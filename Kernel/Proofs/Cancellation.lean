@@ -54,12 +54,12 @@ role matters because each role numbers under its own counter (R8), so a Multi-In
 share element and activation; a reservation no item waits for answers to no reference. -/
 def Designates (program : Program) (state : State) (ref : OccurrenceRef) (occurrence : Occurrence) : Prop :=
   (program.publicId occurrence.element = ref.element ∧ occurrence.activation = .committed ref.activation ∧
-    (state.instanceOf occurrence.scope).text = ref.processInstanceId) ∧ occurrence.role = .element ∧
+    (state.instanceOf occurrence.scope).text = ref.processInstanceId) ∧ occurrence.role = ref.role ∧
     (occurrence.begun = true ∨ ∃ item ∈ itemList state.openItems, item.id.occurrence = occurrence.id)
 
 /-- The input addresses the occurrence with public identity `ref`: a command, a timer firing or an effect result. -/
 def AddressedTo (input : Input) (ref : OccurrenceRef) : Prop :=
-  (∃ payload : CommandInput, input = .command payload ∧ payload.occurrence = ref) ∨
+  (∃ payload : CommandInput, input = .command payload ∧ payload.subject = .occurrence ref) ∨
     (∃ payload : TimerInput, input = .timerFire payload ∧ payload.occurrence = ref) ∨
     ∃ payload : EffectInput, input = .effectResult payload ∧ payload.occurrence = ref
 
@@ -83,7 +83,7 @@ def ActsIn (signal : Signal) (scope : ScopeOccurrenceId) : Prop :=
     scope ∈ (Step.signalWork hooks ctx signal).scopes ∨ scope ∈ (Step.signalWork hooks ctx signal).requires
 
 /-- Nothing a later micro-step or the observation boundary reads changed but the journal: the scope tree, occurrences,
-open items, tokens, variables, queued signals, feature slots, the occurrence, position, completion and activation
+open items, tokens, variables, queued signals, feature slots, the occurrence, position and activation
 counters, status, failure and the running batch's intents are as they were. -/
 structure Inert (before after : State) : Prop where
   scopes : after.scopes = before.scopes
@@ -95,7 +95,6 @@ structure Inert (before after : State) : Prop where
   slots : after.slots = before.slots
   occurrenceOrdinals : after.occurrenceOrdinals = before.occurrenceOrdinals
   nextOrder : after.nextOrder = before.nextOrder
-  nextCompletion : after.nextCompletion = before.nextCompletion
   activations : after.activations = before.activations
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -159,17 +158,19 @@ theorem item_designates {program : Program} {before s : State} {ref : Occurrence
     (items : itemList s.openItems = itemList before.openItems) (sameInstance : s.instanceOf = before.instanceOf)
     (member : item ∈ itemList s.openItems) (named : program.publicId item.element = ref.element)
     (activation : (s.occurrence? item.id.occurrence).map (·.activation) = some (.committed ref.activation))
-    (instance_ : (s.instanceOf item.scope).text = ref.processInstanceId) :
+    (instance_ : (s.instanceOf item.scope).text = ref.processInstanceId)
+    (role : (s.occurrence? item.id.occurrence).map (·.role) = some ref.role) :
     ∃ occurrence ∈ before.occurrences, Designates program before ref occurrence := by
   obtain ⟨owner, owned, ownerId, ownerFacts⟩ := formed.owned.itemOccurrences item (items ▸ member)
   obtain ⟨ownerElement, ownerScope⟩ := ownerFacts
   obtain ⟨found, lookup, foundActivation⟩ := Option.map_eq_some_iff.mp activation
+  rw [lookup, Option.map_some, Option.some.injEq] at role
   obtain ⟨foundMember, foundId⟩ := Laws.State.occurrence?_some lookup
   have same : found = owner :=
     Laws.State.nodup_map_eq formed.distinct.occurrences (occurrences ▸ foundMember) owned (foundId.trans ownerId.symm)
   subst same
   exact ⟨found, owned, ⟨⟨ownerElement ▸ named, foundActivation, ownerScope ▸ sameInstance ▸ instance_⟩,
-    formed.itemRoles item (items ▸ member) found owned ownerId, .inr ⟨item, items ▸ member, ownerId.symm⟩⟩⟩
+    role, .inr ⟨item, items ▸ member, ownerId.symm⟩⟩⟩
 
 /-- `LateInputRejected`: an input addressed to an occurrence the before-state does not hold finds nothing to act on,
 neither the occurrence (`Laws.Step.occurrenceOf?_some` reads `Designates`' clauses) nor an open item of it
@@ -185,9 +186,9 @@ theorem lateInputRejected {hooks : Hooks} : LateInputRejected hooks := by
     exact undesignated occurrence (occurrences ▸ member)
       ⟨⟨publicId, activation, sameInstance ▸ instance_⟩, role, items ▸ held⟩
   · refine Option.eq_none_iff_forall_ne_some.mpr fun pair found => ?_
-    obtain ⟨member, publicId, activation, instance_⟩ := Laws.Hooks.itemDetail?_some (item := pair.1) (value := pair.2) found
+    have facts := Laws.Hooks.itemDetail?_some (item := pair.1) (value := pair.2) found
     obtain ⟨occurrence, owned, designated⟩ :=
-      item_designates formed occurrences items sameInstance member publicId activation instance_
+      item_designates formed occurrences items sameInstance facts.1 facts.2.1 facts.2.2.1 facts.2.2.2.1 facts.2.2.2.2
     exact undesignated occurrence owned designated
 
 /-! ## Subtree removal
@@ -335,9 +336,6 @@ theorem scopesKept_alongside (before : State) (program : Program) : Alongside pr
   signalBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
-  takeCompletion s kept := by
-    rw [Laws.State.takeCompletion_eq]
-    exact kept.shrink (.refl _) (.refl _)
   enterScope s element parent locals owner formed stands _ kept := by
     have fresh := Laws.State.enterScope_fresh formed.historic formed.issuer element stands locals owner
     rw [Laws.State.enterScope_eq] at fresh ⊢

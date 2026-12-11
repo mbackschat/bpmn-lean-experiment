@@ -12,9 +12,11 @@ import type { TextPage } from "./capacity.js";
 import type { CommandResult } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
-import type { EffectResult, JsonValue, MessageScan, ReachOutcome, Wire } from "./port.js";
+import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { PackedMessageScan } from "./population-scan.js";
+import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { IdentityAfter, IdentityEntry, KeyedLookup, KeyedRegistration, LookupPage, ShardRegistered } from "./population-registry.js";
 import type {
-  ChainRegistration,
   ChainSignalAnswer,
   DeploymentAnswer,
   DeploymentRequest,
@@ -26,6 +28,7 @@ import type {
   PopulationCommandRequest,
   PopulationDelivery,
   PopulationStartAnswer,
+  ShardRegistrationRequest,
   SignalQuestion,
 } from "./population-contract.js";
 
@@ -73,26 +76,41 @@ export const publicationQuery = defineQuery<PublicationPage, [afterRevision: num
 export const settleUpdate = defineUpdate<number>("settle");
 export const registerDeploymentUpdate = defineUpdate<DeploymentAnswer, [DeploymentRequest]>("registerDeployment");
 /** A chain's registration; answers the ingress's refusal code, `null` when registered. */
-export const populationRegisterUpdate = defineUpdate<string | null, [ChainRegistration]>("register");
+export const populationRegisterUpdate = defineUpdate<string | null, [KeyedRegistration]>("register");
 export const populationCommandUpdate = defineUpdate<PopulationCommandOutcome, [PopulationCommandRequest]>("command");
 export const populationEmitUpdate = defineUpdate<EmitVerdict, [EmitReference]>("emit");
 /** A command's recorded answer, `{kind: "pending"}` while queued or in flight, `{kind: "unknown"}` otherwise. */
 export const populationResultQuery = defineQuery<JsonValue, [commandId: string]>("populationResult");
-/** The answer a deployment request received, `null` for a request never registered. */
-export const populationDeploymentQuery = defineQuery<DeploymentAnswer | null, [deploymentRequestId: string]>("deployment");
 /** The deploy ordinals of the registered deployments, in deploy order. */
 export const populationDeploymentsQuery = defineQuery<readonly number[]>("deployments");
 /** How many commands and hand-offs the ingress has queued or in flight. */
 export const populationBacklogQuery = defineQuery<number>("populationBacklog");
 
 export const deploymentProgramQuery = defineQuery<JsonValue>("program");
+/** The deployment's registered summary (`DeploymentArgs.summary`). */
+export const deploymentSummaryQuery = defineQuery<Wire>("summary");
+
+/** A chain's registration in its registry shard. */
+export const registryRegisterUpdate = defineUpdate<ShardRegistered, [Omit<ShardRegistrationRequest, "population">]>("registryRegister");
+/** One page of the chains a lookup finds in the shard, from registration `from` on. */
+export const registryLookupQuery = defineQuery<LookupPage, [lookup: KeyedLookup, from: number]>("registryLookup");
+export const registryIdentityLookupQuery = defineQuery<Readonly<{ chains: readonly IdentityEntry[]; more: boolean }>,
+  [lookup: KeyedLookup, after: IdentityAfter | null, limit: number]>("registryIdentityLookup");
+/** The records the key shard holds of an ask; a shard's records fit one answer (`keyShardCapacity.bytes`). */
+export const keyShardReadQuery = defineQuery<RegistryRecords, [ask: RegistryAsk]>("keyShardRead");
+/** The refusal the key shard would give `writes`, `null` when it has room (`keyShardRoom`). */
+export const keyShardRoomQuery = defineQuery<string | null, [writes: KeyWrites]>("keyShardRoom");
+/** The key shard's records replaced by `writes`; writing them again changes nothing. */
+export const keyShardWriteUpdate = defineUpdate<string | null, [writes: KeyWrites]>("keyShardWrite");
+/** The record of a deployment request the key shard holds, `null` for none. */
+export const keyShardRequestQuery = defineQuery<DeploymentRequestRecord | null, [deploymentRequestId: string]>("keyShardRequest");
 export const deploymentSignalStartsQuery =
   defineQuery<Readonly<{ receivers: readonly Wire[]; refusesVariables: boolean }>, [address: Wire, variables: Wire]>("startReceivers");
 export const deploymentMessageStartsQuery = defineQuery<readonly (readonly [string, Wire])[], [message: Wire]>("messageStartCandidates");
 export const deploymentConditionalStartsQuery = defineQuery<readonly string[]>("conditionalStarts");
 
 export const populationSignalQuery = defineQuery<ChainSignalAnswer, [SignalQuestion]>("signalReceivers");
-export const populationMessageQuery = defineQuery<MessageScan, [publication: Wire]>("messageReceivers");
+export const populationMessageQuery = defineQuery<PackedMessageScan, [publication: Wire]>("messageReceivers");
 /** The `HeldIntents` of a command, `null` once settled or never held. */
 export const pendingIntentsQuery = defineQuery<TextPage, [commandId: string, from: number]>("pendingIntents");
 export const populationDeliverUpdate = defineUpdate<ReachOutcome, [PopulationDelivery]>("populationDeliver");

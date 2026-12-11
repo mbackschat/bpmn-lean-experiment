@@ -2,11 +2,11 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "invoice-business-error-technical-failure",
-    "sha256": "0bd38b8fc4c8b5ffd199484d7747cba52e00a9eab155be9727616d5ecbf50030"
+    "sha256": "63d3d3b280b733554998ecb18247120f2d6f7349e8cb7fecdda227901465757b"
   },
   "profile": {
     "id": "cibseven-2.2.0",
-    "sha256": "c18c7b8e99dfdfec51bec3638d08557809192bd7d9d033333713ebd46374f503"
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
   },
   "producer": {
     "engine": "CIB Seven",
@@ -63,6 +63,48 @@
       },
       {
         "afterCommandId": "report-validate-technical-failure",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "request",
+            "value": {
+              "kind": "string",
+              "value": "missing-reference"
+            }
+          },
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "parent-result"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "request",
+            "value": {
+              "kind": "string",
+              "value": "missing-reference"
+            }
+          },
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "parent-result"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-3",
         "processInstanceCount": 1,
         "engineClockTimeMs": 0,
         "variables": [
@@ -424,6 +466,14 @@
         "tasks": []
       },
       {
+        "afterCommandId": "report-validate-technical-failure-run-2",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-3",
+        "tasks": []
+      },
+      {
         "afterCommandId": "correct-data-without-error",
         "tasks": []
       },
@@ -511,6 +561,14 @@
         "jobs": []
       },
       {
+        "afterCommandId": "report-validate-technical-failure-run-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-3",
+        "jobs": []
+      },
+      {
         "afterCommandId": "correct-data-without-error",
         "jobs": []
       },
@@ -580,6 +638,34 @@
       },
       {
         "afterCommandId": "report-validate-technical-failure",
+        "jobs": [
+          {
+            "elementId": "Validate",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+            "handler": "invoiceValidator",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-2",
+        "jobs": [
+          {
+            "elementId": "Validate",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+            "handler": "invoiceValidator",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-3",
         "jobs": [
           {
             "elementId": "Validate",
@@ -728,19 +814,49 @@
         "jobs": [
           {
             "publicJobId": "13",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "6",
+            "elementId": "Validate",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "13",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "6",
+            "elementId": "Validate",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-3",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "13",
             "retries": 0,
             "executable": false,
             "dueDatePresent": false,
             "processInstanceId": "6",
             "elementId": "Validate",
             "incident": {
-              "publicIncidentId": "24",
+              "publicIncidentId": "31",
               "type": "failedJob",
               "configurationJobId": "13",
               "processInstanceId": "6",
               "elementId": "Validate",
-              "causeIncidentId": "24",
-              "rootCauseIncidentId": "24"
+              "causeIncidentId": "31",
+              "rootCauseIncidentId": "31"
             }
           }
         ]
@@ -757,13 +873,13 @@
             "processInstanceId": "6",
             "elementId": "Validate",
             "incident": {
-              "publicIncidentId": "24",
+              "publicIncidentId": "31",
               "type": "failedJob",
               "configurationJobId": "13",
               "processInstanceId": "6",
               "elementId": "Validate",
-              "causeIncidentId": "24",
-              "rootCauseIncidentId": "24"
+              "causeIncidentId": "31",
+              "rootCauseIncidentId": "31"
             }
           }
         ]
@@ -798,7 +914,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "36",
+            "publicJobId": "44",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -813,7 +929,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "41",
+            "publicJobId": "50",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -838,7 +954,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "52",
+            "publicJobId": "64",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -853,7 +969,7 @@
         "createIncidentOnFailedJobEnabled": true,
         "jobs": [
           {
-            "publicJobId": "57",
+            "publicJobId": "70",
             "retries": 3,
             "executable": true,
             "dueDatePresent": false,
@@ -885,6 +1001,14 @@
       },
       {
         "afterCommandId": "report-validate-technical-failure",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-3",
         "state": "ACTIVE"
       },
       {
@@ -940,10 +1064,26 @@
       {
         "afterCommandId": "report-validate-technical-failure",
         "schedule": "incidentReportRetrySuccess",
-        "invocations": 3,
+        "invocations": 1,
         "mutations": 1,
         "initialRetries": 3,
         "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-2",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": 1
+      },
+      {
+        "afterCommandId": "report-validate-technical-failure-run-3",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 3,
+        "mutations": 1,
+        "initialRetries": 1,
+        "retriesAfterFirstFailure": 0
       },
       {
         "afterCommandId": "complete-effect-sha256:0e5077a72746f8c686f1ed8f0510517c57f00fffe54e9292d5126b8dd0286949",
@@ -1100,6 +1240,98 @@
       {
         "kind": "command",
         "commandId": "report-validate-technical-failure",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "invoice",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "request",
+            "value": {
+              "kind": "string",
+              "value": "missing-reference"
+            }
+          },
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "parent-result"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "invoice",
+              "elementId": "Validate",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "invoiceValidator",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "report-validate-technical-failure-run-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "invoice",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "request",
+            "value": {
+              "kind": "string",
+              "value": "missing-reference"
+            }
+          },
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "parent-result"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "invoice",
+              "elementId": "Validate",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "invoiceValidator",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "report-validate-technical-failure-run-3",
         "outcome": "committed"
       },
       {

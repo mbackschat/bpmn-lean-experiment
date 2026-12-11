@@ -1,11 +1,11 @@
 /**
  * The occurrence journal, transcribed from `Kernel/State/Journal.lean`: the facts each micro-step records about the
- * occurrences it began and ended, each named by its public key (`key.ts`'s `OccurrenceKey`), the transaction-boundary
- * marks an occurrence carries and the activation counter that numbers a key's activation. Part of `state.ts`, which
+ * occurrences it began and ended, each named by its public key (`key.ts`'s `OccurrenceKey`) and the activation counter
+ * that numbers a key's activation. Part of `state.ts`, which
  * re-exports it.
  */
-import { elementEnvelope, programElement, type ElementId, type FlowId, type Program } from "../il/types.js";
-import { ActivationRole, type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
+import { type DefinitionRef, type ElementId, type FlowId } from "../il/types.js";
+import { type InstanceName, type OccurrenceKey, type ScopeOccurrenceId } from "./slots.js";
 import { type InputTag } from "./wait.js";
 
 export enum Terminal { Completed = "completed", Cancelled = "cancelled" }
@@ -19,11 +19,25 @@ export type Cause =
   | { readonly tag: CauseTag.Arrive; readonly flow: FlowId }
   | { readonly tag: CauseTag.Idle; readonly scope: ScopeOccurrenceId };
 
-/** An occurrence began: its key, its owning scope occurrence and its element's source type. */
+/**
+ * An occurrence began: its key, its parent's key and its element's source type. `parent` is the occurrence that owns the
+ * nearest enclosing scope occurrence, `null` at its process instance's root, written at begin (Lean's `StartedFact`).
+ */
 export interface StartedFact {
   readonly occurrence: OccurrenceKey;
-  readonly owner: ScopeOccurrenceId;
+  readonly parent: OccurrenceKey | null;
   readonly sourceType: string;
+}
+
+/**
+ * A process instance began (Lean's `InstanceFact`): its name, its definition, its business key and the Call occurrence
+ * that called it. The root instance's record names no definition (the program's own process) and no caller.
+ */
+export interface InstanceFact {
+  readonly processInstanceId: InstanceName;
+  readonly definition: DefinitionRef | null;
+  readonly businessKey: string | null;
+  readonly caller: OccurrenceKey | null;
 }
 
 /**
@@ -40,17 +54,11 @@ export interface Transition {
   readonly ended: readonly (readonly [OccurrenceKey, Terminal])[];
   readonly ready: readonly OccurrenceKey[];
   readonly activated: readonly OccurrenceKey[];
+  /** Absent when empty, since the host encodes committed state whole; read through `instanceFacts`. */
+  readonly instances?: readonly InstanceFact[];
 }
 
-/**
- * The `asyncBefore` and `asyncAfter` marks of the occurrence `key`: a Multi-Instance Activity's envelope marks its body,
- * and its loop characteristics mark each instance (CIB-EXT-0027, `BpmnParse#parseMultiInstanceLoopCharacteristics`).
- */
-export function marks(program: Program, key: OccurrenceKey): readonly [boolean, boolean] {
-  const found = programElement(program, key.element);
-  const envelope = found === null ? null : elementEnvelope(found);
-  if (envelope === null) return [false, false];
-  // CIB skips loop marks on a compensation handler (`BpmnParse.java:2416`); admission refuses a Multi-Instance handler.
-  const loop = key.role === ActivationRole.Element ? envelope.multiInstance : null;
-  return loop === null ? [envelope.asyncBefore, envelope.asyncAfter] : [loop.asyncBefore, loop.asyncAfter];
+/** Lean's `Transition.instances` and `Draft.instances`: the process-instance records, which the record omits when empty. */
+export function instanceFacts(facts: { readonly instances?: readonly InstanceFact[] }): readonly InstanceFact[] {
+  return facts.instances ?? [];
 }

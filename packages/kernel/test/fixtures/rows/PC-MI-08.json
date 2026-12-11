@@ -57,7 +57,9 @@
       "canonicalBytes": 16384,
       "textBytes": 1024,
       "instanceIdentityBytes": 1024,
-      "scriptAnswers": 64
+      "scriptAnswers": 64,
+      "closureSteps": 100000,
+      "closureWork": 10000000
     },
     "undeclaredWrite": "refused",
     "errorPathOutputs": "none",
@@ -119,6 +121,7 @@
     "initiator": "refused",
     "structuredParameters": "refused",
     "defaultRetryCycle": null,
+    "defaultJobRetries": 1,
     "inertExtensions": [
       {
         "name": {
@@ -1092,7 +1095,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -1247,7 +1254,11 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "standardLoop": null
+            "standardLoop": null,
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -1306,7 +1317,11 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "standardLoop": null
+            "standardLoop": null,
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -1341,7 +1356,11 @@
             "exclusive": null,
             "retryCycles": [],
             "inputs": [],
-            "outputs": []
+            "outputs": [],
+            "priorities": {
+              "job": null,
+              "task": null
+            }
           }
         }
       }
@@ -1377,6 +1396,7 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
+  "scriptResources": [],
   "retainedExtensions": [],
   "declarations": [
     {
@@ -1388,7 +1408,8 @@
       },
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "DataInput_Items",
@@ -1399,7 +1420,8 @@
       },
       "collection": true,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "DataObject_Items",
@@ -1410,7 +1432,8 @@
       },
       "collection": true,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "DataObject_Results",
@@ -1421,7 +1444,8 @@
       },
       "collection": true,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "DataOutput_Result",
@@ -1432,7 +1456,8 @@
       },
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "DataOutput_Results",
@@ -1443,7 +1468,8 @@
       },
       "collection": true,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "InputDataItem_Item",
@@ -1454,7 +1480,8 @@
       },
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     },
     {
       "id": "OutputDataItem_Result",
@@ -1465,8 +1492,14 @@
       },
       "collection": false,
       "unboundReference": false,
-      "unassociated": false
+      "unassociated": false,
+      "dataStore": null
     }
   ],
-  "deploymentFacts": []
+  "deploymentFacts": [],
+  "priorities": {
+    "job": null,
+    "task": null
+  },
+  "jobPriorityOverrides": []
 }

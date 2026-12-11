@@ -4,10 +4,12 @@
  * its in-flight fan-out machine in wire form, its waiting handlers released, and the ledger eviction that keeps it
  * within the bound. The driver (`population.ts`) measures the state at rest; only a Continue-As-New encodes the machine.
  */
-import { CapacityBound, canonicalBytes, capacityCode, objectBytes } from "./capacity.js";
+import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, objectBytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
+import { loweredHistory } from "./population-history.js";
 import type { IngressState, Phase, Queued } from "./population.js";
 import type { PopulationPort, Wire } from "./port.js";
+import { registryCapacity } from "./population-registry.js";
 
 /** The code of a registration, deployment, command or Timer start the ingress could no longer carry across Continue-As-New. */
 export const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
@@ -50,8 +52,23 @@ export interface IngressFrame {
   readonly config: HostConfig;
   readonly rolloverEvents: number | null;
   readonly continuationBytes: number;
+  /** The Event History byte budget of each Run (`population-history.ts`): `historyBudget.bytes` on Temporal. */
+  readonly historyBytes: number;
   /** The Query bound an answer must fit, `populationResult` being unpaged: `chainCapacity.queryBytes` on Temporal. */
   readonly queryBytes: number;
+}
+
+/**
+ * The continuation bound under `lowered`, the test-only override of `PopulationIngressArgs.continuationBytes`, which
+ * may only lower `chainCapacity.continuationBytes`.
+ */
+export function continuationBound(lowered: number | null): number {
+  return lowered === null ? chainCapacity.continuationBytes : Math.min(lowered, chainCapacity.continuationBytes);
+}
+
+/** The override the ingress's argument carries for `frame`'s bound: `null` unless a test lowered it. */
+export function loweredContinuation(frame: IngressFrame): number | null {
+  return frame.continuationBytes < chainCapacity.continuationBytes ? frame.continuationBytes : null;
 }
 
 /**
@@ -83,6 +100,8 @@ function argumentBytes(frame: IngressFrame, carriedBytes: number): number {
     population: canonicalBytes(frame.population),
     config: canonicalBytes(frame.config),
     rolloverEvents: canonicalBytes(frame.rolloverEvents),
+    continuationBytes: canonicalBytes(loweredContinuation(frame)),
+    historyBytes: canonicalBytes(loweredHistory(frame.historyBytes)),
     carried: carriedBytes,
   });
 }
@@ -102,15 +121,23 @@ export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>,
  * entry carried (`answerReserve`), so an admission made while it is in flight must still see them. Its machine is
  * measured only when the ingress would continue as new during it, and holds that rollover until it settles when it
  * does not fit. Two growths happen while the item is in flight and are absorbed by that entry's bytes beyond its
- * identifiers, which `answerReserve` leaves free: a Timer start's consumed occurrence, added when the start answers, and
- * the ordinal's digit growth when the item is taken (a `timerStart` command carries the occurrence's fields in its entry),
+ * identifiers, which `answerReserve` leaves free: a Timer start's ledger growth when the start answers, at most a new
+ * start's watermark or one listed occurrence, and the ordinal's digit growth when the item is taken (a `timerStart`
+ * command carries the occurrence's fields in its entry),
  * and likewise the digit growth of a deployment ordinal a refused started deployment consumes (`startedDeployment`).
  */
 export function restingIngressBytes<M>(frame: IngressFrame, state: IngressState<M>): number {
   const released = releaseHandlers(state);
   const queue = released.current === null ? released.queue : [released.current.item, ...released.queue];
-  return argumentBytes(frame, canonicalBytes({ ...released, queue, current: null }));
+  return argumentBytes(frame, canonicalBytes({ ...released, queue, current: null, registered: registeredAtMost }));
 }
+
+/**
+ * The shards' counts at their widest, which the at-rest measure counts instead of the held ones: a shard's count changes
+ * without an admission (`withRegistered`), so its room is held from the start.
+ */
+const registeredAtMost = Array.from({ length: registryCapacity.shards },
+  () => ({ count: registryCapacity.registrations, keys: Number.MAX_SAFE_INTEGER, version: Number.MAX_SAFE_INTEGER }));
 
 /** `state` carried whole, its item in flight included, with the ledger yielding as in `fittedAtRest`; `null` if impossible. */
 export function fittedIngress<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>): IngressState<M> | null {

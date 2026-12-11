@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 import org.bpmnlean.cibseven.CibStateQueryEvidence.ProcessVariableSnapshot;
 import org.bpmnlean.cibseven.ScenarioProtocol.BooleanValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.DecimalValue;
+import org.bpmnlean.cibseven.ScenarioProtocol.IntegerCarrier;
 import org.bpmnlean.cibseven.ScenarioProtocol.IntegerValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.ListValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.MapEntry;
@@ -35,9 +36,13 @@ final class ScenarioVariableValueProjection {
 
   private ScenarioVariableValueProjection() {}
 
-  static void requireInteger(long value) {
+  static void requireInteger(long value, IntegerCarrier carrier) {
     if (value < 0 || value > MAX_SAFE_INTEGER) {
       throw new IllegalArgumentException("integer must be a non-negative safe wire integer");
+    }
+    // The kernel's `intClassInRange` and the scenario schema bound a classed Integer alike.
+    if (carrier != null && value > carrier.maximum()) {
+      throw new IllegalArgumentException("integer is outside the range of its carrier " + carrier.wireValue());
     }
   }
 
@@ -86,7 +91,7 @@ final class ScenarioVariableValueProjection {
    */
   static void requireWireValue(VariableValue value) {
     switch (value) {
-      case IntegerValue integerValue -> requireInteger(integerValue.value());
+      case IntegerValue integerValue -> requireInteger(integerValue.value(), integerValue.carrier());
       case StringListValue listValue -> requireStringList(listValue.value());
       case ListValue ignored -> requireStructuredShape(value);
       case MapValue ignored -> requireStructuredShape(value);
@@ -120,11 +125,11 @@ final class ScenarioVariableValueProjection {
     return switch (value) {
       case StringValue stringValue -> stringValue.value();
       case BooleanValue booleanValue -> booleanValue.value();
-      case IntegerValue integerValue -> Long.valueOf(integerValue.value());
+      case IntegerValue integerValue -> engineInteger(integerValue);
       case StringListValue listValue -> new ArrayList<>(listValue.value());
       case NullValue ignored -> null;
       // The carriers CIB-CFG-0009 names: BigDecimal at the canonical scale, ArrayList, LinkedHashMap in wire key
-      // order, and every nested Integer as Long through the IntegerValue arm.
+      // order, and every nested Integer as its named class through the IntegerValue arm.
       case DecimalValue decimalValue ->
           BigDecimal.valueOf(Long.parseLong(decimalValue.coefficient()), decimalValue.scale());
       case ListValue listValue -> {
@@ -137,6 +142,18 @@ final class ScenarioVariableValueProjection {
         mapValue.value().forEach(entry -> entries.put(entry.name(), toEngineValue(entry.value())));
         yield entries;
       }
+    };
+  }
+
+  /** The Java class the value names, and `Long` when it names none, the class every retained witness was run with. */
+  private static Object engineInteger(IntegerValue value) {
+    if (value.carrier() == null) {
+      return Long.valueOf(value.value());
+    }
+    return switch (value.carrier()) {
+      case INTEGER -> Integer.valueOf(Math.toIntExact(value.value()));
+      case LONG -> Long.valueOf(value.value());
+      case SHORT -> Short.valueOf((short) value.value());
     };
   }
 
@@ -162,6 +179,7 @@ final class ScenarioVariableValueProjection {
       case Boolean booleanValue -> new BooleanValue(booleanValue);
       case Long longValue -> new IntegerValue(longValue);
       case Integer integerValue -> new IntegerValue(integerValue.longValue());
+      case Short shortValue -> new IntegerValue(shortValue.longValue());
       case BigDecimal decimalValue -> projectDecimal(decimalValue);
       case List<?> list when root && list.stream().allMatch(String.class::isInstance) ->
           new StringListValue(requireHostStringList(list));
@@ -278,7 +296,9 @@ final class ScenarioVariableValueProjection {
     return switch (value) {
       case StringValue stringValue -> wireValueShape("string", stringValue.value());
       case BooleanValue booleanValue -> wireValueShape("boolean", booleanValue.value());
-      case IntegerValue integerValue -> wireValueShape("integer", integerValue.value());
+      case IntegerValue integerValue -> integerValue.carrier() == null
+          ? wireValueShape("integer", integerValue.value())
+          : Map.of("kind", "integer", "value", integerValue.value(), "carrier", integerValue.carrier().wireValue());
       case StringListValue listValue -> wireValueShape("stringList", listValue.value());
       case NullValue ignored -> Map.of("kind", "null");
       case DecimalValue decimalValue -> Map.of(

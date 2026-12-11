@@ -152,6 +152,7 @@ export type KernelProfileOptions = Readonly<{
   initiator: "refused" | "installsActor";
   structuredParameters: "refused" | "built";
   defaultRetryCycle: string | null;
+  defaultJobRetries: number;
   inertExtensions: { name: { namespace: string | null; localName: string }; form: "attribute" | "element"; readOn: string[] }[];
 }>;
 
@@ -164,16 +165,18 @@ export type KernelBounds = Readonly<{
   textBytes: number;
   instanceIdentityBytes: number;
   scriptAnswers: number;
+  closureSteps: number;
+  closureWork: number;
 }>;
 
 /**
- * The value bounds every profile carries: the kernel's `Bounds` defaults, which this package may not import, so the
+ * The value bounds and the closure budget every profile carries: the kernel's `Bounds` defaults, which this package may not import, so the
  * bound-agreement guard (`scripts/kernel-guards-bounds.ts`) fails when the two disagree. One portable value's
  * canonical bytes also bound a scope-chain submission (`NSD-TASK-01`).
  */
 const valueBounds: KernelBounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-  scriptAnswers: 64,
+  scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000,
 };
 
 /** The BPMN 2.0.2 model namespace (`Semantic.xsd`'s target namespace). */
@@ -309,9 +312,13 @@ function inertExtensions(selects: (id: string) => boolean): InertExtensionJson[]
     ...(selects("CIB-AGR-0037") ? [inertEntry("element", camundaNamespace, "properties",
       ["bpmn:ServiceTask", "bpmn:SendTask", "bpmn:BusinessRuleTask", "bpmn:IntermediateThrowEvent", "bpmn:EndEvent"])] : []),
     ...(selects("CIB-AGR-0038") ? camundaReadMap.map(([localName, readOn]) => inertEntry("attribute", camundaNamespace, localName, readOn)) : []),
-    // A standard property the reader carries for this table (`PropertyClassTag.Retained`): a User Task's
-    // `implementation`, which pinned CIB reads on no element (no `implementation` read in `engine/src/main/java`).
-    ...(selects("CIB-LIM-0097") ? [inertEntry("attribute", bpmnNamespace, "implementation", [])] : []),
+    // The standard properties the reader carries for this table (`PropertyClassTag.Retained`): a User Task's
+    // `implementation`, a task's `implementation` and `operationRef` no reading carried, and an Operation beside another
+    // Message (CIB-LIM-0100), which pinned CIB reads on no element (no read of either in `engine/src/main/java`).
+    ...(selects("CIB-LIM-0097") ? [inertEntry("attribute", bpmnNamespace, "implementation", []),
+      inertEntry("attribute", bpmnNamespace, "operationRef", [])] : []),
+    // The Errors an Operation may return, which pinned CIB reads nowhere: it parses no Interface (`BpmnParse.java:364-377`).
+    ...(selects("CIB-LIM-0120") ? [inertEntry("attribute", bpmnNamespace, "errorRef", [])] : []),
   ];
 }
 
@@ -392,6 +399,8 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     // No relation selects the engine-wide default cycle yet: the job model's stage does (AD8), and until then its
     // alternative is refused at admission.
     defaultRetryCycle: null,
+    // CIB-CFG-0022: CIB's `DEFAULT_RETRIES`; without it a job runs once, since BPMN 2.0.2 defines no retry.
+    defaultJobRetries: selects("CIB-CFG-0022") ? 3 : 1,
     inertExtensions: inertExtensions(selects),
   };
 }

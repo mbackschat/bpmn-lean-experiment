@@ -36,6 +36,30 @@
       }
     },
     {
+      "kind": "effectResult",
+      "commandId": "fail-dispatch-run-2",
+      "occurrence": {
+        "processInstanceId": "call:6:Desk_1:11:FulfilOrder:1",
+        "elementId": "Dispatch",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "fail-dispatch-run-3",
+      "occurrence": {
+        "processInstanceId": "call:6:Desk_1:11:FulfilOrder:1",
+        "elementId": "Dispatch",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
       "kind": "command",
       "commandId": "cancel-process",
       "occurrence": {

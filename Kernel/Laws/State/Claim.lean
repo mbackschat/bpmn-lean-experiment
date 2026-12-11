@@ -231,6 +231,7 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
   have cleared := clearInside_cleared (le := le) formed present (occurrence.id :: inner.toList)
   have busy := clearInside_busy (le := le) formed.busy formed.tokensIn formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have holders := clearInside_indexed (le := le) formed.holders occurrence.scope (occurrence.id :: inner.toList)
+  have retainedIn := clearInside_retainedIn (le := le) formed.retainedIn occurrence.scope (occurrence.id :: inner.toList)
   have resumes := clearInside_resumes (le := le) formed.resumes occurrence.scope (occurrence.id :: inner.toList)
   have reach := clearInside_reach (le := le) formed.reach formed.tokensIn formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have tokensIn := clearInside_tokensIn (le := le) formed.tokensIn occurrence.scope (occurrence.id :: inner.toList)
@@ -240,7 +241,7 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
   have called := clearInside_called (le := le) formed.called formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have triggers := clearInside_triggers (le := le) formed.triggers occurrence.scope (occurrence.id :: inner.toList)
   have refs := clearInside_refs formed.refs formed.distinct.apart le occurrence.scope (occurrence.id :: inner.toList)
-  generalize s.clearInside le occurrence.scope (occurrence.id :: inner.toList) = after at cleared busy holders tokensIn owners attachedIndex elementsIndex resumes reach called refs triggers ⊢
+  generalize s.clearInside le occurrence.scope (occurrence.id :: inner.toList) = after at cleared busy holders retainedIn tokensIn owners attachedIndex elementsIndex resumes reach called refs triggers ⊢
   have notStrict : ¬ StrictlyWithin s occurrence.scope occurrence.scope := fun strict => strict.2 rfl
   have kept : ∀ found ∈ s.occurrences, found.id ∈ occurrence.id :: inner.toList →
       ¬ StrictlyWithin s found.scope occurrence.scope := by
@@ -267,15 +268,15 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
       · obtain ⟨waited, waitedIn, waitedId, _⟩ := formed.owned.itemOccurrences item inside
         obtain ⟨_, facts⟩ := (ready _ innerId).1
         exact ((facts waited waitedIn waitedId).2.1 item inside).1 rfl
-  have formedAfter := cleared.wellFormed formed present kept attached busy holders tokensIn owners attachedIndex elementsIndex
+  have formedAfter := cleared.wellFormed formed present kept attached busy holders retainedIn tokensIn owners attachedIndex elementsIndex
     resumes reach called refs triggers
   refine ⟨formedAfter, (cleared.occurrences occurrence).mpr ⟨member, .inr (List.mem_cons_self ..)⟩,
     fun id innerId => ?_⟩
   obtain ⟨⟨below, facts⟩, ⟨unnamed, uncompleted, unslotted⟩, _⟩ := ready id innerId
   refine ⟨⟨cleared.occurrenceGrows _ below, fun found inside same => ?_⟩, fun request queued => ?_,
     fun leave writes rule completed => ?_, fun completes => unslotted ?_⟩
-  · obtain ⟨unbegun, free, instance_⟩ := facts found ((cleared.occurrences found).mp inside).1 same
-    refine ⟨unbegun, fun item held => free item ((cleared.items item).mp held).1, fun stands => ?_⟩
+  · obtain ⟨unbegun, free, instance_, unjob⟩ := facts found ((cleared.occurrences found).mp inside).1 same
+    refine ⟨unbegun, fun item held => free item ((cleared.items item).mp held).1, fun stands => ?_, unjob⟩
     rw [cleared.instances _ stands, cleared.instances _ (formedAfter.owned.occurrenceScopes found inside)]
     exact instance_ present
   · exact unnamed request (queued.shrink (fun _ member => cleared.signals ▸ member) (fun _ member => cleared.tokensSublist.subset member))
@@ -336,8 +337,8 @@ theorem enterScope_inner {s : State} (formed : WellFormed program s) (element : 
   refine ⟨formedAfter, occurrences, List.mem_map.mpr ⟨_, entryMember, entryId⟩, fun id innerId => ?_⟩
   obtain ⟨⟨below, facts⟩, unnamed, uncompleted, unslotted⟩ := claimable id innerId
   refine ⟨⟨issued _ below, fun found inside same => ?_⟩, ?_⟩
-  · obtain ⟨unbegun, free, instance_⟩ := facts found (occurrences ▸ inside) same
-    refine ⟨unbegun, items ▸ free, fun _ => ?_⟩
+  · obtain ⟨unbegun, free, instance_, unjob⟩ := facts found (occurrences ▸ inside) same
+    refine ⟨unbegun, items ▸ free, fun _ => ?_, unjob⟩
     rw [← entryId, child, kept _ present, kept _ (formed.owned.occurrenceScopes found (occurrences ▸ inside))]
     exact instance_ present
   · exact unclaimed id ⟨unnamed, uncompleted, unslotted⟩

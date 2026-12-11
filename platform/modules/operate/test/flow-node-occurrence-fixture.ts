@@ -41,11 +41,12 @@ export function occurrenceFirstPage(
       throughRevision: 2,
       transitions: [{
         revision: 1,
-        started: [{ occurrence: startEventOccurrence, sourceType: "startEvent" }],
+        started: [{ occurrence: startEventOccurrence, parent: null, sourceType: "startEvent" }],
         ended: [{ occurrence: startEventOccurrence, terminal: "completed" }],
+        instances: [{ processInstanceId: occurrenceIdentity.processInstanceId, definition: null, businessKey: null, caller: null }],
       }, {
         revision: 2,
-        started: [{ occurrence: taskOccurrence, sourceType: "userTask" }],
+        started: [{ occurrence: taskOccurrence, parent: null, sourceType: "userTask" }],
         ended: [],
       }],
     }],
@@ -58,6 +59,31 @@ export function heldOccurrenceFirstPage(producerHeadRevision: number = 2): FlowN
   const [batch] = page.batches;
   const [passed, started] = batch!.transitions;
   return { ...page, batches: [{ ...batch!, transitions: [passed!, { ...started!, ready: [taskOccurrence] }] }] };
+}
+
+/**
+ * `occurrenceFirstPage` whose task runs in a Sub-Process that calls an instance (S13): the task names the Sub-Process
+ * as its parent, and the step records the called instance with its Call as caller.
+ */
+export function nestedOccurrenceFirstPage(): FlowNodeOccurrencePage {
+  const page = occurrenceFirstPage();
+  const [batch] = page.batches;
+  const [passed, started] = batch!.transitions;
+  const scope = { ...taskOccurrence, elementId: "SubProcess_1" };
+  const called = {
+    processInstanceId: "called-instance-1",
+    definition: { key: "Called", namespace: null, version: 1, versionTag: null, deployment: 0, tenant: null, sourceSha256: null },
+    businessKey: "B-1",
+    caller: taskOccurrence,
+  };
+  return {
+    ...page,
+    batches: [{ ...batch!, transitions: [passed!, {
+      ...started!,
+      started: [{ occurrence: taskOccurrence, parent: scope, sourceType: "callActivity" }],
+      instances: [called],
+    }] }],
+  };
 }
 
 export function occurrenceSecondPage(): FlowNodeOccurrencePage {

@@ -512,10 +512,12 @@ theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compac
 
 /-! ## One shape for both commits -/
 
-/-- The feature slots a commit leaves but the compensation (`compact_compensation`): the settled state's, renamed. -/
+/-- The feature slots a commit leaves but the compensation (`compact_compensation`) and the called instances, which it
+renames at the scope occurrences the closure issued (`State.renameInstances`): the settled state's, renamed. -/
 theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
     t.slots = { renameSlots (commitRenaming schedule start log s) s.slots with
-      parkedIndex := t.slots.parkedIndex, touchedBodies := t.slots.touchedBodies, compensation := t.slots.compensation } := by
+      parkedIndex := t.slots.parkedIndex, touchedBodies := t.slots.touchedBodies, compensation := t.slots.compensation
+      instances := t.slots.instances } := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
   · rw [renameSlots_id (commitRenaming_empty empty)]
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
@@ -572,6 +574,15 @@ theorem compact_holders {start : State} {log : RunLog} {s t : State} (ran : comp
   rw [same]
   exact renameSlots_keeps HoldersIndexed (fun _ run held => putRun_indexed held run) (fun _ key held => removeRun_indexed held key)
     (fun _ _ runs index _ _ held => by unfold HoldersIndexed at *; rw [runs, index]; exact held) _ indexed
+
+/-- A commit keeps the retained-record index coherent: renaming moves it with the records it moves
+(`renameSlots_retainedIn`). -/
+theorem compact_retainedIn {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (indexed : RetainedIndexed s.slots.compensation) : RetainedIndexed t.slots.compensation := by
+  rcases compact_compensation ran with ⟨-, rfl⟩ | same
+  · exact indexed
+  rw [same]
+  exact renameSlots_retainedIn indexed
 
 /-- A commit keeps the resume index counted, as it keeps the running-context index (`compact_holders`). -/
 theorem compact_resumes {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)

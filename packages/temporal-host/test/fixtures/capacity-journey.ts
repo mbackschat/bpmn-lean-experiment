@@ -12,7 +12,6 @@ import { readFile } from "node:fs/promises";
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 
 import type { JsonValue } from "../../src/port.ts";
-import type { DeploymentAnswer } from "../../src/population-contract.ts";
 import type { PopulationHost, ProcessHost } from "../../src/process-port.ts";
 import type { HostConfig } from "../../src/protocol.ts";
 
@@ -307,7 +306,6 @@ export interface HandoffPrograms {
   readonly thrower: JsonValue;
   readonly receiver: JsonValue;
   readonly collector: JsonValue;
-  readonly filler: JsonValue;
 }
 
 /**
@@ -315,8 +313,7 @@ export interface HandoffPrograms {
  * loops back to it; *Watcher* throws *go* once *Task* completes while a parallel branch waits for the Message *watch* at
  * *Watch*; *Ticker* throws *go* each time its Timer *Tick* fires and loops back to it; *Thrower* throws *go* as it starts
  * and then holds its User Task *Held*; *Receiver* waits for *go*; *Collector* waits for *go* again each time it catches it,
- * so its *Catch* activation counts the Signals it received; *Filler* is the intermediate Message catch scenario, whose open Message wait holds
- * room at the ingress until a direct delivery closes it.
+ * so its *Catch* activation counts the Signals it received.
  */
 export function handoffPrograms(): Promise<HandoffPrograms> {
   handoffRead ??= readHandoffPrograms();
@@ -366,7 +363,6 @@ async function readHandoffPrograms(): Promise<HandoffPrograms> {
     <sequenceFlow id="f1" sourceRef="Start" targetRef="Merge" /><sequenceFlow id="f2" sourceRef="Merge" targetRef="Catch" />
     <sequenceFlow id="f3" sourceRef="Catch" targetRef="Merge" />
   </process>`)),
-    filler: await scenarioProgram("scenarios/intermediate-catch-message/process.bpmn"),
   };
 }
 
@@ -374,33 +370,48 @@ async function readHandoffPrograms(): Promise<HandoffPrograms> {
 export interface HandoffChains {
   readonly emitter: string;
   readonly receiver: string;
-  readonly filler: string;
 }
 
-/** The filler's instance identity: its registration holds about 10 KB at the ingress. */
-export const fillerInstanceId = `Filler_${"f".repeat(5_000)}`;
+/**
+ * The hand-off witnesses need an ingress too full for a hand-off, which nothing it holds at rest between commands makes:
+ * what it carries is numbers and bounded counts, whatever its inputs' identifiers. So they lower its continuation bound
+ * instead, a test-only override (`PopulationIngressArgs.continuationBytes`,
+ * `MemoryProcessHostOptions.populationContinuationBytes`): a search finds the lowest bound at which the witness's
+ * hand-off is accepted (`handoffBound`), and the witness runs `handoffGap` bytes below it. There the hand-off waits until
+ * a new version of each freeable deployment frees its consumed Timer start's ledger entry (`freeHandoffRoom`): together
+ * more than `handoffGap` bytes, and far less than a second hand-off.
+ */
+export const handoffGap = 24;
+/** The freeable deployments, each holding one ledger entry of at least 14 bytes. */
+const freeable = 4;
 
-/** The Message delivery that closes the filler's wait, which removes its registration. */
-export const fillerDelivery: JsonValue = {
-  kind: "deliver", commandId: "free-room",
-  occurrence: { processInstanceId: fillerInstanceId, elementId: "MessageCatch_ApprovalRequest", activation: 1 },
-  trigger: { kind: "message", channel: { kind: "operationMessage", interfaceId: "Interface_ProcessMessages",
-    interfaceOperationId: "Operation_ReceiveApprovalRequest", messageId: "Message_ApprovalRequest" } },
-};
+/** Each freeable program read, by key and start identifier: a bound search deploys the same ones in every setup. */
+const freeablePrograms = new Map<string, Promise<JsonValue>>();
+
+/** The process `key` whose one root Timer start `startEvent`, due at once, leads to its end. */
+function freeableProgram(key: string, startEvent: string): Promise<JsonValue> {
+  const read = freeablePrograms.get(`${key}/${startEvent}`) ?? cibProgram(handoffDocument(`<process id="${key}" isExecutable="true">
+    <startEvent id="${startEvent}"><timerEventDefinition><timeDuration>PT0S</timeDuration></timerEventDefinition></startEvent>
+    <sequenceFlow id="f1" sourceRef="${startEvent}" targetRef="End" /><endEvent id="End" />
+  </process>`));
+  freeablePrograms.set(`${key}/${startEvent}`, read);
+  return read;
+}
 
 /**
- * Deploys the hand-off witness's programs to `population`, starts the receiver (from program `receiver`), the filler and
- * the emitter (`instanceId`, from program `emitter`) there, and registers one more deployment whose digest of `digest`
- * characters fills the ingress. Answers that filling deployment's answer.
+ * Deploys the hand-off witness's programs to `population`, starts the receiver (from program `receiver`) and the emitter
+ * (`instanceId`, from program `emitter`) there, then deploys the freeable processes and fires each one's Timer start
+ * once, so the ingress's ledger holds an entry for each (`freeHandoffRoom`). Answers whether the ingress took every
+ * deployment and firing.
  */
 export async function handoffPopulation(host: ProcessHost, population: PopulationHost, config: HostConfig, chains: HandoffChains,
-  digest: number, emitter: keyof Omit<HandoffPrograms, "receiver" | "collector" | "filler"> = "emitter",
-  receiver: "receiver" | "collector" = "receiver"): Promise<DeploymentAnswer> {
+  emitter: keyof Omit<HandoffPrograms, "receiver" | "collector"> = "emitter",
+  receiver: "receiver" | "collector" = "receiver"): Promise<boolean> {
   const programs = await handoffPrograms();
   const deployments: number[] = [];
-  for (const [request, program] of [["emitter", programs[emitter]], ["receiver", programs[receiver]], ["filler", programs.filler]] as const) {
+  for (const [request, program] of [["emitter", programs[emitter]], ["receiver", programs[receiver]]] as const) {
     const answer = await population.registerDeployment({ deploymentRequestId: request, digest: request, program });
-    assert.ok("deploymentId" in answer, `${request}: ${JSON.stringify(answer)}`);
+    if (!("deploymentId" in answer)) return false;
     deployments.push(answer.deploymentId);
   }
   const start = async (workflowId: string, program: JsonValue, deployment: number, chainInstance: string) => {
@@ -410,22 +421,43 @@ export async function handoffPopulation(host: ProcessHost, population: Populatio
     assert.equal((await host.hostView(workflowId)).halt, null, `${workflowId} registered`);
   };
   await start(chains.receiver, programs[receiver], deployments[1]!, "Receiver_1");
-  await start(chains.filler, programs.filler, deployments[2]!, fillerInstanceId);
   await start(chains.emitter, programs[emitter], deployments[0]!, instanceId);
-  return population.registerDeployment({ deploymentRequestId: "fill", digest: "d".repeat(digest), program: programs.filler });
+  for (let index = 0; index < freeable; index += 1) {
+    const key = `Free_${String(index)}`;
+    const answer = await population.registerDeployment({ deploymentRequestId: key, digest: key, program: await freeableProgram(key, "S") });
+    if (!("deploymentId" in answer)) return false;
+    const fired = await population.command("timerStart", {
+      commandId: `fire-${String(answer.deploymentId)}`, deploymentId: answer.deploymentId, startEvent: "S", dueMs: answer.deployedAtMs,
+    });
+    if ("refused" in fired || (fired.resolution as { readonly kind: string }).kind !== "fanOut") return false;
+  }
+  return true;
 }
 
-/** The longest filling digest the ingress still admits after `setup`: one character more is one carried byte more. */
-export async function handoffLine(setup: (digest: number) => Promise<DeploymentAnswer>): Promise<number> {
-  let low = 0;
-  let high = 300_000;
-  assert.ok("deploymentId" in await setup(low) && !("deploymentId" in await setup(high)));
+/** Frees the room the freeable deployments hold: a new version of each, whose Timer start nothing fired. */
+export async function freeHandoffRoom(population: PopulationHost): Promise<void> {
+  for (let index = 0; index < freeable; index += 1) {
+    const key = `Free_${String(index)}`;
+    const answer = await population.registerDeployment({ deploymentRequestId: `${key}/next`, digest: `${key}/next`,
+      program: await freeableProgram(key, "S_next") });
+    assert.ok("deploymentId" in answer, `the new version of ${key}: ${JSON.stringify(answer)}`);
+  }
+}
+
+/**
+ * The lowest continuation bound at which `accepted` holds: the witness, set up under that bound, has its hand-off
+ * accepted rather than deferred. Below the Query bound no answer fits, so nothing is accepted there.
+ */
+export async function handoffBound(accepted: (bound: number) => Promise<boolean>): Promise<number> {
+  let low = chainCapacity.queryBytes;
+  let high = chainCapacity.continuationBytes;
+  assert.ok(!await accepted(low) && await accepted(high));
   while (high - low > 1) {
     const middle = Math.floor((low + high) / 2);
-    if ("deploymentId" in await setup(middle)) low = middle;
-    else high = middle;
+    if (await accepted(middle)) high = middle;
+    else low = middle;
   }
-  return low;
+  return high;
 }
 
 /** The Message delivery that closes the watcher's *Watch*, which changes its registered addresses without a Signal throw. */

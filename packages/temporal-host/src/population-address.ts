@@ -9,7 +9,8 @@
 import { createHash } from "node:crypto";
 
 import { canonicalJson } from "./canonical-json.js";
-import type { EmitReference, PopulationCommandRequest } from "./population-contract.js";
+import type { ChainRegistration, EmitReference, PopulationCommandRequest } from "./population-contract.js";
+import type { AddressKey, KeyedLookup, KeyedRegistration, RegistryLookup, WaitAddress } from "./population-registry.js";
 import type { JsonValue } from "./port.js";
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -68,4 +69,73 @@ export function deliveryUpdateId(deliveryId: string): string {
  */
 export function emitUpdateId(reference: EmitReference, handedBack: string | null): string {
   return `emit:${sha256(canonicalJson([reference.workflowId, reference.commandId, handedBack]))}`;
+}
+
+/**
+ * A chain registration's Update ID, the same at the ingress and at its shard. Temporal answers a repeated Update ID
+ * with its first execution within a Run, so an Activity's retry waits on its first attempt's Update instead of
+ * applying the registration a second time, which could land after the chain's next registration: after a removal it
+ * put the chain back. A Run that ended finished every Update it took, so a retry in the next Run applies the same
+ * registration again, unchanged.
+ */
+export function registrationUpdateId(registration: KeyedRegistration): string {
+  return `register:${sha256(canonicalJson([registration.workflowId, registration.revision, registration.addresses]))}`;
+}
+
+/**
+ * The key a shard holds and matches for a part of an address: the first 128 bits of the SHA-256 of its canonical JSON.
+ * Two parts sharing a key only make a lookup name a chain that then reaches nothing, which a scan leaves out, so a
+ * shorter key costs no meaning; it halves what a registration holds.
+ */
+const partKey = (part: JsonValue): string => sha256(canonicalJson(part)).slice(0, 32);
+
+/** A wait's address as the population holds it (`AddressKey`). */
+export function addressKey(address: WaitAddress): AddressKey {
+  return {
+    ...address.message === undefined ? {} : { message: {
+      channel: partKey(address.message.channel), ...address.message.name === undefined ? {} : { name: partKey(address.message.name) },
+    } },
+    ...address.signal === undefined ? {} : { signal: partKey(address.signal) },
+  };
+}
+
+/**
+ * A chain's registration as the ingress and its shard take it: each distinct address's key, in first-seen order. The
+ * Activity that forwards the chain's registration makes it, since Workflow code has no `node:crypto`.
+ */
+export function keyedRegistration(registration: ChainRegistration): KeyedRegistration {
+  const keys = new Map<string, AddressKey>();
+  for (const address of registration.addresses) {
+    const key = addressKey(address);
+    keys.set(canonicalJson(key), key);
+  }
+  return { workflowId: registration.workflowId, processInstanceId: registration.processInstanceId, deploymentId: registration.deploymentId,
+    revision: registration.revision, addresses: [...keys.values()] };
+}
+
+/** `lookup` as a shard matches it (`KeyedLookup`). */
+export function keyedLookup(lookup: RegistryLookup): KeyedLookup {
+  switch (lookup.kind) {
+    case "signal":
+      return { kind: "signal", address: partKey(lookup.address) };
+    case "message":
+      return { kind: "message", name: lookup.name === null ? null : partKey(lookup.name),
+        channel: lookup.channel === null ? null : partKey(lookup.channel), deployments: lookup.deployments };
+  }
+}
+
+/**
+ * The registry shard a chain's registration lives in, spread by the digest of its Workflow ID, so no address gathers its
+ * chains in one shard (HD2).
+ */
+export function registryShardOf(key: string, shards: number): number {
+  return Number.parseInt(sha256(canonicalJson(["registryShard", key])).slice(0, 8), 16) % shards;
+}
+
+export function keyShardWorkflowId(population: string, shard: number): string {
+  return `bpmn-keys-sha256:${sha256(canonicalJson(["populationKeys", population, shard]))}`;
+}
+
+export function registryShardWorkflowId(population: string, shard: number): string {
+  return `bpmn-registry-sha256:${sha256(canonicalJson(["populationRegistry", population, shard]))}`;
 }

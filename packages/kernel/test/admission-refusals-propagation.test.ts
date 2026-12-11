@@ -49,7 +49,7 @@ const signalThrow = (over: Json): Json => ({
 
 /** A Message throw bound to `binding`, or unbound, with `payload` as its Data Input Associations. */
 const messageThrow = (binding: Json | null, payload: Json[] = [], over: Json = {}): Json =>
-  ({ message: { payload: { binding, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, listeners: [], properties: [], ...over } } });
+  ({ message: { payload: { binding, messageRef: null, operationRef: null, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, listeners: [], properties: [], ...over } } });
 const binding: Json = { protocol: "urn:p", operation: "urn:send" };
 /** The profile selection that runs CIB's Message throw forms (CIB-EXT-0039, CIB-INT-0027). */
 const cibForms: Json = { messageThrowForms: "cibForms" };
@@ -288,6 +288,13 @@ export const rows: readonly Row[] = [
     description: "an End Event throwing an Error with no error reference",
     mutate: throwing({ error: { payload: { code: null, message: null } } }),
     control: throwing(errorThrow(null)),
+  },
+  {
+    // CIB-LIM-0121: CIB refuses deploying an Error End whose Error's code is empty (`BpmnParse.java:3146-3152`).
+    code: "deployment.throw.error.emptyCode",
+    description: "an End Event throwing an Error whose code is empty, under CIB's deployment errors",
+    mutate: (program) => throwing({ error: { payload: { code: "", message: null } } })(withOptions(program, { deploymentErrors: "cibDeployment" })),
+    control: throwing({ error: { payload: { code: "", message: null } } }),
   },
   {
     code: "throw.escalation.withoutCode",

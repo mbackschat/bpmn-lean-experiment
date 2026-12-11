@@ -28,6 +28,30 @@
       }
     },
     {
+      "kind": "effectResult",
+      "commandId": "report-charge-failure-run-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ChargeCard",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "report-charge-failure-run-3",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ChargeCard",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
       "kind": "command",
       "commandId": "retry-charge",
       "occurrence": {

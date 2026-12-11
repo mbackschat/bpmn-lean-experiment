@@ -36,7 +36,7 @@ const compensationEventSubProcess = (atProcessLevel: boolean) => (program: Json)
 const calledProcess = (over: Json = {}, executable = true, others: Json[] = []) => (program: Json): Json => {
   const elements = [start("QS"), ...others];
   return { ...endAfter(append(program, ...elements), "QS"), processes: [{ definition: definitionRef("Q", over),
-    children: [...elements.map((entry) => ((Object.values(entry)[0] as Json).header as Json).id), "QSEnd"], variables: [], executable, declarations: [] }] };
+    children: [...elements.map((entry) => ((Object.values(entry)[0] as Json).header as Json).id), "QSEnd"], variables: [], executable, declarations: [], priorities: { job: null, task: null } }] };
 };
 
 /** `calledProcess` whose level holds only the Task `QT`, no start Event. */
@@ -105,7 +105,7 @@ export const rows: readonly Row[] = [
     control: compensationEventSubProcess(false),
   },
   {
-    // CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `marks` (`Kernel.State.Journal`) would read.
+    // CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `marks` (`Kernel.State.Crossing`) would read.
     code: "compensation.handlerMultiInstance",
     description: "a compensation handler with Multi-Instance loop characteristics",
     mutate: handledBy(handler(serviceWork(), { multiInstance: loop({ outputDataItem: null }) })),

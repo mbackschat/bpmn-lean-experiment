@@ -22,12 +22,15 @@ as a renamed copy names its instance as that process's own deployment does (PC-S
 def enterCalled (state : State) (program : Program) (call : Occurrence) (variables : List (String × Value))
     (definition : DefinitionRef) (businessKey : Option String := none) : State × ScopeOccurrenceId :=
   let caller := state.instanceOf call.scope
+  let callerKey := state.keyOf call
   let (state, id) := state.enterScope call.element call.scope variables (some call.id)
   let name := caller.calledBy (program.publicId call.element) call.activation
   ({ state with
       scopeMap := state.scopeMap.modify id fun occurrence => { occurrence with calledInstance := some name }
       calledIn := countMark state.calledIn [name]
-      slots := { state.slots with instances := state.slots.instances ++ [{ root := id, businessKey := businessKey, definition := some definition }] } }, id)
+      slots := { state.slots with instances := state.slots.instances.insert id { businessKey, definition := some definition } }
+      draft := { state.draft with instances := state.draft.instances ++
+        [{ processInstanceId := name, definition := some definition, businessKey, caller := some callerKey }] } }, id)
 
 end State
 

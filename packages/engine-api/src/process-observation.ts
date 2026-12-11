@@ -6,7 +6,7 @@
  */
 import { workflowClosed, workflowUnknown, type ProcessDescription } from "@bpmn-lean/temporal-host/host";
 
-import { member, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
+import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 import { engineProcessLocatorWorkflowId, type EngineProcessLocator } from "./process-locator.js";
 import { retainedMemo } from "./start-dispatch.js";
@@ -70,7 +70,7 @@ export function waitsWithDetail(state: EngineStateObservation, kind: string): re
 
 export function sameOccurrence(left: EngineOccurrenceId, right: EngineOccurrenceId): boolean {
   return left.processInstanceId === right.processInstanceId && left.elementId === right.elementId &&
-    left.activation === right.activation;
+    left.activation === right.activation && left.role === right.role;
 }
 
 export function requireOccurrence(value: EngineOccurrenceId, name: string): EngineOccurrenceId {
@@ -78,7 +78,10 @@ export function requireOccurrence(value: EngineOccurrenceId, name: string): Engi
       !Number.isSafeInteger(value.activation) || value.activation < 0) {
     throw new TypeError(`${name} must be an occurrence identity`);
   }
-  return { processInstanceId: value.processInstanceId, elementId: value.elementId, activation: value.activation };
+  const role = occurrenceRoleOf(value, name);
+  return {
+    processInstanceId: value.processInstanceId, elementId: value.elementId, activation: value.activation, ...(role === undefined ? {} : { role }),
+  };
 }
 
 /**

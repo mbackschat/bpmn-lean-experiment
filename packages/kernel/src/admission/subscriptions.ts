@@ -50,7 +50,7 @@ import {
   scriptSourceRefusal,
 } from "../il/types.js";
 import type { JuelNode } from "../il/types/juel.js";
-import { ClassifiedTag, TimerCode, TimerKind, classify, resolve } from "../il/timer.js";
+import { ClassifiedTag, TimerCode, TimerKind, classify, resolve, retryCycle } from "../il/timer.js";
 
 /** The static refusal of a Timer lexeme family; `il/timer.ts#dynamicCode` is its run-time twin. */
 function timerRefusal(code: TimerCode): string {
@@ -238,6 +238,24 @@ export function message(options: ProfileOptions, reading: Reading, rootStart: bo
  * Events level (CIB-EXT-0041), except at a root start, which CIB resolves at deployment against an empty scope
  * (`EventSubscriptionDeclaration.java:137-142`).
  */
+/**
+ * Lean's `publishedSignalNames`: what a host publishes of a Signal beside its identifier, which `publishedNameCharacters`
+ * bounds: under `SignalNames.Identifier` its reference's namespace, part of the qualified address; under `Addresses` its
+ * literal name, the address CIB keys by and persists (`ACT_RU_EVENT_SUBSCR.EVENT_NAME_`). A name an expression gives is
+ * bounded where it is evaluated.
+ */
+export function publishedSignalNames(options: ProfileOptions, signalRef: QName | null, name: ValueSource | null): readonly string[] {
+  switch (options.signalNames) {
+    case SignalNames.Identifier:
+      return signalRef?.namespace == null ? [] : [signalRef.namespace];
+    case SignalNames.Addresses: {
+      const text = name === null ? null : valueSourceLiteral(name);
+      return text === null ? [] : [text];
+    }
+  }
+  return assertNever(options.signalNames);
+}
+
 export function signalAddress(
   options: ProfileOptions, reading: Reading, rootStart: boolean, signalRef: QName | null, name: ValueSource | null,
 ): string | null {
@@ -284,11 +302,16 @@ function criterionValue(
 
 /**
  * A correlated catch, as the [specification](../../../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md)
- * bounds it: one key bound to a variable, an Operation channel, and no output, since its payload is never written. Under
- * `MessageCorrelation.ApiCriteria` CIB executes no modeled key (CIB-LIM-0002), so one is refused rather than erased.
+ * bounds it: one key of one Correlation Property, bound to a variable, an Operation channel, and no output, since its
+ * payload is never written. A delivery's criterion names a key, not its partial keys, so a composite key, whose partial
+ * keys BPMN 2.0.2 §8.4.2 matches together, is refused; a binding relates to a property of its key (Table 8.35), so one of
+ * another property is refused. Under `MessageCorrelation.ApiCriteria` CIB executes no modeled key (CIB-LIM-0002), so one
+ * is refused rather than erased.
  */
 function correlatedCatch(options: ProfileOptions, reading: Reading, subscription: Subscription, trigger: MessageTrigger): string | null {
   if (options.messageCorrelation === MessageCorrelation.ApiCriteria && trigger.correlation.length > 0) return "message.correlation.modeled";
+  if (trigger.correlation.some((entry) => entry.keyProperties.length > 1)) return "message.correlation.compositeKey";
+  if (trigger.correlation.some((entry) => !entry.keyProperties.includes(entry.property))) return "message.correlation.bindingOutsideKey";
   const [criterion, ...others] = trigger.correlation;
   if (criterion === undefined) return message(options, reading, false, trigger);
   if (others.length > 0) return "message.correlation.keys";
@@ -352,6 +375,16 @@ export function carried(subscription: Subscription): string | null {
   if (message !== null && message.messageRef !== null &&
     subscription.dataOutputs.some((output) => !itemRefEquals(output.itemRef, message.itemRef))) return "event.dataOutputItem";
   return null;
+}
+
+/**
+ * Lean's `retryCycleAdmitted`: whether the kernel reads a `camunda:failedJobRetryTimeCycle` text as CIB does
+ * (`retryCycle` in `il/timer.ts`, read at a failed run by `failedRun` in `hooks.ts`): an empty one, which reads the
+ * profile's `defaultRetryCycle`, or one inside the subset. Any other is refused (`job.retryCycle`,
+ * `profile.defaultRetryCycle`).
+ */
+export function retryCycleAdmitted(text: string): boolean {
+  return text.length === 0 || retryCycle(text) !== null;
 }
 
 /** Only a Message subscription writes what its delivery carries; any other trigger's outputs would be dropped. */

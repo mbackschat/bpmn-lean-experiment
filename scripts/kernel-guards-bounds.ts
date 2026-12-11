@@ -1,6 +1,7 @@
 /**
  * The value-bound guards of HD7 (`docs/REWRITE-2-PROPOSAL.md`; guard 8, one rule in one place, for figures): Lean's
- * `Bounds` defaults in `Kernel/IL/Types/Options.lean` are the one owner of the value domain's bounds.
+ * `Bounds` defaults in `Kernel/IL/Types/Options.lean` are the one owner of the value domain's bounds and of the closure
+ * budget (O-T65).
  *
  * - Agreement: every copy a package that may not import the kernel keeps (the reader's wire form, the scenario schema,
  *   the platform decoders, the CIB runner) and TypeScript's `defaultBounds` equal those defaults, so changing a default
@@ -16,10 +17,13 @@ import path from "node:path";
 import { emptyInputFinding, TokenKind, type KernelTree } from "./kernel-guard-scan.ts";
 
 export type BoundName =
-  "containerLevels" | "containerMembers" | "valueNodes" | "canonicalBytes" | "textBytes" | "instanceIdentityBytes" | "scriptAnswers";
+  "containerLevels" | "containerMembers" | "valueNodes" | "canonicalBytes" | "textBytes" | "instanceIdentityBytes" | "scriptAnswers" |
+  "closureSteps" | "closureWork";
 
-const boundNames: readonly BoundName[] =
-  ["containerLevels", "containerMembers", "valueNodes", "canonicalBytes", "textBytes", "instanceIdentityBytes", "scriptAnswers"];
+const boundNames: readonly BoundName[] = [
+  "containerLevels", "containerMembers", "valueNodes", "canonicalBytes", "textBytes", "instanceIdentityBytes", "scriptAnswers",
+  "closureSteps", "closureWork",
+];
 const leanOwner = "Kernel/IL/Types/Options.lean";
 const typeScriptPair = "packages/kernel/src/il/types/options.ts";
 

@@ -108,29 +108,24 @@ structure ActivationSlot where
   role : ActivationRole
   deriving DecidableEq
 
-/-- The roles' order, which an activation slot compares them in. -/
-def ActivationRole.slotRank : ActivationRole → Nat
-  | .element => 0
-  | .multiInstanceBody => 1
-
 instance : Ord ActivationSlot where
-  compare := compareLex (compareOn (·.processInstance)) <| compareLex (compareOn (·.element.value)) (compareOn (·.role.slotRank))
+  compare := compareLex (compareOn (·.processInstance)) <| compareLex (compareOn (·.element.value)) (compareOn (·.role))
 
 instance : Std.TransOrd ActivationSlot := inferInstanceAs <| Std.TransCmp (compareLex _ _)
 
 instance : Std.LawfulEqOrd ActivationSlot where
   eq_of_compare {a b} h := by
     have h : compareLex (compareOn fun slot : ActivationSlot => slot.processInstance)
-        (compareLex (compareOn fun slot : ActivationSlot => slot.element.value) (compareOn fun slot : ActivationSlot => slot.role.slotRank))
+        (compareLex (compareOn fun slot : ActivationSlot => slot.element.value) (compareOn fun slot : ActivationSlot => slot.role))
         a b = .eq := h
     rw [compareLex_eq_eq, compareLex_eq_eq] at h
     obtain ⟨inst, ⟨element⟩, role⟩ := a
     obtain ⟨inst', ⟨element'⟩, role'⟩ := b
     have instances : inst = inst' := Std.LawfulEqOrd.eq_of_compare h.1
     have elements : element = element' := Std.LawfulEqOrd.eq_of_compare h.2.1
-    have ranks : role.slotRank = role'.slotRank := Std.LawfulEqOrd.eq_of_compare h.2.2
-    subst instances elements
-    cases role <;> cases role' <;> simp_all [ActivationRole.slotRank]
+    have roles : role = role' := Std.LawfulEqOrd.eq_of_compare h.2.2
+    subst instances elements roles
+    rfl
 
 /-- The counter slot that numbers an occurrence key's activation. -/
 def OccurrenceKey.counterSlot (key : OccurrenceKey) : ActivationSlot :=
