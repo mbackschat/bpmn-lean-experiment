@@ -67,6 +67,7 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   // `commandId` and `population.ts` `route`; the run's population decoder builds commands through its `kindTable`.
   CommandTag: 2,
   JobPhaseTag: 4, // owner decision 2026-12-11: the sites measured when it became guarded
+  TokenTag: 3, // owner decision 2026-12-11: the sites measured when it became guarded
 };
 
 export type GuardedType = Readonly<{ lean: string; enumName: string | null; owners: readonly string[]; leanOwners: readonly string[] }>;

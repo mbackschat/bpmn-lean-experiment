@@ -80,7 +80,7 @@ theorem Continued.emit (kept : Continued s) (flows : List FlowId) (scope : Scope
   rcases inside with signals | queued
   · exact .inl signals
   · rw [tokens] at queued
-    exact (List.mem_append.mp queued).elim .inr fun new => by simp at new
+    exact (List.mem_append.mp queued).elim .inr fun new => (Laws.State.begin_not_mem_flows request flows scope new).elim
 
 /-- A begin queued in a state that `Unmoved` leads to was queued before. -/
 theorem unmoved_queued (moved : Unmoved s t) {request : BeginRequest} (inside : Queued t request) : Queued s request := by

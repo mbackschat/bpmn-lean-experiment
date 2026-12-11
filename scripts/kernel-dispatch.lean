@@ -63,7 +63,8 @@ def owners : List (Name × List Name) := [
   (`Kernel.JuelMethod, [`Kernel.Feature.Data, `Kernel.Admission.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
   (`Kernel.Feature.Data.Juel.JVal, [`Kernel.Feature.Data, `Kernel.Laws.Data, `Kernel.Proofs.Step]),
   (`Kernel.Population.Command, [`Kernel.Population, `Kernel.Laws.Population, `Kernel.Proofs.Step]),
-  (`Kernel.JobPhase, [`Kernel.Feature.Subscriptions, `Kernel.Laws.Subscriptions, `Kernel.Proofs.Step])]
+  (`Kernel.JobPhase, [`Kernel.Feature.Subscriptions, `Kernel.Laws.Subscriptions, `Kernel.Proofs.Step]),
+  (`Kernel.Token, [`Kernel.Step, `Kernel.Laws.Step, `Kernel.Laws.State, `Kernel.Proofs.Step])]
 
 def guarded (type : Name) : Bool := owners.any (·.1 == type)
 

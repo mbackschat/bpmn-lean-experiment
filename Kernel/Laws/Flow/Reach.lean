@@ -251,23 +251,14 @@ theorem queued_reach {ctx : Ctx} {s : State} (indexed : TokensIndexed s) {gatewa
   constructor
   · rintro ⟨token, listed, arrives⟩
     obtain ⟨member, busy⟩ := (tokensOf_mem indexed scope token).mp listed
-    cases token with
-    | flow f t =>
-      simp only [Laws.State.arrivalFlow?_flow, Option.some.injEq] at arrives
-      rw [busyScope_flow] at busy
-      subst arrives busy
-      exact ⟨.flow f, List.mem_flatMap.mpr ⟨Token.flow f t, member, by simp [Laws.State.flowReach_flow]⟩, by simp [reachFlows]⟩
-    | begin _ => simp [Laws.State.arrivalFlow?_begin] at arrives
+    exact ⟨.flow flow, List.mem_flatMap.mpr ⟨token, member, Laws.State.mem_flowReach.mpr ⟨flow, rfl, arrives, busy⟩⟩,
+      by simp [reachFlows]⟩
   · rintro ⟨key, entry, leaves⟩
     obtain ⟨token, member, keyed⟩ := List.mem_flatMap.mp entry
-    cases token with
-    | flow f t =>
-      simp only [Laws.State.flowReach_flow, List.mem_singleton, Prod.mk.injEq] at keyed
-      obtain ⟨rfl, rfl⟩ := keyed
-      simp only [reachFlows, List.mem_singleton] at leaves
-      subst leaves
-      exact ⟨_, (tokensOf_mem indexed _ _).mpr ⟨member, busyScope_flow _ _⟩, Laws.State.arrivalFlow?_flow _ _⟩
-    | begin _ => simp [Laws.State.flowReach_begin] at keyed
+    obtain ⟨arrival, rfl, arrives, busy⟩ := Laws.State.mem_flowReach.mp keyed
+    simp only [reachFlows, List.mem_singleton] at leaves
+    subst leaves
+    exact ⟨token, (tokensOf_mem indexed _ _).mpr ⟨member, busy⟩, arrives⟩
 
 /-- The non-passive open items' continuations are their keys'. -/
 theorem items_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} :

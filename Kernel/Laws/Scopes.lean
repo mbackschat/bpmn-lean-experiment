@@ -671,6 +671,7 @@ theorem keeps_completed_rejected (kind : OpenKind) :
 /-- Continuing the parent twice is rejected. -/
 theorem continues_twice_rejected (kind : OpenKind) :
     ¬ ContinuesOnce subScope processRoot [outFlow] (cleared kind)
+      -- guard-exception(3): two tokens on one flow, the doubled continuation this law rejects, not a constructor allowlist.
       { continued kind with batchTokens := [Token.flow outFlow processRoot, Token.flow outFlow processRoot] } := fun law => by
   obtain ⟨kept, split, keptOld⟩ := (law (cleared_idle kind)).2
   cases kept
