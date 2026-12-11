@@ -41,7 +41,7 @@ Three read-only sweeps and one calibration gave these dispositions (verified by 
 |---|---|---|
 | The opener and rekind law fields accept any kind on any anchor and element; nine runtime checks pay for it, three of them carrying a proof's premise (verified) | H4, H8 | Opener reshape P landed before K5b (owner): every field states one kind's payload, `WellFormed.sited` places each kind, four checks are proved unreachable; a Conditional's category stays open |
 | A job's phase against its element's flows | H4, H8 | P proves `before` and `finish`; the `after` fit rests on admission and on `.complete`'s producers (verified: a Link completes with its catch's flows) |
-| A firing against its item's kind; host and passive flags against the element | H5, H19, H20 | Owner-local dispatch lemmas; a State-owned site value before R-35 and R-37 |
+| A firing against its item's kind; host and passive flags against the element | H5, H19, H20 | The site value landed (2026-12-11): an open item stores a guarded `ItemSite` (owner budget 6 Lean and 6 TypeScript) from which its host, passivity and counter role are read, `boundary-without-host` is gone, and `ItemsSited`'s `SiteFits` proves `trigger`'s site checks unreachable but a queued `.fire` at a wait site, unconstrained as before; the owner-local dispatch lemmas (A3) remain |
 | Which occurrences and flows a queued `.complete` may name | H18 | One spike with R-01's `held-instance-not-first` |
 | R-37, R-06, R-07 and R-N4 need facts of R-01's shape | H6 | R-37 and R-06 begin fresh (owner); R-07 and R-N4 through P's clause |
 | The Temporal host owns the kernel's state codec, against the module table (`IL.Codec` owns `State`; verified) | H15 | Move the codec into the kernel and extend guard 4 to the host |
