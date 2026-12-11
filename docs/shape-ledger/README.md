@@ -96,7 +96,7 @@ A reason citing `DECISIONS-S` or `DECISIONS-J` cites the root's stage S or J dec
 | taskPriority | `camunda:taskPriority` becomes a `ValueSource` beside `jobPriority`, refused until admitted |
 | formData | Product 2 converts, validates and defaults form data before the engine command; its gaps are P stages |
 | Cascade delete | composed in P2 (cancel each root instance, then withdraw); a called instance inside another deployment's caller is refused with a register entry |
-| Excluded | running-instance migration and standalone DMN execution (product exclusions), task-local variables, application-defined incidents, `skipSubprocesses` deletion (H3) |
+| Excluded | running-instance migration and standalone DMN execution (product exclusions), task-local variables, application-defined incidents, `skipSubprocesses` deletion (H3), from Product 2's first subset; under the conformance goal (owner, 2026-12-10) migration is register N5 and `skipSubprocesses` deletion register R-66 |
 | O-S-1 | owner decision 2026-12-09: instance modification, start at activities and restart stay out of Product 2's first subset; under the conformance goal (owner, 2026-12-10) the shape lands in stage C (register N1), the handler after K5b |
 | O-S-2 | owner decision 2026-12-09: suspension behaviour is a P2 operate intervention |
 | O-S-3 | owner decision 2026-12-09: task reassignment and delegation are P2, platform-only; standalone tasks and subtasks out |
@@ -132,7 +132,7 @@ A reason citing `DECISIONS-S` or `DECISIONS-J` cites the root's stage S or J dec
 | D25 | task-local variables |
 | D26 | S6 (refined): CIB's per-path concurrent-local frame |
 | D27 | application-defined incidents (INCIDENT-OPERATIONS-SPEC:23) |
-| D28 | `deleteProcessInstance` with `skipSubprocesses` (register entry with H3) |
+| D28 | `deleteProcessInstance` with `skipSubprocesses` (register R-66) |
 | D29 | O-S-1: modification, start at activities, restart |
 | D30 | O-S-3: task reassignment and delegation |
 | D31 | the `outside-conformance` class |
