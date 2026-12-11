@@ -194,10 +194,10 @@ end Kernel
   });
 });
 
-test("the default output has the three sections under their headers", () => {
+test("the default output has the four sections under their headers", () => {
   withTree({ "Kernel/Widget.lean": widget, "Kernel/Run/Use.lean": outsideWidgetUse }, (root) => {
     const lines = formatCensus(censusOf(root)).split("\n");
-    assert.deepEqual(lines.filter((line) => line.startsWith("# ")), ["# types", "# vacuity", "# obligations"]);
+    assert.deepEqual(lines.filter((line) => line.startsWith("# ")), ["# types", "# vacuity", "# obligations", "# fan-in"]);
     const row = lines.find((line) => line.startsWith("Kernel.Widget\t"));
     assert.ok(row !== undefined);
     assert.equal(row.split("\t").length, lines[lines.indexOf("# types") + 1]?.split("\t").length);
@@ -220,7 +220,7 @@ test("delta mode reports exactly the seeded added constructor use and nothing el
       "type\tstrict_i_sites\tstrict_i_files\tgroups\tnew_files\tgone_files",
       "Kernel.Widget\t1->2 (+1)\t1->2 (+1)\tStep:0->1\tKernel/Step/Extra.lean\t",
       "",
-      "hub-census: 1 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed",
+      "hub-census: 1 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed, 0 producers with changed fan-in",
       "",
     ].join("\n"));
 
@@ -231,8 +231,8 @@ test("delta mode reports exactly the seeded added constructor use and nothing el
       return { status, out, err };
     };
     assert.deepEqual(against("--base", "HEAD~1"), { status: 0, out: delta, err: "" });
-    assert.match(against("--base", "HEAD").out, /^hub-census: 0 types with new strict \(i\) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed\n$/u);
-    assert.equal(against("--base", "HEAD~1", "--types", "Gadget").out, "hub-census: 0 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed\n");
+    assert.match(against("--base", "HEAD").out, /^hub-census: 0 types with new strict \(i\) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed, 0 producers with changed fan-in\n$/u);
+    assert.equal(against("--base", "HEAD~1", "--types", "Gadget").out, "hub-census: 0 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed, 0 producers with changed fan-in\n");
     assert.match(against("--base", "HEAD~1", "--types", "Kernel.Widget,Gadget").out, /^# types delta\n.*\nKernel\.Widget\t/u);
 
     const spawned = spawnSync("node", [script, "--root", repository, "--base", "HEAD~1"], { encoding: "utf8" });
@@ -255,5 +255,75 @@ test("an unreadable input is reported with status 1 and a usage error with statu
     assert.equal(run("--root", path.join(repository, "missing")).status, 1);
     assert.equal(run("--root", repository, "--unknown").status, 2);
     assert.match(run("--root", repository, "--base", "no-such-ref").err, /^hub-census: git ls-tree/u);
+  });
+});
+
+const signalType = `namespace Kernel
+inductive Signal where
+  | complete (occurrence : Nat)
+  | cancel (occurrence : Nat)
+end Kernel
+`;
+const stateFile = "namespace Kernel\nstructure State where\n  items : Nat\ndef State.openItem (s : State) : State := s\nend Kernel\n";
+const producerLaws = `namespace Kernel
+structure Ends where
+  viaCtor : ∀ n, Signal.complete n = Signal.complete n
+  viaDot : ∀ n, [Signal.cancel n] = [.complete n]
+  -- commented : .complete 1
+  other : Nat
+  viaPrimitive : ∀ s : State, s.items = (State.openItem s).items
+  mention : ∀ n, n = completeCount
+  lookalike : ∀ n, n = x.complete
+end Kernel
+`;
+
+function fanIn(root: string): ReadonlyArray<{ producer: string; fields: ReadonlyArray<string>; records: number; files: number }> {
+  return censusOf(root).fanIn.map(({ producer, fields, records, files }) => ({ producer, fields, records, files }));
+}
+
+test("a field applying a Signal constructor or a State primitive is a producing field and a comment, a longer name or a projection is not", () => {
+  withTree({ "Kernel/State.lean": signalType + stateFile, "Kernel/Laws/Ends.lean": producerLaws }, (root) => {
+    assert.deepEqual(fanIn(root), [
+      { producer: "cancel", fields: ["Ends.viaDot"], records: 1, files: 1 },
+      { producer: "complete", fields: ["Ends.viaCtor", "Ends.viaDot"], records: 1, files: 1 },
+      { producer: "openItem", fields: ["Ends.viaPrimitive"], records: 1, files: 1 },
+    ]);
+  });
+});
+
+test("a structure outside Laws and Proofs does not count as a producing record", () => {
+  const outside = producerLaws.replace("Ends", "Outside");
+  withTree({ "Kernel/State.lean": signalType + stateFile, "Kernel/Run/Outside.lean": outside }, (root) => {
+    assert.deepEqual(fanIn(root), []);
+  });
+});
+
+test("the fan-in section lists producers with their field, record and file counts", () => {
+  withTree({ "Kernel/State.lean": signalType + stateFile, "Kernel/Laws/Ends.lean": producerLaws }, (root) => {
+    const lines = formatCensus(censusOf(root)).split("\n");
+    const at = lines.indexOf("# fan-in");
+    assert.deepEqual(lines.slice(at, at + 5), ["# fan-in", "producer\tfields\trecords\tfiles", "cancel\t1\t1\t1", "complete\t2\t1\t1", "openItem\t1\t1\t1"]);
+  });
+});
+
+test("delta mode reports a new and a gone producing field of a changed producer only", () => {
+  const before = "namespace Kernel\nstructure Ends where\n  oldField : ∀ n, Signal.complete n = Signal.complete n\n  stays : ∀ n, [Signal.cancel n] = []\nend Kernel\n";
+  const after = "namespace Kernel\nstructure Ends where\n  newField : ∀ n, .complete n = Signal.complete n\n  stays : ∀ n, [Signal.cancel n] = []\nend Kernel\n";
+  const grown = after.replace("end Kernel", "  extra : ∀ n, [.complete n] = []\nend Kernel");
+  withTree({ "Kernel/State.lean": signalType, "Kernel/Laws/Ends.lean": before }, (repository) => {
+    git(repository, "init", "--quiet");
+    git(repository, "add", "-A");
+    git(repository, "commit", "--quiet", "-m", "base");
+    writeTree(repository, { "Kernel/Laws/Ends.lean": grown });
+    const delta = formatDelta(takeCensus(readKernelFromGit(repository, "HEAD")), censusOf(repository));
+    assert.equal(delta, [
+      "# fan-in delta",
+      "producer\tfields\trecords\tfiles\tnew_fields\tgone_fields",
+      "complete\t1->2 (+1)\t1->1 (+0)\t1->1 (+0)\tEnds.extra,Ends.newField\tEnds.oldField",
+      "",
+      "hub-census: 0 types with new strict (i) consumers outside their owner family, 0 new obligation fields, 0 vacuity facts changed, 1 producers with changed fan-in",
+      "",
+    ].join("\n"));
+    assert.ok(!delta.includes("cancel"));
   });
 });
