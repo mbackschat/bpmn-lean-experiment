@@ -650,16 +650,15 @@ final class CibSevenOpenWaitProjector {
   }
 
   /**
-   * A boundary's `asyncAfter` as the kernel's jobs on the boundary's own job counter (R-36, `Feature.Flow.leavesByJobs`),
-   * one per flow the boundary leaves by or, with none, its `finish` job, as CIB creates an Activity's: no boundary is a
-   * scope (`BpmnParse.java:3280-3302`), so the jobs number in the flows' order. A compensation boundary's mark stays
-   * crossed (`job.asynchronous.compensationBoundary`), as CIB takes no flow from it, and so does every boundary's
-   * `asyncBefore` (`job.asynchronous.boundary`), whose job CIB stands at the firing, where no flow arrives (R-37).
+   * A boundary's marks as jobs on the boundary's own job counter: its `asyncAfter` one per flow the boundary leaves by
+   * or, with none, its `finish` job (R-36, `Feature.Flow.leavesByJobs`), as CIB creates an Activity's, no boundary being
+   * a scope (`BpmnParse.java:3280-3302`), so the jobs number in the flows' order; its `asyncBefore` the job CIB stands in
+   * the firing command, after the interrupting cancel or the non-interrupting fork, with no flow (R-37,
+   * `PvmAtomicOperationActivityStartCreateScope.java:28-30`). Releasing that job inside the input hid it while leaving
+   * its rank on the counter (Verify run 48853988209). A compensation boundary's marks stay crossed
+   * (`job.asynchronous.compensationBoundary`), as CIB takes no flow from it.
    */
   private static Continuation boundaryContinuation(BoundaryEvent boundary, String configuration) {
-    if (!MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
-      return Continuation.CROSSED;
-    }
     return boundary.getEventDefinitions().stream().anyMatch(CompensateEventDefinition.class::isInstance)
         ? Continuation.CROSSED
         : Continuation.JOB;
