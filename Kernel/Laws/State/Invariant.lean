@@ -12,7 +12,7 @@ public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Reach
 public import Kernel.Laws.State.ActivationCounts
 public import Kernel.Laws.State.Rounds
-public import Kernel.Laws.IL.Types
+public import Kernel.Laws.IL.Sites
 
 /-! # Laws of the kernel state: the invariant
 

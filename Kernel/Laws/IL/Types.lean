@@ -1,6 +1,7 @@
 module
 
 public import Kernel.IL.Types
+public import Kernel.Laws.IL.Sites
 import all Kernel.IL.Types
 
 /-! # Laws of the IL's types: what `Kernel.IL.Types`' queries return
@@ -220,19 +221,7 @@ theorem effect?_unlisted (form : UnlistedThrow) : (Throw.unlisted form).effect? 
 
 What a reservation's element (`State.reserve`) may be, for the records that require it of a feature's reservations
 (`Kernel.Proofs.Frame.OccursAlongside`): a boundary's identifier, or a catching element's that carries no envelope, so
-that no reservation `Step` begins is a throw Event's. -/
-
-/-- `element` is the identifier of a boundary of one of `program`'s elements. -/
-@[expose] def BoundaryOf (program : Program) (element : ElementId) : Prop :=
-  ∃ host ∈ program.elements, ∃ envelope, host.envelope? = some envelope ∧
-    ∃ boundary ∈ envelope.boundaries, boundary.id = element
-
-/-- `element` catches: an Event whose role is a catch's (`EventPayload.catch?`), or a start. -/
-@[expose] def Catches (element : Element) : Prop :=
-  (element.event?.bind (·.2.catch?)).isSome = true ∨ element.start?.isSome = true
-
-/-- What a job's anchor may reserve (`Program.jobAnchorable`). -/
-@[expose] def JobAnchorable (program : Program) (element : ElementId) : Prop := program.jobAnchorable element = true
+that no reservation `Step` begins is a throw Event's. The predicates are `Kernel.Laws.IL.Sites`'. -/
 
 /-- A job's anchor is no start Event's. -/
 theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
@@ -244,12 +233,6 @@ theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (ancho
     rw [found] at anchorable
     have := anchorable
     simpa [Option.isNone_iff_eq_none] using this
-
-/-- What a subscription may reserve: a boundary, or a catching element of the program without an envelope, a catch
-Event or a start. -/
-@[expose] def Reservable (program : Program) (element : ElementId) : Prop :=
-  BoundaryOf program element ∨
-    ∃ found ∈ program.elements, found.header.id = element ∧ found.envelope? = none ∧ Catches found
 
 /-- The element `Program.element?` finds is one of the program's. -/
 theorem element?_mem {program : Program} {id : ElementId} {element : Element} (found : program.element? id = some element) :

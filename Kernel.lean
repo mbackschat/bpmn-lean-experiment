@@ -92,6 +92,7 @@ public import Kernel.Laws.Hooks.Refs
 public import Kernel.Laws.IL
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
+public import Kernel.Laws.IL.Sites
 public import Kernel.Laws.IL.Types
 public import Kernel.Laws.IL.Types.Options
 public import Kernel.Laws.IL.Types.Work

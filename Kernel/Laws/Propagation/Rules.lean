@@ -2,6 +2,7 @@ module
 
 public import Kernel.Hooks
 public import Kernel.Laws.State.Frames
+public import Kernel.Laws.IL.Types
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Hooks
 import Kernel.Laws.State.Counters
