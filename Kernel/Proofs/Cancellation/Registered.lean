@@ -63,7 +63,7 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
         ⟨inside, rest⟩) holds.2⟩
   cancel s holds := ⟨ops.cancel s holds.1, side.signal holds.2 _⟩
   rekind s id kind holds keep :=
-    ⟨ops.rekind s id kind holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ .same holds.2⟩
+    ⟨ops.rekind s id kind holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   workKind s item holds member waits := ops.workKind s item holds.1 member waits
   activity := ops.activity
   distinct s holds := ops.distinct s holds.1
@@ -474,7 +474,7 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     Laws.Subscriptions.SubscriptionsOps program fun s => WellFormed program s ∧ rel s where
   fire s item fired holds := ⟨ops.fire s item fired holds.1, side.signal holds.2 _⟩
   rekind s id kind holds waits :=
-    ⟨ops.rekind s id kind holds.1 waits, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ .same holds.2⟩
+    ⟨ops.rekind s id kind holds.1 waits, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   awaits := ops.awaits
   disarm s host holds := ⟨ops.disarm s host holds.1, side.disarm s host holds.1 holds.2⟩
   openItem s kind occurrence holds member begun unstarted role :=

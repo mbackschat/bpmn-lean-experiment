@@ -51,14 +51,24 @@ theorem takeToken_issuing (state : State) (unit issuing : UnitKey) (next : Nat) 
   simp only [State.takeToken, reachReported_def]
 
 theorem rekindItem_eq (state : State) (id : ItemKey) (kind : OpenKind) :
-    state.rekindItem id kind = { state with openItems := state.openItems.modify id fun item => { item with kind } } := by
+    state.rekindItem id kind = { state with
+      openItems := state.openItems.modify id fun item => { item with kind }
+      reachIn := reachUnmark (reachMark state.reachIn ((state.openItems[id]?).toList.flatMap fun item => OpenItem.elementReach { item with kind }))
+        ((state.openItems[id]?).toList.flatMap OpenItem.elementReach)
+      reporting := state.reachReported ((((state.openItems[id]?).toList.flatMap fun item => OpenItem.elementReach { item with kind }) ++
+        (state.openItems[id]?).toList.flatMap OpenItem.elementReach).map (·.1)) } := by
   unfold State.rekindItem; rfl
 
 /-- **Rekinding the item under `id` is rekinding every item naming `id`** wherever every item sits under its own
 identifier (`KeyedBy`). -/
 theorem rekindItem_map {state : State} (keyed : KeyedBy state.openItems) (id : ItemKey) (kind : OpenKind) :
     state.rekindItem id kind =
-      { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item } := by
+      { state with
+      openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item
+      reachIn := reachUnmark (reachMark state.reachIn ((state.openItems[id]?).toList.flatMap fun item => OpenItem.elementReach { item with kind }))
+        ((state.openItems[id]?).toList.flatMap OpenItem.elementReach)
+      reporting := state.reachReported ((((state.openItems[id]?).toList.flatMap fun item => OpenItem.elementReach { item with kind }) ++
+        (state.openItems[id]?).toList.flatMap OpenItem.elementReach).map (·.1)) } := by
   rw [rekindItem_eq]
   congr 1
   refine Std.ExtTreeMap.ext_getElem? fun x => ?_

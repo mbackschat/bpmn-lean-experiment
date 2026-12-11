@@ -99,9 +99,10 @@ export function reaches(ctx: Ctx, gateway: ElementId, targets: readonly FlowId[]
 /**
  * Lean's `positionFlows`: the flows a position held at `id` continues on: at `gateway` itself, the join whose reach is asked,
  * the join's own incoming flows, as CIB reads an execution standing at the join as one that can reach it (`isReachable` of
- * an activity and itself, `InclusiveGatewayActivityBehavior.java:141-143`), which only a job at the join is (R-36); at any
- * other element its successors; at a boundary, which only the boundary's `asyncAfter` job holds (`openItemPositionElement`),
- * the boundary's own flows, from which CIB's job execution continues (`canReachActivity`, `:132-138`).
+ * an activity and itself, `InclusiveGatewayActivityBehavior.java:141-143`), which only a job at the join is, its `asyncBefore`
+ * job waiting with the arrival (R-36); at any other element its successors; at a boundary, which only the boundary's
+ * `finish` job holds (`openItemPositionElement`), the boundary's own flows, none. An `after` job stands on its flow
+ * (`openItemReachKey`).
  */
 function positionFlows(ctx: Ctx, gateway: ElementId, id: ElementId): readonly FlowId[] {
   if (id === gateway) {

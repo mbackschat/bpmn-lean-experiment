@@ -124,7 +124,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   resumes := ReachCounts.none
   reach := by
     -- `Inner`'s item in `Sub#0`; `Outer`'s item and the child `Sub#0` in the root.
-    refine (ReachCounts.recount [(subScope, .element ⟨"Inner"⟩), (processRoot, .element ⟨"Outer"⟩),
+    refine (ReachCounts.recount [(subScope, (innerItem kind).reachKey), (processRoot, (outerItem kind).reachKey),
       (processRoot, .element ⟨"Sub"⟩)]).congr fun x => ?_
     have items : (itemList (sample kind).openItems).Perm [innerItem kind, outerItem kind] := by
       refine (List.perm_ext_iff_of_nodup ?_ (by simp [innerItem, outerItem])).mpr fun _ =>
@@ -135,7 +135,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       (List.perm_ext_iff_of_nodup (Keyed.nodup_of_map (scopeList_nodup (scopesKeyed_ofScopes _)))
         (by simp [rootScope, childScope, processRoot, subScope])).mpr fun _ => by simp
     rw [reachEntries_count, (items.flatMap_right _).count_eq, ← scopes_eq, (scopes.flatMap_right _).count_eq]
-    simp [sample, allQueuedTokens, Laws.State.openItem_elementReach_def, Laws.State.openItem_positionElement_def,
+    simp [sample, allQueuedTokens, Laws.State.openItem_elementReach_def,
       Laws.State.scopeOccurrence_elementReach_def, innerItem, outerItem, rootScope, childScope,
       parkedList_empty, heldList_empty]
     rw [show subScope.parent? = some processRoot from ScopeOccurrenceId.parent?_cons _ _]

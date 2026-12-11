@@ -1303,7 +1303,8 @@ def sample (kind : OpenKind) : State :=
     activations := (((∅ : TreeMap ActivationSlot Nat compare).insert ⟨.named "p", ⟨"Inner"⟩, .element⟩ 1).insert
       ⟨.named "p", ⟨"Outer"⟩, .element⟩ 1).insert ⟨.named "p", ⟨"Sub"⟩, .element⟩ 1
     busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2
-    reachIn := reachMark ∅ [(subScope, .element ⟨"Inner"⟩), (processRoot, .element ⟨"Outer"⟩), (processRoot, .element ⟨"Sub"⟩)]
+    reachIn := reachMark ∅ [(subScope, (innerItem kind).reachKey), (processRoot, (outerItem kind).reachKey),
+      (processRoot, .element ⟨"Sub"⟩)]
     owners := ownersOf sampleScopes, attached := itemsOf (·.attachedTo) (ofItems [innerItem kind, outerItem kind])
     elements := itemsOf (·.byElement) (ofItems [innerItem kind, outerItem kind])
     refs := State.refsOf { instanceId := "p", scopeMap := sampleScopes, occurrenceMap := sampleOccurrences } }

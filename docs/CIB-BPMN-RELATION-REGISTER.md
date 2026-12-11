@@ -26,7 +26,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 |---|---:|---:|---|
 | Normative agreement records | 41 | 0 | A bounded BPMN requirement and pinned CIB observation agree; candidates remain unapproved |
 | Permitted operational details | 19 | 0 | CIB or the oracle adapter chooses host mechanics without changing required BPMN observations |
-| Confirmed normative deviations | 1 | 12 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
+| Confirmed normative deviations | 1 | 13 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
@@ -280,6 +280,18 @@ When an Escalation Event Sub-Process raises the Escalation it catches from a sco
 **Evidence:** The pinned finders above and `bpmn/helper/EscalationHandler.java`; the probe of 2026-12-08, retained from Verify run 48140743665, of [escalation-deep-rethrow](../scenarios/open-rows/escalation-event-subprocess-nesting/README.md), where completing `Dig` opens `Dig` again twice and `Caught_Outside` is rejected, while the kernel opens `Caught_Outside` after the first `Dig`; the kernel tests `packages/kernel/test/propagation-rethrow.test.ts`.
 
 **Boundary:** An Escalation raised from a scope nested inside an Escalation Event Sub-Process that matches it, interrupting or not. An Error's handler is passed at any depth by both engines (CIB-INT-0022). This entry owns the disagreement of escalation-deep-rethrow.
+
+### CIB-DEV-0016 — after a reload, CIB reads an `asyncAfter` job as able to reach every successor of its element
+
+**Status:** Deviation candidate from the pinned source and local single-scenario probes (2026-12-11, D10), awaiting the retained hosted evidence and the owner review the evidence threshold requires; selected by no profile, since under every profile the kernel keys an `after` job's Inclusive-join reach by the flow its element chose (`OpenItem.reachKey`, `JobPhase.continuesOn`)
+
+An Activity or Gateway whose `asyncAfter` job stands for one chosen outgoing flow has, in BPMN 2.0.2, already committed its token to that flow: Table 13.3 (§13.4.3) asks whether a token can still reach the join's empty incoming flows, and the token can reach only what that flow leads to. Pinned CIB Seven `2.2.0` agrees within the command that created the job: `canReachActivity` starts the search at the execution's transition's destination when it holds one (`InclusiveGatewayActivityBehavior.java:132-139`). But the execution's `transition` is `transient` (`PvmExecutionImpl.java:120`): the job's configuration keeps only its id (`MessageJobDeclaration.java:75-80`), restored when the job runs (`AsyncContinuationJobHandler.java:72-77`). In any later command before the job runs, the search starts at the element, so a join reached through an untaken successor waits for the job.
+
+**Classification rationale:** The within-command half agrees with the kernel; the reload half makes CIB's answer depend on whether the creating command has committed, a persistence detail no BPMN reading depends on, so it departs from Table 13.3's reach as CIB-DEV-0002 does from its trigger, and the kernel follows Table 13.3 under every profile. A reading that imitated it would change what state holds at a commit (D10 candidate C, not built).
+
+**Evidence:** The pinned source above; the local probes of 2026-12-11 of [after-reach-in-command](../scenarios/open-rows/event-gateway-jobs/README.md) and `after-reach-in-command-task`, where CIB fires the join in the start command, as the kernel now does, and of `after-reach-reload-untaken`, where CIB keeps the join waiting after the sibling's User Task completes in a later command and, once the job has run, leaves the instance running with no wait (CIB-DEV-0002), where the kernel fires the join at the User Task's completion; the kernel tests in `packages/kernel/test/async-boundary-gateway-job.test.ts`.
+
+**Boundary:** An Activity's or Gateway's `asyncAfter` job, standing for one chosen flow, read by an Inclusive join's reach in a command after the one that created it. A `before` or `finish` job keeps its element's reach. This entry owns the disagreement of `after-reach-reload-untaken`.
 
 A candidate must appear here immediately when evidence suggests conflict with a clear BPMN requirement. It remains a candidate until the evidence threshold below is satisfied. Implementation of the disputed profile-dependent behavior pauses unless the capsule explicitly preserves competing accounts as an unresolved experiment.
 

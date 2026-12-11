@@ -5,8 +5,8 @@
  */
 import { compareStrings, type ElementId } from "../il/types.js";
 import { countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
-import { compareItemKey, type ItemKey, type OpenItem, type OpenItems } from "./items.js";
-import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./reach.js";
+import { compareItemKey, type ItemKey, type OpenItem, openItemCommittedFlow, type OpenItems } from "./items.js";
+import { reachKey, type ReachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./reach.js";
 import {
   compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Occurrence, type OccurrenceId,
   occurrenceIdParts, rootScope, type ScopeMap,
@@ -243,18 +243,26 @@ export function occurrenceBusy(occurrence: Occurrence): ScopeOccurrenceId[] {
  * Lean's `OpenItem.positionElement`: where an open item stands as a position: an attached item, a boundary's or an
  * Event-Based Gateway arm's subscription, at its host's element, as CIB keeps a boundary's subscription on an event-scope
  * execution no join reads and an arm's on the gateway's execution (R-36); any other at its own element. So the one item
- * at a boundary's key is the boundary's `asyncAfter` job (`positionFlows`).
+ * at a boundary's key is the boundary's `finish` job (`positionFlows`), an `after` job standing on its flow (`openItemReachKey`).
  */
 export function openItemPositionElement(item: OpenItem): ElementId {
   return item.attachedTo === null ? item.element : occurrenceIdParts(item.attachedTo).element;
 }
 
 /**
- * Lean's `OpenItem.elementReach`: a non-passive open item is a position of its element in its scope occurrence, an
- * attached one of its host's (`openItemPositionElement`).
+ * Lean's `OpenItem.reachKey`: the key an open item stands under as a position: an `after` job's flow, read off its kind, which its token is
+ * committed to, as a queued token's and a suspended completion's selected flows are (BPMN 2.0.2 Table 13.3; CIB within the
+ * creating command, `InclusiveGatewayActivityBehavior.java:132-135`; after a reload CIB starts from the element, D10's
+ * CIB-DEV candidate); any other item at its position element (`openItemPositionElement`).
  */
+export function openItemReachKey(item: OpenItem): ReachKey {
+  const flow = openItemCommittedFlow(item);
+  return flow !== null ? reachKey(ReachKeyTag.Flow, flow) : reachKey(ReachKeyTag.Element, openItemPositionElement(item));
+}
+
+/** Lean's `OpenItem.elementReach`: a non-passive open item is a position in its scope occurrence under its key (`openItemReachKey`). */
 export function openItemReach(item: OpenItem | undefined): ReachEntry[] {
-  return item === undefined || item.passive ? [] : [[item.scope, reachKey(ReachKeyTag.Element, openItemPositionElement(item))]];
+  return item === undefined || item.passive ? [] : [[item.scope, openItemReachKey(item)]];
 }
 
 /** Lean's `ScopeOccurrence.elementReach`: a child scope occurrence with an element is a position of that element in its parent. */

@@ -204,6 +204,19 @@ export type JobPhase =
   | { readonly tag: JobPhaseTag.Finish };
 
 /**
+ * Lean's `JobPhase.continuesOn`: the flow a job's token is committed to: an `After` job's `flow`, which its element's
+ * completion chose; `null` for a `Before` job, whose element has not begun, or a `Finish` job, which leaves by none.
+ */
+export function jobPhaseContinuesOn(phase: JobPhase): FlowId | null {
+  switch (phase.tag) {
+    case JobPhaseTag.Before: return null;
+    case JobPhaseTag.After: return phase.flow;
+    case JobPhaseTag.Finish: return null;
+  }
+  return assertNever(phase);
+}
+
+/**
  * The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8): an
  * open item on its element's job counter (`ActivationRole.Job`) standing at `phase`, due at `dueMs`, with `retries` the
  * executions left once one failed (`null` before the first failure, CIB's default of three then counting down,

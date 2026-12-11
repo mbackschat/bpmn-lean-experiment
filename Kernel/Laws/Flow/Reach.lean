@@ -225,15 +225,15 @@ def suspendedFlows (ctx : Ctx) (gateway : ElementId) (waiting : Suspended) : Lis
   | .raised => []
 
 /-- The flows from which the remaining work of scope occurrence `scope` continues, by a scan of every position:
-queued tokens, the elements of open items (an attached item's host, `OpenItem.positionElement`) and child scope
-occurrences, tokens parked at joins other than `gateway`, and the suspended occurrences of the slots
-(`Laws.State.suspendedOf`), by the flows each leaves on, a position at an element as the join reads it
-(`positionFlows`). What `Feature.Flow.positions` reads off the reach indexes, as a set (`positions_mem`). -/
+queued tokens, the open items by their keys (an `after` job's flow, any other at its position element, an attached
+item's host: `OpenItem.reachKey`), child scope occurrences at their elements, tokens parked at joins other than
+`gateway`, and the suspended occurrences of the slots (`Laws.State.suspendedOf`), by the flows each leaves on, a
+position at an element as the join reads it (`positionFlows`). What `Feature.Flow.positions` reads off the reach indexes, as a set (`positions_mem`). -/
 def positionsScan (ctx : Ctx) (state : State) (gateway : ElementId) (scope : ScopeOccurrenceId) : List FlowId :=
   let program := ctx.program
   let queued := (state.tokensOf scope).filterMap (·.arrivalFlow?)
   let items := ((itemList state.openItems).filter fun item => item.scope == scope && !item.passive)
-    |>.flatMap (positionFlows ctx gateway ·.positionElement)
+    |>.flatMap (reachFlows ctx gateway ·.reachKey)
   let children := (state.scopes.filter (·.parent == some scope)).flatMap fun child =>
     (child.element.map (positionFlows ctx gateway)).getD []
   let parked := (state.slots.parked.filter fun waiting =>
@@ -269,18 +269,18 @@ theorem queued_reach {ctx : Ctx} {s : State} (indexed : TokensIndexed s) {gatewa
       exact ⟨_, (tokensOf_mem indexed _ _).mpr ⟨member, busyScope_flow _ _⟩, Laws.State.arrivalFlow?_flow _ _⟩
     | begin _ => simp [Laws.State.flowReach_begin] at keyed
 
-/-- The non-passive open items' continuations are their element keys'. -/
+/-- The non-passive open items' continuations are their keys'. -/
 theorem items_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} :
     flow ∈ ((itemList s.openItems).filter fun item => item.scope == scope && !item.passive).flatMap
-        (fun item => positionFlows ctx gateway item.positionElement) ↔
+        (fun item => reachFlows ctx gateway item.reachKey) ↔
       ∃ key, (scope, key) ∈ (itemList s.openItems).flatMap OpenItem.elementReach ∧ flow ∈ reachFlows ctx gateway key := by
   constructor
   · intro held
     obtain ⟨item, kept, leaves⟩ := List.mem_flatMap.mp held
     obtain ⟨member, keep⟩ := List.mem_filter.mp kept
     have keep : item.scope = scope ∧ item.passive = false := by simpa using keep
-    exact ⟨.element item.positionElement, List.mem_flatMap.mpr ⟨item, member, by simp [Laws.State.openItem_elementReach_def, keep.1, keep.2]⟩,
-      by simpa [reachFlows] using leaves⟩
+    exact ⟨item.reachKey, List.mem_flatMap.mpr ⟨item, member, by simp [Laws.State.openItem_elementReach_def, keep.1, keep.2]⟩,
+      leaves⟩
   · rintro ⟨key, entry, leaves⟩
     obtain ⟨item, member, keyed⟩ := List.mem_flatMap.mp entry
     simp only [Laws.State.openItem_elementReach_def] at keyed
@@ -289,7 +289,7 @@ theorem items_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : Scope
     · rename_i live
       simp only [List.mem_singleton, Prod.mk.injEq] at keyed
       obtain ⟨rfl, rfl⟩ := keyed
-      exact List.mem_flatMap.mpr ⟨item, List.mem_filter.mpr ⟨member, by simp [live]⟩, by simpa [reachFlows] using leaves⟩
+      exact List.mem_flatMap.mpr ⟨item, List.mem_filter.mpr ⟨member, by simp [live]⟩, leaves⟩
 
 /-- The child scope occurrences' continuations are their element keys'. -/
 theorem children_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} :

@@ -117,7 +117,9 @@ position and host keeps `RenameCovered`: no other clause reads the items. -/
 theorem RenameCovered.reitem {s : State} (covered : RenameCovered s) {items : OpenItems}
     (kept : ∀ item ∈ itemList items, ∃ old ∈ itemList s.openItems, old.id = item.id ∧ old.position = item.position ∧
       old.attachedTo = item.attachedTo) (attached : ItemIndex OccurrenceId := s.attached)
-    (elements : ItemIndex String := s.elements) : RenameCovered { s with openItems := items, attached, elements } where
+    (elements : ItemIndex String := s.elements) (reachIn : ReachIndex := s.reachIn)
+    (reporting : List ScopeOccurrenceId := s.reporting) :
+    RenameCovered { s with openItems := items, attached, elements, reachIn, reporting } where
   scopes := covered.scopes
   occurrences := covered.occurrences
   continuations := covered.continuations

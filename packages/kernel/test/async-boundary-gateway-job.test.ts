@@ -16,9 +16,9 @@ import { readFileSync } from "node:fs";
 import { decodeProgram, definitionCapabilities, runScenario, valuesOf } from "./lean-paired.ts";
 import type { Outcome } from "@bpmn-lean/kernel";
 
-import { activity, base, boundary, duration, end, eventEnvelope, flow, gateway, start, userWork, wired, withEventEnvelope } from "./admission-refusal-support.ts";
+import { activity, base, boundary, duration, end, eventEnvelope, flow, gateway, simpleBoolean, start, userWork, wired, withEventEnvelope } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
-import { committedState, driveFrom, instance } from "./compensation-support.ts";
+import { committedState, complete, driveFrom, instance } from "./compensation-support.ts";
 
 const job = (elementId: string, activation = 1): Json => ({ processInstanceId: instance, elementId, activation, role: "job" });
 /** Runs the job of `elementId`'s `activation`, due when created, the clock at `logicalTimeMs`. */
@@ -132,4 +132,28 @@ test("a boundary's and a Gateway's marks publish as their own job definitions", 
     { elementId: "P", subject: "element", kind: "asyncBefore" },
     { elementId: "P", subject: "element", kind: "asyncAfter" },
   ]);
+});
+
+/**
+ * `S -> F -> {X, via}`, `F` a Parallel split; `X` an Exclusive Gateway marked asyncAfter whose candidate `xj` into the
+ * Inclusive join `J` is false, so it takes its default `xs` into `Side`; `via` reaches `J` directly, or through the User
+ * Task `O` when `other` holds. Review D10's witnesses (`scenarios/open-rows/event-gateway-jobs/after-reach-*`).
+ */
+const afterReach = (other: boolean): Json => program(
+  [start("S"), gateway("F", "parallel"),
+    withEventEnvelope(gateway("X", { exclusive: { candidates: ["xj"], default: "xs" } }), { asyncAfter: true }),
+    activity("Side", userWork()), end("SE"), ...(other ? [activity("O", userWork())] : []),
+    gateway("J", { inclusive: { candidates: [], default: null } }), activity("W", userWork()), end("E")],
+  [flow("f1", "S", "F"), flow("fx", "F", "X"), ...(other ? [flow("fo", "F", "O"), flow("oj", "O", "J")] : [flow("fj", "F", "J")]),
+    flow("xj", "X", "J", simpleBoolean(false)), flow("xs", "X", "Side"), flow("se", "Side", "SE"),
+    flow("jw", "J", "W"), flow("we", "W", "E")]);
+
+test("an after job reaches an Inclusive join only by the flow its element chose, in the command that left it", () => {
+  // CIB agrees: within the creating command the job's execution still holds its transition (`canReachActivity`).
+  assert.deepEqual(observed(driveFrom(afterReach(false), [])).waits, ["W:userTask", "X:job"]);
+});
+
+test("an after job reaches an Inclusive join only by the flow its element chose, in a later command", () => {
+  // CIB waits here, reading a reloaded execution from its activity (D10's CIB-DEV candidate).
+  assert.deepEqual(observed(driveFrom(afterReach(true), [], complete("O"))).waits, ["W:userTask", "X:job"]);
 });

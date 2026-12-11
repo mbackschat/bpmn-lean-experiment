@@ -154,6 +154,9 @@ theorem items_same {s t : State} {item : OpenItem} (member : item ∈ itemList t
 theorem itemList_def (m : OpenItems) : itemList m = m.toList.map (·.2) := by
   unfold itemList; rfl
 
+theorem openItem_committedFlow_def (item : OpenItem) : item.committedFlow = item.kind.view.job.bind (·.phase.continuesOn) := by
+  unfold OpenItem.committedFlow; rfl
+
 /-- `inOpenOrder` is the stable sort by order position. -/
 theorem inOpenOrder_def (le : Issue → Issue → Bool) (items : List OpenItem) :
     inOpenOrder le items = items.mergeSort fun a b => le a.position b.position := by

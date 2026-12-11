@@ -174,14 +174,23 @@ def Occurrence.busy (occurrence : Occurrence) : List ScopeOccurrenceId := if occ
 /-- Where an open item stands as a position (`OpenItem.elementReach`): an attached item, a boundary's or an Event-Based
 Gateway arm's subscription, at its host's element, as CIB keeps a boundary's subscription on an event-scope execution no
 join reads and an arm's on the gateway's execution (R-36); any other at its own element. So the one item at a boundary's
-key is the boundary's `asyncAfter` job (`Feature.Flow.positionFlows`). -/
+key is the boundary's `finish` job (`Feature.Flow.positionFlows`), an `after` job standing on its flow (`OpenItem.reachKey`). -/
 def OpenItem.positionElement (item : OpenItem) : ElementId :=
   (item.attachedTo.map (·.element)).getD item.element
 
-/-- A non-passive open item is a position of its element in its scope occurrence (`State.reachIn`), an attached one of
-its host's (`OpenItem.positionElement`). -/
+/-- The key an open item stands under as a position: an `after` job's flow (`OpenItem.committedFlow`), which its token is
+committed to, as a queued token's and a suspended completion's selected flows are (BPMN 2.0.2 Table 13.3: the token's
+own path; CIB within the creating command, `InclusiveGatewayActivityBehavior.java:132-135`; after a reload CIB starts
+from the element, D10's CIB-DEV candidate); any other item at its position element (`OpenItem.positionElement`). A
+change of kind can move it, so `State.rekindItem` moves the reach index with it. -/
+def OpenItem.reachKey (item : OpenItem) : ReachKey :=
+  match item.committedFlow with
+  | some flow => .flow flow
+  | none => .element item.positionElement
+
+/-- A non-passive open item is a position in its scope occurrence (`State.reachIn`) under its key (`OpenItem.reachKey`). -/
 def OpenItem.elementReach (item : OpenItem) : List (ScopeOccurrenceId × ReachKey) :=
-  if item.passive then [] else [(item.scope, .element item.positionElement)]
+  if item.passive then [] else [(item.scope, item.reachKey)]
 
 /-- A child scope occurrence with an element is a position of that element in its parent (`State.reachIn`). -/
 def ScopeOccurrence.elementReach (scope : ScopeOccurrence) : List (ScopeOccurrenceId × ReachKey) :=

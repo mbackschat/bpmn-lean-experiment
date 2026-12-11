@@ -93,9 +93,9 @@ def reaches (ctx : Ctx) (gateway : ElementId) (targets start : List FlowId) : Bo
 /-- The flows a position held at `id` continues on: at `gateway` itself, the join whose reach is asked, the join's own
 incoming flows, as CIB reads an execution standing at the join as one that can reach it (`isReachable` of an activity
 and itself, `InclusiveGatewayActivityBehavior.java:141-143`), which only a job at the join is, its `asyncBefore` job
-waiting with the arrival or its `asyncAfter` job (R-36); at any other element its successors; at a boundary, which only
-the boundary's `asyncAfter` job holds (`OpenItem.positionElement`), the boundary's own flows, from which CIB's job
-execution continues (`canReachActivity`, `:132-138`). -/
+waiting with the arrival (R-36); at any other element its successors; at a boundary, which only the boundary's `finish`
+job holds (`OpenItem.positionElement`), the boundary's own flows, none. An `after` job stands on its flow
+(`OpenItem.reachKey`). -/
 def positionFlows (ctx : Ctx) (gateway id : ElementId) : List FlowId :=
   if id == gateway then ((ctx.program.element? gateway).map (·.incoming)).getD []
   else

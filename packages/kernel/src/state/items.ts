@@ -3,11 +3,11 @@
  * order, the item itself, and the map's readings in key order and in the order the items opened. Part of `state.ts`,
  * which re-exports it.
  */
-import { type ElementId } from "../il/types.js";
+import { type ElementId, type FlowId } from "../il/types.js";
 import {
   compareIssue, compareOccurrenceId, type Issue, issueText, type OccurrenceId, orientKeyOrder, type ScopeOccurrenceId,
 } from "./slots.js";
-import { type OpenKind } from "./wait.js";
+import { jobPhaseContinuesOn, type OpenKind, openKindView } from "./wait.js";
 import { type OrderedMap, orderedGet, orderedInsert, orderedOfSortedChecked, orderedValues } from "./map.js";
 
 /** The role an open item plays for its occurrence (KD1's item role). */
@@ -61,6 +61,15 @@ export interface OpenItem {
   readonly scope: ScopeOccurrenceId;
   readonly attachedTo: OccurrenceId | null;
   readonly passive: boolean;
+}
+
+/**
+ * Lean's `OpenItem.committedFlow`: the flow an open item's token is committed to, read off its kind: an `after` job's
+ * (`jobPhaseContinuesOn`); `null` for any other item.
+ */
+export function openItemCommittedFlow(item: OpenItem): FlowId | null {
+  const job = openKindView(item.kind).job;
+  return job === undefined || job === null ? null : jobPhaseContinuesOn(job.phase);
 }
 
 /** Lean's `OpenItems`: the open items, each under its own `id` (DC21), an AVL tree; the state codec writes `itemList`. */

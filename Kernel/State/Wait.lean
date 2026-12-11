@@ -152,6 +152,13 @@ inductive JobPhase where
   | finish
   deriving DecidableEq
 
+/-- The flow a job's token is committed to: an `after` job's `flow`, which its element's completion chose; none for a
+`before` job, whose element has not begun, or a `finish` job, which leaves by none. -/
+def JobPhase.continuesOn : JobPhase → Option FlowId
+  | .before _ => none
+  | .after flow => some flow
+  | .finish => none
+
 /-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 an open item on its element's job counter (`ActivationRole.job`) standing at `phase`, due at `dueMs`, with `retries`
 the executions left once one failed (`none` before the first failure, CIB's default of three then counting down,

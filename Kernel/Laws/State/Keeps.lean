@@ -220,18 +220,19 @@ theorem closeOwnItems_wellFormed {s : State} (formed : WellFormed program s) (oc
 attachment, keeps a state well-formed when a start Event's item still waits for a trigger and an item that waited for a
 trigger still does: no other clause reads what an item waits for. -/
 theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : OpenItem → OpenItem}
+    {index : ReachIndex} {reported : List ScopeOccurrenceId}
     (kept : ∀ item, change item = { item with kind := (change item).kind })
     (waits : ∀ item ∈ itemList s.openItems, ((program.element? item.element).bind (·.start?)).isSome = true →
       AwaitsTrigger (change item).kind)
     (working : ∀ item ∈ itemList s.openItems, AwaitsTrigger item.kind → AwaitsTrigger (change item).kind)
-    (busy : BusyCounted { s with openItems := s.openItems.map fun _ item => change item })
-    (reach : ReachCounted { s with openItems := s.openItems.map fun _ item => change item }) :
-    WellFormed program { s with openItems := s.openItems.map fun _ item => change item } := by
-  have keys : key { s with openItems := s.openItems.map fun _ item => change item } = key s :=
+    (busy : BusyCounted { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported })
+    (reach : ReachCounted { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported }) :
+    WellFormed program { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported } := by
+  have keys : key { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported } = key s :=
     funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
-  have instances : ∀ x, { s with openItems := s.openItems.map fun _ item => change item }.instanceOf x = s.instanceOf x :=
+  have instances : ∀ x, { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported }.instanceOf x = s.instanceOf x :=
     instanceOf_congr rfl rfl
-  have back : ∀ item ∈ itemList ({ s with openItems := s.openItems.map fun _ item => change item } : State).openItems,
+  have back : ∀ item ∈ itemList ({ s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported } : State).openItems,
       ∃ old ∈ itemList s.openItems, change old = item := fun _ member => by
     obtain ⟨old, inside, made⟩ := mem_itemList_map.mp (member)
     exact ⟨old, inside, made⟩
@@ -252,7 +253,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     formed.elements.same fun key => by
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [Laws.State.byElement_def, keeps],
     formed.holders, formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
-    formed.covered.reitem fun item member => by
+    formed.covered.reitem (reachIn := index) (reporting := reported) fun item member => by
       obtain ⟨old, inside, rfl⟩ := back item member
       rw [kept old]; exact ⟨old, inside, rfl, rfl, rfl⟩⟩
   case itemRoles =>
@@ -305,7 +306,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     · exact formed.owned.attachments old inside
   case rooted =>
     exact ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
-      Within.congr (s := s) (t := { s with openItems := s.openItems.map fun _ item => change item }) rfl (formed.rooted.2.2 scope member)⟩
+      Within.congr (s := s) (t := { s with openItems := s.openItems.map fun _ item => change item, reachIn := index, reporting := reported }) rfl (formed.rooted.2.2 scope member)⟩
   case occurrencesCounted =>
     unfold OccurrencesCounted
     rw [keys]

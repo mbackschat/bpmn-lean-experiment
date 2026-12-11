@@ -183,6 +183,10 @@ theorem renamedItem_positionElement (r : Issue → Issue) (item : OpenItem) :
   simp only [Laws.State.openItem_positionElement_def]
   cases item.attachedTo <;> simp [renameId_element]
 
+/-- A commit keeps an item's position key: it keeps the flow an `after` job stands on and the position element. -/
+theorem renamedItem_reachKey (r : Issue → Issue) (item : OpenItem) : (renamedItem r item).reachKey = item.reachKey := by
+  simp only [Laws.State.openItem_reachKey_def, Laws.State.openItem_committedFlow_def, renamedItem_positionElement]
+
 /-- An item a commit leaves is an item of the settled state, renamed. -/
 theorem compact_item (ran : compactSpec schedule start log s = .ok t) {item : OpenItem} (member : item ∈ itemList t.openItems) :
     ∃ old ∈ itemList s.openItems, item = renamedItem (commitRenaming schedule start log s) old := by

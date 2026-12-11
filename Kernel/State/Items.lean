@@ -74,6 +74,10 @@ structure OpenItem where
   attachedTo : Option OccurrenceId := none
   passive : Bool := false
 
+/-- The flow an open item's token is committed to, read off its kind: an `after` job's (`JobPhase.continuesOn`); none
+for any other item. -/
+def OpenItem.committedFlow (item : OpenItem) : Option FlowId := item.kind.view.job.bind (·.phase.continuesOn)
+
 /-- The open items, keyed by their structural key; a value's `id` is its key (`State.openItem`,
 `State.openSubscription`). -/
 abbrev OpenItems := TreeMap ItemKey OpenItem compare
