@@ -35,7 +35,8 @@ const keysLead = new RegExp(String.raw`^(${keyText}(?:,\s*${keyText})*)(?![\w-])
 const keyCitation = new RegExp(String.raw`\[(${keyText})\]`, "gu");
 const codeSelector = /^[a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*(?:\.\*)?$/u;
 const codeToken = /[A-Za-z][\w-]*(?:\.[\w-]+)+/gu;
-const limCitation = /CIB-LIM-\d{4}/u;
+/** The relation-register entry a `register-classified:` reason classifies by: its first citation after the marker. */
+const classifyingEntry = /register-classified:[^]*?(CIB-[A-Z]+-\d{4})/u;
 /** The evidence a permanent class's code disposition names: CIB's own line or entry, or the kernel's refusing rule. */
 const evidenceOf = { CIB: /\.java:\d|CIB-[A-Z]{3}-\d{4}/u, kernel: /\.lean:\d/u } as const;
 const evidenceText = { CIB: "its CIB evidence (a .java line or a CIB-… entry)", kernel: "its kernel evidence (a .lean line)" } as const;
@@ -246,7 +247,7 @@ function selectorOf(row: Row, codes: RefusalCodes): { verdict: string; scope: st
   if (row.verdict === "excluded") {
     const scope = exclusionClassOf(row.reason);
     if (scope === null) return null;
-    const lim = scope === "register-classified" && limCitation.test(currentReason(row.reason));
+    const lim = scope === "register-classified" && /^CIB-LIM-/u.test(classifyingEntry.exec(currentReason(row.reason))?.[1] ?? "");
     return { verdict: "excluded", scope, key: lim ? "excluded register-classified CIB-LIM" : `excluded ${scope}` };
   }
   return isRefusedMapped(row, codes) ? { verdict: "mapped", scope: "refused", key: "mapped refused" } : null;

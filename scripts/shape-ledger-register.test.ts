@@ -168,6 +168,18 @@ test("a refused mapped row without a family or an admission code, a CIB-LIM row 
   assert.deepEqual(resolutions.get(bare), { kind: "Verdicts", keys: resolveCodes(refusals.admission, register).resolutions.get("throw.signal.asynchronous")?.keys });
 });
 
+test("a register-classified row resolves by the entry its reason classifies by, not by a CIB-LIM it mentions", () => {
+  const inert = strip(rowOf("(none):x@attribute#BpmnParse.parseDIBounds"));
+  assert.match(inert.reason, /register-classified: CIB-AGR-\d{4}.*CIB-LIM-\d{4}/u);
+  const { resolutions, findings } = resolveRows([inert], register, refusals);
+  assert.deepEqual(findings, [], "an agreement entry that mentions a CIB-LIM in passing is outside, not per row");
+  assert.equal(resolutions.get(inert)?.kind, "outside");
+  const limited = { ...inert, reason: inert.reason.replace("CIB-AGR-0028", "CIB-LIM-0078") };
+  assert.deepEqual(resolveRows([limited], register, refusals).findings, [
+    `${at(limited)}: resolves to no register disposition: a register-classified row citing a CIB-LIM cites the Verdicts, Out or Permanent row that carries it by [R-…]`,
+  ]);
+});
+
 /** A register of Verdicts rows with the given placement cells, keyed R-01 onward from line 5. */
 const placed = (...placements: string[]): string => [
   "## Verdicts", "", "| Key | Feature | Risk | Design | Placement |", "|---|---|---|---|---|",

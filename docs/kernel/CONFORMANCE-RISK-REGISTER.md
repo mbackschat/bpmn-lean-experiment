@@ -30,7 +30,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,181 | 346 | 988 | 690 |
 
-Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to Verdicts rows, 497 to Out rows, 25 to permanent classes, 434 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 366 admission codes, 138 resolve to Verdicts rows, 69 to Out rows and 159 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 366 admission codes, 138 resolve to Verdicts rows, 69 to Out rows and 159 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -40,7 +40,7 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | Out R-O4 | 0 | 15 | 82 | 55 | 0 |
 | Out R-O5 | 0 | 0 | 0 | 3 | 0 |
 | Out R-O6 | 0 | 105 | 0 | 0 | 0 |
-| Permanent R-P1 | 0 | 25 | 0 | 106 | 0 |
+| Permanent R-P1 | 0 | 0 | 0 | 106 | 0 |
 | Permanent R-P2 | 0 | 0 | 0 | 1 | 0 |
 | Permanent R-P3 | 0 | 0 | 0 | 41 | 0 |
 | Permanent R-P4 | 0 | 0 | 0 | 3 | 0 |
@@ -124,7 +124,7 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | outside: `reflection-unreachable` | 0 | 0 | 0 | - | - |
 | outside: `outside-conformance` | 0 | 48 | 0 | - | - |
 | outside: `product-exclusion` | 0 | 72 | 0 | - | - |
-| outside: `register-classified` | 0 | 143 | 0 | - | - |
+| outside: `register-classified` | 0 | 168 | 0 | - | - |
 | stage A3 | 2 | 0 | 0 | - | - |
 | stage H3 | 25 | 0 | 0 | - | - |
 | stage P1 | 68 | 0 | 0 | - | - |
@@ -181,7 +181,7 @@ A ledger row cites its family by key in its current reason (`[R-N3]`, before any
 | `excluded` `product-exclusion` | outside: the platform proposal's explicit exclusion or the recorded owner decision the row cites |
 | `excluded` `register-classified` | outside: the [relation register](../CIB-BPMN-RELATION-REGISTER.md) entry the row cites classifies it outside the claim; the ledger's row check verifies the entry |
 | `excluded` `optional-integration` | per row: the Out row that keeps it out, since the goal re-premised the practical target's optional integrations ([owner intents](../OWNER-INTENTS-REGISTER.md#conformance-goal-2026-12-10), T25) |
-| `excluded` `register-classified` `CIB-LIM` | per row: a CIB limitation is debt, not outside, so a row whose current reason cites a CIB-LIM cites the Verdicts row that carries it, R-P1 where the model is one CIB refuses, or R-O4 where it limits a standards reading of an item CIB never reads (drafted 2026-12-11 by the completeness extension, root-reviewed) |
+| `excluded` `register-classified` `CIB-LIM` | per row: a CIB limitation is debt, not outside, so a row whose current reason is classified by a CIB-LIM (the first entry after `register-classified:`) cites the Verdicts row that carries it, R-P1 where the model is one CIB refuses, or R-O4 where it limits a standards reading of an item CIB never reads (drafted 2026-12-11 by the completeness extension, root-reviewed) |
 | `mapped` `refused` | per row: a `mapped` row refused under every profile (its target names a reader refusal only or starts `refused`, or its reason starts `mapped (refused)`) cites its Verdicts, Out or Permanent row, or names in its target the admission codes the [code dispositions](#admission-code-dispositions) resolve (drafted 2026-12-11 by the completeness extension, root-reviewed) |
 
 ## Admission code dispositions
@@ -434,7 +434,6 @@ Every **costly** item of the verdicts, all unmeasured unless a measurement is na
 - Smell (pre-existing): catch-alls over `Halt` in `effectContinuation` (`Step/Jobs.lean:69`) and `Feature.MultiInstance.entryInput`, and `Laws.Correlation.ReadingRefuses` discriminating a `Failure` through a variable, pass a new `Halt` case silently; guarding `Halt` (R-33) removes them.
 - Owner decisions: a TypeScript site budget `HaltTag: 2` for the guarded `Halt` (R-33), and the site budget of a guarded `InstanceStatus` (R-11).
 - Documents the landed rows rewrite: CIB-LIM-0130 (N4 and the listener rows), CIB-LIM-0090 (N3), CIB-LIM-0085 (the script points), and the [script semantics](semantics/SCRIPT-SEMANTICS-SPEC.md#host-evaluated-values-inside-a-transition)' item 9 (connectors and listener scripts called permanently refused, a premise the 2026-12-10 goal replaced).
-- Minor (audit 2026-12-11): the guard's CIB-LIM selector sends a `register-classified` row to the per-row disposition when its reason mentions a CIB-LIM anywhere, so Diagram Interchange and form rows that CIB-AGR entries classify cite R-P1; the selector keys on the entry the reason classifies by.
 - The owner question whether full FEEL is out as full JUEL is (R-47).
 - Classify the strand of a Task compensation handler's uncaught Error under the CIB profiles (retained `one-fails-uncaught`: its first difference is CIB-LIM-0042's unawaited handler effect, which masks the later strand; a witness whose handler is a non-effect Task separates them).
 - Split `Laws/State.lean` along an owned contract before M2 and M3 land (about 0.25–0.5 h, unmeasured).
