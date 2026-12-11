@@ -982,6 +982,48 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/event-gateway-jobs/catch-no-outflow-after.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-gateway-jobs/ebg-target-before.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-gateway-jobs/link-marks.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-gateway-jobs/message-throw-effect-before.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0039"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-gateway-jobs/scope-no-outflow-after.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-gateway-jobs/terminate-before.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/event-race-compositions/instantiating-with-start-message-wins.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
