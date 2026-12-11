@@ -93,13 +93,14 @@ its own deployed definition. An Event Sub-Process's Timer start is published und
 its start (`ScopeKind.eventSubProcess`). -/
 def jobDefinitions (program : Program) : List JobDefinitionKey :=
   (program.elements.filter fun element => (program.processOf element.header).isNone).flatMap fun element =>
-    -- No looping element stands a job (`Element.jobStanding`), so no definition has the Multi-Instance body subject yet.
-    let job (id : ElementId) (kind : JobDefinitionKind) : JobDefinitionKey :=
-      { element := (program.publicId id).value, subject := .element, kind }
+    let job (id : ElementId) (kind : JobDefinitionKind) (subject : JobSubject := .element) : JobDefinitionKey :=
+      { element := (program.publicId id).value, subject, kind }
     let timed (subscription : Subscription) : Bool := subscription.trigger.timer?.isSome
     let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList ++
       (element.scope?.bind fun (_, scope) => scope.kind.start?).toList
-    (if element.jobBefore then [job element.header.id .asyncBefore] else []) ++
+    -- A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
+    let before := if element.bodyStanding then JobSubject.multiInstanceBody else .element
+    (if element.jobBefore then [job element.header.id .asyncBefore before] else []) ++
       (if element.jobAfter then [job element.header.id .asyncAfter] else []) ++
       ((own.filter timed).map fun _ => job element.header.id .timer) ++
       (((element.envelope?.map (·.boundaries)).getD []).filter (timed ·.subscription) |>.map fun boundary =>

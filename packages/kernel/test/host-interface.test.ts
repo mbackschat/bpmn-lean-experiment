@@ -39,6 +39,7 @@ import {
   duration,
   end,
   flow,
+  loop,
   message,
   model,
   qName,
@@ -252,6 +253,13 @@ test("an incident command naming another generation than the open incident's is 
   }
   committed(run(program, failed, command("retryIncident", 1)));
   committed(run(program, failed, command("cancelIncidentProcess", 1)));
+});
+
+test("a looping element's asyncBefore job definition is its Multi-Instance body's", () => {
+  const program = admitted(task(activity("T", userWork(), { asyncBefore: true, multiInstance: loop() }))(base()));
+  assert.deepEqual((definitionCapabilities(program) as Json).jobDefinitions, [
+    { elementId: "T", subject: "multiInstanceBody", kind: "asyncBefore" },
+  ]);
 });
 
 test("a definition publishes a job definition per asynchronous mark the kernel stands as a job and per Timer", () => {

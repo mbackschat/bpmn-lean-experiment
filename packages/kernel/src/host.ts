@@ -11,6 +11,7 @@ import {
   elementEnvelope,
   elementEvent,
   elementHeader,
+  elementBodyStanding,
   elementJobAfter,
   elementJobBefore,
   elementScope,
@@ -181,9 +182,8 @@ export interface Capabilities {
  */
 export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
   return program.elements.filter((element) => programProcessOf(program, elementHeader(element)) === null).flatMap((element) => {
-    // No looping element stands a job (`elementJobStanding`), so no definition has the Multi-Instance body subject yet.
-    const job = (id: ElementId, kind: JobDefinitionKind): JobDefinitionKey =>
-      ({ element: programPublicId(program, id), subject: JobSubject.Element, kind });
+    const job = (id: ElementId, kind: JobDefinitionKind, subject: JobSubject = JobSubject.Element): JobDefinitionKey =>
+      ({ element: programPublicId(program, id), subject, kind });
     const timed = (subscription: Subscription | null): boolean => subscription !== null && triggerTimer(subscription.trigger) !== null;
     const id = elementHeader(element).id;
     const event = elementEvent(element);
@@ -194,7 +194,10 @@ export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
       scope === null ? null : scopeKindStart(scope[1].kind),
     ];
     return [
-      ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
+      // A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
+      ...(elementJobBefore(element)
+        ? [job(id, JobDefinitionKind.AsyncBefore, elementBodyStanding(element) ? JobSubject.MultiInstanceBody : JobSubject.Element)]
+        : []),
       ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter)] : []),
       ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
       ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => timed(boundary.subscription))
