@@ -221,7 +221,7 @@ elsewhere. -/
 def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (job : ElementId × JobPhase) : Outcome :=
   if (state.childrenOf ctx.program scope).any (fun child => (ctx.program.element? child.header.id).any (·.declares job.1)) &&
       ctx.program.jobAnchorable job.1 then
-    .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope none false .job).1
+    .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope .job).1
   else .error (.semanticFailure .invariant "job-unplaced")
 
 /-- Whether `occurrence` leaves by its `asyncAfter` jobs (`leaveBy`): an occurrence of an element's own counter whose

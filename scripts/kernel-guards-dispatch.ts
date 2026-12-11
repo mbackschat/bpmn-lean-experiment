@@ -68,6 +68,7 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   CommandTag: 2,
   JobPhaseTag: 4, // owner decision 2026-12-11: the sites measured when it became guarded
   TokenTag: 3, // owner decision 2026-12-11: the sites measured when it became guarded
+  ItemSiteTag: 6, // owner decision 2026-12-11: the sites measured when it became guarded
 };
 
 export type GuardedType = Readonly<{ lean: string; enumName: string | null; owners: readonly string[]; leanOwners: readonly string[] }>;

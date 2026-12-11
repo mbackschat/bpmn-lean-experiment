@@ -410,14 +410,13 @@ theorem covers_items (counted : CountersFrom start u) (issued : IssuedBelow u) (
       (owner ▸ issued.occurrences occurrence present) ordinal
     have itemScope : v.scope = v.id.occurrence.scope := by
       rw [← scope, ← owner, owned.occurrenceKeys occurrence present]
-    have hostFix : v.attachedTo.map (renameId (commitRenaming schedule start log u)) = v.attachedTo := by
-      cases h : v.attachedTo with
-      | none => rfl
-      | some o =>
+    have hostFix : v.site.mapHost (renameId (commitRenaming schedule start log u)) = v.site := by
+      have fix : ∀ o, v.attachedTo = some o → renameId (commitRenaming schedule start log u) o = o := fun o h => by
         obtain ⟨attached, there, same, ⟨-, -⟩⟩ := owned.attachments v (inside found) o h
-        have fixed := (renameId_issued (schedule := schedule) (start := start) (log := log)
+        exact (renameId_issued (schedule := schedule) (start := start) (log := log)
           (same ▸ issued.occurrences attached there) (host o h)).2
-        simp only [Option.map_some, fixed]
+      rw [Laws.State.openItem_attachedTo_def] at fix
+      exact Laws.State.mapHost_fixed fix
     have same : renameOpenItem (commitRenaming schedule start log u) v = v := by
       rw [renameOpenItem_eq, renameItemKey_eq, idFix, rename_committed fixes committed, rename_committed fixes position,
         itemScope, scopeFix, hostFix, ← itemScope]

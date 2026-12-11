@@ -240,7 +240,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     exact ⟨old, inside, made⟩
   have ids : (fun item => (change item).id) = (·.id) := funext fun item => by rw [kept item]
   have keeps : ∀ x, (change x).id.occurrence = x.id.occurrence ∧ (change x).element = x.element ∧
-      (change x).scope = x.scope ∧ (change x).attachedTo = x.attachedTo := fun x => by rw [kept x]; simp
+      (change x).scope = x.scope ∧ (change x).attachedTo = x.attachedTo := fun x => by rw [kept x]; simp [openItem_attachedTo_def]
   refine ⟨?issued, ?distinct, formed.startedOnce, formed.activations.congr rfl, ?reservations,
     ?owned, ?rooted, formed.failure,
     ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
@@ -257,7 +257,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     formed.holders, formed.retainedIn, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds, formed.queues,
     formed.covered.reitem (reachIn := index) (reporting := reported) fun item member => by
       obtain ⟨old, inside, rfl⟩ := back item member
-      rw [kept old]; exact ⟨old, inside, rfl, rfl, rfl⟩, ?sited⟩
+      rw [kept old]; exact ⟨old, inside, rfl, rfl, by simp [openItem_attachedTo_def]⟩, ?sited⟩
   case sited =>
     intro item member
     obtain ⟨old, inside, rfl⟩ := back item member
@@ -739,12 +739,12 @@ theorem openItem_size {s : State} (formed : WellFormed program s) (kind : OpenKi
 /-- **Multiplicity of an opened subscription** (K0.14): a subscription opened in a scope occurrence that stands adds one
 open item and one occurrence, its reservation (`Reserves.size`), whose key no open item names. -/
 theorem openSubscription_size {s : State} (formed : WellFormed program s) (kind : OpenKind) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (host : Option OccurrenceId) (passive : Bool) :
-    (s.openSubscription kind element scope host passive).1.openItems.size = s.openItems.size + 1 ∧
-      (s.openSubscription kind element scope host passive).1.occurrenceMap.size = s.occurrenceMap.size + 1 := by
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (site : ItemSite) :
+    (s.openSubscription kind element scope site).1.openItems.size = s.openItems.size + 1 ∧
+      (s.openSubscription kind element scope site).1.occurrenceMap.size = s.occurrenceMap.size + 1 := by
   rw [openSubscription_eq, putItem_eq]
-  have reserves := reserve_reserves s element scope
-  generalize s.reserve element scope = pair at reserves ⊢
+  have reserves := reserve_reserves s element scope site.role
+  generalize s.reserve element scope site.role = pair at reserves ⊢
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves ⊢
   refine ⟨?_, reserves.size formed stands⟩
@@ -786,20 +786,20 @@ theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : 
 /-- A subscription opened in a scope occurrence that stands, hanging, if at all, on a begun occurrence there, keeps a
 state well-formed: its reservation is fresh, so no item and nothing queued names it. -/
 theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) (kind : OpenKind) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {host : Option OccurrenceId}
-    (hangs : ∀ id, host = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
-      occurrence.scope = scope) (passive : Bool)
-    (waits : AwaitsTrigger kind) (sited : Sited program kind element) (role : ActivationRole := .element)
-    (jobRole : ∀ job, kind.view.job = some job → role = .job)
-    (roled : ((program.element? element).bind (·.event?)).isSome = true → role = .element ∨ role = .job := by exact fun _ => .inl rfl)
-    (unbodied : role ≠ .multiInstanceBody := by nofun)
-    (unstarted : role = .job → ((program.element? element).bind (·.start?)).isSome = false := by nofun) :
-    WellFormed program (s.openSubscription kind element scope host passive role).1 := by
-  rw [openSubscription_eq s kind element scope host passive role]
-  have reserves := reserve_reserves s element scope role
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {site : ItemSite}
+    (hangs : ∀ id, site.host? = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
+      occurrence.scope = scope)
+    (waits : AwaitsTrigger kind) (sited : Sited program kind element)
+    (jobRole : ∀ job, kind.view.job = some job → site.role = .job)
+    (unstarted : site.role = .job → ((program.element? element).bind (·.start?)).isSome = false := by simp) :
+    WellFormed program (s.openSubscription kind element scope site).1 := by
+  rw [openSubscription_eq s kind element scope site]
+  have reserves := reserve_reserves s element scope site.role
+  have unbodied : site.role ≠ .multiInstanceBody := role_ne_body site
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
-    (reserves.reach formed.reach) (reserve_refs formed.refs element scope role) roled unbodied unstarted
-  generalize s.reserve element scope role = pair at reserves reserved unnamed
+    (reserves.reach formed.reach) (reserve_refs formed.refs element scope site.role) (fun _ => role_cases site) unbodied
+    unstarted
+  generalize s.reserve element scope site.role = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves reserved unnamed ⊢
   have positioned := issue_wellFormed reserved .position nofun
@@ -816,7 +816,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
       exact reserves.unbegun
   refine addItem_wellFormed (item :=
       { id := ⟨reservation.id, .subscription, .fresh t.issuing (t.issueNext + 1)⟩, position := .fresh t.issuing t.issueNext,
-        kind, element, scope, attachedTo := host, passive })
+        kind, element, scope, site })
     (positioned := fun _ _ same => by
       obtain ⟨rfl, rfl⟩ := Issue.fresh.inj same.symm
       rw [Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_insert_self]
@@ -828,7 +828,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     (fun _ => ⟨unbegun, fun leave writes rule queued =>
       absurd (formed.queue.completes reservation.id leave writes rule (reserves.signals ▸ queued)) fresh, waits⟩) (fun working => absurd waits working) (fun found present same => ?_)
     ⟨sited, fun job found occurrence present named => ?_⟩
-  · obtain ⟨occurrence, present, rest⟩ := hangs id hung
+  · obtain ⟨occurrence, present, rest⟩ := hangs id (by simpa using hung)
     exact ⟨occurrence, reserves.mem_of present, rest⟩
   -- What the subscription waits for is its fresh reservation, numbered under its element's counter.
   rcases reserves.mem_occurrences present with old | new
@@ -843,15 +843,14 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     · have job := jobRole job found
       rw [new, reserves.role]
       exact ⟨reserves.unbegun, fun _ _ => job, fun _ _ => job, fun _ => job⟩
-
 /-- An open item stays open, under its own key, when a subscription opens beside it in a scope occurrence that stands. -/
 theorem openSubscription_mem {s : State} (formed : WellFormed program s) {item : OpenItem}
     (member : item ∈ itemList s.openItems) (kind : OpenKind) (element : ElementId) {scope : ScopeOccurrenceId}
-    (stands : scope ∈ scopeIds s) (host : Option OccurrenceId) (passive : Bool) (role : ActivationRole) :
-    item ∈ itemList (s.openSubscription kind element scope host passive role).1.openItems := by
-  rw [openSubscription_eq s kind element scope host passive role]
-  have reserves := reserve_reserves s element scope role
-  generalize s.reserve element scope role = pair at reserves
+    (stands : scope ∈ scopeIds s) (site : ItemSite) :
+    item ∈ itemList (s.openSubscription kind element scope site).1.openItems := by
+  rw [openSubscription_eq s kind element scope site]
+  have reserves := reserve_reserves s element scope site.role
+  generalize s.reserve element scope site.role = pair at reserves
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves ⊢
   have fresh : ¬ OccurrenceIssued s reservation.id := reserves.fresh formed.issuer (reserves.placed ▸ stands)

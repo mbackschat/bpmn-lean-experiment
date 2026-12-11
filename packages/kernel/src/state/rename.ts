@@ -8,7 +8,7 @@ import {
   activeMerge, type ActiveIndex, CauseTag, childScope, compareItemKey, type Cause, type Compensable, type Continuation, type FeatureSlots, freshIssue, holdersOf, putRun,
   type Held, type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, insertItem, type OccurrenceMap, type ScopeMap,
   type OpenItems, type MultiInstanceMap, multiInstanceList, orderedMapValues, parkedMapOf, type Issue, type ItemKey, ItemRole, type Iteration, IterationTag, type MultiInstanceRun, type Occurrence, type OccurrenceId,
-  occurrenceId, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, type OpenItem, type OrderedMap, type Parked, renameInstanceName,
+  occurrenceId, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, type OpenItem, openItemAttachedTo, siteMapHost, type OrderedMap, type Parked, renameInstanceName,
   type InstanceFailure, type Resume, ResumeTag, type ScopeOccurrence, type ScopeOccurrenceId, scopeHead, type State, type Transition,
   busyMark, busyUnmark, reachMark, reachUnmark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, orderedEntries, orderedHas,
   orderedInsert, occurrenceList, heldList, type ReportList, type RunMap, runList, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
@@ -327,7 +327,7 @@ export function recountBusy(state: State): State {
 export function restoreIndexes(state: State): State {
   const compensation = state.slots.compensation;
   return recountBusy({
-    ...state, refs: refsOf(state), offerSeed: parkedList(state.slots.parked).reduceRight<ReportList>((rest, waiting) => ({ scope: waiting.scope, rest }), null), owners: ownersOf(state.scopes), attached: itemsOf((item) => item.attachedTo, state.openItems, compareOccurrenceId),
+    ...state, refs: refsOf(state), offerSeed: parkedList(state.slots.parked).reduceRight<ReportList>((rest, waiting) => ({ scope: waiting.scope, rest }), null), owners: ownersOf(state.scopes), attached: itemsOf(openItemAttachedTo, state.openItems, compareOccurrenceId),
     elements: itemsOf(itemByElement, state.openItems, compareStrings),
     slots: {
       ...state.slots,
@@ -423,7 +423,7 @@ function renameOccurrence(rename: Rename, position: Rename, continuation: (conti
 function renameOpenItem(rename: Rename, item: OpenItem): OpenItem {
   return {
     ...item, id: renameItemKey(rename, item.id), position: rename(item.position), scope: renameScope(rename, item.scope),
-    attachedTo: item.attachedTo === null ? null : renameId(rename, item.attachedTo),
+    site: siteMapHost(item.site, (host) => renameId(rename, host)),
   };
 }
 
@@ -513,7 +513,7 @@ function renameState(
     // Renamed keys are inserted afresh, in the renamed key order, as Lean's fold into an empty map inserts them.
     openItems: itemList(state.openItems).reduce<OpenItems>((renamed, item) => insertItem(renamed, {
       ...item, id: renameItemKey(rename, item.id), position: rename(item.position), scope: scope(item.scope),
-      attachedTo: item.attachedTo === null ? null : id(item.attachedTo),
+      site: siteMapHost(item.site, id),
     }), null),
     slots: {
       ...renameSlots(rename, state.slots),
@@ -528,7 +528,7 @@ function renameState(
     failure: state.failure === null ? null : renameFailure(rename, state.failure),
   });
   return {
-    ...renamed, refs: refsOf(renamed), owners: ownersOf(renamed.scopes), attached: itemsOf((item) => item.attachedTo, renamed.openItems, compareOccurrenceId),
+    ...renamed, refs: refsOf(renamed), owners: ownersOf(renamed.scopes), attached: itemsOf(openItemAttachedTo, renamed.openItems, compareOccurrenceId),
     elements: itemsOf(itemByElement, renamed.openItems, compareStrings),
   };
 }
@@ -628,8 +628,8 @@ export function renameTouched(
     calledIn: countUnmark(countMark(state.calledIn, calledNames(renamed.scopes), compareInstanceName), calledNames(old.scopes), compareInstanceName),
     owners: renamed.scopes.reduce((index, entry) => ownersPut(index, entry.id, entry.occurrence),
       old.scopes.reduce((index, entry) => ownersDrop(index, entry.id, entry.occurrence), state.owners)),
-    attached: renamed.items.reduce((index, item) => itemsPut(index, item.id, item.attachedTo, compareOccurrenceId),
-      old.items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), state.attached)),
+    attached: renamed.items.reduce((index, item) => itemsPut(index, item.id, openItemAttachedTo(item), compareOccurrenceId),
+      old.items.reduce((index, item) => itemsDrop(index, item.id, openItemAttachedTo(item), compareOccurrenceId), state.attached)),
     elements: renamed.items.reduce((index, item) => itemsPut(index, item.id, itemByElement(item), compareStrings),
       old.items.reduce((index, item) => itemsDrop(index, item.id, itemByElement(item), compareStrings), state.elements)),
     idleSeed: renameIdleSeed(rename, old.scopes.map((entry) => entry.id), state.idleSeed),

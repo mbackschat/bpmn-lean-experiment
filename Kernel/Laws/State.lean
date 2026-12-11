@@ -666,18 +666,18 @@ theorem openItemKey_fst (state : State) (kind : OpenKind) (occurrence : Occurren
 /-- A subscription reserves its occurrence, then issues its item's position and then its key, and puts the item under it
 (`State.putItem`). -/
 theorem openSubscription_eq (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (host : Option OccurrenceId) (passive : Bool) (role : ActivationRole := .element) :
-    (state.openSubscription kind element scope host passive role).1 =
-      State.putItem { (state.reserve element scope role).1 with
-          issueNext := (state.reserve element scope role).1.issueNext + 2
-          issued := ((state.reserve element scope role).1.issued.insert
-            (.fresh (state.reserve element scope role).1.issuing (state.reserve element scope role).1.issueNext) .position).insert
-            (.fresh (state.reserve element scope role).1.issuing ((state.reserve element scope role).1.issueNext + 1))
-            (.item (state.reserve element scope role).2.id) }
-        { id := ⟨(state.reserve element scope role).2.id, .subscription,
-            .fresh (state.reserve element scope role).1.issuing ((state.reserve element scope role).1.issueNext + 1)⟩,
-          position := .fresh (state.reserve element scope role).1.issuing (state.reserve element scope role).1.issueNext, kind,
-          element, scope, attachedTo := host, passive } := by
+    (site : ItemSite) :
+    (state.openSubscription kind element scope site).1 =
+      State.putItem { (state.reserve element scope site.role).1 with
+          issueNext := (state.reserve element scope site.role).1.issueNext + 2
+          issued := ((state.reserve element scope site.role).1.issued.insert
+            (.fresh (state.reserve element scope site.role).1.issuing (state.reserve element scope site.role).1.issueNext) .position).insert
+            (.fresh (state.reserve element scope site.role).1.issuing ((state.reserve element scope site.role).1.issueNext + 1))
+            (.item (state.reserve element scope site.role).2.id) }
+        { id := ⟨(state.reserve element scope site.role).2.id, .subscription,
+            .fresh (state.reserve element scope site.role).1.issuing ((state.reserve element scope site.role).1.issueNext + 1)⟩,
+          position := .fresh (state.reserve element scope site.role).1.issuing (state.reserve element scope site.role).1.issueNext, kind,
+          element, scope, site } := by
   simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue]
 
 /-- A scope occurrence is entered below its parent as the running unit's next issue, which the issue table records

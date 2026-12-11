@@ -208,7 +208,7 @@ theorem flatMap_busy_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey 
   | cons p rest ih =>
     simp only [List.map_cons, List.flatMap_cons, ih]
     congr 1
-    split <;> simp only [Laws.State.openItem_busy_def]
+    split <;> simp only [Laws.State.openItem_busy_def, Laws.State.openItem_passive_def]
 
 /-- Changing an open item's kind keeps its scope occurrence and passivity, so the busy list and the index. -/
 theorem rekindItem_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.openItems) (id : ItemKey) (kind : OpenKind) :

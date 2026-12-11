@@ -93,17 +93,20 @@ def Withdrawal.region (state : State) : Withdrawal → List ScopeOccurrenceId
   | .arms _ => []
   | .inside scope => state.inside scope
 
-/-- What firing `item` withdraws; `none` for an item whose firing withdraws nothing else: a non-interrupting boundary or
-start, or a catch Event. -/
+/-- What firing `item` withdraws, read off its site; `none` for an item whose firing withdraws nothing else: a
+non-interrupting boundary or start, a catch Event's own wait or a job. -/
 def withdrawal (ctx : Ctx) (item : OpenItem) : Option Withdrawal :=
-  match ctx.program.boundary? item.element, item.attachedTo with
-  | some (_, boundary), some host => if boundary.interrupting then some (.host host) else none
-  | some _, none => none
-  | none, some gateway => some (.arms gateway)
-  | none, none =>
+  match item.site with
+  | .boundary host =>
+    match ctx.program.boundary? item.element with
+    | some (_, boundary) => if boundary.interrupting then some (.host host) else none
+    | none => none
+  | .arm gateway => some (.arms gateway)
+  | .start =>
     let interrupting := (ctx.program.element? item.element).bind (·.start?) |>.bind (·.1.parent)
       |>.bind ctx.program.element? |>.bind (·.scope?) |>.bind fun (_, payload) => (ctx.eventStart payload).map (·.2)
-    if item.passive && interrupting == some true then some (.inside item.scope) else none
+    if interrupting == some true then some (.inside item.scope) else none
+  | .wait | .job => none
 
 /-- The open items other than `item` that firing `item` would withdraw from `state`, by identity. -/
 def withdrawnBy (ctx : Ctx) (state : State) (item : OpenItem) : List ItemKey :=

@@ -3,9 +3,9 @@
  * order, the item itself, and the map's readings in key order and in the order the items opened. Part of `state.ts`,
  * which re-exports it.
  */
-import { type ElementId, type FlowId } from "../il/types.js";
+import { assertNever, type ElementId, type FlowId } from "../il/types.js";
 import {
-  compareIssue, compareOccurrenceId, type Issue, issueText, type OccurrenceId, orientKeyOrder, type ScopeOccurrenceId,
+  ActivationRole, compareIssue, compareOccurrenceId, type Issue, issueText, type OccurrenceId, orientKeyOrder, type ScopeOccurrenceId,
 } from "./slots.js";
 import { jobPhaseContinuesOn, type OpenKind, openKindView } from "./wait.js";
 import { type OrderedMap, orderedGet, orderedInsert, orderedOfSortedChecked, orderedValues } from "./map.js";
@@ -42,11 +42,65 @@ export function sameItemKey(left: ItemKey, right: ItemKey): boolean {
   return itemKeyText(left) === itemKeyText(right);
 }
 
+/** Lean's `ItemSite` constructors. */
+export enum ItemSiteTag { Wait = "wait", Boundary = "boundary", Arm = "arm", Start = "start", Job = "job" }
+
+/**
+ * Lean's `ItemSite`: why an open item stands where it does, chosen by the one opener that makes it (hub classes H5 and H19).
+ * A guarded type: its owners switch on it, and every other module reads it through `siteHost`, `sitePassive` and
+ * `siteRole`.
+ */
+export type ItemSite =
+  | { readonly tag: ItemSiteTag.Wait }
+  | { readonly tag: ItemSiteTag.Boundary; readonly host: OccurrenceId }
+  | { readonly tag: ItemSiteTag.Arm; readonly gateway: OccurrenceId }
+  | { readonly tag: ItemSiteTag.Start }
+  | { readonly tag: ItemSiteTag.Job };
+
+/** Lean's `ItemSite.host?`: the occurrence an item hangs on and goes with, a boundary's host or an arm's gateway. */
+export function siteHost(site: ItemSite): OccurrenceId | null {
+  switch (site.tag) {
+    case ItemSiteTag.Boundary: return site.host;
+    case ItemSiteTag.Arm: return site.gateway;
+    case ItemSiteTag.Wait: case ItemSiteTag.Start: case ItemSiteTag.Job: return null;
+  }
+  return assertNever(site);
+}
+
+/** Lean's `ItemSite.passive`: an Event Sub-Process start's item keeps no scope occurrence alive. */
+export function sitePassive(site: ItemSite): boolean {
+  switch (site.tag) {
+    case ItemSiteTag.Start: return true;
+    case ItemSiteTag.Wait: case ItemSiteTag.Boundary: case ItemSiteTag.Arm: case ItemSiteTag.Job: return false;
+  }
+  return assertNever(site);
+}
+
+/** Lean's `ItemSite.role`: the counter a subscription's reservation numbers on, a job's on its element's job counter. */
+export function siteRole(site: ItemSite): ActivationRole {
+  switch (site.tag) {
+    case ItemSiteTag.Job: return ActivationRole.Job;
+    case ItemSiteTag.Wait: case ItemSiteTag.Boundary: case ItemSiteTag.Arm: case ItemSiteTag.Start: return ActivationRole.Element;
+  }
+  return assertNever(site);
+}
+
+/** Lean's `ItemSite.mapHost`: the site with its host renamed by `rename`. */
+export function siteMapHost(site: ItemSite, rename: (id: OccurrenceId) => OccurrenceId): ItemSite {
+  switch (site.tag) {
+    case ItemSiteTag.Boundary: return { tag: ItemSiteTag.Boundary, host: rename(site.host) };
+    case ItemSiteTag.Arm: return { tag: ItemSiteTag.Arm, gateway: rename(site.gateway) };
+    case ItemSiteTag.Wait: case ItemSiteTag.Start: case ItemSiteTag.Job: return site;
+  }
+  return assertNever(site);
+}
+
+/** The site of what a begun occurrence waits on. */
+export const waitSite: ItemSite = { tag: ItemSiteTag.Wait };
+
 /**
  * One open interaction. `id.occurrence` is the occurrence it waits for, or a subscription's reservation; the public
- * identity is the occurrence's activation of `element`. `attachedTo` is the occurrence the subscription hangs on (the
- * boundary's host, the Event-Based Gateway of an arm). A `passive` item, such as an Event Sub-Process start
- * subscription, keeps no scope occurrence alive and is removed when its scope completes.
+ * identity is the occurrence's activation of `element`. `site` says why it stands there (`ItemSite`).
  */
 export interface OpenItem {
   readonly id: ItemKey;
@@ -59,8 +113,17 @@ export interface OpenItem {
   readonly kind: OpenKind;
   readonly element: ElementId;
   readonly scope: ScopeOccurrenceId;
-  readonly attachedTo: OccurrenceId | null;
-  readonly passive: boolean;
+  readonly site: ItemSite;
+}
+
+/** Lean's `OpenItem.attachedTo`: the occurrence the item hangs on (`siteHost`). */
+export function openItemAttachedTo(item: OpenItem): OccurrenceId | null {
+  return siteHost(item.site);
+}
+
+/** Lean's `OpenItem.passive`: whether the item keeps no scope occurrence alive (`sitePassive`). */
+export function openItemPassive(item: OpenItem): boolean {
+  return sitePassive(item.site);
 }
 
 /**

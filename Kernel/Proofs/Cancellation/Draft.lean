@@ -47,11 +47,11 @@ private theorem withdrawHeldOf_journal (s : State) (id : OccurrenceId) : journal
 
 /-- Opening a subscription keeps the draft: its reservation journals nothing (`Laws.State.Reserves`). -/
 private theorem openSubscription_journal (s : State) (kind : OpenKind)
-    (element : ElementId) (scope : ScopeOccurrenceId) (host : Option OccurrenceId) (passive : Bool) :
-    journalOf (s.openSubscription kind element scope host passive).1 = journalOf s := by
+    (element : ElementId) (scope : ScopeOccurrenceId) (site : ItemSite) :
+    journalOf (s.openSubscription kind element scope site).1 = journalOf s := by
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
-  exact Prod.ext (Laws.State.reserve_reserves s element scope).draft
-    (Laws.State.reserve_reserves s element scope).transitions
+  exact Prod.ext (Laws.State.reserve_reserves s element scope site.role).draft
+    (Laws.State.reserve_reserves s element scope site.role).transitions
 
 /-- Subscriptions' operations keep whatever holds of the draft and the transitions: they queue firings and completions, open, close,
 withdraw and rekind items and disarm hosts, and a subscription reserves its occurrence, which journals nothing. -/
@@ -66,24 +66,24 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   openMessage s _ occurrence same _ _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
   openSignal s _ occurrence same _ _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
   openConditional s _ occurrence same _ _ _ _ := by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]; exact same
-  subscribeTimer s _ _ _ _ _ same _ _ _ _ _ := by rw [openSubscription_journal]; exact same
-  subscribeMessage s _ _ _ _ _ same _ _ _ _ := by rw [openSubscription_journal]; exact same
-  subscribeSignal s _ _ _ _ _ same _ _ _ _ := by rw [openSubscription_journal]; exact same
-  subscribeConditional s _ _ _ _ _ same _ _ _ _ := by rw [openSubscription_journal]; exact same
-  follow s _ _ _ same _ _ _ := by
+  subscribeTimer s _ _ _ _ same _ _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeMessage s _ _ _ _ same _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeSignal s _ _ _ _ same _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  subscribeConditional s _ _ _ _ same _ _ _ _ _ := by rw [openSubscription_journal]; exact same
+  follow s _ _ _ same _ _ _ _ := by
     rw [Laws.State.rekindItem_eq, openSubscription_journal]
     exact same
-  subscribed s kind element scope host passive _ := by
-    have reserves := Laws.State.reserve_reserves s element scope
+  subscribed s kind element scope site _ := by
+    have reserves := Laws.State.reserve_reserves s element scope site.role
     rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
     exact ⟨reserves.scopes, fun o inside => reserves.mem_of inside,
-      by rw [Laws.State.reserve_slots]⟩
+      by rw [Laws.State.reserve_slots (role := _)]⟩
   closeComplete s _ _ _ same _ _ := by rw [signal_journal, closeItem_journal]; exact same
   gatewayComplete s _ _ _ _ same _ _ _ := by rw [signal_journal, signal_journal, disarm_journal, closeItem_journal]; exact same
   interruptComplete s _ _ _ _ same _ _ := by
     rw [signal_journal, signal_journal, withdrawHeldOf_journal, withdrawOccurrence_journal, closeItem_journal]
     exact same
-  reopenComplete s _ _ _ _ same _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
+  reopenComplete s _ _ _ _ same _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   occur s _ _ _ _ same _ _ _ _ := by rw [signal_journal]; exact same
   insideBegin s item _ _ same _ _ _ := by
     rw [signal_journal, withdrawHeld_journal, withdrawInside_journal]
@@ -91,7 +91,7 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
     · rw [closeItem_journal]; exact same
     · rw [disarm_journal, closeItem_journal]; exact same
   closeBegin s _ _ _ same _ _ _ := by rw [signal_journal, closeItem_journal]; exact same
-  reopenBegin s _ _ _ _ same _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
+  reopenBegin s _ _ _ _ same _ _ _ _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   bareBegin s _ _ _ same _ _ := by rw [signal_journal]; exact same
   jobBegin s _ _ same _ _ := by rw [signal_journal, signal_journal, closeItem_journal]; exact same
 

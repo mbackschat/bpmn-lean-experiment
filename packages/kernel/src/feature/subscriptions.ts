@@ -111,6 +111,7 @@ import {
   scopeOf,
   ownedBy,
   requested,
+  type ItemSite, ItemSiteTag,
 } from "../state.js";
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
@@ -387,14 +388,13 @@ function subscribe(
   subscription: Subscription,
   element: ElementId,
   scope: ScopeOccurrenceId,
-  host: OccurrenceId | null,
-  passive: boolean,
+  site: ItemSite,
   evaluate = true,
 ): Result<readonly [State, OpenItem | null]> {
   const kind = waitKind(ctx, arming, subscription);
   if (!kind.ok) return failedWith(kind.failure);
   if (kind.value === null) return committed([state, null]);
-  const [opened, item] = openSubscription(state, kind.value, element, scope, host, passive);
+  const [opened, item] = openSubscription(state, kind.value, element, scope, site);
   if (!evaluate) return committed([opened, null]);
   const evaluated = armed(ctx, subscription, item, opened);
   if (!evaluated.ok) return failedWith(evaluated.failure);
@@ -448,7 +448,7 @@ export function arm(ctx: Ctx, host: OccurrenceId, element: ElementId, scope: Sco
     const arming = {
       values: evalContext(current, ctx.program, ownScope(current, host, scope)), names: evalContext(current, ctx.program, scope), repeats: !boundary.interrupting,
     };
-    return subscribe(ctx, arming, current, boundary.subscription, boundary.id, scope, host, false, evaluate);
+    return subscribe(ctx, arming, current, boundary.subscription, boundary.id, scope, { tag: ItemSiteTag.Boundary, host }, evaluate);
   });
 }
 
@@ -490,7 +490,7 @@ export function armGateway(ctx: Ctx, occurrence: OccurrenceId, gateway: ElementI
     const subscription = event === null ? null : eventPayloadCatch(event[1]);
     if (event === null || subscription === null) return failed(FailureTag.Unsupported, "gateway-event-based-receive-arm");
     const values = evalContext(current, ctx.program, scope);
-    return subscribe(ctx, { values, names: values, repeats: false }, current, subscription, event[0].id, scope, occurrence, false);
+    return subscribe(ctx, { values, names: values, repeats: false }, current, subscription, event[0].id, scope, { tag: ItemSiteTag.Arm, gateway: occurrence });
   });
 }
 
@@ -521,7 +521,7 @@ export function armScope(ctx: Ctx, scope: ScopeOccurrenceId, state: State): Outc
     const kind = waitKind(ctx, arming, subscription);
     if (!kind.ok) return failedWith(kind.failure);
     const startId = startEvent(ctx, declared[0].id);
-    if (startId !== null) return subscribe(ctx, arming, current, subscription, startId, scope, null, true);
+    if (startId !== null) return subscribe(ctx, arming, current, subscription, startId, scope, { tag: ItemSiteTag.Start });
     return kind.value === null ? committed([current, null]) : semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start");
   });
 }
@@ -685,37 +685,42 @@ function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceI
   const next = followUp(timer);
   if (next === null) return [closed, item.id.occurrence];
   const kind: OpenKind = { tag: OpenKindTag.Timer, detail: next };
-  return [openSubscription(closed, kind, item.element, item.scope, item.attachedTo, item.passive)[0], item.id.occurrence];
+  return [openSubscription(closed, kind, item.element, item.scope, item.site)[0], item.id.occurrence];
 }
 
 /**
- * A boundary fired: an interrupting one cancels its host, a non-interrupting one leaves it running; either way the
- * boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2 §13.5.3, §10.5.6).
+ * A boundary fired on its `host` (`ItemSiteTag.Boundary`): an interrupting one cancels its host, a non-interrupting one leaves
+ * it running; either way the boundary's occurrence begins and leaves on its flows in the host's scope (BPMN 2.0.2
+ * §13.5.3, §10.5.6).
  */
-function fireBoundary(hooks: SubscriptionsHooks, ctx: Ctx, boundary: Boundary, item: OpenItem, fired: Fired, state: State): Outcome {
+function fireBoundary(
+  hooks: SubscriptionsHooks, ctx: Ctx, boundary: Boundary, host: OccurrenceId, item: OpenItem, fired: Fired, state: State,
+): Outcome {
   const admitted = admitFiring(hooks, ctx, boundary.subscription, item, fired, state);
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
   if (boundary.interrupting) {
-    if (item.attachedTo === null) return semanticFailure(SemanticCause.Invariant, "boundary-without-host");
-    if (occurrenceOf(current, item.attachedTo) === null) return semanticFailure(SemanticCause.Invariant, "boundary-host-gone");
-    const withdrawn = withdrawHeldOf(withdrawOccurrence(closeItem(current, item.id), item.attachedTo), item.attachedTo);
-    return committed(boundaryFire(boundary, item.attachedTo, item.id.occurrence, item.scope, values, withdrawn));
+    if (occurrenceOf(current, host) === null) return semanticFailure(SemanticCause.Invariant, "boundary-host-gone");
+    const withdrawn = withdrawHeldOf(withdrawOccurrence(closeItem(current, item.id), host), host);
+    return committed(boundaryFire(boundary, host, item.id.occurrence, item.scope, values, withdrawn));
   }
   const [after, reserved] = afterFiring(current, item);
   return committed(boundaryFire(boundary, null, reserved, item.scope, values, after));
 }
 
-/** A catch Event fired; an Event-Based Gateway arm also completes its gateway, which disarms the other arms. */
-function fireCatch(hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscription, item: OpenItem, fired: Fired, state: State): Outcome {
+/** A catch Event fired; an Event-Based Gateway arm (`ItemSiteTag.Arm`) also completes its `gateway`, which disarms the other arms. */
+function fireCatch(
+  hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscription, gateway: OccurrenceId | null, item: OpenItem, fired: Fired,
+  state: State,
+): Outcome {
   const admitted = admitFiring(hooks, ctx, subscription, item, fired, state);
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
   const closed = closeItem(current, item.id);
-  const gateway = item.attachedTo === null
+  const disarmed = gateway === null
     ? closed
-    : signal(disarm(closed, item.attachedTo), completeSignal(item.attachedTo, leaveFlows([]), [], WriteRule.Outward));
-  return committed(signal(gateway, completeSignal(item.id.occurrence, leaveOutgoing, values, WriteRule.Outward)));
+    : signal(disarm(closed, gateway), completeSignal(gateway, leaveFlows([]), [], WriteRule.Outward));
+  return committed(signal(disarmed, completeSignal(item.id.occurrence, leaveOutgoing, values, WriteRule.Outward)));
 }
 
 /**
@@ -824,12 +829,26 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: 
   };
   const next = followUp(timer);
   if (next === null) return committed(rekindItem(state, item.id, failed));
-  const element = programElement(ctx.program, item.element);
-  if (programBoundary(ctx.program, item.element) === null && (element === null || elementStart(element) === null)) {
-    return semanticFailure(SemanticCause.Invariant, "timer-follow-up-without-subscription");
-  }
-  const armed = openSubscription(state, { tag: OpenKindTag.Timer, detail: next }, item.element, item.scope, item.attachedTo, item.passive)[0];
+  if (!followsOn(ctx, item)) return semanticFailure(SemanticCause.Invariant, "timer-follow-up-without-subscription");
+  const armed = openSubscription(state, { tag: OpenKindTag.Timer, detail: next }, item.element, item.scope, item.site)[0];
   return committed(rekindItem(armed, item.id, failed));
+}
+
+/**
+ * Lean's `followsOn`: whether a cycle Timer's item stands on a subscription its next occurrence can arm on, a boundary's
+ * site on a boundary, an Event Sub-Process start's on a start Event.
+ */
+function followsOn(ctx: Ctx, item: OpenItem): boolean {
+  const site = item.site;
+  switch (site.tag) {
+    case ItemSiteTag.Boundary: return programBoundary(ctx.program, item.element) !== null;
+    case ItemSiteTag.Start: {
+      const element = programElement(ctx.program, item.element);
+      return programBoundary(ctx.program, item.element) === null && element !== null && elementStart(element) !== null;
+    }
+    case ItemSiteTag.Wait: case ItemSiteTag.Arm: case ItemSiteTag.Job: return false;
+  }
+  return assertNever(site);
 }
 
 /**
@@ -857,18 +876,35 @@ function jobDue(fired: Fired, dueMs: number, state: State): boolean {
 export function trigger(hooks: SubscriptionsHooks, ctx: Ctx, item: OpenItem, fired: Fired, state: State): Outcome {
   const view = openKindView(item.kind);
   if (retriesExhausted(view)) return failed(FailureTag.Rejected, "job-retries-exhausted");
-  const job = view.job;
-  if (job !== null) return jobDue(fired, job.dueMs, state) ? fireJob(ctx, item, job, state) : failed(FailureTag.Rejected, "job-not-due");
-  const boundary = programBoundary(ctx.program, item.element);
-  if (boundary !== null) return fireBoundary(hooks, ctx, boundary[1], item, fired, state);
   const element = programElement(ctx.program, item.element);
   const event = element === null ? null : elementEvent(element);
   const catchEvent = event === null ? null : eventPayloadCatch(event[1]);
-  if (catchEvent !== null) return fireCatch(hooks, ctx, catchEvent, item, fired, state);
-  const start = element === null ? null : elementStart(element);
-  const eventSubProcess = start === null ? null : start[0].parent;
-  if (eventSubProcess !== null) return fireEventStart(hooks, ctx, eventSubProcess, item, fired, state);
-  return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
+  const site = item.site;
+  switch (site.tag) {
+    case ItemSiteTag.Job: {
+      const job = view.job;
+      if (job === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
+      return jobDue(fired, job.dueMs, state) ? fireJob(ctx, item, job, state) : failed(FailureTag.Rejected, "job-not-due");
+    }
+    case ItemSiteTag.Boundary: {
+      const boundary = programBoundary(ctx.program, item.element);
+      if (boundary === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
+      return fireBoundary(hooks, ctx, boundary[1], site.host, item, fired, state);
+    }
+    case ItemSiteTag.Arm:
+      if (catchEvent === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
+      return fireCatch(hooks, ctx, catchEvent, site.gateway, item, fired, state);
+    case ItemSiteTag.Wait:
+      if (catchEvent === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
+      return fireCatch(hooks, ctx, catchEvent, null, item, fired, state);
+    case ItemSiteTag.Start: {
+      const start = element === null ? null : elementStart(element);
+      const eventSubProcess = start === null ? null : start[0].parent;
+      if (eventSubProcess === null) return semanticFailure(SemanticCause.Invariant, "trigger-without-subscription");
+      return fireEventStart(hooks, ctx, eventSubProcess, item, fired, state);
+    }
+  }
+  return assertNever(site);
 }
 
 /** `Hooks.arriveCatch`: the catch Event's occurrence waits on its subscription. */

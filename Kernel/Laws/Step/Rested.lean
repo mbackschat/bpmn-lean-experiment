@@ -255,7 +255,8 @@ theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (cou
     rw [opened, itemList_values, itemList_values]
     refine count_renamed (r := commitRenaming schedule start log u) (perm_refold itemsKeyed (items_renamed_apart counted issued owned rooted keys itemsKeyed))
       (fun a _ => ?_) (fun a am e member => ?_) k
-    · simp only [Laws.State.openItem_elementReach_def, renamedItem_reachKey]
+    · simp only [Laws.State.openItem_elementReach_def, renamedItem_reachKey, renamedItem, Laws.State.mapHost_passive,
+        Laws.State.openItem_passive_def]
       split <;> simp
     · simp only [Laws.State.openItem_elementReach_def] at member
       split at member

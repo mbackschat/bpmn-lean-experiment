@@ -5,7 +5,7 @@
  */
 import { compareStrings, type ElementId } from "../il/types.js";
 import { countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
-import { compareItemKey, type ItemKey, type OpenItem, openItemCommittedFlow, type OpenItems } from "./items.js";
+import { compareItemKey, type ItemKey, type OpenItem, openItemAttachedTo, openItemCommittedFlow, openItemPassive, type OpenItems } from "./items.js";
 import { reachKey, type ReachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./reach.js";
 import {
   compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Occurrence, type OccurrenceId,
@@ -173,11 +173,11 @@ export function itemIndexesMoved(
   indexes: { readonly attached: AttachedIndex; readonly elements: ElementIndex; readonly reachIn: ReachIndex }, key: ItemKey, old: OpenItem | undefined,
   item: OpenItem | undefined,
 ): { attached: AttachedIndex; elements: ElementIndex; reachIn: ReachIndex } {
-  const attached = itemsDrop(indexes.attached, key, old?.attachedTo ?? null, compareOccurrenceId);
+  const attached = itemsDrop(indexes.attached, key, old === undefined ? null : openItemAttachedTo(old), compareOccurrenceId);
   const elements = itemsDrop(indexes.elements, key, old === undefined ? null : itemByElement(old), compareStrings);
   const reachIn = reachUnmark(reachMark(indexes.reachIn, openItemReach(item)), openItemReach(old));
   return item === undefined ? { attached, elements, reachIn } : {
-    attached: itemsPut(attached, key, item.attachedTo, compareOccurrenceId), elements: itemsPut(elements, key, itemByElement(item), compareStrings), reachIn,
+    attached: itemsPut(attached, key, openItemAttachedTo(item), compareOccurrenceId), elements: itemsPut(elements, key, itemByElement(item), compareStrings), reachIn,
   };
 }
 
@@ -224,14 +224,14 @@ export function itemIndexesCut(
   indexes: { readonly attached: AttachedIndex; readonly elements: ElementIndex }, items: readonly OpenItem[],
 ): { attached: AttachedIndex; elements: ElementIndex } {
   return {
-    attached: items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), indexes.attached),
+    attached: items.reduce((index, item) => itemsDrop(index, item.id, openItemAttachedTo(item), compareOccurrenceId), indexes.attached),
     elements: items.reduce((index, item) => itemsDrop(index, item.id, itemByElement(item), compareStrings), indexes.elements),
   };
 }
 
 /** Lean's `OpenItem.busy`: the scope occurrence an open item keeps busy, none for a passive one. */
 export function openItemBusy(item: OpenItem): ScopeOccurrenceId[] {
-  return item.passive ? [] : [item.scope];
+  return openItemPassive(item) ? [] : [item.scope];
 }
 
 /** Lean's `Occurrence.busy`: the scope occurrence an occurrence keeps busy once begun. */
@@ -246,7 +246,8 @@ export function occurrenceBusy(occurrence: Occurrence): ScopeOccurrenceId[] {
  * at a boundary's key is the boundary's `finish` job (`positionFlows`), an `after` job standing on its flow (`openItemReachKey`).
  */
 export function openItemPositionElement(item: OpenItem): ElementId {
-  return item.attachedTo === null ? item.element : occurrenceIdParts(item.attachedTo).element;
+  const host = openItemAttachedTo(item);
+  return host === null ? item.element : occurrenceIdParts(host).element;
 }
 
 /**
@@ -262,7 +263,7 @@ export function openItemReachKey(item: OpenItem): ReachKey {
 
 /** Lean's `OpenItem.elementReach`: a non-passive open item is a position in its scope occurrence under its key (`openItemReachKey`). */
 export function openItemReach(item: OpenItem | undefined): ReachEntry[] {
-  return item === undefined || item.passive ? [] : [[item.scope, openItemReachKey(item)]];
+  return item === undefined || openItemPassive(item) ? [] : [[item.scope, openItemReachKey(item)]];
 }
 
 /** Lean's `ScopeOccurrence.elementReach`: a child scope occurrence with an element is a position of that element in its parent. */

@@ -108,8 +108,8 @@ private theorem openJob_alongside {srel : State → Prop} {program : Program} (s
     {element : ElementId} {scope : ScopeOccurrenceId} (stands : ∃ entry ∈ s.scopes, entry.id = scope)
     (declared : ∃ child ∈ s.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) (anchorable : Laws.IL.JobAnchorable program element) :
-    rel (s.openSubscription (.job detail) element scope none false .job).1 :=
-  side.openJob occurs holds.1 holds.2 _ element scope none false
+    rel (s.openSubscription (.job detail) element scope .job).1 :=
+  side.openJob occurs holds.1 holds.2 _ element scope
     (by obtain ⟨entry, inside, named⟩ := stands; exact ⟨entry, inside, named⟩) anchorable (by
       obtain ⟨child, member, hosted⟩ := declared
       obtain ⟨host, found, declares⟩ := hosted
@@ -409,10 +409,10 @@ private theorem item_completesFrom {program : Program} {s t : State} (formed : W
 those the item's state held. -/
 private theorem reopened_occurrences {program : Program} {s : State} (formed : WellFormed program s) {item : OpenItem}
     (member : item ∈ itemList s.openItems) {kind : OpenKind} {element : ElementId} {scope : ScopeOccurrenceId}
-    (stands : scope ∈ Laws.State.scopeIds s) {host : Option OccurrenceId} {passive : Bool} {o : Occurrence}
-    (inside : o ∈ ((s.closeItem item.id).openSubscription kind element scope host passive).1.occurrences)
+    (stands : scope ∈ Laws.State.scopeIds s) {site : ItemSite} {o : Occurrence}
+    (inside : o ∈ ((s.closeItem item.id).openSubscription kind element scope site).1.occurrences)
     (same : o.id = item.id.occurrence) : o ∈ s.occurrences := by
-  have reserves := Laws.State.reserve_reserves (s.closeItem item.id) element scope
+  have reserves := Laws.State.reserve_reserves (s.closeItem item.id) element scope site.role
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq] at inside
   rcases reserves.mem_occurrences inside with old | fresh
   · rwa [Laws.State.closeItem_eq] at old
@@ -517,29 +517,29 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
   openConditional s detail occurrence holds member begun unstarted role :=
     ⟨ops.openConditional s detail occurrence holds.1 member begun unstarted role,
       side.openItem holds.2 holds.1.issuer _ occurrence⟩
-  subscribeTimer s detail element scope host passive holds stands hangs reservable repeating anchored :=
-    ⟨ops.subscribeTimer s detail element scope host passive holds.1 stands hangs reservable repeating
+  subscribeTimer s detail element scope site holds role stands hangs reservable repeating anchored :=
+    ⟨ops.subscribeTimer s detail element scope site holds.1 role stands hangs reservable repeating
       (anchored.mono fun _ => And.left),
-      side.openSubscription occurs holds.1 holds.2 _ element scope host passive stands reservable anchored⟩
-  subscribeMessage s detail element scope host passive holds stands hangs reservable anchored :=
-    ⟨ops.subscribeMessage s detail element scope host passive holds.1 stands hangs reservable
+      side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
+  subscribeMessage s detail element scope site holds role stands hangs reservable anchored :=
+    ⟨ops.subscribeMessage s detail element scope site holds.1 role stands hangs reservable
       (anchored.mono fun _ => And.left),
-      side.openSubscription occurs holds.1 holds.2 _ element scope host passive stands reservable anchored⟩
-  subscribeSignal s detail element scope host passive holds stands hangs reservable anchored :=
-    ⟨ops.subscribeSignal s detail element scope host passive holds.1 stands hangs reservable
+      side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
+  subscribeSignal s detail element scope site holds role stands hangs reservable anchored :=
+    ⟨ops.subscribeSignal s detail element scope site holds.1 role stands hangs reservable
       (anchored.mono fun _ => And.left),
-      side.openSubscription occurs holds.1 holds.2 _ element scope host passive stands reservable anchored⟩
-  subscribeConditional s detail element scope host passive holds stands hangs reservable anchored :=
-    ⟨ops.subscribeConditional s detail element scope host passive holds.1 stands hangs reservable
+      side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
+  subscribeConditional s detail element scope site holds role stands hangs reservable anchored :=
+    ⟨ops.subscribeConditional s detail element scope site holds.1 role stands hangs reservable
       (anchored.mono fun _ => And.left),
-      side.openSubscription occurs holds.1 holds.2 _ element scope host passive stands reservable anchored⟩
-  follow s item next failed holds member reservable repeatable :=
-    ⟨ops.follow s item next failed holds.1 member reservable repeatable, by
+      side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
+  follow s item next failed holds member role reservable repeatable :=
+    ⟨ops.follow s item next failed holds.1 member role reservable repeatable, by
       rw [Laws.State.rekindItem_eq]
       refine side.frame _ _ (.same (reachStep := .shift _ _ rfl rfl rfl)) ?_
-      exact side.openSubscription occurs holds.1 holds.2 _ _ _ _ _ (List.mem_map.mp (holds.1.owned.itemScopes item member))
+      exact side.openSubscription occurs holds.1 holds.2 _ _ _ _ role (List.mem_map.mp (holds.1.owned.itemScopes item member))
         reservable (item_anchored holds.1 member (fun _ => id) (.inl rfl))⟩
-  subscribed s kind element scope host passive holds := ops.subscribed s kind element scope host passive holds.1
+  subscribed s kind element scope site holds := ops.subscribed s kind element scope site holds.1
   closeComplete s item leave writes holds member named :=
     ⟨ops.closeComplete s item leave writes holds.1 member named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
@@ -567,13 +567,13 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
         (by rw [Laws.State.signal_eq, Laws.State.withdrawHeldOf_instances, kept.2.2, Laws.State.closeItem_eq]) named)
       (side.signal (side.withdrawHeldOf (side.withdrawOccurrence (Laws.State.closeItem_fired holds.1 member).1
         (side.closeItem holds.2 item.id) host) host) _)⟩
-  reopenComplete s item detail leave writes holds member reservable repeatable named :=
-    ⟨ops.reopenComplete s item detail leave writes holds.1 member reservable repeatable named, side.complete _ _ _ _ _
+  reopenComplete s item detail leave writes holds member role reservable repeatable named :=
+    ⟨ops.reopenComplete s item detail leave writes holds.1 member role reservable repeatable named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member
         (fun o inside same => reopened_occurrences holds.1 member (holds.1.owned.itemScopes item member) inside same)
-        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, (Laws.State.reserve_reserves _ _ _).scopes, Laws.State.closeItem_eq])
-        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, Laws.State.reserve_slots, Laws.State.closeItem_eq]) named)
-      (side.openSubscription occurs (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id) _ _ _ _ _
+        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, (Laws.State.reserve_reserves _ _ _ _).scopes, Laws.State.closeItem_eq])
+        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, Laws.State.reserve_slots (role := _), Laws.State.closeItem_eq]) named)
+      (side.openSubscription occurs (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id) _ _ _ _ role
         (item_stands holds.1 member) reservable (item_anchored holds.1 member closed_occurrences (.inl rfl)))⟩
   occur s item element leave writes holds member bounded named listed :=
     ⟨ops.occur s item element leave writes holds.1 member bounded named listed, occurs.occur _ _ _ _ _ _ holds.1 (.inl bounded)
@@ -611,16 +611,18 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.closeBegin s item element locals holds.1 member start linked,
       side.signalBegin _ _ (Laws.State.closeItem_fired holds.1 member).1 (.fresh rfl rfl)
         (item_begins holds.1 member closed_occurrences linked) (side.closeItem holds.2 item.id)⟩
-  reopenBegin s item detail element locals holds member start reservable repeatable linked :=
+  reopenBegin s item detail element locals holds member role start reservable repeatable linked :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
     have sited := Laws.State.timer_sited detail reservable fun _ => repeatable
-    ⟨ops.reopenBegin s item detail element locals holds.1 member start reservable repeatable linked,
+    ⟨ops.reopenBegin s item detail element locals holds.1 member role start reservable repeatable linked,
       side.signalBegin _ _ (Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
-          (fun id attached => by rw [Laws.State.closeItem_eq]; exact holds.1.owned.attachments item member id attached)
-          item.passive (Laws.State.triggers_await.1 detail) sited.1 sited.2).1 (.fresh rfl rfl)
-        (item_begins holds.1 member (fun _ inside => (ops.subscribed _ _ _ _ _ _ closed).2.1 _
+          (fun id attached => by
+            rw [Laws.State.closeItem_eq]
+            exact holds.1.owned.attachments item member id (by rwa [Laws.State.openItem_attachedTo_def]))
+          (Laws.State.triggers_await.1 detail) sited.1 sited.2 fun job => absurd job (Laws.State.role_element_ne_job role)).1 (.fresh rfl rfl)
+        (item_begins holds.1 member (fun _ inside => (ops.subscribed _ _ _ _ _ closed).2.1 _
           (closed_occurrences _ inside)) linked)
-        (side.openSubscription occurs closed (side.closeItem holds.2 item.id) _ _ _ _ _
+        (side.openSubscription occurs closed (side.closeItem holds.2 item.id) _ _ _ _ role
           (item_stands holds.1 member) reservable
           (item_anchored holds.1 member closed_occurrences (.inl rfl)))⟩
   bareBegin s item element locals holds member linked :=

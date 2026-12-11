@@ -222,17 +222,18 @@ theorem Fired.signal {s : State} {item : OpenItem} (fired : Fired program s item
 /-- Reopening a cycle Timer's subscription, in a scope occurrence that stands and hanging, if at all, on a begun
 occurrence there, keeps a state well-formed and what a fired item leaves: its reservation and item are fresh. -/
 theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item : OpenItem} (fired : Fired program s item)
-    (kind : OpenKind) (element : ElementId) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {host : Option OccurrenceId}
-    (hangs : ∀ id, host = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
-      occurrence.scope = scope) (passive : Bool)
-    (waits : AwaitsTrigger kind) (sited : Sited program kind element) (unjobbed : kind.view.job = none) :
-    WellFormed program (s.openSubscription kind element scope host passive).1 ∧
-      Fired program (s.openSubscription kind element scope host passive).1 item := by
-  refine ⟨openSubscription_wellFormed formed kind element stands hangs passive waits sited
-    (jobRole := fun _ found => by simp only [unjobbed, reduceCtorEq] at found), ?_⟩
-  have reserves := reserve_reserves s element scope
+    (kind : OpenKind) (element : ElementId) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {site : ItemSite}
+    (hangs : ∀ id, site.host? = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
+      occurrence.scope = scope)
+    (waits : AwaitsTrigger kind) (sited : Sited program kind element) (unjobbed : kind.view.job = none)
+    (unstarted : site.role = .job → ((program.element? element).bind (·.start?)).isSome = false) :
+    WellFormed program (s.openSubscription kind element scope site).1 ∧
+      Fired program (s.openSubscription kind element scope site).1 item := by
+  refine ⟨openSubscription_wellFormed formed kind element stands hangs waits sited
+    (jobRole := fun _ found => by simp only [unjobbed, reduceCtorEq] at found) unstarted, ?_⟩
+  have reserves := reserve_reserves s element scope site.role
   rw [openSubscription_eq, putItem_eq]
-  generalize s.reserve element scope = pair at reserves
+  generalize s.reserve element scope site.role = pair at reserves
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves ⊢
   have fresh : ¬ OccurrenceIssued s reservation.id := reserves.fresh formed.issuer (reserves.placed ▸ stands)
@@ -249,11 +250,11 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
   · have keyedT : KeyedBy t.openItems := by rw [reserves.itemMap.1]; exact formed.distinct.items
     rcases (mem_itemList_insert keyedT (item := other) (new :=
         { id := ⟨reservation.id, .subscription, .fresh t.issuing (t.issueNext + 1)⟩, position := .fresh t.issuing t.issueNext, kind,
-          element, scope, attachedTo := host, passive })).mp
+          element, scope, site })).mp
       (inside) with new | ⟨old, _⟩
     · subst new
       refine .inr ⟨fresh, fun id hung => ?_⟩
-      obtain ⟨occurrence, present, named, ⟨begun, _⟩⟩ := hangs id hung
+      obtain ⟨occurrence, present, named, ⟨begun, _⟩⟩ := hangs id (by simpa using hung)
       exact ⟨occurrence, present, named, begun⟩
     · exact .inl (reserves.items ▸ old)
 

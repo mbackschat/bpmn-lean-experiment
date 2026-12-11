@@ -356,7 +356,8 @@ export const indexRows: readonly IndexRow[] = [
     law: (state) => {
       const weights: Weights = new Map();
       for (const [key, item] of entriesOf(state.openItems)) {
-        const host = (item as { attachedTo: unknown }).attachedTo;
+        const site = (item as { site: { host?: unknown; gateway?: unknown } }).site;
+        const host = site.host ?? site.gateway ?? null;
         if (host !== null) add(weights, `${keyText(host)}|${keyText(key)}`, 1);
       }
       return weights;

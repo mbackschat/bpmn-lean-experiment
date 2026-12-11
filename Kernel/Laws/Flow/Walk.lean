@@ -523,7 +523,7 @@ def RootStart (program : Program) (element : Element) : Prop :=
 /-- A subscription beginning `element` opens (`opening`) or completing it ends: its boundaries', its catch's, the Event
 Sub-Process starts of the level its entry opens, an Event-Based Gateway's arms', and on opening a root start Event the
 root level's starts. -/
-inductive Held (program : Program) (opening : Bool) (element : Element) : Subscription → Prop where
+inductive Held (program : Program) (opening : Bool) (element : Element) : Subscription → Prop where -- guard-exception(3): a law about which subscriptions an element holds, not a copy of `ItemSite`.
   | boundary {envelope : Envelope} {boundary : Boundary} : element.envelope? = some envelope →
       boundary ∈ envelope.boundaries → Held program opening element boundary.subscription
   | caught {header : Header} {payload : EventPayload} {subscription : Subscription} :

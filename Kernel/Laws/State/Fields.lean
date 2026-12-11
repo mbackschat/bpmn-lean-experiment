@@ -130,8 +130,7 @@ def entryRows : List Field := [
   content ``Kernel.OpenItem.kind,
   content ``Kernel.OpenItem.element,
   content ``Kernel.OpenItem.scope,
-  content ``Kernel.OpenItem.attachedTo,
-  content ``Kernel.OpenItem.passive,
+  content ``Kernel.OpenItem.site,
   -- `WriteEvent`
   content ``Kernel.WriteEvent.scope,
   content ``Kernel.WriteEvent.name,

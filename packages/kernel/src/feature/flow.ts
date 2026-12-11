@@ -78,7 +78,7 @@ import {
   semanticFailure, type OccurrenceId, parkedLeastBy, orderedHas, compareOccurrenceId,
   occurrenceIdParts, ownedBy, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
   requested,
-  ActivationRole,
+  ItemSiteTag,
   JobPhaseTag,
   OpenKindTag,
   childrenOf,
@@ -224,7 +224,7 @@ function openJob(ctx: Ctx, scope: ScopeOccurrenceId, state: State, element: Elem
     return semanticFailure(SemanticCause.Invariant, "job-unplaced");
   }
   const detail = { phase, dueMs: state.logicalTimeMs, retries: null, failures: 0, cancellable: false, incidentHeld: false };
-  return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, null, false, ActivationRole.Job)[0]);
+  return committed(openSubscription(state, { tag: OpenKindTag.Job, detail }, element, scope, { tag: ItemSiteTag.Job })[0]);
 }
 
 /** Open the jobs `jobs` one after another, stopping at the first failure. */

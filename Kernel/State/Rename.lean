@@ -272,7 +272,7 @@ def renameOccurrence (position : Issue → Issue) (continuation : Continuation �
 /-- An open item renamed by `r`. -/
 def renameOpenItem (item : OpenItem) : OpenItem :=
   { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
-              attachedTo := item.attachedTo.map (renameId r) }
+              site := item.site.mapHost (renameId r) }
 
 /-- The entries found, moved as the commit moves each family (`renameTouched`). -/
 def TouchedFound.renameFound (position : Issue → Issue) (continuation : Continuation → Continuation)
@@ -348,7 +348,7 @@ def renamedContent (position : Issue → Issue) (continuation : Continuation →
     variables := state.variables.foldl (fun renamed scope entries => renamed.insert (renameScope r scope) entries) ∅
     openItems := state.openItems.foldl (fun renamed _ item =>
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
-                              attachedTo := item.attachedTo.map (renameId r) }
+                              site := item.site.mapHost (renameId r) }
       renamed.insert item.id item) ∅
     -- with no arrival parked there is nothing to move, and the issue table is not walked
     slots := { renameSlots r state.slots with

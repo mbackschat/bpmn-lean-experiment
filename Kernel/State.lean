@@ -594,14 +594,14 @@ def openItemKey (state : State) (kind : OpenKind) (occurrence : Occurrence) : St
 def openItem (state : State) (kind : OpenKind) (occurrence : Occurrence) : State :=
   (state.openItemKey kind occurrence).1
 
-/-- A subscription item for `element`, with a fresh reservation numbered on the element's `role` counter (a job's on its
-job counter, `Feature.Flow.openJob`); `host` is the occurrence it hangs on. -/
+/-- A subscription item for `element` at `site`, with a fresh reservation numbered on the counter the site names
+(`ItemSite.role`: a job's on its job counter, `Feature.Flow.openJob`), hanging on the site's host, if any. -/
 def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (host : Option OccurrenceId) (passive : Bool) (role : ActivationRole := .element) : State × OpenItem :=
-  let (state, occurrence) := state.reserve element scope role
+    (site : ItemSite) : State × OpenItem :=
+  let (state, occurrence) := state.reserve element scope site.role
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .subscription
-  let item : OpenItem := { id, position, kind, element, scope, attachedTo := host, passive }
+  let item : OpenItem := { id, position, kind, element, scope, site }
   (state.putItem item, item)
 
 def closeItem (state : State) (id : ItemKey) : State :=

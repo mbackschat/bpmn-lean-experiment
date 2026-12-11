@@ -161,18 +161,18 @@ structure FlowOps (program : Program) (inv : State → Prop) (src : State → Pr
   openBefore : ∀ state element scope incoming dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) → Laws.IL.JobAnchorable program element → program.target? incoming = some element →
-    inv (state.openSubscription (.job { phase := .before incoming, dueMs }) element scope none false .job).1
+    inv (state.openSubscription (.job { phase := .before incoming, dueMs }) element scope .job).1
   /-- An `after` job, as `openBefore`; the flow it names is one `Feature.Subscriptions.fireJob` checks (D3). -/
   openAfter : ∀ state element scope flow dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) → Laws.IL.JobAnchorable program element →
-    inv (state.openSubscription (.job { phase := .after flow, dueMs }) element scope none false .job).1
+    inv (state.openSubscription (.job { phase := .after flow, dueMs }) element scope .job).1
   /-- A `finish` job, as `openBefore`, of an element or boundary that no flow leaves. -/
   openFinish : ∀ state element scope dueMs, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
     (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
       host.declares element = true) → Laws.IL.JobAnchorable program element →
     (program.outgoing? element).any (·.isEmpty) = true →
-    inv (state.openSubscription (.job { phase := .finish, dueMs }) element scope none false .job).1
+    inv (state.openSubscription (.job { phase := .finish, dueMs }) element scope .job).1
 
 private theorem holding_mem {ctx : Ctx} {context : EvalContext} :
     ∀ (candidates found : List FlowId), Feature.Flow.holding ctx context candidates = .ok found →
@@ -237,12 +237,12 @@ theorem mem_queued {ctx : Ctx} {flows : List FlowId} {flow : FlowId} :
 
 /-- Opening a job keeps the scope occurrences and the instance entries. -/
 theorem openSubscription_scopes (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (host : Option OccurrenceId) (passive : Bool) (role : ActivationRole) :
-    (state.openSubscription kind element scope host passive role).1.scopes = state.scopes ∧
-      (state.openSubscription kind element scope host passive role).1.slots.instances = state.slots.instances := by
-  have reserves := Laws.State.reserve_reserves state element scope role
-  rw [Laws.State.openSubscription_eq state kind element scope host passive role, Laws.State.putItem_eq]
-  exact ⟨reserves.scopes, by rw [Laws.State.reserve_slots state element scope role]⟩
+    (site : ItemSite) :
+    (state.openSubscription kind element scope site).1.scopes = state.scopes ∧
+      (state.openSubscription kind element scope site).1.slots.instances = state.slots.instances := by
+  have reserves := Laws.State.reserve_reserves state element scope site.role
+  rw [Laws.State.openSubscription_eq state kind element scope site, Laws.State.putItem_eq]
+  exact ⟨reserves.scopes, by rw [Laws.State.reserve_slots state element scope site.role]⟩
 
 /-- Opening jobs one after another in a scope occurrence that stands keeps `inv`, the scope occurrences and the
 instance entries, when each job's phase field keeps it (`opens`). -/
@@ -251,7 +251,7 @@ private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : S
       (∃ entry ∈ state.scopes, entry.id = scope) →
       (∃ child ∈ state.childrenOf ctx.program scope, ∃ host, ctx.program.element? child.header.id = some host ∧
         host.declares job.1 = true) → Laws.IL.JobAnchorable ctx.program job.1 →
-      inv (state.openSubscription (.job { phase := job.2, dueMs }) job.1 scope none false .job).1) →
+      inv (state.openSubscription (.job { phase := job.2, dueMs }) job.1 scope .job).1) →
       ∀ (state after : State), inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
       jobs.foldlM (Feature.Flow.openJob ctx scope) state = .ok after →
       inv after ∧ after.scopes = state.scopes ∧ after.slots.instances = state.slots.instances
@@ -268,8 +268,7 @@ private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (scope : S
       obtain ⟨declared, bare⟩ := Bool.and_eq_true_iff.mp checked
       obtain ⟨child, member, named⟩ := List.any_eq_true.mp declared
       obtain ⟨host, found, named⟩ := (Option.any_eq_true _ _).mp named
-      have kept := openSubscription_scopes state (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope none
-        false .job
+      have kept := openSubscription_scopes state (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope .job
       have opened := opens job List.mem_cons_self state state.logicalTimeMs holds stands
         ⟨child, member, host, found, named⟩ bare
       have rest := openJobs_keeps (src := src) scope rest (fun job inside => opens job (List.mem_cons_of_mem _ inside)) _
@@ -309,7 +308,7 @@ theorem leaveBy_keeps {inv src : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.
         (∃ child ∈ state.childrenOf ctx.program occurrence.scope, ∃ host,
           ctx.program.element? child.header.id = some host ∧ host.declares job.1 = true) →
         Laws.IL.JobAnchorable ctx.program job.1 →
-        inv (state.openSubscription (.job { phase := job.2, dueMs }) job.1 occurrence.scope none false .job).1 := by
+        inv (state.openSubscription (.job { phase := job.2, dueMs }) job.1 occurrence.scope .job).1 := by
       intro job inside
       obtain ⟨flow, _, made⟩ := List.mem_filterMap.mp inside
       obtain ⟨target, filtered, rfl⟩ := Option.map_eq_some_iff.mp made

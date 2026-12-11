@@ -58,10 +58,50 @@ instance : Std.LawfulEqOrd ItemKey where
     refine ⟨Std.LawfulEqOrd.eq_of_compare h.1, ?_, Std.LawfulEqOrd.eq_of_compare rest.2⟩
     cases role <;> cases role' <;> simp_all [ItemRole.index]
 
+/-- Why an open item stands where it does, chosen by the one opener that makes it (hub classes H5 and H19): every
+reading of an item's attachment, passivity or reservation counter is a reading of its site, so a new reason to open an
+item is a new case each reader must decide, never a flag a reader takes for another reason. A guarded type: its owners
+match it, and every other module reads it through `host?`, `passive` and `role`. -/
+inductive ItemSite where
+  /-- What a begun occurrence waits on (`State.openItem`). -/
+  | wait
+  /-- A boundary's subscription on its host occurrence (`Feature.Subscriptions.arm`). -/
+  | boundary (host : OccurrenceId)
+  /-- An Event-Based Gateway arm's subscription on the gateway's occurrence (`Feature.Subscriptions.armGateway`). -/
+  | arm (gateway : OccurrenceId)
+  /-- An Event Sub-Process start's subscription in the scope occurrence it may interrupt (`Feature.Subscriptions.armScope`):
+  it keeps no scope occurrence alive and is removed when its scope completes. -/
+  | start
+  /-- An asynchronous continuation's job, on its element's job counter (`Feature.Flow.openJob`). -/
+  | job
+
+/-- The occurrence an item hangs on and goes with: a boundary's host, an arm's gateway. -/
+def ItemSite.host? : ItemSite → Option OccurrenceId
+  | .boundary host => some host
+  | .arm gateway => some gateway
+  | .wait | .start | .job => none
+
+/-- Whether the item keeps its scope occurrence alive: an Event Sub-Process start's does not. -/
+def ItemSite.passive : ItemSite → Bool
+  | .start => true
+  | .wait | .boundary _ | .arm _ | .job => false
+
+/-- The counter a subscription's reservation numbers on (`State.openSubscription`): a job's on its element's job
+counter, any other on the element's own. -/
+def ItemSite.role : ItemSite → ActivationRole
+  | .job => .job
+  | .wait | .boundary _ | .arm _ | .start => .element
+
+/-- The site with its host renamed by `f` (`State.Rename`). -/
+def ItemSite.mapHost (f : OccurrenceId → OccurrenceId) : ItemSite → ItemSite
+  | .boundary host => .boundary (f host)
+  | .arm gateway => .arm (f gateway)
+  | .wait => .wait
+  | .start => .start
+  | .job => .job
+
 /-- One open interaction. `id.occurrence` is the occurrence it waits for, or a subscription's reservation; the public
-identity is the occurrence's activation of `element`. `attachedTo` is the occurrence the subscription hangs on (the
-boundary's host, the Event-Based Gateway of an arm). A `passive` item, such as an Event Sub-Process start
-subscription, keeps no scope occurrence alive and is removed when its scope completes. -/
+identity is the occurrence's activation of `element`. `site` says why it stands there (`ItemSite`). -/
 structure OpenItem where
   id : ItemKey
   /-- The order position the item took when it opened (`State.issuePosition`, DC13): pending under the unit that opened it
@@ -71,8 +111,13 @@ structure OpenItem where
   kind : OpenKind
   element : ElementId
   scope : ScopeOccurrenceId
-  attachedTo : Option OccurrenceId := none
-  passive : Bool := false
+  site : ItemSite := .wait
+
+/-- The occurrence the item hangs on (`ItemSite.host?`): the boundary's host, the Event-Based Gateway of an arm. -/
+def OpenItem.attachedTo (item : OpenItem) : Option OccurrenceId := item.site.host?
+
+/-- Whether the item keeps no scope occurrence alive (`ItemSite.passive`), an Event Sub-Process start's. -/
+def OpenItem.passive (item : OpenItem) : Bool := item.site.passive
 
 /-- The flow an open item's token is committed to, read off its kind: an `after` job's (`JobPhase.continuesOn`); none
 for any other item. -/

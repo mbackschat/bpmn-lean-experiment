@@ -249,7 +249,7 @@ theorem foreign_root_rejected (kind : OpenKind) :
 /-- An item of `Outer` holding the reservation `timerKey`, for a program that declares `Outer` a start Event, as an Event
 Sub-Process's is, and `Inner` none. -/
 def startItem (kind : OpenKind) : OpenItem :=
-  { id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Outer"⟩, scope := processRoot, passive := true }
+  { id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Outer"⟩, scope := processRoot, site := .start }
 
 theorem start_item_typed (kind : OpenKind) {program : Program}
     (inner : ((program.element? ⟨"Inner"⟩).bind (·.start?)).isSome = false) (waits : AwaitsTrigger kind) :
@@ -351,7 +351,7 @@ theorem reservation_raise_rejected (kind : OpenKind) {program : Program}
 /-- An item attached to the root's task `outerKey` holding the reservation `timerKey` is reserved; one waiting for the begun occurrence `outerKey`
 itself breaks `AttachedReserved`. -/
 theorem attached_reserved (kind : OpenKind) :
-    AttachedReserved { armedState kind with openItems := ofItems [{ startItem kind with attachedTo := some outerKey }] } := by
+    AttachedReserved { armedState kind with openItems := ofItems [{ startItem kind with site := .boundary outerKey }] } := by
   intro item member _ occurrence present named
   simp only [mem_ofItems_singleton] at member
   subst member
@@ -359,9 +359,9 @@ theorem attached_reserved (kind : OpenKind) :
   rcases present with rfl | rfl | rfl | rfl <;> simp_all [subProcess, innerTask, outerTask, reservation, startItem]
 
 theorem attached_begun_rejected (kind : OpenKind) :
-    ¬ AttachedReserved { sample kind with openItems := ofItems [{ outerItem kind with attachedTo := some subKey }] } :=
+    ¬ AttachedReserved { sample kind with openItems := ofItems [{ outerItem kind with site := .boundary subKey }] } :=
   fun reserved => by
-    have := reserved { outerItem kind with attachedTo := some subKey } (by simp [outerItem]) rfl outerTask (by simp [sample])
+    have := reserved { outerItem kind with site := .boundary subKey } (by simp [outerItem]) (by simp) outerTask (by simp [sample])
       (by simp [outerTask, outerItem])
     simp [outerTask] at this
 

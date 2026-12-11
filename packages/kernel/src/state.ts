@@ -88,10 +88,13 @@ export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareOccurrenceKey, type IssuingUnit, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
+  type ItemSite, siteRole, waitSite,
 } from "./state/items.js";
 export {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
+  type ItemSite, waitSite,
 };
+export { openItemAttachedTo, openItemPassive, siteHost, siteMapHost, sitePassive, siteRole, ItemSiteTag } from "./state/items.js";
 export { orderedFilter, orderedFind, orderedGetD, orderedInsertIfNew, orderedMapValues, orderedModify, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey };
 // The closure's unit keys and keyed maps reach the step through this hub, as `Kernel.State` re-exports them (guard 15).
 export {
@@ -787,7 +790,7 @@ export function putItem(state: State, item: OpenItem): State {
 export function openItemKey(state: State, kind: OpenKind, occurrence: Occurrence): readonly [State, ItemKey] {
   const [positioned, position] = issuePosition(state);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Wait);
-  return [putItem(issued, { id, position, kind, element: occurrence.element, scope: occurrence.scope, attachedTo: null, passive: false }), id];
+  return [putItem(issued, { id, position, kind, element: occurrence.element, scope: occurrence.scope, site: waitSite }), id];
 }
 
 /** An item waiting for the begun `occurrence`. */
@@ -796,22 +799,20 @@ export function openItem(state: State, kind: OpenKind, occurrence: Occurrence): 
 }
 
 /**
- * A subscription item for `element`, with a fresh reservation numbered on the element's `role` counter (a job's on its job
- * counter, `openJob`); `host` is the occurrence it hangs on.
+ * A subscription item for `element` at `site`, with a fresh reservation numbered on the counter the site names
+ * (`siteRole`: a job's on its job counter, `openJob`).
  */
 export function openSubscription(
   state: State,
   kind: OpenKind,
   element: ElementId,
   scope: ScopeOccurrenceId,
-  host: OccurrenceId | null,
-  passive: boolean,
-  role: ActivationRole = ActivationRole.Element,
+  site: ItemSite,
 ): readonly [State, OpenItem] {
-  const [reserved, occurrence] = reserve(state, element, scope, role);
+  const [reserved, occurrence] = reserve(state, element, scope, siteRole(site));
   const [positioned, position] = issuePosition(reserved);
   const [issued, id] = issueItem(positioned, occurrence.id, ItemRole.Subscription);
-  const item: OpenItem = { id, position, kind, element, scope, attachedTo: host, passive };
+  const item: OpenItem = { id, position, kind, element, scope, site };
   return [putItem(issued, item), item];
 }
 

@@ -174,14 +174,15 @@ theorem renamed_apart (counted : CountersFrom start s) (issued : IssuedBelow s) 
 /-- An item renamed by a commit. -/
 abbrev renamedItem (r : Issue → Issue) (item : OpenItem) : OpenItem :=
   { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
-              attachedTo := item.attachedTo.map (renameId r) }
+              site := item.site.mapHost (renameId r) }
 
 /-- A commit keeps where an item stands as a position: renaming moves an attached item's host occurrence, never its
 element. -/
 theorem renamedItem_positionElement (r : Issue → Issue) (item : OpenItem) :
     (renamedItem r item).positionElement = item.positionElement := by
-  simp only [Laws.State.openItem_positionElement_def]
-  cases item.attachedTo <;> simp [renameId_element]
+  simp only [Laws.State.openItem_positionElement_def, Laws.State.mapHost_host?,
+    Laws.State.openItem_attachedTo_def]
+  cases item.site.host? <;> simp [renameId_element]
 
 /-- A commit keeps an item's position key: it keeps the flow an `after` job stands on and the position element. -/
 theorem renamedItem_reachKey (r : Issue → Issue) (item : OpenItem) : (renamedItem r item).reachKey = item.reachKey := by
@@ -193,8 +194,8 @@ theorem compact_item (ran : compactSpec schedule start log s = .ok t) {item : Op
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
   · have same := commitRenaming_empty (schedule := schedule) (start := start) (log := log) empty
     refine ⟨item, member, ?_⟩
-    cases attached : item.attachedTo <;>
-      simp [renamedItem, attached, renameItemKey_id same, renameScope_id same, renameId_id same, same] <;> rw [← attached]
+    simp [renamedItem, renameItemKey_id same, renameScope_id same, same,
+      Laws.State.mapHost_fixed (f := renameId _) fun host _ => renameId_id same host]
   change item ∈ itemList (advanceCounters _ _ _).openItems at member
   rw [(advance_raised _ _ _).items, mem_itemList] at member
   obtain ⟨k, held⟩ := member
@@ -627,8 +628,10 @@ theorem compact_owned (ran : compactSpec schedule start log s = .ok t) (apart : 
       by rw [mapped.scope, links.2.2]⟩
   attachments item member host attached := by
     obtain ⟨old, inside, rfl⟩ := compact_item ran member
-    obtain ⟨original, was, rfl⟩ := Option.map_eq_some_iff.mp attached
-    obtain ⟨occurrence, present, links⟩ := owned.attachments old inside original was
+    obtain ⟨original, was, rfl⟩ := Option.map_eq_some_iff.mp
+      (by simpa [renamedItem, Laws.State.openItem_attachedTo_def] using attached)
+    obtain ⟨occurrence, present, links⟩ := owned.attachments old inside original
+      (by rw [Laws.State.openItem_attachedTo_def]; exact was)
     obtain ⟨renamed, kept, mapped⟩ := compact_occurrence_mem ran apart present
     exact ⟨renamed, kept, by rw [mapped.id, links.1], by rw [mapped.begun, links.2.1], by rw [mapped.scope, links.2.2]⟩
   scopeOwners scope member owner link := by
@@ -726,7 +729,7 @@ theorem compact_attachedReserved (ran : compactSpec schedule start log s = .ok t
   obtain ⟨old, inside, rfl⟩ := compact_item ran member
   rw [renamedItem_occurrence]
   exact renamed_unbegun ran counted issued owned rooted keys (item_issued issued owned inside)
-    (reserved old inside (by simpa [renamedItem] using attached))
+    (reserved old inside (by simpa [renamedItem, Laws.State.openItem_attachedTo_def] using attached))
 
 /-- **`Typed` across the commit** (`typed`). -/
 theorem compact_typed {program : Program} (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
@@ -818,7 +821,7 @@ theorem compact_claimed (ran : compactSpec schedule start log s = .ok t) (counte
     have begun := mapped.begun
     rw [renamedItem_occurrence, originalId] at id
     have apart := renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn id.symm
-    rw [claimed.attached old inside (by simpa [renamedItem] using some)
+    rw [claimed.attached old inside (by simpa [renamedItem, Laws.State.openItem_attachedTo_def] using some)
       ⟨original, originalIn, apart.symm, by rw [← begun]; exact unbegun⟩ old' inside'
       (items_apart counted issued owned rooted keys inside' inside same)]
   named _ queued := absurd queued (quiet_queued quiet)

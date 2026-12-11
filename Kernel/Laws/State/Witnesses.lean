@@ -132,8 +132,8 @@ theorem unrecorded_failure_rejected (kind : OpenKind) :
 /-- A boundary item filed in the Sub-Process scope but attached to the root's task `outerKey` breaks `Owned`: an arming opens
 its items in its host's scope occurrence. -/
 theorem misattached_rejected (kind : OpenKind) :
-    ¬ Owned { sample kind with openItems := ofItems [{ innerItem kind with attachedTo := some outerKey }] } := fun owned => by
-  obtain ⟨occurrence, member, named, rest⟩ := owned.attachments { innerItem kind with attachedTo := some outerKey } (by simp) outerKey rfl
+    ¬ Owned { sample kind with openItems := ofItems [{ innerItem kind with site := .boundary outerKey }] } := fun owned => by
+  obtain ⟨occurrence, member, named, rest⟩ := owned.attachments { innerItem kind with site := .boundary outerKey } (by simp) outerKey (by simp)
   have placed := rest.2
   simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
   rcases member with rfl | rfl | rfl <;> simp [subProcess, innerTask, outerTask, innerItem, processRoot, subScope] at named placed
@@ -183,12 +183,12 @@ theorem claimed_twice_rejected (kind : OpenKind) :
 would remove the reservation under it. -/
 theorem shared_reservation_rejected (kind : OpenKind) :
     ¬ ReservationsClaimed { armedState kind with openItems := (ofItems
-      [{ id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, attachedTo := some outerKey },
+      [{ id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, site := .boundary outerKey },
         { id := ⟨timerKey, .subscription, 1⟩, position := 9, kind, element := ⟨"Timer"⟩, scope := processRoot }]) } :=
       fun claimed => by
   have := claimed.attached
-    { id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, attachedTo := some outerKey }
-    (by rw [mem_ofItems (by simp)]; simp) rfl ⟨reservation, by simp [armedState], by simp [reservation], rfl⟩
+    { id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, site := .boundary outerKey }
+    (by rw [mem_ofItems (by simp)]; simp) (by simp) ⟨reservation, by simp [armedState], by simp [reservation], rfl⟩
     { id := ⟨timerKey, .subscription, 1⟩, position := 9, kind, element := ⟨"Timer"⟩, scope := processRoot }
     (by simp) (by simp)
   simp at this

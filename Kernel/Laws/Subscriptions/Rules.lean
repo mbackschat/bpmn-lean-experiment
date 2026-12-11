@@ -95,10 +95,10 @@ def task : Occurrence := { id := workId, element := ⟨"Work"⟩, scope := sub, 
 
 def paidItem (kind : OpenKind) : OpenItem :=
   { id := ⟨paidId, .subscription, 0⟩, position := 5, kind, element := ⟨"Paid"⟩, scope := root,
-    attachedTo := some choiceId }
+    site := .arm choiceId }
 def lateItem (kind : OpenKind) : OpenItem :=
   { id := ⟨lateId, .subscription, 0⟩, position := 6, kind, element := ⟨"Late"⟩, scope := root,
-    attachedTo := some choiceId }
+    site := .arm choiceId }
 def workItem (kind : OpenKind) : OpenItem :=
   { id := ⟨workId, .wait, 0⟩, position := 8, kind, element := ⟨"Work"⟩, scope := sub }
 
@@ -218,7 +218,7 @@ theorem conditional_outside_rejected (kind : OpenKind) :
   simp [root, sub] at this
 
 theorem first_arm_wins (kind : OpenKind) : ArmWins (choosing kind) (chosen kind) choiceId (paidItem kind) where
-  armed := ⟨(mem_choosing (item := paidItem kind)).mpr (by simp), rfl⟩
+  armed := ⟨(mem_choosing (item := paidItem kind)).mpr (by simp), by simp [paidItem]⟩
   disarmed := fun item member => by rw [mem_chosen.mp member]; simp [workItem]
   losersGone := fun loser member attached differ => by
     rcases mem_choosing.mp member with rfl | rfl | rfl
