@@ -49,7 +49,15 @@ export function tokenArrivalFlow(token: Token): FlowId | null {
 }
 
 /** Lean's `Token.flowReach`: a flow token is a position of its flow in its scope occurrence; a deferred begin is none. */
-export function tokenReach(token: Token): ReachEntry[] { return token.tag === TokenTag.Flow ? [[token.scope, reachKey(ReachKeyTag.Flow, token.flow)]] : []; }
+export function tokenReach(token: Token): ReachEntry[] {
+  switch (token.tag) {
+    case TokenTag.Flow:
+      return [[token.scope, reachKey(ReachKeyTag.Flow, token.flow)]];
+    case TokenTag.Begin:
+      return [];
+  }
+  return assertNever(token);
+}
 
 /** A `BeginRequest` with Lean's field defaults. */
 export function beginRequest(fields: Pick<BeginRequest, "element" | "scope"> & Partial<BeginRequest>): BeginRequest {

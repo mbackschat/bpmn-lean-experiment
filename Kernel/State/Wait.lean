@@ -159,6 +159,19 @@ def JobPhase.continuesOn : JobPhase → Option FlowId
   | .after flow => some flow
   | .finish => none
 
+/-- The side a job stands on, by the name publication gives it (`Run.jobFields`). -/
+def JobPhase.side : JobPhase → String
+  | .before _ => "before"
+  | .after _ => "after"
+  | .finish => "finish"
+
+/-- The phase with each flow it names replaced by `f`'s, as publication names a flow as its author wrote it
+(`Host.publicJob`). -/
+def JobPhase.mapFlows (f : FlowId → FlowId) : JobPhase → JobPhase
+  | .before incoming => .before (f incoming)
+  | .after flow => .after (f flow)
+  | .finish => .finish
+
 /-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 an open item on its element's job counter (`ActivationRole.job`) standing at `phase`, due at `dueMs`, with `retries`
 the executions left once one failed (`none` before the first failure, CIB's default of three then counting down,

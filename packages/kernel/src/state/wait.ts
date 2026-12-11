@@ -216,6 +216,29 @@ export function jobPhaseContinuesOn(phase: JobPhase): FlowId | null {
   return assertNever(phase);
 }
 
+/** Lean's `JobPhase.side`: the side a job stands on, by the name publication gives it (`jobFields` in `run.ts`). */
+export function jobPhaseSide(phase: JobPhase): string {
+  switch (phase.tag) {
+    case JobPhaseTag.Before: return "before";
+    case JobPhaseTag.After: return "after";
+    case JobPhaseTag.Finish: return "finish";
+  }
+  return assertNever(phase);
+}
+
+/**
+ * Lean's `JobPhase.mapFlows`: the phase with each flow it names replaced by `f`'s, as publication names a flow as its
+ * author wrote it (`publicJob` in `host.ts`).
+ */
+export function jobPhaseMapFlows(f: (flow: FlowId) => FlowId, phase: JobPhase): JobPhase {
+  switch (phase.tag) {
+    case JobPhaseTag.Before: return { tag: JobPhaseTag.Before, incoming: f(phase.incoming) };
+    case JobPhaseTag.After: return { tag: JobPhaseTag.After, flow: f(phase.flow) };
+    case JobPhaseTag.Finish: return phase;
+  }
+  return assertNever(phase);
+}
+
 /**
  * The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8): an
  * open item on its element's job counter (`ActivationRole.Job`) standing at `phase`, due at `dueMs`, with `retries` the
