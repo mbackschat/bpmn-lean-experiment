@@ -477,6 +477,10 @@
   "parallel-region-compositions": [
     "PC-CF-03"
   ],
+  "plain-task-boundaries": [
+    "PC-CONDITION-04",
+    "PC-TIMER-06"
+  ],
   "population-deployments": [
     "PC-SCOPE-03"
   ],
