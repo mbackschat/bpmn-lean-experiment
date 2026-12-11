@@ -982,6 +982,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/event-gateway-jobs/after-reach-reload-untaken.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits.length",
+    "owners": [
+      "CIB-DEV-0016"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/event-gateway-jobs/catch-no-outflow-after.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
