@@ -82,7 +82,7 @@ theorem boundaryMarks_effectHostMarked {program : Program} (marked : EffectHostM
       next => simp [BoundaryMarks.none]
       next handler =>
         obtain ⟨body, instances, before, after⟩ := marked.1 found enveloped (by simpa using handler)
-        split <;> simp_all [BoundaryMarks.none]
+        split <;> simp_all
     next => simp [BoundaryMarks.none]
     next envelope _ enveloped =>
       split
