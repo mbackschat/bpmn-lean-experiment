@@ -296,6 +296,13 @@ test("guard 15's timed builds run in a bounded job of their own that verify-comp
   assert.doesNotMatch(checks, /kernel-build-budget\.ts/u);
 });
 
+test("guard 23's seeded proof runs in the Lean checks lane, apart from guard 15's timed builds", async () => {
+  const [source, budget] = await Promise.all([readFile(verifyScriptPath, "utf8"), readFile(fileURLToPath(new URL("./kernel-build-budget.ts", import.meta.url)), "utf8")]);
+  const checks = source.match(/^verify_lean_checks\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  assert.match(checks, /^  node scripts\/kernel-dispatch-proof\.ts$/mu);
+  assert.doesNotMatch(budget, /proveDispatchScan/u);
+});
+
 // The differential suite held its job at 656 s of its 20 minutes, 806 s on a slower runner (Verify run 48639758713), so the
 // metamorphic and build-equivalence contracts run in a job of their own; each test file runs in exactly one of the two.
 test("the differential invariance contracts run in a bounded job of their own that verify-complete requires", async () => {

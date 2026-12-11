@@ -49,6 +49,7 @@ verify_lean_library() {
 # The integration lane restores this stage's output, so it builds every native driver a package test runs.
 verify_lean_checks() {
   ./scripts/lake.sh build kernelRun
+  node scripts/kernel-dispatch-proof.ts
 }
 
 verify_lean_budget() {
