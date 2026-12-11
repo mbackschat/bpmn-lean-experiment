@@ -1,0 +1,53 @@
+# Hub classes and why hubs escape detection
+
+A working record (2026-12-11) of the shapes a hub can take, why the [hub census](ARCHITECTURE-SPEC.md#hub-census) missed one for six design rounds, and how a design is checked against every class until the census measures them. The census's three forms remain the binding adoption gate; the classes beyond them are checked by hand, and become binding only when a guard or the [census tool](../../scripts/hub-census.ts) measures them and the owner approves the change to the gate.
+
+## Why this matters
+
+Both rewrites came from design debt found late: a mechanism that made every feature carry a cross-cutting obligation ([why delivery slowed](ARCHITECTURE-SPEC.md#why-delivery-slowed); [No new hubs](../OWNER-INTENTS-REGISTER.md)). K5b's footprint lemmas unfold hook bodies ([PLAN](../PLAN.md), K5's split), so a hub found after K5b is paid in rewritten proofs. A hub is cheapest to remove while its contract has few consumers.
+
+## Classes
+
+| Class | What makes it a hub | Example or evidence | Detection |
+|---|---|---|---|
+| H1 New case in a type consumed outside its owner | Every consumer must learn the case | `ActivationRole`, guarded with a site budget | Census form 1 (tool); exact count by the dispatch guard |
+| H2 New kind of obligation per hook or law field | Every filler or caller must supply it | R-01 round 2's `WellFormed` clause tying an instance job to its reservation | Census form 2 (tool counts new fields only; a premise added to an existing field or a changed field type is checked by hand) |
+| H3 A fact proofs dismiss becomes possible | Every dismissing proof reopens | R-01 round 1: run-order numbering made `NumberedInOrder` false | Census form 3 (tool counts emptiness and absence facts only) |
+| H4 Over-wide law field | A field quantifies over a whole open type while its feature produces a subset, so a fact relating that value to another input has no owner, and the first row needing one puts a premise on every filler | The item-opening fields `FlowOps.openJob`, `WorkOps.openItem`, `SubscriptionsOps.openItem`, `PropagationOps.openItem` and the two `rekind` fields accept any item kind on any anchor (R-01 round 6) | By hand; sweep 2026-12-11 |
+| H5 Independently chosen coupled inputs | A primitive takes parameters whose valid combinations are restricted, but each caller chooses them separately, so the restriction is every caller's promise | `State.openSubscription` takes the item kind and the anchor's role separately | By hand; sweep 2026-12-11 |
+| H6 Facts a registered row will falsify | Admitting the row breaks a fact other proofs rely on; keeping the fact means telling the new state apart at every use site, which needs provenance from other features | R-01's held instance falsifies `UnbegunUnlooped` (`Kernel/Laws/MultiInstance/Rules.lean:236`) and "a job anchors a job-role occurrence" | By hand per design; row × fact sweep 2026-12-11 |
+| H7 Invariant-preservation burden | A feature-specific clause in a shared invariant must be preserved by every mutator of every feature | Clauses of `Laws.State.WellFormed` | By hand; sweep 2026-12-11 |
+| H8 Runtime check resting on argued unreachability | A placeholder whose unreachability is unproved, or provable only with premises on other features; the owner rule makes such a design not hub-free | R-01 rounds 3–5; the `semanticFailure .invariant` sites | By hand; classification sweep 2026-12-11 |
+| H9 Unguarded type consumed outside its owner | A new case reaches every consumer silently | Candidates in the sweep | Census tool's strict-hub column, by hand for guard status |
+| H10 Record with many fillers | A new field forces a fill in every filler | `FrameAlongside` (9 fillers in R-01 round 4) | By hand; sweep 2026-12-11 |
+| H11 Parallel dispatchers | Several functions must change together for every new kind, phase or signal | `JobPhase` is matched in `fireJob`, `Host.publicJob`, `trigger_keeps` and `Run.jobFields` | Dispatch guard with a scratch owners entry; sweep 2026-12-11 |
+| H12 Broad write set | A state component many features write directly needs a frame lemma per writer | D10's widened `rekindItem` write set | By hand; sweep 2026-12-11 |
+| H13 Import hub | A module everything imports makes every change rebuild and re-check everything | Guard 15's declared hubs and modules at its cap | Guard 15; sweep 2026-12-11 |
+| H14 Option reach | A profile option read by many features makes each new option touch them all | IL options | By hand; sweep 2026-12-11 |
+| H15 Coupling outside the kernel | The runner, host or platform mirrors kernel rules per feature, so every feature changes them too | The CIB runner's numbering rules (`CibSevenOccurrences`) | By hand; sweep 2026-12-11 |
+| H16 Schedule-bound proof | A law valid under one ordering profile only breaks when a row brings the other into play | `declarationDepthFirst` against `orderInvariant` | By hand; sweep 2026-12-11 |
+| H17 Mirror representation | A stored copy of a derivable fact must be kept equal by every writer | D10 candidate B: an `OpenItem` field mirroring the `after` job's flow, not adopted | Guard 4 for enumerations; by hand for stored copies |
+
+## Why the census missed H4 for six rounds
+
+- The census measures what a change adds (new cases, new fields, newly possible facts). An over-wide contract adds nothing: it is already there, and it costs nothing until a row needs a fact the contract leaves unowned.
+- The tool counts consumption of types, not ownership of relations between values; `OpenItem` showed as heavily consumed, which says nothing about who may pair an item kind with an anchor.
+- The tool misses a premise added to an existing field and a changed field type; the round reports said so, and the manual census done by the implementer of a design is anchored on that design.
+- The earlier sweep for existing hubs used the same three forms, so it shared the blind spot.
+
+## Why R-01's design rounds failed (2026-12-11)
+
+- The residue moved instead of disappearing: run-order numbering, then a job-counter anchor with a looked-up reservation, then runtime checks, then provenance by search, then a shared anchor whose kind-to-anchor fact needed premises on four features. A residue that moves is the signal of an unsound mechanism; it was read as progress for four rounds.
+- R-01 creates a state existing facts declare impossible (H6). Every round kept those facts and told the new state apart at the use sites, which always needs provenance, obtained by search, by a premise on other features or by a runtime check.
+- Facts keyed on the anchor (its `continuation := .multiInstance`, set only by Multi-Instance) were provable by the owner's own operations; facts keyed on an item's kind were not, because of H4.
+- Each brief started from the previous sketch, carrying its assumptions, placeholders and guard debt forward, and named the options ruled out rather than the facts the new state breaks.
+- Designs were built first and censused after; a paper census of who must establish each fact would have exposed the hub before code.
+- A public law was presumed to over-claim and defended with runtime checks; round 6 found it true. Whether a law over-claims is checked against its statement before a design works around it.
+
+## How a design uses this from now on
+
+1. A design spike's brief names the facts the new state breaks (H6), the owner of each and every operation that establishes or could break it, before any code.
+2. Before building, the spike checks its design against every class above on paper and states, per class, none or the finding; after building, it runs the census tool and the manual forms.
+3. Facts are restated inside their owner so the new state is an admitted case, rather than told apart at use sites; a fact keyed on a value some other feature may choose (H4, H5) is a hub until an owner alone establishes it.
+4. A route whose residue moves to a new check or premise is stopped at once.
+5. Sweep findings, verified, are recorded here with their disposition; a class enters the census tool or a guard when it can be measured, and the gate in [the hub census](ARCHITECTURE-SPEC.md#hub-census) changes only with owner approval.
