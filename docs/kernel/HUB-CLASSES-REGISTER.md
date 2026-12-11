@@ -20,7 +20,7 @@ Both rewrites came from design debt found late: a mechanism that made every feat
 | H8 Runtime check resting on argued unreachability | A placeholder whose unreachability is unproved, or provable only with premises on other features; the owner rule makes such a design not hub-free | R-01 rounds 3–5; the `semanticFailure .invariant` sites | By hand; classification sweep 2026-12-11 |
 | H9 Unguarded type consumed outside its owner | A new case reaches every consumer silently | Candidates in the sweep | Census tool's strict-hub column, by hand for guard status |
 | H10 Record with many fillers | A new field forces a fill in every filler | `FrameAlongside` (9 fillers in R-01 round 4) | By hand; sweep 2026-12-11 |
-| H11 Parallel dispatchers | Several functions must change together for every new kind, phase or signal | `JobPhase` is matched in `fireJob`, `Host.publicJob`, `trigger_keeps` and `Run.jobFields` | Dispatch guard with a scratch owners entry; sweep 2026-12-11 |
+| H11 Parallel dispatchers | Several functions must change together for every new kind, phase or signal | `JobPhase` was matched in `fireJob`, `Host.publicJob`, `trigger_keeps` and `Run.jobFields` until it was guarded (2026-12-11), its publishers now reading `State.Wait`'s `side` and `mapFlows` | Dispatch guard with a scratch owners entry; sweep 2026-12-11 |
 | H12 Broad write set | A state component many features write directly needs a frame lemma per writer | D10's widened `rekindItem` write set | By hand; sweep 2026-12-11 |
 | H13 Import hub | A module everything imports makes every change rebuild and re-check everything | Guard 15's declared hubs and modules at its cap | Guard 15; sweep 2026-12-11 |
 | H14 Option reach | A profile option read by many features makes each new option touch them all | IL options | By hand; sweep 2026-12-11 |
@@ -48,7 +48,7 @@ Three read-only sweeps and one calibration gave these dispositions (verified by 
 | `BranchSchedule` unguarded, read across 11 families (verified) | H9, H16 | Guard it at today's sites; spike schedule-neutral queries before K5b |
 | Frame obligation matrices (`FrameAlongside` 15 fields × about 13 properties, verified; `HookContract` 38 fields) | H10 | Calibrate derived frame instances before K5b |
 | Modules at guard 15's cap grew from 27 to 59; `State` reaches 274 of 358 modules | H13 | A transitive-cone measure for guard 15 |
-| `JobPhase` and `Token` unguarded before their planned cases | H9, H11 | Guard both with site budgets |
+| `JobPhase` and `Token` unguarded before their planned cases | H9, H11 | Both guarded (2026-12-11) at their measured sites (owner): `JobPhase` 5 Lean and 4 TypeScript, `Token` 4 and 3 |
 | The CIB runner re-derives kernel numbering per element kind | H15 | Owner decision later: publish the reservation cause, or accept |
 | CIB modification adds inner instances, breaking `SnapshotFixed.count` (verified); A5b's held body; migration's program transport | H6 | Constraints on K5b's statements |
 | 84 of 97 core runtime checks rest on argued unreachability, 37 of them across features (sweep count; the root verified the three job checks) | H8 | P retires the opener-dependent ones; the rest are classified for K5b's settle work |
