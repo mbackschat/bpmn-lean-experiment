@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_RetryCycles" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:RetryCycles">
+  <message id="Message_Go" name="go" />
+  <process id="Process_RetryCycles" name="A Message catch with an asyncAfter job under a retry cycle that meets a failing gateway" isExecutable="true">
+    <startEvent id="Started" />
+    <intermediateCatchEvent id="Catch" name="Catch" camunda:asyncAfter="true">
+      <extensionElements>
+        <camunda:failedJobRetryTimeCycle>R2/PT5S</camunda:failedJobRetryTimeCycle>
+      </extensionElements>
+      <messageEventDefinition id="Catch_Med" messageRef="Message_Go" />
+    </intermediateCatchEvent>
+    <exclusiveGateway id="Route" name="Route" gatewayDirection="Diverging" />
+    <endEvent id="RoutedLeft" />
+    <endEvent id="RoutedRight" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Catch" />
+    <sequenceFlow id="F2" sourceRef="Catch" targetRef="Route" />
+    <sequenceFlow id="F3" sourceRef="Route" targetRef="RoutedLeft"><conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F4" sourceRef="Route" targetRef="RoutedRight"><conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression></sequenceFlow>
+  </process>
+</definitions>

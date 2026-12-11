@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_MessageThrowEffectBefore" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:MessageThrowEffectBefore">
+  <message id="Message_Notice" name="notice" />
+  <process id="Process_MessageThrowEffectBefore" name="A Message throw bound to the effect handler with asyncBefore" isExecutable="true">
+    <startEvent id="Started" />
+    <intermediateThrowEvent id="Send" name="Send" camunda:asyncBefore="true">
+      <messageEventDefinition id="Send_Med" messageRef="Message_Notice" camunda:delegateExpression="${bpmnLeanEffectHandler}" />
+    </intermediateThrowEvent>
+    <userTask id="After" name="After" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Send" />
+    <sequenceFlow id="F2" sourceRef="Send" targetRef="After" />
+    <sequenceFlow id="F3" sourceRef="After" targetRef="Done" />
+  </process>
+</definitions>

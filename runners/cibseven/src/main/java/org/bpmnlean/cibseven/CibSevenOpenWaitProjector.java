@@ -56,8 +56,16 @@ import org.cibseven.bpm.model.bpmn.BpmnModelInstance;
 import org.cibseven.bpm.model.bpmn.instance.Activity;
 import org.cibseven.bpm.model.bpmn.instance.BaseElement;
 import org.cibseven.bpm.model.bpmn.instance.BusinessRuleTask;
+import org.cibseven.bpm.model.bpmn.instance.CancelEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.CatchEvent;
+import org.cibseven.bpm.model.bpmn.instance.CompensateEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.ConditionalEventDefinition;
+import org.cibseven.bpm.model.bpmn.instance.EndEvent;
+import org.cibseven.bpm.model.bpmn.instance.ErrorEventDefinition;
+import org.cibseven.bpm.model.bpmn.instance.EventBasedGateway;
+import org.cibseven.bpm.model.bpmn.instance.IntermediateCatchEvent;
+import org.cibseven.bpm.model.bpmn.instance.IntermediateThrowEvent;
+import org.cibseven.bpm.model.bpmn.instance.LinkEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.Message;
 import org.cibseven.bpm.model.bpmn.instance.MessageEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.Operation;
@@ -67,6 +75,8 @@ import org.cibseven.bpm.model.bpmn.instance.SendTask;
 import org.cibseven.bpm.model.bpmn.instance.SequenceFlow;
 import org.cibseven.bpm.model.bpmn.instance.ServiceTask;
 import org.cibseven.bpm.model.bpmn.instance.SubProcess;
+import org.cibseven.bpm.model.bpmn.instance.TerminateEventDefinition;
+import org.cibseven.bpm.model.bpmn.instance.ThrowEvent;
 import org.cibseven.bpm.model.bpmn.instance.UserTask;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputOutput;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputParameter;
@@ -536,12 +546,17 @@ final class CibSevenOpenWaitProjector {
    * with a loop; and the `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`,
    * `BpmnParse.java:185`) an arrival by a flow meets, whatever its work (`Element.bodyStanding`), and the body's
    * `asyncAfter`, its jobs on the flows the body leaves by (R-02). Every other mark is one the kernel crosses: an
-   * instance's marks, an Event's or Gateway's, an Event Sub-Process's, and an element begun without a flow (an implicit
-   * start or a compensation handler). Under the
+   * instance's marks, a Gateway's, an Event Sub-Process's, an element begun without a flow (an implicit start or a
+   * compensation handler), and the Event positions `eventContinuation` names. Under the
    * CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the effect
    * (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
    */
   private static Continuation continuation(BpmnModelInstance model, String elementId, String configuration) {
+    var element = model.getModelElementById(elementId);
+    if (element instanceof IntermediateCatchEvent || element instanceof IntermediateThrowEvent
+        || element instanceof EndEvent) {
+      return eventContinuation(model, (BaseElement) element, configuration);
+    }
     if (elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)) {
       var looping = elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length());
       if (!(model.getModelElementById(looping) instanceof Activity activity)
@@ -579,6 +594,49 @@ final class CibSevenOpenWaitProjector {
         || activity instanceof BusinessRuleTask rule && rule.getCamundaDecisionRef() == null
         ? Continuation.UNREAD
         : Continuation.JOB;
+  }
+
+  /**
+   * Whether the kernel stands an intermediate or End Event's mark as a job on the Event's own job counter (R-08, R-09:
+   * `Element.jobBefore`, `Element.jobAfter`), as CIB creates it at the operations it creates an Activity's at: every
+   * mark but at the positions admission refuses under every profile (`Admission.Work.deferredPosition`,
+   * `throw.message.asynchronous`), which stay crossed. They are a Link's, never parsed on a throw
+   * (`BpmnParse.java:1616-1628`); an Error, Terminate or Cancel End's; a Message throw's or End's, which CIB runs as a
+   * Service Task's when it names an implementation (`:1644-1653`, `:3175-3184`); an Event-Based Gateway target's
+   * `asyncBefore`, whose job CIB stands without a flow at the firing; an `asyncBefore` no flow arrives at; and an
+   * `asyncAfter` on an Event CIB parses as a scope (a catch no Event-Based Gateway arms, `:1531`; a Compensation throw
+   * or End, `:1642`, `:3200`; an Event with `camunda:inputOutput`, `:4814`) with no outgoing flow, or with several,
+   * whose jobs CIB creates in the reverse of the flows' order (`job.asynchronous.scopeOutflows`). An `asyncAfter` with
+   * no outgoing flow elsewhere stands the `finish` job (`activity-end`).
+   */
+  private static Continuation eventContinuation(BpmnModelInstance model, BaseElement event, String configuration) {
+    var definitions = event instanceof CatchEvent caught
+        ? caught.getEventDefinitions()
+        : ((ThrowEvent) event).getEventDefinitions();
+    var refused = definitions.stream().anyMatch(definition -> definition instanceof LinkEventDefinition
+        || definition instanceof MessageEventDefinition && event instanceof ThrowEvent
+        || event instanceof EndEvent && (definition instanceof ErrorEventDefinition
+            || definition instanceof TerminateEventDefinition || definition instanceof CancelEventDefinition));
+    if (refused) {
+      return Continuation.CROSSED;
+    }
+    // `FlowNode#getOutgoing` reads the optional `outgoing` child elements, which a model need not declare, so the flows
+    // are found by their `sourceRef` and `targetRef`.
+    var flows = model.getModelElementsByType(SequenceFlow.class);
+    var armed = flows.stream()
+        .anyMatch(flow -> flow.getTarget() == event && flow.getSource() instanceof EventBasedGateway);
+    if (MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)) {
+      return armed || flows.stream().noneMatch(flow -> flow.getTarget() == event)
+          ? Continuation.CROSSED
+          : Continuation.JOB;
+    }
+    var extensions = event.getExtensionElements();
+    var scope = event instanceof IntermediateCatchEvent && !armed
+        || definitions.stream().anyMatch(definition -> definition instanceof CompensateEventDefinition)
+        || extensions != null
+            && !extensions.getElementsQuery().filterByType(CamundaInputOutput.class).list().isEmpty();
+    var outgoing = flows.stream().filter(flow -> flow.getSource() == event).count();
+    return scope && outgoing != 1 ? Continuation.CROSSED : Continuation.JOB;
   }
 
   /**

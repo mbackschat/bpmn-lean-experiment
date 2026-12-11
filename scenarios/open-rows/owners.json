@@ -267,6 +267,9 @@
   "escalation-uncaught": [
     "PC-ESCALATION-01"
   ],
+  "event-gateway-jobs": [
+    "PC-AUTO-03"
+  ],
   "event-race-compositions": [
     "PC-BASIC-03",
     "PC-CF-05",

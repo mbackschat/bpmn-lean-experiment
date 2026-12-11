@@ -1,0 +1,94 @@
+{
+  "kind": "scenario",
+  "id": "event-gateway-jobs-ebg-target-after",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "ebg-target-after",
+    "relativePath": "scenarios/open-rows/event-gateway-jobs/ebg-target-after.bpmn",
+    "sha256": "57b607fe22d791bf67b75374e79f2552646df72b72b8aa2cb1d57c3eb1f44755",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "deliver-CatchM-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "CatchM",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Go"
+        }
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-CatchM-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "CatchM",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-CatchM-job-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "CatchM",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-TaskA-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "TaskA",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-TaskB-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "TaskB",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncAfterMessageJobDeclaration.java"
+    ]
+  }
+}

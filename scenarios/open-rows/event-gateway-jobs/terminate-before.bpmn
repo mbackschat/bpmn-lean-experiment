@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_TerminateBefore" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:TerminateBefore">
+  <process id="Process_TerminateBefore" name="A fork into a User Task and a Terminate End with asyncBefore" isExecutable="true">
+    <startEvent id="Started" />
+    <parallelGateway id="Fork" gatewayDirection="Diverging" />
+    <userTask id="Sibling" name="Sibling" />
+    <endEvent id="Stop" name="Stop" camunda:asyncBefore="true">
+      <terminateEventDefinition id="Stop_Ted" />
+    </endEvent>
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="F2" sourceRef="Fork" targetRef="Sibling" />
+    <sequenceFlow id="F3" sourceRef="Fork" targetRef="Stop" />
+    <sequenceFlow id="F4" sourceRef="Sibling" targetRef="Done" />
+  </process>
+</definitions>
