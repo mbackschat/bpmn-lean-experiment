@@ -33,13 +33,13 @@ theorem envelope?_event (header : Header) (payload : EventPayload) : (Element.ev
 Which elements are Events, for `Laws.State.EventRoles`, and how an Event's marks stand its jobs. -/
 
 /-- An intermediate or End Event carries no envelope, stands each of its marks as a job (`Element.jobBefore`,
-`Element.jobAfter`), and its scope begins it without a flow exactly where none arrives. -/
-theorem marks_of_event {element : Element} {header : Header} {payload : EventPayload}
-    (evented : element.event? = some (header, payload)) :
-    element.envelope? = none ∧ element.jobBefore = payload.envelope.asyncBefore ∧
-      element.jobAfter = payload.envelope.asyncAfter ∧ element.beginsImplicitly = element.incoming.isEmpty := by
-  cases element <;> simp only [Element.event?, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at evented
-  obtain ⟨rfl, rfl⟩ := evented
+`Element.jobAfter`), and its scope begins it without a flow exactly where none arrives; `Laws.Step.marks_of_event`
+reads it off any element whose Event view it is. -/
+theorem marks_event (header : Header) (payload : EventPayload) :
+    (Element.event header payload).envelope? = none ∧
+      (Element.event header payload).jobBefore = payload.envelope.asyncBefore ∧
+      (Element.event header payload).jobAfter = payload.envelope.asyncAfter ∧
+      (Element.event header payload).beginsImplicitly = (Element.event header payload).incoming.isEmpty := by
   simp [Element.jobBefore, Element.jobAfter, Element.jobStanding, Element.bodyStanding, Element.envelope?,
     Element.event?, Element.activity?, Element.scope?, Element.beginsImplicitly, Element.start?,
     Element.isCompensationActivity]

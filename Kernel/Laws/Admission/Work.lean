@@ -76,8 +76,8 @@ theorem effectHostMarked_of_deferredPosition {inPlace : Bool} {site : EventSite}
 /-- An intermediate or End Event that passed `deferredPosition`, under either reading of the in-place positions, carries
 no mark no job stands for, in the terms `marks` reads (`Laws.State.EventsMarkedByJobs`): its `asyncBefore` has an
 incoming flow, its job standing in place of the arrival, and its `asyncAfter` its jobs (`Element.jobAfter`). The
-Event's IL readings arrive as `Laws.IL.marks_of_event`'s, which this module does not import (guard 15 bounds that
-module's direct importers). -/
+Event's IL readings arrive as `Laws.Step.marks_of_event`'s, which this module does not import (guard 15 bounds `Laws.IL.Types`' direct
+importers). -/
 theorem eventMarked_of_deferredPosition {inPlace : Bool} {site : EventSite} {element : Element}
     (passed : deferredPosition inPlace site element = none) {header : Header} {payload : EventPayload}
     (evented : element.event? = some (header, payload))

@@ -528,13 +528,13 @@ neither a failure nor an issuer meets a transaction boundary inside an input, wh
 theorem deferred_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (invariant : program.options.branchSchedule = .orderInvariant) (state : State) (outcome : Outcome) :
     Step.deferred program state outcome = outcome :=
-  Laws.Step.deferred_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant) state outcome
+  Laws.Step.deferred_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant Laws.Step.marks_of_event) state outcome
 
 /-- `Laws.Hooks.recordedIssuer_unmarked` on an admitted `orderInvariant` program. -/
 theorem recordedIssuer_of_admit {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
     (invariant : ctx.program.options.branchSchedule = .orderInvariant) (state : State) (key : OccurrenceKey) :
     ctx.recordedIssuer state (behind ctx.program key) = .ok ctx.issuer :=
-  Laws.Hooks.recordedIssuer_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant) state key
+  Laws.Hooks.recordedIssuer_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant Laws.Step.marks_of_event) state key
 
 end KernelCompositions
 

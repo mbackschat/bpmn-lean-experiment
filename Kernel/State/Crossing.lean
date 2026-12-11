@@ -43,30 +43,31 @@ def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
   match program.element? key.element with
   | none => .none
   | some element =>
-    match element.envelope? with
-    | none =>
-      match element.event?, key.role with
-      | some (_, payload), .element =>
+    match key.role, element.envelope? with
+    | .element, none =>
+      match element.event? with
+      | some (_, payload) =>
         { before := payload.envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
           after := payload.envelope.asyncAfter && !element.jobAfter }
-      -- An Event has no body, and a job's anchor carries no asynchronous mark of its element.
-      | some _, .multiInstanceBody => .none
-      | some _, .job => .none
-      | none, _ => .none
-    | some envelope =>
+      | none => .none
+    | .element, some envelope =>
       if element.isCompensationActivity then .none else
-      match key.role, envelope.multiInstance with
-      | .multiInstanceBody, some _ =>
+      match envelope.multiInstance with
+      | some loop => { before := loop.asyncBefore, after := loop.asyncAfter }
+      | none =>
         { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
           after := envelope.asyncAfter && !element.jobAfter }
-      -- Only a looping element has a body; a body key naming another names no mark.
-      | .multiInstanceBody, none => .none
-      | .element, some loop => { before := loop.asyncBefore, after := loop.asyncAfter }
-      | .element, none =>
+    -- An Event has no body, and only a looping element has one: a body key naming another names no mark.
+    | .multiInstanceBody, none => .none
+    | .multiInstanceBody, some envelope =>
+      if element.isCompensationActivity then .none else
+      match envelope.multiInstance with
+      | some _ =>
         { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
           after := envelope.asyncAfter && !element.jobAfter }
-      -- A job's anchor carries no asynchronous mark of its element.
-      | .job, _ => .none
+      | none => .none
+    -- A job's anchor carries no asynchronous mark of its element.
+    | .job, _ => .none
 
 /-- The `asyncBefore` and `asyncAfter` marks of the occurrence `key` that its closure crosses (`boundaryMarks`). -/
 def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=

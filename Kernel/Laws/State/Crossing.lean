@@ -71,18 +71,26 @@ theorem boundaryMarks_effectHostMarked {program : Program} (marked : EffectHostM
   next => simp [BoundaryMarks.none]
   next element found =>
     split
-    next =>
+    next _ _ =>
       split
-      next _ payload evented _ =>
+      next _ payload evented =>
         obtain ⟨before, after⟩ := marked.2 found evented
         simp_all
-      all_goals simp [BoundaryMarks.none]
-    next envelope enveloped =>
+      next => simp [BoundaryMarks.none]
+    next envelope _ enveloped =>
       split
       next => simp [BoundaryMarks.none]
       next handler =>
         obtain ⟨body, instances, before, after⟩ := marked.1 found enveloped (by simpa using handler)
         split <;> simp_all [BoundaryMarks.none]
+    next => simp [BoundaryMarks.none]
+    next envelope _ enveloped =>
+      split
+      next => simp [BoundaryMarks.none]
+      next handler =>
+        obtain ⟨body, instances, before, after⟩ := marked.1 found enveloped (by simpa using handler)
+        split <;> simp_all [BoundaryMarks.none]
+    next => simp [BoundaryMarks.none]
 
 /-- In a program with no mark no job stands for, no occurrence's key carries one. -/
 theorem boundaryMarks_unmarked {program : Program} (unmarked : Unmarked program) (key : OccurrenceKey) :
@@ -92,17 +100,24 @@ theorem boundaryMarks_unmarked {program : Program} (unmarked : Unmarked program)
   next => rfl
   next element found =>
     split
-    next =>
+    next _ _ =>
       split
-      next _ payload evented _ =>
+      next _ payload evented =>
         obtain ⟨before, after⟩ := unmarked.2 found evented
         simp_all [BoundaryMarks.none]
-      all_goals rfl
-    next envelope enveloped =>
+      next => rfl
+    next envelope _ enveloped =>
       obtain ⟨instances, before, after⟩ := unmarked.1 found enveloped
       split
       next => rfl
       next => split <;> simp_all [BoundaryMarks.none]
+    next => rfl
+    next envelope _ enveloped =>
+      obtain ⟨instances, before, after⟩ := unmarked.1 found enveloped
+      split
+      next => rfl
+      next => split <;> simp_all [BoundaryMarks.none]
+    next => rfl
 
 /-- In a program with no mark no job stands for, no occurrence's key carries one. -/
 theorem marks_unmarked {program : Program} (unmarked : Unmarked program) (key : OccurrenceKey) :
