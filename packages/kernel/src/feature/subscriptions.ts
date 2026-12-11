@@ -758,8 +758,10 @@ function retriesExhausted(view: WaitView): boolean {
  * on the element's job counter, completes, whose facts the published journal drops (`publicJournal`). An `After` job's
  * anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
  * `asyncAfter` its anchor's counter stood for (`leaveBy`); a `Before` job's leaves by none, and the element begins afresh
- * where the job stood, arriving by the flow the arrival came by. A flow the element does not list, or one that does not
- * end at it, is an invariant failure.
+ * where the job stood, arriving by the flow the arrival came by. A `Finish` job's anchor leaves by none, which ends the path
+ * where its element has no outgoing flow, so the scope's idle check ends the scope or the instance in this run, as CIB's
+ * deferred `ACTIVITY_END` does (`PvmAtomicOperationActivityEnd.java:75-106`). A flow the element does not list, one that
+ * does not end at it, or a `Finish` job of an element with an outgoing flow is an invariant failure.
  */
 function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcome {
   const element = programElement(ctx.program, item.element);
@@ -774,6 +776,10 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
         ? committed(signal(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)),
           { tag: SignalTag.Begin, request: beginRequest({ element: item.element, scope: item.scope, incoming: phase.incoming }) }))
         : semanticFailure(SemanticCause.Invariant, "job-arrival-elsewhere");
+    case JobPhaseTag.Finish:
+      return element !== null && elementOutgoing(element).length === 0
+        ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)))
+        : semanticFailure(SemanticCause.Invariant, "job-finish-with-outflow");
   }
   return assertNever(phase);
 }

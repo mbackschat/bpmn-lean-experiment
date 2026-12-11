@@ -7,6 +7,7 @@
  * type; every wait is read through `openKindView`.
  */
 import {
+  assertNever,
   elementActivity,
   elementEnvelope,
   elementEvent,
@@ -384,13 +385,23 @@ function publicFlow(program: Program, element: ElementId, flow: FlowId): FlowId 
   return suffix !== "" && flow.endsWith(suffix) ? flow.slice(0, flow.length - suffix.length) : flow;
 }
 
+/** A job's phase with its flow as its author wrote it (`publicJob`). */
+function publicPhase(program: Program, element: ElementId, phase: JobPhase): JobPhase {
+  switch (phase.tag) {
+    case JobPhaseTag.Before:
+      return { tag: JobPhaseTag.Before, incoming: publicFlow(program, element, phase.incoming) };
+    case JobPhaseTag.After:
+      return { tag: JobPhaseTag.After, flow: publicFlow(program, element, phase.flow) };
+    case JobPhaseTag.Finish:
+      return phase;
+  }
+  return assertNever(phase);
+}
+
 /** Lean's `Host.publicJob`: a job wait's view with its phase's flow as its author wrote it, as `publicRef` publishes its element. */
 function publicJob(program: Program, element: ElementId, view: WaitView): WaitView {
   if (view.job === null) return view;
-  const phase: JobPhase = view.job.phase.tag === JobPhaseTag.Before
-    ? { tag: JobPhaseTag.Before, incoming: publicFlow(program, element, view.job.phase.incoming) }
-    : { tag: JobPhaseTag.After, flow: publicFlow(program, element, view.job.phase.flow) };
-  return { ...view, job: { ...view.job, phase } };
+  return { ...view, job: { ...view.job, phase: publicPhase(program, element, view.job.phase) } };
 }
 
 function openWait(program: Program, state: State, definitions: OrderedMap<ScopeOccurrenceId, DefinitionRef | null>, item: OpenItem): OpenWait {

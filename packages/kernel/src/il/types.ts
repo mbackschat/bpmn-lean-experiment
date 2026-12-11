@@ -985,8 +985,9 @@ export function elementJobBefore(element: Element): boolean {
 }
 
 /**
- * Lean's `Element.jobAfter`: whether its completion leaves by its `asyncAfter` jobs, any non-looping Activity's or
- * Sub-Process's other than an Event Sub-Process's, an effect's completion included.
+ * Lean's `Element.jobAfter`: whether its completion leaves by its `asyncAfter` jobs, one per flow it leaves by or, with
+ * no outgoing flow, one `finish` job: any non-looping Activity's or Sub-Process's other than an Event Sub-Process's, an
+ * effect's completion included.
  */
 export function elementJobAfter(element: Element): boolean {
   const activity = elementActivity(element);

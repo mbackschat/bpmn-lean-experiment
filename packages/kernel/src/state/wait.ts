@@ -189,16 +189,19 @@ export function suspensionOf(record: { readonly suspension?: StoredSuspension })
 }
 
 /** Which side of its element a job stands on (Lean's `JobPhase`). */
-export enum JobPhaseTag { Before = "before", After = "after" }
+export enum JobPhaseTag { Before = "before", After = "after", Finish = "finish" }
 
 /**
  * Lean's `JobPhase`: `Before` stands in place of an arrival by `incoming`, which its job input makes afresh; `After` stands
  * once the element's occurrence completed, and its job input moves a fresh token on `flow`, one job per flow the
- * completion left by (CIB-EXT-0027). Identifying data only: neither carries a request or a continuation.
+ * completion left by (CIB-EXT-0027); `Finish` stands once the occurrence of an element with no outgoing flow completed,
+ * and its job input ends the path there, as CIB's `asyncAfter` defers `ACTIVITY_END`
+ * (`PvmAtomicOperationActivityEnd.java:41-43`). Identifying data only: none carries a request or a continuation.
  */
 export type JobPhase =
   | { readonly tag: JobPhaseTag.Before; readonly incoming: FlowId }
-  | { readonly tag: JobPhaseTag.After; readonly flow: FlowId };
+  | { readonly tag: JobPhaseTag.After; readonly flow: FlowId }
+  | { readonly tag: JobPhaseTag.Finish };
 
 /**
  * The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8): an

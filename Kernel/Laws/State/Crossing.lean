@@ -32,7 +32,7 @@ admitted `orderInvariant` program. -/
     (envelope.multiInstance.isSome → envelope.asyncAfter = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
-    (envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty)) = false
+    (envelope.asyncAfter && !element.jobAfter) = false
 
 /-- **The crossed-mark premise of every profile.** Every element of `program` other than a compensation handler, whose
 marks `boundaryMarks` reads as none, carries no mark no job stands for but an effect host's `asyncBefore`
@@ -47,7 +47,7 @@ outgoing flow, and an `asyncBefore` with neither, or a loop's, is an effect host
       (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧ envelope.asyncAfter = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧ (loop.asyncBefore = true → element.effectHost = true)) ∧
     ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
-    (envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty)) = false
+    (envelope.asyncAfter && !element.jobAfter) = false
 
 /-- **No crossed mark but an effect host's.** In a program whose only mark no job stands for is an effect host's
 `asyncBefore`, no key carries an `asyncAfter` mark, and a key carrying an `asyncBefore` mark is an element occurrence of

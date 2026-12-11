@@ -222,13 +222,16 @@ def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (job : Eleme
   else .error (.semanticFailure .invariant "job-unplaced")
 
 /-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence of its element's own counter whose
-element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhase.after`); otherwise a flow into an element
-that stands its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhase.before`), and every other flow a
-token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. -/
+element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhase.after`), or, where the element has no
+outgoing flow, one `JobPhase.finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an element that stands
+its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhase.before`), and every other flow a token. A
+job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. A
+compensation handler stands no `asyncAfter` job: CIB ends it without asking its marks (CIB-LIM-0042). -/
 def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state : State) : Outcome := do
   let element := ctx.program.element? occurrence.element
-  if occurrence.role.isElement && element.any (·.jobAfter) then
-    (flows.map fun flow => (occurrence.element, JobPhase.after flow)).foldlM (openJob ctx occurrence.scope) state
+  if occurrence.role.isElement && element.any (fun found => found.jobAfter && !found.isCompensationActivity) then
+    let phases := if flows.isEmpty && element.any (·.outgoing.isEmpty) then [JobPhase.finish] else flows.map .after
+    (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope) state
   else
     let before (flow : FlowId) : Option ElementId :=
       (ctx.program.target? flow).filter fun target => (ctx.program.element? target).any (·.jobBefore)

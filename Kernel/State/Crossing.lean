@@ -32,9 +32,9 @@ owner; `marks` and `behind` read its fields).
 The marks its closure crosses: a Multi-Instance Activity's envelope marks its body, and its loop characteristics mark
 each instance (CIB-EXT-0027, `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none: an arrival
 by a flow leaves the `asyncBefore` job in place of the begin, its body's for a looping element, so the element begins
-only in the job's run, and a completion that leaves by a flow leaves the `asyncAfter` jobs, so nothing past it runs in
-the closure; the job's run is a transaction of its own. An element with no incoming flow begins without a job, and one
-with no outgoing flow leaves none, so their marks stay. A compensation handler's marks are none: CIB begins a handler
+only in the job's run, and a completion leaves the `asyncAfter` jobs, one per flow it leaves by or, with no outgoing
+flow, its `finish` job, so nothing past it runs in the closure; the job's run is a transaction of its own. An element with
+no incoming flow begins without a job, so its `asyncBefore` stays. A compensation handler's marks are none: CIB begins a handler
 without asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
 compensation (CIB-LIM-0042); admission refuses a looping handler's. -/
 def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
@@ -53,7 +53,7 @@ def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
       | .element, some loop => { before := loop.asyncBefore, after := loop.asyncAfter }
       | .element, none =>
         { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
-          after := envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty) }
+          after := envelope.asyncAfter && !element.jobAfter }
       -- A job's anchor carries no asynchronous mark of its element.
       | .job, _ => .none
 

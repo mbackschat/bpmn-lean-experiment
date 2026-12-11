@@ -24,7 +24,9 @@ Call Activity, single or Multi-Instance, whose body's completion retains one rec
 Multi-Instance instance submits (`instanceBody`), whether an occurrence no token began may do it
 (`beginsWithoutToken`), whether its run may raise an Error or
 Escalation in the closure that completes it (an effect's business failure, a called instance's raise), which
-`Kernel.Admission.Flow`'s closure walk follows, and the delegate token it binds. -/
+`Kernel.Admission.Flow`'s closure walk follows, the delegate token it binds, and whether CIB parses the Activity as a
+scope for its work alone (`scope`): a DMN Business Rule Task (`BpmnParse.java:2360`), an external task
+(`:2556`), a Receive Task with a `messageRef` (`:2755`) and a Call (`:4004`; a looping one's body is a scope anyway). -/
 structure Traits where
   mapsData : Bool := false
   plainTask : Bool := false
@@ -33,6 +35,7 @@ structure Traits where
   beginsWithoutToken : Bool := false
   raises : Bool := false
   delegateRoot : Option String := none
+  scope : Bool := false
 
 /-- The targets of the mappings CIB itself performs: every one except a BPMN Data Association, which it never runs. -/
 def writtenTargets (mappings : List Mapping) : List String :=
@@ -49,14 +52,14 @@ def traits : Work → Traits
   | .manual => { beginsWithoutToken := true }
   | .user _ =>
     { mapsData := true, compensable := true, instanceBody := some true, beginsWithoutToken := true }
-  | .receive _ => { mapsData := true, instanceBody := some false }
+  | .receive work => { mapsData := true, instanceBody := some false, scope := work.message.messageRef.isSome }
   | .service work =>
     { mapsData := true, compensable := true, instanceBody := some false, beginsWithoutToken := true, raises := true
-      delegateRoot := work.delegateRoot }
+      delegateRoot := work.delegateRoot, scope := work.declared.any (·.family == .externalTask) }
   | .send work => { raises := true, delegateRoot := work.delegateRoot }
   | .script _ => { instanceBody := some false }
-  | .rule _ => { mapsData := true }
-  | .call _ => { compensable := true, instanceBody := some false, raises := true }
+  | .rule _ => { mapsData := true, scope := true }
+  | .call _ => { compensable := true, instanceBody := some false, raises := true, scope := true }
 
 /-- The names CIB installs from a work: its results (`Work.results`) and a Call's mapping targets, those of its input
 mappings among them, which the called instance receives. -/
@@ -112,13 +115,31 @@ def jobs (admits : String → Bool) (envelope : Envelope) : Option String :=
   else if cycles.any (·.any (!admits ·)) then some "job.retryCycle"
   else priorities envelope.priorities
 
+/-- Whether CIB parses the element as a scope execution of its own, which keeps its subscriptions, jobs, locals and
+pending output parameters past the completion until an `asyncAfter` with no outgoing flow runs its deferred
+`ACTIVITY_END` (`PvmAtomicOperationActivityEnd.java:60-69`, `ExecutionEntity.java:518-560`): every activity scope site
+of `BpmnParse` (`v2.2.0`) an admitted Activity or Sub-Process reaches. A Multi-Instance body (`:1811`); a Sub-Process
+or Transaction (`:3887`, `:3907`), an Event Sub-Process refused before; the host of a boundary Event (`:3297`, which
+skips a compensation boundary, refused here too, its compensation subscription's timing unprobed); an element carrying
+`camunda:inputOutput` parameters (`:4814`, which CIB reads by the element's presence, so an empty one, which the IL does
+not carry and which holds nothing, passes); and the work kinds `Traits.scope` names (`:2360`, `:2556`, `:2755`,
+`:4004`). The remaining activity sites are refused by the reader: a User Task's timeout task listener (`:3105`,
+`reader.unknownExtension`) and a property declaration (`:4247`, `reader.unknownProperty`). -/
+def holdsScope (element : Element) (envelope : Envelope) : Bool :=
+  envelope.multiInstance.isSome || element.scope?.isSome || !envelope.boundaries.isEmpty ||
+    !(element.parameters.1.isEmpty && element.parameters.2.isEmpty) ||
+    element.activity?.any fun (_, payload) => (traits payload.work).scope
+
 /-- The first position of the element whose mark no job stands for (`marks` in `Kernel.State.Crossing`), except, where
 `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the job (`Element.effectHost`), and a
 compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a Multi-Instance body's `asyncBefore` no
 job stands for, as where no flow arrives (`multiInstanceBody`); an instance's `asyncBefore` (`multiInstanceInstance`);
 a body's or an instance's `asyncAfter`; a compensation handler's mark; an Event Sub-Process's; the `asyncBefore` of an
-element its scope begins without a flow; an `asyncAfter` with no outgoing flow; any other `asyncBefore` no job stands
-for, an effect host's. A looping handler's marks stay refused by the loop's arms, as CIB's are untraced there. -/
+element its scope begins without a flow; an `asyncAfter` no job stands for, which no admitted position reaches since every
+other `asyncAfter` stands a job, kept as the premise `marks` needs; an `asyncAfter` with no outgoing flow on an element
+CIB keeps as a scope (`holdsScope`), whose `finish` job's run would destroy state the kernel does not hold; any other
+`asyncBefore` no job stands for, an effect host's. A looping handler's marks stay refused by the loop's arms, as CIB's
+are untraced there. -/
 def deferredPosition (inPlace : Bool) (element : Element) : Option String := do
   let envelope ← element.envelope?
   let loop := envelope.multiInstance
@@ -135,8 +156,11 @@ def deferredPosition (inPlace : Bool) (element : Element) : Option String := do
   else if element.isCompensationActivity && (standing || after) then some "job.asynchronous.compensationHandler"
   else if eventSubProcess && (envelope.asyncBefore || after) then some "job.asynchronous.eventSubProcess"
   else if standing && element.beginsImplicitly then some "job.asynchronous.implicitStart"
-  -- The last two arms read what `marks` reads: a non-looping element's marks are no job's only where these hold.
-  else if after && !(element.jobAfter && !element.outgoing.isEmpty) then some "job.asynchronous.noOutflow"
+  -- This arm and the effect host's read what `marks` reads: a non-looping element's marks are no job's only where these
+  -- hold.
+  -- guard-exception(12): no admitted position reaches it, as every asyncAfter the arms above pass stands a job.
+  else if after && !element.jobAfter then some "job.asynchronous.noOutflow"
+  else if after && element.outgoing.isEmpty && holdsScope element envelope then some "job.asynchronous.noOutflowScope"
   else if unstood && !hostWaits then some "job.asynchronous.effectHost"
   else none
 

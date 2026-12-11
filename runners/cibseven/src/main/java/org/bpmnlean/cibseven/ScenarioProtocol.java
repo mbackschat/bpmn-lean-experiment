@@ -984,8 +984,8 @@ public final class ScenarioProtocol {
   }
 
   private static void requireJob(JobPhase phase, String flow, long dueMs) {
-    if (phase == null || (phase == JobPhase.BEFORE) != (flow == null) || flow != null && flow.isEmpty()) {
-      throw new IllegalArgumentException("a before job has no flow and an after job a non-empty one");
+    if (phase == null || (phase == JobPhase.AFTER) == (flow == null) || flow != null && flow.isEmpty()) {
+      throw new IllegalArgumentException("a before or finish job has no flow and an after job a non-empty one");
     }
     if (dueMs < 0 || dueMs > MAX_SAFE_WIRE_INTEGER) {
       throw new IllegalArgumentException("dueMs must be a non-negative safe wire integer");
@@ -1035,10 +1035,14 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** Which side of its element a job stands on: in place of an arrival (`asyncBefore`) or after its completion. */
+  /**
+   * Which side of its element a job stands on: in place of an arrival (`asyncBefore`), after its completion, or, for an
+   * element with no outgoing flow, after its completion with its path's end deferred (`finish`).
+   */
   public enum JobPhase implements ScenarioWireValue {
     BEFORE("before"),
-    AFTER("after");
+    AFTER("after"),
+    FINISH("finish");
 
     private final String wireValue;
 

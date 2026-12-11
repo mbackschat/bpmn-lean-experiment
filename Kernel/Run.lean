@@ -79,11 +79,14 @@ def effectFields (effect : EffectDetail) : List (String × Json) :=
 /-- A job publishes its side of its element, an `asyncAfter` job its flow, and its due time, as CIB's job definition,
 handler configuration and due date expose them; its retries and failures are not observed (AD8). A `before` job
 publishes no flow: CIB stores the arrival transition only on the `asyncBefore` job of an element also marked
-`asyncAfter` (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the CIB runner does not read. -/
+`asyncAfter` (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the CIB runner does not read. A
+`finish` job publishes none either: CIB's `activity-end` job stores no transition, as its completion cleared it
+(`PvmAtomicOperationActivityInstanceEnd.java:60`). -/
 def jobFields (job : JobDetail) : List (String × Json) :=
   match job.phase with
   | .before _ => [("phase", Json.str "before"), ("flow", Json.null), ("dueMs", toJson job.dueMs)]
   | .after flow => [("phase", Json.str "after"), ("flow", Json.str flow.value), ("dueMs", toJson job.dueMs)]
+  | .finish => [("phase", Json.str "finish"), ("flow", Json.null), ("dueMs", toJson job.dueMs)]
 
 /-- A Timer wait's due time and, for a cycle, its recurrence. -/
 def timerFields (deadlineMs : Nat) (recurrence : Option TimerRecurrence) : List (String × Json) :=

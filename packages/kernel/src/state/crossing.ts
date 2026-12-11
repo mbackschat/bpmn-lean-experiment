@@ -8,7 +8,7 @@
  * and under `BranchSchedule.OrderInvariant` none (`Laws.AdmissionRegistry.unmarked_of_admit`).
  */
 import {
-  elementEnvelope, elementIncoming, elementIsCompensationActivity, elementJobAfter, elementJobBefore, elementOutgoing,
+  elementEnvelope, elementIncoming, elementIsCompensationActivity, elementJobAfter, elementJobBefore,
   programElement, type Program,
 } from "../il/types.js";
 import {
@@ -31,8 +31,9 @@ const untouched: BoundaryMarks = { before: false, after: false };
  * (guard 18's single dispatch owner; `marks` and `behind` read its fields). The marks its closure crosses: a
  * Multi-Instance Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
  * `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none, as the job's run is a transaction of its
- * own, its body's job for a looping element; an element with no incoming flow begins without a job, and one with no
- * outgoing flow leaves none, so their marks stay. A compensation handler's marks are none: CIB begins a handler without
+ * own, its body's job for a looping element; an element with no incoming flow begins without a job, so its
+ * `asyncBefore` stays, while one with no outgoing flow leaves its `finish` job, so every non-looping `asyncAfter` is a
+ * job's. A compensation handler's marks are none: CIB begins a handler without
  * asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
  * compensation (CIB-LIM-0042); admission refuses a looping handler's.
  */
@@ -52,7 +53,7 @@ export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMar
   if (loop !== null) return { before: loop.asyncBefore, after: loop.asyncAfter };
   return {
     before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
-    after: envelope.asyncAfter && !(elementJobAfter(found) && elementOutgoing(found).length > 0),
+    after: envelope.asyncAfter && !elementJobAfter(found),
   };
 }
 

@@ -411,8 +411,10 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
 element's job counter, completes, whose facts the published journal drops (`Host.publicJournal`). An `after` job's
 anchor leaves by the flow the job stands for, so the completion's outflow moves a fresh token on it, which passes the
 `asyncAfter` its anchor's counter stood for (`Flow.leaveBy`); a `before` job's leaves by none, and the element begins
-afresh where the job stood, arriving by the flow the arrival came by. A flow the element does not list, or one that
-does not end at it, is an invariant failure. -/
+afresh where the job stood, arriving by the flow the arrival came by. A `finish` job's anchor leaves by none, which ends
+the path where its element has no outgoing flow, so the scope's idle check ends the scope or the instance in this run, as
+CIB's deferred `ACTIVITY_END` does (`PvmAtomicOperationActivityEnd.java:75-106`). A flow the element does not list, one
+that does not end at it, or a `finish` job of an element with an outgoing flow is an invariant failure. -/
 def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Outcome :=
   let element := ctx.program.element? item.element
   match job.phase with
@@ -425,6 +427,10 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
       .ok (((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward)).signal
         (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
     else .error (.semanticFailure .invariant "job-arrival-elsewhere")
+  | .finish =>
+    if element.any (·.outgoing.isEmpty) then
+      .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
+    else .error (.semanticFailure .invariant "job-finish-with-outflow")
 
 /-- `Hooks.setJobRetries`: the job or Timer item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
 (`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's deadline is its job's due

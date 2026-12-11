@@ -143,11 +143,20 @@ function userTaskFields(task: UserTaskDetail): Record<string, JsonValue> {
  * CIB's job definition, handler configuration and due date expose them; its retries and failures are not observed (AD8).
  * A `before` job publishes no flow: CIB stores the arrival transition only on the `asyncBefore` job of an element also
  * marked `asyncAfter` (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the CIB runner does not read.
+ * A `finish` job publishes none either: CIB's `activity-end` job stores no transition, as its completion cleared it
+ * (`PvmAtomicOperationActivityInstanceEnd.java:60`).
  */
 function jobFields(job: JobDetail): Record<string, JsonValue> {
-  return job.phase.tag === JobPhaseTag.Before
-    ? { phase: "before", flow: null, dueMs: job.dueMs }
-    : { phase: "after", flow: job.phase.flow, dueMs: job.dueMs };
+  const phase = job.phase;
+  switch (phase.tag) {
+    case JobPhaseTag.Before:
+      return { phase: "before", flow: null, dueMs: job.dueMs };
+    case JobPhaseTag.After:
+      return { phase: "after", flow: phase.flow, dueMs: job.dueMs };
+    case JobPhaseTag.Finish:
+      return { phase: "finish", flow: null, dueMs: job.dueMs };
+  }
+  return assertNever(phase);
 }
 
 /** A Timer wait's due time and, for a cycle, its recurrence. */

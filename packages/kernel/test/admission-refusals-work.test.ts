@@ -8,11 +8,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, allVariables, append, base, callWork, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
+  activity, allVariables, append, base, boundary, callWork, duration, literalValue, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
   mapping, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, task, text, userWork, variable,
   withEventSubProcessStart, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
+import { grades, resource } from "./decision-support.ts";
 
 /** `H`, an unconnected Task that a compensation subject names as its handler. */
 const handlerTask = activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true });
@@ -59,6 +60,41 @@ const inPlaceRows: Row[] = [
 }));
 
 /**
+ * `T` becomes an embedded Sub-Process holding `TS -> C` and `elements`, the first being `C`, which has no outgoing flow,
+ * under `LevelEnd.implicit`, the CIB profiles' reading of a level without an End.
+ */
+const childOf = (...elements: Json[]) => (program: Json): Json => withOptions(
+  withFlows(append(task(scope("T", "embedded"))(program), start("TS", null, [], "T"), ...elements), flow("ts", "TS", "C")),
+  { levelEnd: "implicit" });
+
+/** An external task's work on the literal topic `topic`. */
+const externalWork = (): Json => {
+  const work = serviceWork() as { service: { payload: Json } };
+  return { service: { payload: { ...work.service.payload,
+    declared: { family: "externalTask", text: "topic", topic: text("topic"), errorDefinitions: [] } } } };
+};
+
+/** `C` doing `work` with the envelope `env` and, where marked, `asyncAfter`. */
+const unflowed = (work: Json | string, env: Json = {}) => (marked: boolean): Json =>
+  activity("C", work, { ...env, ...(marked ? { asyncAfter: true } : {}) }, "T");
+
+/**
+ * An `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`): its `finish` job's run destroys
+ * the scope's state, which the kernel does not hold, so it is refused under every schedule, each beside its unmarked
+ * control. A plain Task's finish job is admitted (`async-finish-job.test.ts`).
+ */
+const scopedNoOutflow: Array<[string, string, (program: Json) => Json, (program: Json) => Json]> = ([
+  ["a Sub-Process", (marked: boolean) => [scope("C", "embedded", {}, marked ? { asyncAfter: true } : {}, "T"),
+    activity("CC", "manual", { incoming: [], outgoing: [] }, "C")]],
+  ["a boundary Event's host", (marked: boolean) => [unflowed(userWork(), { boundaries: [boundary("CB", duration("PT1S"))] })(marked)]],
+  ["a User Task with camunda:inputOutput parameters", (marked: boolean) => [unflowed(userWork(), { inputs: [mapping("x", literalValue({ kind: "string", value: "1" }))] })(marked)]],
+  ["an external task", (marked: boolean) => [unflowed(externalWork())(marked)]],
+  ["a Receive Task with a messageRef", (marked: boolean) => [unflowed(receiveWork({ messageRef: "M", name: text("M") }))(marked)]],
+] as Array<[string, (marked: boolean) => Json[]]>).map(([what, elements]) => [
+  "job.asynchronous.noOutflowScope", `${what} with no outgoing flow marked asyncAfter`, childOf(...elements(true)), childOf(...elements(false)),
+]);
+
+/**
  * The positions whose job would meet the hub (root decision 2026-12-10, CIB-LIM-0139), refused under every schedule,
  * each beside an admitted control: a Multi-Instance body's `asyncBefore` no flow arrives at, a loop's instances'
  * `asyncBefore` on work other than an effect's, a body's or an instance's `asyncAfter`, an Event Sub-Process's mark, a
@@ -79,7 +115,7 @@ const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) =
     markedEventSubProcess({})],
   ["job.asynchronous.implicitStart", "a Task its Sub-Process's implicit start begins, marked asyncBefore",
     implicitChild({ asyncBefore: true }), implicitChild({})],
-  ["job.asynchronous.noOutflow", "a Task with no outgoing flow marked asyncAfter", implicitChild({ asyncAfter: true }), implicitChild({})],
+  ...scopedNoOutflow,
 ];
 const everyScheduleRows: Row[] = hubRows.flatMap(([code, description, mutate, control]) => [
   { code, description: `${description} under orderInvariant`, mutate, control },
@@ -873,4 +909,25 @@ test("work: a task field expression is read as JUEL at the Task fields level, so
 test("work: a literal candidate entry CIB splits into an empty entry is refused, a comma kept after `$` included", () => {
   assert.equal(refusalOf(user({ candidateGroups: [text("$cost,,finance")] })(base())), "work.user.emptyCandidate");
   assert.equal(refusalOf(user({ candidateGroups: [text("cost$center , finance")] })(base())), null);
+});
+
+test("a DMN Business Rule Task with no outgoing flow marked asyncAfter is refused as a scope CIB keeps, its control admitted", () => {
+  // `BpmnParse.java:2360` makes a DMN Business Rule Task a scope; the decision resource and options are the CIB profile's.
+  const rules = (marked: boolean) => (program: Json): Json => ({
+    ...withOptions(childOf(unflowed(ruleWork({ resultVariable: "grade" }))(marked))(program),
+      { undeclaredWrite: "atInstanceRoot", businessRuleTask: "decisionTable" }),
+    decisionResources: [resource([grades("d", "unique")])],
+  });
+  for (const schedule of [(mutate: (program: Json) => Json) => mutate, depthFirst]) {
+    assert.equal(refusalOf(schedule(rules(true))(base())), "job.asynchronous.noOutflowScope");
+    assert.equal(refusalOf(schedule(rules(false))(base())), null);
+  }
+});
+
+test("an asyncAfter with no outgoing flow on an element CIB keeps no scope of is admitted under both schedules: its finish job stands", () => {
+  for (const work of [userWork(), "manual", "none", receiveWork(), serviceWork()]) {
+    const marked = childOf(unflowed(work)(true));
+    assert.equal(refusalOf(marked(base())), null, JSON.stringify(work));
+    assert.equal(refusalOf(depthFirst(marked)(base())), null, JSON.stringify(work));
+  }
 });

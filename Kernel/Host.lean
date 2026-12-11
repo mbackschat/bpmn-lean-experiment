@@ -244,7 +244,8 @@ def publicJob (program : Program) (element : ElementId) (view : WaitView) : Wait
   { view with job := view.job.map fun job => { job with phase :=
       match job.phase with
       | .before incoming => .before (publicFlow program element incoming)
-      | .after flow => .after (publicFlow program element flow) } }
+      | .after flow => .after (publicFlow program element flow)
+      | .finish => .finish } }
 
 def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
     (item : OpenItem) : OpenWait :=

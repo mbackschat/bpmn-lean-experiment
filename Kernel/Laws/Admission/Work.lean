@@ -56,7 +56,7 @@ theorem unmarked_of_deferredPosition {element : Element} (passed : deferredPosit
     (envelope.multiInstance.isSome → envelope.asyncAfter = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
-    (envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty)) = false := by
+    (envelope.asyncAfter && !element.jobAfter) = false := by
   simp only [deferredPosition, enveloped, Option.bind_eq_bind, Option.bind_some] at passed
   repeat' split at passed
   all_goals first | (simp at passed; done) | (cases looped : envelope.multiInstance <;> simp_all)
@@ -71,7 +71,7 @@ theorem effectHostMarked_of_deferredPosition {inPlace : Bool} {element : Element
       (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧ envelope.asyncAfter = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧ (loop.asyncBefore = true → element.effectHost = true)) ∧
     ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
-    (envelope.asyncAfter && !(element.jobAfter && !element.outgoing.isEmpty)) = false := by
+    (envelope.asyncAfter && !element.jobAfter) = false := by
   simp only [deferredPosition, enveloped, Option.bind_eq_bind, Option.bind_some] at passed
   repeat' split at passed
   all_goals first | (simp at passed; done) | (cases looped : envelope.multiInstance <;> simp_all)

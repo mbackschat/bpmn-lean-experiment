@@ -37,6 +37,7 @@ import {
   elementEnvelope,
   elementIsCompensationActivity,
   elementOutgoing,
+  elementParameters,
   elementScope,
   scopeKindStart,
   elementEffectHost, elementJobStanding,
@@ -95,7 +96,9 @@ import * as Decision from "./work/decision.js";
  * Multi-Instance instance submits (`instanceBody`), whether an occurrence no token began may do it
  * (`beginsWithoutToken`), the names CIB installs from it (`declaredNames`), whether its run may raise an Error or
  * Escalation in the closure that completes it (an effect's business failure, a called instance's raise), which
- * `admission/flow/closure.ts`'s closure walk follows, and the delegate token it binds.
+ * `admission/flow/closure.ts`'s closure walk follows, the delegate token it binds, and whether CIB parses the Activity as
+ * a scope for its work alone (`scope`): a DMN Business Rule Task (`BpmnParse.java:2360`), an external task (`:2556`), a
+ * Receive Task with a `messageRef` (`:2755`) and a Call (`:4004`; a looping one's body is a scope anyway).
  */
 export interface Traits {
   readonly mapsData: boolean;
@@ -105,10 +108,12 @@ export interface Traits {
   readonly beginsWithoutToken: boolean;
   readonly raises: boolean;
   readonly delegateRoot: string | null;
+  readonly scope: boolean;
 }
 
 const noTraits: Traits = {
   mapsData: false, plainTask: false, compensable: false, instanceBody: null, beginsWithoutToken: false, raises: false, delegateRoot: null,
+  scope: false,
 };
 
 /** The targets of the mappings CIB itself performs: every one except a BPMN Data Association, which it never runs. */
@@ -130,18 +135,18 @@ export function traits(work: Work): Traits {
     case WorkTag.User:
       return { ...noTraits, mapsData: true, compensable: true, instanceBody: true, beginsWithoutToken: true };
     case WorkTag.Receive:
-      return { ...noTraits, mapsData: true, instanceBody: false };
+      return { ...noTraits, mapsData: true, instanceBody: false, scope: work.payload.message.messageRef !== null };
     case WorkTag.Service:
       return { ...noTraits, mapsData: true, compensable: true, instanceBody: false, beginsWithoutToken: true, raises: true,
-        delegateRoot: work.payload.delegateRoot };
+        delegateRoot: work.payload.delegateRoot, scope: work.payload.declared?.family === ImplementationFamily.ExternalTask };
     case WorkTag.Send:
       return { ...noTraits, raises: true, delegateRoot: work.payload.delegateRoot };
     case WorkTag.Script:
       return { ...noTraits, instanceBody: false };
     case WorkTag.Rule:
-      return { ...noTraits, mapsData: true };
+      return { ...noTraits, mapsData: true, scope: true };
     case WorkTag.Call:
-      return { ...noTraits, compensable: true, instanceBody: false, raises: true };
+      return { ...noTraits, compensable: true, instanceBody: false, raises: true, scope: true };
   }
   return assertNever(work);
 }
@@ -239,14 +244,35 @@ export function deferredContinuation(schedule: BranchSchedule, element: Element)
 }
 
 /**
+ * Lean's `holdsScope`: whether CIB parses the element as a scope execution of its own, which keeps its subscriptions,
+ * jobs, locals and pending output parameters past the completion until an `asyncAfter` with no outgoing flow runs its
+ * deferred `ACTIVITY_END` (`PvmAtomicOperationActivityEnd.java:60-69`, `ExecutionEntity.java:518-560`): every activity
+ * scope site of `BpmnParse` (`v2.2.0`) an admitted Activity or Sub-Process reaches. A Multi-Instance body (`:1811`); a
+ * Sub-Process or Transaction (`:3887`, `:3907`), an Event Sub-Process refused before; the host of a boundary Event
+ * (`:3297`, which skips a compensation boundary, refused here too, its compensation subscription's timing unprobed); an
+ * element carrying `camunda:inputOutput` parameters (`:4814`, which CIB reads by the element's presence, so an empty one,
+ * which the IL does not carry and which holds nothing, passes); and the work kinds `Traits.scope` names (`:2360`,
+ * `:2556`, `:2755`, `:4004`). The remaining activity sites are refused by the reader: a User Task's timeout task listener
+ * (`:3105`, `reader.unknownExtension`) and a property declaration (`:4247`, `reader.unknownProperty`).
+ */
+function holdsScope(element: Element, envelope: Envelope): boolean {
+  const [inputs, outputs] = elementParameters(element);
+  const activity = elementActivity(element);
+  return envelope.multiInstance !== null || elementScope(element) !== null || envelope.boundaries.length > 0 ||
+    inputs.length > 0 || outputs.length > 0 || (activity !== null && traits(activity[1].work).scope);
+}
+
+/**
  * Lean's `deferredPosition`: the first position of the element whose mark no job stands for (`marks` in
  * `state/crossing.ts`), except, where `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the
  * job (`elementEffectHost`), and a compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a
  * Multi-Instance body's `asyncBefore` no job stands for, as where no flow arrives (`multiInstanceBody`); an instance's
  * `asyncBefore` (`multiInstanceInstance`); a body's or an instance's `asyncAfter`; a compensation handler's mark; an Event
- * Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` with no outgoing flow;
- * any other `asyncBefore` no job stands for, an effect host's. A looping handler's marks stay refused by the loop's arms,
- * as CIB's are untraced there.
+ * Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` no job stands for, which
+ * no admitted position reaches since every other `asyncAfter` stands a job, kept as the premise `marks` needs; an
+ * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`), whose `finish` job's run would
+ * destroy state the kernel does not hold; any other `asyncBefore` no job stands for, an effect host's. A looping
+ * handler's marks stay refused by the loop's arms, as CIB's are untraced there.
  */
 function deferredPosition(inPlace: boolean, element: Element): string | null {
   const envelope = elementEnvelope(element);
@@ -267,8 +293,11 @@ function deferredPosition(inPlace: boolean, element: Element): string | null {
   if (handler && (standing || after)) return "job.asynchronous.compensationHandler";
   if (eventSubProcess && (envelope.asyncBefore || after)) return "job.asynchronous.eventSubProcess";
   if (standing && elementBeginsImplicitly(element)) return "job.asynchronous.implicitStart";
-  // The last two arms read what `marks` reads: a non-looping element's marks are no job's only where these hold.
-  if (after && !(elementJobAfter(element) && elementOutgoing(element).length > 0)) return "job.asynchronous.noOutflow";
+  // This arm and the effect host's read what `marks` reads: a non-looping element's marks are no job's only where these
+  // hold.
+  // guard-exception(12): no admitted position reaches it, as every asyncAfter the arms above pass stands a job.
+  if (after && !elementJobAfter(element)) return "job.asynchronous.noOutflow";
+  if (after && elementOutgoing(element).length === 0 && holdsScope(element, envelope)) return "job.asynchronous.noOutflowScope";
   if (unstood && !hostWaits) return "job.asynchronous.effectHost";
   return null;
 }

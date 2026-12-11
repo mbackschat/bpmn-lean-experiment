@@ -32,6 +32,7 @@ import {
   assertNever,
   elementEnvelope,
   elementHeader,
+  elementIsCompensationActivity,
   elementJobAfter,
   elementJobBefore,
   elementOutgoing,
@@ -228,16 +229,20 @@ function openJobs(ctx: Ctx, scope: ScopeOccurrenceId, state: State, jobs: readon
 
 /**
  * Lean's `leaveBy`: the flows `occurrence` leaves by, released in its scope occurrence: an occurrence of its element's own
- * counter whose element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhaseTag.After`); otherwise a
- * flow into an element that stands its `asyncBefore` as a job leaves that job in place of the arrival
- * (`JobPhaseTag.Before`), and every other flow a token. A job's anchor numbers on the job counter, so the token its run
- * releases passes the `asyncAfter` it stood for.
+ * counter whose element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhaseTag.After`), or, where
+ * the element has no outgoing flow, one `JobPhaseTag.Finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an
+ * element that stands its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhaseTag.Before`), and every
+ * other flow a token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it
+ * stood for. A compensation handler stands no `asyncAfter` job: CIB ends it without asking its marks (CIB-LIM-0042).
  */
 function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], state: State): Outcome {
   const element = programElement(ctx.program, occurrence.element);
-  if (activationRoleIsElement(occurrence.role) && element !== null && elementJobAfter(element)) {
-    return openJobs(ctx, occurrence.scope, state,
-      flows.map((flow) => [occurrence.element, { tag: JobPhaseTag.After, flow }] as const));
+  if (activationRoleIsElement(occurrence.role) && element !== null && elementJobAfter(element) &&
+    !elementIsCompensationActivity(element)) {
+    const phases: JobPhase[] = flows.length === 0 && elementOutgoing(element).length === 0
+      ? [{ tag: JobPhaseTag.Finish }]
+      : flows.map((flow) => ({ tag: JobPhaseTag.After, flow }));
+    return openJobs(ctx, occurrence.scope, state, phases.map((phase) => [occurrence.element, phase] as const));
   }
   const before = (flow: FlowId): ElementId | null => {
     const target = programTarget(ctx.program, flow);

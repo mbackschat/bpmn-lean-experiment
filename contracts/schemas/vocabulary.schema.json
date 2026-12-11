@@ -694,6 +694,7 @@
         "job.asynchronous.multiInstanceBody",
         "job.asynchronous.multiInstanceInstance",
         "job.asynchronous.noOutflow",
+        "job.asynchronous.noOutflowScope",
         "job.asynchronous.start",
         "job.exclusive",
         "job.priority",

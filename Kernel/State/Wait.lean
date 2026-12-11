@@ -142,11 +142,14 @@ structure EffectDetail where
 
 /-- Which side of its element an asynchronous continuation's job stands on, and the flow it resumes by: `before` stands
 in place of an arrival by `incoming`, which its job input makes afresh; `after` stands once the element's occurrence
-completed, and its job input moves a fresh token on `flow`, one job per flow the completion left by (CIB-EXT-0027).
-Identifying data only: neither carries a request or a continuation. -/
+completed, and its job input moves a fresh token on `flow`, one job per flow the completion left by (CIB-EXT-0027);
+`finish` stands once the occurrence of an element with no outgoing flow completed, and its job input ends the path
+there, as CIB's `asyncAfter` defers `ACTIVITY_END` (`PvmAtomicOperationActivityEnd.java:41-43`).
+Identifying data only: none carries a request or a continuation. -/
 inductive JobPhase where
   | before (incoming : FlowId)
   | after (flow : FlowId)
+  | finish
   deriving DecidableEq
 
 /-- The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8):

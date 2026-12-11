@@ -722,6 +722,10 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         cases ran
         exact ops.jobBegin _ _ _ holds member (beq_iff_eq.mp ends)
       · cases ran
+    · split at ran
+      · cases ran
+        exact ops.closeComplete _ _ _ _ holds member fun _ same _ inside => by cases same; cases inside
+      · cases ran
   split at ran
   · obtain ⟨bounded, named⟩ := Laws.IL.boundary?_boundaryOf ‹ctx.program.boundary? item.element = some _›
     unfold Feature.Subscriptions.fireBoundary at ran

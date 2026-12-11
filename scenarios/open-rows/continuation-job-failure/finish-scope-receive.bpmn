@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ContinuationJobFinishScopeReceive" targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:finish-scope-receive">
+  <process id="Process_ContinuationJobFinishScopeReceive" name="An asyncAfter Receive Task with a Message and no outgoing flow" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <receiveTask id="Review" name="Review" messageRef="Message_Reviewed" camunda:asyncAfter="true" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Review" />
+  </process>
+  <message id="Message_Reviewed" name="reviewed" />
+</definitions>

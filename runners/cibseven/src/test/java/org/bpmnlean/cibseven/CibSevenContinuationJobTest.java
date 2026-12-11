@@ -130,6 +130,20 @@ public class CibSevenContinuationJobTest {
     assertEquals(List.of("rejected"), early);
   }
 
+  /**
+   * An `asyncAfter` with no outgoing flow leaves CIB's `activity-end` job, which stores no transition: it publishes as
+   * the kernel's `finish` job wait, and its run completes the Sub-Process and the instance (R-03).
+   */
+  @Test
+  public void publishesAnActivityEndJobAsAFinishJobWhoseRunEndsThePath() throws Exception {
+    var result = run(WITNESSES + "finish-job.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var job = waits(result, "Review").getLast();
+    assertEquals("job", job.get("id").get("role").asText());
+    assertEquals("finish", job.get("detail").get("phase").asText());
+    assertEquals(true, job.get("detail").get("flow").isNull());
+    assertEquals("completed", states(result).getLast().get("status").asText());
+  }
+
   private static JsonNode run(String scenario, CibEffectExecutionSchedule schedule) throws Exception {
     try (var runner = CibSevenScenarioRunner.create()) {
       var result = runner.run(ScenarioJson.read(PROJECT_ROOT.resolve(scenario)), PROJECT_ROOT, schedule);

@@ -530,12 +530,14 @@ final class CibSevenOpenWaitProjector {
 
   /**
    * Whether the kernel stands the mark as a job of its own (`Element.jobBefore`, `Element.jobAfter`,
-   * `packages/kernel/src/il/types.ts`): an `asyncBefore` an arrival by a flow meets, or an `asyncAfter` a completion
-   * leaves by a flow, on an Activity or a Sub-Process other than an Event Sub-Process, neither with a loop; and the
+   * `packages/kernel/src/il/types.ts`): an `asyncBefore` an arrival by a flow meets, or an `asyncAfter` on an element
+   * other than a compensation handler (`Feature.Flow.leaveBy`), its job per flow or, with no outgoing flow, its
+   * `finish` job, CIB's deferred `ACTIVITY_END`, on an Activity or a Sub-Process other than an Event Sub-Process, neither
+   * with a loop; and the
    * `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`, `BpmnParse.java:185`)
    * an arrival by a flow meets, whatever its work (`Element.bodyStanding`). Every other mark is one the kernel crosses:
-   * a body's `asyncAfter` and an instance's marks, an Event's or Gateway's, an Event Sub-Process's, an element begun
-   * without a flow (an implicit start or a compensation handler), and an `asyncAfter` with no outgoing flow. Under the
+   * a body's `asyncAfter` and an instance's marks, an Event's or Gateway's, an Event Sub-Process's, and an element begun
+   * without a flow (an implicit start or a compensation handler). Under the
    * CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the effect
    * (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
    */
@@ -559,7 +561,7 @@ final class CibSevenOpenWaitProjector {
     // are found by their `sourceRef` and `targetRef`.
     var flows = model.getModelElementsByType(SequenceFlow.class);
     if (MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
-      return flows.stream().anyMatch(flow -> flow.getSource() == activity) ? Continuation.JOB : Continuation.CROSSED;
+      return activity.isForCompensation() ? Continuation.CROSSED : Continuation.JOB;
     }
     if (flows.stream().noneMatch(flow -> flow.getTarget() == activity) || activity.isForCompensation()) {
       return Continuation.CROSSED;
@@ -578,7 +580,9 @@ final class CibSevenOpenWaitProjector {
    * `JobDeclaration.java:233`), and an incident with the job as subject once its retries are spent. Its side is its job
    * definition's configuration (`MessageJobDeclaration.ASYNC_BEFORE`, `ASYNC_AFTER`), and an `asyncAfter` job's flow the
    * transition its handler configuration stores (`MessageJobDeclaration.java:74-81`), which it keeps for no
-   * `asyncBefore` job.
+   * `asyncBefore` job. An `asyncAfter` job that stores no transition is an element's with no outgoing flow, whose
+   * `activity-end` configuration defers `ACTIVITY_END` (`AsyncAfterMessageJobDeclaration.java:26-31`; its completion
+   * cleared the transition, `PvmAtomicOperationActivityInstanceEnd.java:60`): the kernel's `finish` job.
    */
   private void projectContinuation(
       Instance instance,
@@ -589,15 +593,13 @@ final class CibSevenOpenWaitProjector {
       String elementId,
       boolean executable,
       JobHandle handle) {
-    var phase = MessageJobDeclaration.ASYNC_AFTER.equals(configuration) ? JobPhase.AFTER : JobPhase.BEFORE;
+    var phase = JobPhase.BEFORE;
     String flow = null;
-    if (phase == JobPhase.AFTER) {
+    if (MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
       flow = new AsyncContinuationJobHandler()
           .newConfiguration(((JobEntity) job).getJobHandlerConfigurationRaw())
           .getTransitionId();
-      if (flow == null) {
-        throw new IllegalStateException("The asyncAfter job " + job.getId() + " at " + elementId + " names no flow");
-      }
+      phase = flow == null ? JobPhase.FINISH : JobPhase.AFTER;
     }
     var activation = occurrences.jobActivation(instance, elementId, job);
     // A Multi-Instance body's job is CIB's activity `<id>#multiInstanceBody`, which publishes as its element's.

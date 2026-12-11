@@ -777,8 +777,9 @@ def Element.bodyStanding (element : Element) : Bool :=
     element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.multiInstance.isSome
 
 /-- Whether an arrival at the element waits for its `asyncBefore` job (`Element.jobStanding`, or its body's,
-`Element.bodyStanding`), and whether its completion leaves by its `asyncAfter` jobs: any non-looping Activity's or
-Sub-Process's other than an Event Sub-Process's, an effect's completion included. -/
+`Element.bodyStanding`), and whether its completion leaves by its `asyncAfter` jobs, one per flow it leaves by or, with
+no outgoing flow, one `finish` job: any non-looping Activity's or Sub-Process's other than an Event Sub-Process's, an
+effect's completion included. -/
 def Element.jobBefore (element : Element) : Bool :=
   (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore)
 def Element.jobAfter (element : Element) : Bool :=
