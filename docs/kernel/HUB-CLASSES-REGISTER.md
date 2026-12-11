@@ -39,7 +39,7 @@ Three read-only sweeps and one calibration gave these dispositions (verified by 
 
 | Finding | Class | Disposition |
 |---|---|---|
-| The opener and rekind law fields accept any kind on any anchor and element; nine runtime checks pay for it, three of them carrying a proof's premise (verified) | H4, H8 | Opener reshape P before K5b (owner) |
+| The opener and rekind law fields accept any kind on any anchor and element; nine runtime checks pay for it, three of them carrying a proof's premise (verified) | H4, H8 | Opener reshape P landed before K5b (owner): every field states one kind's payload, `WellFormed.sited` places each kind, four checks are proved unreachable; a Conditional's category stays open |
 | A job's phase against its element's flows | H4, H8 | P proves `before` and `finish`; the `after` fit rests on admission and on `.complete`'s producers (verified: a Link completes with its catch's flows) |
 | A firing against its item's kind; host and passive flags against the element | H5, H19, H20 | Owner-local dispatch lemmas; a State-owned site value before R-35 and R-37 |
 | Which occurrences and flows a queued `.complete` may name | H18 | One spike with R-01's `held-instance-not-first` |
