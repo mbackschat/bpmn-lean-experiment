@@ -1,0 +1,18 @@
+# Boundary `asyncBefore` jobs
+
+Answer-free witnesses for the boundary `asyncBefore` mark (R-37) of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md), under the asynchronous-continuation row [PC-AUTO-03](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list). Each boundary carries `camunda:asyncBefore`, and each schedule starts the instance, fires the boundary, runs its job with a `timerFire` stimulus of `role: "job"`, keyed on the boundary, and completes the branch. The witnesses separate the readings of the boundary job's identity (the job counter against the firing's reserved occurrence) and test the activation numbering of CIB-OP-0018 for later subscriptions of the same element. A stimulus the run rejects is evidence too. The schedules carry no expected state; the retained CIB evidence is the answer. The models are project-authored MIT source under the `cibseven-2.2.0` profile with no source overlay.
+
+## Models and schedules
+
+| Schedule | Case it exercises |
+|---|---|
+| [boundary-before-interrupting](boundary-before-interrupting.scenario.json) | An interrupting Message boundary with both marks on a User Task host: the Message is delivered with a variable on the triggered scope, the `asyncBefore` job runs, then the `asyncAfter` job, and the branch's User Task completes. Model: [boundary-before-interrupting](boundary-before-interrupting.bpmn). |
+| [boundary-before-noninterrupting-repeated](boundary-before-noninterrupting-repeated.scenario.json) | A non-interrupting Message boundary with both marks, fired three times: the before jobs run in the order 2, 3, 1, the host completes between the second and third run, then the after jobs run and the branches complete. Model: [boundary-before-noninterrupting-repeated](boundary-before-noninterrupting-repeated.bpmn). |
+| [boundary-before-cycle](boundary-before-cycle.scenario.json) | A non-interrupting Timer cycle boundary (`R3/PT10S`) with `asyncBefore`: it fires at 10000 and 20000, each job runs at 20000, then the host and both branches complete, which cancels the third firing. Model: [boundary-before-cycle](boundary-before-cycle.bpmn). |
+| [boundary-before-loop-back](boundary-before-loop-back.scenario.json) | An interrupting Timer boundary (`PT10S`) with `asyncBefore` whose flow returns directly to its host: the Timer fires, the job runs, and the schedule stops with the host waiting again with its new Timer. Model: [boundary-before-loop-back](boundary-before-loop-back.bpmn). |
+
+## Notes for the target runners
+
+- The first before job of a boundary is keyed on its job counter (CIB-OP-0008), the counter an `asyncAfter` job of the same boundary shares: `boundary-before-interrupting` keys its after job as `(Abort, 2, job)`, and `boundary-before-noninterrupting-repeated` keys the after jobs `(Abort, 4)`, `(Abort, 5)` and `(Abort, 6)` in the order their before jobs run (2, 3, 1). The keys are the runner's rank rule applied to the planned order; CIB's answer decides whether a stimulus is rejected.
+- The delivered variable of `boundary-before-interrupting` travels as `triggeredScopeVariables` on the `deliver` stimulus, as in [event-subprocess-async-payload](../event-subprocess-async-payload/README.md); the kernel refuses it until H3.
+- `boundary-before-noninterrupting-repeated` delivers three times to the open subscription's activation 1, which CIB-OP-0018 keeps across firings that leave it open (each firing's begun occurrence takes a fresh number); `boundary-before-cycle` fires the cycle's activations 1 and 2 and leaves the Timer's later activations to the answer.
