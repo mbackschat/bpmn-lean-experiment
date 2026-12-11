@@ -86,7 +86,7 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | Verdicts R-33 | 28 | 101 | 0 | 0 | 0 |
 | Verdicts R-34 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-35 | 15 | 0 | 1 | 1 | 0 |
-| Verdicts R-36 | 1 | 0 | 0 | 2 | 0 |
+| Verdicts R-36 | 1 | 0 | 0 | 1 | 0 |
 | Verdicts R-37 | 3 | 0 | 0 | 4 | 0 |
 | Verdicts R-38 | 0 | 0 | 0 | 5 | 0 |
 | Verdicts R-39 | 2 | 0 | 4 | 1 | 0 |
@@ -232,12 +232,12 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `gateway.eventBased.fewerArms` | R-P1: BPMN 2.0.2 §10.6.6 requires at least two outgoing flows; CIB checks no count (CIB-LIM-0062, `BpmnParse.java:2119-2145`) |
 | `gateway.eventBased.instantiate` | R-O4: CIB never reads `instantiate` (CIB-LIM-0008) |
 | `gateway.inclusive.noOutgoingFlow`, `throw.cancel.uncaught` | R-O4: CIB deploys the model, but every run reaching the element rolls its command back (`InclusiveGatewayActivityBehavior.java:82`; CIB-LIM-0043), so no execution passes it |
-| `job.asynchronous.boundary` | R-36, R-37 |
+| `job.asynchronous.boundary` | R-37 |
+| `job.asynchronous.compensationBoundary` | R-36 |
 | `job.asynchronous.effectHost` | R-23 |
 | `job.asynchronous.event`, `job.asynchronous.link`, `job.asynchronous.scopeOutflows` | R-08, R-09 |
 | `job.asynchronous.eventBasedTarget` | R-09, R-37 |
 | `job.asynchronous.eventSubProcess` | R-06, R-07 |
-| `job.asynchronous.gateway` | R-36 |
 | `job.asynchronous.implicitStart`, `job.asynchronous.start` | R-37 |
 | `job.asynchronous.multiInstanceAfter` | R-04 |
 | `job.asynchronous.multiInstanceBody`, `job.asynchronous.multiInstanceInstance` | R-01 |

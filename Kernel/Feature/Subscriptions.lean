@@ -413,13 +413,14 @@ anchor leaves by the flow the job stands for, so the completion's outflow moves 
 `asyncAfter` its anchor's counter stood for (`Flow.leaveBy`); a `before` job's leaves by none, and the element begins
 afresh where the job stood, arriving by the flow the arrival came by. A `finish` job's anchor leaves by none, which ends
 the path where its element has no outgoing flow, so the scope's idle check ends the scope or the instance in this run, as
-CIB's deferred `ACTIVITY_END` does (`PvmAtomicOperationActivityEnd.java:75-106`). A flow the element does not list, one
-that does not end at it, or a `finish` job of an element with an outgoing flow is an invariant failure. -/
+CIB's deferred `ACTIVITY_END` does (`PvmAtomicOperationActivityEnd.java:75-106`). A boundary's job reads the boundary's
+own flows (`Program.outgoing?`). A flow the element or boundary does not list, one that does not end at it, or a
+`finish` job of an element or boundary with an outgoing flow is an invariant failure. -/
 def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Outcome :=
-  let element := ctx.program.element? item.element
+  let outgoing := ctx.program.outgoing? item.element
   match job.phase with
   | .after flow =>
-    if element.any (·.outgoing.contains flow) then
+    if outgoing.any (·.contains flow) then
       .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows [flow]) [] .outward))
     else .error (.semanticFailure .invariant "job-flow-unlisted")
   | .before incoming =>
@@ -428,7 +429,7 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
         (.begin { element := item.element, scope := item.scope, incoming := some incoming }))
     else .error (.semanticFailure .invariant "job-arrival-elsewhere")
   | .finish =>
-    if element.any (·.outgoing.isEmpty) then
+    if outgoing.any (·.isEmpty) then
       .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
     else .error (.semanticFailure .invariant "job-finish-with-outflow")
 

@@ -116,8 +116,8 @@ data. -/
 def boundaryData (program : Program) (host : Header) (boundaries : List Boundary) : Option String :=
   boundaries.findSome? fun boundary =>
     subscriptionData program host host.parent boundary.subscription <|>
-      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted (some "job.asynchronous.boundary") false
-        boundary.envelope
+      -- A boundary's marks are its host's `deferredPosition`'s (`Admission.Work.boundaryPosition`).
+      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted none false boundary.envelope
 
 /-- An element's own data: its envelope's mappings and its Call's, each at its site, and the outputs it writes in its
 scope, which `counterTarget` checks after `activityLoop` has refused a looping element's own outputs. A looping
@@ -218,17 +218,21 @@ def armOf (program : Program) (payload : EventPayload) : Option ElementId :=
     ((program.element? source).bind (·.gateway?)).bind fun (header, gateway) =>
       if (Admission.Flow.routing gateway).waits then some header.id else none
 
-/-- What `Admission.Work.deferredPosition` reads of an Event's site (`Admission.Work.EventSite`), each part from its
-owner: whether an Event-Based Gateway arms it (`armOf`), and what its throw does (`Admission.Propagation.throwReading`);
-the default for every other element. -/
+/-- What `Admission.Work.deferredPosition` reads of an element's site (`Admission.Work.EventSite`), each part from its
+owner: of an Event, whether an Event-Based Gateway arms it (`armOf`) and what its throw does
+(`Admission.Propagation.throwReading`); of an Activity or Scope, which of its boundaries catch compensation
+(`Admission.Subscriptions.compensates`); the default for every other element. -/
 def eventSite (program : Program) (entry : Element) : Admission.Work.EventSite :=
+  let compensationBoundaries := ((entry.envelope?.map (·.boundaries)).getD []).filter
+    (Admission.Subscriptions.compensates ·.subscription) |>.map (·.id)
   match entry.event? with
-  | none => {}
+  | none => { compensationBoundaries }
   | some (_, payload) =>
     let thrown := payload.throw?.map (Admission.Propagation.throwReading program.options {} .caught)
     { eventBasedTarget := (armOf program payload).isSome
       endOnly := thrown.any (·.endOnly.isSome)
-      compensates := thrown.any (·.compensates) }
+      compensates := thrown.any (·.compensates)
+      compensationBoundaries }
 
 /-- What `sites` reads of each subscription an element declares, if it is of the compared kind: a boundary's, a Receive
 Task's own Message, an Event Sub-Process start's, a catch Event's and a root start's trigger. -/
@@ -383,8 +387,8 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
         payload.envelope
   | .gateway _ payload =>
     Admission.Flow.gateway program payload <|>
-      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted (some "job.asynchronous.gateway") false
-        payload.envelope
+      -- A Gateway's marks stand jobs at the positions `deferredPosition` admits.
+      Admission.Work.eventEnvelope Admission.Subscriptions.retryCycleAdmitted none false payload.envelope
   | .start header payload =>
     Admission.Work.startExtensions program.options
         { processLevel := header.parent.isNone, called := program.inCalledProcess header.id

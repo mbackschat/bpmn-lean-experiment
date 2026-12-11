@@ -3,13 +3,13 @@
  * which scope occurrence an open item or an occurrence keeps busy; how the token, owner and item indexes move; which
  * position of `State.reachIn` an open item or a scope occurrence is. Part of `state.ts`, which re-exports it.
  */
-import { compareStrings } from "../il/types.js";
+import { compareStrings, type ElementId } from "../il/types.js";
 import { countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
 import { compareItemKey, type ItemKey, type OpenItem, type OpenItems } from "./items.js";
 import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./reach.js";
 import {
   compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Occurrence, type OccurrenceId,
-  rootScope, type ScopeMap,
+  occurrenceIdParts, rootScope, type ScopeMap,
   type ScopeOccurrence, type ScopeOccurrenceId, type UnitKey, scopeOccurrenceParent,
 } from "./occurrence.js";
 
@@ -239,9 +239,22 @@ export function occurrenceBusy(occurrence: Occurrence): ScopeOccurrenceId[] {
   return occurrence.begun ? [occurrence.scope] : [];
 }
 
-/** Lean's `OpenItem.elementReach`: a non-passive open item is a position of its element in its scope occurrence. */
+/**
+ * Lean's `OpenItem.positionElement`: where an open item stands as a position: an attached item, a boundary's or an
+ * Event-Based Gateway arm's subscription, at its host's element, as CIB keeps a boundary's subscription on an event-scope
+ * execution no join reads and an arm's on the gateway's execution (R-36); any other at its own element. So the one item
+ * at a boundary's key is the boundary's `asyncAfter` job (`positionFlows`).
+ */
+export function openItemPositionElement(item: OpenItem): ElementId {
+  return item.attachedTo === null ? item.element : occurrenceIdParts(item.attachedTo).element;
+}
+
+/**
+ * Lean's `OpenItem.elementReach`: a non-passive open item is a position of its element in its scope occurrence, an
+ * attached one of its host's (`openItemPositionElement`).
+ */
 export function openItemReach(item: OpenItem | undefined): ReachEntry[] {
-  return item === undefined || item.passive ? [] : [[item.scope, reachKey(ReachKeyTag.Element, item.element)]];
+  return item === undefined || item.passive ? [] : [[item.scope, reachKey(ReachKeyTag.Element, openItemPositionElement(item))]];
 }
 
 /** Lean's `ScopeOccurrence.elementReach`: a child scope occurrence with an element is a position of that element in its parent. */

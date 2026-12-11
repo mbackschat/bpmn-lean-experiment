@@ -135,7 +135,8 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       (List.perm_ext_iff_of_nodup (Keyed.nodup_of_map (scopeList_nodup (scopesKeyed_ofScopes _)))
         (by simp [rootScope, childScope, processRoot, subScope])).mpr fun _ => by simp
     rw [reachEntries_count, (items.flatMap_right _).count_eq, ← scopes_eq, (scopes.flatMap_right _).count_eq]
-    simp [sample, allQueuedTokens, Laws.State.openItem_elementReach_def, Laws.State.scopeOccurrence_elementReach_def, innerItem, outerItem, rootScope, childScope,
+    simp [sample, allQueuedTokens, Laws.State.openItem_elementReach_def, Laws.State.openItem_positionElement_def,
+      Laws.State.scopeOccurrence_elementReach_def, innerItem, outerItem, rootScope, childScope,
       parkedList_empty, heldList_empty]
     rw [show subScope.parent? = some processRoot from ScopeOccurrenceId.parent?_cons _ _]
     simp only [List.count_cons, List.count_nil]

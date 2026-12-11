@@ -42,7 +42,7 @@ theorem marks_event (header : Header) (payload : EventPayload) :
       (Element.event header payload).beginsImplicitly = (Element.event header payload).incoming.isEmpty := by
   simp [Element.jobBefore, Element.jobAfter, Element.jobStanding, Element.bodyStanding, Element.envelope?,
     Element.event?, Element.activity?, Element.scope?, Element.beginsImplicitly, Element.start?,
-    Element.isCompensationActivity]
+    Element.isCompensationActivity, Element.gateway?]
 
 /-- The Event `Program.element?` finds carries the identity it was asked for, which its throw raises from. -/
 theorem element?_event {program : Program} {id : ElementId} {header : Header} {payload : EventPayload}
@@ -436,6 +436,26 @@ theorem boundary?_first {program : Program} {first : Element} {rest : List Eleme
   unfold Program.boundary?
   rw [elements, List.findSome?_cons, has, Option.bind_some, only]
   simp only [BEq.rfl, List.find?_cons_of_pos, Option.map_some]
+
+/-- An element declares itself and the boundaries its envelope carries, nothing else (`Element.declares`). -/
+theorem declares_eq_true {element : Element} {id : ElementId} :
+    element.declares id = true ↔ element.header.id = id ∨
+      ∃ envelope, element.envelope? = some envelope ∧ ∃ boundary ∈ envelope.boundaries, boundary.id = id := by
+  unfold Element.declares
+  simp only [Bool.or_eq_true, beq_iff_eq, Option.any_eq_true, List.any_eq_true]
+
+/-- The flows `Program.outgoing?` finds are an element's own outgoing flows, or, where no element carries the
+identity, a boundary's. -/
+theorem outgoing?_some {program : Program} {id : ElementId} {flows : List FlowId}
+    (found : program.outgoing? id = some flows) :
+    (∃ element, program.element? id = some element ∧ flows = element.outgoing) ∨
+      ∃ host boundary, program.boundary? id = some (host, boundary) ∧ flows = boundary.outgoing := by
+  unfold Program.outgoing? at found
+  split at found
+  · rename_i element located
+    exact .inl ⟨element, located, (Option.some.inj found).symm⟩
+  · obtain ⟨⟨host, boundary⟩, bounded, same⟩ := Option.map_eq_some_iff.mp found
+    exact .inr ⟨host, boundary, bounded, same.symm⟩
 
 /-- A child `Program.children` lists is one of the program's elements. -/
 theorem mem_children {program : Program} {parent : Option ElementId} {element : Element}

@@ -130,16 +130,18 @@ def holdsScope (element : Element) (envelope : Envelope) : Bool :=
     !(element.parameters.1.isEmpty && element.parameters.2.isEmpty) ||
     element.activity?.any fun (_, payload) => (traits payload.work).scope
 
-/-- What `deferredPosition` reads of an intermediate or End Event's site beyond the element, which
-`Kernel.AdmissionRegistry` fills from the other admissions, as no admission module imports another: whether an
+/-- What `deferredPosition` reads of an element's site beyond the element, which `Kernel.AdmissionRegistry` fills from the
+other admissions, as no admission module imports another: of an intermediate or End Event, whether an
 Event-Based Gateway arms the Event (`eventBasedTarget`), whether it throws what only an End throws, an Error, a
 Terminate or a Cancel (`endOnly`, `Admission.Propagation.Thrown.endOnly`), and whether it throws compensation, a
-Compensation throw or a Cancel End (`compensates`, `Admission.Propagation.Thrown.compensates`). Every other element's
-site is the default. -/
+Compensation throw or a Cancel End (`compensates`, `Admission.Propagation.Thrown.compensates`); of an Activity or Scope,
+its compensation boundaries. Every other element's site is the default. -/
 structure EventSite where
   eventBasedTarget : Bool := false
   endOnly : Bool := false
   compensates : Bool := false
+  /-- The element's compensation boundaries (`Admission.Subscriptions.compensates`), whose `asyncAfter` no job stands for. -/
+  compensationBoundaries : List ElementId := []
 
 /-- Whether CIB parses the intermediate or End Event as a scope execution of its own, as `holdsScope` reads an
 Activity: an intermediate catch no Event-Based Gateway arms (`BpmnParse.java:1531`), a Compensation throw or End
@@ -148,6 +150,22 @@ Activity: an intermediate catch no Event-Based Gateway arms (`BpmnParse.java:153
 def eventHoldsScope (site : EventSite) (element : Element) (payload : EventPayload) : Bool :=
   (payload.catch?.isSome && !site.eventBasedTarget) || site.compensates ||
     !(element.parameters.1.isEmpty && element.parameters.2.isEmpty)
+
+/-- The position of a boundary's mark no job stands for (R-36, R-37), under every profile, as the standards profile reads
+the marks as the same extension jobs (CIB-EXT-0027): its `asyncBefore` (`boundary`), whose job CIB stands after the
+firing's interruption or concurrent execution, where no flow arrival places it, until R-37's flowless entry job; and a
+compensation boundary's `asyncAfter` (`compensationBoundary`), whose mark is inert in CIB, inferred: CIB parses the
+boundary with no behaviour (`BpmnParse.java:1748-1759`) and runs its handler through its association (`:870-879`), so
+nothing ever leaves the boundary. Any other boundary's `asyncAfter` stands a job per flow it leaves by on the boundary's
+own job counter, or with no outgoing flow its `finish` job (`Feature.Flow.leavesByJobs`), as CIB keeps no boundary as a
+scope (`BpmnParse.java:3280-3302`), so its jobs number in the flows' order, as single-scenario probes against CIB Seven
+`2.2.0` answered for an interrupting and a non-interrupting Message boundary with two flows (2026-12-11, not
+retained). -/
+def boundaryPosition (site : EventSite) (boundary : Boundary) : Option String :=
+  if boundary.envelope.asyncBefore then some "job.asynchronous.boundary"
+  else if boundary.envelope.asyncAfter && site.compensationBoundaries.contains boundary.id then
+    some "job.asynchronous.compensationBoundary"
+  else none
 
 /-- The first position of the element whose mark no job stands for (`marks` in `Kernel.State.Crossing`), except, where
 `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the job (`Element.effectHost`), and a
@@ -176,10 +194,19 @@ outgoing flow on an Event CIB keeps as a scope (`eventHoldsScope`, `noOutflowSco
 one outgoing flow on such an Event (`scopeOutflows`), whose jobs CIB creates in the reverse of the flows' order, where
 the kernel numbers them in the flows' order (single-scenario probes against CIB Seven `2.2.0`, 2026-12-11, not
 retained: a Message catch and a User Task with a boundary, each with two flows, numbered the second flow's job first,
-while a Task and an Event-Based Gateway's target, neither a scope, numbered the first flow's first). -/
+while a Task and an Event-Based Gateway's target, neither a scope, numbered the first flow's first).
+
+A boundary's marks are its host's positions (`boundaryPosition`), read first. A Gateway's marks each stand a job on the
+Gateway's own job counter (R-36): its `asyncBefore` one per arrival, which runs the Gateway, a join's arrival included,
+whose reach reads the waiting job as standing at the join (`Feature.Flow.positionFlows`); its `asyncAfter` one per flow it
+takes. CIB keeps no Gateway but the Event-Based one as a scope (`BpmnParse.java:2099`), whose `asyncAfter` is refused before
+(`gateway.eventBased.asyncAfter`), and numbers a Parallel or Inclusive split's and a Parallel join's jobs in the flows'
+order (single-scenario probes against CIB Seven `2.2.0`, 2026-12-11, not retained), so its one arm is the
+`asyncBefore` of a Gateway no flow arrives at (`implicitStart`), as an Event's. -/
 def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : Option String :=
   match element.envelope?, element.event? with
   | some envelope, _ =>
+    if let some code := envelope.boundaries.findSome? (boundaryPosition site) then some code else
     let loop := envelope.multiInstance
     let after := envelope.asyncAfter || loop.any (·.asyncAfter)
     -- An effect host's `asyncBefore` stands no job of its own (`Element.jobStanding`), so only the last arm refuses it.
@@ -215,7 +242,8 @@ def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : O
     else if after && element.outgoing.length > 1 && eventHoldsScope site element payload then
       some "job.asynchronous.scopeOutflows"
     else none
-  | none, none => none
+  -- A Gateway's marks, or none: a start Event's are refused before (`job.asynchronous.start`).
+  | none, none => if element.jobBefore && element.beginsImplicitly then some "job.asynchronous.implicitStart" else none
 
 /-- An asynchronous continuation no job stands for, which the kernel would run inside the input that reaches it
 (CIB-EXT-0027, CIB-LIM-0139), is refused, so under every profile the only crossed mark of an admitted program is an
@@ -238,7 +266,7 @@ while carried (AD3): an End's output parameters, which CIB refuses at deployment
 lifting widens `Ctx.rerunsOutputs` (CIB-LIM-0006) to an intermediate Event with outputs, which CIB admits (`:4829`);
 then the job settings in `jobs`' order, a retry cycle refused where `admits` does not read it; then an asynchronous
 continuation, refused as `asynchronous` names it for the element's position (`job.asynchronous.<position>`), a start's,
-a boundary's or a Gateway's, or, with `asynchronous` none, an intermediate or End Event's, which stands a job and is left
+or, with `asynchronous` none, an intermediate or End Event's, a boundary's or a Gateway's, which stands a job and is left
 to `deferredPosition`, the one owner of a mark's position. -/
 def eventEnvelope (admits : String → Bool) (asynchronous : Option String) (finish : Bool) (envelope : EventEnvelope) :
     Option String :=

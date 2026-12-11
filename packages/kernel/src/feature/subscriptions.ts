@@ -36,8 +36,8 @@ import {
   programBoundary,
   programChildren,
   programElement,
+  programOutgoing,
   programTarget,
-  elementOutgoing,
   valueSourceLiteral,
   type Boundary,
   type ElementId,
@@ -764,11 +764,11 @@ function retriesExhausted(view: WaitView): boolean {
  * does not end at it, or a `Finish` job of an element with an outgoing flow is an invariant failure.
  */
 function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcome {
-  const element = programElement(ctx.program, item.element);
+  const outgoing = programOutgoing(ctx.program, item.element);
   const phase = job.phase;
   switch (phase.tag) {
     case JobPhaseTag.After:
-      return element !== null && elementOutgoing(element).includes(phase.flow)
+      return outgoing !== null && outgoing.includes(phase.flow)
         ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([phase.flow]), [], WriteRule.Outward)))
         : semanticFailure(SemanticCause.Invariant, "job-flow-unlisted");
     case JobPhaseTag.Before:
@@ -777,7 +777,7 @@ function fireJob(ctx: Ctx, item: OpenItem, job: JobDetail, state: State): Outcom
           { tag: SignalTag.Begin, request: beginRequest({ element: item.element, scope: item.scope, incoming: phase.incoming }) }))
         : semanticFailure(SemanticCause.Invariant, "job-arrival-elsewhere");
     case JobPhaseTag.Finish:
-      return element !== null && elementOutgoing(element).length === 0
+      return outgoing !== null && outgoing.length === 0
         ? committed(signal(closeItem(state, item.id), completeSignal(item.id.occurrence, leaveFlows([]), [], WriteRule.Outward)))
         : semanticFailure(SemanticCause.Invariant, "job-finish-with-outflow");
   }

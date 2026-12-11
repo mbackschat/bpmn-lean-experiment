@@ -213,28 +213,38 @@ def endsByRerun (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
     ctx.rerunsOutputs state occurrence.element occurrence.scope occurrence.id
 
 /-- The job of an asynchronous continuation of `element` in `scope` at `phase` (PLAN:J design D): a subscription on the
-element's job counter, due on arrival as CIB creates it without a due date. An element not
-declared at the scope occurrence's level, or one no job may number on (`Program.jobAnchorable`), is an invariant
-failure, never a job placed elsewhere. -/
+element's job counter, due on arrival as CIB creates it without a due date. The element is one the scope occurrence's
+level declares, or a boundary of one, which leaves in its host's scope occurrence, never the host's own (R-36's D9),
+each read off the element the program finds under the child's identity, as every other reading of a boundary's host.
+Any other, or one no job may number on (`Program.jobAnchorable`), is an invariant failure, never a job placed
+elsewhere. -/
 def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (job : ElementId × JobPhase) : Outcome :=
-  if (state.childrenOf ctx.program scope).any (·.header.id == job.1) && ctx.program.jobAnchorable job.1 then
+  if (state.childrenOf ctx.program scope).any (fun child => (ctx.program.element? child.header.id).any (·.declares job.1)) &&
+      ctx.program.jobAnchorable job.1 then
     .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope none false .job).1
   else .error (.semanticFailure .invariant "job-unplaced")
 
-/-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence of its element's own counter whose
-element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhase.after`), or, where the element has no
-outgoing flow, one `JobPhase.finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an element that stands
-its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhase.before`), and every other flow a token. A
-job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. The
-occurrence that leaves is a looping element's Multi-Instance body, which its marks stand at, and any other element's
-own. A compensation handler stands no `asyncAfter` job: CIB ends it without asking its marks (CIB-LIM-0042). -/
-def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state : State) : Outcome := do
-  let element := ctx.program.element? occurrence.element
-  let leaves (found : Element) : Bool :=
+/-- Whether `occurrence` leaves by its `asyncAfter` jobs (`leaveBy`): an occurrence of an element's own counter whose
+element stands them, a looping element's Multi-Instance body, which its marks stand at, and any other element's own,
+but no compensation handler's, as CIB ends one without asking its marks (CIB-LIM-0042); and a boundary's own
+occurrence where the boundary is marked, whose jobs CIB creates one per transition as an Activity's
+(`PvmAtomicOperationTransitionDestroyScope.java:96-135`), on the boundary's own job counter (R-36). -/
+def leavesByJobs (ctx : Ctx) (occurrence : Occurrence) : Bool :=
+  match ctx.program.element? occurrence.element with
+  | some found =>
     found.jobAfter && !found.isCompensationActivity &&
       if found.bodyStanding then occurrence.role.isBody else occurrence.role.isElement
-  if element.any leaves then
-    let phases := if flows.isEmpty && element.any (·.outgoing.isEmpty) then [JobPhase.finish] else flows.map .after
+  | none => (ctx.program.boundary? occurrence.element).any (·.2.envelope.asyncAfter) && occurrence.role.isElement
+
+/-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its `asyncAfter`
+jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhase.after`), or, where its element or boundary has no
+outgoing flow, one `JobPhase.finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an element that stands
+its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhase.before`), and every other flow a token. A
+job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. -/
+def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state : State) : Outcome := do
+  if leavesByJobs ctx occurrence then
+    let phases := if flows.isEmpty && (ctx.program.outgoing? occurrence.element).any (·.isEmpty) then [JobPhase.finish]
+      else flows.map .after
     (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope) state
   else
     let before (flow : FlowId) : Option ElementId :=

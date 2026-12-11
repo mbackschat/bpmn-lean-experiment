@@ -32,6 +32,7 @@ import {
   assertNever,
   elementEnvelope,
   elementBodyStanding,
+  elementDeclares,
   elementHeader,
   elementIsCompensationActivity,
   elementJobAfter,
@@ -39,8 +40,10 @@ import {
   elementOutgoing,
   programJobAnchorable,
   eventPayloadLinkThrow,
+  programBoundary,
   programElement,
   programFlow,
+  programOutgoing,
   programTarget,
   compareStrings,
   type Element,
@@ -205,12 +208,18 @@ function endsByRerun(ctx: Ctx, occurrence: Occurrence, state: State): boolean {
 
 /**
  * Lean's `openJob`: the job of an asynchronous continuation of `element` in `scope` at `phase` (PLAN:J design D), a
- * subscription on the element's job counter, due on arrival as CIB creates it without a due date. An element not declared
- * at the scope occurrence's level, or one no job may number on (`programJobAnchorable`), is an invariant failure, never a
- * job placed elsewhere.
+ * subscription on the element's job counter, due on arrival as CIB creates it without a due date. The element is one the
+ * scope occurrence's level declares, or a boundary of one, which leaves in its host's scope occurrence, never the host's
+ * own (R-36's D9), each read off the element the program finds under the child's identity, as every other reading of a
+ * boundary's host. Any other, or one no job may number on (`programJobAnchorable`), is an invariant failure, never a job
+ * placed elsewhere.
  */
 function openJob(ctx: Ctx, scope: ScopeOccurrenceId, state: State, element: ElementId, phase: JobPhase): Outcome {
-  if (!childrenOf(state, ctx.program, scope).some((child) => elementHeader(child).id === element) ||
+  const declares = (child: Element): boolean => {
+    const found = programElement(ctx.program, elementHeader(child).id);
+    return found !== null && elementDeclares(found, element);
+  };
+  if (!childrenOf(state, ctx.program, scope).some(declares) ||
     !programJobAnchorable(ctx.program, element)) {
     return semanticFailure(SemanticCause.Invariant, "job-unplaced");
   }
@@ -230,19 +239,31 @@ function openJobs(ctx: Ctx, scope: ScopeOccurrenceId, state: State, jobs: readon
 }
 
 /**
- * Lean's `leaveBy`: the flows `occurrence` leaves by, released in its scope occurrence: an occurrence of its element's own
- * counter whose element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhaseTag.After`), or, where
- * the element has no outgoing flow, one `JobPhaseTag.Finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an
- * element that stands its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhaseTag.Before`), and every
- * other flow a token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it
- * stood for. The occurrence that leaves is a looping element's Multi-Instance body, which its marks stand at, and any other
- * element's own. A compensation handler stands no `asyncAfter` job: CIB ends it without asking its marks (CIB-LIM-0042).
+ * Lean's `leavesByJobs`: whether `occurrence` leaves by its `asyncAfter` jobs: an occurrence of an element's own counter
+ * whose element stands them, a looping element's Multi-Instance body, which its marks stand at, and any other element's
+ * own, but no compensation handler's, as CIB ends one without asking its marks (CIB-LIM-0042); and a boundary's own
+ * occurrence where the boundary is marked, on the boundary's own job counter (R-36).
+ */
+function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
+  const element = programElement(ctx.program, occurrence.element);
+  if (element === null) {
+    return (programBoundary(ctx.program, occurrence.element)?.[1].envelope.asyncAfter ?? false) &&
+      activationRoleIsElement(occurrence.role);
+  }
+  return elementJobAfter(element) && !elementIsCompensationActivity(element) &&
+    (elementBodyStanding(element) ? activationRoleIsBody(occurrence.role) : activationRoleIsElement(occurrence.role));
+}
+
+/**
+ * Lean's `leaveBy`: the flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its
+ * `asyncAfter` jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhaseTag.After`), or, where its element or boundary
+ * has no outgoing flow, one `JobPhaseTag.Finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an element that
+ * stands its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhaseTag.Before`), and every other flow a
+ * token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for.
  */
 function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], state: State): Outcome {
-  const element = programElement(ctx.program, occurrence.element);
-  if (element !== null && elementJobAfter(element) && !elementIsCompensationActivity(element) &&
-    (elementBodyStanding(element) ? activationRoleIsBody(occurrence.role) : activationRoleIsElement(occurrence.role))) {
-    const phases: JobPhase[] = flows.length === 0 && elementOutgoing(element).length === 0
+  if (leavesByJobs(ctx, occurrence)) {
+    const phases: JobPhase[] = flows.length === 0 && programOutgoing(ctx.program, occurrence.element)?.length === 0
       ? [{ tag: JobPhaseTag.Finish }]
       : flows.map((flow) => ({ tag: JobPhaseTag.After, flow }));
     return openJobs(ctx, occurrence.scope, state, phases.map((phase) => [occurrence.element, phase] as const));

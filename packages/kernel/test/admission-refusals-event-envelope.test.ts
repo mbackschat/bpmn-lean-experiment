@@ -1,21 +1,22 @@
 /**
  * Refusal tests of an Event's or Gateway's `EventEnvelope` (`admission/work.ts` `eventEnvelope`): CIB's asynchronous
- * continuations on a start, a boundary or a Gateway, job settings and `camunda:inputOutput` parameters, none of which
- * the kernel reads, so each is refused where it sits; and an asynchronous continuation after an Event-Based Gateway,
- * which CIB refuses at deployment. A parameter is refused as the Event's whatever its source, so a structured one gets
- * the Event's code before the mapping rule's `mapping.structuredParameter`. An intermediate or End Event's marks stand
- * jobs (R-08, R-09), so only the positions `deferredPosition` names are refused, each beside an admitted control.
+ * continuations on a start, job settings and `camunda:inputOutput` parameters, none of which the kernel reads, so each
+ * is refused where it sits; and an asynchronous continuation after an Event-Based Gateway, which CIB refuses at
+ * deployment. A parameter is refused as the Event's whatever its source, so a structured one gets the Event's code
+ * before the mapping rule's `mapping.structuredParameter`. An intermediate or End Event's marks (R-08, R-09), a
+ * boundary's `asyncAfter` and a Gateway's marks (R-36) stand jobs, so only the positions `deferredPosition` names are
+ * refused, each beside an admitted control.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, boundary, catchEvent, duration, end, endAfter, eventBased, eventEnvelope, flow, gateway, link,
-  literalValue, mapping, refusalOf, refusalTests, replace, scope, start, structuredMapping, task, terminateThrow, throwing, variable,
-  withEventEnvelope, withFlows, withOptions, base,
+  activity, append, boundary, catchEvent, compensationTrigger, duration, end, endAfter, eventBased, eventEnvelope, flow, gateway,
+  link, literalValue, mapping, refusalOf, refusalTests, replace, scope, start, structuredMapping, task, terminateThrow, throwing,
+  userWork, variable, withEventEnvelope, withFlows, withOptions, base,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
-import { compensateAll } from "./compensation-support.ts";
+import { chain, compensateAll, handlerTask, parts, throwing as compensationThrow } from "./compensation-support.ts";
 
 /** The process start `S` with `over` in its envelope. */
 const startWith = (over: Json) => (program: Json): Json => replace(program, "S", withEventEnvelope(start("S"), over));
@@ -50,18 +51,12 @@ const structured = (dialect?: string): Json[] =>
 const rows: Row[] = [
   { code: "job.asynchronous.start", description: "a start Event marked asyncBefore", mutate: startWith({ asyncBefore: true }), control: startWith({}) },
   { code: "job.asynchronous.start", description: "a start Event marked asyncAfter", mutate: startWith({ asyncAfter: true }), control: startWith({}) },
-  { code: "job.asynchronous.boundary", description: "a boundary Event marked asyncAfter", mutate: boundaryWith({ asyncAfter: true }), control: boundaryWith({}) },
-  { code: "job.asynchronous.gateway", description: "a Gateway marked asyncBefore", mutate: gatewayWith({ asyncBefore: true }), control: gatewayWith({}) },
+  // A boundary's asyncBefore job stands at the firing, where no flow arrival places it (R-37).
+  { code: "job.asynchronous.boundary", description: "a boundary Event marked asyncBefore", mutate: boundaryWith({ asyncBefore: true }), control: boundaryWith({ asyncAfter: true }) },
   {
     code: "gateway.eventBased.asyncAfter",
     description: "an Event-Based Gateway marked asyncAfter, which CIB refuses at deployment",
     mutate: eventGatewayWith({ asyncAfter: true }),
-    control: eventGatewayWith({}),
-  },
-  {
-    code: "job.asynchronous.gateway",
-    description: "an Event-Based Gateway marked asyncBefore",
-    mutate: eventGatewayWith({ asyncBefore: true }),
     control: eventGatewayWith({}),
   },
   { code: "job.exclusive", description: "a start Event declaring camunda:exclusive", mutate: startWith({ exclusive: false }), control: startWith({}) },
@@ -148,6 +143,23 @@ const unentered = (over: Json) => (program: Json): Json => {
   return endAfter(append(program, { event: { ...caught.event, payload: { ...caught.event.payload, incoming: [] } } }), "C");
 };
 
+/** The pass-through Parallel Gateway `G` beside the base process, with no incoming flow, flowing to its own End. */
+const unenteredGateway = (over: Json) => (program: Json): Json => {
+  const passed = withOptions(program, { gatewayFlows: "passThrough" });
+  const forked = withEventEnvelope(gateway("G", "parallel"), over) as { gateway: { payload: Json } };
+  return endAfter(append(passed, { gateway: { ...forked.gateway, payload: { ...forked.gateway.payload, incoming: [] } } }), "G");
+};
+
+/**
+ * `S -> A -> X -> E`, the User Task `A` compensated by `H` through its Compensation boundary `CA`, whose envelope holds
+ * `over`, and thrown by the Compensation throw `X`.
+ */
+const compensationBoundary = (over: Json) => (): Json => chain([
+  activity("A", userWork(), { compensationHandlers: ["H"],
+    boundaries: [boundary("CA", compensationTrigger, { interrupting: false, envelope: eventEnvelope(over) })] }),
+  compensationThrow("X", compensateAll),
+], "none", parts({ elements: [handlerTask("H")], flows: [] }));
+
 /** The End `E` throwing `record` with `over` in its envelope. */
 const endThrowing = (record: Json | string, over: Json) => (program: Json): Json =>
   replace(program, "E", withEventEnvelope(end("E", record), over));
@@ -207,6 +219,16 @@ const jobRows: Row[] = [
     code: "job.asynchronous.implicitStart", description: "a catch no flow enters, marked asyncBefore",
     mutate: unentered({ asyncBefore: true }), control: unentered({}),
   },
+  // R-36: so `boundaryMarks` reads a Gateway's marks as none, as every one it reaches stands a job.
+  {
+    code: "job.asynchronous.implicitStart", description: "a Gateway no flow enters, marked asyncBefore",
+    mutate: unenteredGateway({ asyncBefore: true }), control: unenteredGateway({ asyncAfter: true }),
+  },
+  // CIB runs a compensation boundary's handler through its association and takes no flow from it (D12, inferred).
+  {
+    code: "job.asynchronous.compensationBoundary", description: "a compensation boundary marked asyncAfter",
+    mutate: compensationBoundary({ asyncAfter: true }), control: compensationBoundary({}),
+  },
 ];
 
 refusalTests("event jobs", jobRows);
@@ -236,5 +258,22 @@ test("an Escalation End and a Signal End stand their marks as jobs", () => {
   const escalation: Json = { escalation: { payload: { code: "X" } } };
   for (const marks of [{ asyncBefore: true }, { asyncAfter: true }]) {
     assert.equal(refusalOf(endThrowing(escalation, marks)(base())), null);
+  }
+});
+
+test("a boundary's asyncAfter and a Gateway's marks stand their jobs, under either schedule (R-36)", () => {
+  // The Event-Based Gateway's asyncBefore stands one job per arrival; only its asyncAfter is CIB's deployment error.
+  const positions: Array<[string, (marks: Json) => (program: Json) => Json, Json[]]> = [
+    ["boundary", boundaryWith, [{ asyncAfter: true }]],
+    ["Gateway", gatewayWith, [{ asyncBefore: true }, { asyncAfter: true }, { asyncBefore: true, asyncAfter: true }]],
+    ["Event-Based Gateway", eventGatewayWith, [{ asyncBefore: true }]],
+  ];
+  for (const [name, mutate, all] of positions) {
+    for (const marks of all) {
+      for (const schedule of ["orderInvariant", "declarationDepthFirst"]) {
+        const program = withOptions(marked(marks, mutate), { branchSchedule: schedule });
+        assert.equal(refusalOf(program), null, `${name} ${JSON.stringify(marks)} ${schedule}`);
+      }
+    }
   }
 });

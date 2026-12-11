@@ -154,10 +154,12 @@ structure FlowOps (program : Program) (inv : State → Prop) (src : State → Pr
   complete : ∀ state occurrence leave writes rule, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → LeaveOffered inv program state occurrence.id leave →
     inv (state.signal (.complete occurrence.id leave writes rule))
-  /-- An asynchronous continuation's job opened in a scope occurrence that stands, for an element, no Event, the scope
-  occurrence declares, on the element's job counter (`Feature.Flow.openJob`). -/
+  /-- An asynchronous continuation's job opened in a scope occurrence that stands, for an element the scope occurrence
+  declares or a boundary of one (`Element.declares`, of the element found under the child's identity), no start Event,
+  on its job counter (`Feature.Flow.openJob`). -/
   openJob : ∀ state element scope (detail : JobDetail), inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
-    (∃ child ∈ state.childrenOf program scope, child.header.id = element) → Laws.IL.JobAnchorable program element →
+    (∃ child ∈ state.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
+      host.declares element = true) → Laws.IL.JobAnchorable program element →
     inv (state.openSubscription (.job detail) element scope none false .job).1
 
 private theorem holding_mem {ctx : Ctx} {context : EvalContext} :
@@ -249,10 +251,11 @@ private theorem openJobs_keeps {inv src : State → Prop} {ctx : Ctx} (ops : Flo
       cases next
       obtain ⟨declared, bare⟩ := Bool.and_eq_true_iff.mp checked
       obtain ⟨child, member, named⟩ := List.any_eq_true.mp declared
+      obtain ⟨host, found, named⟩ := (Option.any_eq_true _ _).mp named
       have kept := openSubscription_scopes state (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope none
         false .job
       have opens := ops.openJob state job.1 scope { phase := job.2, dueMs := state.logicalTimeMs } holds stands
-        ⟨child, member, beq_iff_eq.mp named⟩ bare
+        ⟨child, member, host, found, named⟩ bare
       have rest := openJobs_keeps ops scope rest _ after opens (kept.1 ▸ stands) ran
       exact ⟨rest.1, rest.2.1.trans kept.1, rest.2.2.trans kept.2⟩
     · cases next

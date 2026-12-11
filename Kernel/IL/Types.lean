@@ -785,14 +785,23 @@ completion included, a looping one's on its Multi-Instance body's completion, wh
 (`BpmnParse.java:2412-2426`); and any intermediate or End Event's, whose job CIB creates at the same operations as an
 Activity's (`PvmAtomicOperationTransitionCreateScope.java:28-31`,
 `PvmAtomicOperationTransitionNotifyListenerTake.java:27-28`, `PvmAtomicOperationActivityEnd.java:42`), on the Event's
-own job counter. A start Event, a boundary and a Gateway stand none. -/
+own job counter; and any Gateway's, whose `asyncBefore` job CIB creates per arriving execution, the join running in the
+job, and its `asyncAfter` jobs one per transition it takes (`PvmAtomicOperationTransitionDestroyScope.java:96-135`).
+A start Event stands none; a boundary is no element (`Feature.Flow.leavesByJobs`). -/
 def Element.jobBefore (element : Element) : Bool :=
   (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore) ||
-    element.event?.any fun (_, payload) => payload.envelope.asyncBefore
+    (element.event?.any fun (_, payload) => payload.envelope.asyncBefore) ||
+    element.gateway?.any fun (_, payload) => payload.envelope.asyncBefore
 def Element.jobAfter (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.envelope.asyncAfter) ||
     (element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.asyncAfter) ||
-    element.event?.any fun (_, payload) => payload.envelope.asyncAfter
+    (element.event?.any fun (_, payload) => payload.envelope.asyncAfter) ||
+    element.gateway?.any fun (_, payload) => payload.envelope.asyncAfter
+
+/-- Whether `id` is the element itself or one of its boundaries: what may number a job in the scope occurrence the
+element is a child of (`Feature.Flow.openJob`), since a boundary leaves in its host's scope occurrence. -/
+def Element.declares (element : Element) (id : ElementId) : Bool :=
+  element.header.id == id || element.envelope?.any (·.boundaries.any (·.id == id))
 
 /-- Whether `element` waits for an input before it completes, so a token that reaches it stops in its closure: a User,
 Service or Receive Task, a Script or Business Rule Task whose result an external worker delivers, or a catching Event.
@@ -903,6 +912,14 @@ def sourceType? (program : Program) (id : ElementId) : Option String :=
 def boundary? (program : Program) (id : ElementId) : Option (Element × Boundary) :=
   program.elements.findSome? fun element =>
     (element.envelope?.bind fun envelope => envelope.boundaries.find? (·.id == id)).map (element, ·)
+
+/-- The outgoing flows of an element or a boundary, a boundary's own and never its host's: what an asynchronous
+continuation's job of either leaves by (`Feature.Subscriptions.fireJob`). `none` for an identifier the program declares
+neither. -/
+def outgoing? (program : Program) (id : ElementId) : Option (List FlowId) :=
+  match program.element? id with
+  | some element => some element.outgoing
+  | none => (program.boundary? id).map (·.2.outgoing)
 
 /-- The identifier publication and addressing show for an element or boundary: the one its author wrote. -/
 def publicId (program : Program) (id : ElementId) : ElementId :=

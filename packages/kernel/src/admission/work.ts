@@ -51,6 +51,7 @@ import {
   elementIncoming,
   BranchSchedule,
   type Element,
+  type ElementId,
   type Priorities,
   multiInstanceCounterNames,
   candidateSplit,
@@ -62,6 +63,7 @@ import {
   ImplementationKeys,
   CalledBusinessKey,
   type ActivityPayload,
+  type Boundary,
   type Bounds,
   type DeclaredImplementation,
   type CallBinding,
@@ -269,19 +271,22 @@ function holdsScope(element: Element, envelope: Envelope): boolean {
 }
 
 /**
- * Lean's `EventSite`: what `deferredPosition` reads of an intermediate or End Event's site beyond the element, which
- * `admission-registry.ts` fills from the other admissions, as no admission module imports another: whether an
- * Event-Based Gateway arms the Event (`eventBasedTarget`), whether it throws what only an End throws, an Error, a
- * Terminate or a Cancel (`endOnly`, `Thrown.endOnly`), and whether it throws compensation, a Compensation throw or a
- * Cancel End (`compensates`, `Thrown.compensates`). Every other element's site is `noEventSite`.
+ * Lean's `EventSite`: what `deferredPosition` reads of an element's site beyond the element, which `admission-registry.ts`
+ * fills from the other admissions, as no admission module imports another: of an intermediate or End Event, whether an
+ * Event-Based Gateway arms it (`eventBasedTarget`), whether it throws what only an End throws, an Error, a Terminate or a
+ * Cancel (`endOnly`, `Thrown.endOnly`), and whether it throws compensation, a Compensation throw or a Cancel End
+ * (`compensates`, `Thrown.compensates`); of an Activity or Scope, its compensation boundaries (`compensationBoundaries`,
+ * `compensates` in `admission/subscriptions.ts`), whose `asyncAfter` no job stands for. Every other element's site is
+ * `noEventSite`.
  */
 export interface EventSite {
   readonly eventBasedTarget: boolean;
   readonly endOnly: boolean;
   readonly compensates: boolean;
+  readonly compensationBoundaries: readonly ElementId[];
 }
 
-export const noEventSite: EventSite = { eventBasedTarget: false, endOnly: false, compensates: false };
+export const noEventSite: EventSite = { eventBasedTarget: false, endOnly: false, compensates: false, compensationBoundaries: [] };
 
 /**
  * Lean's `eventHoldsScope`: whether CIB parses the intermediate or End Event as a scope execution of its own, as
@@ -309,12 +314,26 @@ function eventHoldsScope(site: EventSite, element: Element, payload: EventPayloa
  *
  * An intermediate or End Event's marks each stand a job on the Event's job counter (`elementJobBefore`,
  * `elementJobAfter`), so its arms (`eventPosition`) are the positions those jobs cannot stand at or CIB reads otherwise.
+ *
+ * A boundary's marks are its host's positions (`boundaryPosition`), read first. A Gateway's marks each stand a job on the
+ * Gateway's own job counter (R-36): its `asyncBefore` one per arrival, which runs the Gateway, a join's arrival included,
+ * whose reach reads the waiting job as standing at the join (`positionFlows` in `feature/flow/reach.ts`); its
+ * `asyncAfter` one per flow it takes. CIB keeps no Gateway but the Event-Based one as a scope (`BpmnParse.java:2099`),
+ * whose `asyncAfter` is refused before (`gateway.eventBased.asyncAfter`), and numbers a Parallel or Inclusive split's and
+ * a Parallel join's jobs in the flows' order (probes of 2026-12-11, cited at Lean's), so its one arm is the `asyncBefore`
+ * of a Gateway no flow arrives at (`implicitStart`), as an Event's.
  */
 function deferredPosition(inPlace: boolean, site: EventSite, element: Element): string | null {
   const envelope = elementEnvelope(element);
   if (envelope === null) {
     const event = elementEvent(element);
-    return event === null ? null : eventPosition(site, element, event[1]);
+    if (event !== null) return eventPosition(site, element, event[1]);
+    // A Gateway's marks, or none: a start Event's are refused before (`job.asynchronous.start`).
+    return elementJobBefore(element) && elementBeginsImplicitly(element) ? "job.asynchronous.implicitStart" : null;
+  }
+  for (const boundary of envelope.boundaries) {
+    const code = boundaryPosition(site, boundary);
+    if (code !== null) return code;
   }
   const loop = envelope.multiInstance;
   const after = envelope.asyncAfter || (loop?.asyncAfter ?? false);
@@ -339,6 +358,24 @@ function deferredPosition(inPlace: boolean, site: EventSite, element: Element): 
   if (after && !elementJobAfter(element)) return "job.asynchronous.noOutflow";
   if (after && elementOutgoing(element).length === 0 && holdsScope(element, envelope)) return "job.asynchronous.noOutflowScope";
   if (unstood && !hostWaits) return "job.asynchronous.effectHost";
+  return null;
+}
+
+/**
+ * Lean's `boundaryPosition`: the position of a boundary's mark no job stands for (R-36, R-37), under every profile, as
+ * the standards profile reads the marks as the same extension jobs (CIB-EXT-0027): its `asyncBefore` (`boundary`), whose
+ * job CIB stands after the firing's interruption or concurrent execution, where no flow arrival places it, until R-37's
+ * flowless entry job; and a compensation boundary's `asyncAfter` (`compensationBoundary`), whose mark is inert in CIB,
+ * inferred: CIB parses the boundary with no behaviour (`BpmnParse.java:1748-1759`) and runs its handler through its
+ * association (`:870-879`). Any other boundary's `asyncAfter` stands a job per flow it leaves by on the boundary's own
+ * job counter, or with no outgoing flow its `finish` job, as CIB keeps no boundary as a scope (`BpmnParse.java:3280-3302`),
+ * so its jobs number in the flows' order (probes of 2026-12-11, cited at Lean's).
+ */
+function boundaryPosition(site: EventSite, boundary: Boundary): string | null {
+  if (boundary.envelope.asyncBefore) return "job.asynchronous.boundary";
+  if (boundary.envelope.asyncAfter && site.compensationBoundaries.includes(boundary.id)) {
+    return "job.asynchronous.compensationBoundary";
+  }
   return null;
 }
 
@@ -384,7 +421,7 @@ function eventPosition(site: EventSite, element: Element, payload: EventPayload)
  * (`:4829`); then
  * the job settings in `jobs`' order, a retry cycle refused where `admits` does not read it; then an asynchronous
  * continuation, refused as `asynchronous` names it for the element's position (`job.asynchronous.<position>`), a
- * start's, a boundary's or a Gateway's, or, with `asynchronous` null, an intermediate or End Event's, which stands a job
+ * start's, or, with `asynchronous` null, an intermediate or End Event's, a boundary's or a Gateway's, which stands a job
  * and is left to `deferredPosition`, the one owner of a mark's position.
  */
 export function eventEnvelope(

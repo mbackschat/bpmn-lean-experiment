@@ -177,9 +177,11 @@ export interface Capabilities {
 
 /**
  * Lean's `jobDefinitions`: the job definitions of the root process, in document order and per element its `asyncBefore`
- * job, its `asyncAfter` job, then each Timer it declares, a boundary's under the boundary. Which positions stand jobs is
- * the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
- * its own deployed definition, and an Event Sub-Process's Timer start is published under the Event Sub-Process.
+ * job, its `asyncAfter` job, then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the
+ * boundary, as CIB parses a boundary's continuation before its definition (`BpmnParse.java:3281`). Whether a consumer
+ * compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is the profile's
+ * compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to its own deployed
+ * definition, and an Event Sub-Process's Timer start is published under the Event Sub-Process.
  */
 export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
   return program.elements.filter((element) => programProcessOf(program, elementHeader(element)) === null).flatMap((element) => {
@@ -200,8 +202,10 @@ export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
       ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore, subject)] : []),
       ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter, subject)] : []),
       ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
-      ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => timed(boundary.subscription))
-        .map((boundary) => job(boundary.id, JobDefinitionKind.Timer)),
+      ...(elementEnvelope(element)?.boundaries ?? []).flatMap((boundary) => [
+        ...(boundary.envelope.asyncAfter ? [job(boundary.id, JobDefinitionKind.AsyncAfter)] : []),
+        ...(timed(boundary.subscription) ? [job(boundary.id, JobDefinitionKind.Timer)] : []),
+      ]),
     ];
   });
 }

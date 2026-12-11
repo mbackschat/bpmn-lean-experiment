@@ -155,9 +155,9 @@ theorem flatMap_reach_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey
   | cons p rest ih =>
     simp only [List.map_cons, List.flatMap_cons, ih]
     congr 1
-    split <;> simp only [Laws.State.openItem_elementReach_def]
+    split <;> simp only [Laws.State.openItem_elementReach_def, Laws.State.openItem_positionElement_def]
 
-/-- Changing an open item's kind keeps its scope occurrence, element and passivity, so its position. -/
+/-- Changing an open item's kind keeps its scope occurrence, element, attachment and passivity, so its position. -/
 theorem rekindItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (id : ItemKey) (kind : OpenKind) :
     ReachCounted (s.rekindItem id kind) := by
   refine counted.shift [] [] (by rw [rekindItem_map keyed]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_

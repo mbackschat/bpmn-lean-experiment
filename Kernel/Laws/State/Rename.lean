@@ -1153,6 +1153,9 @@ theorem renameScopeOccurrence_id (r : Issue → Issue) (scope : ScopeOccurrence)
 theorem renameId_scope (r : Issue → Issue) (id : OccurrenceId) : (renameId r id).scope = renameScope r id.scope := by
   unfold renameId; rfl
 
+theorem renameId_element (r : Issue → Issue) (id : OccurrenceId) : (renameId r id).element = id.element := by
+  unfold renameId; rfl
+
 /-- The covering keys move each family at the entries the commit finds. -/
 theorem RenameCovers.moved {r p : Issue → Issue} {c : Continuation → Continuation} {s : State}
     (covers : RenameCovers r p c s) :

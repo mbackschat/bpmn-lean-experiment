@@ -687,6 +687,21 @@ theorem afterFiring_cases (state : State) (item : OpenItem) : Feature.Subscripti
   repeat' split
   all_goals first | exact .inl rfl | exact .inr (.inl rfl) | exact .inr (.inr ⟨_, rfl⟩)
 
+/-- A flow the element or boundary `id` leaves by (`Program.outgoing?`), what a job's `after` phase names, is one it
+lists. -/
+private theorem outgoing?_lists {program : Program} {id : ElementId} {flow : FlowId}
+    (listed : (program.outgoing? id).any (·.contains flow) = true) : Laws.Flow.Lists program id flow := by
+  cases found : program.outgoing? id with
+  | none => rw [found] at listed; cases listed
+  | some flows =>
+    rw [found] at listed
+    have leaves : flow ∈ flows := by simpa using listed
+    rcases Laws.IL.outgoing?_some found with ⟨element, located, rfl⟩ | ⟨host, boundary, bounded, rfl⟩
+    · exact .inl ⟨element, located, .inl leaves⟩
+    · obtain ⟨member, envelope, held⟩ := Laws.IL.boundary?_declared bounded
+      obtain ⟨has, inside, named⟩ := held
+      exact .inr ⟨host, member, envelope, has, boundary, inside, named, leaves⟩
+
 /-- `Hooks.trigger` keeps `inv` for an item that is open. -/
 theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
     {hooks : Feature.Subscriptions.SubscriptionsHooks} {item : OpenItem} {fired : Fired} {state after : State}
@@ -710,11 +725,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         refine ops.closeComplete _ _ _ _ holds member fun _ same chosen inside => ?_
         cases same
         rcases List.mem_singleton.mp inside with rfl
-        cases found : ctx.program.element? item.element with
-        | none => rw [found] at listed; cases listed
-        | some element =>
-          rw [found] at listed
-          exact .inl ⟨element, found, .inl (List.contains_iff_mem.mp listed)⟩
+        exact outgoing?_lists listed
       · cases ran
     · rename_i incoming _
       split at ran

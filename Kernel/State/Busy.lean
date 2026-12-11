@@ -171,9 +171,17 @@ def OpenItem.busy (item : OpenItem) : List ScopeOccurrenceId := if item.passive 
 /-- The scope occurrence an occurrence keeps busy once begun (`State.busyScopes`). -/
 def Occurrence.busy (occurrence : Occurrence) : List ScopeOccurrenceId := if occurrence.begun then [occurrence.scope] else []
 
-/-- A non-passive open item is a position of its element in its scope occurrence (`State.reachIn`). -/
+/-- Where an open item stands as a position (`OpenItem.elementReach`): an attached item, a boundary's or an Event-Based
+Gateway arm's subscription, at its host's element, as CIB keeps a boundary's subscription on an event-scope execution no
+join reads and an arm's on the gateway's execution (R-36); any other at its own element. So the one item at a boundary's
+key is the boundary's `asyncAfter` job (`Feature.Flow.positionFlows`). -/
+def OpenItem.positionElement (item : OpenItem) : ElementId :=
+  (item.attachedTo.map (·.element)).getD item.element
+
+/-- A non-passive open item is a position of its element in its scope occurrence (`State.reachIn`), an attached one of
+its host's (`OpenItem.positionElement`). -/
 def OpenItem.elementReach (item : OpenItem) : List (ScopeOccurrenceId × ReachKey) :=
-  if item.passive then [] else [(item.scope, .element item.element)]
+  if item.passive then [] else [(item.scope, .element item.positionElement)]
 
 /-- A child scope occurrence with an element is a position of that element in its parent (`State.reachIn`). -/
 def ScopeOccurrence.elementReach (scope : ScopeOccurrence) : List (ScopeOccurrenceId × ReachKey) :=

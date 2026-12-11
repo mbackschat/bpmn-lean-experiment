@@ -176,6 +176,13 @@ abbrev renamedItem (r : Issue → Issue) (item : OpenItem) : OpenItem :=
   { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
               attachedTo := item.attachedTo.map (renameId r) }
 
+/-- A commit keeps where an item stands as a position: renaming moves an attached item's host occurrence, never its
+element. -/
+theorem renamedItem_positionElement (r : Issue → Issue) (item : OpenItem) :
+    (renamedItem r item).positionElement = item.positionElement := by
+  simp only [Laws.State.openItem_positionElement_def]
+  cases item.attachedTo <;> simp [renameId_element]
+
 /-- An item a commit leaves is an item of the settled state, renamed. -/
 theorem compact_item (ran : compactSpec schedule start log s = .ok t) {item : OpenItem} (member : item ∈ itemList t.openItems) :
     ∃ old ∈ itemList s.openItems, item = renamedItem (commitRenaming schedule start log s) old := by

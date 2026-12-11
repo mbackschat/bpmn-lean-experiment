@@ -90,11 +90,24 @@ least as much (`Laws.Flow.reaches_mono`). -/
 def reaches (ctx : Ctx) (gateway : ElementId) (targets start : List FlowId) : Bool :=
   reachSearch ctx gateway targets [] start
 
-/-- The flows a position of key `key` continues on: a flow its own, an element its successors, and a parked arrival
-its flow target's successors, none when that is `gateway`, the join whose reach is asked. -/
+/-- The flows a position held at `id` continues on: at `gateway` itself, the join whose reach is asked, the join's own
+incoming flows, as CIB reads an execution standing at the join as one that can reach it (`isReachable` of an activity
+and itself, `InclusiveGatewayActivityBehavior.java:141-143`), which only a job at the join is, its `asyncBefore` job
+waiting with the arrival or its `asyncAfter` job (R-36); at any other element its successors; at a boundary, which only
+the boundary's `asyncAfter` job holds (`OpenItem.positionElement`), the boundary's own flows, from which CIB's job
+execution continues (`canReachActivity`, `:132-138`). -/
+def positionFlows (ctx : Ctx) (gateway id : ElementId) : List FlowId :=
+  if id == gateway then ((ctx.program.element? gateway).map (·.incoming)).getD []
+  else
+    match ctx.program.element? id with
+    | some element => successors ctx element
+    | none => ((ctx.program.boundary? id).map (·.2.outgoing)).getD []
+
+/-- The flows a position of key `key` continues on: a flow its own, an element or boundary as `positionFlows` reads it,
+and a parked arrival its flow target's successors, none when that is `gateway`, the join whose reach is asked. -/
 def reachFlows (ctx : Ctx) (gateway : ElementId) : ReachKey → List FlowId
   | .flow sequenceFlow => [sequenceFlow]
-  | .element element => ((ctx.program.element? element).map (successors ctx)).getD []
+  | .element element => positionFlows ctx gateway element
   | .parked sequenceFlow => reachNext ctx gateway sequenceFlow
 
 /-- The flows from which the remaining work of scope occurrence `scope` continues, excluding the tokens parked at
@@ -102,8 +115,8 @@ def reachFlows (ctx : Ctx) (gateway : ElementId) : ReachKey → List FlowId
 held occurrences and the compensation runs' resumes, by the flows each continues on. Read off the reach indexes
 (`State.reachIn` and `Compensations.resumes`, DC21), so one read costs the scope occurrence's distinct position keys,
 not its positions; as a set, the flows of every position of `scope` (`Laws.Flow.Reach.positions_mem`). A passive item keeps nothing alive and is no
-position; a boundary item is no element, and its host's position covers the boundary's flows as far as `leaving`
-follows them. -/
+position; an attached item, a boundary's or an Event-Based Gateway arm's subscription, is a position of its host
+(`OpenItem.positionElement`), which covers a boundary's flows as far as `leaving` follows them. -/
 def positions (ctx : Ctx) (state : State) (gateway : ElementId) (scope : ScopeOccurrenceId) : List FlowId :=
   ((state.reachIn.getD scope ∅).keys ++ (state.slots.compensation.resumes.getD scope ∅).keys).flatMap (reachFlows ctx gateway)
 

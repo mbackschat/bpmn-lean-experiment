@@ -106,8 +106,16 @@ theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : Fr
   openJob s element scope detail holds stands declared anchorable :=
     ⟨ops.openJob s element scope detail holds.1 stands declared anchorable,
       side.openJob occurs holds.1 holds.2 _ element scope none false
-        (by obtain ⟨entry, inside, named⟩ := stands; exact ⟨entry, inside, named⟩) anchorable
-        ⟨element, .inl rfl, .inl (.inr (.inr (.inl ⟨stands, declared⟩)))⟩⟩
+        (by obtain ⟨entry, inside, named⟩ := stands; exact ⟨entry, inside, named⟩) anchorable (by
+          obtain ⟨child, member, hosted⟩ := declared
+          obtain ⟨host, found, declares⟩ := hosted
+          have same := Laws.IL.element?_header found
+          -- A boundary is anchored by its host, the scope occurrence's child, through the host's envelope.
+          rcases Laws.IL.declares_eq_true.mp declares with named | ⟨envelope, has, within⟩
+          · exact ⟨element, .inl rfl, .inl (.inr (.inr (.inl ⟨stands, child, member, same.symm.trans named⟩)))⟩
+          · obtain ⟨boundary, inside, named⟩ := within
+            exact ⟨child.header.id, .inr (.inr (.inr (.inl ⟨host, envelope, found, has, boundary, inside, named⟩))),
+              .inl (.inr (.inr (.inl ⟨stands, child, member, rfl⟩)))⟩)⟩
 
 theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Flow.JoinOps program (WellFormed program) Laws.State.Settled) :

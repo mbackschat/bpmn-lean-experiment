@@ -216,29 +216,30 @@ theorem reaches_duplicate {ctx : Ctx} {gateway : ElementId} {targets : List Flow
 
 end Reach
 
-/-- The flows a suspended occurrence leaves on once its wait ends. -/
-def suspendedFlows (ctx : Ctx) (waiting : Suspended) : List FlowId :=
+/-- The flows a suspended occurrence leaves on once its wait ends, read as the join `gateway` reads a position at its
+element (`positionFlows`). -/
+def suspendedFlows (ctx : Ctx) (gateway : ElementId) (waiting : Suspended) : List FlowId :=
   match waiting.leave with
-  | .outgoing => ((ctx.program.element? waiting.element).map (successors ctx)).getD []
+  | .outgoing => positionFlows ctx gateway waiting.element
   | .flows selected => selected
   | .raised => []
 
 /-- The flows from which the remaining work of scope occurrence `scope` continues, by a scan of every position:
-queued tokens, the elements of open items and child scope occurrences, tokens parked at joins other than `gateway`, and
-the suspended occurrences of the slots (`Laws.State.suspendedOf`), by the flows each leaves on. What
-`Feature.Flow.positions` reads off the reach indexes, as a set (`positions_mem`). -/
+queued tokens, the elements of open items (an attached item's host, `OpenItem.positionElement`) and child scope
+occurrences, tokens parked at joins other than `gateway`, and the suspended occurrences of the slots
+(`Laws.State.suspendedOf`), by the flows each leaves on, a position at an element as the join reads it
+(`positionFlows`). What `Feature.Flow.positions` reads off the reach indexes, as a set (`positions_mem`). -/
 def positionsScan (ctx : Ctx) (state : State) (gateway : ElementId) (scope : ScopeOccurrenceId) : List FlowId :=
   let program := ctx.program
-  let continuing (element : ElementId) := ((program.element? element).map (successors ctx)).getD []
   let queued := (state.tokensOf scope).filterMap (·.arrivalFlow?)
   let items := ((itemList state.openItems).filter fun item => item.scope == scope && !item.passive)
-    |>.flatMap (continuing ·.element)
+    |>.flatMap (positionFlows ctx gateway ·.positionElement)
   let children := (state.scopes.filter (·.parent == some scope)).flatMap fun child =>
-    (child.element.map continuing).getD []
+    (child.element.map (positionFlows ctx gateway)).getD []
   let parked := (state.slots.parked.filter fun waiting =>
       waiting.occurrence.scope == scope && program.target? waiting.flow != some gateway).flatMap fun waiting =>
-    ((program.target? waiting.flow).map continuing).getD []
-  let suspended := ((suspendedOf state.slots).filter (·.scope == scope)).flatMap (suspendedFlows ctx)
+    ((program.target? waiting.flow).map fun element => ((program.element? element).map (successors ctx)).getD []).getD []
+  let suspended := ((suspendedOf state.slots).filter (·.scope == scope)).flatMap (suspendedFlows ctx gateway)
   queued ++ items ++ children ++ parked ++ suspended
 
 /-- The queued tokens' arrival flows are the flow keys of their positions. -/
@@ -271,14 +272,14 @@ theorem queued_reach {ctx : Ctx} {s : State} (indexed : TokensIndexed s) {gatewa
 /-- The non-passive open items' continuations are their element keys'. -/
 theorem items_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} :
     flow ∈ ((itemList s.openItems).filter fun item => item.scope == scope && !item.passive).flatMap
-        (fun item => ((ctx.program.element? item.element).map (successors ctx)).getD []) ↔
+        (fun item => positionFlows ctx gateway item.positionElement) ↔
       ∃ key, (scope, key) ∈ (itemList s.openItems).flatMap OpenItem.elementReach ∧ flow ∈ reachFlows ctx gateway key := by
   constructor
   · intro held
     obtain ⟨item, kept, leaves⟩ := List.mem_flatMap.mp held
     obtain ⟨member, keep⟩ := List.mem_filter.mp kept
     have keep : item.scope = scope ∧ item.passive = false := by simpa using keep
-    exact ⟨.element item.element, List.mem_flatMap.mpr ⟨item, member, by simp [Laws.State.openItem_elementReach_def, keep.1, keep.2]⟩,
+    exact ⟨.element item.positionElement, List.mem_flatMap.mpr ⟨item, member, by simp [Laws.State.openItem_elementReach_def, keep.1, keep.2]⟩,
       by simpa [reachFlows] using leaves⟩
   · rintro ⟨key, entry, leaves⟩
     obtain ⟨item, member, keyed⟩ := List.mem_flatMap.mp entry
@@ -293,7 +294,7 @@ theorem items_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : Scope
 /-- The child scope occurrences' continuations are their element keys'. -/
 theorem children_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} :
     flow ∈ (s.scopes.filter (·.parent == some scope)).flatMap
-        (fun child => (child.element.map fun element => ((ctx.program.element? element).map (successors ctx)).getD []).getD []) ↔
+        (fun child => (child.element.map (positionFlows ctx gateway)).getD []) ↔
       ∃ key, (scope, key) ∈ s.scopes.flatMap ScopeOccurrence.elementReach ∧ flow ∈ reachFlows ctx gateway key := by
   constructor
   · intro held
@@ -348,7 +349,7 @@ theorem parked_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : Scop
 
 /-- A suspended occurrence of `scope` leaves on the flows of its positions' keys. -/
 theorem suspended_flows {ctx : Ctx} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} (waiting : Suspended) :
-    (waiting.scope = scope ∧ flow ∈ suspendedFlows ctx waiting) ↔
+    (waiting.scope = scope ∧ flow ∈ suspendedFlows ctx gateway waiting) ↔
       ∃ key, (scope, key) ∈ waiting.reach ∧ flow ∈ reachFlows ctx gateway key := by
   obtain ⟨element, here, leave⟩ := waiting
   cases leave with
@@ -368,7 +369,7 @@ theorem suspended_flows {ctx : Ctx} {gateway : ElementId} {scope : ScopeOccurren
 
 /-- The flows the suspended occurrences of `scope` among `waits` leave on are those of their positions' keys. -/
 theorem suspendedList_reach {ctx : Ctx} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} (waits : List Suspended) :
-    flow ∈ (waits.filter (·.scope == scope)).flatMap (suspendedFlows ctx) ↔
+    flow ∈ (waits.filter (·.scope == scope)).flatMap (suspendedFlows ctx gateway) ↔
       ∃ key, (scope, key) ∈ waits.flatMap Suspended.reach ∧ flow ∈ reachFlows ctx gateway key := by
   simp only [List.mem_flatMap, List.mem_filter, beq_iff_eq]
   constructor
@@ -381,7 +382,7 @@ theorem suspendedList_reach {ctx : Ctx} {gateway : ElementId} {scope : ScopeOccu
 
 /-- The suspended occurrences' continuations are the held occurrences' element keys' and the resumes' own. -/
 theorem suspended_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} :
-    flow ∈ ((suspendedOf s.slots).filter (·.scope == scope)).flatMap (suspendedFlows ctx) ↔
+    flow ∈ ((suspendedOf s.slots).filter (·.scope == scope)).flatMap (suspendedFlows ctx gateway) ↔
       (∃ key, (scope, key) ∈ s.slots.held.flatMap Held.reach ∧ flow ∈ reachFlows ctx gateway key) ∨
         ∃ key, (scope, key) ∈ resumeEntries s.slots.compensation.runMap ∧ flow ∈ reachFlows ctx gateway key := by
   have held : (s.slots.held.map fun held => ({ element := held.occurrence.element, scope := held.scope, leave := .outgoing } :
@@ -417,7 +418,7 @@ cover. -/
 theorem suspended_mem_positions {ctx : Ctx} {state : State} {gateway : ElementId} {scope : ScopeOccurrenceId}
     {waiting : Suspended} {flow : FlowId} (counted : ReachCounted state) (resumes : ResumesCounted state.slots.compensation)
     (indexed : TokensIndexed state) (mem : waiting ∈ suspendedOf state.slots) (here : waiting.scope = scope)
-    (leaves : flow ∈ suspendedFlows ctx waiting) : flow ∈ positions ctx state gateway scope := by
+    (leaves : flow ∈ suspendedFlows ctx gateway waiting) : flow ∈ positions ctx state gateway scope := by
   rw [positions_mem counted resumes indexed]
   unfold positionsScan
   simp only [List.mem_append, List.mem_flatMap, List.mem_filter]
@@ -429,7 +430,7 @@ join keeps waiting (CIB-INT-0016). -/
 theorem suspended_keeps_waiting {ctx : Ctx} {state : State} {gateway : ElementId} {scope : ScopeOccurrenceId}
     {waiting : Suspended} {flow target : FlowId} {empty : List FlowId} (counted : ReachCounted state)
     (resumes : ResumesCounted state.slots.compensation) (indexed : TokensIndexed state) (mem : waiting ∈ suspendedOf state.slots)
-    (here : waiting.scope = scope) (leaves : flow ∈ suspendedFlows ctx waiting) (path : ReachPath ctx gateway flow target)
+    (here : waiting.scope = scope) (leaves : flow ∈ suspendedFlows ctx gateway waiting) (path : ReachPath ctx gateway flow target)
     (isEmpty : target ∈ empty) : reaches ctx gateway empty (positions ctx state gateway scope) = true :=
   reaches_iff.mpr ⟨flow, suspended_mem_positions counted resumes indexed mem here leaves, target, isEmpty, path⟩
 
@@ -486,7 +487,8 @@ theorem positions_congr {ctx ctx' : Ctx} {s t : State} {gateway : ElementId} {sc
   rw [← agree.1, ← agree.2]
   congr 1
   funext key
-  cases key <;> simp only [Feature.Flow.reachFlows, reachNext_congr program, successors_congr program, program]
+  cases key <;> simp only [Feature.Flow.reachFlows, Feature.Flow.positionFlows, reachNext_congr program,
+    successors_congr program, program]
 
 
 end Kernel.Laws.Flow
