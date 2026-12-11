@@ -41,3 +41,15 @@ Models for R-03 of the [conformance risk register](../../../docs/kernel/CONFORMA
 | [finish-scope-external](finish-scope-external.bpmn) | [finish-scope-external](finish-scope-external.scenario.json) | An `asyncAfter` external Service Task with no outgoing flow (`:2556`). |
 | [finish-scope-call](finish-scope-call.bpmn) | [finish-scope-call](finish-scope-call.scenario.json) | An `asyncAfter` Call Activity with no outgoing flow (`:4004`). |
 | [finish-scope-timeout-listener](finish-scope-timeout-listener.bpmn) | [finish-scope-timeout-listener](finish-scope-timeout-listener.scenario.json) | An `asyncAfter` User Task with no outgoing flow and a timeout task listener (`:3105`), which the reader refuses (`source.containmentCardinality`: the listener's Timer is not retained). |
+| [finish-scope-body](finish-scope-body.bpmn) | [finish-scope-body](finish-scope-body.scenario.json) | A parallel Multi-Instance User Task whose body is `asyncAfter` with no outgoing flow (`:1811`), refused as the body is a CIB scope. |
+
+## Multi-Instance body `asyncAfter` jobs
+
+Models for R-02 of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md#verdicts): a looping User Task's own `asyncAfter` marks its Multi-Instance body, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`), so the body's completion leaves one job per flow it leaves by, whose run takes the flow. Each is answer-free for the hosted lane. The job's number on the element's job counter is CIB's only while no instance job stands at the element (R-01, R-04 not landed).
+
+| Model | Scenario | What it holds |
+|---|---|---|
+| [body-after-parallel](body-after-parallel.bpmn) | [body-after-parallel](body-after-parallel.scenario.json) | Two parallel instances of *Each*: the second's completion exhausts the body, which leaves its job on *Flow_Handled*, and the job's run ends the instance. |
+| [body-after-sequential](body-after-sequential.bpmn) | [body-after-sequential](body-after-sequential.scenario.json) | The same with sequential instances. |
+| [body-after-parallel-condition](body-after-parallel-condition.bpmn) | [body-after-parallel-condition](body-after-parallel-condition.scenario.json) | Two parallel instances whose completion condition holds after the first: the second instance is gone and the body's job waits. |
+| [body-after-sequential-condition](body-after-sequential-condition.bpmn) | [body-after-sequential-condition](body-after-sequential-condition.scenario.json) | The same with sequential instances: the second never begins. |

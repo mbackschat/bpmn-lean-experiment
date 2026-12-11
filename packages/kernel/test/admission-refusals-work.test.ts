@@ -90,6 +90,7 @@ const scopedNoOutflow: Array<[string, string, (program: Json) => Json, (program:
   ["a User Task with camunda:inputOutput parameters", (marked: boolean) => [unflowed(userWork(), { inputs: [mapping("x", literalValue({ kind: "string", value: "1" }))] })(marked)]],
   ["an external task", (marked: boolean) => [unflowed(externalWork())(marked)]],
   ["a Receive Task with a messageRef", (marked: boolean) => [unflowed(receiveWork({ messageRef: "M", name: text("M") }))(marked)]],
+  ["a Multi-Instance body", (marked: boolean) => [unflowed(userWork(), { multiInstance: loop() })(marked)]],
 ] as Array<[string, (marked: boolean) => Json[]]>).map(([what, elements]) => [
   "job.asynchronous.noOutflowScope", `${what} with no outgoing flow marked asyncAfter`, childOf(...elements(true)), childOf(...elements(false)),
 ]);
@@ -107,7 +108,6 @@ const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) =
     loopingTask({ asyncBefore: true })],
   ["job.asynchronous.multiInstanceInstance", "a loop whose User Task instances are marked asyncBefore",
     loopingTask({}, { asyncBefore: true }), loopingTask({})],
-  ["job.asynchronous.multiInstanceAfter", "a looping Task whose body is marked asyncAfter", loopingTask({ asyncAfter: true }), loopingTask({})],
   ["job.asynchronous.multiInstanceAfter", "a loop whose instances are marked asyncAfter", loopingTask({}, { asyncAfter: true }), loopingTask({})],
   ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncBefore", markedEventSubProcess({ asyncBefore: true }),
     markedEventSubProcess({})],
@@ -930,4 +930,9 @@ test("an asyncAfter with no outgoing flow on an element CIB keeps no scope of is
     assert.equal(refusalOf(marked(base())), null, JSON.stringify(work));
     assert.equal(refusalOf(depthFirst(marked)(base())), null, JSON.stringify(work));
   }
+});
+
+test("a looping Task whose body is marked asyncAfter with an outgoing flow is admitted under both schedules: its body stands the job", () => {
+  assert.equal(refusalOf(loopingTask({ asyncAfter: true })(base())), null);
+  assert.equal(refusalOf(depthFirst(loopingTask({ asyncAfter: true }))(base())), null);
 });

@@ -225,11 +225,15 @@ def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (job : Eleme
 element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhase.after`), or, where the element has no
 outgoing flow, one `JobPhase.finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an element that stands
 its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhase.before`), and every other flow a token. A
-job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. A
-compensation handler stands no `asyncAfter` job: CIB ends it without asking its marks (CIB-LIM-0042). -/
+job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. The
+occurrence that leaves is a looping element's Multi-Instance body, which its marks stand at, and any other element's
+own. A compensation handler stands no `asyncAfter` job: CIB ends it without asking its marks (CIB-LIM-0042). -/
 def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state : State) : Outcome := do
   let element := ctx.program.element? occurrence.element
-  if occurrence.role.isElement && element.any (fun found => found.jobAfter && !found.isCompensationActivity) then
+  let leaves (found : Element) : Bool :=
+    found.jobAfter && !found.isCompensationActivity &&
+      if found.bodyStanding then occurrence.role.isBody else occurrence.role.isElement
+  if element.any leaves then
     let phases := if flows.isEmpty && element.any (·.outgoing.isEmpty) then [JobPhase.finish] else flows.map .after
     (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope) state
   else

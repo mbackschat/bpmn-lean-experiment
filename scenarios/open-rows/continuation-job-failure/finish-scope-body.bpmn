@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ContinuationFinishScopeBody"
+  targetNamespace="urn:bpmn-lean:scenarios:continuation-job-failure:finish-scope-body">
+  <bpmn:process id="Process_ContinuationFinishScopeBody" isExecutable="true">
+    <bpmn:startEvent id="Started" />
+    <bpmn:sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Each" />
+    <bpmn:userTask id="Each" name="Handle one item" camunda:asyncAfter="true">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality>2</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+  </bpmn:process>
+</bpmn:definitions>

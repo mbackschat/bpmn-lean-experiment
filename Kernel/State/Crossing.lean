@@ -47,7 +47,8 @@ def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
       if element.isCompensationActivity then .none else
       match key.role, envelope.multiInstance with
       | .multiInstanceBody, some _ =>
-        { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty), after := envelope.asyncAfter }
+        { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
+          after := envelope.asyncAfter && !element.jobAfter }
       -- Only a looping element has a body; a body key naming another names no mark.
       | .multiInstanceBody, none => .none
       | .element, some loop => { before := loop.asyncBefore, after := loop.asyncAfter }

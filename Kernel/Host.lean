@@ -99,9 +99,9 @@ def jobDefinitions (program : Program) : List JobDefinitionKey :=
     let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList ++
       (element.scope?.bind fun (_, scope) => scope.kind.start?).toList
     -- A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
-    let before := if element.bodyStanding then JobSubject.multiInstanceBody else .element
-    (if element.jobBefore then [job element.header.id .asyncBefore before] else []) ++
-      (if element.jobAfter then [job element.header.id .asyncAfter] else []) ++
+    let subject := if element.bodyStanding then JobSubject.multiInstanceBody else .element
+    (if element.jobBefore then [job element.header.id .asyncBefore subject] else []) ++
+      (if element.jobAfter then [job element.header.id .asyncAfter subject] else []) ++
       ((own.filter timed).map fun _ => job element.header.id .timer) ++
       (((element.envelope?.map (·.boundaries)).getD []).filter (timed ·.subscription) |>.map fun boundary =>
         job boundary.id .timer)

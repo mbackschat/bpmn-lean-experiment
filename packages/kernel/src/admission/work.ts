@@ -253,7 +253,8 @@ export function deferredContinuation(schedule: BranchSchedule, element: Element)
  * element carrying `camunda:inputOutput` parameters (`:4814`, which CIB reads by the element's presence, so an empty one,
  * which the IL does not carry and which holds nothing, passes); and the work kinds `Traits.scope` names (`:2360`,
  * `:2556`, `:2755`, `:4004`). The remaining activity sites are refused by the reader: a User Task's timeout task listener
- * (`:3105`, `reader.unknownExtension`) and a property declaration (`:4247`, `reader.unknownProperty`).
+ * (`:3105`, `source.containmentCardinality`, its Timer not retained) and a property declaration (`:4247`,
+ * `reader.unknownProperty`).
  */
 function holdsScope(element: Element, envelope: Envelope): boolean {
   const [inputs, outputs] = elementParameters(element);
@@ -267,12 +268,12 @@ function holdsScope(element: Element, envelope: Envelope): boolean {
  * `state/crossing.ts`), except, where `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the
  * job (`elementEffectHost`), and a compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a
  * Multi-Instance body's `asyncBefore` no job stands for, as where no flow arrives (`multiInstanceBody`); an instance's
- * `asyncBefore` (`multiInstanceInstance`); a body's or an instance's `asyncAfter`; a compensation handler's mark; an Event
+ * `asyncBefore` (`multiInstanceInstance`); an instance's `asyncAfter` (a body's own stands its jobs, R-02); a compensation handler's mark; an Event
  * Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` no job stands for, which
  * no admitted position reaches since every other `asyncAfter` stands a job, kept as the premise `marks` needs; an
  * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`), whose `finish` job's run would
  * destroy state the kernel does not hold; any other `asyncBefore` no job stands for, an effect host's. A looping
- * handler's marks stay refused by the loop's arms, as CIB's are untraced there.
+ * handler is refused whole before (`compensation.handlerMultiInstance`), as CIB's marks are untraced there.
  */
 function deferredPosition(inPlace: boolean, element: Element): string | null {
   const envelope = elementEnvelope(element);
@@ -288,7 +289,8 @@ function deferredPosition(inPlace: boolean, element: Element): string | null {
   const eventSubProcess = scope !== null && scopeKindStart(scope[1].kind) !== null;
   if (loop !== null && unstood) return "job.asynchronous.multiInstanceBody";
   if ((loop?.asyncBefore ?? false) && !hostWaits) return "job.asynchronous.multiInstanceInstance";
-  if (loop !== null && after) return "job.asynchronous.multiInstanceAfter";
+  // A body's own `asyncAfter` stands its jobs (`elementJobAfter`).
+  if (loop?.asyncAfter ?? false) return "job.asynchronous.multiInstanceAfter";
   if (handler && inPlace) return null;
   if (handler && (standing || after)) return "job.asynchronous.compensationHandler";
   if (eventSubProcess && (envelope.asyncBefore || after)) return "job.asynchronous.eventSubProcess";

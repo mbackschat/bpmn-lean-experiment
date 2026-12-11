@@ -31,6 +31,7 @@ import {
   ValueTag,
   assertNever,
   elementEnvelope,
+  elementBodyStanding,
   elementHeader,
   elementIsCompensationActivity,
   elementJobAfter,
@@ -80,6 +81,7 @@ import {
   childrenOf,
   openSubscription,
   type JobPhase,
+  activationRoleIsBody,
   activationRoleIsElement,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, ctxRerunsOutputs, evalContext, type Ctx } from "../hooks.js";
@@ -233,12 +235,13 @@ function openJobs(ctx: Ctx, scope: ScopeOccurrenceId, state: State, jobs: readon
  * the element has no outgoing flow, one `JobPhaseTag.Finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an
  * element that stands its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhaseTag.Before`), and every
  * other flow a token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it
- * stood for. A compensation handler stands no `asyncAfter` job: CIB ends it without asking its marks (CIB-LIM-0042).
+ * stood for. The occurrence that leaves is a looping element's Multi-Instance body, which its marks stand at, and any other
+ * element's own. A compensation handler stands no `asyncAfter` job: CIB ends it without asking its marks (CIB-LIM-0042).
  */
 function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], state: State): Outcome {
   const element = programElement(ctx.program, occurrence.element);
-  if (activationRoleIsElement(occurrence.role) && element !== null && elementJobAfter(element) &&
-    !elementIsCompensationActivity(element)) {
+  if (element !== null && elementJobAfter(element) && !elementIsCompensationActivity(element) &&
+    (elementBodyStanding(element) ? activationRoleIsBody(occurrence.role) : activationRoleIsElement(occurrence.role))) {
     const phases: JobPhase[] = flows.length === 0 && elementOutgoing(element).length === 0
       ? [{ tag: JobPhaseTag.Finish }]
       : flows.map((flow) => ({ tag: JobPhaseTag.After, flow }));

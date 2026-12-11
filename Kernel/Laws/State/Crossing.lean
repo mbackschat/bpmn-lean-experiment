@@ -22,29 +22,27 @@ namespace Kernel.Laws.State
 open Kernel
 
 /-- **cross-cone premise (guard 15).** No element of `program` carries an `asyncBefore` or `asyncAfter` mark no job stands
-for, in the terms `marks` reads: a looping element's `asyncAfter` and its loop's marks are unset, and an element's
-`asyncBefore` has its job (`Element.jobBefore`, its body's for a looping element) and an incoming flow, its `asyncAfter`
-its jobs (`Element.jobAfter`) and an outgoing flow. `Laws.AdmissionRegistry.unmarked_of_admit` discharges it for every
+for, in the terms `marks` reads: its loop's marks are unset, and an element's `asyncBefore` has its job
+(`Element.jobBefore`, its body's for a looping element) and an incoming flow, its `asyncAfter` its jobs
+(`Element.jobAfter`, its body's for a looping element). `Laws.AdmissionRegistry.unmarked_of_admit` discharges it for every
 admitted `orderInvariant` program. -/
 @[expose] def Unmarked (program : Program) : Prop :=
   ∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
     element.envelope? = some envelope →
-    (envelope.multiInstance.isSome → envelope.asyncAfter = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
     (envelope.asyncAfter && !element.jobAfter) = false
 
 /-- **The crossed-mark premise of every profile.** Every element of `program` other than a compensation handler, whose
 marks `boundaryMarks` reads as none, carries no mark no job stands for but an effect host's `asyncBefore`
-(`Element.effectHost`), its own or its loop's: a looping element's `asyncAfter` and its loop's are unset and its
-`asyncBefore` has its body's job and an incoming flow, a non-looping element's `asyncAfter` has its jobs and an
-outgoing flow, and an `asyncBefore` with neither, or a loop's, is an effect host's.
+(`Element.effectHost`), its own or its loop's: its loop's `asyncAfter` is unset, a looping element's `asyncBefore` has
+its body's job and an incoming flow, an `asyncAfter` has its jobs (`Element.jobAfter`, its body's for a looping
+element), and an `asyncBefore` with neither, or a loop's, is an effect host's.
 `Laws.AdmissionRegistry.effectHostMarked_of_admit` discharges it for every admitted program. -/
 @[expose] def EffectHostMarked (program : Program) : Prop :=
   ∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
     element.envelope? = some envelope → element.isCompensationActivity = false →
-    (envelope.multiInstance.isSome →
-      (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧ envelope.asyncAfter = false) ∧
+    (envelope.multiInstance.isSome → (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧ (loop.asyncBefore = true → element.effectHost = true)) ∧
     ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
     (envelope.asyncAfter && !element.jobAfter) = false
@@ -79,7 +77,7 @@ theorem boundaryMarks_unmarked {program : Program} (unmarked : Unmarked program)
     split
     next => rfl
     next envelope enveloped =>
-      obtain ⟨body, instances, before, after⟩ := unmarked found enveloped
+      obtain ⟨instances, before, after⟩ := unmarked found enveloped
       split
       next => rfl
       next => split <;> simp_all [BoundaryMarks.none]

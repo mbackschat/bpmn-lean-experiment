@@ -124,7 +124,7 @@ skips a compensation boundary, refused here too, its compensation subscription's
 `camunda:inputOutput` parameters (`:4814`, which CIB reads by the element's presence, so an empty one, which the IL does
 not carry and which holds nothing, passes); and the work kinds `Traits.scope` names (`:2360`, `:2556`, `:2755`,
 `:4004`). The remaining activity sites are refused by the reader: a User Task's timeout task listener (`:3105`,
-`reader.unknownExtension`) and a property declaration (`:4247`, `reader.unknownProperty`). -/
+`source.containmentCardinality`, its Timer not retained) and a property declaration (`:4247`, `reader.unknownProperty`). -/
 def holdsScope (element : Element) (envelope : Envelope) : Bool :=
   envelope.multiInstance.isSome || element.scope?.isSome || !envelope.boundaries.isEmpty ||
     !(element.parameters.1.isEmpty && element.parameters.2.isEmpty) ||
@@ -134,12 +134,12 @@ def holdsScope (element : Element) (envelope : Envelope) : Bool :=
 `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the job (`Element.effectHost`), and a
 compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a Multi-Instance body's `asyncBefore` no
 job stands for, as where no flow arrives (`multiInstanceBody`); an instance's `asyncBefore` (`multiInstanceInstance`);
-a body's or an instance's `asyncAfter`; a compensation handler's mark; an Event Sub-Process's; the `asyncBefore` of an
+an instance's `asyncAfter` (a body's own stands its jobs, R-02); a compensation handler's mark; an Event Sub-Process's; the `asyncBefore` of an
 element its scope begins without a flow; an `asyncAfter` no job stands for, which no admitted position reaches since every
 other `asyncAfter` stands a job, kept as the premise `marks` needs; an `asyncAfter` with no outgoing flow on an element
 CIB keeps as a scope (`holdsScope`), whose `finish` job's run would destroy state the kernel does not hold; any other
-`asyncBefore` no job stands for, an effect host's. A looping handler's marks stay refused by the loop's arms, as CIB's
-are untraced there. -/
+`asyncBefore` no job stands for, an effect host's. A looping handler is refused whole before
+(`compensation.handlerMultiInstance`), as CIB's marks are untraced there. -/
 def deferredPosition (inPlace : Bool) (element : Element) : Option String := do
   let envelope ← element.envelope?
   let loop := envelope.multiInstance
@@ -151,7 +151,8 @@ def deferredPosition (inPlace : Bool) (element : Element) : Option String := do
   let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
   if loop.isSome && unstood then some "job.asynchronous.multiInstanceBody"
   else if loop.any (·.asyncBefore) && !hostWaits then some "job.asynchronous.multiInstanceInstance"
-  else if loop.isSome && after then some "job.asynchronous.multiInstanceAfter"
+  -- A body's own `asyncAfter` stands its jobs (`Element.jobAfter`).
+  else if loop.any (·.asyncAfter) then some "job.asynchronous.multiInstanceAfter"
   else if element.isCompensationActivity && inPlace then none
   else if element.isCompensationActivity && (standing || after) then some "job.asynchronous.compensationHandler"
   else if eventSubProcess && (envelope.asyncBefore || after) then some "job.asynchronous.eventSubProcess"

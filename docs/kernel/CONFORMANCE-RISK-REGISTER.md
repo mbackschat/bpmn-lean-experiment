@@ -46,7 +46,7 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | Permanent R-P4 | 0 | 0 | 0 | 3 | 0 |
 | Permanent R-P5 | 0 | 0 | 0 | 8 | 0 |
 | Verdicts R-01 | 5 | 0 | 0 | 2 | 0 |
-| Verdicts R-02 | 0 | 0 | 0 | 1 | 0 |
+| Verdicts R-02 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-03 | 7 | 0 | 0 | 1 | 0 |
 | Verdicts R-04 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-05 | 0 | 0 | 0 | 0 | 0 |
@@ -131,7 +131,7 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | stage P1 | 68 | 0 | 0 | - | - |
 | stage P2 | 109 | 0 | 0 | - | - |
 
-Verdicts rows no ledger row or admission code reaches: R-05, R-14, R-15, R-N6, R-24, R-25, R-26, R-46, R-48, R-65, R-66, R-67, R-69.
+Verdicts rows no ledger row or admission code reaches: R-02, R-05, R-14, R-15, R-N6, R-24, R-25, R-26, R-46, R-48, R-65, R-66, R-67, R-69.
 <!-- end of the generated inventory -->
 
 The first pass (2026-12-10) also joined the items to `BPMN20.cmof` and graded each item's risk (none, local, touching K5b's proved families, new state); no data file kept those grades, so the dispositions above replace them, and an item's risk is read from its family's row.
@@ -238,7 +238,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `job.asynchronous.eventSubProcess` | R-06, R-07 |
 | `job.asynchronous.gateway` | R-36 |
 | `job.asynchronous.implicitStart`, `job.asynchronous.start` | R-37 |
-| `job.asynchronous.multiInstanceAfter` | R-02, R-04 |
+| `job.asynchronous.multiInstanceAfter` | R-04 |
 | `job.asynchronous.multiInstanceBody`, `job.asynchronous.multiInstanceInstance` | R-01 |
 | `job.asynchronous.noOutflow` | R-03 |
 | `job.asynchronous.noOutflowScope` | R-49 |
@@ -309,7 +309,7 @@ Each Placement cell leads with a tag naming the PLAN stages its work lies in: `C
 | Key | Feature | Risk mechanism | Design and evidence | Placement |
 |---|---|---|---|---|
 | R-01 | Multi-Instance loop `asyncBefore` (per-instance job) | New job phase; instance numbering at generation | Async-kinds spike (2026-12-10), `JobPhase.instance` | [C] Before K5b, not adopted: its own sketch and hub census first, since the begin from a job run meets the Multi-Instance ordering laws (`FrameAlongside.signalBegin`, `BeginFits`) and the job anchor must stand inside the body; about 1.5–3 agent-days, **costly**, unmeasured (2026-12-11, `a2/k1-work`). The cold review (2026-12-11) leaves three choices to settle at adoption: numbering at generation (CIB numbers the job when created and the inner activity instance at its run); the runner's union of instance and body jobs filtered to its `JOB` classification and covering R-04; and an amendment to CIB-OP-0008 recording the shared counter, one counter per BPMN element recommended (no state change) over a body-role counter (new state, a hub census) |
-| R-02 | Multi-Instance body `asyncAfter` | Body finish as a job | Async-kinds spike | [C] Before K5b; unpriced, in K1–K3's calibration |
+| R-02 | Multi-Instance body `asyncAfter` | Body finish as a job | `Element.jobAfter` covers a looping element's own `asyncAfter`, which CIB puts on `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`): the body's completion, sequential or parallel, by exhaustion or by its completion condition, leaves one `JobPhase.after` job per flow it leaves by on the element's job counter in the body's scope (`Feature.Flow.leaveBy`, the body role), after the body's scope is gone, as CIB destroys it before the take job (`PvmAtomicOperationTransitionDestroyScope.java:58-90`); its job definition publishes under `JobSubject.multiInstanceBody` (`Host.jobDefinitions`), and the CIB runner stands the body's `async-after` job. A body with no outgoing flow is refused as a CIB scope (`job.asynchronous.noOutflowScope`); the instances' `asyncAfter` stays refused (`job.asynchronous.multiInstanceAfter`, R-04). Numbering on the element's job counter matches CIB's count within `<id>#multiInstanceBody` only while no instance job stands at `<id>` (R-01, R-04 not landed); whichever of those lands reopens it (CIB-OP-0008). Answer-free witnesses `body-after-*` and `finish-scope-body` in [continuation-job-failure](../../scenarios/open-rows/continuation-job-failure/README.md); hosted probe owed: a job per flow at `<id>#multiInstanceBody` with the flow's take configuration, body boundaries and counters gone before it, the definition under the body subject | [C] Landed before K5b (K1 calibration, `spike/k1-calibration`) |
 | R-03 | `asyncAfter` on an element with no outgoing flow | Finish as a job | `JobPhase.finish`: a completion of a non-looping element other than a compensation handler that has no outgoing flow leaves one `finish` job (`Feature.Flow.leaveBy`), CIB's deferred `ACTIVITY_END` (`PvmAtomicOperationActivityEnd.java:41-43`), whose wait keeps the scope busy and whose run ends the path (`fireJob`), so the implicit end of the scope or the instance (BPMN 2.0.2 §13.3.1, last paragraph; §13.3.4) lands in the run; it publishes `phase: finish` with no flow, as CIB's `activity-end` job stores no transition, and the CIB runner projects that job so. Admission refuses the position on an element CIB keeps as a scope (`job.asynchronous.noOutflowScope`, `Admission.Work.holdsScope`, every activity site among `BpmnParse`'s 16 `setScope(true)`), whose run destroys state the kernel does not hold; `job.asynchronous.noOutflow` now refuses no admitted position. Answer-free witnesses `finish-job*` and `finish-scope-*` in [continuation-job-failure](../../scenarios/open-rows/continuation-job-failure/README.md); hosted probes owed: inside a Sub-Process, the root's last path, a parallel branch, a sibling ending first, a root sibling with outputs ending while the job waits (CIB-LIM-0006 does not fire), the standards copy, and per scoped variant whether to widen | [C] Landed before K5b (K1 calibration, `spike/k1-calibration`): the scoped variants' lift is R-49's, and under the standards profile it chooses between BPMN's outputs at completion and CIB's outputs in the job as a profile relation option |
 | R-04 | Multi-Instance loop `asyncAfter` (per instance) | Counting deferred to a job; adds a Multi-Instance completion route that K5b's idle discharge enumerates (`Kernel/Proofs/Concurrency/Idle.lean:230-238`) | Design (d): the instance completes, an anchor job stands in its scope, the ownerless idle scope routes to a new `Hooks.instanceIdle` that counts; sketch built green with placeholders (22 min), census: new sites only in the Multi-Instance family | [C] Before K5b, about 1 agent-day (unmeasured) |
 | R-05 | Synchronous effect inside a job's run | Today a kernel-only key (`job.synchronousEffect`) | Classified as a CIB deviation: the effect keeps its wait and opens its own incident | [C] Landed before K5b (`55446f6d8`): the effect fails on its own wait, CIB-EXT-0049 widened, CIB-LIM-0145 resolved |

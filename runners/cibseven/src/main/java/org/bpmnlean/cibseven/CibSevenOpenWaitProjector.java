@@ -533,21 +533,28 @@ final class CibSevenOpenWaitProjector {
    * `packages/kernel/src/il/types.ts`): an `asyncBefore` an arrival by a flow meets, or an `asyncAfter` on an element
    * other than a compensation handler (`Feature.Flow.leaveBy`), its job per flow or, with no outgoing flow, its
    * `finish` job, CIB's deferred `ACTIVITY_END`, on an Activity or a Sub-Process other than an Event Sub-Process, neither
-   * with a loop; and the
-   * `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`, `BpmnParse.java:185`)
-   * an arrival by a flow meets, whatever its work (`Element.bodyStanding`). Every other mark is one the kernel crosses:
-   * a body's `asyncAfter` and an instance's marks, an Event's or Gateway's, an Event Sub-Process's, and an element begun
-   * without a flow (an implicit start or a compensation handler). Under the
+   * with a loop; and the `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`,
+   * `BpmnParse.java:185`) an arrival by a flow meets, whatever its work (`Element.bodyStanding`), and the body's
+   * `asyncAfter`, its jobs on the flows the body leaves by (R-02). Every other mark is one the kernel crosses: an
+   * instance's marks, an Event's or Gateway's, an Event Sub-Process's, and an element begun without a flow (an implicit
+   * start or a compensation handler). Under the
    * CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the effect
    * (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
    */
   private static Continuation continuation(BpmnModelInstance model, String elementId, String configuration) {
     if (elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)) {
       var looping = elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length());
+      if (!(model.getModelElementById(looping) instanceof Activity activity)
+          || (activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())
+          || activity.isForCompensation()) {
+        return Continuation.CROSSED;
+      }
+      // The body's `asyncAfter` stands its jobs whatever its outflow (R-02); admission refuses the body with none
+      // (`job.asynchronous.noOutflowScope`), since CIB keeps the body's scope until its `activity-end` job runs.
+      if (MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
+        return Continuation.JOB;
+      }
       return MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
-          && model.getModelElementById(looping) instanceof Activity activity
-          && !(activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())
-          && !activity.isForCompensation()
           && model.getModelElementsByType(SequenceFlow.class).stream().anyMatch(flow -> flow.getTarget() == activity)
           ? Continuation.JOB
           : Continuation.CROSSED;

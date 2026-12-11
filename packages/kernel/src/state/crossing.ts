@@ -32,8 +32,8 @@ const untouched: BoundaryMarks = { before: false, after: false };
  * Multi-Instance Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
  * `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none, as the job's run is a transaction of its
  * own, its body's job for a looping element; an element with no incoming flow begins without a job, so its
- * `asyncBefore` stays, while one with no outgoing flow leaves its `finish` job, so every non-looping `asyncAfter` is a
- * job's. A compensation handler's marks are none: CIB begins a handler without
+ * `asyncBefore` stays, while one with no outgoing flow leaves its `finish` job, so every `asyncAfter` on an element or
+ * a Multi-Instance body is a job's. A compensation handler's marks are none: CIB begins a handler without
  * asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
  * compensation (CIB-LIM-0042); admission refuses a looping handler's.
  */
@@ -48,7 +48,7 @@ export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMar
     // Only a looping element has a body; a body key naming another names no mark.
     if (loop === null) return untouched;
     const stood = elementJobBefore(found) && elementIncoming(found).length > 0;
-    return { before: envelope.asyncBefore && !stood, after: envelope.asyncAfter };
+    return { before: envelope.asyncBefore && !stood, after: envelope.asyncAfter && !elementJobAfter(found) };
   }
   if (loop !== null) return { before: loop.asyncBefore, after: loop.asyncAfter };
   return {

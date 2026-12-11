@@ -986,13 +986,15 @@ export function elementJobBefore(element: Element): boolean {
 
 /**
  * Lean's `Element.jobAfter`: whether its completion leaves by its `asyncAfter` jobs, one per flow it leaves by or, with
- * no outgoing flow, one `finish` job: any non-looping Activity's or Sub-Process's other than an Event Sub-Process's, an
- * effect's completion included.
+ * no outgoing flow, one `finish` job: any Activity's or Sub-Process's other than an Event Sub-Process's, an effect's
+ * completion included, a looping one's on its Multi-Instance body's completion, which CIB's own marks stand at
+ * (`BpmnParse.java:2412-2426`).
  */
 export function elementJobAfter(element: Element): boolean {
   const activity = elementActivity(element);
-  if (activity !== null) return activity[1].envelope.multiInstance === null && activity[1].envelope.asyncAfter;
-  return embeddedUnlooped(element)?.envelope.asyncAfter ?? false;
+  if (activity !== null) return activity[1].envelope.asyncAfter;
+  const scope = elementScope(element);
+  return scope !== null && scopeKindStart(scope[1].kind) === null && scope[1].envelope.asyncAfter;
 }
 
 /**

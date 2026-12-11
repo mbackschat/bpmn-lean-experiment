@@ -194,12 +194,11 @@ export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
       elementStart(element)?.[1].subscription ?? null,
       scope === null ? null : scopeKindStart(scope[1].kind),
     ];
+    // A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
+    const subject = elementBodyStanding(element) ? JobSubject.MultiInstanceBody : JobSubject.Element;
     return [
-      // A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
-      ...(elementJobBefore(element)
-        ? [job(id, JobDefinitionKind.AsyncBefore, elementBodyStanding(element) ? JobSubject.MultiInstanceBody : JobSubject.Element)]
-        : []),
-      ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter)] : []),
+      ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore, subject)] : []),
+      ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter, subject)] : []),
       ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
       ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => timed(boundary.subscription))
         .map((boundary) => job(boundary.id, JobDefinitionKind.Timer)),
