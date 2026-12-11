@@ -275,6 +275,9 @@
   "event-reference-forms": [
     "PC-BASIC-04"
   ],
+  "event-subprocess-async-payload": [
+    "PC-MESSAGE-07"
+  ],
   "event-subprocess-boundary": [
     "PC-TIMER-08"
   ],
