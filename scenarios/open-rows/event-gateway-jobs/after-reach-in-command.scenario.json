@@ -1,0 +1,70 @@
+{
+  "kind": "scenario",
+  "id": "event-gateway-jobs-after-reach-in-command",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "after-reach-in-command",
+    "relativePath": "scenarios/open-rows/event-gateway-jobs/after-reach-in-command.bpmn",
+    "sha256": "b9975a2d1627dc3a669bf5010c19bde5f1146cc127ccad61b97e0d1a6f863411",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Pick-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Pick",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Side-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Side",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-After-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a713.3.2",
+      "BPMN 2.0.2 \u00a713.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/InclusiveGatewayActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/MessageJobDeclaration.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java"
+    ]
+  }
+}

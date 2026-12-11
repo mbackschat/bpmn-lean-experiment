@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_AfterReachInCommandTask" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:AfterReachInCommandTask">
+  <process id="Process_AfterReachInCommandTask" name="A Task's asyncAfter job on a flow that misses an Inclusive join a sibling reaches in the same command" isExecutable="true">
+    <startEvent id="Started" />
+    <parallelGateway id="Fork" gatewayDirection="Diverging" />
+    <task id="Work" name="Work" camunda:asyncAfter="true" />
+    <userTask id="Side" name="Side" />
+    <endEvent id="SideDone" />
+    <inclusiveGateway id="Join" gatewayDirection="Converging" />
+    <userTask id="After" name="After" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="F2" sourceRef="Fork" targetRef="Work" />
+    <sequenceFlow id="F3" sourceRef="Fork" targetRef="Join" />
+    <sequenceFlow id="F4" sourceRef="Work" targetRef="Join"><conditionExpression xsi:type="tFormalExpression">${false}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F5" sourceRef="Work" targetRef="Side"><conditionExpression xsi:type="tFormalExpression">${true}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F6" sourceRef="Side" targetRef="SideDone" />
+    <sequenceFlow id="F7" sourceRef="Join" targetRef="After" />
+    <sequenceFlow id="F8" sourceRef="After" targetRef="Done" />
+  </process>
+</definitions>
