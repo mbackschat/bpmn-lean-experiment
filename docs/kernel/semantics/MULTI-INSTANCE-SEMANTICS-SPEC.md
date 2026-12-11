@@ -129,7 +129,7 @@ The parallel User Task account selected no CIB relation; the sequential facts ab
 | `multiInstance.resultShadowsInstance` (`unsupported`, dynamic-only) | an instance result named like a counter or the item, or a write that reached a counter local | [counters and the item](#counters-and-the-item-at-every-instance-site) |
 | `work.call.multiInstanceDataInput` | under the standards binding, a looping Call with an input Data Association: the reader folds the item's association into the loop while §10.3.6 makes it the Call's own input, so the called instance would not receive the item | a conservative restriction; BPMN 2.0.2 Table 10.29 lets the item be the source of the Activity's Data Input Associations |
 | `activity.multiInstanceBody` | an instance doing anything but a User, Service, Receive, Script or Call Task or an embedded Sub-Process | PC-MI-03 |
-| `scope.multiInstance` | a looping Event Sub-Process | BPMN 2.0.2 §10.3.5 starts an Event Sub-Process by its event |
+| `scope.multiInstance` | a looping Event Sub-Process | permanent under every profile: CIB deploys it inert and BPMN 2.0.2 defines no meaning for a trigger meeting a loop ([CIB-LIM-0174](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0174--a-looping-event-sub-process-is-refused-under-every-profile-since-cib-deploys-it-inert)) |
 | `instance-output-kind`, `undeclared-output`, `output-unavailable` (`rejected`) | an instance completion that is not exactly its output data item, or a non-String into a String List | the slot rule above |
 | `multi-instance-collection` (`semanticFailure`) | under `MultiInstanceInputFailure.hold`, a collection value that is no list; under `rollback` it is `multiInstance.notACollection` and fails the operation | the run's data |
 

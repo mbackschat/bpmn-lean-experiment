@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 47 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 119 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 120 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2532,6 +2532,16 @@ CIB Seven `2.2.0` evaluates a job's priority when it creates the job: a job defi
 **Evidence:** The cited pinned source; `packages/kernel/test/admission-refusals-work.test.ts`, `packages/kernel/test/admission-refusals-event-envelope.test.ts`, both kernels; `packages/bpmn-source/test/kernel-reader.test.ts`, "camunda:jobPriority is read on a flow node and a process, camunda:taskPriority on a Service Task and a process".
 
 **Boundary:** Admission of a priority-bearing model; no evaluated priority, no job acquisition order and no external task fetch order is claimed.
+
+### CIB-LIM-0174 — a looping Event Sub-Process is refused under every profile, since CIB deploys it inert
+
+**Status:** Profile limitation; not a deviation; a permanent refusal (`scope.multiInstance`) under every profile
+
+BPMN 2.0.2 lets an Event Sub-Process carry loop characteristics (it inherits them from Activity, and no Event Sub-Process constraint excludes them) but defines no meaning for a trigger meeting a loop: N handlers for one interrupting trigger would conflict with §13.5.4's one interrupting handler. CIB Seven `2.2.0` deploys such a model inert: it builds a Multi-Instance body for the Event Sub-Process (`BpmnParse.java:1376-1381`, `:1797-1810`), sets the start's event scope to that body (`:1111-1112`, `:3889-3890`) and declares every trigger on it (Error `:1224`, Escalation `:1143`, Message and Signal `:3499-3504`, Timer `:3496`, Conditional `:3812-3817`), but nothing enters the body, and a subscription is created only when an execution enters the scope that declares it (`ExecutionEntity.java:409-413`); the Error finder walks only the thrower's flow-scope chain (`ErrorDeclarationForProcessInstanceFinder.java:41-52`). So a matching Error goes to an outer catcher or none, a Message or Signal finds no subscription and a Timer creates no job. A looping Compensation Event Sub-Process passes CIB's root-level rejection (`:1186`) and registers its handler on the body (`:1182-1205`), unprobed. Since CIB executes no such variant, the kernel refuses the model under every profile rather than admit a silent no-op as compatibility; the standards side is a gap in BPMN, recorded as the refusal's rationale.
+
+**Evidence:** The cited pinned source, read for the [conformance risk register](kernel/CONFORMANCE-RISK-REGISTER.md)'s R-27 (interpretation review 2026-12-11); the witnesses (a looping Event Sub-Process triggered by a Message, an Error, a Timer, a looping Compensation Event Sub-Process, and one at the process level) are retained as hosted CIB evidence when the hosted lane next runs.
+
+**Boundary:** Admission only; no execution of a looping Event Sub-Process is claimed under any profile.
 
 ## Extension register
 
