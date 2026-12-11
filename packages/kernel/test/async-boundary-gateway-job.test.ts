@@ -38,7 +38,7 @@ const scenario = JSON.parse(readFileSync(
   new URL("../../../scenarios/exclusive-gateway-simple-boolean/scenario.json", import.meta.url), "utf8")) as Json;
 
 /** The open waits' job phases and flows the scenario runner publishes once `stimuli` ran against `program`. */
-function published(program: Json, stimuli: Json[]): Json[] {
+function published(program: Json, stimuli: Json[]): unknown[][] {
   const steps = [{ kind: "start", instanceId: instance, variables: [] }, ...stimuli].map((raw, index) => ({ commandId: `c${index}`, ...raw }));
   const trace = (runScenario(program, { ...scenario, stimuli: steps }) as { trace: Json[] }).trace;
   const waits = (trace.findLast((entry) => entry["kind"] === "state")?.["openWaits"] as Json[] | undefined) ?? [];
