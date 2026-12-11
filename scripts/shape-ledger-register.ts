@@ -2,8 +2,10 @@
  * The conformance risk register's completeness against two denominators: every `gap`, `excluded` and refused `mapped`
  * ledger row, and every admission refusal code, resolves to one disposition the register declares (its Ledger
  * dispositions and Admission code dispositions sections), and the register's Inventory is this module's rendering of
- * both. `node scripts/shape-ledger-register.ts --write` rewrites the inventory; `scripts/shape-ledger-register.test.ts`
- * checks both in the fast suite.
+ * both. Each Verdicts row's Placement cell leads with a tag naming the PLAN stages its work lies in (`[C+G]`), and PLAN's
+ * stages C and G carry the keys tagged with them (before and after K5b), rendered here and compared both ways.
+ * `node scripts/shape-ledger-register.ts --write` rewrites the inventory and PLAN's two key lists;
+ * `scripts/shape-ledger-register.test.ts` checks all of them in the fast suite.
  *
  * A row names its family by a stable key in its current reason (`[R-N3]`), never by the register row's wording: the
  * quoted names the rows first carried had already drifted from the register's Feature cells before this guard existed.
@@ -20,6 +22,7 @@ import { admissionCodes, isAdmissionRegistry, readerCodes } from "./kernel-guard
 import { currentReason, exclusionClasses, exclusionClassOf, ledgerFiles, loadLedger, verdicts, type Row } from "./shape-ledger.ts";
 
 export const registerFile = "docs/kernel/CONFORMANCE-RISK-REGISTER.md";
+export const planFile = "docs/PLAN.md";
 
 const familyTables = ["Out", "Permanent classes", "Verdicts"] as const;
 type FamilyTable = (typeof familyTables)[number];
@@ -37,9 +40,20 @@ const limCitation = /CIB-LIM-\d{4}/u;
 const evidenceOf = { CIB: /\.java:\d|CIB-[A-Z]{3}-\d{4}/u, kernel: /\.lean:\d/u } as const;
 const evidenceText = { CIB: "its CIB evidence (a .java line or a CIB-… entry)", kernel: "its kernel evidence (a .lean line)" } as const;
 type Evidence = keyof typeof evidenceOf;
+/**
+ * The words a placement tag holds instead of stages, each alone: a permanent refusal, no conformance gap, or a settled
+ * rule the row records. A stage is a PLAN stage name, which the projection checks.
+ */
+const placementWords: readonly string[] = ["permanent", "no gap", "resolved"];
+const stageShape = /^[A-Z][0-9]*[a-z]?$/u;
+const placementTag = /^\[([^\]]+)\]/u;
+const tagText = `[C], [G], [C+G], another stage, ${placementWords.slice(0, -1).map((w) => `[${w}]`).join(", ")} or [${placementWords.at(-1)}]`;
 
-/** A keyed row; a permanent class also states the evidence its code dispositions name. */
-export type Family = Readonly<{ key: string; table: FamilyTable; line: number; evidence: Evidence | null }>;
+/**
+ * A keyed row; a permanent class also states the evidence its code dispositions name, and a Verdicts row its placement:
+ * the stages or the one placement word its tag holds (empty for the other tables and for a malformed tag).
+ */
+export type Family = Readonly<{ key: string; table: FamilyTable; line: number; evidence: Evidence | null; placement: readonly string[] }>;
 /** How the rows a selector (`gap C`, `gap *`, `excluded cmmn`, `mapped refused`) picks resolve. */
 export type Disposition = Readonly<{ kind: "per row" | "stage" | "outside"; line: number } | { kind: "family"; key: string; line: number }>;
 /** The families a code selector (`decision.*`, `work.send`) resolves its codes to. */
@@ -60,6 +74,21 @@ const allowedText = (verdict: string, qualified: boolean): string =>
 
 /** A table row's cells after the first, trimmed. */
 const cellsOf = (line: string): string[] => line.split("|").slice(2, -1).map((cell) => cell.trim());
+
+/** A Verdicts row's placement from its Placement cell's leading tag, and the finding of a malformed tag. */
+function placementOf(key: string, cell: string): { placement: readonly string[]; finding: string | null } {
+  const tag = placementTag.exec(cell)?.[1];
+  if (tag === undefined) return { placement: [], finding: `${key}'s placement starts with its tag (${tagText}), not ${cell.split(/[:;(]/u)[0]}` };
+  const tokens = tag.split("+").map((token) => token.trim());
+  const odd = tokens.find((token) => !stageShape.test(token) && !placementWords.includes(token));
+  const twice = tokens.find((token, index) => tokens.indexOf(token) !== index);
+  const word = tokens.find((token) => placementWords.includes(token));
+  const finding = odd !== undefined ? `${key}'s placement tag holds ${odd}, which is no stage (a PLAN stage name) or placement word`
+    : twice !== undefined ? `${key}'s placement tag names ${twice} twice`
+    : word !== undefined && tokens.length > 1 ? `${key}'s placement tag joins ${word} to a stage; a placement word stands alone`
+    : null;
+  return { placement: finding === null ? tokens : [], finding };
+}
 
 /** The register's keyed rows and its two disposition tables, and the findings of their shape. */
 export function parseRegister(text: string): Register {
@@ -87,7 +116,13 @@ export function parseRegister(text: string): Register {
         evidence = (Object.keys(evidenceOf) as Evidence[]).find((kind) => stated.startsWith(`${kind}:`)) ?? null;
         if (evidence === null) findings.push(`${registerFile}:${number}: ${first}'s evidence is "CIB: …" or "kernel: …", not ${stated}`);
       }
-      families.set(first, { key: first, table, line: number, evidence });
+      let placement: readonly string[] = [];
+      if (table === "Verdicts") {
+        const read = placementOf(first, cellsOf(line).at(-1) ?? "");
+        if (read.finding !== null) findings.push(`${registerFile}:${number}: ${read.finding}`);
+        placement = read.placement;
+      }
+      families.set(first, { key: first, table, line: number, evidence, placement });
     } else if (section === dispositionsHeading) {
       const [verdict = "", scope = "", qualifier = ""] = [...first.matchAll(/`([^`]+)`/gu)].map(([, token]) => token ?? "");
       const qualified = qualifier !== "";
@@ -334,6 +369,55 @@ export function renderInventory(rows: readonly Row[], register: Register, codes:
   return out.join("\n");
 }
 
+/** The PLAN stages that project the register's placements, each with the side of K5b its rows' work lies on. */
+const projections = { C: "before K5b", G: "after K5b" } as const;
+const unitsHeading = "Progress units";
+const bareKey = new RegExp(String.raw`(?<![\w-])${keyText}(?![\w-])`, "gu");
+
+/**
+ * PLAN with its C and G rows' Progress units cells rendered from the register's placements, and the findings of the
+ * text it read: a key a row lacks or names against the register, and a stage a tag names that PLAN's stage table does
+ * not hold. Only C and G are compared; a row tagged with another stage only (`[A3]`) is in neither.
+ */
+export function planProjection(text: string, register: Register): { findings: string[]; text: string } {
+  const findings: string[] = [];
+  const lines = text.split("\n");
+  const allCells = (line: string): string[] => line.split("|").slice(1, -1).map((cell) => cell.trim());
+  const headerAt = lines.findIndex((line) => line.startsWith("| Stage |") && allCells(line).includes(unitsHeading));
+  if (headerAt < 0) return { findings: [`${planFile}: no stage table (a Stage table with a ${unitsHeading} column)`], text };
+  const width = (lines[headerAt] ?? "").split("|").length;
+  const column = allCells(lines[headerAt] ?? "").indexOf(unitsHeading) + 1;
+  const rows = new Map<string, number>();
+  for (let index = headerAt + 2; index < lines.length && (lines[index] ?? "").startsWith("|"); index++) {
+    const stage = /^\|\s*(\S+)/u.exec(lines[index] ?? "")?.[1];
+    if (stage !== undefined) rows.set(stage, index);
+  }
+  for (const family of register.families.values()) {
+    for (const stage of family.placement) {
+      if (stageShape.test(stage) && !rows.has(stage)) findings.push(`${registerFile}:${family.line}: ${family.key} is placed in stage ${stage}, which PLAN's stage table does not hold`);
+    }
+  }
+  for (const [stage, side] of Object.entries(projections)) {
+    const index = rows.get(stage);
+    if (index === undefined) { findings.push(`${planFile}: the stage table holds no row of stage ${stage}`); continue; }
+    const cells = (lines[index] ?? "").split("|");
+    if (cells.length !== width) { findings.push(`${planFile}:${index + 1}: stage ${stage}'s row has ${cells.length - 2} cells, its table ${width - 2}`); continue; }
+    const named = [...new Set([...(cells[column] ?? "").matchAll(bareKey)].map(([key]) => key))];
+    const expected = [...register.families.values()].filter((family) => family.placement.includes(stage));
+    for (const family of expected) {
+      if (!named.includes(family.key)) findings.push(`${planFile}:${index + 1}: stage ${stage} lacks ${family.key}, which the register places ${side} (${registerFile}:${family.line})`);
+    }
+    for (const key of named) {
+      const placement = register.families.get(key)?.placement;
+      if (placement === undefined) findings.push(`${planFile}:${index + 1}: stage ${stage} names ${key}, which the register does not hold`);
+      else if (!placement.includes(stage)) findings.push(`${planFile}:${index + 1}: stage ${stage} names ${key}, which the register does not place ${side}`);
+    }
+    cells[column] = ` the register rows placed ${side} (${expected.length}): ${expected.map((family) => family.key).join(", ")} `;
+    lines[index] = cells.join("|");
+  }
+  return { findings, text: lines.join("\n") };
+}
+
 const begin = "<!-- generated by scripts/shape-ledger-register.ts; run it with --write after a ledger or register change -->";
 const end = "<!-- end of the generated inventory -->";
 
@@ -356,12 +440,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const register = parseRegister(text);
   const { rows } = loadLedger();
   const codes = refusalCodes(loadTree());
-  const findings = [...register.findings, ...resolveRows(rows, register, codes).findings, ...resolveCodes(codes.admission, register).findings];
+  const planPath = path.join(repositoryRoot, planFile);
+  const planText = readFileSync(planPath, "utf8");
+  const read = planProjection(planText, register);
+  // A write renders the key lists, so it reports only what rendering cannot settle (a stage PLAN does not hold).
+  const projection = process.argv.includes("--write") ? planProjection(read.text, register) : read;
+  const findings = [
+    ...register.findings, ...resolveRows(rows, register, codes).findings, ...resolveCodes(codes.admission, register).findings, ...projection.findings,
+  ];
   const rendered = renderInventory(rows, register, codes);
   const span = inventorySpan(text);
   if (span === null) findings.push(`${registerFile}: no inventory markers (${begin} … ${end})`);
   else if (process.argv.includes("--write")) writeFileSync(file, `${text.slice(0, span.from)}${rendered}\n${text.slice(span.to)}`);
   else if (inventoryBlock(text) !== rendered) findings.push(`${registerFile}: the inventory is not the generator's output; run node scripts/shape-ledger-register.ts --write`);
+  if (process.argv.includes("--write")) writeFileSync(planPath, projection.text);
+  else if (projection.text !== planText) findings.push(`${planFile}: stage C's or G's register rows are not the generator's output; run node scripts/shape-ledger-register.ts --write`);
   for (const finding of findings) console.error(finding);
   if (findings.length > 0) process.exitCode = 1;
 }
