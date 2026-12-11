@@ -715,8 +715,9 @@ theorem ItemsSited.transport {program : Program} {before after : State} (sited :
     (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
     (kept : ∀ item ∈ itemList after.openItems, ∀ occurrence ∈ after.occurrences, occurrence.id = item.id.occurrence →
       occurrence ∈ before.occurrences) : ItemsSited program after := fun item member =>
-  have ⟨placed, anchored⟩ := sited item (items item member)
-  ⟨placed, fun job found occurrence present named => anchored job found occurrence (kept item member occurrence present named) named⟩
+  have ⟨placed, anchored, timed, fits⟩ := sited item (items item member)
+  ⟨placed, fun job found occurrence present named => anchored job found occurrence (kept item member occurrence present named) named,
+    timed, fits⟩
 
 theorem ItemsSited.shrink {program : Program} {before after : State} (sited : ItemsSited program before)
     (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)

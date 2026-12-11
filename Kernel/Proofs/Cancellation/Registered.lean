@@ -502,39 +502,40 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.rekindJob s item detail holds.1 member phased, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   rekindTimer s item detail holds member kept :=
     ⟨ops.rekindTimer s item detail holds.1 member kept, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
-  rekindConditional s id detail holds :=
-    ⟨ops.rekindConditional s id detail holds.1, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
+  rekindConditional s id detail holds stored :=
+    ⟨ops.rekindConditional s id detail holds.1 stored, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   disarm s host holds := ⟨ops.disarm s host holds.1, side.disarm s host holds.1 holds.2⟩
-  openTimer s detail occurrence holds member begun unstarted role reservable repeating :=
-    ⟨ops.openTimer s detail occurrence holds.1 member begun unstarted role reservable repeating,
+  openTimer s detail occurrence holds member begun unstarted role reservable caught repeating :=
+    ⟨ops.openTimer s detail occurrence holds.1 member begun unstarted role reservable caught repeating,
       side.openItem holds.2 holds.1.issuer _ occurrence⟩
-  openMessage s detail occurrence holds member begun unstarted role reservable :=
-    ⟨ops.openMessage s detail occurrence holds.1 member begun unstarted role reservable,
+  openMessage s detail occurrence holds member begun unstarted role reservable caught :=
+    ⟨ops.openMessage s detail occurrence holds.1 member begun unstarted role reservable caught,
       side.openItem holds.2 holds.1.issuer _ occurrence⟩
-  openSignal s detail occurrence holds member begun unstarted role reservable :=
-    ⟨ops.openSignal s detail occurrence holds.1 member begun unstarted role reservable,
+  openSignal s detail occurrence holds member begun unstarted role reservable caught :=
+    ⟨ops.openSignal s detail occurrence holds.1 member begun unstarted role reservable caught,
       side.openItem holds.2 holds.1.issuer _ occurrence⟩
-  openConditional s detail occurrence holds member begun unstarted role :=
-    ⟨ops.openConditional s detail occurrence holds.1 member begun unstarted role,
+  openConditional s detail occurrence holds member begun unstarted role caught :=
+    ⟨ops.openConditional s detail occurrence holds.1 member begun unstarted role caught,
       side.openItem holds.2 holds.1.issuer _ occurrence⟩
-  subscribeTimer s detail element scope site holds role stands hangs reservable repeating anchored :=
-    ⟨ops.subscribeTimer s detail element scope site holds.1 role stands hangs reservable repeating
+  subscribeTimer s detail element scope site holds role stands hangs reservable declared repeating anchored :=
+    ⟨ops.subscribeTimer s detail element scope site holds.1 role stands hangs reservable declared repeating
       (anchored.mono fun _ => And.left),
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
-  subscribeMessage s detail element scope site holds role stands hangs reservable anchored :=
-    ⟨ops.subscribeMessage s detail element scope site holds.1 role stands hangs reservable
+  subscribeMessage s detail element scope site holds role stands hangs reservable declared anchored :=
+    ⟨ops.subscribeMessage s detail element scope site holds.1 role stands hangs reservable declared
       (anchored.mono fun _ => And.left),
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
-  subscribeSignal s detail element scope site holds role stands hangs reservable anchored :=
-    ⟨ops.subscribeSignal s detail element scope site holds.1 role stands hangs reservable
+  subscribeSignal s detail element scope site holds role stands hangs reservable declared anchored :=
+    ⟨ops.subscribeSignal s detail element scope site holds.1 role stands hangs reservable declared
       (anchored.mono fun _ => And.left),
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
-  subscribeConditional s detail element scope site holds role stands hangs reservable anchored :=
-    ⟨ops.subscribeConditional s detail element scope site holds.1 role stands hangs reservable
+  subscribeConditional s detail element scope site holds role stands hangs reservable declared anchored :=
+    ⟨ops.subscribeConditional s detail element scope site holds.1 role stands hangs reservable declared
       (anchored.mono fun _ => And.left),
       side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
-  follow s item next failed holds member role reservable repeatable :=
-    ⟨ops.follow s item next failed holds.1 member role reservable repeatable, by
+  follow s item next failed holds member timed reservable repeatable :=
+    have role := (holds.1.sited item member).2.2.1 timed
+    ⟨ops.follow s item next failed holds.1 member timed reservable repeatable, by
       rw [Laws.State.rekindItem_eq]
       refine side.frame _ _ (.same (reachStep := .shift _ _ rfl rfl rfl)) ?_
       exact side.openSubscription occurs holds.1 holds.2 _ _ _ _ role (List.mem_map.mp (holds.1.owned.itemScopes item member))
@@ -567,8 +568,8 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
         (by rw [Laws.State.signal_eq, Laws.State.withdrawHeldOf_instances, kept.2.2, Laws.State.closeItem_eq]) named)
       (side.signal (side.withdrawHeldOf (side.withdrawOccurrence (Laws.State.closeItem_fired holds.1 member).1
         (side.closeItem holds.2 item.id) host) host) _)⟩
-  reopenComplete s item detail leave writes holds member role reservable repeatable named :=
-    ⟨ops.reopenComplete s item detail leave writes holds.1 member role reservable repeatable named, side.complete _ _ _ _ _
+  reopenComplete s item detail leave writes holds member timed role reservable repeatable named :=
+    ⟨ops.reopenComplete s item detail leave writes holds.1 member timed role reservable repeatable named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member
         (fun o inside same => reopened_occurrences holds.1 member (holds.1.owned.itemScopes item member) inside same)
         (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, (Laws.State.reserve_reserves _ _ _ _).scopes, Laws.State.closeItem_eq])
@@ -611,15 +612,16 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.closeBegin s item element locals holds.1 member start linked,
       side.signalBegin _ _ (Laws.State.closeItem_fired holds.1 member).1 (.fresh rfl rfl)
         (item_begins holds.1 member closed_occurrences linked) (side.closeItem holds.2 item.id)⟩
-  reopenBegin s item detail element locals holds member role start reservable repeatable linked :=
+  reopenBegin s item detail element locals holds member timed role start reservable repeatable linked :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
     have sited := Laws.State.timer_sited detail reservable fun _ => repeatable
-    ⟨ops.reopenBegin s item detail element locals holds.1 member role start reservable repeatable linked,
+    ⟨ops.reopenBegin s item detail element locals holds.1 member timed role start reservable repeatable linked,
       side.signalBegin _ _ (Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
           (fun id attached => by
             rw [Laws.State.closeItem_eq]
             exact holds.1.owned.attachments item member id (by rwa [Laws.State.openItem_attachedTo_def]))
-          (Laws.State.triggers_await.1 detail) sited.1 sited.2 fun job => absurd job (Laws.State.role_element_ne_job role)).1 (.fresh rfl rfl)
+          (Laws.State.triggers_await.1 detail) sited.1 sited.2 (fun job => absurd job (Laws.State.role_element_ne_job role))
+          (fun _ => role) (Laws.State.SiteFits.rekindTimer (holds.1.sited item member).2.2.2 timed detail)).1 (.fresh rfl rfl)
         (item_begins holds.1 member (fun _ inside => (ops.subscribed _ _ _ _ _ closed).2.1 _
           (closed_occurrences _ inside)) linked)
         (side.openSubscription occurs closed (side.closeItem holds.2 item.id) _ _ _ _ role

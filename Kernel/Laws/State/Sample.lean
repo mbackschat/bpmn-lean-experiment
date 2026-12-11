@@ -35,10 +35,13 @@ private theorem sample_instance (kind : OpenKind) :
     (by simp [rootScope, childScope, processRoot, subScope])⟩
 
 /-- The sample instance is well-formed under a program that declares neither of its waiting elements a start Event, for
-a kind no job that stands where `Sited` puts it there. -/
+a kind no job that stands where `Sited` puts it there and, when a subscription's input fires it, at an Activity or a
+catch Event. -/
 theorem sample_wellFormed (kind : OpenKind) {program : Program}
     (unstarted : ∀ item ∈ itemList (sample kind).openItems, ((program.element? item.element).bind (·.start?)).isSome = false)
-    (sited : ∀ item ∈ itemList (sample kind).openItems, Sited program kind item.element) (unjobbed : kind.view.job = none) :
+    (sited : ∀ item ∈ itemList (sample kind).openItems, Sited program kind item.element) (unjobbed : kind.view.job = none)
+    (fits : ∀ item ∈ itemList (sample kind).openItems, Subscribed kind →
+      ((program.element? item.element).bind (·.activity?)).isSome = true ∨ Declares program .wait item.element) :
     WellFormed program (sample kind) where
   issued := ⟨fun occurrence member => by
       simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
@@ -124,7 +127,12 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       simp only [sample, mem_ofItems (show ([innerItem kind, outerItem kind].map (·.id)).Nodup by
         simp [innerItem, outerItem]), List.mem_cons, List.not_mem_nil, or_false] at member
       rcases member with rfl | rfl <;> rfl
-    exact ⟨same ▸ sited item member, fun job found => by rw [same, unjobbed] at found; cases found⟩
+    have waits : item.site = .wait := by
+      simp only [sample, mem_ofItems (show ([innerItem kind, outerItem kind].map (·.id)).Nodup by
+        simp [innerItem, outerItem]), List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl <;> rfl
+    exact ⟨same ▸ sited item member, fun job found => (by rw [same, unjobbed] at found; cases found),
+      fun _ => by rw [waits, role_wait], by rw [waits]; exact ⟨same ▸ unjobbed, fun subscribed => fits item member (same ▸ subscribed)⟩⟩
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
   holders := fun _ _ => by simp [sample]

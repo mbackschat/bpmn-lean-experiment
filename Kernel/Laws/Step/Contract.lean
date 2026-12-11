@@ -471,6 +471,7 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     occurrence ∈ state.occurrences →
     occurrence.begun = true → (ctx.program.element? occurrence.element).bind (·.start?) = none →
     occurrence.role = .element → Laws.IL.Reservable ctx.program occurrence.element →
+    (((ctx.program.element? occurrence.element).bind (·.event?)).bind (·.2.catch?)).isSome = true →
     hooks.arriveCatch ctx header payload subscription occurrence state = .ok after → inv ctx.program after
   /-- A throw's occurrence arrives as `Step.begin` has just begun it, from a state that kept `inv`. -/
   arriveThrow : ∀ ctx header payload thrown occurrence state after, inv ctx.program state →

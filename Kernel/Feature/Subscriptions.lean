@@ -434,14 +434,6 @@ def fireJob (ctx : Ctx) (item : OpenItem) (job : JobDetail) (state : State) : Ou
       .ok ((state.closeItem item.id).signal (.complete item.id.occurrence (.flows []) [] .outward))
     else .error (.semanticFailure .invariant "job-finish-with-outflow")
 
-/-- Whether a cycle Timer's item stands on a subscription its next occurrence can arm on: a boundary's site on a
-boundary, an Event Sub-Process start's on a start Event. -/
-def followsOn (ctx : Ctx) (item : OpenItem) : Bool :=
-  match item.site with
-  | .boundary _ => (ctx.program.boundary? item.element).isSome
-  | .start => (ctx.program.boundary? item.element).isNone && ((ctx.program.element? item.element).bind (·.start?)).isSome
-  | .wait | .arm _ | .job => false
-
 /-- `Hooks.setJobRetries`: the job or Timer item keeps waiting with `retries` left, CIB's `JobEntity#setRetries`
 (`JobEntity.java:312-330`), due at `dueMs` when a retry cycle moved it (`failedRun`; a Timer's deadline is its job's due
 date): a fall to none opens its incident, as its next generation (`JobDetail.failures`,
@@ -465,9 +457,11 @@ def setJobRetries (ctx : Ctx) (item : OpenItem) (retries : Nat) (dueMs : Option 
     match followUp timer with
     | none => .ok (state.rekindItem item.id failed)
     | some next =>
-      if followsOn ctx item then
-        .ok ((state.openSubscription (.timer next) item.element item.scope item.site).1.rekindItem item.id failed)
-      else .error (.semanticFailure .invariant "timer-follow-up-without-subscription")
+      match ctx.program.boundary? item.element, (ctx.program.element? item.element).bind (·.start?) with
+      | none, none => .error (.semanticFailure .invariant "timer-follow-up-without-subscription")
+      | some _, _ | none, some _ =>
+        .ok ((state.openSubscription (.timer next) item.element item.scope item.site).1.rekindItem
+          item.id failed)
   | none, none => .error (.semanticFailure .invariant "job-retries-without-job")
 
 /-- Whether the item is a job, an asynchronous continuation's or a Timer's, without retries left. CIB's job executor

@@ -680,6 +680,13 @@ theorem openSubscription_eq (state : State) (kind : OpenKind) (element : Element
           element, scope, site } := by
   simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue]
 
+/-- The item a subscription opens is open under its key. -/
+theorem openSubscription_item_mem (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
+    (site : ItemSite) :
+    (state.openSubscription kind element scope site).2 ∈ itemList (state.openSubscription kind element scope site).1.openItems := by
+  simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue, State.putItem]
+  exact mem_itemList.mpr ⟨_, Std.ExtTreeMap.getElem?_insert_self⟩
+
 /-- A scope occurrence is entered below its parent as the running unit's next issue, which the issue table records
 under its slot, then takes the unit's following issue as its order position (DC25), with its locals as one variable set. -/
 theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccurrenceId)

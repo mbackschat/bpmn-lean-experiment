@@ -175,6 +175,7 @@ public import Kernel.Laws.State.Retained
 public import Kernel.Laws.State.Root
 public import Kernel.Laws.State.Rounds
 public import Kernel.Laws.State.Sample
+public import Kernel.Laws.State.Sited
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Submap
 public import Kernel.Laws.State.Subtree
@@ -237,6 +238,7 @@ public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Triggers
 public import Kernel.Laws.Step.Waiting
 public import Kernel.Laws.Subscriptions
+public import Kernel.Laws.Subscriptions.Placed
 public import Kernel.Laws.Subscriptions.Rules
 public import Kernel.Laws.Subscriptions.Timers
 public import Kernel.Laws.Work
@@ -312,6 +314,7 @@ public import Kernel.Proofs.State
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Step.Contract
 public import Kernel.Proofs.Step.Queue
+public import Kernel.Proofs.Step.Subscriptions
 public import Kernel.Publish
 public import Kernel.Registry
 public import Kernel.Run.Fixture

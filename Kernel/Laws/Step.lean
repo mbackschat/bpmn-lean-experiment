@@ -1169,7 +1169,8 @@ theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
         | «catch» subscription =>
           simp only [role] at ran
           exact .atCatch (.inr ⟨_, Laws.IL.element?_mem known, Laws.IL.element?_header known,
-            Laws.IL.envelope?_event header payload, .inl (by simp [Laws.IL.event?_event, Laws.IL.catch?_catch role])⟩) ran
+            Laws.IL.envelope?_event header payload, .inl (by simp [Laws.IL.event?_event, Laws.IL.catch?_catch role])⟩)
+            (by simp [known, Laws.IL.event?_event, Laws.IL.catch?_catch role]) ran
         | «throw» thrown =>
           simp only [role] at ran
           exact .atThrow (Laws.IL.element?_event known) (by rw [known, Option.bind_some, Laws.IL.event?_event]; rfl) ran

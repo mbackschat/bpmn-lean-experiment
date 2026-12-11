@@ -829,26 +829,12 @@ export function setJobRetries(ctx: Ctx, item: OpenItem, retries: number, dueMs: 
   };
   const next = followUp(timer);
   if (next === null) return committed(rekindItem(state, item.id, failed));
-  if (!followsOn(ctx, item)) return semanticFailure(SemanticCause.Invariant, "timer-follow-up-without-subscription");
+  const element = programElement(ctx.program, item.element);
+  if (programBoundary(ctx.program, item.element) === null && (element === null || elementStart(element) === null)) {
+    return semanticFailure(SemanticCause.Invariant, "timer-follow-up-without-subscription");
+  }
   const armed = openSubscription(state, { tag: OpenKindTag.Timer, detail: next }, item.element, item.scope, item.site)[0];
   return committed(rekindItem(armed, item.id, failed));
-}
-
-/**
- * Lean's `followsOn`: whether a cycle Timer's item stands on a subscription its next occurrence can arm on, a boundary's
- * site on a boundary, an Event Sub-Process start's on a start Event.
- */
-function followsOn(ctx: Ctx, item: OpenItem): boolean {
-  const site = item.site;
-  switch (site.tag) {
-    case ItemSiteTag.Boundary: return programBoundary(ctx.program, item.element) !== null;
-    case ItemSiteTag.Start: {
-      const element = programElement(ctx.program, item.element);
-      return programBoundary(ctx.program, item.element) === null && element !== null && elementStart(element) !== null;
-    }
-    case ItemSiteTag.Wait: case ItemSiteTag.Arm: case ItemSiteTag.Job: return false;
-  }
-  return assertNever(site);
 }
 
 /**
