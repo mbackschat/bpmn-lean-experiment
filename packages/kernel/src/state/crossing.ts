@@ -8,7 +8,7 @@
  * and under `BranchSchedule.OrderInvariant` none (`Laws.AdmissionRegistry.unmarked_of_admit`).
  */
 import {
-  elementEnvelope, elementIncoming, elementIsCompensationActivity, elementJobAfter, elementJobBefore,
+  elementEnvelope, elementEvent, elementIncoming, elementIsCompensationActivity, elementJobAfter, elementJobBefore,
   programElement, type Program,
 } from "../il/types.js";
 import {
@@ -35,11 +35,22 @@ const untouched: BoundaryMarks = { before: false, after: false };
  * `asyncBefore` stays, while one with no outgoing flow leaves its `finish` job, so every `asyncAfter` on an element or
  * a Multi-Instance body is a job's. A compensation handler's marks are none: CIB begins a handler without
  * asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
- * compensation (CIB-LIM-0042); admission refuses a looping handler's.
+ * compensation (CIB-LIM-0042); admission refuses a looping handler's. An intermediate or End Event's marks read as an
+ * Activity's: its jobs stand for them (`elementJobBefore`, `elementJobAfter`), so only an `asyncBefore` of an Event its
+ * scope begins without a flow would stay, which admission refuses (`job.asynchronous.implicitStart`).
  */
 export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMarks {
   const found = programElement(program, key.element);
   const envelope = found === null ? null : elementEnvelope(found);
+  const event = found === null || envelope !== null ? null : elementEvent(found);
+  if (found !== null && event !== null) {
+    // An Event has no body, and a job's anchor carries no asynchronous mark of its element.
+    if (!activationRoleIsElement(key.role)) return untouched;
+    return {
+      before: event[1].envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
+      after: event[1].envelope.asyncAfter && !elementJobAfter(found),
+    };
+  }
   if (found === null || envelope === null || elementIsCompensationActivity(found)) return untouched;
   // A job's anchor carries no asynchronous mark of its element.
   if (activationRoleIsJob(key.role)) return untouched;

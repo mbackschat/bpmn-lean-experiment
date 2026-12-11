@@ -28,7 +28,7 @@ role that is the element's for an Event and a body's only for an element with a 
 theorem begin_wellFormed {state : State} (formed : WellFormed program state) (request : BeginRequest) (role : ActivationRole)
     (sourceType : String) (stands : request.scope ∈ scopeIds state)
     (admitted : ∀ id ∈ names request, Beginnable state request.scope id ∧ Unclaimed state id)
-    (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
+    (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element ∨ role = .job)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
     (unjob : role ≠ .job)
@@ -121,7 +121,7 @@ theorem reserve_wellFormed {state : State} (formed : WellFormed program state) (
   (reserve_reserves state element scope).wellFormed formed stands
     ((reserve_reserves state element scope).busy formed.busy formed.distinct.occurrencesKeyed)
     ((reserve_reserves state element scope).reach formed.reach) (reserve_refs formed.refs element scope)
-    (fun _ => rfl) nofun nofun
+    (fun _ => .inl rfl) nofun nofun
 
 /-- Starting an occurrence that no queued begin names and no open item waits on. -/
 theorem startReserved_wellFormed {state : State} (formed : WellFormed program state) {occurrence : Occurrence}

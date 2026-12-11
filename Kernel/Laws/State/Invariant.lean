@@ -18,8 +18,8 @@ public import Kernel.Laws.State.Rounds
 The invariant every reachable `State` keeps, stated over the state's fields and independent of the operations that
 produce them: occurrence identity, ownership, the scope tree and the work a closure has queued. The invariant is relative
 to the program the instance runs (`WellFormed program s`), since which kind of item an element opens only the program
-says (`Typed`), which elements are Events, whose occurrences a raise names by their key (`EventRoles`,
-`Raisable`), and which declare a Multi-Instance envelope, the only ones a body numbers under (`BodyRoles`); every
+says (`Typed`), which elements are Events, whose occurrences number on the element's or its job counter
+(`EventRoles`) and whose standing thrower a raise reads (`Raisable`), and which declare a Multi-Instance envelope, the only ones a body numbers under (`BodyRoles`); every
 other clause reads the state's fields alone. No instance migrates between programs: `Population`
 runs each under its deployment's. The transitions it permits are `Kernel.Laws.State.Transitions`'. Nothing executable
 imports this module; the proof wave proves `Step` preserves `WellFormed`
@@ -973,12 +973,13 @@ def Worked (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, ¬ AwaitsTrigger item.kind → ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
     occurrence.begun = true
 
-/-- An occurrence of an element the program declares an Event numbers under the element's own counter: only a
-Multi-Instance Activity's body numbers apart (`Step.roleOf`), and an Event has no envelope. So two occurrences of one
-Event, scope occurrence and activation share a key (`Distinct.keys`). -/
+/-- An occurrence of an element the program declares an Event numbers under the element's own counter, or, as the anchor
+of the Event's asynchronous continuation job (`Program.jobAnchorable`), under its job counter: never as a Multi-Instance
+body, which only a looping Activity has (`Step.roleOf`), an Event having no envelope. A preservation fact: every law
+reading it carries it across a step, none takes it as a premise. -/
 def EventRoles (program : Program) (s : State) : Prop :=
   ∀ occurrence ∈ s.occurrences, ((program.element? occurrence.element).bind (·.event?)).isSome = true →
-    occurrence.role = .element
+    occurrence.role = .element ∨ occurrence.role = .job
 
 /-- What a queued raise from an Event, a throw Event or a Message throw's effect, reads of the occurrence its origin
 names: `Feature.Propagation.throwerLeaves` completes the standing occurrence keyed by the origin's thrower, so that

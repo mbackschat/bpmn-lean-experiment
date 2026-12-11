@@ -30,7 +30,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,181 | 346 | 988 | 690 |
 
-Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 367 admission codes, 139 resolve to Verdicts rows, 69 to Out rows and 159 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 459 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 370 admission codes, 142 resolve to Verdicts rows, 69 to Out rows and 159 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -52,8 +52,8 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | Verdicts R-05 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-06 | 3 | 0 | 0 | 1 | 0 |
 | Verdicts R-07 | 3 | 0 | 0 | 1 | 0 |
-| Verdicts R-08 | 0 | 0 | 0 | 1 | 3 |
-| Verdicts R-09 | 0 | 0 | 0 | 1 | 0 |
+| Verdicts R-08 | 0 | 0 | 0 | 3 | 3 |
+| Verdicts R-09 | 0 | 0 | 0 | 4 | 0 |
 | Verdicts R-10 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-11 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-12 | 0 | 0 | 0 | 1 | 0 |
@@ -87,7 +87,7 @@ Of the 690 `gap`, 988 `excluded` and 152 refused `mapped` rows, 670 resolve to V
 | Verdicts R-34 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-35 | 15 | 0 | 1 | 1 | 0 |
 | Verdicts R-36 | 1 | 0 | 0 | 2 | 0 |
-| Verdicts R-37 | 3 | 0 | 0 | 3 | 0 |
+| Verdicts R-37 | 3 | 0 | 0 | 4 | 0 |
 | Verdicts R-38 | 0 | 0 | 0 | 5 | 0 |
 | Verdicts R-39 | 2 | 0 | 4 | 1 | 0 |
 | Verdicts R-40 | 0 | 0 | 0 | 7 | 0 |
@@ -234,7 +234,8 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `gateway.inclusive.noOutgoingFlow`, `throw.cancel.uncaught` | R-O4: CIB deploys the model, but every run reaching the element rolls its command back (`InclusiveGatewayActivityBehavior.java:82`; CIB-LIM-0043), so no execution passes it |
 | `job.asynchronous.boundary` | R-36, R-37 |
 | `job.asynchronous.effectHost` | R-23 |
-| `job.asynchronous.event` | R-08, R-09 |
+| `job.asynchronous.event`, `job.asynchronous.link`, `job.asynchronous.scopeOutflows` | R-08, R-09 |
+| `job.asynchronous.eventBasedTarget` | R-09, R-37 |
 | `job.asynchronous.eventSubProcess` | R-06, R-07 |
 | `job.asynchronous.gateway` | R-36 |
 | `job.asynchronous.implicitStart`, `job.asynchronous.start` | R-37 |

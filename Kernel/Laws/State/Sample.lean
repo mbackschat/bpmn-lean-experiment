@@ -113,7 +113,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     rintro item _ _ occurrence (rfl | rfl | rfl) _ <;> rfl
   roles := by
     simp only [EventRoles, sample, occurrences_eq, mem_sampleOccurrences]
-    rintro occurrence (rfl | rfl | rfl) _ <;> rfl
+    rintro occurrence (rfl | rfl | rfl) _ <;> exact .inl rfl
   raises := by simp [RaisesSound, sample]
   bodyRoles := by simp [BodyRoles, sample, subProcess, innerTask, outerTask]
   itemRoles := by simp [ItemRoles, sample, subProcess, innerTask, outerTask]
@@ -302,7 +302,7 @@ theorem working_reservation_rejected (kind : OpenKind) (work : kind.view.effect.
   simp [reservation] at this
 
 /-- Under a program that declares `Outer` an Event, its occurrence numbered as a Multi-Instance body breaks
-`EventRoles`: a raise names the thrower by its element's counter. -/
+`EventRoles`: an Event numbers on its element's or its job counter only. -/
 theorem body_event_rejected (kind : OpenKind) {program : Program}
     (event : ((program.element? ⟨"Outer"⟩).bind (·.event?)).isSome = true) :
     ¬ EventRoles program { sample kind with occurrenceMap := ofOccurrences [{ outerTask with role := .multiInstanceBody }] } :=

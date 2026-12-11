@@ -164,7 +164,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     (reserves : Reserves before after element scope reserved counter)
     (stands : scope ∈ scopeIds before) (busy : BusyCounted after) (reach : ReachCounted after)
     (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap)
-    (roled : ((program.element? element).bind (·.event?)).isSome = true → counter = .element)
+    (roled : ((program.element? element).bind (·.event?)).isSome = true → counter = .element ∨ counter = .job)
     (unbodied : counter ≠ .multiInstanceBody)
     (unstarted : counter = .job → ((program.element? element).bind (·.start?)).isSome = false) :
     WellFormed program after ∧ ∀ request, Queued after request → reserved.id ∉ names request := by
@@ -414,7 +414,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   case roles =>
     refine formed.roles.transport fun found inside => ?_
     rcases members found inside with rfl | old
-    · exact .inl fun evented => reserves.role.trans (roled (reserves.kind ▸ evented))
+    · exact .inl fun evented => reserves.role ▸ roled (reserves.kind ▸ evented)
     · exact .inr ⟨found, old, rfl, rfl⟩
   case bodyRoles =>
     refine formed.bodyRoles.transport fun found inside _ => ?_

@@ -150,8 +150,10 @@ the `camunda:exclusive` of their jobs (`:4750-4752`) and the texts of its `camun
 (`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`), refusing an End's outputs at deployment (`:4851-4853`), and with which
 the Event becomes a variable scope (`:4800-4815`), each list in document order with a structured parameter as a mapping
 whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them.
-Admission refuses each (`Kernel.Admission.Work.eventEnvelope`); a Message throw refuses its own parameters and
-continuations first (`throw.message.ioMapping`, `throw.message.asynchronous`). -/
+Admission refuses each (`Kernel.Admission.Work.eventEnvelope`) but an intermediate or End Event's continuations, which
+stand jobs (`Element.jobBefore`, `Element.jobAfter`) at the positions `Kernel.Admission.Work.deferredPosition` admits; a
+Message throw refuses its own parameters and continuations first (`throw.message.ioMapping`,
+`throw.message.asynchronous`). -/
 structure EventEnvelope where
   asyncBefore : Bool := false
   asyncAfter : Bool := false
@@ -780,12 +782,17 @@ def Element.bodyStanding (element : Element) : Bool :=
 `Element.bodyStanding`), and whether its completion leaves by its `asyncAfter` jobs, one per flow it leaves by or, with
 no outgoing flow, one `finish` job: any Activity's or Sub-Process's other than an Event Sub-Process's, an effect's
 completion included, a looping one's on its Multi-Instance body's completion, which CIB's own marks stand at
-(`BpmnParse.java:2412-2426`). -/
+(`BpmnParse.java:2412-2426`); and any intermediate or End Event's, whose job CIB creates at the same operations as an
+Activity's (`PvmAtomicOperationTransitionCreateScope.java:28-31`,
+`PvmAtomicOperationTransitionNotifyListenerTake.java:27-28`, `PvmAtomicOperationActivityEnd.java:42`), on the Event's
+own job counter. A start Event, a boundary and a Gateway stand none. -/
 def Element.jobBefore (element : Element) : Bool :=
-  (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore)
+  (element.jobStanding || element.bodyStanding) && element.envelope?.any (·.asyncBefore) ||
+    element.event?.any fun (_, payload) => payload.envelope.asyncBefore
 def Element.jobAfter (element : Element) : Bool :=
   (element.activity?.any fun (_, payload) => payload.envelope.asyncAfter) ||
-    element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.asyncAfter
+    (element.scope?.any fun (_, payload) => payload.kind.start?.isNone && payload.envelope.asyncAfter) ||
+    element.event?.any fun (_, payload) => payload.envelope.asyncAfter
 
 /-- Whether `element` waits for an input before it completes, so a token that reaches it stops in its closure: a User,
 Service or Receive Task, a Script or Business Rule Task whose result an external worker delivers, or a catching Event.
@@ -804,12 +811,12 @@ def element? (program : Program) (id : ElementId) : Option Element :=
 def flow? (program : Program) (id : FlowId) : Option Flow :=
   program.flows.find? (·.id == id)
 
-/-- Whether a job's anchor may number on the job counter of `id`: no Event and no start Event, which number on their own
-counter only, so no begin of a start Event's reservation names a job's anchor. A looping element's anchor is its
-Multi-Instance body's job (`Element.bodyStanding`), on the job counter, which no instance numbers on. -/
+/-- Whether a job's anchor may number on the job counter of `id`: any element but a start Event, which numbers on its own
+counter only, so no begin of a start Event's reservation names a job's anchor. An intermediate or End Event's anchor
+numbers on the Event's job counter (`Element.jobBefore`). A looping element's anchor is its Multi-Instance body's job
+(`Element.bodyStanding`), on the job counter, which no instance numbers on. -/
 def jobAnchorable (program : Program) (id : ElementId) : Bool :=
-  (program.element? id).all fun element =>
-    element.event?.isNone && element.start?.isNone
+  (program.element? id).all fun element => element.start?.isNone
 
 def target? (program : Program) (flow : FlowId) : Option ElementId :=
   (program.flows.find? (·.id == flow)).map (·.target)

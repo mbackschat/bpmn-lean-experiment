@@ -36,13 +36,23 @@ only in the job's run, and a completion leaves the `asyncAfter` jobs, one per fl
 flow, its `finish` job, so nothing past it runs in the closure; the job's run is a transaction of its own. An element with
 no incoming flow begins without a job, so its `asyncBefore` stays. A compensation handler's marks are none: CIB begins a handler
 without asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
-compensation (CIB-LIM-0042); admission refuses a looping handler's. -/
+compensation (CIB-LIM-0042); admission refuses a looping handler's. An intermediate or End Event's marks read as an
+Activity's: its jobs stand for them (`Element.jobBefore`, `Element.jobAfter`), so only an `asyncBefore` of an Event its
+scope begins without a flow would stay, which admission refuses (`job.asynchronous.implicitStart`). -/
 def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
   match program.element? key.element with
   | none => .none
   | some element =>
     match element.envelope? with
-    | none => .none
+    | none =>
+      match element.event?, key.role with
+      | some (_, payload), .element =>
+        { before := payload.envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
+          after := payload.envelope.asyncAfter && !element.jobAfter }
+      -- An Event has no body, and a job's anchor carries no asynchronous mark of its element.
+      | some _, .multiInstanceBody => .none
+      | some _, .job => .none
+      | none, _ => .none
     | some envelope =>
       if element.isCompensationActivity then .none else
       match key.role, envelope.multiInstance with

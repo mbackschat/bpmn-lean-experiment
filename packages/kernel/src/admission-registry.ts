@@ -359,6 +359,25 @@ function armOf(program: Program, payload: EventPayload): ElementId | null {
 }
 
 /**
+ * Lean's `eventSite`: what `Work.deferredPosition` reads of an Event's site (`Work.EventSite`), each part from its owner:
+ * whether an Event-Based Gateway arms it (`armOf`), and what its throw does (`Propagation.throwReading`); `noEventSite`
+ * for every other element.
+ */
+function eventSite(program: Program, entry: Element): Work.EventSite {
+  const event = elementEvent(entry);
+  if (event === null) return Work.noEventSite;
+  const record = eventPayloadThrow(event[1]);
+  const thrown = record === null
+    ? null
+    : Propagation.throwReading(program.options, neutralSite, Propagation.CancelSite.Caught, record);
+  return {
+    eventBasedTarget: armOf(program, event[1]) !== null,
+    endOnly: thrown !== null && thrown.endOnly !== null,
+    compensates: thrown !== null && thrown.compensates,
+  };
+}
+
+/**
  * What `sites` reads of each subscription an element declares, if it is of the compared kind: a boundary's, a Receive
  * Task's own Message, an Event Sub-Process start's, a catch Event's and a root start's trigger.
  */
@@ -493,7 +512,7 @@ function signalDeclarations(program: Program): string | null {
  */
 function element(program: Program, throws: readonly Element[], entry: Element): string | null {
   return Data.origin(program, entry.header) ?? kindChecks(program, throws, entry) ??
-    Work.deferredContinuation(program.options.branchSchedule, entry);
+    Work.deferredContinuation(program.options.branchSchedule, eventSite(program, entry), entry);
 }
 
 /**
@@ -566,7 +585,8 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
     }
     case ElementTag.Event:
       return FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
-        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
+        // An intermediate or End Event's marks stand jobs at the positions `deferredPosition` admits.
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, entry.payload.placement === Placement.Finish, entry.payload.envelope);
     case ElementTag.Gateway:
       return FlowAdmission.gateway(program, entry.payload) ??
         Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.gateway", false, entry.payload.envelope);

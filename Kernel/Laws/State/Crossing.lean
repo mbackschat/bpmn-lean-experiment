@@ -21,17 +21,28 @@ namespace Kernel.Laws.State
 
 open Kernel
 
+/-- No intermediate or End Event of `program` carries a mark no job stands for, in the terms `marks` reads: its
+`asyncBefore` has its job and an incoming flow, its `asyncAfter` its jobs (`Element.jobBefore`, `Element.jobAfter`).
+`Laws.AdmissionRegistry.unmarked_of_admit` and `Laws.AdmissionRegistry.effectHostMarked_of_admit` discharge it for every
+admitted program, whatever its schedule. -/
+@[expose] def EventsMarkedByJobs (program : Program) : Prop :=
+  ∀ {id : ElementId} {element : Element} {header : Header} {payload : EventPayload}, program.element? id = some element →
+    element.event? = some (header, payload) →
+    (payload.envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
+    (payload.envelope.asyncAfter && !element.jobAfter) = false
+
 /-- **cross-cone premise (guard 15).** No element of `program` carries an `asyncBefore` or `asyncAfter` mark no job stands
 for, in the terms `marks` reads: its loop's marks are unset, and an element's `asyncBefore` has its job
 (`Element.jobBefore`, its body's for a looping element) and an incoming flow, its `asyncAfter` its jobs
 (`Element.jobAfter`, its body's for a looping element). `Laws.AdmissionRegistry.unmarked_of_admit` discharges it for every
 admitted `orderInvariant` program. -/
 @[expose] def Unmarked (program : Program) : Prop :=
-  ∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
+  (∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
     element.envelope? = some envelope →
     (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
-    (envelope.asyncAfter && !element.jobAfter) = false
+    (envelope.asyncAfter && !element.jobAfter) = false) ∧
+  EventsMarkedByJobs program
 
 /-- **The crossed-mark premise of every profile.** Every element of `program` other than a compensation handler, whose
 marks `boundaryMarks` reads as none, carries no mark no job stands for but an effect host's `asyncBefore`
@@ -40,12 +51,13 @@ its body's job and an incoming flow, an `asyncAfter` has its jobs (`Element.jobA
 element), and an `asyncBefore` with neither, or a loop's, is an effect host's.
 `Laws.AdmissionRegistry.effectHostMarked_of_admit` discharges it for every admitted program. -/
 @[expose] def EffectHostMarked (program : Program) : Prop :=
-  ∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
+  (∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
     element.envelope? = some envelope → element.isCompensationActivity = false →
     (envelope.multiInstance.isSome → (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧ (loop.asyncBefore = true → element.effectHost = true)) ∧
     ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
-    (envelope.asyncAfter && !element.jobAfter) = false
+    (envelope.asyncAfter && !element.jobAfter) = false) ∧
+  EventsMarkedByJobs program
 
 /-- **No crossed mark but an effect host's.** In a program whose only mark no job stands for is an effect host's
 `asyncBefore`, no key carries an `asyncAfter` mark, and a key carrying an `asyncBefore` mark is an element occurrence of
@@ -59,12 +71,17 @@ theorem boundaryMarks_effectHostMarked {program : Program} (marked : EffectHostM
   next => simp [BoundaryMarks.none]
   next element found =>
     split
-    next => simp [BoundaryMarks.none]
+    next =>
+      split
+      next _ payload evented _ =>
+        obtain ⟨before, after⟩ := marked.2 found evented
+        simp_all
+      all_goals simp [BoundaryMarks.none]
     next envelope enveloped =>
       split
       next => simp [BoundaryMarks.none]
       next handler =>
-        obtain ⟨body, instances, before, after⟩ := marked found enveloped (by simpa using handler)
+        obtain ⟨body, instances, before, after⟩ := marked.1 found enveloped (by simpa using handler)
         split <;> simp_all [BoundaryMarks.none]
 
 /-- In a program with no mark no job stands for, no occurrence's key carries one. -/
@@ -75,9 +92,14 @@ theorem boundaryMarks_unmarked {program : Program} (unmarked : Unmarked program)
   next => rfl
   next element found =>
     split
-    next => rfl
+    next =>
+      split
+      next _ payload evented _ =>
+        obtain ⟨before, after⟩ := unmarked.2 found evented
+        simp_all [BoundaryMarks.none]
+      all_goals rfl
     next envelope enveloped =>
-      obtain ⟨instances, before, after⟩ := unmarked found enveloped
+      obtain ⟨instances, before, after⟩ := unmarked.1 found enveloped
       split
       next => rfl
       next => split <;> simp_all [BoundaryMarks.none]

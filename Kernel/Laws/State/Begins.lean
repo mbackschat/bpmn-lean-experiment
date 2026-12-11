@@ -504,7 +504,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     {sourceType : String} {begun : Occurrence} (formed : WellFormed program before)
     (begins : Begins before after request role sourceType begun) (stands : request.scope ∈ scopeIds before)
     (admitted : ∀ id ∈ names request, Beginnable before request.scope id ∧ Unclaimed before id)
-    (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
+    (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element ∨ role = .job)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
     (unjob : role ≠ .job)
@@ -848,7 +848,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     · rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | fresh
       · exact .inr ⟨reserved, reservation.member, reservation.element.symm, reservation.role.symm⟩
       · exact .inr ⟨reserved, rekeyed.member, rekeyed.element.symm, rekeyed.role.symm⟩
-      · exact .inl fun event => fresh.roled.trans (roled (fresh.element ▸ event))
+      · exact .inl fun event => fresh.roled ▸ roled (fresh.element ▸ event)
     · exact .inr ⟨found, old, rfl, rfl⟩
   case bodyRoles =>
     refine formed.bodyRoles.transport fun found inside _ => ?_

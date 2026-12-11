@@ -30,7 +30,19 @@ theorem envelope?_event (header : Header) (payload : EventPayload) : (Element.ev
 
 /-! ## Events
 
-Which elements are Events, for `Laws.State.EventRoles`, which a raise reads to find its thrower. -/
+Which elements are Events, for `Laws.State.EventRoles`, and how an Event's marks stand its jobs. -/
+
+/-- An intermediate or End Event carries no envelope, stands each of its marks as a job (`Element.jobBefore`,
+`Element.jobAfter`), and its scope begins it without a flow exactly where none arrives. -/
+theorem marks_of_event {element : Element} {header : Header} {payload : EventPayload}
+    (evented : element.event? = some (header, payload)) :
+    element.envelope? = none ∧ element.jobBefore = payload.envelope.asyncBefore ∧
+      element.jobAfter = payload.envelope.asyncAfter ∧ element.beginsImplicitly = element.incoming.isEmpty := by
+  cases element <;> simp only [Element.event?, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at evented
+  obtain ⟨rfl, rfl⟩ := evented
+  simp [Element.jobBefore, Element.jobAfter, Element.jobStanding, Element.bodyStanding, Element.envelope?,
+    Element.event?, Element.activity?, Element.scope?, Element.beginsImplicitly, Element.start?,
+    Element.isCompensationActivity]
 
 /-- The Event `Program.element?` finds carries the identity it was asked for, which its throw raises from. -/
 theorem element?_event {program : Program} {id : ElementId} {header : Header} {payload : EventPayload}
@@ -213,17 +225,6 @@ that no reservation `Step` begins is a throw Event's. -/
 /-- What a job's anchor may reserve (`Program.jobAnchorable`). -/
 @[expose] def JobAnchorable (program : Program) (element : ElementId) : Prop := program.jobAnchorable element = true
 
-/-- A job's anchor is no Event's. -/
-theorem JobAnchorable.unevented {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
-    ((program.element? element).bind (·.event?)).isSome = false := by
-  unfold JobAnchorable Program.jobAnchorable at anchorable
-  cases found : program.element? element with
-  | none => rfl
-  | some located =>
-    rw [found] at anchorable
-    have := (Bool.and_eq_true_iff.mp anchorable).1
-    simpa [Option.isNone_iff_eq_none] using this
-
 /-- A job's anchor is no start Event's. -/
 theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
     ((program.element? element).bind (·.start?)).isSome = false := by
@@ -232,7 +233,7 @@ theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (ancho
   | none => rfl
   | some located =>
     rw [found] at anchorable
-    have := (Bool.and_eq_true_iff.mp anchorable).2
+    have := anchorable
     simpa [Option.isNone_iff_eq_none] using this
 
 /-- What a subscription may reserve: a boundary, or a catching element of the program without an envelope, a catch

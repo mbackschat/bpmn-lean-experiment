@@ -35,6 +35,11 @@ import {
   elementActivity,
   elementBeginsImplicitly,
   elementEnvelope,
+  elementEvent,
+  eventPayloadCatch,
+  eventPayloadLinkCatch,
+  eventPayloadLinkThrow,
+  type EventPayload,
   elementIsCompensationActivity,
   elementOutgoing,
   elementParameters,
@@ -233,12 +238,12 @@ export function priorities(carried: Priorities): string | null {
  * (CIB-LIM-0042). The jobs the refused positions need meet a hub (`FrameAlongside.signalBegin`, the Multi-Instance
  * ordering laws; root decision 2026-12-10, CIB-LIM-0139).
  */
-export function deferredContinuation(schedule: BranchSchedule, element: Element): string | null {
+export function deferredContinuation(schedule: BranchSchedule, site: EventSite, element: Element): string | null {
   switch (schedule) {
     case BranchSchedule.DeclarationDepthFirst:
-      return deferredPosition(true, element);
+      return deferredPosition(true, site, element);
     case BranchSchedule.OrderInvariant:
-      return deferredPosition(false, element);
+      return deferredPosition(false, site, element);
   }
   return assertNever(schedule);
 }
@@ -264,6 +269,33 @@ function holdsScope(element: Element, envelope: Envelope): boolean {
 }
 
 /**
+ * Lean's `EventSite`: what `deferredPosition` reads of an intermediate or End Event's site beyond the element, which
+ * `admission-registry.ts` fills from the other admissions, as no admission module imports another: whether an
+ * Event-Based Gateway arms the Event (`eventBasedTarget`), whether it throws what only an End throws, an Error, a
+ * Terminate or a Cancel (`endOnly`, `Thrown.endOnly`), and whether it throws compensation, a Compensation throw or a
+ * Cancel End (`compensates`, `Thrown.compensates`). Every other element's site is `noEventSite`.
+ */
+export interface EventSite {
+  readonly eventBasedTarget: boolean;
+  readonly endOnly: boolean;
+  readonly compensates: boolean;
+}
+
+export const noEventSite: EventSite = { eventBasedTarget: false, endOnly: false, compensates: false };
+
+/**
+ * Lean's `eventHoldsScope`: whether CIB parses the intermediate or End Event as a scope execution of its own, as
+ * `holdsScope` reads an Activity: an intermediate catch no Event-Based Gateway arms (`BpmnParse.java:1531`), a
+ * Compensation throw or End (`:1642`, `:3200`), a Cancel End (`:3168`), and an Event carrying `camunda:inputOutput`
+ * parameters (`:4814`), which `eventEnvelope` refuses before.
+ */
+function eventHoldsScope(site: EventSite, element: Element, payload: EventPayload): boolean {
+  const [inputs, outputs] = elementParameters(element);
+  return (eventPayloadCatch(payload) !== null && !site.eventBasedTarget) || site.compensates ||
+    inputs.length > 0 || outputs.length > 0;
+}
+
+/**
  * Lean's `deferredPosition`: the first position of the element whose mark no job stands for (`marks` in
  * `state/crossing.ts`), except, where `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the
  * job (`elementEffectHost`), and a compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a
@@ -274,10 +306,16 @@ function holdsScope(element: Element, envelope: Envelope): boolean {
  * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`), whose `finish` job's run would
  * destroy state the kernel does not hold; any other `asyncBefore` no job stands for, an effect host's. A looping
  * handler is refused whole before (`compensation.handlerMultiInstance`), as CIB's marks are untraced there.
+ *
+ * An intermediate or End Event's marks each stand a job on the Event's job counter (`elementJobBefore`,
+ * `elementJobAfter`), so its arms (`eventPosition`) are the positions those jobs cannot stand at or CIB reads otherwise.
  */
-function deferredPosition(inPlace: boolean, element: Element): string | null {
+function deferredPosition(inPlace: boolean, site: EventSite, element: Element): string | null {
   const envelope = elementEnvelope(element);
-  if (envelope === null) return null;
+  if (envelope === null) {
+    const event = elementEvent(element);
+    return event === null ? null : eventPosition(site, element, event[1]);
+  }
   const loop = envelope.multiInstance;
   const after = envelope.asyncAfter || (loop?.asyncAfter ?? false);
   // An effect host's `asyncBefore` stands no job of its own (`elementJobStanding`), so only the last arm refuses it.
@@ -305,6 +343,39 @@ function deferredPosition(inPlace: boolean, element: Element): string | null {
 }
 
 /**
+ * Lean's `deferredPosition` on an intermediate or End Event, under every profile, as the standards profile reads the
+ * marks as the same extension jobs (CIB-EXT-0027): either mark of a Link throw or catch (`link`), as CIB never parses a
+ * throw's (`BpmnParse.java:1616-1628`) and stands the catch's jobs, while the kernel's link arrival begins the catch
+ * without a flow; either mark of an Error, Terminate or Cancel End (`event`, per kind: a Terminate or Cancel End
+ * interrupts its flow scope at the take, before its `asyncBefore` job stands
+ * (`AbstractPvmAtomicOperationTransitionNotifyListenerTake.java:43-45`), and an Error End's `asyncAfter` stands a job
+ * only when the Error is uncaught); the `asyncBefore` of an Event-Based Gateway's target (`eventBasedTarget`), whose
+ * job CIB stands without a flow at the firing, after the payload write and the gateway's cancellation
+ * (`PvmAtomicOperationActivityStartCancelScope.java:38-41`), where no flow arrival places it; the `asyncBefore` of an
+ * Event no flow arrives at (`implicitStart`), which no job stands for (`Laws.State.EventsMarkedByJobs`), an Event its
+ * scope would begin refused before (`scope.implicitStart`) and one beside a start Event never begun; an `asyncAfter`
+ * with no outgoing flow on an Event CIB keeps as a scope (`eventHoldsScope`, `noOutflowScope`); and an `asyncAfter`
+ * with more than one outgoing flow on such an Event (`scopeOutflows`), whose jobs CIB creates in the reverse of the
+ * flows' order, where the kernel numbers them in the flows' order (probes of 2026-12-11, cited at Lean's).
+ */
+function eventPosition(site: EventSite, element: Element, payload: EventPayload): string | null {
+  const before = payload.envelope.asyncBefore;
+  const after = payload.envelope.asyncAfter;
+  if (!(before || after)) return null;
+  if (eventPayloadLinkCatch(payload) !== null || eventPayloadLinkThrow(payload) !== null) return "job.asynchronous.link";
+  if (site.endOnly) return "job.asynchronous.event";
+  if (before && site.eventBasedTarget) return "job.asynchronous.eventBasedTarget";
+  if (before && elementBeginsImplicitly(element)) return "job.asynchronous.implicitStart";
+  if (after && elementOutgoing(element).length === 0 && eventHoldsScope(site, element, payload)) {
+    return "job.asynchronous.noOutflowScope";
+  }
+  if (after && elementOutgoing(element).length > 1 && eventHoldsScope(site, element, payload)) {
+    return "job.asynchronous.scopeOutflows";
+  }
+  return null;
+}
+
+/**
  * What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads, so each is refused
  * while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
  * (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable
@@ -312,10 +383,12 @@ function deferredPosition(inPlace: boolean, element: Element): string | null {
  * whose lifting widens `ctxRerunsOutputs` (CIB-LIM-0006) to an intermediate Event with outputs, which CIB admits
  * (`:4829`); then
  * the job settings in `jobs`' order, a retry cycle refused where `admits` does not read it; then an asynchronous
- * continuation, refused as `asynchronous` names it for the element's position (`job.asynchronous.<position>`).
+ * continuation, refused as `asynchronous` names it for the element's position (`job.asynchronous.<position>`), a
+ * start's, a boundary's or a Gateway's, or, with `asynchronous` null, an intermediate or End Event's, which stands a job
+ * and is left to `deferredPosition`, the one owner of a mark's position.
  */
 export function eventEnvelope(
-  admits: (text: string) => boolean, asynchronous: string, finish: boolean, envelope: EventEnvelope,
+  admits: (text: string) => boolean, asynchronous: string | null, finish: boolean, envelope: EventEnvelope,
 ): string | null {
   if (finish && envelope.outputs.length > 0) return "event.inputOutput.endOutput";
   if (envelope.inputs.length + envelope.outputs.length > 0) {

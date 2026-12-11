@@ -313,9 +313,18 @@ theorem publicIdsApart_of_admit {program : Program} (admitted : AdmissionRegistr
 which comes last. -/
 theorem deferred_of_element {program : Program} {throws : List Element} {element : Element}
     (passed : AdmissionRegistry.element program throws element = none) :
-    Admission.Work.deferredContinuation program.options.branchSchedule element = none := by
+    Admission.Work.deferredContinuation program.options.branchSchedule (eventSite program element) element = none := by
   simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   exact passed.2.2
+
+/-- **Every Event mark stands a job, on admitted programs.** Under every profile no intermediate or End Event of an
+admitted program carries a mark no job stands for (`Laws.State.EventsMarkedByJobs`): `Admission.Work.deferredPosition`
+refuses every Event mark whose job cannot stand, an implicitly begun Event's `asyncBefore` among them. -/
+theorem eventsMarkedByJobs_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.State.EventsMarkedByJobs program := fun {_ element _ _} found evented => by
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  exact Laws.Admission.Work.eventMarked_of_deferredPosition positioned evented (Laws.IL.marks_of_event evented)
 
 /-- **The crossing premise on admitted programs** (root decision OD-1, 2026-12-09). Under `orderInvariant` an admitted
 program carries no `asyncBefore` or `asyncAfter` mark no job stands for (DC8's positions, an effect host's `asyncBefore`
@@ -324,8 +333,7 @@ transaction boundary (`Laws.State.crossed_unmarked`) and `Step.deferred` and `Ct
 there (T53). -/
 theorem unmarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (invariant : program.options.branchSchedule = .orderInvariant) : Laws.State.Unmarked program := by
-  unfold Laws.State.Unmarked
-  intro _ element _ found enveloped
+  refine ⟨fun {_ element _} found enveloped => ?_, eventsMarkedByJobs_of_admit admitted⟩
   have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
   rw [invariant] at passed
   exact Laws.Admission.Work.unmarked_of_deferredPosition
@@ -339,8 +347,7 @@ wait past it, which stands for CIB's job (CIB-EXT-0001), and no crossed segment 
 the closure. The `declarationDepthFirst` analogue of `unmarked_of_admit`. -/
 theorem effectHostMarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
     Laws.State.EffectHostMarked program := by
-  unfold Laws.State.EffectHostMarked
-  intro _ element _ found enveloped handler
+  refine ⟨fun {_ element _} found enveloped handler => ?_, eventsMarkedByJobs_of_admit admitted⟩
   have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
   obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
   exact Laws.Admission.Work.effectHostMarked_of_deferredPosition positioned enveloped handler

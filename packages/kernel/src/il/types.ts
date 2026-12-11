@@ -979,8 +979,13 @@ export function elementBodyStanding(element: Element): boolean {
   return scope !== null && scopeKindStart(scope[1].kind) === null && scope[1].envelope.multiInstance !== null;
 }
 
-/** Lean's `Element.jobBefore`: whether an arrival at the element waits for its `asyncBefore` job, or its body's. */
+/**
+ * Lean's `Element.jobBefore`: whether an arrival at the element waits for its `asyncBefore` job, or its body's; an
+ * intermediate or End Event's included, on the Event's own job counter (`PvmAtomicOperationTransitionCreateScope.java:28-31`).
+ */
 export function elementJobBefore(element: Element): boolean {
+  const event = elementEvent(element);
+  if (event !== null) return event[1].envelope.asyncBefore;
   return (elementJobStanding(element) || elementBodyStanding(element)) && (elementEnvelope(element)?.asyncBefore ?? false);
 }
 
@@ -988,11 +993,15 @@ export function elementJobBefore(element: Element): boolean {
  * Lean's `Element.jobAfter`: whether its completion leaves by its `asyncAfter` jobs, one per flow it leaves by or, with
  * no outgoing flow, one `finish` job: any Activity's or Sub-Process's other than an Event Sub-Process's, an effect's
  * completion included, a looping one's on its Multi-Instance body's completion, which CIB's own marks stand at
- * (`BpmnParse.java:2412-2426`).
+ * (`BpmnParse.java:2412-2426`); and any intermediate or End Event's, whose job CIB creates at the same operations as an
+ * Activity's (`PvmAtomicOperationTransitionNotifyListenerTake.java:27-28`, `PvmAtomicOperationActivityEnd.java:42`). A
+ * start Event, a boundary and a Gateway stand none.
  */
 export function elementJobAfter(element: Element): boolean {
   const activity = elementActivity(element);
   if (activity !== null) return activity[1].envelope.asyncAfter;
+  const event = elementEvent(element);
+  if (event !== null) return event[1].envelope.asyncAfter;
   const scope = elementScope(element);
   return scope !== null && scopeKindStart(scope[1].kind) === null && scope[1].envelope.asyncAfter;
 }
@@ -1098,7 +1107,7 @@ export function programTarget(program: Program, flow: FlowId): ElementId | null 
  */
 export function programJobAnchorable(program: Program, id: ElementId): boolean {
   const element = programElement(program, id);
-  return element === null || (elementEvent(element) === null && elementStart(element) === null);
+  return element === null || elementStart(element) === null;
 }
 
 export function programSource(program: Program, flow: FlowId): ElementId | null {

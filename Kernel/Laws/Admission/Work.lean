@@ -36,41 +36,59 @@ theorem instanceBody_of_activity {program : Program} {header : Header} {payload 
 
 /-- Under `orderInvariant` an element passes its asynchronous continuations' check only where it passes
 `deferredPosition` without the in-place positions. -/
-theorem deferredPosition_of_continuation {element : Element}
-    (passed : deferredContinuation .orderInvariant element = none) : deferredPosition false element = none := by
+theorem deferredPosition_of_continuation {site : EventSite} {element : Element}
+    (passed : deferredContinuation .orderInvariant site element = none) : deferredPosition false site element = none := by
   simpa only [deferredContinuation] using passed
 
 /-- Under every schedule an element passes its asynchronous continuations' check only where it passes `deferredPosition`
 under some reading of the in-place positions. -/
-theorem deferredPosition_of_any {schedule : BranchSchedule} {element : Element}
-    (passed : deferredContinuation schedule element = none) : ∃ inPlace, deferredPosition inPlace element = none := by
+theorem deferredPosition_of_any {schedule : BranchSchedule} {site : EventSite} {element : Element}
+    (passed : deferredContinuation schedule site element = none) : ∃ inPlace, deferredPosition inPlace site element = none := by
   unfold deferredContinuation at passed
   split at passed <;> exact ⟨_, passed⟩
 
 /-- An element that passed `deferredPosition` without the in-place positions carries no mark no job stands for, in the
 terms `marks` reads (`Laws.State.Unmarked`): its loop's marks are unset, and its `asyncBefore` has its job, its body's
 for a looping element, and an incoming flow, its `asyncAfter` its jobs. -/
-theorem unmarked_of_deferredPosition {element : Element} (passed : deferredPosition false element = none)
+theorem unmarked_of_deferredPosition {site : EventSite} {element : Element} (passed : deferredPosition false site element = none)
     {envelope : Envelope} (enveloped : element.envelope? = some envelope) :
     (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
     (envelope.asyncAfter && !element.jobAfter) = false := by
-  simp only [deferredPosition, enveloped, Option.bind_eq_bind, Option.bind_some] at passed
+  simp only [deferredPosition, enveloped] at passed
   repeat' split at passed
   all_goals first | (simp at passed; done) | (cases looped : envelope.multiInstance <;> simp_all)
 
 /-- An element other than a compensation handler that passed `deferredPosition`, under either reading of the in-place
 positions, carries no mark no job stands for but an effect host's `asyncBefore`, its own or its loop's, in the terms
 `marks` reads (`Laws.State.EffectHostMarked`). -/
-theorem effectHostMarked_of_deferredPosition {inPlace : Bool} {element : Element}
-    (passed : deferredPosition inPlace element = none) {envelope : Envelope} (enveloped : element.envelope? = some envelope)
+theorem effectHostMarked_of_deferredPosition {inPlace : Bool} {site : EventSite} {element : Element}
+    (passed : deferredPosition inPlace site element = none) {envelope : Envelope} (enveloped : element.envelope? = some envelope)
     (handler : element.isCompensationActivity = false) :
     (envelope.multiInstance.isSome → (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false) ∧
     (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧ (loop.asyncBefore = true → element.effectHost = true)) ∧
     ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
     (envelope.asyncAfter && !element.jobAfter) = false := by
-  simp only [deferredPosition, enveloped, Option.bind_eq_bind, Option.bind_some] at passed
+  simp only [deferredPosition, enveloped] at passed
   repeat' split at passed
   all_goals first | (simp at passed; done) | (cases looped : envelope.multiInstance <;> simp_all)
+
+/-- An intermediate or End Event that passed `deferredPosition`, under either reading of the in-place positions, carries
+no mark no job stands for, in the terms `marks` reads (`Laws.State.EventsMarkedByJobs`): its `asyncBefore` has an
+incoming flow, its job standing in place of the arrival, and its `asyncAfter` its jobs (`Element.jobAfter`). The
+Event's IL readings arrive as `Laws.IL.marks_of_event`'s, which this module does not import (guard 15 bounds that
+module's direct importers). -/
+theorem eventMarked_of_deferredPosition {inPlace : Bool} {site : EventSite} {element : Element}
+    (passed : deferredPosition inPlace site element = none) {header : Header} {payload : EventPayload}
+    (evented : element.event? = some (header, payload))
+    (marks : element.envelope? = none ∧ element.jobBefore = payload.envelope.asyncBefore ∧
+      element.jobAfter = payload.envelope.asyncAfter ∧ element.beginsImplicitly = element.incoming.isEmpty) :
+    (payload.envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
+    (payload.envelope.asyncAfter && !element.jobAfter) = false := by
+  obtain ⟨unenveloped, before, after, implicit⟩ := marks
+  simp only [deferredPosition, unenveloped, evented] at passed
+  rw [before, after]
+  repeat' split at passed
+  all_goals first | (simp at passed; done) | simp_all
 
 end Kernel.Laws.Admission.Work

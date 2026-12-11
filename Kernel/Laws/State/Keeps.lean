@@ -743,7 +743,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
     (hangs : ∀ id, host = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
       occurrence.scope = scope) (passive : Bool)
     (waits : AwaitsTrigger kind) (role : ActivationRole := .element)
-    (roled : ((program.element? element).bind (·.event?)).isSome = true → role = .element := by exact fun _ => rfl)
+    (roled : ((program.element? element).bind (·.event?)).isSome = true → role = .element ∨ role = .job := by exact fun _ => .inl rfl)
     (unbodied : role ≠ .multiInstanceBody := by nofun)
     (unstarted : role = .job → ((program.element? element).bind (·.start?)).isSome = false := by nofun) :
     WellFormed program (s.openSubscription kind element scope host passive role).1 := by

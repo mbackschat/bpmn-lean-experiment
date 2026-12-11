@@ -173,7 +173,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
       rw [Laws.Step.endInstance_eq]
       exact Laws.State.endInstance_wellFormed formed recorded
     begin := fun _ _ request role sourceType formed stands admitted roled bodied assigned _ =>
-      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 roled bodied (assigned ▸ Laws.Step.roleOf_notJob) admitted.2.2.2,
+      ⟨Laws.State.begin_wellFormed formed request role sourceType (mem stands) admitted.2.1 (fun e => .inl (roled e)) bodied (assigned ▸ Laws.Step.roleOf_notJob) admitted.2.2.2,
         Laws.State.begin_entry formed request role sourceType (mem stands) admitted.1 admitted.2.1
           admitted.2.2.1⟩
     reserve := fun _ _ element scope formed stands _ _ => Laws.State.reserve_wellFormed formed element scope (mem stands)
@@ -282,7 +282,7 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
     obtain ⟨entry, inside, named⟩ := stands
     exact Laws.State.openSubscription_wellFormed formed (.job detail) element (List.mem_map.mpr ⟨entry, inside, named⟩)
       (fun _ none => by cases none) false (Laws.State.job_awaits detail) .job
-      (fun evented => by rw [anchorable.unevented] at evented; cases evented) nofun fun _ => anchorable.unstarted
+      (fun _ => .inr rfl) nofun fun _ => anchorable.unstarted
 
 /-- Flow's join operations record (`Laws.Flow.JoinOps`) of `WellFormed`, what a join completes having settled. -/
 theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws.State.Settled where

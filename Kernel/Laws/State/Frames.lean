@@ -711,7 +711,8 @@ theorem Worked.shrink {before after : State} (worked : Worked before)
 element role, or carries the element and role of one before. -/
 theorem EventRoles.transport {program : Program} {before after : State} (roles : EventRoles program before)
     (occurrences : ∀ occurrence ∈ after.occurrences,
-      (((program.element? occurrence.element).bind (·.event?)).isSome = true → occurrence.role = .element) ∨
+      (((program.element? occurrence.element).bind (·.event?)).isSome = true →
+        occurrence.role = .element ∨ occurrence.role = .job) ∨
       ∃ old ∈ before.occurrences, old.element = occurrence.element ∧ old.role = occurrence.role) :
     EventRoles program after := fun occurrence member event => by
   rcases occurrences occurrence member with role | ⟨old, held, element, role⟩
