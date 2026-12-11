@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_SendDoubleMarked" targetNamespace="urn:bpmn-lean:scenarios:effect-host-double-marks:send-double-marked">
+  <process id="Process_SendDoubleMarked" name="A Send Task with asyncBefore and asyncAfter" isExecutable="true">
+    <startEvent id="Started" name="Started" />
+    <sendTask id="Notify" name="Notify"
+              implementation="urn:bpmn-lean:effect:probe-v1"
+              camunda:delegateExpression="${bpmnLeanEffectHandler}" camunda:asyncBefore="true" camunda:asyncAfter="true" />
+    <endEvent id="Done" name="Done" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Notify" />
+    <sequenceFlow id="Flow_Notified" sourceRef="Notify" targetRef="Done" />
+  </process>
+</definitions>

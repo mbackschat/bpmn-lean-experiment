@@ -1,0 +1,78 @@
+{
+  "kind": "scenario",
+  "id": "effect-host-double-marks-send-double-marked",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "send-double-marked",
+    "relativePath": "scenarios/open-rows/effect-host-double-marks/send-double-marked.bpmn",
+    "sha256": "366c95b4090b69eda41acf86857b66acde20fd55e3c71e86b074729cfcac4bca",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Notify_1",
+      "variables": []
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "notify-result-1",
+      "occurrence": {
+        "processInstanceId": "Notify_1",
+        "elementId": "Notify",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-notify-job-1",
+      "occurrence": {
+        "processInstanceId": "Notify_1",
+        "elementId": "Notify",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-notify-job-2",
+      "occurrence": {
+        "processInstanceId": "Notify_1",
+        "elementId": "Notify",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-notify-job-3",
+      "occurrence": {
+        "processInstanceId": "Notify_1",
+        "elementId": "Notify",
+        "activation": 3,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a713.3.2",
+      "BPMN 2.0.2 \u00a713.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncBeforeMessageJobDeclaration.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncAfterMessageJobDeclaration.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ServiceTaskDelegateExpressionActivityBehavior.java"
+    ]
+  }
+}
