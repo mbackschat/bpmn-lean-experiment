@@ -244,11 +244,7 @@ def publicFlow (program : Program) (element : ElementId) (flow : FlowId) : FlowI
 
 /-- A job wait's view with its phase's flow as its author wrote it (`publicFlow`), as `publicRef` publishes its element. -/
 def publicJob (program : Program) (element : ElementId) (view : WaitView) : WaitView :=
-  { view with job := view.job.map fun job => { job with phase :=
-      match job.phase with
-      | .before incoming => .before (publicFlow program element incoming)
-      | .after flow => .after (publicFlow program element flow)
-      | .finish => .finish } }
+  { view with job := view.job.map fun job => { job with phase := job.phase.mapFlows (publicFlow program element) } }
 
 def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
     (item : OpenItem) : OpenWait :=
