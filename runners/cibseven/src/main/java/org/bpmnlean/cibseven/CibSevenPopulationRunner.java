@@ -241,7 +241,8 @@ final class CibSevenPopulationRunner {
       case Command command ->
           new Command(command.commandId(), command.occurrence(), command.action(), at, command.issuer());
       case Deliver deliver -> new Deliver(deliver.commandId(), deliver.occurrence(), deliver.trigger(),
-          deliver.correlation(), deliver.payload(), deliver.variables(), at, deliver.issuer());
+          deliver.correlation(), deliver.payload(), deliver.variables(), deliver.localVariables(),
+          deliver.triggeredScopeVariables(), at, deliver.issuer());
       case TimerFire fire -> new TimerFire(fire.commandId(), fire.occurrence(), fire.logicalTimeMs(), at, fire.issuer());
       case EffectResult result ->
           new EffectResult(result.commandId(), result.occurrence(), result.outcome(), at, result.issuer());

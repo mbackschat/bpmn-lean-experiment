@@ -431,7 +431,10 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** `variables`, absent on the wire when empty, are the ones the delivery carries beside its payload. */
+  /**
+   * `variables`, `localVariables` and `triggeredScopeVariables`, each absent on the wire when empty, are the ones the
+   * delivery carries beside its payload, for CIB's `setVariables`, `setVariablesLocal` and `setVariablesToTriggeredScope`.
+   */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record Deliver(
       String commandId,
@@ -440,6 +443,8 @@ public final class ScenarioProtocol {
       List<CorrelationMatch> correlation,
       VariableValue payload,
       List<VariableBinding> variables,
+      List<VariableBinding> localVariables,
+      List<VariableBinding> triggeredScopeVariables,
       Long at,
       Issuer issuer) implements Stimulus {
     public Deliver {
@@ -448,11 +453,25 @@ public final class ScenarioProtocol {
       Objects.requireNonNull(trigger, "trigger");
       correlation = correlation == null ? null : List.copyOf(correlation);
       variables = variables == null ? null : ScenarioVariableBindings.requireCanonical(variables, "variables");
+      localVariables = localVariables == null
+          ? null
+          : ScenarioVariableBindings.requireCanonical(localVariables, "localVariables");
+      triggeredScopeVariables = triggeredScopeVariables == null
+          ? null
+          : ScenarioVariableBindings.requireCanonical(triggeredScopeVariables, "triggeredScopeVariables");
       requireLogicalTime(at);
     }
 
     List<VariableBinding> declaredVariables() {
       return variables == null ? List.of() : variables;
+    }
+
+    List<VariableBinding> declaredLocalVariables() {
+      return localVariables == null ? List.of() : localVariables;
+    }
+
+    List<VariableBinding> declaredTriggeredScopeVariables() {
+      return triggeredScopeVariables == null ? List.of() : triggeredScopeVariables;
     }
 
     List<CorrelationMatch> declaredCorrelation() {
