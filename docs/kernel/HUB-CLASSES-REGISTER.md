@@ -26,7 +26,32 @@ Both rewrites came from design debt found late: a mechanism that made every feat
 | H14 Option reach | A profile option read by many features makes each new option touch them all | IL options | By hand; sweep 2026-12-11 |
 | H15 Coupling outside the kernel | The runner, host or platform mirrors kernel rules per feature, so every feature changes them too | The CIB runner's numbering rules (`CibSevenOccurrences`) | By hand; sweep 2026-12-11 |
 | H16 Schedule-bound proof | A law valid under one ordering profile only breaks when a row brings the other into play | `declarationDepthFirst` against `orderInvariant` | By hand; sweep 2026-12-11 |
+| H18 Producer fan-in | A fact keyed on a producer's arguments costs one premise per law field that produces it | 19 fields produce `Signal.complete` and six open items; R-01's anchor fact needed a premise on each opener | By hand; sweep 2026-12-11 |
+| H19 A flag read as a classification | A field set for one reason is read elsewhere as meaning another, with no fact behind it, so a feature setting it for a new reason changes behaviour silently | `passive` read as "Event Sub-Process start" and `attachedTo` as "Event-Based Gateway arm" (`Kernel/Feature/Subscriptions/Conditions.lean:98-106,208`, `Kernel/Feature/Subscriptions.lean:381-384`) | By hand; sweep 2026-12-11 |
+| H20 A broken relation published as a refusal | A mismatch that should be an invariant failure becomes a stable `.rejected` code, hidden from review and failure accounting | `not-a-signal-subscription` and its siblings (`Kernel/Feature/Subscriptions.lean:312-338`) | By hand; sweep 2026-12-11 |
 | H17 Mirror representation | A stored copy of a derivable fact must be kept equal by every writer | D10 candidate B: an `OpenItem` field mirroring the `after` job's flow, not adopted | Guard 4 for enumerations; by hand for stored copies |
+
+Defaults on coupled parameters (`reserve … (role := .element)`) are an instance of H5: a new caller inherits the common case and the census counts no site.
+
+## Sweep findings 2026-12-11
+
+Three read-only sweeps and one calibration gave these dispositions (verified by the root where marked); the [conformance risk register](CONFORMANCE-RISK-REGISTER.md#open-work) tracks the work.
+
+| Finding | Class | Disposition |
+|---|---|---|
+| The opener and rekind law fields accept any kind on any anchor and element; nine runtime checks pay for it, three of them carrying a proof's premise (verified) | H4, H8 | Opener reshape P before K5b (owner) |
+| A job's phase against its element's flows | H4, H8 | P proves `before` and `finish`; the `after` fit rests on admission and on `.complete`'s producers (verified: a Link completes with its catch's flows) |
+| A firing against its item's kind; host and passive flags against the element | H5, H19, H20 | Owner-local dispatch lemmas; a State-owned site value before R-35 and R-37 |
+| Which occurrences and flows a queued `.complete` may name | H18 | One spike with R-01's `held-instance-not-first` |
+| R-37, R-06, R-07 and R-N4 need facts of R-01's shape | H6 | R-37 and R-06 begin fresh (owner); R-07 and R-N4 through P's clause |
+| The Temporal host owns the kernel's state codec, against the module table (`IL.Codec` owns `State`; verified) | H15 | Move the codec into the kernel and extend guard 4 to the host |
+| `BranchSchedule` unguarded, read across 11 families (verified) | H9, H16 | Guard it at today's sites; spike schedule-neutral queries before K5b |
+| Frame obligation matrices (`FrameAlongside` 15 fields × about 13 properties, verified; `HookContract` 38 fields) | H10 | Calibrate derived frame instances before K5b |
+| Modules at guard 15's cap grew from 27 to 59; `State` reaches 274 of 358 modules | H13 | A transitive-cone measure for guard 15 |
+| `JobPhase` and `Token` unguarded before their planned cases | H9, H11 | Guard both with site budgets |
+| The CIB runner re-derives kernel numbering per element kind | H15 | Owner decision later: publish the reservation cause, or accept |
+| CIB modification adds inner instances, breaking `SnapshotFixed.count` (verified); A5b's held body; migration's program transport | H6 | Constraints on K5b's statements |
+| 84 of 97 core runtime checks rest on argued unreachability, 37 of them across features (sweep count; the root verified the three job checks) | H8 | P retires the opener-dependent ones; the rest are classified for K5b's settle work |
 
 ## Why the census missed H4 for six rounds
 
