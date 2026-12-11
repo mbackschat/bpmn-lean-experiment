@@ -273,6 +273,13 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
     have sited := Laws.State.effect_sited detail (.inl activity)
     ⟨Laws.State.openItem_wellFormed formed _ member begun unstarted role sited.1 sited.2 fun _ => .inl activity,
       by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]⟩
+  crossJob state occurrence formed _ := by
+    rw [Laws.State.crossJob_eq]
+    split
+    · rw [Laws.State.activate_eq, Laws.State.issue_eq]
+      exact Laws.State.issue_wellFormed formed _ fun _ same => by
+        cases same; exact Laws.State.instanceOf_tabled formed.issued _
+    · exact formed
   arm _ _ element formed member begun _ := queueArm_wellFormed formed member begun element
   enterCalled _ _ variables definition businessKey formed member begun _ _ _ := by
     refine ⟨Laws.State.enterCalled_wellFormed formed program member begun variables definition businessKey, ?_, ?_⟩ <;>

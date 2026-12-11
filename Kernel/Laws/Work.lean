@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Feature.Work
 public import Kernel.Laws.Flow.Sources
+import Kernel.Laws.State.Crossing
 import Kernel.Laws.IL.Types.Work
 import Kernel.Laws.Step.Elements
 import Kernel.Laws.State.Called
@@ -241,6 +242,9 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
     occurrence.begun = true → (program.element? occurrence.element).bind (·.start?) = none →
     occurrence.role = .element → ((program.element? occurrence.element).bind (·.activity?)).isSome = true →
     inv (state.openItem (.effect detail) occurrence) ∧ (state.openItem (.effect detail) occurrence).occurrences = state.occurrences
+  /-- The job a begun occurrence's crossed `asyncBefore` numbers on its element's job counter (`State.crossJob`). -/
+  crossJob : ∀ state (occurrence : Occurrence), inv state → occurrence ∈ state.occurrences →
+    inv (state.crossJob program occurrence)
   arm : ∀ state occurrence element, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     element = occurrence.element → inv (state.signal (.arm occurrence.id element occurrence.scope))
   /-- A begun Call's called root, entered below its scope occurrence under the instance's program, for a Call of an
@@ -402,6 +406,27 @@ theorem openWork_keeps {inv : State → Prop} (ops : WorkOps program inv) {kind 
   · exact opened
   · exact ops.arm _ _ _ opened (same ▸ member) begun named
 
+/-- The job a crossing numbers changes only the issue table, so it keeps the occurrences. -/
+theorem crossJob_occurrences (program : Program) (state : State) (occurrence : Occurrence) :
+    (state.crossJob program occurrence).occurrences = state.occurrences := by
+  rw [Laws.State.crossJob_eq]
+  split
+  · rw [Laws.State.activate_eq, Laws.State.issue_eq]
+  · rfl
+
+/-- An effect host's effect, opened past the job its crossed `asyncBefore` numbers (`State.crossJob`), keeps `inv`. -/
+theorem crossedEffect_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header}
+    {payload : ActivityPayload} {occurrence : Occurrence} {state : State} (holds : inv state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
+    (isActivity : ((ctx.program.element? occurrence.element).bind (·.activity?)).isSome = true)
+    (named : header.id = occurrence.element) (detail : EffectDetail) :
+    inv (Feature.Work.openWork (.effect detail) header payload occurrence (state.crossJob ctx.program occurrence)) := by
+  have kept : occurrence ∈ (state.crossJob ctx.program occurrence).occurrences := by
+    rw [crossJob_occurrences]; exact member
+  exact openWork_keeps ops kept begun
+    (ops.openEffect _ _ _ (ops.crossJob state occurrence holds member) kept begun unstarted role isActivity) named
+
 /-- A decision task's result write and completion keep `inv`. -/
 theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
     {payload : ActivityPayload} {work : RuleWork} {occurrence : Occurrence} {state after : State} (holds : inv state)
@@ -533,9 +558,8 @@ theorem arriveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
     | (cases ran; exact openWork_keeps ops (enterLocal_keeps ops holds member begun named).2.1 begun
         (ops.openMessage _ _ _ (enterLocal_keeps ops holds member begun named).1
           (enterLocal_keeps ops holds member begun named).2.1 begun unstarted role isActivity) named)
-    | (cases ran; exact openWork_keeps ops (enterLocal_keeps ops holds member begun named).2.1 begun
-        (ops.openEffect _ _ _ (enterLocal_keeps ops holds member begun named).1
-          (enterLocal_keeps ops holds member begun named).2.1 begun unstarted role isActivity) named)
+    | (cases ran; exact crossedEffect_keeps ops (enterLocal_keeps ops holds member begun named).1
+        (enterLocal_keeps ops holds member begun named).2.1 begun unstarted role isActivity named _)
     | exact evaluateDecision_keeps ops (enterLocal_keeps ops holds member begun named).1
         (enterLocal_keeps ops holds member begun named).2.1 begun ran
     | exact invoke_keeps ops holds member (enterLocal_keeps ops holds member begun named).1

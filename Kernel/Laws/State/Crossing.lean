@@ -129,6 +129,21 @@ theorem behind_unmarked {program : Program} (unmarked : Unmarked program) (key :
     behind program key = false := by
   simp [behind, boundaryMarks_unmarked unmarked, BoundaryMarks.none]
 
+/-- The crossing numbers CIB's job of an occurrence's crossed `asyncBefore`, unless it is an instance's, and changes
+nothing else. -/
+theorem crossJob_eq (program : Program) (state : State) (occurrence : Occurrence) :
+    state.crossJob program occurrence =
+      if behind program (state.keyOf occurrence) &&
+          !((program.element? occurrence.element).bind (·.envelope?)).any (·.multiInstance.isSome) then
+        (state.activate (state.instanceOf occurrence.scope) occurrence.element .job).1
+      else state := by
+  simp only [State.crossJob]
+
+/-- In a program with no mark no job stands for, a crossing numbers nothing. -/
+theorem crossJob_unmarked {program : Program} (unmarked : Unmarked program) (state : State) (occurrence : Occurrence) :
+    state.crossJob program occurrence = state := by
+  simp [State.crossJob, behind_unmarked unmarked]
+
 /-- A predicate false of every entry holds of none. -/
 private theorem any_false {α β : Type} {cmp : α → α → Ordering} [Std.TransCmp cmp] (t : Std.ExtTreeMap α β cmp) :
     t.any (fun _ _ => false) = false := by

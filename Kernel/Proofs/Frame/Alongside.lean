@@ -500,6 +500,14 @@ theorem FrameAlongside.issuePosition {program : Program} (side : FrameAlongside 
   rw [Laws.State.issuePosition_eq]
   exact .same (table := Laws.State.TableGrows.insert fresh.next rfl)
 
+/-- Numbering an activation grows the issue table alone (`Laws.State.activate_eq`). -/
+theorem FrameAlongside.activate {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
+    (fresh : Laws.State.IssuerFresh s) (processInstance : InstanceName) (element : ElementId) (role : ActivationRole) :
+    rel (s.activate processInstance element role).1 := by
+  refine side.frame s _ ?_ kept
+  rw [Laws.State.activate_eq, Laws.State.issue_eq]
+  exact .same (table := Laws.State.TableGrows.insert fresh.next rfl)
+
 /-- An open item is an issue and an added item. -/
 theorem FrameAlongside.openItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
     (fresh : Laws.State.IssuerFresh s) (kind : OpenKind) (occurrence : Occurrence) : rel (s.openItem kind occurrence) := by

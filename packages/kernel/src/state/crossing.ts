@@ -12,7 +12,8 @@ import {
   programElement, type Program,
 } from "../il/types.js";
 import {
-  activationRoleIsElement, activationRoleIsJob, type OccurrenceKey, orderedAny, type StartedFact, type State, Terminal,
+  ActivationRole, activate, activationRoleIsElement, activationRoleIsJob, instanceOf, keyOf, type Occurrence, type OccurrenceKey,
+  orderedAny, type StartedFact, type State, Terminal,
 } from "../state.js";
 
 /**
@@ -78,16 +79,32 @@ export function marks(program: Program, key: OccurrenceKey): readonly [boolean, 
  * Lean's `behind`: whether the occurrence `key` runs past an `asyncBefore` boundary of its own that no job of the kernel
  * stands for: in an admitted program an effect host's, its own or its loop's, whose effect's wait stands for CIB's job
  * (CIB-EXT-0001). An effect it opens records no issuer (`ctxRecordedIssuer`), as CIB's job runs unauthenticated
- * (`ExecuteJobsCmd.java:92-101`).
+ * (`ExecuteJobsCmd.java:92-101`), and the crossing of a non-looping host's own mark numbers that job (`stateCrossJob`).
  */
 export function behind(program: Program, key: OccurrenceKey): boolean {
   return boundaryMarks(program, key).before;
 }
 
 /**
+ * Lean's `State.crossJob`: the begun occurrence `occurrence` crossing its own `asyncBefore` (`behind`) numbers CIB's job
+ * for it on its element's job counter, in the process instance of its scope occurrence, as `openJob` numbers a job that
+ * stands: CIB creates that `async-before` job where the occurrence begins, in an admitted program an effect host's whose
+ * effect's wait stands for it (CIB-EXT-0001), and ranks it among every continuation job of the element (CIB-OP-0008), so
+ * an `asyncAfter` job the completion leaves numbers after it. An instance's mark, its loop's, is CIB's job at the inner
+ * activity, which ranks apart from the Multi-Instance body's jobs the element's job counter holds, so it numbers none.
+ */
+export function stateCrossJob(program: Program, state: State, occurrence: Occurrence): State {
+  const element = programElement(program, occurrence.element);
+  const envelope = element === null ? null : elementEnvelope(element);
+  const looping = envelope !== null && envelope.multiInstance !== null;
+  if (!behind(program, keyOf(state, occurrence)) || looping) return state;
+  return activate(state, instanceOf(state, occurrence.scope), occurrence.element, ActivationRole.Job)[0];
+}
+
+/**
  * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
  * completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
- * micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`behind`).
+ * micro-step's draft. The kernel reads the marks only here and where an effect host opens its effect (`behind`).
  */
 export function crossed(program: Program, state: State): boolean {
   const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>

@@ -99,7 +99,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
-  behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, type Ctx,
+  behind, cutCause, failedRun, inValueDomain, messageTriggerChannel, retryCycleOf, stateCrossJob, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
@@ -495,6 +495,9 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       const detail = { channel, payload: work.payload.dataOutputs.length > 0, criteria: [], name: null };
       return committed(openWork({ tag: OpenKindTag.Message, detail }, header, payload, occurrence, entered));
     }
+    // An effect host crosses its `asyncBefore` here (CIB-EXT-0001): CIB stands that mark as an `async-before` job, run as
+    // the effect, so the crossing numbers that job on the element's job counter before the effect opens
+    // (`stateCrossJob`, CIB-OP-0008).
     case WorkTag.Service: {
       const issuer = ctxRecordedIssuer(ctx, entered, asyncBefore(ctx, entered, occurrence));
       if (!issuer.ok) return issuer;
@@ -503,7 +506,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
         detail: {
           protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null, dueMs: null,
         },
-      }, header, payload, occurrence, entered));
+      }, header, payload, occurrence, stateCrossJob(ctx.program, entered, occurrence)));
     }
     // Admission refuses it (`work.send`).
     case WorkTag.Send:
@@ -517,7 +520,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
           protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0,
           send: null, issuer: issuer.value, retries: null, dueMs: null,
         },
-      }, header, payload, occurrence, entered));
+      }, header, payload, occurrence, stateCrossJob(ctx.program, entered, occurrence)));
     }
     case WorkTag.Rule:
       return evaluateDecision(hooks, ctx, payload, work.payload, occurrence, entered);

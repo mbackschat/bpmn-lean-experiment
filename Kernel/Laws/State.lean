@@ -641,6 +641,10 @@ theorem issue_eq (state : State) (slot : ClaimSlot) : state.issue slot =
       .fresh state.issuing state.issueNext) := by
   simp only [State.issue]
 
+theorem activate_eq (state : State) (processInstance : InstanceName) (element : ElementId) (role : ActivationRole) :
+    state.activate processInstance element role = state.issue (.activation { processInstance, element, role }) := by
+  simp only [State.activate]
+
 theorem issuePosition_eq (state : State) : state.issuePosition =
     ({ state with issueNext := state.issueNext + 1
                   issued := state.issued.insert (.fresh state.issuing state.issueNext) .position },

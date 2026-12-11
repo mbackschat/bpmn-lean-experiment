@@ -77,13 +77,27 @@ def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=
 /-- Whether the occurrence `key` runs past an `asyncBefore` boundary of its own that no job of the kernel stands for: in
 an admitted program an effect host's, its own or its loop's, whose effect's wait stands for CIB's job (CIB-EXT-0001).
 An effect it opens records no issuer (`Ctx.recordedIssuer`), as CIB's job runs unauthenticated
-(`ExecuteJobsCmd.java:92-101`). -/
+(`ExecuteJobsCmd.java:92-101`), and the crossing of a non-looping host's own mark numbers that job (`State.crossJob`). -/
 def behind (program : Program) (key : OccurrenceKey) : Bool :=
   (boundaryMarks program key).before
 
+/-- The begun occurrence `occurrence` crossing its own `asyncBefore` (`behind`) numbers CIB's job for it on its element's
+job counter, in the process instance of its scope occurrence, as `Feature.Flow.openJob` numbers a job that stands: CIB
+creates that `async-before` job where the occurrence begins, in an admitted program an effect host's whose effect's wait
+stands for it (CIB-EXT-0001), and ranks it among every continuation job of the element (CIB-OP-0008), so an
+`asyncAfter` job the completion leaves numbers after it. An instance's mark, its loop's, is CIB's job at the inner
+activity, which ranks apart from the Multi-Instance body's jobs the element's job counter holds, so it numbers none; nor
+does any occurrence with no mark crossed, every one under `BranchSchedule.orderInvariant`
+(`Laws.State.crossJob_unmarked`). -/
+def State.crossJob (program : Program) (state : State) (occurrence : Occurrence) : State :=
+  let looping := ((program.element? occurrence.element).bind (·.envelope?)).any (·.multiInstance.isSome)
+  if behind program (state.keyOf occurrence) && !looping then
+    (state.activate (state.instanceOf occurrence.scope) occurrence.element .job).1
+  else state
+
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
-micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`behind`). -/
+micro-step's draft. The kernel reads the marks only here and where an effect host opens its effect (`behind`). -/
 def crossed (program : Program) (state : State) : Bool :=
   let marked (started : List StartedFact) (ended : List (OccurrenceKey × Terminal)) :=
     started.any (fun fact => (marks program fact.occurrence).1) ||

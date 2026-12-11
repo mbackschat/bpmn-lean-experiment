@@ -89,6 +89,12 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
   openEffect s detail occurrence holds member begun unstarted role activity :=
     have opened := ops.openEffect s detail occurrence holds.1 member begun unstarted role activity
     ⟨⟨opened.1, side.openItem holds.2 holds.1.issuer _ occurrence⟩, opened.2⟩
+  crossJob s occurrence holds member :=
+    ⟨ops.crossJob s occurrence holds.1 member, by
+      rw [Laws.State.crossJob_eq]
+      split
+      · exact side.activate holds.2 holds.1.issuer _ _ _
+      · exact holds.2⟩
   arm s occurrence element holds member begun named := ⟨ops.arm s occurrence element holds.1 member begun named,
     side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩
   enterCalled s call variables definition businessKey holds member begun role activity unowned :=

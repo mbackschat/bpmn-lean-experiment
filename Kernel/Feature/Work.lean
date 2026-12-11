@@ -266,10 +266,13 @@ def arriveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
     if !begunByToken then .error (.unsupported "scope-implicit-start") else
     .ok (openWork (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) header payload
       occurrence state)
+  -- An effect host crosses its `asyncBefore` here (CIB-EXT-0001): CIB stands that mark as an `async-before` job, run as
+  -- the effect, so the crossing numbers that job on the element's job counter before the effect opens
+  -- (`State.crossJob`, CIB-OP-0008).
   | .service work => do
     let issuer ← ctx.recordedIssuer state (asyncBefore ctx state occurrence)
     .ok (openWork (.effect { protocol := work.protocol, operation := work.operation, arguments := inputs, issuer })
-      header payload occurrence state)
+      header payload occurrence (state.crossJob ctx.program occurrence))
   -- Admission refuses it (`work.send`).
   | .send _ => .error (.unsupported "work-send")
   | .script _ => do
@@ -277,7 +280,7 @@ def arriveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
     let detail : EffectDetail :=
       { protocol := scriptProtocol, operation := "javascript", arguments := scriptSnapshot ctx.program state occurrence.scope
         issuer }
-    .ok (openWork (.effect detail) header payload occurrence state)
+    .ok (openWork (.effect detail) header payload occurrence (state.crossJob ctx.program occurrence))
   | .rule work => evaluateDecision hooks ctx payload work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")
