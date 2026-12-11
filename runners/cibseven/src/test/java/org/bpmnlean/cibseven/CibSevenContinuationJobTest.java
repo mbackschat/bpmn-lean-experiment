@@ -166,6 +166,27 @@ public class CibSevenContinuationJobTest {
     assertEquals("completed", states(end).getLast().get("status").asText());
   }
 
+  @Test
+  public void publishesABoundarysAndAGatewaysMarksAsJobsOnTheirJobCounters() throws Exception {
+    var boundary =
+        run(EVENT_WITNESSES + "boundary-after-interrupting.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var abort = waits(boundary, "Abort").stream()
+        .filter(wait -> "job".equals(wait.get("id").path("role").asText()))
+        .map(wait -> wait.get("id").get("activation").asLong() + ":" + wait.get("detail").get("phase").asText())
+        .distinct()
+        .toList();
+    assertEquals(List.of("1:after"), abort);
+    assertEquals("completed", states(boundary).getLast().get("status").asText());
+    var join =
+        run(EVENT_WITNESSES + "parallel-join-before-after.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var jobs = waits(join, "Join").stream()
+        .map(wait -> wait.get("id").get("activation").asLong() + ":" + wait.get("detail").get("phase").asText())
+        .distinct()
+        .toList();
+    assertEquals(List.of("1:before", "2:before", "3:after"), jobs);
+    assertEquals("completed", states(join).getLast().get("status").asText());
+  }
+
   private static JsonNode run(String scenario, CibEffectExecutionSchedule schedule) throws Exception {
     try (var runner = CibSevenScenarioRunner.create()) {
       var result = runner.run(ScenarioJson.read(PROJECT_ROOT.resolve(scenario)), PROJECT_ROOT, schedule);

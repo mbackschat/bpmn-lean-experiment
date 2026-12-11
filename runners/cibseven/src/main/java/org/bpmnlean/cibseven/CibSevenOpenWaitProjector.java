@@ -55,14 +55,17 @@ import org.cibseven.bpm.engine.task.Task;
 import org.cibseven.bpm.model.bpmn.BpmnModelInstance;
 import org.cibseven.bpm.model.bpmn.instance.Activity;
 import org.cibseven.bpm.model.bpmn.instance.BaseElement;
+import org.cibseven.bpm.model.bpmn.instance.BoundaryEvent;
 import org.cibseven.bpm.model.bpmn.instance.BusinessRuleTask;
 import org.cibseven.bpm.model.bpmn.instance.CancelEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.CatchEvent;
 import org.cibseven.bpm.model.bpmn.instance.CompensateEventDefinition;
+import org.cibseven.bpm.model.bpmn.instance.ComplexGateway;
 import org.cibseven.bpm.model.bpmn.instance.ConditionalEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.EndEvent;
 import org.cibseven.bpm.model.bpmn.instance.ErrorEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.EventBasedGateway;
+import org.cibseven.bpm.model.bpmn.instance.Gateway;
 import org.cibseven.bpm.model.bpmn.instance.IntermediateCatchEvent;
 import org.cibseven.bpm.model.bpmn.instance.IntermediateThrowEvent;
 import org.cibseven.bpm.model.bpmn.instance.LinkEventDefinition;
@@ -545,9 +548,10 @@ final class CibSevenOpenWaitProjector {
    * `finish` job, CIB's deferred `ACTIVITY_END`, on an Activity or a Sub-Process other than an Event Sub-Process, neither
    * with a loop; and the `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`,
    * `BpmnParse.java:185`) an arrival by a flow meets, whatever its work (`Element.bodyStanding`), and the body's
-   * `asyncAfter`, its jobs on the flows the body leaves by (R-02). Every other mark is one the kernel crosses: an
-   * instance's marks, a Gateway's, an Event Sub-Process's, an element begun without a flow (an implicit start or a
-   * compensation handler), and the Event positions `eventContinuation` names. Under the
+   * `asyncAfter`, its jobs on the flows the body leaves by (R-02); and the Event, boundary and Gateway marks
+   * `eventContinuation`, `boundaryContinuation` and `gatewayContinuation` read as jobs (R-08, R-09, R-36). Every other
+   * mark is one the kernel crosses: an instance's marks, an Event Sub-Process's, an element begun without a flow (an
+   * implicit start or a compensation handler), and the positions those three name. Under the
    * CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the effect
    * (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
    */
@@ -556,6 +560,12 @@ final class CibSevenOpenWaitProjector {
     if (element instanceof IntermediateCatchEvent || element instanceof IntermediateThrowEvent
         || element instanceof EndEvent) {
       return eventContinuation(model, (BaseElement) element, configuration);
+    }
+    if (element instanceof BoundaryEvent boundary) {
+      return boundaryContinuation(boundary, configuration);
+    }
+    if (element instanceof Gateway gateway) {
+      return gatewayContinuation(model, gateway, configuration);
     }
     if (elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)) {
       var looping = elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length());
@@ -637,6 +647,40 @@ final class CibSevenOpenWaitProjector {
             && !extensions.getElementsQuery().filterByType(CamundaInputOutput.class).list().isEmpty();
     var outgoing = flows.stream().filter(flow -> flow.getSource() == event).count();
     return scope && outgoing != 1 ? Continuation.CROSSED : Continuation.JOB;
+  }
+
+  /**
+   * A boundary's `asyncAfter` as the kernel's jobs on the boundary's own job counter (R-36, `Feature.Flow.leavesByJobs`),
+   * one per flow the boundary leaves by or, with none, its `finish` job, as CIB creates an Activity's: no boundary is a
+   * scope (`BpmnParse.java:3280-3302`), so the jobs number in the flows' order. A compensation boundary's mark stays
+   * crossed (`job.asynchronous.compensationBoundary`), as CIB takes no flow from it, and so does every boundary's
+   * `asyncBefore` (`job.asynchronous.boundary`), whose job CIB stands at the firing, where no flow arrives (R-37).
+   */
+  private static Continuation boundaryContinuation(BoundaryEvent boundary, String configuration) {
+    if (!MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
+      return Continuation.CROSSED;
+    }
+    return boundary.getEventDefinitions().stream().anyMatch(CompensateEventDefinition.class::isInstance)
+        ? Continuation.CROSSED
+        : Continuation.JOB;
+  }
+
+  /**
+   * A Gateway's marks as the kernel's jobs on the Gateway's own job counter (R-36): its `asyncBefore` one per arrival by
+   * a flow, a join's arrival included, and its `asyncAfter` one per flow it takes, in the flows' order, as CIB keeps no
+   * Gateway but the Event-Based one as a scope (`BpmnParse.java:2099`). An `asyncBefore` no flow arrives at stays crossed
+   * (`job.asynchronous.implicitStart`); an Event-Based Gateway's `asyncAfter` is CIB's deployment error
+   * (`:2103-2105`), and a Complex Gateway, which CIB ignores (`:1416-1417`), is outside the kernel's Gateway kinds.
+   */
+  private static Continuation gatewayContinuation(BpmnModelInstance model, Gateway gateway, String configuration) {
+    if (gateway instanceof ComplexGateway) {
+      return Continuation.CROSSED;
+    }
+    var flows = model.getModelElementsByType(SequenceFlow.class);
+    if (MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)) {
+      return flows.stream().noneMatch(flow -> flow.getTarget() == gateway) ? Continuation.CROSSED : Continuation.JOB;
+    }
+    return gateway instanceof EventBasedGateway ? Continuation.CROSSED : Continuation.JOB;
   }
 
   /**
