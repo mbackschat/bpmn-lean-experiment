@@ -90,28 +90,42 @@ incident is open names no deadline; its lookup reaches `trigger`, which refuses 
 def timerItem? (ctx : Ctx) (state : State) (occurrence : OccurrenceRef) : Option OpenItem :=
   (item? ctx state occurrence (·.deadlineMs) <|> item? ctx state occurrence (·.job)) <|> item? ctx state occurrence (·.timer)
 
-/-- The occurrence a delivery resumes from outside (`firedResumed?`): that of the item the delivery fires. -/
+/-- The occurrence a delivery resumes from outside (`firedResumed?`): that of the item a Message or a targeted Signal
+fires. A broadcast receiver's delivery resumes none: CIB runs an outside broadcast's receivers each at its command's
+top (`SignalEventReceivedCmd.java:158-162`), but a thrown Signal's receivers in other instances inline in the thrower's
+command, inside its loop (`ThrowSignalEventActivityBehavior.java:57-60`), and the population delivers both alike
+(`Population.reachOccurrence`), so the catch the delivery fires leaves `undecided`. Telling them apart needs the
+delivery's origin. -/
 def deliveredResumed? (hooks : Hooks) (ctx : Ctx) (data : DeliveryInput) (state : State) : Option Occurrence :=
-  match hooks.delivered ctx data state with
-  | .ok (item, _) => firedResumed? ctx state item
-  | .error _ => none
+  match data.trigger, hooks.delivered ctx data state with
+  | .signal _ .broadcast, _ => none
+  | .message _, .ok (item, _) | .signal _ .targeted, .ok (item, _) => firedResumed? ctx state item
+  | .message _, .error _ | .signal _ .targeted, .error _ => none
 
-/-- `ctx` for the closure of an input that runs at a command's top, a command, a delivery or a Timer or job firing, with
-its `Ctx.takeOrder` (CIB-EXT-0027, CIB-OP-0016): under `declarationDepthFirst`, on the state `before` the input found,
-the occurrences of the chain of `resumed`, the occurrence the input resumes from outside (`resumptionChain`), leave last
-first; any other occurrence begun before the input leaves `undecided` while no element entry, start or take of the
-closure has begun one (`startedInClosure`): a Conditional catch the input's own write fires, a compensation thrower its
-handler's completion resumes, a join a quiescent closure offers again, which CIB may leave at the command's top as
-further resumptions of the input, each running its branches before the next (R-71); every other leave, and every leave
-under `orderInvariant`, whose profiles claim no take order, is `declared`. A start, which CIB runs in `PROCESS_START`,
-and an effect result, whose work CIB runs inside the command that reached it, keep the default, `declared`. -/
-def withTakeOrder (ctx : Ctx) (before : Option State) (resumed : State → Option Occurrence) : Ctx :=
+/-- The occurrence an effect result resumes: the host whose effect item it answers. CIB runs a delegate's work inside
+the command that reached the host, and completes an external task outside any loop (`ExternalTaskEntity.java:390`);
+the result carries no word of which, so the host's chain leaves `declared` (`work.service.externalOutflows` refuses an
+external task whose completion could take two or more flows). -/
+def effectResumed? (ctx : Ctx) (state : State) (data : EffectInput) : Option Occurrence :=
+  (item? ctx state data.occurrence (·.effect)).bind (state.occurrence? ·.id.occurrence)
+
+/-- `ctx` for an input's closure with its `Ctx.takeOrder` (CIB-EXT-0027, CIB-OP-0016): under `declarationDepthFirst`, on
+the state `before` the input found, the occurrences of the chain of `resumed`, the occurrence the input resumes
+(`resumptionChain`), leave in `chain`: `lastFirst` for a command, a delivery or a Timer or job firing, which CIB runs
+at a command's top, `declared` for an effect result. Any other occurrence begun before the input leaves `undecided`
+while no element entry, start or take of the closure has begun one (`startedInClosure`): a Conditional catch the
+input's own write fires, a compensation thrower its handler's completion resumes, a join a quiescent closure offers
+again, a catch a broadcast delivery fires, which CIB may leave at the command's top as further resumptions of the input,
+each running its branches before the next (R-71), or inside a loop; every other leave, and every leave under
+`orderInvariant`, whose profiles claim no take order, is `declared`. A start, which CIB runs in `PROCESS_START`, and a
+cancellation keep the default, `declared`. -/
+def withTakeOrder (ctx : Ctx) (before : Option State) (chain : TakeOrder) (resumed : State → Option Occurrence) : Ctx :=
   match ctx.program.options.branchSchedule, before with
   | .orderInvariant, _ | .declarationDepthFirst, none => ctx
   | .declarationDepthFirst, some entered =>
-    let chain := ((resumed entered).map (resumptionChain ctx.program entered (entered.scopes.length + 1))).getD []
+    let members := ((resumed entered).map (resumptionChain ctx.program entered (entered.scopes.length + 1))).getD []
     { ctx with takeOrder := fun state id =>
-        if chain.contains id then .lastFirst
+        if members.contains id then chain
         else if (entered.occurrence? id).any (·.begun) && !startedInClosure state then .undecided
         else .declared }
 

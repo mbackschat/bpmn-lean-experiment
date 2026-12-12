@@ -482,8 +482,8 @@ export interface Ctx {
   /**
    * `step.ts`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
    * only `feature/flow.ts` reads. Fixed for the input's closure by `step` from the input and the state the input found
-   * (`withTakeOrder` in `step/context.ts`); `Declared` by default, for a start, an effect result and a cancellation, which
-   * CIB runs inside a loop, and as a population evaluation or a publication takes no flow.
+   * (`withTakeOrder` in `step/context.ts`); `Declared` by default, for a start and a cancellation, which CIB runs inside
+   * a loop, and as a population evaluation or a publication takes no flow.
    */
   readonly takeOrder: (state: State, occurrence: OccurrenceId) => TakeOrder;
 }

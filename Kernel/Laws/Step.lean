@@ -515,21 +515,22 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
             (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
             initial))
       | .command data =>
-        let ctx := withTakeOrder ctx before (commandResumed? ctx · data)
+        let ctx := withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
         onRunning hooks ctx input before (command hooks ctx data)
       | .deliver data =>
-        let ctx := withTakeOrder ctx before (deliveredResumed? hooks ctx data)
+        let ctx := withTakeOrder ctx before .lastFirst (deliveredResumed? hooks ctx data)
         onRunning hooks ctx input before fun state => do
           let (item, fired) ← hooks.delivered ctx data state
           fireItem hooks ctx item fired state
       | .timerFire data =>
-        let ctx := withTakeOrder ctx before fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
+        let ctx := withTakeOrder ctx before .lastFirst fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
         let fired := onRunning hooks ctx input before fun state =>
           match timerItem? ctx state data.occurrence with
           | none => .error (.rejected "unknown-timer")
           | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
         jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
       | .effectResult data =>
+        let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
         effectContinuation ctx data fun data =>
           onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
       | .cancelInstance _ => .error (.unsupported "cancel-instance") := by
@@ -1129,17 +1130,18 @@ of an element the program declares no start Event, which `Laws.State.Typed` read
 Multi-Instance envelope, which with `Laws.State.BodyRoles` makes it one of the element role. -/
 
 /-- `Step.withTakeOrder` changes nothing of the context but its take order. -/
-theorem withTakeOrder_cases (ctx : Ctx) (before : Option State) (resumed : State → Option Occurrence) :
-    ∃ order, withTakeOrder ctx before resumed = { ctx with takeOrder := order } := by
+theorem withTakeOrder_cases (ctx : Ctx) (before : Option State) (chain : TakeOrder)
+    (resumed : State → Option Occurrence) :
+    ∃ order, withTakeOrder ctx before chain resumed = { ctx with takeOrder := order } := by
   unfold withTakeOrder
   split
   · exact ⟨ctx.takeOrder, rfl⟩
   · exact ⟨ctx.takeOrder, rfl⟩
   · exact ⟨_, rfl⟩
 
-theorem withTakeOrder_program (ctx : Ctx) (before : Option State) (resumed : State → Option Occurrence) :
-    (withTakeOrder ctx before resumed).program = ctx.program := by
-  obtain ⟨_, same⟩ := withTakeOrder_cases ctx before resumed
+theorem withTakeOrder_program (ctx : Ctx) (before : Option State) (chain : TakeOrder)
+    (resumed : State → Option Occurrence) : (withTakeOrder ctx before chain resumed).program = ctx.program := by
+  obtain ⟨_, same⟩ := withTakeOrder_cases ctx before chain resumed
   rw [same]
 
 /-- Under `orderInvariant` the closure context reads no before-state: `Step.withTakeOrder` keeps the issuer context. -/
@@ -1165,10 +1167,10 @@ theorem inputCtx_queries (hooks : Hooks) (program : Program) (before : Option St
     (inputCtx hooks program before input).catches = hooks.catches ∧
       (inputCtx hooks program before input).eventStart = hooks.eventStart ∧
       (inputCtx hooks program before input).scopeRole = scopeRole := by
-  have kept : ∀ (ctx : Ctx) resumed, (withTakeOrder ctx before resumed).catches = ctx.catches ∧
-      (withTakeOrder ctx before resumed).eventStart = ctx.eventStart ∧
-      (withTakeOrder ctx before resumed).scopeRole = ctx.scopeRole := fun ctx resumed => by
-    obtain ⟨_, same⟩ := withTakeOrder_cases ctx before resumed
+  have kept : ∀ (ctx : Ctx) chain resumed, (withTakeOrder ctx before chain resumed).catches = ctx.catches ∧
+      (withTakeOrder ctx before chain resumed).eventStart = ctx.eventStart ∧
+      (withTakeOrder ctx before chain resumed).scopeRole = ctx.scopeRole := fun ctx chain resumed => by
+    obtain ⟨_, same⟩ := withTakeOrder_cases ctx before chain resumed
     rw [same]
     exact ⟨rfl, rfl, rfl⟩
   cases input <;> simp only [inputCtx, kept, issuerContext, context, and_self]

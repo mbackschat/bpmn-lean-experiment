@@ -7,7 +7,7 @@
 import { BranchSchedule, assertNever, elementJobAfter, programBoundary, programElement, programOutgoing, type Program } from "../il/types.js";
 import { ScopeRole, TakeOrder, itemOf, type Ctx, type Hooks, unranked } from "../hooks.js";
 import {
-  type Answers, activationRoleIsJob, type DeliveryInput, type OccurrenceRef, breadthUnitKey, CommandActionTag, type CommandInput, CommandSubjectTag, compensationsHeld,
+  type Answers, activationRoleIsJob, type DeliveryInput, DeliveryTriggerTag, type EffectInput, type OccurrenceRef, SignalReach, breadthUnitKey, CommandActionTag, type CommandInput, CommandSubjectTag, compensationsHeld,
   compareOccurrenceId, instanceRunning, type Occurrence, type OccurrenceId, occurrenceOf, openKindView, type OpenItem, orderedAny, orderedSize,
   scopeOf, type Issuer, type ScopeOccurrenceId, type State,
 } from "../state.js";
@@ -121,21 +121,40 @@ export function timerItem(ctx: Ctx, state: State, occurrence: OccurrenceRef): Op
     itemOf(ctx, state, occurrence, (view) => view.timer);
 }
 
-/** Lean's `deliveredResumed?`: the occurrence a delivery resumes from outside (`firedResumed`), that of the item it fires. */
+/**
+ * Lean's `deliveredResumed?`: the occurrence a delivery resumes from outside (`firedResumed`), that of the item a Message
+ * or a targeted Signal fires. A broadcast receiver's delivery resumes none: CIB runs an outside broadcast's receivers
+ * each at its command's top (`SignalEventReceivedCmd.java:158-162`), but a thrown Signal's receivers in other instances
+ * inline in the thrower's command, inside its loop (`ThrowSignalEventActivityBehavior.java:57-60`), and the population
+ * delivers both alike (`reachOccurrence`), so the catch the delivery fires leaves `Undecided`. Telling them apart needs
+ * the delivery's origin.
+ */
 export function deliveredResumed(hooks: Hooks, ctx: Ctx, data: DeliveryInput, state: State): Occurrence | null {
+  if (data.trigger.tag === DeliveryTriggerTag.Signal && data.trigger.reach === SignalReach.Broadcast) return null;
   const target = hooks.delivered(ctx, data, state);
   return target.ok ? firedResumed(ctx, state, target.value[0]) : null;
 }
 
 /**
- * Lean's `withTakeOrder`: `ctx` for the closure of an input that runs at a command's top, a command, a delivery or a
- * Timer or job firing, with its `Ctx.takeOrder` (CIB-EXT-0027, CIB-OP-0016): under `declarationDepthFirst`, on the
- * state `before` the input found, the occurrences of the chain of `resumed`, the occurrence the input resumes from
- * outside (`resumptionChain`), leave last first; any other occurrence begun before the input leaves `Undecided` while no
- * element entry, start or take of the closure has begun one (`startedInClosure`); every other leave, and every leave
- * under `orderInvariant`, is `Declared`. A start and an effect result keep the default, `Declared`.
+ * Lean's `effectResumed?`: the occurrence an effect result resumes, the host whose effect item it answers. CIB runs a
+ * delegate's work inside the command that reached the host, and completes an external task outside any loop
+ * (`ExternalTaskEntity.java:390`); the result carries no word of which, so the host's chain leaves `Declared`
+ * (`work.service.externalOutflows` refuses an external task whose completion could take two or more flows).
  */
-export function withTakeOrder(ctx: Ctx, before: State | null, resumed: (state: State) => Occurrence | null): Ctx {
+export function effectResumed(ctx: Ctx, state: State, data: EffectInput): Occurrence | null {
+  const item = itemOf(ctx, state, data.occurrence, (view) => view.effect);
+  return item === null ? null : occurrenceOf(state, item.id.occurrence);
+}
+
+/**
+ * Lean's `withTakeOrder`: `ctx` for an input's closure with its `Ctx.takeOrder` (CIB-EXT-0027, CIB-OP-0016): under
+ * `declarationDepthFirst`, on the state `before` the input found, the occurrences of the chain of `resumed`, the
+ * occurrence the input resumes (`resumptionChain`), leave in `chain`: `LastFirst` for a command, a delivery or a Timer or
+ * job firing, `Declared` for an effect result. Any other occurrence begun before the input leaves `Undecided` while no
+ * element entry, start or take of the closure has begun one (`startedInClosure`); every other leave, and every leave
+ * under `orderInvariant`, is `Declared`. A start and a cancellation keep the default, `Declared`.
+ */
+export function withTakeOrder(ctx: Ctx, before: State | null, chain: TakeOrder, resumed: (state: State) => Occurrence | null): Ctx {
   switch (ctx.program.options.branchSchedule) {
     case BranchSchedule.OrderInvariant:
       return ctx;
@@ -143,11 +162,11 @@ export function withTakeOrder(ctx: Ctx, before: State | null, resumed: (state: S
       if (before === null) return ctx;
       const entered = before;
       const root = resumed(entered);
-      const chain = root === null ? [] : resumptionChain(ctx.program, entered, orderedSize(entered.scopes) + 1, root);
+      const members = root === null ? [] : resumptionChain(ctx.program, entered, orderedSize(entered.scopes) + 1, root);
       return {
         ...ctx,
         takeOrder: (state, id) => {
-          if (chain.some((member) => compareOccurrenceId(member, id) === 0)) return TakeOrder.LastFirst;
+          if (members.some((member) => compareOccurrenceId(member, id) === 0)) return chain;
           const found = occurrenceOf(entered, id);
           if (found !== null && found.begun && !startedInClosure(state)) return TakeOrder.Undecided;
           return TakeOrder.Declared;

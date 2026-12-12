@@ -253,8 +253,8 @@ structure Ctx where
   parkedRuns : ParkedIndex := ∅
   /-- `Step`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
   only `Feature.Flow` reads. Fixed for the input's closure by `Step.step` from the input and the state the input found
-  (`Step.withTakeOrder`); `declared` by default, for a start, an effect result and a cancellation, which CIB runs inside a
-  loop, and as a population evaluation or a publication takes no flow. -/
+  (`Step.withTakeOrder`); `declared` by default, for a start and a cancellation, which CIB runs inside a loop, and as a
+  population evaluation or a publication takes no flow. -/
   takeOrder : State → OccurrenceId → TakeOrder := fun _ _ => .declared
 
 /-- The issuer an effect or a thrown Signal's intent records (`EffectDetail.issuer`, `BroadcastIntent.issuer`): the

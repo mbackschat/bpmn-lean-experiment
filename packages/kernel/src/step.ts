@@ -43,7 +43,7 @@ import {
 } from "./state.js";
 import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, removeOccurrence, takeToken, type Ctx, type Hooks,
-  type ScopeEntry,
+  TakeOrder, type ScopeEntry,
 } from "./hooks.js";
 import { boundIdentities, continuationBody, journalDraft, orderJournal } from "./step/commit.js";
 import {
@@ -56,7 +56,7 @@ import { perform, requireScope, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
-import { commandResumed, deliveredResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
+import { commandResumed, deliveredResumed, effectResumed, firedResumed, issuerContext, timerItem, withTakeOrder } from "./step/context.js";
 import { queueReleases, releaseHeld } from "./step/release.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
@@ -595,11 +595,11 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), fresh.value, started.value, unit, choice)) : started;
     }
     case InputTag.Command: {
-      const resumed = withTakeOrder(ctx, before, (state) => commandResumed(ctx, state, input.payload));
+      const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) => commandResumed(ctx, state, input.payload));
       return onRunning(hooks, resumed, input.tag, true, input.payload.atMs, before, (state) => command(hooks, resumed, input.payload, state), choice);
     }
     case InputTag.Deliver: {
-      const resumed = withTakeOrder(ctx, before, (state) => deliveredResumed(hooks, ctx, input.payload, state));
+      const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) => deliveredResumed(hooks, ctx, input.payload, state));
       return onRunning(hooks, resumed, input.tag, true, input.payload.atMs, before, (state) => {
         const target = hooks.delivered(resumed, input.payload, state);
         return target.ok ? fireItem(hooks, resumed, target.value[0], target.value[1], state) : target;
@@ -607,7 +607,8 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
     }
     case InputTag.TimerFire: {
       const data = input.payload;
-      const resumed = withTakeOrder(ctx, before, (state) => firedResumed(ctx, state, timerItem(ctx, state, data.occurrence)));
+      const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) =>
+        firedResumed(ctx, state, timerItem(ctx, state, data.occurrence)));
       const fired = onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => {
         const item = timerItem(resumed, state, data.occurrence);
         return item === null
@@ -618,8 +619,9 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
         onRunning(hooks, resumed, input.tag, false, data.atMs ?? data.logicalTimeMs, before, (state) => jobFailure(hooks, resumed, data, state), choice));
     }
     case InputTag.EffectResult: {
-      return effectContinuation(ctx, input.payload, (data) =>
-        onRunning(hooks, ctx, InputTag.EffectResult, false, data.atMs, before, (state) => deliverEffectResult(hooks, ctx, data, state), choice));
+      const resumed = withTakeOrder(ctx, before, TakeOrder.Declared, (state) => effectResumed(ctx, state, input.payload));
+      return effectContinuation(resumed, input.payload, (data) => onRunning(hooks, resumed, InputTag.EffectResult, false, data.atMs, before,
+        (state) => deliverEffectResult(hooks, resumed, data, state), choice));
     }
     case InputTag.CancelInstance:
       // dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it

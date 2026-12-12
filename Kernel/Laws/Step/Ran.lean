@@ -99,17 +99,17 @@ def Quiescent (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Prop 
     reoffer? hooks (settleCtx ctx log state) state = .ok none
 
 /-- The context `Step.step` gives every hook of `input`'s closure on `before`: the issuer context's, with the input's
-Conditional choices, and, for an input at a command's top, the take order of the occurrence it resumes from outside
-(`Step.withTakeOrder`). -/
+Conditional choices, and, for an input that resumes an occurrence, its take order (`Step.withTakeOrder`). -/
 def inputCtx (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Ctx :=
   let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
     conditionChoices := (inputHead input).2.2.1 }
   match input with
-  | .command data => withTakeOrder ctx before (commandResumed? ctx · data)
-  | .deliver data => withTakeOrder ctx before (deliveredResumed? hooks ctx data)
+  | .command data => withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
+  | .deliver data => withTakeOrder ctx before .lastFirst (deliveredResumed? hooks ctx data)
   | .timerFire data =>
-    withTakeOrder ctx before fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
-  | .start _ | .effectResult _ | .cancelInstance _ => ctx
+    withTakeOrder ctx before .lastFirst fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
+  | .effectResult data => withTakeOrder ctx before .declared (effectResumed? ctx · data)
+  | .start _ | .cancelInstance _ => ctx
 
 
 /-- What a start input runs: its start Event's begin in a fresh instance whose root's Event Sub-Process starts are

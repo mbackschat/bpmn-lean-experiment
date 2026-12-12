@@ -598,21 +598,22 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
         (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
         initial))
   | .command data =>
-    let ctx := withTakeOrder ctx before (commandResumed? ctx · data)
+    let ctx := withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
     onRunning hooks ctx input before (command hooks ctx data)
   | .deliver data =>
-    let ctx := withTakeOrder ctx before (deliveredResumed? hooks ctx data)
+    let ctx := withTakeOrder ctx before .lastFirst (deliveredResumed? hooks ctx data)
     onRunning hooks ctx input before fun state => do
       let (item, fired) ← hooks.delivered ctx data state
       fireItem hooks ctx item fired state
   | .timerFire data =>
-    let ctx := withTakeOrder ctx before fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
+    let ctx := withTakeOrder ctx before .lastFirst fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
     let fired := onRunning hooks ctx input before fun state =>
       match timerItem? ctx state data.occurrence with
       | none => .error (.rejected "unknown-timer")
       | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
     jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
   | .effectResult data =>
+    let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
     effectContinuation ctx data fun data =>
       onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
