@@ -680,7 +680,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   completed _ _ _ _ holds member ran := by
     rw [Laws.Registry.hooks_completed] at ran
     exact compensation.completed _ _ _ _ holds member ran
-  outflow _ _ _ _ _ holds stands continues ran := by
+  outflow _ _ _ _ _ holds stands _ continues ran := by
     rw [Laws.Registry.hooks_outflow] at ran
     exact Laws.Flow.outflow_keeps (ops.flow _) holds stands continues ran
   standBefore _ _ _ _ _ _ holds stands ends ran := by
@@ -721,7 +721,7 @@ theorem registered_sourced {inv src : Program → State → Prop} (contract : La
     (flow : ∀ program, Laws.Flow.FlowOps program (inv program) (src program)) :
     Laws.Step.HookContract Registry.hooks inv src :=
   { contract with
-    outflow := fun _ _ _ _ _ holds stands continues ran => by
+    outflow := fun _ _ _ _ _ holds stands _ continues ran => by
       rw [Laws.Registry.hooks_outflow] at ran
       exact Laws.Flow.outflow_keeps (flow _) holds stands continues ran }
 

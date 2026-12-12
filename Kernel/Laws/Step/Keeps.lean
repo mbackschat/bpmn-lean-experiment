@@ -63,9 +63,9 @@ theorem continueAfter_keeps {src : Program → State → Prop} (contract : HookC
     (holds : inv ctx.program state) (stands : ScopeStands state occurrence.scope)
     (continues : Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave)
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) : inv ctx.program after := by
-  rcases continueAfter_ok ran with same | flowed | ⟨_, done⟩ | done | ended
+  rcases continueAfter_ok ran with same | ⟨unraised, flowed⟩ | ⟨_, done⟩ | done | ended
   · exact same ▸ holds
-  · exact contract.outflow _ _ _ _ _ holds stands continues flowed
+  · exact contract.outflow _ _ _ _ _ holds stands unraised continues flowed
   · exact contract.instanceCompleted _ _ _ _ _ _ holds stands done
   · exact contract.handlerCompleted _ _ _ _ holds stands done
   · exact contract.handlerEnded _ _ _ _ holds stands ended

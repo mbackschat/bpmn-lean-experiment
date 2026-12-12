@@ -813,11 +813,13 @@ theorem settle_unbatched (queued : ∀ (state : State) unit grouped, Unbatched (
     state after unbatched ran
 
 /-- How a completed occurrence goes on (`Step.continueAfter`): by its continuation's hook, or, raised away, not at all
-unless it was a compensation handler. -/
+unless it was a compensation handler: a raised Multi-Instance instance's body is left to its catcher's interruption, not
+continued by `Hooks.instanceCompleted` (an instance's abnormal end is register row R-12). The outflow never takes a raised leave, so `Feature.Flow.outflow`'s
+`outflow-of-raised-occurrence` failure is unreachable, though the code keeps the check. -/
 theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave}
     {writes : List (String × Value)} {state after : State}
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) :
-    after = state ∨ hooks.outflow ctx occurrence leave state = .ok after ∨
+    after = state ∨ (leave ≠ .raised ∧ hooks.outflow ctx occurrence leave state = .ok after) ∨
       (∃ body, hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
       hooks.handlerCompleted ctx occurrence state = .ok after ∨
         hooks.handlerEnded ctx occurrence state = .ok after := by
@@ -826,7 +828,7 @@ theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {
     simp only [continuation, Bool.false_eq_true, ite_true, ite_false] at ran
   all_goals first
     | exact .inl (Except.ok.inj ran).symm
-    | exact .inr (.inl ran)
+    | exact .inr (.inl ⟨nofun, ran⟩)
     | exact .inr (.inr (.inl ⟨_, ran⟩))
     | exact .inr (.inr (.inr (.inl ran)))
     | exact .inr (.inr (.inr (.inr ran)))

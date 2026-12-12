@@ -551,8 +551,9 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     hooks.removeVariables ctx scope names state = .ok after → inv ctx.program after
   completed : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     hooks.completed ctx occurrence state = .ok after → inv ctx.program after ∧ PipelineFrame state after
+  /-- A continuation by flows: `Step.continueAfter`, the one caller, hands no raised leave (`Laws.Step.continueAfter_ok`). -/
   outflow : ∀ ctx occurrence leave state after, inv ctx.program state → ScopeStands state occurrence.scope →
-    Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave →
+    leave ≠ .raised → Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave →
     hooks.outflow ctx occurrence leave state = .ok after → inv ctx.program after
   /-- A token's arrival at an element that stands its `asyncBefore` as a job, in a scope occurrence that stands
   (`Step.requireScope`), by a flow that ends at the element (`Step.arrive`). -/

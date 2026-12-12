@@ -53,6 +53,7 @@ Three read-only sweeps and one calibration gave these dispositions (verified by 
 | The CIB runner re-derives kernel numbering per element kind | H15 | Owner decision later: publish the reservation cause, or accept |
 | CIB modification adds inner instances, breaking `SnapshotFixed.count` (verified); A5b's held body; migration's program transport | H6 | Constraints on K5b's statements |
 | 84 of 97 core runtime checks rest on argued unreachability, 37 of them across features (sweep count; the root verified the three job checks) | H8 | P retires the opener-dependent ones; the rest are classified for K5b's settle work |
+| `HookContract.outflow` admitted a raised leave its one caller never hands it, a runtime check paying for it (A5) | H4, H8 | The field takes `leave ≠ .raised`, which `Step.continueAfter` discharges by its own match (2026-12-12); `outflow-of-raised-occurrence` is unreachable and kept. The premise is not on `LeavesFrom`, which every queued completion, a raised one included, must meet. A raised Multi-Instance instance still continues nowhere: a body boundary's catch reaches that arm, and R-12 owns the uncaught end |
 
 ## Why the census missed H4 for six rounds
 
