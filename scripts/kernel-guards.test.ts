@@ -59,7 +59,7 @@ import {
   rowFixtureFindings,
   shapeSufficiencyFindings,
 } from "./kernel-guards-refusal.ts";
-import { ilRecordScopeFindings, rebuildFindings, shapeEditReport } from "./kernel-rebuild-model.ts";
+import { coneReportLines, ilRecordScopeFindings, importerCones, rebuildFindings, shapeEditReport, type ImportGraph } from "./kernel-rebuild-model.ts";
 import { pairingFindings, profileLiteralFindings, shapeFindings } from "./kernel-structure.ts";
 import { unitPairingFindings } from "./kernel-guards-pairing.ts";
 
@@ -590,6 +590,18 @@ test("guard 15 lets a hub's laws module pass five direct importers only while it
     /G15 Lean: Kernel\.Laws\.State, a hub's laws module, reaches Kernel\.Step, outside the hub layer/u);
   seeded(rebuildFindings, { ...users("Kernel.Laws.Flow"), "Kernel/Laws/Flow.lean": "module\npublic import Kernel.Feature.Flow\nimport all Kernel.Feature.Flow\n" },
     /G15 Lean: Kernel\.Laws\.Flow has 6 direct importers, above 5/u);
+});
+
+test("guard 15 reports each module's transitive importer cone, self excluded, and ranks the non-base modules on the real tree", () => {
+  const graph: ImportGraph = new Map([["A", []], ["B", ["A"]], ["C", ["B", "A"]], ["D", ["B"]], ["E", ["Missing"]]]);
+  assert.deepEqual([...importerCones(graph)], [["A", 3], ["B", 2], ["C", 0], ["D", 0], ["E", 0]], "C and D reach A through B once each, and A is not its own importer");
+  const report = coneReportLines(tree).join("\n");
+  assert.match(report, /^Lean importer cone of \d+ modules: max \d+, p90 \d+, median \d+$/mu);
+  assert.match(report, /^TypeScript importer cone of \d+ modules: max \d+, p90 \d+, median \d+$/mu);
+  const [, leanTail = "", typeScriptTail = ""] = report.split(/^(?:Lean|TypeScript) widest non-base cones.*$/mu);
+  assert.match(leanTail, /^ {2}\d+ \(\d+\.\d%\) Kernel\./mu);
+  assert.match(typeScriptTail, /^ {2}\d+ \(\d+\.\d%\) [a-z]/mu);
+  assert.doesNotMatch(`${leanTail}${typeScriptTail}`, /\) (?:Kernel\.(?:IL\.Types|State|Hooks)\b|il\/types|state|hooks)\b/u, "the shape files are base, never ranked");
 });
 
 test("guard 9 reports an edit to a hub's laws module as a shape edit", () => {
