@@ -1093,6 +1093,10 @@ test("the structural guards of kernel-structure.ts reject seeded violations and 
   assert.match(shape, /Kernel\/Hooks\.lean: import all outside Laws/u);
   assert.match(shape, /index\.ts: export \*/u);
   assert.match(pairingFindings(fixture({ "packages/kernel/src/feature/orphan.ts": "export const o = 1;\n" }).root).join("\n"), /TypeScript module without a Lean pair: feature\/orphan/u);
+  const codecTree = fixture({ "packages/kernel/src/state/codec.ts": "export const c = 1;\n" }).root;
+  assert.doesNotMatch(pairingFindings(codecTree).join("\n"), /state\/codec/u, "the State codec is guard 8's one named exemption");
+  const siblingTree = fixture({ "packages/kernel/src/state/codec.ts": "export const c = 1;\n", "packages/kernel/src/state/codec-extra.ts": "export const e = 1;\n" }).root;
+  assert.match(pairingFindings(siblingTree).join("\n"), /TypeScript module without a Lean pair: state\/codecextra/u, "a sibling of the exempt module still needs its Lean pair");
   assert.notDeepEqual(structureInputFindings(emptyFixture()), [], "an empty tree must fail the structural input check");
   assert.deepEqual(structureInputFindings(clean), []);
 });

@@ -6,12 +6,13 @@
  * which exposes none, so its states are not reached here; the host's population tests carry them through the same codec.
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import {
   FailureTag, decodeProgram, decodeState, encodeState, firingStimulusFromJson, runStep,
   type Program, type State, type WireState,
 } from "@bpmn-lean/kernel";
+import { firstValueDisagreement } from "@bpmn-lean/differential";
 import { withScriptResults } from "@bpmn-lean/temporal-host/testing";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
@@ -43,12 +44,19 @@ type RawKeyed<T> = {
   [K in keyof T]: [NonNullable<T[K]>] extends [{ readonly key: unknown; readonly left: unknown; readonly right: unknown }] ? K : never
 }[keyof T];
 
+/**
+ * The one keyed family the wire still carries as its raw tree: `refs`, which `restoreIndexes` rebuilds from the occurrences,
+ * so the wire's copy is dead weight. Dropping it would change the encoded bytes of every continuation, which this move
+ * keeps; the exception is named so a second raw family fails the check.
+ */
+type RawOnTheWire = "refs";
+
 export const coverage = [
   holds<Same<keyof Wire | Omitted, keyof State>>(),
   holds<Same<keyof Wire & Omitted, never>>(),
   holds<Same<keyof WireSlots | OmittedSlots, keyof State["slots"]>>(),
   holds<Same<keyof WireCompensation | OmittedCompensation, keyof State["slots"]["compensation"]>>(),
-  holds<Same<RawKeyed<Wire> | RawKeyed<WireSlots> | RawKeyed<WireCompensation>, never>>(),
+  holds<Same<RawKeyed<Wire> | RawKeyed<WireSlots> | RawKeyed<WireCompensation>, RawOnTheWire>>(),
 ];
 
 /**
@@ -95,8 +103,10 @@ function committedStates(program: Program, stimuli: readonly unknown[]): State[]
 
 const scenarios = (await discoverScenarios()).filter((scenario) => scenario.kind === DiscoveredKind.Scenario);
 
-test("the corpus holds single-instance scenarios", () => {
-  assert.ok(scenarios.length > 0);
+let roundTripped = 0;
+after(() => {
+  assert.ok(roundTripped > 0, "no committed state reached the codec");
+  console.log(`state-codec: ${roundTripped} committed states of ${scenarios.length} scenarios`);
 });
 
 for (const scenario of scenarios) {
@@ -109,11 +119,17 @@ for (const scenario of scenarios) {
     const program = decodeProgram(programJson);
     assert.ok(program.ok);
     for (const state of committedStates(program.value, document.stimuli)) {
+      roundTripped += 1;
       const encoded = encodeState(state);
       const carried = decodeState(program.value, encoded);
-      // The wire carries neither the last input's journal nor its intents, which the host published when it committed.
-      assert.deepEqual(canonical(carried), canonical({ ...state, journal: [], intents: [] }));
-      assert.deepEqual(encodeState(carried), encoded);
+      // The wire carries neither the last input's journal nor its intents, which the host published when it committed; the
+      // decode widens the offer seed to every parked arrival's scope occurrence (`restoreIndexes`), a seed no committed
+      // state holds. The states are large, so they are compared at their first disagreement, never whole.
+      const derived = { journal: [], intents: [], offerSeed: null };
+      const first = firstValueDisagreement(canonical({ ...state, ...derived }), canonical({ ...carried, ...derived }), "state");
+      assert.equal(first, null, `${scenario.relativePath} ${JSON.stringify(first, (_, value: unknown) => typeof value === "bigint" ? String(value) : value)}`);
+      // Canonical, since the raw `refs` tree (`RawOnTheWire`) keeps the shape its inserts built, which a decode rebalances.
+      assert.equal(firstValueDisagreement(canonical(encoded), canonical(encodeState(carried)), "wire"), null);
     }
   });
 }

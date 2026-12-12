@@ -55,17 +55,17 @@ export type {
   Value, Work,
 } from "./il/types.js";
 export {
-  DeliveryTriggerTag, EffectOutcomeTag, FailureTag, HaltTag, HostAnswerTag, HostRequestTag, InputTag, IterationTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
-  itemKeyText, leaveFlows, insertOccurrence, occurrenceList, occurrenceMapOf, orderedFilter, orderedFind, orderedValues, parkedList, parkedMapOf, recorded,
-  heldList, heldMapOf, multiInstanceList, multiInstanceMapOf, iterationList, runIndexes, runList, runMapOf, recordsOfSorted, joinsList, joinsOfList, runningOfSorted, instancesList, instancesOfList, itemOrdinalsOf, slotOrdinalsOf, orderedEntries,
-  insertScope, scopeList, scopeMapOf, insertItem, itemList, openItemsOf, variablesList, variablesMapOf, orderedInsert, variableList, variableSetOf,
+  DeliveryTriggerTag, EffectOutcomeTag, FailureTag, HaltTag, HostAnswerTag, HostRequestTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
+  itemKeyText, leaveFlows, insertOccurrence, occurrenceList, orderedFilter, orderedFind, orderedValues, parkedList, recorded,
+  heldList, multiInstanceList, iterationList, runIndexes, recordsOfSorted, runningOfSorted, orderedEntries,
+  insertScope, scopeList, insertItem, itemList, variablesList, orderedInsert,
 } from "./state.js";
-export type { Compensable, CompensableChild, CompensationRun, Compensations, FeatureSlots, Held, InstanceData, Issue, Iteration, MultiInstanceRun, Occurrence, OpenItem, Parked, ScopeOccurrence, Variables } from "./state.js";
-export { ActivationRole, compareScopeOccurrenceId, instanceText, occurrenceIdScope, rootScope, scopeParent } from "./state/key.js";
-export type { OccurrenceId, ScopeSlot } from "./state/key.js";
-export { activationsOf, type ActivationSlot } from "./state/issue.js";
+export type { Compensable, CompensationRun, Compensations, FeatureSlots, Issue, MultiInstanceRun, Occurrence, Variables } from "./state.js";
+export { ActivationRole, compareScopeOccurrenceId, instanceText, rootScope, scopeParent } from "./state/key.js";
+export type { OccurrenceId } from "./state/key.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
 export { recountBusy, restoreIndexes } from "./state/rename.js";
+export { decodeState, encodeState, type WireState } from "./state/codec.js";
 export type {
   Answers, Binding, BroadcastIntent, ConditionChoice, CorrelationMatch, EffectOutcome, Failure, HostAnswer, HostRequest, Input, Issuer, Leave,
   MessageChannel, OccurrenceRef, Outcome, RecordedFailure, ScopeOccurrenceId, ScriptRequest, SignalAddress, StartInput, StartTrigger, State,
