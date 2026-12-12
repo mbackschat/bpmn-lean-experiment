@@ -5,8 +5,8 @@ public import Kernel.Laws.State.Transitions
 /-! # Laws of the kernel state: the invariant's witnesses
 
 That each clause of `Kernel.Laws.State.Invariant`'s `WellFormed` excludes states: a variant of the sample instance it
-declares that breaks the clause, and the sample with an armed reservation (`armedState`) that keeps them. It reads no
-body. Nothing executable imports this module.
+declares that breaks the clause, and the sample with a reservation beside it (`reservedState`) that keeps them. It
+reads no body. Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -30,16 +30,16 @@ theorem stale_counter_rejected (kind : OpenKind) : ¬ IssuedBelow { sample kind 
   have := (issued.occurrences outerTask (by simp [sample])).2.2.1 _ rfl (by simp [sample] <;> simp [rootScope, outerTask])
   simp [occurrenceCount] at this
 
-/-- A root wait with an armed reservation `timerKey` beside it, and the start facts of the begun waits in the draft. -/
+/-- A root wait with the reservation `timerKey` beside it, and the start facts of the begun waits in the draft. -/
 def reservation : Occurrence :=
   { id := timerKey, element := ⟨"Timer"⟩, scope := processRoot, activation := 1, position := 4, begun := false }
 
-/-- The armed state's occurrences: the sample's and the reservation `timerKey`. -/
-def armedOccurrences : OccurrenceMap := ofOccurrences [subProcess, innerTask, outerTask, reservation]
+/-- The reserved state's occurrences: the sample's and the reservation `timerKey`. -/
+def reservedOccurrences : OccurrenceMap := ofOccurrences [subProcess, innerTask, outerTask, reservation]
 
-@[simp] theorem mem_armedOccurrences {x : Occurrence} :
-    x ∈ occurrenceList armedOccurrences ↔ x = subProcess ∨ x = innerTask ∨ x = outerTask ∨ x = reservation := by
-  rw [armedOccurrences, mem_ofOccurrences (by simp [subProcess, innerTask, outerTask, reservation, processRoot, subScope])]
+@[simp] theorem mem_reservedOccurrences {x : Occurrence} :
+    x ∈ occurrenceList reservedOccurrences ↔ x = subProcess ∨ x = innerTask ∨ x = outerTask ∨ x = reservation := by
+  rw [reservedOccurrences, mem_ofOccurrences (by simp [subProcess, innerTask, outerTask, reservation, processRoot, subScope])]
   simp
 
 def startFact (occurrence : Occurrence) : StartedFact :=
@@ -47,27 +47,27 @@ def startFact (occurrence : Occurrence) : StartedFact :=
                     role := occurrence.role }
     parent := none, sourceType := "task" }
 
-def armedState (kind : OpenKind) : State :=
+def reservedState (kind : OpenKind) : State :=
   { sample kind with
-    occurrenceMap := armedOccurrences, nextOrder := 8,
+    occurrenceMap := reservedOccurrences, nextOrder := 8,
     occurrenceOrdinals := sampleCounters.insert { parent := processRoot, element := ⟨"Timer"⟩ } 1,
     draft := { started := [startFact innerTask, startFact outerTask] } }
 
-/- The sample and the armed state queue nothing under a unit key. -/
+/- The sample and the reserved state queue nothing under a unit key. -/
 @[local simp] theorem sample_queuedSignals (kind : OpenKind) : (sample kind).queuedSignals = ∅ := rfl
 @[local simp] theorem sample_queuedTokens (kind : OpenKind) : (sample kind).queuedTokens = ∅ := rfl
-@[local simp] theorem armed_queuedSignals (kind : OpenKind) : (armedState kind).queuedSignals = ∅ := rfl
-@[local simp] theorem armed_queuedTokens (kind : OpenKind) : (armedState kind).queuedTokens = ∅ := rfl
+@[local simp] theorem reserved_queuedSignals (kind : OpenKind) : (reservedState kind).queuedSignals = ∅ := rfl
+@[local simp] theorem reserved_queuedTokens (kind : OpenKind) : (reservedState kind).queuedTokens = ∅ := rfl
 
-theorem armed_unstarted (kind : OpenKind) : ReservationsUnstarted (armedState kind) := by
-  simp [ReservationsUnstarted, starts, key, armedState, sample, subProcess, innerTask, outerTask, reservation, startFact]
+theorem reserved_unstarted (kind : OpenKind) : ReservationsUnstarted (reservedState kind) := by
+  simp [ReservationsUnstarted, starts, key, reservedState, sample, subProcess, innerTask, outerTask, reservation, startFact]
 
-theorem armed_started_once (kind : OpenKind) : StartedOnce (armedState kind) := by
-  simp [StartedOnce, starts, armedState, sample, startFact, innerTask, outerTask]
+theorem reserved_started_once (kind : OpenKind) : StartedOnce (reservedState kind) := by
+  simp [StartedOnce, starts, reservedState, sample, startFact, innerTask, outerTask]
 
 theorem restart_rejected (kind : OpenKind) :
-    ¬ StartedOnce { armedState kind with draft := { started := [startFact innerTask, startFact innerTask] } } := by
-  simp [StartedOnce, starts, armedState, sample]
+    ¬ StartedOnce { reservedState kind with draft := { started := [startFact innerTask, startFact innerTask] } } := by
+  simp [StartedOnce, starts, reservedState, sample]
 
 /-- An item waiting for an occurrence that is gone breaks `Owned`. -/
 theorem dangling_item_rejected (kind : OpenKind) :
@@ -123,9 +123,9 @@ theorem misattached_rejected (kind : OpenKind) :
 
 /-- A scope occurrence owned by the unbegun reservation `timerKey` breaks `Owned`: only a begun occurrence enters a scope. -/
 theorem reservation_owner_rejected (kind : OpenKind) :
-    ¬ Owned { armedState kind with scopeMap := ofScopes [rootScope, { childScope with occurrence := some timerKey }] } := fun owned => by
+    ¬ Owned { reservedState kind with scopeMap := ofScopes [rootScope, { childScope with occurrence := some timerKey }] } := fun owned => by
   obtain ⟨occurrence, member, named, begun⟩ := owned.scopeOwners { childScope with occurrence := some timerKey } (by simp [rootScope, childScope, processRoot, subScope]) timerKey rfl
-  simp only [armedState, occurrences_eq, mem_armedOccurrences] at member
+  simp only [reservedState, occurrences_eq, mem_reservedOccurrences] at member
   rcases member with rfl | rfl | rfl | rfl <;> simp [subProcess, innerTask, outerTask, reservation] at named begun
 
 /-- An occurrence the counters never numbered breaks `OccurrencesCounted`, so a fresh activation could repeat it. -/
@@ -155,7 +155,7 @@ theorem rebegin_rejected (kind : OpenKind) :
 
 /-- Two queued begins naming the reservation `timerKey` break `ReservationsClaimed`. -/
 theorem claimed_twice_rejected (kind : OpenKind) :
-    ¬ ReservationsClaimed { armedState kind with batchSignals :=
+    ¬ ReservationsClaimed { reservedState kind with batchSignals :=
       [.begin { element := ⟨"Timer"⟩, scope := processRoot, reserved := some timerKey },
         .begin { element := ⟨"Timer"⟩, scope := processRoot, reserved := some timerKey }] } := fun claimed => by
   have := claimed.signalsApart { element := ⟨"Timer"⟩, scope := processRoot, reserved := some timerKey }
@@ -165,13 +165,13 @@ theorem claimed_twice_rejected (kind : OpenKind) :
 /-- A second item holding the reservation `timerKey` an attached item holds breaks `ReservationsClaimed`: disarming the host
 would remove the reservation under it. -/
 theorem shared_reservation_rejected (kind : OpenKind) :
-    ¬ ReservationsClaimed { armedState kind with openItems := (ofItems
+    ¬ ReservationsClaimed { reservedState kind with openItems := (ofItems
       [{ id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, site := .boundary outerKey },
         { id := ⟨timerKey, .subscription, 1⟩, position := 9, kind, element := ⟨"Timer"⟩, scope := processRoot }]) } :=
       fun claimed => by
   have := claimed.attached
     { id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, site := .boundary outerKey }
-    (by rw [mem_ofItems (by simp)]; simp) (by simp) ⟨reservation, by simp [armedState], by simp [reservation], rfl⟩
+    (by rw [mem_ofItems (by simp)]; simp) (by simp) ⟨reservation, by simp [reservedState], by simp [reservation], rfl⟩
     { id := ⟨timerKey, .subscription, 1⟩, position := 9, kind, element := ⟨"Timer"⟩, scope := processRoot }
     (by simp) (by simp)
   simp at this
@@ -181,13 +181,13 @@ def reservedBegin : BeginRequest := { element := ⟨"Timer"⟩, scope := process
 
 /-- Two deferred begins of the reservation `timerKey` break `ReservationsClaimed`, as do a queued and a deferred one. -/
 theorem deferred_twice_rejected (kind : OpenKind) :
-    ¬ ReservationsClaimed { armedState kind with batchTokens := [.begin reservedBegin, .begin reservedBegin] } :=
+    ¬ ReservationsClaimed { reservedState kind with batchTokens := [.begin reservedBegin, .begin reservedBegin] } :=
   fun claimed => by
     have := claimed.tokensApart reservedBegin reservedBegin (by simp [Precedes]) timerKey (by simp [names, reservedBegin])
     simp [names, reservedBegin] at this
 
 theorem queued_and_deferred_rejected (kind : OpenKind) :
-    ¬ ReservationsClaimed { armedState kind with batchSignals := [.begin reservedBegin], batchTokens := [.begin reservedBegin] } :=
+    ¬ ReservationsClaimed { reservedState kind with batchSignals := [.begin reservedBegin], batchTokens := [.begin reservedBegin] } :=
   fun claimed => by
     have := claimed.queuesApart reservedBegin reservedBegin (by simp) (by simp) timerKey
       (by simp [names, reservedBegin])
@@ -196,7 +196,7 @@ theorem queued_and_deferred_rejected (kind : OpenKind) :
 /-- A completion of the reservation `timerKey` queued beside its begin breaks `ReservationsClaimed`: it would complete the
 occurrence before it begins. -/
 theorem completed_reservation_rejected (kind : OpenKind) :
-    ¬ ReservationsClaimed { armedState kind with batchSignals := [.begin reservedBegin, .complete timerKey .outgoing [] .outward] } :=
+    ¬ ReservationsClaimed { reservedState kind with batchSignals := [.begin reservedBegin, .complete timerKey .outgoing [] .outward] } :=
   fun claimed => claimed.uncompleted reservedBegin timerKey .outgoing [] .outward
     (.inl (List.mem_append_right _ List.mem_cons_self)) (by simp [names, reservedBegin])
     (List.mem_append_right _ (List.mem_cons_of_mem _ List.mem_cons_self))
@@ -210,37 +210,37 @@ theorem unissued_begin_scope_rejected (kind : OpenKind) :
 
 /-- An unbegun reservation parked at a join breaks `SlotsSettled`: the join's firing would complete it. -/
 theorem parked_reservation_rejected (kind : OpenKind) :
-    ¬ SlotsSettled { armedState kind with slots := { parkedMap := (∅ : ParkedMap).insert timerKey ⟨"F"⟩ } } :=
+    ¬ SlotsSettled { reservedState kind with slots := { parkedMap := (∅ : ParkedMap).insert timerKey ⟨"F"⟩ } } :=
   fun settled => by
-    have := (settled.parked _ (mem_parkedList_single.mpr rfl)).2.1 reservation (by simp [armedState]) rfl
+    have := (settled.parked _ (mem_parkedList_single.mpr rfl)).2.1 reservation (by simp [reservedState]) rfl
     simp [reservation] at this
 
-/-- The root's task `outerKey` was issued in the armed state. -/
-theorem armed_outer_issued (kind : OpenKind) : OccurrenceIssued (armedState kind) outerKey :=
-  ⟨(sample_historic kind : Historic (armedState kind)).issued_key (by simp [sample] <;> simp [rootScope]), fun _ _ => by simp [processRoot],
+/-- The root's task `outerKey` was issued in the reserved state. -/
+theorem reserved_outer_issued (kind : OpenKind) : OccurrenceIssued (reservedState kind) outerKey :=
+  ⟨(sample_historic kind : Historic (reservedState kind)).issued_key (by simp [sample] <;> simp [rootScope]), fun _ _ => by simp [processRoot],
     fun n same _ => by
       cases (Issue.committed.inj same : 0 = n)
-      simp [occurrenceCount, armedState, sampleCounters, Std.ExtTreeMap.getD_insert],
+      simp [occurrenceCount, reservedState, sampleCounters, Std.ExtTreeMap.getD_insert],
     fun _ _ same => Issue.noConfusion same⟩
 
 /-- A parked begun occurrence settles. -/
 theorem parked_begun_settled (kind : OpenKind) :
-    SlotsSettled { armedState kind with slots := { parkedMap := (∅ : ParkedMap).insert outerKey ⟨"F"⟩ } } where
+    SlotsSettled { reservedState kind with slots := { parkedMap := (∅ : ParkedMap).insert outerKey ⟨"F"⟩ } } where
   parked := by
     simp only [parked_eq, mem_parkedList_single]
     rintro _ rfl
-    refine ⟨armed_outer_issued kind, fun occurrence member same => ?_, fun request queued => ?_⟩
-    · simp only [armedState, occurrences_eq, mem_armedOccurrences] at member
+    refine ⟨reserved_outer_issued kind, fun occurrence member same => ?_, fun request queued => ?_⟩
+    · simp only [reservedState, occurrences_eq, mem_reservedOccurrences] at member
       rcases member with rfl | rfl | rfl | rfl <;> simp_all [subProcess, innerTask, outerTask, reservation]
-    · simp [Queued, armedState, sample] at queued
+    · simp [Queued, reservedState, sample] at queued
   bodies := by simp [multiInstances_eq]
   resumed := by simp
-  queued := by simp [armedState, sample]
+  queued := by simp [reservedState, sample]
   placed := by simp [multiInstances_eq]
   coherent := by simp [multiInstances_eq]
   runsPlaced := by simp
-  grouped := by simp [armedState, sample]
-  raised := by simp [armedState, sample]
+  grouped := by simp [reservedState, sample]
+  raised := by simp [reservedState, sample]
 
 /-- A body's run, in `body`, whose one instance is active in `subScope`. -/
 def instanceRun (body : ScopeOccurrenceId) : MultiInstanceRun :=
@@ -279,8 +279,8 @@ theorem misplaced_handler_rejected (kind : OpenKind) : ¬ RunPlaced (sample kind
 
 /-- A compensation that ends by completing the unbegun reservation `timerKey` breaks `Resumable`. -/
 theorem unsettled_resume_rejected (kind : OpenKind) :
-    ¬ Resumable (armedState kind) processRoot (.complete timerKey .outgoing) := fun resumable => by
-  have := (resumable.1 timerKey .outgoing rfl).2.1 reservation (by simp [armedState]) rfl
+    ¬ Resumable (reservedState kind) processRoot (.complete timerKey .outgoing) := fun resumable => by
+  have := (resumable.1 timerKey .outgoing rfl).2.1 reservation (by simp [reservedState]) rfl
   simp [reservation] at this
 
 /-- The run of `instanceRun` whose body is the unbegun reservation `timerKey`. -/
@@ -289,33 +289,33 @@ def timerRun : MultiInstanceRun := { instanceRun processRoot with occurrence := 
 /-- The unbegun reservation `timerKey` as a Multi-Instance body breaks `SlotsSettled`, as it does as what a compensation run, or
 a queued one, completes once it ends, and as the host a queued raise leaves. -/
 theorem reserved_body_rejected (kind : OpenKind) :
-    ¬ SlotsSettled { armedState kind with slots := { multiInstanceMap := (∅ : MultiInstanceMap).insert timerKey timerRun.toRecord } } :=
+    ¬ SlotsSettled { reservedState kind with slots := { multiInstanceMap := (∅ : MultiInstanceMap).insert timerKey timerRun.toRecord } } :=
   fun settled => by
     have member : timerRun ∈ multiInstanceList ((∅ : MultiInstanceMap).insert timerKey timerRun.toRecord) :=
       mem_multiInstanceList.mpr (by simp [timerRun])
-    have := (settled.bodies _ member).2.1 reservation (by simp [armedState, timerRun]) rfl
+    have := (settled.bodies _ member).2.1 reservation (by simp [reservedState, timerRun]) rfl
     simp [reservation] at this
 
 theorem reserved_resume_rejected (kind : OpenKind) :
-    ¬ SlotsSettled { armedState kind with
+    ¬ SlotsSettled { reservedState kind with
       slots := { compensation := { runMap := (∅ : RunMap).put { handlerRun processRoot with resume := some (.complete timerKey .outgoing) } } } } :=
   fun settled => by
-    have := (settled.resumed _ (mem_runList_single.mpr rfl) timerKey .outgoing rfl).2.1 reservation (by simp [armedState]) rfl
+    have := (settled.resumed _ (mem_runList_single.mpr rfl) timerKey .outgoing rfl).2.1 reservation (by simp [reservedState]) rfl
     simp [reservation] at this
 
 theorem queued_resume_rejected (kind : OpenKind) :
-    ¬ SlotsSettled { armedState kind with
+    ¬ SlotsSettled { reservedState kind with
       batchSignals := [.compensate processRoot none subTrigger none (some (.complete timerKey .outgoing))] } := fun settled => by
   have := (settled.queued processRoot none subTrigger none timerKey .outgoing (by simp)).2.1 reservation
-    (by simp [armedState]) rfl
+    (by simp [reservedState]) rfl
   simp [reservation] at this
 
 theorem reserved_raise_host_rejected (kind : OpenKind) :
-    ¬ SlotsSettled { armedState kind with
+    ¬ SlotsSettled { reservedState kind with
       batchSignals := [.raise .cancel
         { element := ⟨"Timer"⟩, scope := processRoot, activation := 1, thrower := timerKey, host := some timerKey }] } :=
   fun settled => by
-    have := (settled.raised .cancel _ timerKey (List.mem_singleton.mpr rfl) rfl).2.1 reservation (by simp [armedState]) rfl
+    have := (settled.raised .cancel _ timerKey (List.mem_singleton.mpr rfl) rfl).2.1 reservation (by simp [reservedState]) rfl
     simp [reservation] at this
 
 /-- The root's task `outerKey` numbered as a Multi-Instance body while its item waits for it breaks `ItemRoles`: the item's

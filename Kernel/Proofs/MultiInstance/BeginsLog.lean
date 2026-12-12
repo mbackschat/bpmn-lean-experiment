@@ -593,7 +593,7 @@ theorem logged_start
           (State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).issuing
           ((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).queueBatch (.ofRoot .seed)) := by
       rw [Laws.Step.inputCtx_program]
-      exact ⟨formed.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (initial _ _ _ _),
+      exact ⟨formed.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_initial _ _ _) (Laws.State.Journalled.seed _) (initial _ _ _ _),
         (beginsKept_initial _ _ _ _).queueBatch _⟩
     have clockedHeld : carried {} (Laws.Step.inputCtx hooks program none (.start payload)).program start := by
       rw [Laws.Step.inputCtx_program]

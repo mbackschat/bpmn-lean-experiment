@@ -195,7 +195,7 @@ theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
       BodyArrives hooks ctx occurrence state after ∨
       ((ctx.program.element? occurrence.element).bind (·.start?) = none ∧ (occurrence.role = .multiInstanceBody →
         ((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none) ∧
-        Arrives hooks ctx occurrence entry trigger writes state after) := by
+        Arrives hooks ctx occurrence entry writes state after) := by
   unfold dispatch at ran
   dsimp only at ran
   have unwritten : ∀ {arrived : Outcome}, (if writes.isEmpty then arrived

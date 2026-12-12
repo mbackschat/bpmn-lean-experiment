@@ -956,7 +956,7 @@ theorem composed_start {program : Program} {input : Input} {after : State}
     composed_ridesLog Proofs.Step.registered_keysAux (fun _ _ _ held => held.1)
     (fun _ _ formed keys => ⟨formed, .refl _, keys⟩) queued_unbatched Proofs.Step.initial_wellFormed
     Proofs.State.initial_between (fun program instanceId variables businessKey =>
-      composed_queueBatch _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (composed_initial program instanceId variables businessKey))
+      composed_queueBatch _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_initial _ _ _) (Laws.State.Journalled.seed _) (composed_initial program instanceId variables businessKey))
     ran
   obtain ⟨related, unbatched, tracked, settled⟩ := more
   obtain ⟨issuer, made⟩ := settled

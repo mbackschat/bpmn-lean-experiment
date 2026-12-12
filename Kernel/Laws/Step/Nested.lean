@@ -173,12 +173,6 @@ theorem settle_nested {hooks : Hooks} (contract : HookContract hooks NestedInv) 
     (complete_keeps contract (bodyPhases_nested bodyPhases) (pipelinePhases_nested pipeline) facts) framing
     (fun _ _ held => held.1) fuel work log state after holds between ran
 
-/-- A start's fresh instance follows the IL nesting. -/
-theorem armed_nests (program : Program) (instanceId : String) (variables : List (String × Value))
-    (businessKey : Option String) :
-    Nests program (State.initial instanceId variables businessKey) :=
-  initial_nests instanceId variables businessKey
-
 /-! ## The commit -/
 
 /-- The settled state the commit orders keeps the pair: the ordering keeps the scope occurrences and the occurrences,

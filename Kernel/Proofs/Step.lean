@@ -855,7 +855,7 @@ theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.
       (Laws.Step.pipelinePhases_nested pipelinePhases) Proofs.State.stateFacts) registered_framing registered_keysAux
     (fun _ _ holds => holds.1) (fun _ _ holds committed => Laws.Step.reset_nested holds committed)
     (fun instanceId variables businessKey => ⟨initial_wellFormed program instanceId variables businessKey,
-      Laws.Step.armed_nests program instanceId variables businessKey⟩) held ran
+      Laws.State.initial_nests (program := program) instanceId variables businessKey⟩) held ran
 
 /-- **An offer of the closure relation fails only as the gateway's hook or the offer's micro-step does**, in a state
 where DC23's pair holds. -/

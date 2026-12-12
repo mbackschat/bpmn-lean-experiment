@@ -230,14 +230,14 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       · subst root; simp
       · simp [sub, root]
 
-/-- A start fact carrying the armed reservation's key breaks `ReservationsUnstarted`. -/
+/-- A start fact carrying the reservation's key breaks `ReservationsUnstarted`. -/
 theorem early_start_rejected (kind : OpenKind) :
-    ¬ ReservationsUnstarted { armedState kind with draft := { started := [startFact reservation] } } := fun unstarted => by
-  have := unstarted reservation (by simp [armedState]) rfl (startFact reservation) (by simp [starts])
+    ¬ ReservationsUnstarted { reservedState kind with draft := { started := [startFact reservation] } } := fun unstarted => by
+  have := unstarted reservation (by simp [reservedState]) rfl (startFact reservation) (by simp [starts])
   simp [key, startFact, reservation] at this
   have same : ∀ t : State, t.scopeMap = (sample kind).scopeMap → t.instanceId = (sample kind).instanceId →
       t.instanceOf processRoot = .named "p" := fun _ scopes named => (instanceOf_congr scopes named processRoot).trans (sample_instance kind).1
-  exact this (same { armedState kind with draft := { started := [startFact reservation] } } rfl rfl).symm
+  exact this (same { reservedState kind with draft := { started := [startFact reservation] } } rfl rfl).symm
 
 /-- A second parentless scope occurrence is unrepresentable: a key's parent is its tail (KD1), so only the root's key
 has none, and `Rooted`'s parentless clause holds of every scope occurrence. -/
@@ -263,14 +263,14 @@ def startItem (kind : OpenKind) : OpenItem :=
 
 theorem start_item_typed (kind : OpenKind) {program : Program}
     (inner : ((program.element? ⟨"Inner"⟩).bind (·.start?)).isSome = false) (waits : AwaitsTrigger kind) :
-    Typed program { armedState kind with openItems := ofItems [innerItem kind, startItem kind] } := by
+    Typed program { reservedState kind with openItems := ofItems [innerItem kind, startItem kind] } := by
   intro item member started
   simp only [mem_ofItems (show ([innerItem kind, startItem kind].map (·.id)).Nodup by
     simp [innerItem, startItem]), List.mem_cons, List.not_mem_nil, or_false] at member
   rcases member with rfl | rfl
   · simp [innerItem, inner] at started
-  · refine ⟨fun occurrence present named => ?_, fun other inside same => ?_, by simp [armedState, sample], waits⟩
-    · simp only [armedState, occurrences_eq, mem_armedOccurrences] at present
+  · refine ⟨fun occurrence present named => ?_, fun other inside same => ?_, by simp [reservedState, sample], waits⟩
+    · simp only [reservedState, occurrences_eq, mem_reservedOccurrences] at present
       rcases present with rfl | rfl | rfl | rfl <;> simp_all [subProcess, innerTask, outerTask, reservation, startItem]
     · simp only [mem_ofItems (show ([innerItem kind, startItem kind].map (·.id)).Nodup by
         simp [innerItem, startItem]), List.mem_cons, List.not_mem_nil, or_false] at inside
@@ -288,7 +288,7 @@ theorem begun_start_rejected (kind : OpenKind) {program : Program}
 
 theorem shared_start_rejected (kind : OpenKind) {program : Program}
     (outer : ((program.element? ⟨"Outer"⟩).bind (·.start?)).isSome = true) :
-    ¬ Typed program { armedState kind with openItems := ofItems [startItem kind, { startItem kind with id := ⟨timerKey, .subscription, 1⟩ }] } :=
+    ¬ Typed program { reservedState kind with openItems := ofItems [startItem kind, { startItem kind with id := ⟨timerKey, .subscription, 1⟩ }] } :=
   fun typed => by
     have := (typed (startItem kind) (by simp [startItem]) (by simpa [startItem] using outer)).2.1 { startItem kind with id := ⟨timerKey, .subscription, 1⟩ }
       (by simp [startItem]) (by simp [startItem])
@@ -299,13 +299,13 @@ of `Outer` waiting for an effect result, which would complete it. -/
 theorem completed_start_rejected (kind : OpenKind) {program : Program}
     (outer : ((program.element? ⟨"Outer"⟩).bind (·.start?)).isSome = true) :
     ¬ Typed program
-      { armedState kind with openItems := ofItems [startItem kind], batchSignals := [.complete timerKey .outgoing [] .outward] } :=
+      { reservedState kind with openItems := ofItems [startItem kind], batchSignals := [.complete timerKey .outgoing [] .outward] } :=
   fun typed => (typed (startItem kind) (by simp [startItem]) (by simpa [startItem] using outer)).2.2.1 .outgoing [] .outward
     (by simp [startItem])
 
 theorem working_start_rejected (kind : OpenKind) {program : Program}
     (outer : ((program.element? ⟨"Outer"⟩).bind (·.start?)).isSome = true) (work : kind.view.effect.isSome = true) :
-    ¬ Typed program { armedState kind with openItems := ofItems [startItem kind] } :=
+    ¬ Typed program { reservedState kind with openItems := ofItems [startItem kind] } :=
   fun typed => by
     have : kind.view.effect = none := (typed (startItem kind) (by simp [startItem]) (by simpa [startItem] using outer)).2.2.2.1
     simp [this] at work
@@ -313,11 +313,11 @@ theorem working_start_rejected (kind : OpenKind) {program : Program}
 /-- An item that waits for an effect on the reservation `timerKey` breaks `Worked`: no effect result completes a reservation,
 and a raise from its occurrence would leave an unbegun host. -/
 theorem working_reservation_rejected (kind : OpenKind) (work : kind.view.effect.isSome = true) :
-    ¬ Worked { armedState kind with openItems := ofItems [{ outerItem kind with id := ⟨timerKey, .wait, 0⟩ }] } := fun worked => by
+    ¬ Worked { reservedState kind with openItems := ofItems [{ outerItem kind with id := ⟨timerKey, .wait, 0⟩ }] } := fun worked => by
   have := worked { outerItem kind with id := ⟨timerKey, .wait, 0⟩ } (by simp [outerItem]) (fun waits => by
     simp only [outerItem] at waits
     rw [waits.1] at work
-    cases work) reservation (by simp [armedState]) (by simp [reservation])
+    cases work) reservation (by simp [reservedState]) (by simp [reservation])
   simp [reservation] at this
 
 /-- Under a program that declares `Outer` an Event, its occurrence numbered as a Multi-Instance body breaks
@@ -352,20 +352,20 @@ theorem thrower_raisable (kind : OpenKind) {program : Program} :
 `throwerLeaves` would complete an unbegun occurrence. -/
 theorem reservation_raise_rejected (kind : OpenKind) {program : Program}
     (event : ((program.element? ⟨"Timer"⟩).bind (·.event?)).isSome = true) :
-    ¬ Raisable program (armedState kind)
+    ¬ Raisable program (reservedState kind)
       { element := ⟨"Timer"⟩, scope := processRoot, activation := 1, thrower := timerKey } :=
   fun raisable => by
-    have := (raisable event).2.2 reservation (by simp [armedState]) rfl
+    have := (raisable event).2.2 reservation (by simp [reservedState]) rfl
     simp [reservation] at this
 
 /-- An item attached to the root's task `outerKey` holding the reservation `timerKey` is reserved; one waiting for the begun occurrence `outerKey`
 itself breaks `AttachedReserved`. -/
 theorem attached_reserved (kind : OpenKind) :
-    AttachedReserved { armedState kind with openItems := ofItems [{ startItem kind with site := .boundary outerKey }] } := by
+    AttachedReserved { reservedState kind with openItems := ofItems [{ startItem kind with site := .boundary outerKey }] } := by
   intro item member _ occurrence present named
   simp only [mem_ofItems_singleton] at member
   subst member
-  simp only [armedState, occurrences_eq, mem_armedOccurrences] at present
+  simp only [reservedState, occurrences_eq, mem_reservedOccurrences] at present
   rcases present with rfl | rfl | rfl | rfl <;> simp_all [subProcess, innerTask, outerTask, reservation, startItem]
 
 theorem attached_begun_rejected (kind : OpenKind) :
@@ -378,16 +378,16 @@ theorem attached_begun_rejected (kind : OpenKind) :
 /-- A queued Event Sub-Process begin in the root holding the root's reservation `timerKey` places it; one in the Sub-Process's
 scope occurrence does not. -/
 theorem inner_placed (kind : OpenKind) :
-    InnerPlaced (armedState kind) { element := ⟨"Esp"⟩, scope := processRoot, inner := some timerKey } := by
+    InnerPlaced (reservedState kind) { element := ⟨"Esp"⟩, scope := processRoot, inner := some timerKey } := by
   intro id named occurrence member same
   simp only [Option.toList_some, List.mem_singleton] at named
   subst named
-  simp only [armedState, occurrences_eq, mem_armedOccurrences] at member
+  simp only [reservedState, occurrences_eq, mem_reservedOccurrences] at member
   rcases member with rfl | rfl | rfl | rfl <;> simp_all [subProcess, innerTask, outerTask, reservation]
 
 theorem misplaced_inner_rejected (kind : OpenKind) :
-    ¬ InnerPlaced (armedState kind) { element := ⟨"Esp"⟩, scope := subScope, inner := some timerKey } := fun placed => by
-  have := placed timerKey (by simp) reservation (by simp [armedState]) rfl
+    ¬ InnerPlaced (reservedState kind) { element := ⟨"Esp"⟩, scope := subScope, inner := some timerKey } := fun placed => by
+  have := placed timerKey (by simp) reservation (by simp [reservedState]) rfl
   simp [reservation, processRoot, subScope] at this
 
 end Kernel.Laws.State

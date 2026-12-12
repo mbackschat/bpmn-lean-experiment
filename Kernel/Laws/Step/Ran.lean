@@ -162,36 +162,33 @@ def BodyArrives (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state aft
     ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop ∧
     beginBody hooks ctx header envelope loop occurrence state = .ok after
 
-/-- The element hook or begin pipeline a begun occurrence's dispatch ran (`Step.dispatch`) when it is no
-Multi-Instance body's; only a Scope's begin writes start values. -/
-inductive Arrives (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry) (trigger : StartTrigger)
+/-- The element hook or begin pipeline a begun occurrence's dispatch ran (`Step.dispatch`) when it is neither a start
+Event's nor a Multi-Instance body's; only a Scope's begin writes start values. -/
+inductive Arrives (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry)
     (writes : List (String × Value)) (state after : State) : Prop where
-  | atStart {header : Header} {payload : StartPayload} :
-      hooks.arriveStart ctx header payload trigger occurrence state = .ok after →
-      Arrives hooks ctx occurrence entry trigger writes state after
   | atActivity {header : Header} {payload : ActivityPayload} : header.id = occurrence.element →
       (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload) →
       beginActivity hooks ctx header payload occurrence state = .ok after →
-      Arrives hooks ctx occurrence entry trigger writes state after
+      Arrives hooks ctx occurrence entry writes state after
   | atScope {header : Header} {payload : ScopePayload} : header.id = occurrence.element →
       beginScope hooks ctx header payload occurrence entry writes state = .ok after →
-      Arrives hooks ctx occurrence entry trigger writes state after
+      Arrives hooks ctx occurrence entry writes state after
   | atGateway {header : Header} {payload : GatewayPayload} :
       (ctx.program.element? occurrence.element).bind (·.gateway?) = some (header, payload) →
       Step.beginGateway hooks ctx header payload occurrence state = .ok after →
-      Arrives hooks ctx occurrence entry trigger writes state after
+      Arrives hooks ctx occurrence entry writes state after
   | atCatch {header : Header} {payload : EventPayload} {subscription : Subscription} :
       Laws.IL.Reservable ctx.program occurrence.element → (((ctx.program.element? occurrence.element).bind (·.event?)).bind (·.2.catch?)).isSome = true →
       hooks.arriveCatch ctx header payload subscription occurrence state = .ok after →
-      Arrives hooks ctx occurrence entry trigger writes state after
+      Arrives hooks ctx occurrence entry writes state after
   | atThrow {header : Header} {payload : EventPayload} {thrown : Throw} : header.id = occurrence.element →
       ((ctx.program.element? occurrence.element).bind (·.event?)).isSome = true →
       hooks.arriveThrow ctx header payload thrown occurrence state = .ok after →
-      Arrives hooks ctx occurrence entry trigger writes state after
+      Arrives hooks ctx occurrence entry writes state after
   | atLink {header : Header} {payload : EventPayload} :
       (∃ element, ctx.program.element? occurrence.element = some element ∧ element.header = header) →
       hooks.arriveLink ctx header payload occurrence state = .ok after →
-      Arrives hooks ctx occurrence entry trigger writes state after
+      Arrives hooks ctx occurrence entry writes state after
 
 
 /-- What a committed queued signal ran (`Step.signalWork`), with what `Step.stale` and `Step.gone` let it find standing:

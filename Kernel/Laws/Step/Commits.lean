@@ -78,7 +78,7 @@ theorem compact_tracked {start : State} {log : RunLog} {s t : State} (ran : comp
 
 /-- A fresh instance holds no readiness to group: what the start's batch gives
 `State.queueBatch`. -/
-theorem groupsQueued_armed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
+theorem groupsQueued_initial (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     GroupsQueued (State.initial instanceId variables businessKey) fun _ => none :=
   groupsQueued_none fun index _ _ _ => by
     rw [Laws.State.initial_eq]
@@ -300,7 +300,7 @@ theorem step_keeps {aux : State → Program → State → Prop} (contract : Hook
   | none =>
     obtain ⟨start, settled, ⟨kept, related, unbatched, tracked, issuer, _, same, quiet⟩, made⟩ := start_relative contract
       phases.toClosurePhases pipeline relative facts framing based auxBased entry queued
-      (fun _ _ _ => phases.queueBatch _ _ _ _ (groupsRoots_none _) (groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (initial _ _ _)) fresh ran
+      (fun _ _ _ => phases.queueBatch _ _ _ _ (groupsRoots_none _) (groupsQueued_initial _ _ _) (Laws.State.Journalled.seed _) (initial _ _ _)) fresh ran
     exact ⟨phases.runOrder _ _ _ settled.2 kept (counted _ _ _ related) unbatched (keyed _ _ _ related unbatched) _ made,
       orderJournal_committed made (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related) unbatched
         (keyed _ _ _ related unbatched) tracked issuer, orderJournal_rested framing.offers same (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related)

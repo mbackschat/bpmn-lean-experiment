@@ -281,7 +281,6 @@ theorem dispatch_keeps (contract : HookContract hooks inv) (facts : StateFacts) 
     · simpa [single body] using bodied body
     · exact absurd body unjob
   cases arrives with
-  | atStart ran => exact contract.arriveStart _ _ _ _ _ _ _ holds member begun ran
   | atActivity named activity ran =>
     exact beginActivity_keeps contract holds member begun unstarted role unowned named activity ran
   | atScope named ran => exact beginScope_keeps contract facts holds member begun named inner ran
