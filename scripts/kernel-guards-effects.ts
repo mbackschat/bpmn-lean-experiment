@@ -304,7 +304,7 @@ const fails = (field: Field): boolean => field.value.some((token, index, value) 
   token.text === "refuse" || token.text === ".invariant" ||
   (token.text === "SemanticCause" && value[index + 1]?.text === "." && value[index + 2]?.text === "Invariant"));
 
-const HookClass = { Transition: "transition or input hook", Notification: "notification", Query: "query" } as const;
+const HookClass = { Transition: "transition or input hook", Stage: "stage", Notification: "notification", Query: "query" } as const;
 type HookClass = (typeof HookClass)[keyof typeof HookClass];
 
 type HookLanguage = "lean" | "typeScript";
@@ -312,9 +312,9 @@ type HookLanguage = "lean" | "typeScript";
 /**
  * What each query answers when its feature is absent (OD2 (1), docs/REWRITE-2-PROPOSAL.md, "Hook defaults"), as the
  * token text after the default's `=>`. `select`, `correlates` and `delivered` answer an invariant error instead, because
- * a registry without them is a wiring defect, so the registry must fill them (`fails`); so do the begin pipeline's
- * stages that answer more than an `Outcome` (`enterActivity`, `enterBody`, `enterSubProcess`, `armBegun`, R-69). `construct` answers `unsupported`
- * (`mapping.structuredParameter`): a registry may build no structured value, and the reference registry builds them.
+ * a registry without them is a wiring defect, so the registry must fill them (`fails`). `construct` answers
+ * `unsupported` (`mapping.structuredParameter`): a registry may build no structured value, and the reference registry
+ * builds them.
  */
 const invariantError: Readonly<Record<HookLanguage, RegExp>> = {
   lean: /^\.error \( \.semanticFailure \.invariant(?: |$)/u,
@@ -330,19 +330,16 @@ const absentAnswers: Readonly<Record<string, Readonly<Record<HookLanguage, RegEx
   select: invariantError,
   correlates: invariantError,
   delivered: invariantError,
-  enterActivity: invariantError,
-  enterBody: invariantError,
-  enterSubProcess: invariantError,
-  armBegun: invariantError,
-  arriveGateway: invariantError,
 };
 
 type HookDefault = Readonly<{ name: string; line: number; tokens: readonly Token[] }>;
 
 /**
- * The class of each Lean `Hooks` field, read from `structure Hooks` itself: a field whose result type is not `Outcome` is
- * a query; an `Outcome` field after the `-- Notifications` section comment is a notification, any earlier one a
- * transition or input hook. Lean is the semantic authority, so the TypeScript defaults take their class by field name.
+ * The class of each Lean `Hooks` field, read from `structure Hooks` itself: a field answering `Except Failure (State × _)`
+ * is a stage of a begin (R-69), which hands the next state on with what the next stage reads; any other field whose
+ * result type is not `Outcome` is a query; an `Outcome` field after the `-- Notifications` section comment is a
+ * notification, any earlier one a transition or input hook. Lean is the semantic authority, so the TypeScript defaults
+ * take their class by field name.
  */
 function leanHookClasses(source: Source): Readonly<{ classes: ReadonlyMap<string, HookClass>; defaults: readonly HookDefault[] }> | string | null {
   const fields = leanStructureFields(source, "Hooks");
@@ -355,15 +352,19 @@ function leanHookClasses(source: Source): Readonly<{ classes: ReadonlyMap<string
   const defaults: HookDefault[] = [];
   for (const field of fields) {
     const assign = field.value.findIndex((token) => token.text === ":=");
-    const resultType = field.value[(assign === -1 ? field.value.length : assign) - 1]?.text;
-    classes.set(field.name, resultType !== "Outcome" ? HookClass.Query : field.line > section ? HookClass.Notification : HookClass.Transition);
+    const signature = field.value.slice(0, assign === -1 ? field.value.length : assign);
+    const result = signature.slice(signature.findLastIndex((token) => token.text === "→") + 1).map((token) => token.text);
+    const stage = ["Except", "Failure", "(", "State", "×"].every((text, index) => result[index] === text);
+    classes.set(field.name, stage ? HookClass.Stage : result.at(-1) !== "Outcome" ? HookClass.Query
+      : field.line > section ? HookClass.Notification : HookClass.Transition);
     defaults.push({ name: field.name, line: field.line, tokens: assign === -1 ? [] : field.value.slice(assign + 1) });
   }
   return { classes, defaults };
 }
 
-/** Whether each default is what its class promises: transitions and inputs refuse, notifications return the state they
- * received, queries give their feature-absent answer. */
+/** Whether each default is what its class promises: transitions and inputs refuse, stages fail as an unregistered
+ * mechanism (`invariantError`, so `fails` makes the registry fill them), notifications return the state they received,
+ * queries give their feature-absent answer. */
 function hookClassFindings(
   label: string, file: string, language: HookLanguage, defaults: readonly HookDefault[], classes: ReadonlyMap<string, HookClass>,
 ): string[] {
@@ -375,6 +376,9 @@ function hookClassFindings(
     const body = arrow === -1 ? "" : tokens.slice(arrow + 1).map((token) => token.text).join(" ");
     if (hookClass === HookClass.Transition) {
       return /^refuse(?: |$)/u.test(body) ? [] : [`${where}: ${hookClass} ${name} does not default to a refusal`];
+    }
+    if (hookClass === HookClass.Stage) {
+      return invariantError[language].test(body) ? [] : [`${where}: ${hookClass} ${name} does not default to an invariant error`];
     }
     if (hookClass === HookClass.Notification) {
       const received = tokens.slice(0, Math.max(arrow, 0)).findLast((token) => token.kind === TokenKind.Word)?.text;
@@ -388,9 +392,9 @@ function hookClassFindings(
 }
 
 /**
- * KD7's hook defaults (OD2 (1), approved 2026-11-17): transition and input hooks default to a refusal and the registry
- * fills every field whose default fails, so no refusal runs in production; notifications default to a no-op; queries
- * default to what an absent feature answers. The classes come from `structure Hooks` (`leanHookClasses`).
+ * KD7's hook defaults (OD2 (1), approved 2026-11-17): transition and input hooks default to a refusal and stages to an
+ * invariant error, and the registry fills every field whose default fails, so neither runs in production; notifications
+ * default to a no-op; queries default to what an absent feature answers. The classes come from `structure Hooks` (`leanHookClasses`).
  */
 export function hookDefaultFindings(tree: KernelTree): string[] {
   const label = "KD7 hook defaults";

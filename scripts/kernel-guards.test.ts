@@ -897,6 +897,29 @@ test("the hook-defaults guard (OD2 (1)) holds every transition default to a refu
   assert.match(failing([[lean, "  -- Notifications\n", ""]]), /Kernel\/Hooks\.lean: structure Hooks has no `-- Notifications` section/u);
 });
 
+test("the hook-defaults guard (KD7) holds a begin stage to an invariant-error default the registry fills, as a stage, not a query", () => {
+  const lean = "Kernel/Hooks.lean";
+  const typeScript = "packages/kernel/src/hooks.ts";
+  // A stage answers the next state with more than an `Outcome` (`Except Failure (State × _)`), so its class is read off
+  // its result type, never from a list of names.
+  const stage = (name: string): ReadonlyArray<readonly [string, string, string]> => [
+    [lean, "  select : Nat", `  ${name} : Nat → State → Except Failure (State × Option Nat) := fun _ _ => .error (.semanticFailure .invariant "${name}")\n  select : Nat`],
+    [typeScript, "  select: () =>", `  ${name}: () => semanticFailure(SemanticCause.Invariant, "${name}"),\n  select: () =>`],
+    ["Kernel/Registry.lean", "select := fun state", `${name} := Feature.Work.${name}\n    select := fun state`],
+    ["packages/kernel/src/registry.ts", "select: (state) => state,", `${name}: ${name},\n  select: (state) => state,`],
+  ];
+  const findings = (edits: ReadonlyArray<readonly [string, string, string]>) => hookDefaultFindings(fixture(seededHooks(...edits))).join("\n");
+  assert.equal(findings(stage("enterNovel")), "", "a stage needs no declared feature-absent answer");
+  const [hookField, tsDefault, leanFilled, tsFilled] = stage("enterNovel");
+  assert.ok(hookField !== undefined && tsDefault !== undefined && leanFilled !== undefined && tsFilled !== undefined);
+  assert.match(findings([[hookField[0], hookField[1], hookField[2].replace('.error (.semanticFailure .invariant "enterNovel")', ".ok (0, none)")], tsDefault, leanFilled, tsFilled]),
+    /Kernel\/Hooks\.lean:\d+: stage enterNovel does not default to an invariant error/u);
+  assert.match(findings([hookField, [tsDefault[0], tsDefault[1], tsDefault[2].replace('semanticFailure(SemanticCause.Invariant, "enterNovel")', "committed([0, null])")], leanFilled, tsFilled]),
+    /hooks\.ts:\d+: stage enterNovel does not default to an invariant error/u);
+  assert.match(findings([hookField, tsDefault, tsFilled]),
+    /Kernel\/Registry\.lean: the registry leaves enterNovel to its failing default, which would run in production/u);
+});
+
 test("the unit-key guard (KD7) holds a node to its two builders and each comparator to its cached reads, and fails on an empty tree", () => {
   const file = "packages/kernel/src/state/key.ts";
   const keys = readFileSync(path.join(tree.root, file), "utf8");
