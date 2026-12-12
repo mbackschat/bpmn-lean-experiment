@@ -23,6 +23,11 @@
   "before-job-order": [
     "PC-AUTO-03"
   ],
+  "begin-entry": [
+    "PC-CONDITION-04",
+    "PC-CONDITION-05",
+    "PC-TIMER-06"
+  ],
   "boundary-before-jobs": [
     "PC-AUTO-03"
   ],
