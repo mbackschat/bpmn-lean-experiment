@@ -26,6 +26,9 @@ is well-formed reads it through that lemma. What follows from its equations with
 this module.
 -/
 
+-- guard-exception(10): the operation lemmas read `Kernel.State`'s bodies, which only this module may open; 2026-12-12:
+-- moving `bindLocals`' frame lemmas to `Laws.State.Variables` drew an `import all Kernel.State` finding.
+
 @[expose] public section
 
 namespace Kernel.Laws.State
@@ -519,6 +522,29 @@ theorem setVariable_same (state : State) (target : ScopeOccurrenceId) (name : St
       occurrenceOrdinals := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl, signals := rfl,
       queues := .of_eq rfl rfl rfl rfl, instances := fun _ => by apply instanceOf_congr <;> rfl, instanceId := rfl,
       slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, busyCount := rfl }
+
+/-- `bindLocals` changes only the variable sets. -/
+theorem bindLocals_same (state : State) (scope : ScopeOccurrenceId) (locals : List (String × Value)) :
+    SameButVariables state (state.bindLocals scope locals) :=
+  {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, items := rfl, ordinals := rfl, tokens := rfl, activations := rfl,
+      occurrenceOrdinals := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl, signals := rfl,
+      queues := .of_eq rfl rfl rfl rfl, instances := fun _ => by apply instanceOf_congr <;> rfl, instanceId := rfl,
+      slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, busyCount := rfl }
+
+/-- `bindLocals`, whole: only the scope occurrence's variable set changes; for a law that compares states in every
+field. -/
+theorem bindLocals_eq (state : State) (scope : ScopeOccurrenceId) (locals : List (String × Value)) :
+    state.bindLocals scope locals = { state with
+      variables := state.variables.insert scope
+        (locals.foldl (fun set (name, value) => set.insert name value) (state.variables.getD scope ∅)) } := by
+  simp only [State.bindLocals]
+
+/-- The variable sets after `bindLocals`: only the scope occurrence's set changes. -/
+theorem bindLocals_variables (state : State) (scope : ScopeOccurrenceId) (locals : List (String × Value)) :
+    (state.bindLocals scope locals).variables = state.variables.insert scope
+      (locals.foldl (fun set (name, value) => set.insert name value) (state.variables.getD scope ∅)) := by
+  simp only [State.bindLocals]
 
 /-- The variable sets after `setVariable`: the target's set, empty if it held none, binds the name to the value. -/
 theorem setVariable_variables (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :

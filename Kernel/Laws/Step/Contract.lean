@@ -666,20 +666,20 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     state.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key state occurrence) →
     (∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id) →
     hooks.enterBody ctx header envelope loop occurrence state = .ok (after, result) →
-    inv ctx.program after ∧ (∀ run, result = some run → occurrence ∈ after.occurrences ∧
+    inv ctx.program after ∧ (∀ scope, result = some scope → occurrence ∈ after.occurrences ∧
       ScopeStands after occurrence.scope)
-  /-- A body's behaviour gets the run its entry answered from the begun state `begun`, which kept `inv`, held the body,
+  /-- A body's behaviour gets the scope occurrence its entry answered from the begun state `begun`, which kept `inv`, held the body,
   and whose draft's newest start was the body's with no running body keyed by it (`Phases.newest`, `Phases.unrun`), and
   the state `entered` that entry left, kept since by the begin's stages (`BeginFrame`). -/
-  behaveBody : ∀ ctx header envelope loop occurrence run begun entered state after, inv ctx.program state →
+  behaveBody : ∀ ctx header envelope loop occurrence scope begun entered state after, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → occurrence.role = .multiInstanceBody →
     header.id = occurrence.element →
     ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop →
     inv ctx.program begun → occurrence ∈ begun.occurrences →
     begun.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key begun occurrence) →
     (∀ run ∈ begun.slots.multiInstances, run.occurrence ≠ occurrence.id) →
-    hooks.enterBody ctx header envelope loop occurrence begun = .ok (entered, some run) → BeginFrame entered state →
-    hooks.behaveBody ctx header envelope loop run state = .ok after → inv ctx.program after
+    hooks.enterBody ctx header envelope loop occurrence begun = .ok (entered, some scope) → BeginFrame entered state →
+    hooks.behaveBody ctx header envelope loop occurrence scope state = .ok after → inv ctx.program after
   /-- A Scope's entry gets an Event Sub-Process's start Event reservation (`ScopeEntry.inner`) beginnable in, and lying
   in, the scope occurrence its occurrence began in, which nothing claims; one that proceeds keeps the occurrence, and
   the scope occurrence it entered stands, owned by the occurrence, of the Scope's element, below the occurrence's scope

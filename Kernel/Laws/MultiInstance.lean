@@ -326,6 +326,9 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     inv (state.enterScope element parent locals owner).1 ∧
       (∀ id, settled state id → settled (state.enterScope element parent locals owner).1 id) ∧
       Laws.State.ScopeFresh state (state.enterScope element parent locals owner).1 (state.enterScope element parent locals owner).2
+  /-- Locals bound in a scope occurrence that stands, logging no write. -/
+  bind : ∀ state scope locals, inv state → scope ∈ Laws.State.scopeIds state →
+    inv (state.bindLocals scope locals) ∧ ∀ id, settled state id → settled (state.bindLocals scope locals) id
   arm : ∀ state occurrence element, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     element = occurrence.element → inv (state.signal (.arm occurrence.id element occurrence.scope)) ∧
       ∀ id, settled state id → settled (state.signal (.arm occurrence.id element occurrence.scope)) id
@@ -1156,41 +1159,46 @@ theorem stageInstances_staged {ctx : Ctx} (ops : MultiInstanceOps ctx.program in
   have async : ctx.program.stagesInstances request.element = true := element ▸ staged
   exact ⟨fresh, element, async, Laws.Step.looping_unstarted async⟩
 
-/-- What a committed `Hooks.enterBody` did: an unavailable read held the begun occurrence, an empty body completed it,
-both answering no run, and otherwise it entered the body's scope occurrence below the occurrence's own, which it owns,
-answering the run of at least one instance, every slot waiting. -/
+/-- What a committed `Hooks.enterBody` did: an unavailable read held the begun occurrence, answering no scope
+occurrence, or it entered the body's scope occurrence below the occurrence's own, which it owns, with no locals,
+answering it. -/
 theorem enterBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
-    {occurrence : Occurrence} {state after : State} {result : Option MultiInstanceRun}
+    {occurrence : Occurrence} {state after : State} {result : Option ScopeOccurrenceId}
     (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     (after = state.hold occurrence ∧ result = none) ∨
-      (∃ writes, after = state.signal (.complete occurrence.id .outgoing writes .outward) ∧ result = none) ∨
-      ∃ locals strings count items, 0 < count ∧
-        after = (state.enterScope header.id occurrence.scope locals (some occurrence.id)).1 ∧
-        result = some
-          { scope := (state.enterScope header.id occurrence.scope locals (some occurrence.id)).2,
-            element := header.id, occurrence := occurrence.id, members := items, strings,
-            iterations := Iteration.slotsOf (List.replicate count .waiting) } := by
+      (after = (state.enterScope header.id occurrence.scope [] (some occurrence.id)).1 ∧
+        result = some (state.enterScope header.id occurrence.scope [] (some occurrence.id)).2) := by
   unfold Feature.MultiInstance.enterBody at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals first
+    | (cases ran; exact .inl ⟨rfl, rfl⟩)
+    | (cases ran; exact .inr ⟨rfl, rfl⟩)
+    | cases ran
+
+/-- What a committed `Hooks.behaveBody` did: an empty body completed at once, or the body's counters bound in the scope
+occurrence `scope` and the instances of a run there of at least one instance, every slot waiting, generated. -/
+theorem behaveBody_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
+    {occurrence : Occurrence} {scope : ScopeOccurrenceId} {state after : State}
+    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
+    (∃ writes, after = state.signal (.complete occurrence.id .outgoing writes .outward)) ∨
+      ∃ locals strings count items, 0 < count ∧
+        after = Feature.MultiInstance.generate ctx loop items
+          { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
+            iterations := Iteration.slotsOf (List.replicate count .waiting) } (state.bindLocals scope locals) := by
+  unfold Feature.MultiInstance.behaveBody at ran
   simp only [bind, Except.bind] at ran
   split at ran
   · cases ran
   · split at ran
     · cases ran
-      exact .inl ⟨rfl, rfl⟩
     · cases ran
-      exact .inr (.inl ⟨_, rfl, rfl⟩)
+      exact .inl ⟨_, rfl⟩
     · rename_i nonempty _
       cases ran
-      refine .inr (.inr ⟨_, _, _, _, Nat.pos_of_ne_zero fun empty => ?_, rfl, by rw [← Laws.State.waitingFor_eq]⟩)
+      refine .inr ⟨_, _, _, _, Nat.pos_of_ne_zero fun empty => ?_, by rw [← Laws.State.waitingFor_eq]⟩
       subst empty
       exact nonempty rfl
-
-/-- `Hooks.behaveBody` generates the instances of the run it is handed. -/
-theorem behaveBody_eq (ctx : Ctx) (header : Header) (envelope : Envelope) (loop : MultiInstance) (run : MultiInstanceRun)
-    (state : State) :
-    Feature.MultiInstance.behaveBody ctx header envelope loop run state =
-      .ok (Feature.MultiInstance.generate ctx loop run.members run state) := by
-  unfold Feature.MultiInstance.behaveBody; rfl
 
 /-- What an instance submits fits the loop of its body's element and the input collection. -/
 theorem submitted_fits {ctx : Ctx} {run : MultiInstanceRun} {loop : MultiInstance} {writes : List (String × Value)}

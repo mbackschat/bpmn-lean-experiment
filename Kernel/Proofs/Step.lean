@@ -485,6 +485,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
       fun _ settled => settled.enter formed.historic formed.issuer element stands locals owner, Laws.State.enterScope_fresh formed.historic formed.issuer element stands
         locals owner⟩
+  bind _ _ _ formed stands := ⟨Laws.State.bindLocals_wellFormed formed stands, fun _ settled => by
+    rw [Laws.State.bindLocals_eq]; exact settled⟩
   arm _ _ _ formed member begun named :=
     ⟨queueArm_wellFormed formed member begun named, fun _ settled => settled.signal fun _ same => by simp at same⟩
   begin _ _ formed bare stands continued _ _ := ⟨bareBegin_wellFormed formed bare stands (by

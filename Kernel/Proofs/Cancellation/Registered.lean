@@ -234,6 +234,9 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   arm s occurrence element holds member begun named :=
     have armed := ops.arm s occurrence element holds.1 member begun named
     ⟨⟨armed.1, side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩, armed.2⟩
+  bind s scope locals holds stands :=
+    have bound := ops.bind s scope locals holds.1 stands
+    ⟨⟨bound.1, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩, bound.2⟩
   begin s request holds bare stands continued unheld anchored :=
     have begun := ops.begin s request holds.1 bare stands continued unheld (anchored.mono fun _ => And.left)
     ⟨⟨begun.1, side.instanceBegin s request holds.1 unheld anchored holds.2⟩, begun.2⟩

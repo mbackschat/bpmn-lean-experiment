@@ -424,44 +424,44 @@ theorem generate_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstanceOp
   · rw [opened.count]
     exact generated fun earlier member same => apart earlier member (same.trans opened.occurrence.symm)
 
-/-- `Hooks.enterBody` keeps `Snapshots`: it holds the occurrence, completes it, or enters the body's scope occurrence,
+/-- `Hooks.enterBody` keeps `Snapshots`: it holds the occurrence, or enters the body's scope occurrence,
 setting no record. -/
 theorem enterBody_snapshots {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
-    {occurrence : Occurrence} {b state after : State} {result : Option MultiInstanceRun} (kept : Snapshots b state)
+    {occurrence : Occurrence} {b state after : State} {result : Option ScopeOccurrenceId} (kept : Snapshots b state)
     (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     Snapshots b after := by
-  rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨writes, rfl, _⟩ | ⟨_, _, _, ⟨_, _, rfl, _⟩⟩
+  rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨rfl, _⟩
   · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
-    exact kept.same rfl
-  · rw [Laws.State.signal_eq]
     exact kept.same rfl
   · rw [Laws.State.enterScope_eq]
     exact kept.same rfl
 
-/-- `Hooks.behaveBody` keeps `Snapshots`: it sets the record of the body its entry entered, every slot waiting, of
-which there is at least one, keyed by the occurrence whose start the draft journalled last when it was begun, which no
-body of `b` is keyed by. -/
+/-- `Hooks.behaveBody` keeps `Snapshots`: it completes an empty body, or sets the record of the body its entry entered,
+every slot waiting, of which there is at least one, keyed by the occurrence whose start the draft journalled last when
+it was begun, which no body of `b` is keyed by. -/
 theorem behaveBody_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
     {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence}
-    {run : MultiInstanceRun} {b begunState entered state after : State} (formed : WellFormed ctx.program state)
+    {scope : ScopeOccurrenceId} {b begunState entered state after : State} (formed : WellFormed ctx.program state)
     (kept : Snapshots b state) (unstarted : Unstarted b begunState) (begunMember : occurrence ∈ begunState.occurrences)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (newest : begunState.draft.started.getLast?.map (·.occurrence) = some (key begunState occurrence))
-    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some run))
+    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (frame : Laws.Step.BeginFrame entered state)
-    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop run state = .ok after) :
+    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     Snapshots b after := by
   have fresh : ∀ earlier ∈ b.slots.multiInstances, earlier.occurrence ≠ occurrence.id := fun earlier inside same => by
     obtain ⟨fact, last, named⟩ := Option.map_eq_some_iff.mp newest
     exact unstarted.unstarted earlier inside occurrence begunMember same.symm
       (named ▸ List.mem_map_of_mem (List.mem_of_getLast? last))
-  rw [Laws.MultiInstance.behaveBody_eq] at ran
-  cases ran
-  obtain ⟨_, _, _, ⟨_, positive, _, ⟨rfl, entering, coherent, ⟨_, _⟩⟩⟩⟩ :=
-    Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
-      (congrArg (·.multiInstances) frame.slots)
-  refine generate_snapshots mi coherent entering kept (fun earlier inside same => absurd same (fresh earlier inside))
-    fun _ => ?_
+  rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
+  · rw [Laws.State.signal_eq]
+    exact kept.same rfl
+  obtain ⟨count, items, positive, rfl⟩ := rest
+  have entered := Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
+    (congrArg (·.multiInstances) frame.slots) locals strings count items
+  refine generate_snapshots mi entered.coherent entered.entering
+    (kept.same (congrArg (·.multiInstances) (Laws.State.bindLocals_same state scope locals).slots))
+    (fun earlier inside same => absurd same (fresh earlier inside)) fun _ => ?_
   simpa using positive
 
 /-- `Hooks.completeBody` keeps `Snapshots`: it queues the body's completion. -/
@@ -593,38 +593,41 @@ theorem generate_continuedFrame
         cases same
         exact .inr (fromRequests _ madeIn body on)
 
-/-- `Hooks.enterBody` keeps `Continued` where it issues no fewer keys: it holds the occurrence, completes it, or
+/-- `Hooks.enterBody` keeps `Continued` where it issues no fewer keys: it holds the occurrence, or
 enters its body's scope occurrence. -/
 theorem enterBody_continued {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
-    {occurrence : Occurrence} {state after : State} {result : Option MultiInstanceRun} (kept : Continued state)
+    {occurrence : Occurrence} {state after : State} {result : Option ScopeOccurrenceId} (kept : Continued state)
     (grows : OccurrenceGrows state after)
     (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     Continued after := by
-  rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨writes, rfl, _⟩ | ⟨_, _, _, ⟨_, _, rfl, _⟩⟩
+  rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨rfl, _⟩
   · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
     exact kept.same (fun _ issued => issued) rfl rfl rfl
-  · exact kept.signal _
   · exact kept.same grows (by rw [Laws.State.enterScope_eq]) (by rw [Laws.State.enterScope_eq]; rfl)
       (by rw [Laws.State.enterScope_eq]; rfl)
 
-/-- `Hooks.behaveBody` keeps `Continued` where it issues no fewer keys: it enters the instances of the body its entry
-entered. -/
+/-- `Hooks.behaveBody` keeps `Continued` where it issues no fewer keys: it completes an empty body, or enters the
+instances of the body its entry entered. -/
 theorem behaveBody_continued
     (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
     {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence}
-    {run : MultiInstanceRun} {begunState entered state after : State} (formed : WellFormed ctx.program state)
+    {scope : ScopeOccurrenceId} {begunState entered state after : State} (formed : WellFormed ctx.program state)
     (kept : Continued state) (grows : OccurrenceGrows state after) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true)
-    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some run))
+    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (frame : Laws.Step.BeginFrame entered state)
-    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop run state = .ok after) :
+    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     Continued after := by
-  rw [Laws.MultiInstance.behaveBody_eq] at ran
-  cases ran
-  obtain ⟨_, _, _, ⟨_, _, _, ⟨rfl, entering, coherent, ⟨_, _⟩⟩⟩⟩ :=
-    Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
-      (congrArg (·.multiInstances) frame.slots)
-  exact kept.hooked grows (generate_continuedFrame mi (loop := loop) coherent entering).1
+  rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
+  · exact kept.signal _
+  obtain ⟨count, items, _, rfl⟩ := rest
+  have entered := Proofs.MultiInstance.behaveBody_entering (mi ctx.program) entry formed member begun frame.scopes
+    (congrArg (·.multiInstances) frame.slots) locals strings count items
+  have same := Laws.State.bindLocals_same state scope locals
+  have bound : Continued (state.bindLocals scope locals) :=
+    kept.same (fun _ issued => by rw [Laws.State.bindLocals_eq]; exact issued) same.occurrences same.signals same.tokens
+  exact bound.hooked (fun x issued => grows x (by rw [Laws.State.bindLocals_eq] at issued; exact issued))
+    (generate_continuedFrame mi (loop := loop) entered.coherent entered.entering).1
 
 /-- `Hooks.completeBody` keeps `Continued`: it queues the body's completion. -/
 theorem completeBody_continued {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}

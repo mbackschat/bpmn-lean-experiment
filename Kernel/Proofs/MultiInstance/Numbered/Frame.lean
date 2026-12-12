@@ -106,6 +106,30 @@ theorem NumberedBy.setVariable {below : Issue → Issue → Prop} {program : Pro
     (.of_kept same.queues) fun _ pending => .inl (pending_kept same.queues
       (congrArg (·.compensation.runs) same.slots) pending))
 
+/-- Binding locals keeps `Numbered`. -/
+theorem NumberedBy.bindLocals {below : Issue → Issue → Prop} {program : Program} {s : State} (scope : ScopeOccurrenceId)
+    (locals : List (String × Value)) (held : NumberedBy below program s) :
+    NumberedBy below program (s.bindLocals scope locals) :=
+  have same := Laws.State.bindLocals_same s scope locals
+  held.shrink (.same same.occurrences (fun _ inside => same.scopes ▸ inside) (congrArg (·.multiInstances) same.slots)
+    (.of_kept same.queues) fun _ pending => .inl (pending_kept same.queues
+      (congrArg (·.compensation.runs) same.slots) pending))
+
+/-- A change of the variables alone keeps the bodies' ownership. -/
+theorem SlotsOwned.sameBut {s t : State} (owns : SlotsOwned s) (same : Laws.State.SameButVariables s t) :
+    SlotsOwned t := by
+  have runs := congrArg (·.multiInstances) same.slots
+  obtain ⟨keyed, owned, bodyOwns, unowned⟩ := owns
+  refine ⟨?_, fun run member => ?_, fun run member => ?_, fun run member => ?_⟩
+  · unfold RunsKeyed; rw [runs]; exact keyed
+  · obtain ⟨body, bodyScope, instanceScopes, ownScopes⟩ := owned run (runs ▸ member)
+    refine ⟨?_, ?_, ?_, ownScopes⟩
+    · rw [same.occurrences]; exact body
+    · rw [same.scopes]; exact bodyScope
+    · rw [same.scopes]; exact instanceScopes
+  · unfold BodyOwns; rw [same.scopes]; exact bodyOwns run (runs ▸ member)
+  · unfold InstancesUnowned; rw [same.scopes]; exact unowned run (runs ▸ member)
+
 /-- A variable removal keeps `Numbered`. -/
 theorem NumberedBy.removeVariable {below : Issue → Issue → Prop} {program : Program} {s : State} (target : ScopeOccurrenceId) (name : String)
     (held : NumberedBy below program s) : NumberedBy below program (s.removeVariable target name) :=

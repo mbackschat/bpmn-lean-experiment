@@ -590,14 +590,15 @@ structure Hooks where
   and the state its earlier stages left. -/
   behaveActivity : Ctx → Header → ActivityPayload → Occurrence → List (String × Value) → State → State → Outcome :=
     fun _ _ _ _ _ _ => refuse "activity"
-  /-- MultiInstance: a body occurrence's entry (R-69): its count read and its body scope entered, the run it starts, or
-  the body held or completed at once (`none`). -/
+  /-- MultiInstance: a body occurrence's entry (R-69): the body scope occurrence it enters, its counters unset, or the
+  body held (`none`). -/
   enterBody : Ctx → Header → Envelope → MultiInstance → Occurrence → State →
-      Except Failure (State × Option MultiInstanceRun) :=
+      Except Failure (State × Option ScopeOccurrenceId) :=
     fun _ _ _ _ _ _ => .error (.semanticFailure .invariant "multiInstance")
-  /-- MultiInstance: an entered body's behaviour, its instances begun or staged. -/
-  behaveBody : Ctx → Header → Envelope → MultiInstance → MultiInstanceRun → State → Outcome :=
-    fun _ _ _ _ _ => refuse "multiInstance"
+  /-- MultiInstance: an entered body's behaviour in the scope occurrence its entry entered: its count read, then the
+  body completed at once or its counters set and its instances begun or staged. -/
+  behaveBody : Ctx → Header → Envelope → MultiInstance → Occurrence → ScopeOccurrenceId → State → Outcome :=
+    fun _ _ _ _ _ _ => refuse "multiInstance"
   /-- Scopes: a Scope occurrence's entry (R-69): an interrupting Event Sub-Process's clearing and the scope occurrence it
   enters with its inputs, or the occurrence held (`none`). -/
   enterSubProcess : Ctx → Header → ScopePayload → Occurrence → ScopeEntry → State →

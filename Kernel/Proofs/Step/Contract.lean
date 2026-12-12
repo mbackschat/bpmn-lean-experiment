@@ -154,16 +154,16 @@ structure MultiInstanceKeeps (inv : Program → State → Prop) : Prop where
     (∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id) →
     Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result) →
     inv ctx.program after
-  behave : ∀ ctx header envelope loop occurrence run begun entered state after, inv ctx.program state →
+  behave : ∀ ctx header envelope loop occurrence scope begun entered state after, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true → occurrence.role = .multiInstanceBody →
     header.id = occurrence.element →
     ((ctx.program.element? header.id).bind (·.envelope?)).bind (·.multiInstance) = some loop →
     inv ctx.program begun → occurrence ∈ begun.occurrences →
     begun.draft.started.getLast?.map (·.occurrence) = some (Laws.State.key begun occurrence) →
     (∀ run ∈ begun.slots.multiInstances, run.occurrence ≠ occurrence.id) →
-    Feature.MultiInstance.enterBody ctx header envelope loop occurrence begun = .ok (entered, some run) →
+    Feature.MultiInstance.enterBody ctx header envelope loop occurrence begun = .ok (entered, some scope) →
     Laws.Step.BeginFrame entered state →
-    Feature.MultiInstance.behaveBody ctx header envelope loop run state = .ok after → inv ctx.program after
+    Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after → inv ctx.program after
   completeBody : ∀ ctx header envelope loop occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences →
     Feature.MultiInstance.completeBody ctx header envelope loop occurrence state = .ok after → inv ctx.program after
@@ -176,7 +176,7 @@ theorem multiInstanceKeeps_of
     (ops : ∀ program, Laws.MultiInstance.MultiInstanceOps program (inv program) Laws.State.Settled) :
     MultiInstanceKeeps inv where
   enter _ _ _ _ _ _ _ _ holds member begun _ named _ _ _ ran :=
-    Proofs.MultiInstance.enterBody_keeps' (ops _) holds member begun named ran
+    Proofs.MultiInstance.enterBody_keeps (ops _) holds member begun named ran
   behave _ _ _ _ _ _ _ _ _ _ holds member begun _ _ looping _ _ _ _ entry frame ran :=
     Proofs.MultiInstance.behaveBody_keeps (ops _) looping entry holds member begun frame.scopes
       (congrArg (·.multiInstances) frame.slots) ran
@@ -664,8 +664,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_enterBody] at ran
     have kept := multiInstance.enter _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun ran
     refine ⟨kept, fun _ some_ => ?_⟩
-    rcases Laws.MultiInstance.enterBody_spec ran with ⟨_, none_⟩ | ⟨_, _, none_⟩ | ⟨_, _, _, ⟨_, _, entered, _⟩⟩
-    · rw [some_] at none_; cases none_
+    rcases Laws.MultiInstance.enterBody_spec ran with ⟨_, none_⟩ | ⟨entered, _⟩
     · rw [some_] at none_; cases none_
     refine ⟨?_, (ops.work _).housed _ _ kept ?_⟩ <;> rw [entered, Laws.State.enterScope_eq] <;> exact member
   behaveBody _ _ _ _ _ _ _ _ _ _ holds member begun body named looped begunHolds begunMember newest unrun entry frame

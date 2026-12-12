@@ -376,14 +376,14 @@ The counters' item premise under `MultiInstanceCounters.cibLocals`, of every loo
 /-- `Proofs.Step.registered_countersEntered`'s body behaviour, for a loop of an admitted program, under `cibLocals`. -/
 theorem registered_countersEnteredOnArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
     {header : Header} {envelope : Envelope} {loop : MultiInstance} {element : ElementId} {occurrence : Occurrence}
-    {run : MultiInstanceRun} {begun entered state after : State} (looped : Laws.MultiInstance.LoopOf ctx.program element loop)
+    {scope : ScopeOccurrenceId} {begun entered state after : State} (looped : Laws.MultiInstance.LoopOf ctx.program element loop)
     (isBegun : occurrence.begun = true) (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
-    (entry : Registry.hooks.enterBody ctx header envelope loop occurrence begun = .ok (entered, some run))
+    (entry : Registry.hooks.enterBody ctx header envelope loop occurrence begun = .ok (entered, some scope))
     (formed : Laws.State.WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
     (frame : Laws.Step.BeginFrame entered state)
-    (ran : Registry.hooks.behaveBody ctx header envelope loop run state = .ok after) :
+    (ran : Registry.hooks.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     Laws.MultiInstance.SlotsCounted state after :=
-  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence run begun entered state after isBegun cib
+  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence scope begun entered state after isBegun cib
     (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib element loop looped) entry formed
     member frame ran
 

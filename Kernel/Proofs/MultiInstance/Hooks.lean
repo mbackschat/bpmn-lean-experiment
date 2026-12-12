@@ -7,7 +7,7 @@ public import Kernel.Proofs.MultiInstance.Records
 
 What `Hooks.enterBody`, `Hooks.behaveBody` and `Hooks.instanceCompleted` keep, enter, queue and read, derived through the
 operations record `Laws.MultiInstance.MultiInstanceOps` from what `Laws.MultiInstance` proves each does
-(`enterBody_spec`, `instanceCompleted_spec`, `beginInstances_spec`, `finish_spec`): the invariant they keep,
+(`enterBody_spec`, `behaveBody_spec`, `instanceCompleted_spec`, `beginInstances_spec`, `finish_spec`): the invariant they keep,
 each instance they enter anew holding its `loopCounter` (`SlotsCounted`), the signals an instance's completion queues
 (`instanceCompleted_queues`), the output collection its completion of the last instance writes
 (`instanceCompleted_collects`) and the counters it found held. Nothing here sees a feature body. Nothing executable imports
@@ -22,7 +22,7 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel
 open Kernel.Laws.MultiInstance (MultiInstanceOps Entering Begun SlotsCounted Completes recorded leftWith setRun_eq
-  beginInstances_spec enterBody_spec behaveBody_eq instanceCompleted_spec finish_spec LoopOf)
+  beginInstances_spec enterBody_spec behaveBody_spec instanceCompleted_spec finish_spec LoopOf)
 
 variable {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop}
 
@@ -112,106 +112,42 @@ theorem enterBody_enters (ops : MultiInstanceOps program inv settled) {occurrenc
     (named ▸ Laws.Flow.Anchored.occurrence member)
   ⟨entered, carry⟩
 
-/-- Entering the body's scope occurrence below a begun occurrence's own, which it owns, and arming its boundaries or not,
-leaves a state where the body, every slot waiting, keeps what it keeps while it enters, with the feature slots of
-`state` and a position counter that grew. -/
-theorem enterBody_entering (ops : MultiInstanceOps program inv settled) {occurrence : Occurrence} {state : State}
-    (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (element : ElementId)
-    (enters : ∀ locals, inv (state.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
-      ∀ id, settled state id → settled (state.enterScope element occurrence.scope locals (some occurrence.id)).1 id)
-    (armed : ∀ current, inv current → occurrence ∈ current.occurrences →
-      inv (current.signal (.arm occurrence.id element occurrence.scope)) ∧
-        ∀ id, settled current id → settled (current.signal (.arm occurrence.id element occurrence.scope)) id)
-    (locals : List (String × Value)) (unarmed : Bool) (members : Array Value) (strings : Bool) (instances : List Iteration)
-    (waiting : ∀ slot ∈ instances, slot = .waiting) :
-    Entering inv settled
-      { scope := (state.enterScope element occurrence.scope locals (some occurrence.id)).2, element,
-        occurrence := occurrence.id, members, strings, iterations := Iteration.slotsOf instances }
-      (if unarmed then (state.enterScope element occurrence.scope locals (some occurrence.id)).1
-        else (state.enterScope element occurrence.scope locals (some occurrence.id)).1.signal
-          (.arm occurrence.id element occurrence.scope)) instances [] ∧
-      (if unarmed then (state.enterScope element occurrence.scope locals (some occurrence.id)).1
-        else (state.enterScope element occurrence.scope locals (some occurrence.id)).1.signal
-          (.arm occurrence.id element occurrence.scope)).slots = state.slots ∧
-      state.nextOrder ≤ (if unarmed then (state.enterScope element occurrence.scope locals (some occurrence.id)).1
-        else (state.enterScope element occurrence.scope locals (some occurrence.id)).1.signal
-          (.arm occurrence.id element occurrence.scope)).nextOrder := by
-  obtain ⟨entered, carry⟩ := enters locals
-  have carried := carry _ (ops.begun _ _ holds member begun)
-  rw [Laws.State.enterScope_eq] at entered carried ⊢
-  have none : ∀ (current : State) (run : MultiInstanceRun),
-      Laws.State.Placed current { run with iterations := Iteration.slotsOf instances } := fun _ _ scope active => by
-    simp only [Laws.State.instances_mk_slotsOf] at active
-    cases waiting _ active
-  have parented : some occurrence.scope = some occurrence.id.scope := by rw [ops.keys _ _ holds member]
-  cases unarmed
-  · have present : occurrence ∈ (_ : State).occurrences := member
-    obtain ⟨armed, carryArm⟩ := armed _ entered present
-    refine ⟨⟨armed, carryArm _ carried, ?_, none _ _, fun _ none => (by cases none), ?_⟩, ?_, ?_⟩ <;>
-      rw [Laws.State.signal_eq]
-    · exact List.mem_map_of_mem Laws.State.mem_scopeList_insert_self
-    · exact .inr ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, by
-      simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented, rfl⟩
-    · simp only [Bool.false_eq_true, ↓reduceIte]
-    · simp only [Bool.false_eq_true, ↓reduceIte]
-      exact Nat.le_refl _
-  · exact ⟨⟨entered, carried, List.mem_map_of_mem Laws.State.mem_scopeList_insert_self, none _ _,
-      fun _ none => (by cases none), .inr ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, by
-      simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented, rfl⟩⟩, rfl,
-      Nat.le_refl _⟩
-
-/-- Entering the body's scope occurrence below a begun occurrence's own, which it owns, arming its boundaries or not, and
-beginning the instances below it, every slot waiting, keeps `inv`. -/
-theorem enterBody_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled)
-    {loop : MultiInstance} {items : Array Value} {occurrence : Occurrence} {state : State} (holds : inv state)
-    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (element : ElementId)
-    (named : element = occurrence.element) (locals : List (String × Value)) (unarmed : Bool) (members : Array Value) (strings : Bool)
-    (instances : List Iteration) (looping : LoopOf ctx.program element loop)
-    (waiting : ∀ slot ∈ instances, slot = .waiting) :
-    inv (Feature.MultiInstance.generate ctx loop items
-      { scope := (state.enterScope element occurrence.scope locals (some occurrence.id)).2, element,
-        occurrence := occurrence.id, members, strings, iterations := Iteration.slotsOf instances }
-      (if unarmed then (state.enterScope element occurrence.scope locals (some occurrence.id)).1
-        else (state.enterScope element occurrence.scope locals (some occurrence.id)).1.signal
-          (.arm occurrence.id element occurrence.scope))) :=
-  generate_keeps ops (Laws.State.waiting_coherent waiting rfl rfl rfl rfl) ((enterBody_entering ops holds member
-    begun element (enterBody_enters ops holds member begun named)
-    (fun current kept present => ops.arm current occurrence element kept present begun named) locals unarmed members strings instances
-    waiting).1.view Laws.State.instances_mk_slotsOf) looping fun ⟨slot, inside, moved⟩ =>
-      absurd (waiting slot (by simpa only [Laws.State.instances_mk_slotsOf] using inside)) moved
-
 /-- `Hooks.enterBody` keeps `inv`, as `Laws.MultiInstance.enterBody_spec` says what it does. -/
-theorem enterBody_keeps' {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {header : Header}
+theorem enterBody_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {header : Header}
     {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {state after : State}
-    {result : Option MultiInstanceRun} (holds : inv state)
+    {result : Option ScopeOccurrenceId} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
     (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     inv after := by
-  rcases enterBody_spec ran with ⟨rfl, _⟩ | ⟨writes, rfl, _⟩ | ⟨locals, _, _, ⟨_, _, rfl, _⟩⟩
+  rcases enterBody_spec ran with ⟨rfl, _⟩ | ⟨rfl, _⟩
   · exact ops.hold _ _ holds member
-  · exact ops.complete _ _ _ _ _ holds (ops.begun _ _ holds member begun) fun _ same => by cases same
-  · exact (enterBody_enters ops holds member begun named locals).1
+  · exact (enterBody_enters ops holds member begun named []).1
 
-/-- What a body's behaviour starts from: the run `Hooks.enterBody` answered from the begun state `begunState`, of at
-least one instance, every slot waiting, which keeps what it keeps while it enters on any state that keeps `inv`, holds
-the body, and has the scope occurrences of the state the entry left and its bodies' slot records. -/
+/-- What a body's behaviour begins its instances from when its count is positive: the run of `count` waiting slots in
+the scope occurrence `Hooks.enterBody` entered, and the state with its counters bound there, which keeps what a body
+keeps while it enters, and the bodies' slot records of the begun state. -/
+structure BodyEntered (inv : State → Prop) (settled : State → OccurrenceId → Prop) (run : MultiInstanceRun)
+    (count : Nat) (begunState start : State) : Prop where
+  entering : Entering inv settled run start run.instances []
+  coherent : Laws.State.Coherent run
+  waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting
+  runs : start.slots.multiInstances = begunState.slots.multiInstances
+
+/-- What a body's behaviour starts from (`BodyEntered`): the scope occurrence `Hooks.enterBody` entered from the begun
+state `begunState`, on a state that keeps `inv`, holds the body, and has the scope occurrences of the state the entry
+left and its bodies' slot records, with the counters `locals` bound there. -/
 theorem behaveBody_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {header : Header}
-    {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {run : MultiInstanceRun}
+    {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {scope : ScopeOccurrenceId}
     {begunState entered state : State}
-    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some run))
+    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (scopes : state.scopes = entered.scopes) (runs : state.slots.multiInstances = entered.slots.multiInstances) :
-    ∃ locals strings count items, 0 < count ∧
-      entered = (begunState.enterScope header.id occurrence.scope locals (some occurrence.id)).1 ∧
-      run =
-        { scope := (begunState.enterScope header.id occurrence.scope locals (some occurrence.id)).2,
-          element := header.id, occurrence := occurrence.id, members := items, strings,
-          iterations := Iteration.slotsOf (List.replicate count .waiting) } ∧
-      Entering inv settled run state run.instances [] ∧ Laws.State.Coherent run ∧
-      (∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting) ∧
-      state.slots.multiInstances = begunState.slots.multiInstances := by
-  rcases enterBody_spec entry with ⟨_, none_⟩ | ⟨_, _, none_⟩ | ⟨locals, strings, count, ⟨items, positive, rfl, same⟩⟩
-  · cases none_
+    (scopes : state.scopes = entered.scopes) (runs : state.slots.multiInstances = entered.slots.multiInstances)
+    (locals : List (String × Value)) (strings : Bool) (count : Nat) (items : Array Value) :
+    BodyEntered inv settled
+      { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
+        iterations := Iteration.slotsOf (List.replicate count .waiting) } count begunState
+      (state.bindLocals scope locals) := by
+  rcases enterBody_spec entry with ⟨_, none_⟩ | ⟨rfl, same⟩
   · cases none_
   cases same
   have waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting := fun _ inside =>
@@ -222,39 +158,48 @@ theorem behaveBody_entering {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv 
       simp only [Laws.State.instances_mk_slotsOf] at active
       cases waiting _ active
   have parented : some occurrence.scope = some occurrence.id.scope := by rw [ops.keys _ _ holds member]
+  have same := Laws.State.bindLocals_same state (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2
+    locals
   rw [Laws.State.enterScope_eq] at scopes runs
-  have opened : ∃ entry ∈ state.scopes, entry.id = (begunState.enterScope header.id occurrence.scope locals
-      (some occurrence.id)).2 ∧ entry.element = some header.id ∧ entry.calledInstance = none ∧
+  have opened : ∃ entry ∈ (state.bindLocals (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2 locals).scopes, entry.id = (begunState.enterScope header.id
+      occurrence.scope [] (some occurrence.id)).2 ∧ entry.element = some header.id ∧ entry.calledInstance = none ∧
       entry.parent = some occurrence.id.scope ∧ entry.occurrence = some occurrence.id := by
-    rw [scopes, Laws.State.enterScope_eq]
+    rw [same.scopes, scopes, Laws.State.enterScope_eq]
     exact ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, by
       simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented, rfl⟩
   obtain ⟨found, inside, named, ⟨element, uncalled, parent, owned⟩⟩ := opened
-  have entering : Entering inv settled
-      { scope := (begunState.enterScope header.id occurrence.scope locals (some occurrence.id)).2,
-        element := header.id, occurrence := occurrence.id, members := items, strings,
-        iterations := Iteration.slotsOf (List.replicate count .waiting) }
-      state (List.replicate count .waiting) [] :=
-    ⟨holds, ops.begun _ _ holds member begun, List.mem_map.mpr ⟨found, inside, named⟩, idle _ _,
-      fun _ absent => (by cases absent), .inr ⟨found, inside, named, element, uncalled, parent, owned⟩⟩
-  exact ⟨locals, strings, count, items, positive, rfl, rfl, entering.view Laws.State.instances_mk_slotsOf,
-    Laws.State.waiting_coherent waiting rfl rfl rfl rfl, waiting, runs⟩
+  have present : (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2 ∈
+      Laws.State.scopeIds state := by
+    rw [Laws.State.scopeIds, ← same.scopes]
+    exact List.mem_map.mpr ⟨found, inside, named⟩
+  obtain ⟨bound, carry⟩ := ops.bind state _ locals holds present
+  have member' : occurrence ∈ (state.bindLocals (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2 locals).occurrences := by rw [same.occurrences]; exact member
+  refine ⟨?_, Laws.State.waiting_coherent waiting rfl rfl rfl rfl, waiting, ?_⟩
+  · exact Entering.view (⟨bound, carry _ (ops.begun _ _ holds member begun), List.mem_map.mpr ⟨found, inside, named⟩,
+      idle _ _, fun _ absent => (by cases absent), .inr ⟨found, inside, named, element, uncalled, parent, owned⟩⟩ :
+      Entering inv settled
+        { scope := (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2,
+          element := header.id, occurrence := occurrence.id, members := items, strings,
+          iterations := Iteration.slotsOf (List.replicate count .waiting) }
+        (state.bindLocals (begunState.enterScope header.id occurrence.scope [] (some occurrence.id)).2 locals) (List.replicate count .waiting) []) Laws.State.instances_mk_slotsOf
+  · rw [congrArg (·.multiInstances) same.slots, runs]
 
 /-- `Hooks.behaveBody` keeps `inv` on a state that keeps `inv`, holds the body, and has the scope occurrences of the
-state the body's entry left and its bodies' slot records (R-69's opening of its boundaries keeps both). -/
+state the body's entry left and its bodies' slot records (R-69's opening of its boundaries keeps both): it completes an
+empty body, or generates the instances of the run it binds the counters of. -/
 theorem behaveBody_keeps {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {header : Header}
-    {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {run : MultiInstanceRun}
+    {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {scope : ScopeOccurrenceId}
     {begunState entered state after : State} (looping : LoopOf ctx.program header.id loop)
-    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some run))
+    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (scopes : state.scopes = entered.scopes) (runs : state.slots.multiInstances = entered.slots.multiInstances)
-    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop run state = .ok after) : inv after := by
-  rw [behaveBody_eq] at ran
-  cases ran
-  obtain ⟨_, _, _, ⟨_, _, _, ⟨rfl, entering, coherent, ⟨waiting, _⟩⟩⟩⟩ :=
-    behaveBody_entering ops entry holds member begun scopes runs
-  exact generate_keeps ops coherent entering looping fun ⟨slot, inside, moved⟩ =>
-    absurd (waiting slot (by simpa only [Laws.State.instances_mk_slotsOf] using inside)) moved
+    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) : inv after := by
+  rcases behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
+  · exact ops.complete _ _ _ _ _ holds (ops.begun _ _ holds member begun) fun _ same => by cases same
+  obtain ⟨count, items, _, rfl⟩ := rest
+  have entered := behaveBody_entering ops entry holds member begun scopes runs locals strings count items
+  exact generate_keeps ops entered.coherent entered.entering looping fun ⟨slot, inside, moved⟩ =>
+    absurd (entered.waiting slot (by simpa only [Laws.State.instances_mk_slotsOf] using inside)) moved
 
 /-- An instance's completion leaves the position counter where it was. -/
 theorem leftWith_position (state : State) (scope : ScopeOccurrenceId) (next : MultiInstanceRun) :
@@ -394,57 +339,33 @@ theorem generate_counted (ops : MultiInstanceOps program inv settled) {ctx : Ctx
     rw [ran]
     exact begun_counted shaped.slots shaped.counted before others old cib apart
 
-/-- Entering a body and its first instances enters each holding its counter. -/
-theorem enterBody_counted (ops : MultiInstanceOps program inv settled)
-    {ctx : Ctx} {loop : MultiInstance} {items : Array Value} {occurrence : Occurrence} {state : State} (holds : inv state)
-    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (element : ElementId)
-    (enters : ∀ locals, inv (state.enterScope element occurrence.scope locals (some occurrence.id)).1 ∧
-      ∀ id, settled state id → settled (state.enterScope element occurrence.scope locals (some occurrence.id)).1 id)
-    (armed : ∀ current, inv current → occurrence ∈ current.occurrences →
-      inv (current.signal (.arm occurrence.id element occurrence.scope)) ∧
-        ∀ id, settled current id → settled (current.signal (.arm occurrence.id element occurrence.scope)) id)
-    (locals : List (String × Value)) (unarmed : Bool) (members : Array Value) (strings : Bool)
-    (instances : List Iteration)
-    (waiting : ∀ slot ∈ instances, slot = .waiting) (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
-    (apart : Feature.MultiInstance.itemName ctx loop ≠ some "loopCounter") :
-    SlotsCounted state (Feature.MultiInstance.generate ctx loop items
-      { scope := (state.enterScope element occurrence.scope locals (some occurrence.id)).2, element,
-        occurrence := occurrence.id, members, strings, iterations := Iteration.slotsOf instances }
-      (if unarmed then (state.enterScope element occurrence.scope locals (some occurrence.id)).1
-        else (state.enterScope element occurrence.scope locals (some occurrence.id)).1.signal
-          (.arm occurrence.id element occurrence.scope))) := by
-  obtain ⟨entering, slots, _⟩ := enterBody_entering ops holds member begun element enters armed locals unarmed members strings
-    instances waiting
-  exact generate_counted ops (Laws.State.waiting_coherent waiting rfl rfl rfl rfl)
-    (entering.view Laws.State.instances_mk_slotsOf) (fun other held scope active => by
-      rw [slots] at held
-      exact (ops.placed state other holds held scope active).1)
-    (fun scope active => by
-      simp only [Laws.State.instances_mk_slotsOf] at active
-      cases waiting _ active) cib apart
-
 /-- Under `cibLocals` and an item local not named `loopCounter`, `Hooks.behaveBody` enters each instance of the run
-`Hooks.enterBody` answered holding its counter, on a state that keeps `inv`, holds the body, and has the scope
-occurrences of the state the entry left and its bodies' slot records. -/
+it begins holding its counter, on a state that keeps `inv`, holds the body, and has the scope occurrences of the state
+`Hooks.enterBody` left and its bodies' slot records; an empty body enters none. -/
 theorem behaveBody_counted {ctx : Ctx} (ops : MultiInstanceOps ctx.program inv settled) {header : Header}
-    {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {run : MultiInstanceRun}
+    {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {scope : ScopeOccurrenceId}
     {begunState entered state after : State}
-    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some run))
+    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (scopes : state.scopes = entered.scopes) (runs : state.slots.multiInstances = entered.slots.multiInstances)
     (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
     (apart : Feature.MultiInstance.itemName ctx loop ≠ some "loopCounter")
-    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop run state = .ok after) :
+    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     SlotsCounted state after := by
-  rw [behaveBody_eq] at ran
-  cases ran
-  obtain ⟨_, _, _, ⟨_, _, _, ⟨rfl, entering, coherent, ⟨waiting, _⟩⟩⟩⟩ :=
-    behaveBody_entering ops entry holds member begun scopes runs
-  exact generate_counted ops coherent entering
-    (fun other held scope active => (ops.placed state other holds held scope active).1)
+  rcases behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
+  · intro run held index scope active fresh
+    rw [Laws.State.signal_eq] at held
+    exact absurd (ops.placed state run holds held scope (List.mem_of_getElem? active)).1 fresh
+  obtain ⟨count, items, _, rfl⟩ := rest
+  have entered := behaveBody_entering ops entry holds member begun scopes runs locals strings count items
+  have same := Laws.State.bindLocals_same state scope locals
+  exact generate_counted ops entered.coherent entered.entering
+    (fun other held scope active => by
+      rw [congrArg (·.multiInstances) same.slots] at held
+      exact (ops.placed state other holds held scope active).1)
     (fun scope active => by
       simp only [Laws.State.instances_mk_slotsOf] at active
-      cases waiting _ active) cib apart
+      cases entered.waiting _ active) cib apart
 
 /-- Under `cibLocals` and loops whose item locals are not named `loopCounter`, `Hooks.instanceCompleted` enters each
 next instance holding its counter. -/

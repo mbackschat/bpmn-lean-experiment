@@ -104,7 +104,7 @@ theorem HeldHooks.enterSubProcess_size {hooks : Hooks} (obligations : HeldHooks 
 /-- **The held-record creation law at a Multi-Instance body's entry** (K5a), as at an Activity's. -/
 theorem HeldHooks.enterBody_size {hooks : Hooks} (obligations : HeldHooks hooks) {ctx : Ctx}
     {header : Header} {envelope : Envelope} {loop : MultiInstance} {occurrence : Occurrence} {state after : State}
-    {result : Option MultiInstanceRun} (holds : HeldInv ctx.program state) (member : occurrence ∈ state.occurrences)
+    {result : Option ScopeOccurrenceId} (holds : HeldInv ctx.program state) (member : occurrence ∈ state.occurrences)
     (begun : occurrence.begun = true) (unheld : state.slots.heldMap[occurrence.id]? = none)
     (ran : hooks.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     after.slots.heldMap.size = state.slots.heldMap.size ∨

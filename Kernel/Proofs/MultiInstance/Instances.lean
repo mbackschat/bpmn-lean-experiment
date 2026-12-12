@@ -1037,36 +1037,41 @@ theorem numbered_completeBody {below : Issue → Issue → Prop} {ctx : Ctx} {he
   rw [same]
   exact held.signalOther Laws.Step.complete_apart
 
-/-- `Hooks.enterBody` keeps `Numbered`: it holds the occurrence, completes it, or enters the body's scope occurrence. -/
+/-- `Hooks.enterBody` keeps `Numbered`: it holds the occurrence, or enters the body's scope occurrence. -/
 theorem numbered_enterBody {below : Issue → Issue → Prop} {ctx : Ctx} {header : Header} {envelope : Envelope}
-    {loop : MultiInstance} {occurrence : Occurrence} {state after : State} {result : Option MultiInstanceRun}
+    {loop : MultiInstance} {occurrence : Occurrence} {state after : State} {result : Option ScopeOccurrenceId}
     (formed : WellFormed ctx.program state) (owns : SlotsOwned state) (held : NumberedBy below ctx.program state)
     (member : occurrence ∈ state.occurrences)
     (ran : Feature.MultiInstance.enterBody ctx header envelope loop occurrence state = .ok (after, result)) :
     NumberedBy below ctx.program after := by
-  rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨writes, rfl, _⟩ | ⟨locals, _, _, ⟨_, _, rfl, _⟩⟩
+  rcases Laws.MultiInstance.enterBody_spec ran with ⟨rfl, _⟩ | ⟨rfl, _⟩
   · exact held.hold occurrence
-  · exact held.signalOther Laws.Step.complete_apart
-  · exact held.enterScope formed owns header.id occurrence.scope locals (some occurrence.id)
+  · exact held.enterScope formed owns header.id occurrence.scope [] (some occurrence.id)
       (formed.owned.occurrenceScopes occurrence member)
 
-/-- `Hooks.behaveBody` keeps `Numbered`: it begins the instances of the body its entry entered, which no running body
-was keyed by when it was begun, every slot waiting. -/
+/-- `Hooks.behaveBody` keeps `Numbered`: it completes an empty body, or begins the instances of the body its entry
+entered, which no running body was keyed by when it was begun, every slot waiting. -/
 theorem numbered_behaveBody {below : Issue → Issue → Prop} {ctx : Ctx} {header : Header} {envelope : Envelope}
-    {loop : MultiInstance} {occurrence : Occurrence} {run : MultiInstanceRun} {begunState entered state after : State}
+    {loop : MultiInstance} {occurrence : Occurrence} {scope : ScopeOccurrenceId} {begunState entered state after : State}
     (ops : Laws.MultiInstance.MultiInstanceOps ctx.program (WellFormed ctx.program) Laws.State.Settled)
     (formed : WellFormed ctx.program state) (owns : SlotsOwned state) (held : NumberedBy below ctx.program state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (looped : LoopOf ctx.program header.id loop)
     (unrun : ∀ run ∈ begunState.slots.multiInstances, run.occurrence ≠ occurrence.id)
-    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some run))
+    (entry : Feature.MultiInstance.enterBody ctx header envelope loop occurrence begunState = .ok (entered, some scope))
     (frame : Laws.Step.BeginFrame entered state) (fresh : ∀ unit i j, i < j → below (.fresh unit i) (.fresh unit j))
-    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop run state = .ok after) :
+    (ran : Feature.MultiInstance.behaveBody ctx header envelope loop occurrence scope state = .ok after) :
     NumberedBy below ctx.program after := by
-  rw [Laws.MultiInstance.behaveBody_eq] at ran
-  cases ran
-  obtain ⟨_, _, count, ⟨_, _, _, ⟨rfl, entering, coherent, ⟨waiting, runs⟩⟩⟩⟩ :=
-    Proofs.MultiInstance.behaveBody_entering ops entry formed member begun frame.scopes
-      (congrArg (·.multiInstances) frame.slots)
+  rcases Laws.MultiInstance.behaveBody_spec ran with ⟨writes, rfl⟩ | ⟨locals, strings, rest⟩
+  · exact held.signalOther Laws.Step.complete_apart
+  obtain ⟨count, items, _, rfl⟩ := rest
+  have entered := Proofs.MultiInstance.behaveBody_entering ops entry formed member begun frame.scopes
+    (congrArg (·.multiInstances) frame.slots) locals strings count items
+  have entering := entered.entering
+  have coherent := entered.coherent
+  have runs := entered.runs
+  have formed : WellFormed ctx.program (state.bindLocals scope locals) := entering.1
+  have owns := owns.sameBut (Laws.State.bindLocals_same state scope locals)
+  have held := held.bindLocals scope locals
   have idle : ∀ scope, Iteration.active scope ∉ List.replicate count Iteration.waiting := fun _ active => by
     cases List.eq_of_mem_replicate active
   cases staged : ctx.program.stagesInstances header.id

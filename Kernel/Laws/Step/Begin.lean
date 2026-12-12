@@ -70,21 +70,21 @@ theorem beginScope_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : S
   · obtain ⟨written, write, ran⟩ := bind_ok ran
     exact .inr ⟨scope, written, rfl, write, ran⟩
 
-/-- What a committed `beginBody` ran: the entry, and unless it held or completed the body, `afterEntry` with the
-instances' begins. -/
+/-- What a committed `beginBody` ran: the entry, and unless it held the body, `afterEntry` with the body's behaviour in
+the scope occurrence the entry entered. -/
 theorem beginBody_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
     {occurrence : Occurrence} {state after : State}
     (ran : beginBody hooks ctx header envelope loop occurrence state = .ok after) :
     ∃ entered result, hooks.enterBody ctx header envelope loop occurrence state = .ok (entered, result) ∧
-      ((result = none ∧ after = entered) ∨ ∃ run, result = some run ∧
+      ((result = none ∧ after = entered) ∨ ∃ scope, result = some scope ∧
         afterEntry hooks ctx occurrence (!envelope.boundaries.isEmpty) none
-          (hooks.behaveBody ctx header envelope loop run) entered = .ok after) := by
+          (hooks.behaveBody ctx header envelope loop occurrence scope) entered = .ok after) := by
   unfold beginBody at ran
   obtain ⟨⟨entered, result⟩, entry, ran⟩ := bind_ok ran
   refine ⟨entered, result, entry, ?_⟩
-  rcases result with _ | run
+  rcases result with _ | scope
   · cases ran; exact .inl ⟨rfl, rfl⟩
-  · exact .inr ⟨run, rfl, ran⟩
+  · exact .inr ⟨scope, rfl, ran⟩
 
 /-- A committed begin issued the occurrence `State.beginOccurrence` makes, numbered under `Step.roleOf`, and ran its
 begin pipeline (`dispatch`), which writes its start's values. -/

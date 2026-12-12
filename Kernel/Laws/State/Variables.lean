@@ -4,7 +4,7 @@ public import Kernel.Laws.State.Keeps
 
 /-! # Laws of the kernel state: what the variable writes keep
 
-That `State.setVariable` and `State.removeVariable` keep `WellFormed`: a write binds a name in its set, a removal
+That `State.setVariable`, `State.removeVariable` and `State.bindLocals` keep `WellFormed`: a write binds a name in its set, a removal
 erases it, and nothing else `WellFormed` reads changes (`SameButVariables`); a set binds a name at most once by its
 type (`Variables`). It reads no body;
 `Kernel.Proofs.State` assembles them into `Laws.Step.Operations`. Nothing executable imports this module.
@@ -29,6 +29,19 @@ theorem setVariable_wellFormed {state : State} {target : ScopeOccurrenceId} {nam
   intro x member
   rw [scopeIds, same.scopes]
   rw [setVariable_variables, Std.ExtTreeMap.mem_insert, Std.LawfulEqCmp.compare_eq_iff_eq] at member
+  rcases member with rfl | old
+  · exact present
+  · exact formed.owned.variableScopes x old
+
+/-- `bindLocals` keeps a state well-formed when the scope occurrence it binds in is present. -/
+theorem bindLocals_wellFormed {state : State} {scope : ScopeOccurrenceId} {locals : List (String × Value)}
+    (formed : WellFormed program state) (present : scope ∈ scopeIds state) :
+    WellFormed program (state.bindLocals scope locals) := by
+  have same := bindLocals_same state scope locals
+  refine formed.ofVariables same ?_ (same.busy formed.busy) (same.reach formed.reach)
+  intro x member
+  rw [scopeIds, same.scopes]
+  rw [bindLocals_variables, Std.ExtTreeMap.mem_insert, Std.LawfulEqCmp.compare_eq_iff_eq] at member
   rcases member with rfl | old
   · exact present
   · exact formed.owned.variableScopes x old

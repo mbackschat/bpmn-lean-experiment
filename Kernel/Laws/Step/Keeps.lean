@@ -225,9 +225,9 @@ theorem beginBody_keeps (contract : HookContract hooks inv) {ctx : Ctx} {header 
   obtain ⟨entered, result, entry, stages⟩ := beginBody_ok ran
   obtain ⟨enteredHolds, proceeds⟩ :=
     contract.enterBody _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun entry
-  rcases stages with ⟨_, rfl⟩ | ⟨run, rfl, staged⟩
+  rcases stages with ⟨_, rfl⟩ | ⟨scope, rfl, staged⟩
   · exact enteredHolds
-  obtain ⟨stands, standing⟩ := proceeds run rfl
+  obtain ⟨stands, standing⟩ := proceeds scope rfl
   exact afterEntry_keeps contract enteredHolds stands begun standing (fun _ none_ => by cases none_)
     (fun armed _ armedHolds frame behaved => contract.behaveBody _ _ _ _ _ _ _ _ _ _ armedHolds
       (frame.occurrences _ stands) begun body named looped holds member newest unrun entry frame behaved) staged

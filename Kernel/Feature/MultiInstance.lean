@@ -237,28 +237,36 @@ def entryRead (ctx : Ctx) (loop : MultiInstance) (state : State) (scope : ScopeO
   -- Admission refuses it (`multiInstance.withoutCount`).
   | .absent => .error (.unsupported "multiInstance.withoutCount")
 
-/-- `Hooks.enterBody`: read the count or collection on entry and enter the body's scope occurrence, answering the run
-whose instances `behaveBody` begins once its begin opened the body's boundaries (R-69). An unavailable read holds the
-occurrence whether or not a token began it, as `Work.enterActivity` holds an unavailable InputSet (§10.4.2); an empty
-one completes the body at once, opening none. -/
+/-- `Hooks.enterBody`: enter the body's scope occurrence, its counters unset, for `behaveBody`, which reads the count
+or collection once the begin opened the body's boundaries and evaluated their Conditionals (R-69: CIB resolves the
+count in the behaviour, `MultiInstanceActivityBehavior#execute`, which `PvmAtomicOperationActivityExecute.java:39-47`
+runs after the first evaluation). Where an unavailable read holds the occurrence, as `Work.enterActivity` holds an
+unavailable InputSet (§10.4.2), the entry reads it first, whether or not a token began it, so a held body opens
+nothing; under `rollback` a failing read waits for the behaviour, which an interrupting Conditional suppresses. -/
 def enterBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstance) (occurrence : Occurrence)
-    (state : State) : Except Failure (State × Option MultiInstanceRun) := do
+    (state : State) : Except Failure (State × Option ScopeOccurrenceId) := do
+  let held ← if ctx.program.options.multiInstanceInputFailure == .rollback then .ok false
+    else (·.isNone) <$> entryRead ctx loop state occurrence.scope
+  if held then .ok (state.hold occurrence, none)
+  else
+    let (state, scope) := state.enterScope header.id occurrence.scope [] (some occurrence.id)
+    .ok (state, some scope)
+
+/-- `Hooks.behaveBody`: read the count or collection, then complete an empty body at once, which withdraws what its
+begin opened, or set the body's counters in the scope occurrence `scope` its entry entered and begin, or stage, its
+instances. A read that finds the input unavailable here is an invariant failure: the entry found it available, and
+nothing between them writes. -/
+def behaveBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstance) (occurrence : Occurrence)
+    (scope : ScopeOccurrenceId) (state : State) : Outcome := do
   match ← entryRead ctx loop state occurrence.scope with
-  | none => .ok (state.hold occurrence, none)
+  | none => .error (.semanticFailure .invariant "multiInstance-read-unavailable")
   | some (strings, _, 0) =>
-    .ok (state.signal (.complete occurrence.id .outgoing (written ctx loop strings []) .outward), none)
+    .ok (state.signal (.complete occurrence.id .outgoing (written ctx loop strings []) .outward))
   | some (strings, items, count) =>
-    let (state, scope) :=
-      state.enterScope header.id occurrence.scope (counterLocals ctx (bodyCounts loop count 0)) (some occurrence.id)
     let run : MultiInstanceRun :=
       { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
         iterations := Iteration.waitingFor count }
-    .ok (state, some run)
-
-/-- `Hooks.behaveBody`: begin, or stage, the instances of the run `enterBody` started. -/
-def behaveBody (ctx : Ctx) (_ : Header) (_ : Envelope) (loop : MultiInstance) (run : MultiInstanceRun) (state : State) :
-    Outcome :=
-  .ok (generate ctx loop run.members run state)
+    .ok (generate ctx loop items run (state.bindLocals scope (counterLocals ctx (bodyCounts loop count 0))))
 
 /-- An instance's output, kept as a String when the input collection is a String List, whose output collection holds
 Strings only. A loop without an output data item takes the empty OutputSet; what its completion writes are the

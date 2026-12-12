@@ -78,16 +78,16 @@ def beginScope (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ScopePay
     afterEntry hooks ctx occurrence (opensBoundaries payload.envelope) (some scope)
       (hooks.behaveSubProcess ctx header payload entry scope) (← writeStart hooks ctx occurrence.id writes entered)
 
-/-- The begin of a Multi-Instance body: its entry, then `afterEntry` over its boundaries, with its instances' begins as
-its behaviour. Its body scope occurrence has no Event Sub-Process starts of its own: each instance's are opened by the
+/-- The begin of a Multi-Instance body: its entry, then `afterEntry` over its boundaries, with its count read and its
+instances' begins as its behaviour. Its body scope occurrence has no Event Sub-Process starts of its own: each instance's are opened by the
 instance's begin. -/
 def beginBody (hooks : Hooks) (ctx : Ctx) (header : Header) (envelope : Envelope) (loop : MultiInstance)
     (occurrence : Occurrence) (state : State) : Outcome := do
   match ← hooks.enterBody ctx header envelope loop occurrence state with
   | (done, none) => .ok done
-  | (entered, some run) =>
-    afterEntry hooks ctx occurrence (!envelope.boundaries.isEmpty) none (hooks.behaveBody ctx header envelope loop run)
-      entered
+  | (entered, some scope) =>
+    afterEntry hooks ctx occurrence (!envelope.boundaries.isEmpty) none
+      (hooks.behaveBody ctx header envelope loop occurrence scope) entered
 
 /-- Dispatch a begun occurrence to its element's feature, through the begin pipeline for an Activity, a Scope and a
 Multi-Instance body; each instance of a body runs as an ordinary occurrence of the element. A begin of any other

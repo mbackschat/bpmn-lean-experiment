@@ -649,6 +649,14 @@ def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId
       leftInstances := leftRecord state.leftInstances left
       idled := idleReport state.idled state.issuing (id :: (state.scopeMap[id]?).toList.filterMap (·.parent)) }, id)
 
+/-- Bind `locals` in `scope`'s own variables, the later of two bindings of one name winning, and log no write: a
+feature's own locals that its behaviour sets and no Conditional or release reads as a write, as a Multi-Instance body's
+counters (`MultiInstanceActivityBehavior:196-198`). -/
+def bindLocals (state : State) (scope : ScopeOccurrenceId) (locals : List (String × Value)) : State :=
+  { state with
+      variables := state.variables.insert scope
+        (locals.foldl (fun set (name, value) => set.insert name value) (state.variables.getD scope ∅)) }
+
 /-- The elements the scope occurrence `scope` declares: for a called root, the process-level elements of the process its
 Call bound (its `slots.instances` entry), not the Call Activity's, since a called Process behaves as a normal Process
 (BPMN 2.0.2 §13.3.4); otherwise the children of its element. -/
