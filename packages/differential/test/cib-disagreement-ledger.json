@@ -178,6 +178,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/begin-entry/effect-host-conditional-true-at-begin.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-EXT-0038"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/boundary-before-jobs/boundary-before-cycle.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -927,6 +934,13 @@
   },
   {
     "evidence": "scenarios/open-rows/cycle-compositions/automatic-loop-beyond-bound.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0016"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/cycle-compositions/automatic-loop-tail-beyond-closure-bound.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0016"
