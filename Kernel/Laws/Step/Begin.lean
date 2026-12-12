@@ -158,13 +158,23 @@ theorem roleOf_body {program : Program} {request : BeginRequest} : roleOf progra
   generalize (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = loops
   cases request.continuation <;> cases loops <;> simp
 
-/-- An occurrence of a Gateway goes to `Hooks.arriveGateway`: a Gateway has no envelope, so no loop wraps it, and its
-begin carries no start values. -/
+/-- An occurrence of a Gateway goes to its begin (`beginGateway`): a Gateway has no envelope, so no loop wraps it, and
+its begin carries no start values. -/
 theorem dispatch_gateway {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
     {trigger : StartTrigger} {state : State} {header : Header} {payload : GatewayPayload}
     (element : ctx.program.element? occurrence.element = some (.gateway header payload)) :
-    dispatch hooks ctx occurrence entry trigger [] state = hooks.arriveGateway ctx header payload occurrence state := by
+    dispatch hooks ctx occurrence entry trigger [] state = beginGateway hooks ctx header payload occurrence state := by
   simp [dispatch, element, bodyLoop?, Laws.IL.envelope?_gateway]
+
+/-- What a committed `beginGateway` ran: the Gateway's arrival, then `afterEntry` over its arms when it asked. -/
+theorem beginGateway_ok {hooks : Hooks} {ctx : Ctx} {header : Header} {payload : GatewayPayload}
+    {occurrence : Occurrence} {state after : State}
+    (ran : beginGateway hooks ctx header payload occurrence state = .ok after) :
+    ∃ arrived arms, hooks.arriveGateway ctx header payload occurrence state = .ok (arrived, arms) ∧
+      afterEntry hooks ctx occurrence arms none .ok arrived = .ok after := by
+  unfold beginGateway at ran
+  obtain ⟨⟨arrived, arms⟩, arriving, ran⟩ := bind_ok ran
+  exact ⟨arrived, arms, arriving, ran⟩
 
 /-- A committed begin began in a scope occurrence that stands (`Step.requireScope`). -/
 theorem begin_scope {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state next : State}

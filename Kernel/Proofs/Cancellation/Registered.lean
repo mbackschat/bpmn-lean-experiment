@@ -169,9 +169,7 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
     ⟨ops.complete s id leave writes rule holds.1 settled (offered.mono fun _ held => held.1),
       side.complete s id leave writes rule (.inl offered) holds.2⟩
   completed := ops.completed
-  armGateway s occurrence header payload holds member begun gateway :=
-    ⟨ops.armGateway s occurrence header payload holds.1 member begun gateway,
-      side.armGateway s occurrence header payload holds.1 member gateway holds.2⟩
+  placed s occurrence holds member := ops.placed s occurrence holds.1 member
 
 /-- Leaving a scope occurrence keeps no instance entry it did not have. -/
 private theorem leaveScope_entries (s : State) (scope : ScopeOccurrenceId) :

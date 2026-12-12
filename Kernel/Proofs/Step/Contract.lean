@@ -684,9 +684,11 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   armBegun _ _ _ _ _ _ _ holds member begun stands entered ran := by
     rw [Laws.Registry.hooks_armBegun] at ran
     exact registered_armBegun ops holds member begun stands entered ran
-  arriveGateway _ _ _ _ _ _ holds member begun named ran := by
+  arriveGateway _ _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveGateway] at ran
-    exact Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
+    have kept := Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
+    exact ⟨kept.1, fun arms => have ⟨same, inside⟩ := kept.2 arms
+      ⟨same, have ⟨entry, present, named⟩ := List.mem_map.mp inside; ⟨entry, present, named⟩⟩⟩
   arriveCatch _ _ _ _ _ _ _ holds member begun unstarted role reservable caught ran := by
     rw [Laws.Registry.hooks_arriveCatch] at ran
     exact Laws.Subscriptions.arriveCatch_keeps (ops.subscriptions _) holds member begun unstarted role reservable caught ran
@@ -811,7 +813,7 @@ end Contract
 /-- **The registered hooks are offer-stable** (`Laws.Step.OfferStable`): the Gateway hook refuses an offer only by what
 `Laws.Flow.arriveGateway_refused_congr` reads. -/
 theorem registered_offerStable : Laws.Step.OfferStable Registry.hooks :=
-  fun _ _ _ _ _ _ _ _ _ program incoming' agree parkedS parkedT ran same => by
+  fun _ _ _ _ _ _ _ _ _ program incoming' agree parkedS parkedT _ ran same => by
     rw [Laws.Registry.hooks_arriveGateway] at ran ⊢
     exact Laws.Flow.arriveGateway_refused_congr program incoming' agree parkedS parkedT ran same
 

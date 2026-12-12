@@ -104,17 +104,39 @@ private theorem firstTrue_spec {ctx : Ctx} {context : EvalContext} :
           · subst same; exact false_
           · exact absent none_ other inner
 
+/-- A Gateway that is no Event-Based one answers `false` beside its arrival. -/
+theorem mapFalse_ok {x : Outcome} {r : State} {arms : Bool} (ran : (fun s => (s, false)) <$> x = .ok (r, arms)) :
+    x = .ok r ∧ arms = false := by
+  cases x with
+  | error e => exact absurd ran (by simp [Functor.map, Except.map])
+  | ok v =>
+    simp only [Functor.map, Except.map, Except.ok.injEq, Prod.mk.injEq] at ran
+    exact ⟨by rw [ran.1], ran.2.symm⟩
+
+theorem mapFalse_eq {x : Outcome} {t : State} (ran : x = .ok t) : (fun s => (s, false)) <$> x = .ok (t, false) := by
+  rw [ran]; rfl
+
+/-- An Exclusive Gateway asks its begin to open nothing. -/
+theorem arriveGateway_exclusive_unarmed {ctx : Ctx} {header : Header} {payload : GatewayPayload}
+    {occurrence : Occurrence} {state after : State} {candidates : List FlowId} {default : Option FlowId} {arms : Bool}
+    (kind : payload.kind = .exclusive candidates default)
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence state = .ok (after, arms)) : arms = false := by
+  simp only [Feature.Flow.arriveGateway, kind] at ran
+  exact (mapFalse_ok ran).2
+
 /-- `Hooks.arriveGateway` of Flow on an Exclusive Gateway enqueues the completion of the gateway's occurrence on the
 flows `ExclusiveTakes` allows, its conditions read in the state it arrived in; the conditions evaluated are exactly
 those up to the first true one. -/
 theorem arriveGateway_exclusive {ctx : Ctx} {header : Header} {payload : GatewayPayload} {occurrence : Occurrence}
     {state after : State} {candidates : List FlowId} {default : Option FlowId}
-    (kind : payload.kind = .exclusive candidates default)
-    (ran : Feature.Flow.arriveGateway ctx header payload occurrence state = .ok after) :
+    {arms : Bool} (kind : payload.kind = .exclusive candidates default)
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence state = .ok (after, arms)) :
     ∃ taken evaluated, after = state.signal (.complete occurrence.id (.flows taken) [] .outward) ∧
       ExclusiveTakes candidates default (candidateHolds ctx (state.evalContext ctx.program occurrence.scope)) evaluated
         (some taken) := by
-  simp only [Feature.Flow.arriveGateway, kind, Feature.Flow.exclusive] at ran
+  simp only [Feature.Flow.arriveGateway, kind] at ran
+  replace ran := (mapFalse_ok ran).1
+  simp only [Feature.Flow.exclusive] at ran
   cases first : Feature.Flow.firstTrue ctx (state.evalContext ctx.program occurrence.scope) candidates with
   | error failure => simp [first, bind, Except.bind] at ran
   | ok chosen =>
@@ -447,10 +469,9 @@ structure JoinOps (program : Program) (inv : State → Prop) (settled : State �
   keyed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.id.scope = occurrence.scope
   /-- An occurrence that stands is keyed under its element, so a join parks it at the gateway its hook ran. -/
   elementKeyed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.id.element = occurrence.element
-  /-- A begun occurrence that stands arms its Event-Based Gateway in its own scope occurrence. -/
-  armGateway : ∀ state occurrence header payload, inv state → occurrence ∈ state.occurrences →
-    occurrence.begun = true → GatewayOf program state occurrence header payload →
-    inv (state.signal (.armGateway occurrence.id header.id occurrence.scope))
+  /-- An occurrence that stands lies in a scope occurrence that stands, where its Event-Based Gateway's begin opens the
+  arms. -/
+  placed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.scope ∈ Laws.State.scopeIds state
 
 /-- A completion by no flow is offered everywhere. -/
 theorem leaveOffered_none {inv : State → Prop} {program : Program} {state : State} {id : OccurrenceId} :
@@ -640,12 +661,14 @@ theorem inclusiveFlows_mem {ctx : Ctx} {candidates : List FlowId} {default : Opt
     ∀ flow ∈ flows, flow ∈ candidates ∨ default = some flow ∨ flow ∈ outgoing :=
   inclusiveChoice_mem chosen
 
-/-- `Hooks.arriveGateway` keeps `inv` for a begun occurrence that stands, of the gateway it runs. -/
+/-- `Hooks.arriveGateway` keeps `inv` for a begun occurrence that stands, of the gateway it runs; a gateway that asks its
+begin to open its arms leaves the state as it is, the occurrence in a scope occurrence that stands. -/
 theorem arriveGateway_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
     (ops : JoinOps ctx.program inv settled) {header : Header} {payload : GatewayPayload} {occurrence : Occurrence}
     {state after : State} (holds : inv state) (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (named : GatewayOf ctx.program state occurrence header payload)
-    (ran : Feature.Flow.arriveGateway ctx header payload occurrence state = .ok after) : inv after := by
+    {arms : Bool} (ran : Feature.Flow.arriveGateway ctx header payload occurrence state = .ok (after, arms)) :
+    inv after ∧ (arms = true → after = state ∧ occurrence.scope ∈ Laws.State.scopeIds state) := by
   obtain ⟨element, isGateway, gateway⟩ := id named
   have listing : ∀ flow, (flow ∈ payload.outgoing ∨ ∃ candidates default, (payload.kind = .exclusive candidates default ∨
       payload.kind = .inclusive candidates default) ∧ (flow ∈ candidates ∨ default = some flow)) → Listed element flow :=
@@ -653,6 +676,8 @@ theorem arriveGateway_keeps {inv : State → Prop} {settled : State → Occurren
   unfold Feature.Flow.arriveGateway at ran
   split at ran
   · rename_i candidates default kind
+    refine ⟨?_, fun same => absurd ((mapFalse_ok ran).2.symm.trans same) Bool.false_ne_true⟩
+    replace ran := (mapFalse_ok ran).1
     unfold Feature.Flow.exclusive at ran
     cases first : Feature.Flow.firstTrue ctx (state.evalContext ctx.program occurrence.scope) candidates with
     | error failure => simp [first, bind, Except.bind] at ran
@@ -679,17 +704,21 @@ theorem arriveGateway_keeps {inv : State → Prop} {settled : State → Occurren
           gateway_offered gateway member (fun _ waiting => waiting)
           (listing _ (.inr ⟨candidates, default, .inl kind, takes flow picked⟩))⟩⟩
       · cases ran
-  · exact join_keeps ops holds member begun gateway ⟨header, payload, isGateway, rfl⟩ (fun _ _ taken flow inside => by
+  · refine ⟨?_, fun same => absurd ((mapFalse_ok ran).2.symm.trans same) Bool.false_ne_true⟩
+    replace ran := (mapFalse_ok ran).1
+    exact join_keeps ops holds member begun gateway ⟨header, payload, isGateway, rfl⟩ (fun _ _ taken flow inside => by
       cases taken
       exact listing flow (.inl inside)) ran
   · rename_i candidates default kind
+    refine ⟨?_, fun same => absurd ((mapFalse_ok ran).2.symm.trans same) Bool.false_ne_true⟩
+    replace ran := (mapFalse_ok ran).1
     exact join_keeps ops holds member begun gateway ⟨header, payload, isGateway, rfl⟩ (fun _ _ taken flow inside => by
       rcases inclusiveFlows_mem taken flow inside with candidate | fallback | outgoing
       · exact listing flow (.inr ⟨candidates, default, .inr kind, .inl candidate⟩)
       · exact listing flow (.inr ⟨candidates, default, .inr kind, .inr fallback⟩)
       · exact listing flow (.inl outgoing)) ran
   · cases ran
-    exact ops.armGateway _ _ _ _ holds member begun named
+    exact ⟨holds, fun _ => ⟨rfl, ops.placed _ _ holds member⟩⟩
 
 /-! ## A parked join's refusal (DC21)
 
@@ -813,13 +842,15 @@ theorem parallel_refused_congr {ctx ctx' : Ctx} {header : Header} {payload : Gat
     (agree : s.reachIn.getD occurrence.scope ∅ = t.reachIn.getD occurrence'.scope ∅)
     (incoming' : occurrence'.incoming = occurrence.incoming)
     (parkedS : s.slots.parkedMap.contains occurrence.id = true)
-    (parkedT : t.slots.parkedMap.contains occurrence'.id = true)
-    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok r) (same : r.batchSignals = s.batchSignals) :
-    Feature.Flow.arriveGateway ctx' header payload occurrence' t = .ok t := by
+    (parkedT : t.slots.parkedMap.contains occurrence'.id = true) {arms : Bool}
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok (r, arms)) (same : r.batchSignals = s.batchSignals) :
+    Feature.Flow.arriveGateway ctx' header payload occurrence' t = .ok (t, arms) := by
   unfold Feature.Flow.arriveGateway at ran ⊢
   simp only [kind] at ran ⊢
+  obtain rfl := (mapFalse_ok ran).2
+  replace ran := (mapFalse_ok ran).1
   obtain ⟨-, arrived, several, refused⟩ := join_refused parkedS ran same
-  exact join_refused_congr (state := s)
+  exact mapFalse_eq <| join_refused_congr (state := s)
     (ready := fun parked => (Feature.Flow.filled parked payload.incoming occurrence.scope).length == payload.incoming.length)
     arrived several refused incoming' parkedT (by simp only [filled_congr agree])
 
@@ -832,13 +863,15 @@ theorem inclusive_refused_congr {ctx ctx' : Ctx} {header : Header} {payload : Ga
     (program : ctx'.program = ctx.program) (agree : Laws.State.OfferAgree s t occurrence.scope occurrence'.scope)
     (incoming' : occurrence'.incoming = occurrence.incoming)
     (parkedS : s.slots.parkedMap.contains occurrence.id = true)
-    (parkedT : t.slots.parkedMap.contains occurrence'.id = true)
-    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok r) (same : r.batchSignals = s.batchSignals) :
-    Feature.Flow.arriveGateway ctx' header payload occurrence' t = .ok t := by
+    (parkedT : t.slots.parkedMap.contains occurrence'.id = true) {arms : Bool}
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok (r, arms)) (same : r.batchSignals = s.batchSignals) :
+    Feature.Flow.arriveGateway ctx' header payload occurrence' t = .ok (t, arms) := by
   unfold Feature.Flow.arriveGateway at ran ⊢
   simp only [kind] at ran ⊢
+  obtain rfl := (mapFalse_ok ran).2
+  replace ran := (mapFalse_ok ran).1
   obtain ⟨-, arrived, several, refused⟩ := join_refused parkedS ran same
-  refine join_refused_congr (state := s)
+  refine mapFalse_eq <| join_refused_congr (state := s)
     (ready := fun parked =>
       let empty := payload.incoming.filter (!(Feature.Flow.filled parked payload.incoming occurrence.scope).contains ·)
       !Feature.Flow.reaches ctx header.id empty (Feature.Flow.positions ctx parked header.id occurrence.scope))
@@ -847,11 +880,14 @@ theorem inclusive_refused_congr {ctx ctx' : Ctx} {header : Header} {payload : Ga
 
 /-- An Exclusive Gateway that completes queues its completion signal, so it never refuses an offer. -/
 theorem exclusive_signals {ctx : Ctx} {header : Header} {payload : GatewayPayload} {candidates : List FlowId}
-    {default : Option FlowId} {occurrence : Occurrence} {s r : State} (kind : payload.kind = .exclusive candidates default)
-    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok r) :
+    {default : Option FlowId} {occurrence : Occurrence} {s r : State} {arms : Bool}
+    (kind : payload.kind = .exclusive candidates default)
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok (r, arms)) :
     r.batchSignals.length = s.batchSignals.length + 1 := by
-  unfold Feature.Flow.arriveGateway Feature.Flow.exclusive at ran
+  unfold Feature.Flow.arriveGateway at ran
   simp only [kind] at ran
+  replace ran := (mapFalse_ok ran).1
+  unfold Feature.Flow.exclusive at ran
   cases chosen : Feature.Flow.firstTrue ctx (s.evalContext ctx.program occurrence.scope) candidates with
   | error e => simp [chosen, bind, Except.bind] at ran
   | ok c =>
@@ -860,25 +896,17 @@ theorem exclusive_signals {ctx : Ctx} {header : Header} {payload : GatewayPayloa
     · cases ran; exact signalComplete_length _ _ _
     · cases ran
 
-/-- An Event-Based Gateway queues its arming signal, so it never refuses an offer. -/
-theorem eventBased_signals {ctx : Ctx} {header : Header} {payload : GatewayPayload} {instantiation : EventGatewayInstantiation}
-    {occurrence : Occurrence} {s r : State} (kind : payload.kind = .eventBased instantiation)
-    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok r) :
-    r.batchSignals.length = s.batchSignals.length + 1 := by
-  unfold Feature.Flow.arriveGateway at ran
-  simp only [kind] at ran
-  cases ran
-  simp [Laws.State.signal_eq]
-
 /-- **The Gateway hook's refusal reads only what `Laws.State.OfferAgree` names**: a refusal of a parked occurrence in
 `s` carries to every `t` that agrees there and holds a parked occurrence of the same incoming flow, under a context of
-the same program, as a refusal that leaves `t` as it is; an Exclusive or Event-Based Gateway never refuses. -/
+the same program, as a refusal that leaves `t` as it is; an Exclusive Gateway never refuses, and an Event-Based one
+leaves every state as it is. -/
 theorem arriveGateway_refused_congr {ctx ctx' : Ctx} {header : Header} {payload : GatewayPayload}
     {o o' : Occurrence} {s t r : State} (program : ctx'.program = ctx.program) (incoming' : o'.incoming = o.incoming)
     (agree : Laws.State.OfferAgree s t o.scope o'.scope) (parkedS : s.slots.parkedMap.contains o.id = true)
     (parkedT : t.slots.parkedMap.contains o'.id = true)
-    (ran : Feature.Flow.arriveGateway ctx header payload o s = .ok r) (same : r.batchSignals = s.batchSignals) :
-    Feature.Flow.arriveGateway ctx' header payload o' t = .ok t := by
+    {arms : Bool} (ran : Feature.Flow.arriveGateway ctx header payload o s = .ok (r, arms))
+    (same : r.batchSignals = s.batchSignals) :
+    Feature.Flow.arriveGateway ctx' header payload o' t = .ok (t, arms) := by
   cases kind : payload.kind with
   | exclusive candidates default =>
     have grows := exclusive_signals kind ran
@@ -887,8 +915,9 @@ theorem arriveGateway_refused_congr {ctx ctx' : Ctx} {header : Header} {payload 
   | parallel => exact parallel_refused_congr kind agree.1 incoming' parkedS parkedT ran same
   | inclusive candidates default => exact inclusive_refused_congr kind program agree incoming' parkedS parkedT ran same
   | eventBased instantiation =>
-    have grows := eventBased_signals kind ran
-    rw [same] at grows
-    omega
+    unfold Feature.Flow.arriveGateway at ran ⊢
+    simp only [kind] at ran ⊢
+    cases ran
+    rfl
 
 end Kernel.Laws.Flow

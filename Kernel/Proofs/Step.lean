@@ -92,8 +92,13 @@ theorem exclusiveArrival : ExclusiveArrival := by
   simp only [made] at fresh keeps
   obtain ⟨isGateway, inScope, onFlow, _⟩ := fresh
   obtain ⟨scopes, variables, time⟩ := keeps
-  rw [Laws.Step.dispatch_gateway (isGateway ▸ element), Laws.Registry.hooks_arriveGateway] at dispatched
-  obtain ⟨taken, evaluated, signalled, takes⟩ := Laws.Flow.arriveGateway_exclusive kind dispatched
+  rw [Laws.Step.dispatch_gateway (isGateway ▸ element)] at dispatched
+  obtain ⟨arrived, arms, arriving, staged⟩ := Laws.Step.beginGateway_ok dispatched
+  rw [Laws.Registry.hooks_arriveGateway] at arriving
+  obtain rfl := Laws.Flow.arriveGateway_exclusive_unarmed kind arriving
+  rw [Laws.Step.afterEntry_idle] at staged
+  cases staged
+  obtain ⟨taken, evaluated, signalled, takes⟩ := Laws.Flow.arriveGateway_exclusive kind arriving
   rw [inScope, Laws.Hooks.evalContext_eq, Laws.State.visible_congr (s := state) scopes variables,
     time] at takes
   exact ⟨next, sourceType, begun, occurrence, taken, evaluated, arrived, made, isGateway, inScope, onFlow, signalled,
@@ -415,12 +420,7 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
   elementKeyed _ occurrence formed member := formed.owned.occurrenceElements occurrence member
   complete _ _ leave writes rule formed settled _ := settled_wellFormed formed settled leave writes rule
   completed _ _ _ _ _ _ settled := settled.signal fun _ same => by simp at same
-  armGateway state occurrence _ _ formed member begun gateway :=
-    have ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence member)
-    queue_wellFormed formed ⟨formed.issued.occurrences occurrence member, named ▸ formed.issued.scopes entry inside,
-      fun found present same => by
-        rw [Laws.State.nodup_map_eq formed.distinct.occurrences present member same]
-        exact ⟨begun, rfl, (gatewayOf_element formed member gateway).symm⟩⟩
+  placed _ occurrence formed member := formed.owned.occurrenceScopes occurrence member
 
 /-- Entering a scope occurrence below a begun occurrence of a well-formed state, which owns it, keeps `WellFormed` and
 what is settled, whatever element it enters. -/

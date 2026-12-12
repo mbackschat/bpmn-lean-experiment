@@ -288,7 +288,18 @@ theorem dispatch_keeps (contract : HookContract hooks inv) (facts : StateFacts) 
   | atScope named ran => exact beginScope_keeps contract facts holds member begun named inner ran
   | atGateway named ran =>
     obtain ⟨element, found, gateway⟩ := Option.bind_eq_some_iff.mp named
-    exact contract.arriveGateway _ _ _ _ _ _ holds member begun ⟨element, gateway, .inl found⟩ ran
+    obtain ⟨arrived, arms, arriving, staged⟩ := beginGateway_ok ran
+    obtain ⟨arrivedHolds, armed⟩ := contract.arriveGateway _ _ _ _ _ _ _ holds member begun
+      ⟨element, gateway, .inl found⟩ arriving
+    cases arms with
+    | false =>
+      rw [afterEntry_idle] at staged
+      cases staged
+      exact arrivedHolds
+    | true =>
+      obtain ⟨rfl, standing⟩ := armed rfl
+      exact afterEntry_keeps contract holds member begun standing (fun _ none_ => by cases none_)
+        (fun _ _ armedHolds _ behaved => by cases behaved; exact armedHolds) staged
   | atCatch reservable caught ran =>
     exact contract.arriveCatch _ _ _ _ _ _ _ holds member begun unstarted role reservable caught ran
   | atThrow named event ran =>
@@ -467,14 +478,14 @@ theorem offer_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
     (ran : offerParked hooks ctx state waiting slot = .ok (some (gateway, scope, named, offered)))
     (keyed : UnitKey.offerUnit? named (offerRound state named) = some unit) : inv ctx.program offered := by
   obtain ⟨_, occurrence, _, rest⟩ := offerParked_ok listed ran
-  obtain ⟨_, ⟨waiting, parked, named, gateway⟩, found, ⟨same, offerUnit, keyedOffer, offering⟩⟩ := rest
+  obtain ⟨_, ⟨waiting, parked, named, gateway⟩, found, ⟨same, offerUnit, keyedOffer, _, offering⟩⟩ := rest
   subst same
   obtain rfl : offerUnit = unit := Option.some.inj (keyedOffer.symm.trans keyed)
   obtain ⟨element, targeted, isGateway⟩ := gateway
   obtain ⟨member, same⟩ := facts.found _ _ _ found
-  exact contract.arriveGateway _ _ _ _ _ _ holds member
+  exact (contract.arriveGateway _ _ _ _ _ _ _ holds member
     (phases.parkedBegun _ _ _ _ holds parked member (same.trans named.symm))
-    ⟨element, isGateway, .inr ⟨waiting, parked, named.trans same.symm, targeted⟩⟩ offering
+    ⟨element, isGateway, .inr ⟨waiting, parked, named.trans same.symm, targeted⟩⟩ offering).1
 
 theorem transition_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv pick) {ctx : Ctx}
     {transition : State → Outcome} (runs : RunsTransition hooks ctx transition) {state after : State}

@@ -606,8 +606,10 @@ structure Hooks where
   /-- Scopes: an entered Scope's behaviour, its start Event begun inside the scope occurrence it entered. -/
   behaveSubProcess : Ctx → Header → ScopePayload → ScopeEntry → ScopeOccurrenceId → State → Outcome :=
     fun _ _ _ _ _ => refuse "scope"
-  /-- Flow. -/
-  arriveGateway : Ctx → Header → GatewayPayload → Occurrence → State → Outcome := fun _ _ _ _ => refuse "gateway"
+  /-- Flow: a Gateway occurrence's arrival, and whether its begin opens the Gateway's arms (an Event-Based Gateway's,
+  R-69's stage 2, `Step.beginGateway`); a join's offer ignores the answer. -/
+  arriveGateway : Ctx → Header → GatewayPayload → Occurrence → State → Except Failure (State × Bool) :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "gateway")
   /-- Subscriptions. -/
   arriveCatch : Ctx → Header → EventPayload → Subscription → Occurrence → State → Outcome :=
     fun _ _ _ _ _ => refuse "catchEvent"

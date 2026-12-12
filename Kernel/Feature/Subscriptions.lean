@@ -278,13 +278,32 @@ def interrupts (ctx : Ctx) (state : State) (host : Occurrence) (opened : Option 
   (withdrawal ctx item).any fun withdraw =>
     withdraw.removes host.id || (withdraw.region state).contains host.scope || opened.any (withdraw.region state).contains
 
-/-- The opening of a begun occurrence's boundaries inside its begin when `boundaries` asks, as `arm` does; answers the
-firings. -/
+/-- The opening of an Event-Based Gateway's arms inside the begin of its occurrence `host`: one subscription per arm, the
+catch Events the gateway's outgoing flows reach, attached to the occurrence in its scope occurrence; answers the
+firings. A Receive Task arm would need the work feature's wait and is refused (`gateway.eventBased.receiveArm` at
+admission). -/
+def gatewayArms (ctx : Ctx) (host : Occurrence) (payload : GatewayPayload) (state : State) :
+    Except Failure (State × List OpenItem) :=
+  subscribeFired ctx state [] payload.outgoing fun state flow =>
+    let arm := (ctx.program.target? flow).bind ctx.program.element? |>.bind fun target =>
+      target.event?.bind fun (header, event) => event.catch?.map (header.id, ·)
+    match arm with
+    | some (element, subscription) =>
+      subscribe ctx { values := state.evalContext ctx.program host.scope } state subscription element host.scope
+        (.arm host.id)
+    | none => .error (.unsupported "gateway-event-based-receive-arm")
+
+/-- The opening, inside its begin when `boundaries` asks, of what a begun occurrence's element attaches to it: an
+Activity's boundaries, as `arm` does, or an Event-Based Gateway's arms (`gatewayArms`, asked for by
+`Flow.arriveGateway`); answers the firings. -/
 def armHost (ctx : Ctx) (host : Occurrence) (boundaries : Bool) (state : State) :
     Except Failure (State × List OpenItem) :=
   if !boundaries then pure (state, []) else
     match (ctx.program.element? host.element).bind (·.envelope?) with
-    | none => .error (.semanticFailure .invariant "arm-without-envelope")
+    | none =>
+      match (ctx.program.element? host.element).bind (·.gateway?) with
+      | some (_, payload) => gatewayArms ctx host payload state
+      | none => .error (.semanticFailure .invariant "arm-without-envelope")
     | some envelope =>
       let evaluate := envelope.multiInstance.isSome || (enabledWith ctx state host.id).isNone
       subscribeFired ctx state [] envelope.boundaries fun state boundary =>

@@ -333,6 +333,7 @@ const absentAnswers: Readonly<Record<string, Readonly<Record<HookLanguage, RegEx
   enterBody: invariantError,
   enterSubProcess: invariantError,
   armBegun: invariantError,
+  arriveGateway: invariantError,
 };
 
 type HookDefault = Readonly<{ name: string; line: number; tokens: readonly Token[] }>;

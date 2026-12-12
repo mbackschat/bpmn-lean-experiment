@@ -172,7 +172,8 @@ theorem offerParked_ok {hooks : Hooks} {ctx : Ctx} {state : State} {waiting : Pa
         element.gateway? = some (header, payload)) ∧
       state.occurrence? id = some occurrence ∧ occurrence.id = named ∧ ∃ unit,
         UnitKey.offerUnit? occurrence.id (offerRound state occurrence.id) = some unit ∧
-          hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } = .ok offered := by
+          ∃ arms, hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } =
+            .ok (offered, arms) := by
   unfold offerParked at stepped
   split at stepped
   · simp only [reduceCtorEq] at stepped
@@ -197,7 +198,7 @@ theorem offerParked_ok {hooks : Hooks} {ctx : Ctx} {state : State} {waiting : Pa
         simp only [Prod.mk.injEq] at same
         obtain ⟨-, -, rfl, rfl⟩ := same
         exact ⟨_, _, _, _, ⟨last, listed _ kept.1, rfl, element, sameTarget ▸ targeted, isGateway⟩, found, rfl, unit,
-          keyed, offering⟩
+          keyed, _, offering⟩
     · simp only [reduceCtorEq] at stepped
 
 /-- A parked join offered again is the offer of one parked arrival's join slot that fired (`offerParked`). -/
@@ -222,8 +223,8 @@ as it is. -/
   ∀ (ctx ctx' : Ctx) (header : Header) (payload : GatewayPayload) (o o' : Occurrence) (s t r : State),
     ctx'.program = ctx.program → o'.incoming = o.incoming → Laws.State.OfferAgree s t o.scope o'.scope →
     s.slots.parkedMap.contains o.id = true → t.slots.parkedMap.contains o'.id = true →
-    hooks.arriveGateway ctx header payload o s = .ok r → r.batchSignals = s.batchSignals →
-    hooks.arriveGateway ctx' header payload o' t = .ok t
+    ∀ arms, hooks.arriveGateway ctx header payload o s = .ok (r, arms) → r.batchSignals = s.batchSignals →
+      hooks.arriveGateway ctx' header payload o' t = .ok (t, arms)
 
 /-- `State.occurrence?` finds the record of the key it is asked. -/
 theorem occurrence_id {s : State} {id : OccurrenceId} {o : Occurrence} (found : s.occurrence? id = some o) : o.id = id := by
@@ -340,7 +341,8 @@ theorem offerParked_refused_congr {hooks : Hooks} (stable : OfferStable hooks) {
     simp only [keyed, bind, Except.bind] at refused
     cases ran : hooks.arriveGateway ctx header payload o { s with issuing := unit, issueNext := 0 } with
     | error failure => simp only [ran, reduceCtorEq] at refused
-    | ok r =>
+    | ok pair =>
+    obtain ⟨r, arms⟩ := pair
     simp only [ran] at refused
     have same : r.batchSignals = s.batchSignals := by
       split at refused
@@ -357,7 +359,7 @@ theorem offerParked_refused_congr {hooks : Hooks} (stable : OfferStable hooks) {
     | some unit' =>
     simp only [bind, Except.bind]
     rw [stable ctx ctx' header payload o o' { s with issuing := unit, issueNext := 0 }
-      { t with issuing := unit', issueNext := 0 } r program incoming' agree parkedS parkedT ran same]
+      { t with issuing := unit', issueNext := 0 } r program incoming' agree parkedS parkedT arms ran same]
     have empty : t.batchSignals.isEmpty = true := by simp only [unbatchedT, List.isEmpty_nil]
     simp only [empty, ↓reduceIte]
   · cases refused

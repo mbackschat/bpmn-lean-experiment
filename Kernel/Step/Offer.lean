@@ -42,7 +42,7 @@ def offerParked (hooks : Hooks) (ctx : Ctx) (state : State) (waiting : Parked) (
       -- the offer's issues are its unit's, so its key is the one `settle` runs it under (DC12)
       let some unit := UnitKey.offerUnit? occurrence.id (offerRound state occurrence.id)
         | .error (.semanticFailure .invariant "offer-unit-unkeyed")
-      let offered ← hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 }
+      let (offered, _) ← hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 }
       .ok (if offered.batchSignals.isEmpty then none else some (header.id, waiting.occurrence.scope, occurrence.id, offered))
     | _, _ => .error (.semanticFailure .invariant "parked-without-gateway")
 

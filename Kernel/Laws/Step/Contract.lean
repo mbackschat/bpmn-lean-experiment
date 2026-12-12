@@ -712,9 +712,10 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     (∀ scope, opened = some scope → ScopeStands state scope) →
     hooks.armBegun ctx host boundaries opened state = .ok (after, interrupted) →
     inv ctx.program after ∧ BeginFrame state after
-  arriveGateway : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
-    occurrence.begun = true → Laws.Flow.GatewayOf ctx.program state occurrence header payload →
-    hooks.arriveGateway ctx header payload occurrence state = .ok after → inv ctx.program after
+  arriveGateway : ∀ ctx header payload occurrence state after arms, inv ctx.program state →
+    occurrence ∈ state.occurrences → occurrence.begun = true → Laws.Flow.GatewayOf ctx.program state occurrence header payload →
+    hooks.arriveGateway ctx header payload occurrence state = .ok (after, arms) →
+    inv ctx.program after ∧ (arms = true → after = state ∧ ScopeStands state occurrence.scope)
   arriveCatch : ∀ ctx header payload subscription occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences →
     occurrence.begun = true → (ctx.program.element? occurrence.element).bind (·.start?) = none →

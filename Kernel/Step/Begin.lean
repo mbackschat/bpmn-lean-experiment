@@ -73,6 +73,14 @@ def beginStart (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : StartPay
   afterEntry hooks ctx occurrence false (if startsInstance state occurrence.scope then some occurrence.scope else none)
     (hooks.arriveStart ctx header payload trigger occurrence) state
 
+/-- The begin of a Gateway occurrence: its arrival, then, for an Event-Based Gateway, `afterEntry` over its arms with no
+behaviour left (CIB creates the arms' subscriptions as the gateway's activity starts and evaluates their Conditionals in
+`PvmAtomicOperationActivityExecute`; `EventBasedGatewayActivityBehavior.execute` does nothing). -/
+def beginGateway (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occurrence : Occurrence)
+    (state : State) : Outcome := do
+  let (arrived, arms) ← hooks.arriveGateway ctx header payload occurrence state
+  afterEntry hooks ctx occurrence arms none .ok arrived
+
 /-- The begin of an Activity occurrence of any work kind: its entry, then, unless held, `afterEntry` over its boundaries
 with its behaviour (CIB's `PvmAtomicOperationActivityExecute` runs for every activity behaviour). -/
 def beginActivity (hooks : Hooks) (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occurrence : Occurrence)
@@ -116,7 +124,7 @@ def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : Scop
     match element with
     | .activity header payload => written (beginActivity hooks ctx header payload occurrence state)
     | .scope header payload => beginScope hooks ctx header payload occurrence entry writes state
-    | .gateway header payload => written (hooks.arriveGateway ctx header payload occurrence state)
+    | .gateway header payload => written (beginGateway hooks ctx header payload occurrence state)
     | .start header payload =>
       if occurrence.incoming.isSome then .error (.semanticFailure .invariant "flow-into-start-event")
       else written (beginStart hooks ctx header payload trigger occurrence state)

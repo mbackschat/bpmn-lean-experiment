@@ -1254,6 +1254,57 @@ theorem subscribeFired_ok {α : Type} {ctx : Ctx} {state after : State} {prior :
   rw [folding]
   simp only [bind, Except.bind, resolving, pure, Except.pure]
 
+/-- An Event-Based Gateway's arms opened inside its occurrence's begin keep `inv` and an arming's frame, the occurrence
+begun and standing in a scope occurrence that stands, which anchors the catch Events its flows reach. -/
+theorem gatewayArms_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv) {host : Occurrence}
+    {header : Header} {payload : GatewayPayload} {state after : State} {fired : List OpenItem}
+    (issuer : ∀ s, inv s → Laws.State.IssuerFresh s) (opens : OpensKeep inv) (holds : inv state)
+    (member : host ∈ state.occurrences) (begun : host.begun = true) (stands : ∃ entry ∈ state.scopes, entry.id = host.scope)
+    (found : (ctx.program.element? host.element).bind (·.gateway?) = some (header, payload))
+    (ran : Feature.Subscriptions.gatewayArms ctx host payload state = .ok (after, fired)) :
+    inv after ∧ after.scopes = state.scopes ∧ ArmFrame state after := by
+  unfold Feature.Subscriptions.gatewayArms at ran
+  obtain ⟨located, locatedIs, typed⟩ := Option.bind_eq_some_iff.mp found
+  have hosted : Hosted host.scope (some host.id) state :=
+    ⟨stands, fun id same => by cases same; exact ⟨host, member, rfl, begun, rfl⟩⟩
+  have framed := subscribeAll_frame ops (fun current => (Hosted host.scope (some host.id) current ∧
+      current.scopes = state.scopes ∧ current.slots.instances = state.slots.instances) ∧
+      Laws.State.ScopeGrows state current ∧ ArmFrame state current)
+    ⟨holds, ⟨hosted, rfl, rfl⟩, .of_same rfl rfl (.of_eq rfl), .refl _⟩
+    (fun _ inside => by cases inside)
+    (fun current flow _ _ inside kept subscribing => by
+      dsimp only at subscribing
+      split at subscribing
+      · rename_i element subscription arm
+        have next := subscribe_covers ops (by simp) (by simp) ⟨kept.1, kept.2.1⟩ (gatewayArm_reservable arm)
+          (gatewayArm_declared arm) (fun repeated => by simp at repeated)
+          (Laws.Flow.Anchored.held holds kept.2.2.1 (fun _ held => kept.2.1.2.1 ▸ held)
+            (fun _ _ held => kept.2.1.2.2 ▸ held)
+            (.inr (.inr (.inr (.inr (.inl ⟨flow, .inl ⟨located, locatedIs, .inr (.inr ⟨_, payload, typed, .inl inside⟩)⟩,
+              gatewayArm_target arm⟩)))))
+            (.inl (.inl ⟨host, member, rfl, rfl⟩))) subscribing
+        have standing : host.scope ∈ Laws.State.standingKeys current :=
+          have ⟨entry, present, same⟩ := kept.2.1.1.1
+          List.mem_map.mpr ⟨entry, present, same⟩
+        have begunHost : ∀ id, ItemSite.host? (.arm host.id) = some id → ∃ occurrence ∈ current.occurrences,
+            occurrence.id = id ∧ occurrence.begun = true := fun id named =>
+          have ⟨occurrence, present, same, ⟨flag, _⟩⟩ := kept.2.1.1.2 id (by simpa using named)
+          ⟨occurrence, present, same, flag⟩
+        exact ⟨next.1, next.2, kept.2.2.1.trans (subscribe_grows (issuer _ kept.1) subscribing),
+          kept.2.2.2.trans (subscribe_armFrame (issuer _ kept.1) standing begunHost subscribing)⟩
+      · cases subscribing)
+    (fun _ _ _ _ _ kept subscribing => by
+      dsimp only at subscribing
+      split at subscribing
+      · exact subscribe_stored opens kept.1 kept.2.1.1.1 subscribing
+      · cases subscribing)
+    (fun current key write kept => by
+      have fired := kept.2.2.fire key (.condition write)
+      rw [Laws.State.signal_eq] at fired ⊢
+      exact ⟨kept.1, kept.2.1, fired⟩)
+    (subscribeFired_ok ran)
+  exact ⟨framed.1, framed.2.1.2.1, framed.2.2.2⟩
+
 /-- `Hooks.armBegun` keeps `inv` and an arming's frame for a begun host that stands in a scope occurrence that stands, and a scope occurrence
 its entry entered that stands: the host anchors the boundaries it opens, as a queued arming does for `arm_keeps`, and the
 entered scope occurrence anchors its Event Sub-Process starts, as for `armScope_keeps`. -/
@@ -1272,7 +1323,10 @@ theorem armBegun_frame {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
     · cases boundaried
       exact ⟨holds, rfl, .refl _⟩
     split at boundaried
-    · cases boundaried
+    · split at boundaried
+      · rename_i payload gated
+        exact gatewayArms_frame ops issuer opens holds member begun stands gated boundaried
+      · cases boundaried
     rename_i envelope found
     obtain ⟨located, locatedIs, has⟩ := Option.bind_eq_some_iff.mp found
     have hosted : Hosted host.scope (some host.id) state :=
