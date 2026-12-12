@@ -20,6 +20,9 @@
   "automation-incident-composition": [
     "PC-AUTO-03"
   ],
+  "before-job-order": [
+    "PC-AUTO-03"
+  ],
   "boundary-before-jobs": [
     "PC-AUTO-03"
   ],

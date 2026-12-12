@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_SignalChain" targetNamespace="urn:bpmn-lean:scenarios:before-job-order:SignalChain">
+  <signal id="Signal_Go" name="go" />
+  <process id="Process_SignalChain" name="A Signal catch with both marks, waiting, whose Signal a Parallel split after Hold throws on its first flow while its second flow arrives at the catch again" isExecutable="true">
+    <startEvent id="Started" />
+    <parallelGateway id="Fork" name="Fork" />
+    <intermediateCatchEvent id="Catch" name="Catch" camunda:asyncBefore="true" camunda:asyncAfter="true">
+      <signalEventDefinition id="Catch_Sed" signalRef="Signal_Go" />
+    </intermediateCatchEvent>
+    <endEvent id="Caught" />
+    <userTask id="Hold" name="Hold" />
+    <parallelGateway id="Split" name="Split" />
+    <intermediateThrowEvent id="Throw" name="Throw">
+      <signalEventDefinition id="Throw_Sed" signalRef="Signal_Go" />
+    </intermediateThrowEvent>
+    <endEvent id="Thrown" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="Flow_Wait" sourceRef="Fork" targetRef="Catch" />
+    <sequenceFlow id="Flow_ToHold" sourceRef="Fork" targetRef="Hold" />
+    <sequenceFlow id="Flow_ToSplit" sourceRef="Hold" targetRef="Split" />
+    <sequenceFlow id="Flow_A" sourceRef="Split" targetRef="Throw" />
+    <sequenceFlow id="Flow_B" sourceRef="Split" targetRef="Catch" />
+    <sequenceFlow id="Flow_Thrown" sourceRef="Throw" targetRef="Thrown" />
+    <sequenceFlow id="Flow_Out" sourceRef="Catch" targetRef="Caught" />
+  </process>
+</definitions>

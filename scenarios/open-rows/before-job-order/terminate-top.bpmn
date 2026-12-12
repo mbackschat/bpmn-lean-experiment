@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_TerminateTop" targetNamespace="urn:bpmn-lean:scenarios:before-job-order:TerminateTop">
+  <process id="Process_TerminateTop" name="A Sub-Process whose User Task Gate leads first to the asyncBefore Task Target and second to a Terminate End chosen by stop, re-entered through the User Task Again" isExecutable="true">
+    <startEvent id="Started" />
+    <exclusiveGateway id="Merge" name="Merge" />
+    <subProcess id="Round" name="Round">
+      <startEvent id="Round_Start" />
+      <userTask id="Gate" name="Gate" />
+      <exclusiveGateway id="Choose" name="Choose" default="Flow_Pass" />
+      <endEvent id="Stop" name="Stop">
+        <terminateEventDefinition id="Stop_Ted" />
+      </endEvent>
+      <endEvent id="Passed" />
+      <task id="Target" name="Target" camunda:asyncBefore="true" />
+      <endEvent id="Reached" />
+      <sequenceFlow id="Flow_RoundStart" sourceRef="Round_Start" targetRef="Gate" />
+      <sequenceFlow id="Flow_B" sourceRef="Gate" targetRef="Target" />
+      <sequenceFlow id="Flow_A" sourceRef="Gate" targetRef="Choose" />
+      <sequenceFlow id="Flow_Stop" sourceRef="Choose" targetRef="Stop">
+        <conditionExpression xsi:type="tFormalExpression">${stop}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_Pass" sourceRef="Choose" targetRef="Passed" />
+      <sequenceFlow id="Flow_Reached" sourceRef="Target" targetRef="Reached" />
+    </subProcess>
+    <userTask id="Again" name="Again" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Merge" />
+    <sequenceFlow id="Flow_Enter" sourceRef="Merge" targetRef="Round" />
+    <sequenceFlow id="Flow_ToAgain" sourceRef="Round" targetRef="Again" />
+    <sequenceFlow id="Flow_Back" sourceRef="Again" targetRef="Merge" />
+  </process>
+</definitions>
