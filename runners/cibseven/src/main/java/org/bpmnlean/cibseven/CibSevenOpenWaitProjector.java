@@ -411,6 +411,9 @@ final class CibSevenOpenWaitProjector {
         switch (continuation(instance.model(), elementId, definition.getJobConfiguration())) {
           case JOB -> projectContinuation(
               instance, occurrences, projection, job, definition.getJobConfiguration(), elementId, executable, handle);
+          case INSTANCE -> projectJob(
+              instance, projection, job, elementId, occurrences.pendingActivation(instance, elementId, job), null,
+              JobPhase.INSTANCE, null, executable, handle);
           case CROSSED -> {
             // A crossed mark's job whose release failed stands as CIB keeps it (CIB-EXT-0026): its job wait, or its
             // incident once its retries are spent, where the kernel failed the effect on its own wait (CIB-EXT-0049).
@@ -532,6 +535,11 @@ final class CibSevenOpenWaitProjector {
   private enum Continuation {
     /** The kernel's job wait (`Element.jobBefore`, `Element.jobAfter`). */
     JOB,
+    /**
+     * A Multi-Instance instance's `asyncBefore` job, which the kernel stages on the instance's own identity
+     * (`Program.stagesInstances`, R-01, CIB-OP-0008).
+     */
+    INSTANCE,
     /** A mark the kernel crosses inside the input (CIB-EXT-0027). */
     CROSSED,
     /**
@@ -549,11 +557,13 @@ final class CibSevenOpenWaitProjector {
    * with a loop; and the `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`,
    * `BpmnParse.java:185`) an arrival by a flow meets, whatever its work (`Element.bodyStanding`), and the body's
    * `asyncAfter`, its jobs on the flows the body leaves by (R-02); and the Event, boundary and Gateway marks
-   * `eventContinuation`, `boundaryContinuation` and `gatewayContinuation` read as jobs (R-08, R-09, R-36). Every other
-   * mark is one the kernel crosses: an instance's marks, an Event Sub-Process's, an element begun without a flow (an
-   * implicit start or a compensation handler), and the positions those three name. Under the
-   * CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the effect
-   * (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
+   * `eventContinuation`, `boundaryContinuation` and `gatewayContinuation` read as jobs (R-08, R-09, R-36); and an
+   * instance's `asyncBefore` CIB stands at the inner activity `<id>` (`BpmnParse.java:2412-2426`), which the kernel
+   * stages on the instance's own identity (`INSTANCE`, {@link CibSevenOccurrences#stagesInstances}). Every other mark is
+   * one the kernel crosses: an effect host's instance mark, an instance's `asyncAfter`, an Event Sub-Process's, an
+   * element begun without a flow (an implicit start or a compensation handler), and the positions those three name.
+   * Under the CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the
+   * effect (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
    */
   private static Continuation continuation(BpmnModelInstance model, String elementId, String configuration) {
     var element = model.getModelElementById(elementId);
@@ -583,6 +593,10 @@ final class CibSevenOpenWaitProjector {
           && model.getModelElementsByType(SequenceFlow.class).stream().anyMatch(flow -> flow.getTarget() == activity)
           ? Continuation.JOB
           : Continuation.CROSSED;
+    }
+    if (MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
+        && CibSevenOccurrences.stagesInstances(model, elementId)) {
+      return Continuation.INSTANCE;
     }
     if (!(model.getModelElementById(elementId) instanceof Activity activity)
         || activity.getLoopCharacteristics() != null
@@ -716,6 +730,27 @@ final class CibSevenOpenWaitProjector {
     var publicId = elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)
         ? elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length())
         : elementId;
+    projectJob(instance, projection, job, publicId, activation, ActivationRole.JOB, phase, flow, executable, handle);
+  }
+
+  /**
+   * A job wait the kernel stands: `job` under the identity (`publicId`, `activation`, `role`), with its side and flow,
+   * due when CIB created it (`JobManager.java:77`; CIB gives a continuation job no due date, `JobDeclaration.java:233`),
+   * and an incident with the job as subject once its retries are spent. A continuation job's role is `job`; a
+   * Multi-Instance instance's job (`JobPhase.INSTANCE`) stands on the instance's own element identity, numbered by
+   * the instance's place in item order (CIB-OP-0008).
+   */
+  private void projectJob(
+      Instance instance,
+      Projection projection,
+      Job job,
+      String publicId,
+      long activation,
+      ActivationRole role,
+      JobPhase phase,
+      String flow,
+      boolean executable,
+      JobHandle handle) {
     var due = job.getDuedate() != null ? job.getDuedate() : job.getCreateTime();
     var dueMs = due.getTime() - logicalEpoch.getTime();
     var incidents =
@@ -730,7 +765,7 @@ final class CibSevenOpenWaitProjector {
     FailedJobIncident raw = null;
     if (incidents.isEmpty()) {
       projection.waits().add(
-          wait(instance, publicId, activation, ActivationRole.JOB, new JobDetail(phase, flow, dueMs), handle));
+          wait(instance, publicId, activation, role, new JobDetail(phase, flow, dueMs), handle));
     } else {
       var incident = incidents.getFirst();
       raw =
@@ -740,14 +775,14 @@ final class CibSevenOpenWaitProjector {
               incident.getRootCauseIncidentId());
       projection.waits().add(
           wait(
-              instance, publicId, activation, ActivationRole.JOB,
+              instance, publicId, activation, role,
               new IncidentDetail(new IncidentJobSubject(phase, flow, dueMs), seen.size(), incidentsCancellable),
               handle));
     }
     projection.incidents().add(
         new IncidentJob(
             job.getId(), job.getRetries(), executable, job.getDuedate() != null, job.getProcessInstanceId(),
-            elementId, raw));
+            handle.elementId(), raw));
   }
 
   private void projectEffect(

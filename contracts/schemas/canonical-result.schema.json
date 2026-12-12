@@ -993,15 +993,16 @@
       ]
     },
     "jobPhase": {
-      "description": "Which side of its element a job stands on: before, in place of an arrival (asyncBefore), after its completion (asyncAfter), or finish, after the completion of an element with no outgoing flow (asyncAfter), whose run ends the path.",
+      "description": "Which side of its element a job stands on: before, in place of an arrival (asyncBefore), after its completion (asyncAfter), finish, after the completion of an element with no outgoing flow (asyncAfter), whose run ends the path, or instance, in place of a Multi-Instance instance's begin (its loop's asyncBefore), on the instance's own identity.",
       "enum": [
         "before",
         "after",
-        "finish"
+        "finish",
+        "instance"
       ]
     },
     "jobFlow": {
-      "description": "The outgoing flow an asyncAfter job moves a token on; null for a before job, whose arrival flow CIB does not keep, and for a finish job, which leaves by no flow.",
+      "description": "The outgoing flow an asyncAfter job moves a token on; null for a before job, whose arrival flow CIB does not keep, for a finish job, which leaves by no flow, and for an instance job, which begins its instance where its body generated it.",
       "oneOf": [
         {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
@@ -1012,14 +1013,15 @@
       ]
     },
     "jobPhaseFlow": {
-      "description": "A before or finish job publishes no flow; an after job publishes the flow it leaves by.",
+      "description": "A before, finish or instance job publishes no flow; an after job publishes the flow it leaves by.",
       "type": "object",
       "if": {
         "properties": {
           "phase": {
             "enum": [
               "before",
-              "finish"
+              "finish",
+              "instance"
             ]
           }
         }
