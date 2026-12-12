@@ -164,6 +164,27 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/after-flow-order/receive-task-plain.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.flow",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/after-flow-order/user-task-plain.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.flow",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/after-flow-order/user-task-scope.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.flow",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate-standards.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
