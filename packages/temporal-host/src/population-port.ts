@@ -61,12 +61,12 @@ import {
   registerSummary,
   resolutionJson,
   rootStarts,
+  runStep,
   signalAddressToJson,
   signalReceiversOf,
   signalStartReceivers,
   startCriteriaRefusal,
   startedInstanceId,
-  step,
   timerInstanceId,
   timerOccurrences,
   timerStartCheck,
@@ -537,14 +537,14 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       return reached.skipped ? { kind: "skipped" } : populationStep(reached.outcome);
     }
     const { target, channel, publication } = sent.message;
-    return populationStep(step(hooks, program, state, {
+    return populationStep(runStep(program, state, {
       tag: InputTag.Deliver,
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
         payload: publication.payload as Value | null, variables: publication.variables, localVariables: publication.localVariables,
         triggeredScopeVariables: publication.triggeredScopeVariables, atMs, conditionChoices: [], issuer: null, answers: [],
       },
-    }));
+    }, null));
   },
   populationStart: (program, request, atMs) => {
     const asked = decode<StartRequest>(request);
@@ -559,7 +559,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       if (!verdict.ok) return { kind: "failed", failure: toWire(hostRecorded(verdict.failure)) };
       if (!verdict.value) return { kind: "passed" };
     }
-    return populationStep(step(hooks, program, null, { tag: InputTag.Start, payload: input }));
+    return populationStep(runStep(program, null, { tag: InputTag.Start, payload: input }, null));
   },
   hostRefusal: (code) => toWire({ tag: FailureTag.Rejected, code } satisfies RecordedFailure),
   capacityFailure: (code) => toWire({ tag: FailureTag.Unsupported, code } satisfies RecordedFailure),

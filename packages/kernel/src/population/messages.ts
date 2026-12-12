@@ -60,6 +60,9 @@ import {
   type Resolution,
 } from "./deploy.js";
 
+// `Kernel/Population/Messages.lean` imports `State.Criteria` publicly: a publication's refusals are the population's.
+export { criteriaRefusal, startCriteriaRefusal } from "../state/criteria.js";
+
 // `Kernel/Population/Messages.lean` imports `Deploy` publicly, so `Signals` and `Timers` read it through Messages.
 export {
   cascadeInstanceId,

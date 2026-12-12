@@ -1,6 +1,7 @@
 /**
  * Admission registry, transcribed from `Kernel/AdmissionRegistry.lean`: the first refusal of any element, in program
- * order. Only `run.ts` imports it.
+ * order. Within the kernel only `run.ts` imports it; the package index publishes it to the host and the engine API
+ * (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
 import {
   DeploymentErrors,
@@ -72,6 +73,10 @@ import * as Scopes from "./admission/scopes.js";
 import * as Subscriptions from "./admission/subscriptions.js";
 import * as Starts from "./admission/subscriptions/starts.js";
 import { catchWrites, writes } from "./il/footprint.js";
+
+// The Script Task formats admission accepts, which the host's evaluator must match; `Kernel/AdmissionRegistry.lean`
+// imports `Admission.Work` publicly.
+export { isJavascriptFormat } from "./admission/work.js";
 
 /** Whether an element is some Activity's or Scope's compensation handler. */
 function associated(program: Program, id: ElementId): boolean {
