@@ -38,7 +38,9 @@ import {
 import {
   boundedNumberFindings,
   discoveryFindings,
+  heartbeatCapFindings,
   justifiedRuleFindings,
+  kernelHeartbeatCap,
   kernelOptionFindings,
   longFunctions,
   proofPlacementFindings,
@@ -82,6 +84,7 @@ const cleanFiles: Readonly<Record<string, string>> = {
   "packages/temporal-host/src/host.ts": "export const host = 1;\n",
   "scripts/kernel-dispatch.lean": dispatchTable,
   "Kernel.lean": "module\n\npublic import Kernel.Step\n",
+  "lakefile.toml": `name = "fixture"\n# maxHeartbeats in a comment is not a setting\nleanOptions = { autoImplicit = false, maxHeartbeats = ${kernelHeartbeatCap} }\nmoreLeanArgs = ["-M2048"]\n\n[[lean_lib]]\nname = "Kernel"\n`,
   "Kernel/IL/Types.lean": `module
 inductive Element where
   | task (header : Nat) (payload : Nat)
@@ -508,6 +511,23 @@ holdsItsGround("guard 15 (elaboration options and derivations)", kernelOptionFin
   "Kernel/Hooks.lean": "module\nset_option maxHeartbeats 400000\nset_option synthInstance.maxSize 8\n",
   "Kernel/State.lean": "module\nstructure State where\n  count : Nat\n  deriving Repr\n",
 }, /elaboration option maxHeartbeats[\s\S]*elaboration option synthInstance\.maxSize[\s\S]*derived instance on State without a named consumer/u);
+
+holdsItsGround("guard 15 (heartbeat cap)", heartbeatCapFindings, {
+  "lakefile.toml": `leanOptions = { autoImplicit = false, maxHeartbeats = ${kernelHeartbeatCap + 1} }\n`,
+}, /lakefile\.toml: sets maxHeartbeats to \d+, not the cap of \d+/u);
+
+test("guard 15 rejects a lifted, lowered-alone, duplicated or per-target heartbeat cap, and an excused declaration option", () => {
+  const capped = `leanOptions = { autoImplicit = false, maxHeartbeats = ${kernelHeartbeatCap} }\n`;
+  seeded(heartbeatCapFindings, { "lakefile.toml": "leanOptions = { autoImplicit = false, maxHeartbeats = 0 }\n" }, /sets maxHeartbeats to 0/u);
+  seeded(heartbeatCapFindings, { "lakefile.toml": `leanOptions = { maxHeartbeats = ${kernelHeartbeatCap - 1} }\n` }, /not the cap/u);
+  seeded(heartbeatCapFindings, { "lakefile.toml": "leanOptions = { autoImplicit = false }\n" }, /sets no maxHeartbeats in its package leanOptions/u);
+  seeded(heartbeatCapFindings, { "lakefile.toml": `${capped}moreLeanArgs = ["-M2048", "-DmaxHeartbeats=0"]\n` }, /maxHeartbeats outside the package leanOptions/u);
+  seeded(heartbeatCapFindings, { "lakefile.toml": `${capped}\n[[lean_lib]]\nname = "Kernel"\nleanOptions = { maxHeartbeats = 400000 }\n` }, /maxHeartbeats outside the package leanOptions/u);
+  seeded(kernelOptionFindings, {
+    "Kernel/Hooks.lean": "module\n-- guard-exception(15): this proof is slow but honest\nset_option maxHeartbeats 400000 in\ntheorem slow : True := trivial\n",
+  }, /Kernel\/Hooks\.lean:3: elaboration option maxHeartbeats/u);
+  seeded(kernelOptionFindings, { "Kernel/Hooks.lean": "module\nset_option «maxHeartbeats» 0 in\ntheorem slow : True := trivial\n" }, /elaboration option «maxHeartbeats»/u);
+});
 
 test("guard 15 accepts a derivation with a named consumer", () => {
   assert.deepEqual(kernelOptionFindings(fixture({ "Kernel/State.lean": "module\nstructure State where\n  count : Nat\n  -- consumer: Kernel.Run\n  deriving Repr\n" })), []);
@@ -1126,6 +1146,7 @@ for (const [name, guard] of [
   ["guard 13 (dynamic code)", dynamicCodeFindings],
   ["guard 14", discoveryFindings],
   ["guard 15 (options)", kernelOptionFindings],
+  ["guard 15 (heartbeat cap)", heartbeatCapFindings],
   ["guard 15 (rebuild model)", rebuildFindings],
   ["guard 17", effectWriterFindings],
   ["the hook-defaults guard (KD7)", hookDefaultFindings],
