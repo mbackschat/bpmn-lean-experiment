@@ -36,6 +36,7 @@ import {
   type Envelope,
   type EventPayload,
   type Expression,
+  type FlowId,
   type GatewayPayload,
   type Header,
   type Mapping,
@@ -1072,6 +1073,11 @@ export interface Hooks {
   readonly completed: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /** Flow: leave through flows. */
   readonly outflow: (ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State) => Outcome;
+  /**
+   * Flow: a token taken on `incoming` reached `element`, which stands its `asyncBefore` as a job (`elementJobBefore`), so
+   * the arrival opens that job in its scope occurrence instead of beginning the element.
+   */
+  readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId, scope: ScopeOccurrenceId, state: State) => Outcome;
   /** MultiInstance: one instance of the body occurrence completed. */
   readonly instanceCompleted: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence completed. */
@@ -1146,6 +1152,7 @@ export const defaultHooks: Hooks = {
   removeVariables: () => refuse("removeVariables"),
   completed: () => refuse("completed"),
   outflow: () => refuse("outflow"),
+  standBefore: () => refuse("standBefore"),
   instanceCompleted: () => refuse("instanceCompleted"),
   handlerCompleted: () => refuse("handlerCompleted"),
   handlerEnded: () => refuse("handlerEnded"),

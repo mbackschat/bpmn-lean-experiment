@@ -683,6 +683,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   outflow _ _ _ _ _ holds stands continues ran := by
     rw [Laws.Registry.hooks_outflow] at ran
     exact Laws.Flow.outflow_keeps (ops.flow _) holds stands continues ran
+  standBefore _ _ _ _ _ _ holds stands ends ran := by
+    rw [Laws.Registry.hooks_standBefore] at ran
+    exact Laws.Flow.standBefore_keeps (ops.flow _) holds stands ends ran
   instanceCompleted _ _ _ _ _ _ holds stands ran := by
     rw [Laws.Registry.hooks_instanceCompleted] at ran
     obtain ⟨entry, inside, named⟩ := stands

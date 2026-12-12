@@ -554,6 +554,11 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   outflow : ∀ ctx occurrence leave state after, inv ctx.program state → ScopeStands state occurrence.scope →
     Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave →
     hooks.outflow ctx occurrence leave state = .ok after → inv ctx.program after
+  /-- A token's arrival at an element that stands its `asyncBefore` as a job, in a scope occurrence that stands
+  (`Step.requireScope`), by a flow that ends at the element (`Step.arrive`). -/
+  standBefore : ∀ ctx element incoming scope state after, inv ctx.program state → ScopeStands state scope →
+    ctx.program.target? incoming = some element →
+    hooks.standBefore ctx element incoming scope state = .ok after → inv ctx.program after
   instanceCompleted : ∀ ctx body occurrence writes state after, inv ctx.program state →
     ScopeStands state occurrence.scope →
     hooks.instanceCompleted ctx body occurrence writes state = .ok after → inv ctx.program after

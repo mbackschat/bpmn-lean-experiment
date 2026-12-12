@@ -45,6 +45,12 @@ theorem marks_event (header : Header) (payload : EventPayload) :
     Element.event?, Element.activity?, Element.scope?, Element.beginsImplicitly, Element.start?,
     Element.isCompensationActivity, Element.gateway?]
 
+/-- A Gateway stands its `asyncBefore` as a job exactly when it is marked so. -/
+theorem jobBefore_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).jobBefore = payload.envelope.asyncBefore := by
+  simp [Element.jobBefore, Element.jobStanding, Element.bodyStanding, Element.envelope?, Element.event?,
+    Element.activity?, Element.scope?, Element.gateway?]
+
 /-- The Event `Program.element?` finds carries the identity it was asked for, which its throw raises from. -/
 theorem element?_event {program : Program} {id : ElementId} {header : Header} {payload : EventPayload}
     (found : program.element? id = some (.event header payload)) : header.id = id := by

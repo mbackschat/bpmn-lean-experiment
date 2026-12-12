@@ -659,6 +659,9 @@ structure Hooks where
   completed : Ctx → Occurrence → State → Outcome := fun _ _ => refuse "completed"
   /-- Flow: leave through flows. -/
   outflow : Ctx → Occurrence → Leave → State → Outcome := fun _ _ _ => refuse "outflow"
+  /-- Flow: a token taken on `incoming` reached `element`, which stands its `asyncBefore` as a job
+  (`Element.jobBefore`), so the arrival opens that job in its scope occurrence instead of beginning the element. -/
+  standBefore : Ctx → ElementId → FlowId → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "standBefore"
   /-- MultiInstance: one instance of the body occurrence completed. -/
   instanceCompleted : Ctx → OccurrenceId → Occurrence → List (String × Value) → State → Outcome :=
     fun _ _ _ _ => refuse "instanceCompleted"

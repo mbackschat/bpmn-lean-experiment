@@ -72,6 +72,7 @@ export const hooks: Hooks = {
   removeVariables: Data.removeVariables,
   completed: Compensation.completed,
   outflow: Flow.outflow,
+  standBefore: Flow.standBefore,
   instanceCompleted: MultiInstance.instanceCompleted,
   handlerCompleted: Compensation.handlerCompleted,
   handlerEnded: Compensation.handlerEnded,

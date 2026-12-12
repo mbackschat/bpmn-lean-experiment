@@ -281,11 +281,11 @@ function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
 /**
  * Lean's `leaveBy`: the flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its
  * `asyncAfter` jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhaseTag.After`), or, where its element or boundary
- * has no outgoing flow, one `JobPhaseTag.Finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an element that
- * stands its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhaseTag.Before`), and every other flow a
- * token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for.
- * The jobs open, and the tokens queue, in the order the leave takes its flows (`Ctx.takeOrder`, `lastFirst`), as CIB
- * creates a take's job when its take runs (CIB-EXT-0027).
+ * has no outgoing flow, one `JobPhaseTag.Finish` job, CIB's deferred `ACTIVITY_END`; otherwise a token per flow, one into
+ * an element that stands its `asyncBefore` as a job included, whose arrival opens that job (`standBefore`). A job's anchor
+ * numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. The jobs open, and the
+ * tokens queue, in the order the leave takes its flows (`Ctx.takeOrder`, `lastFirst`), as CIB creates a take's job when
+ * its take runs (CIB-EXT-0027).
  */
 function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], state: State): Outcome {
   const resolved = lastFirst(ctx.takeOrder(state, occurrence.id), flows.length);
@@ -297,19 +297,19 @@ function leaveBy(ctx: Ctx, occurrence: Occurrence, flows: readonly FlowId[], sta
       : taking(last, flows.map((flow): JobPhase => ({ tag: JobPhaseTag.After, flow })));
     return openJobs(ctx, occurrence.scope, state, phases.map((phase) => [occurrence.element, phase] as const));
   }
-  const before = (flow: FlowId): ElementId | null => {
-    const target = programTarget(ctx.program, flow);
-    const found = target === null ? null : programElement(ctx.program, target);
-    return found !== null && elementJobBefore(found) ? target : null;
-  };
-  const jobs: (readonly [ElementId, JobPhase])[] = [];
-  for (const flow of flows) {
-    const target = before(flow);
-    if (target !== null) jobs.push([target, { tag: JobPhaseTag.Before, incoming: flow }]);
-  }
-  const opened = openJobs(ctx, occurrence.scope, state, taking(last, jobs));
-  if (!opened.ok) return opened;
-  return committed(emit(opened.value, queued(ctx, last, flows.filter((flow) => before(flow) === null)), occurrence.scope));
+  return committed(emit(state, queued(ctx, last, flows), occurrence.scope));
+}
+
+/**
+ * Lean's `standBefore`, `Hooks.standBefore`: a token taken on `incoming` reached `element`, which `Step.arrive` found
+ * standing its `asyncBefore` as a job, so the arrival leaves that job (`JobPhaseTag.Before`) in place of the element's
+ * begin. CIB creates it when the take's `TRANSITION_CREATE_SCOPE` runs (`AtomicOperationInvocation.java:102`), after the
+ * takes queued before it ran their branches, and never for a take whose execution an earlier branch ended
+ * (`AtomicOperationInvocation.java:78-81`): a removal clears the token with its scope occurrence, so no number is spent
+ * (R-72).
+ */
+export function standBefore(ctx: Ctx, element: ElementId, incoming: FlowId, scope: ScopeOccurrenceId, state: State): Outcome {
+  return openJob(ctx, scope, state, element, { tag: JobPhaseTag.Before, incoming });
 }
 
 /**

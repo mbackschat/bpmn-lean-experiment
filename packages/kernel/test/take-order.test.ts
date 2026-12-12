@@ -14,8 +14,8 @@ import type { Outcome } from "@bpmn-lean/kernel";
 
 import { valuesOf, variablesOf } from "./lean-paired.ts";
 import {
-  activity, base, boundary, catchEvent, duration, end, eventBased, flow, gateway, mapping, scope, serviceWork, signal, start, userWork, wired,
-  withOptions, writer,
+  activity, base, boundary, catchEvent, duration, end, eventBased, flow, gateway, mapping, scope, serviceWork, signal, signalThrow, start,
+  terminateThrow, throwing, userWork, wired, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { committedState, complete, driveFrom, instance } from "./compensation-support.ts";
@@ -174,4 +174,61 @@ test("a finish job that completes a Sub-Process opens the Sub-Process's after jo
     ...split.elements,
   ], [flow("f1", "S", "P"), flow("pf", "PS", "Inner"), ...split.flows]);
   assert.deepEqual(afterJobs(driveFrom(json, [], fireJob("Inner", 1))), ["fb", "fa"]);
+});
+
+// R-72: a target's asyncBefore job opens when its take runs, after the branches taken before it, never at the leave.
+const marked = (element: Json, over: Json): Json => {
+  const [tag, body] = Object.entries(element)[0] as [string, Json];
+  const payload = body.payload as Json;
+  return { [tag]: { ...body, payload: { ...payload, envelope: { ...(payload.envelope as Json), ...over } } } };
+};
+const jobPhases = (outcome: Outcome): string[] =>
+  valuesOf(committedState(outcome).openItems).flatMap((item) => {
+    const kind = item.kind as { tag: string; detail?: { phase?: { tag: string } } };
+    return kind.tag === "job" ? [kind.detail?.phase?.tag ?? ""] : [];
+  }).sort();
+
+/**
+ * `S` forks to the Signal catch `Catch`, marked asyncBefore and asyncAfter, and to the User Task `Hold`, which leads by
+ * `fb`, declared first, to `Catch` again and by `fa` to `Throw` of `Catch`'s Signal. Running `Catch`'s first job arms it;
+ * completing `Hold` takes `fa` first, at the command's top, so the earlier occurrence's `after` job is created before the
+ * `before` job of the take of `fb`.
+ */
+const signalRound = (): Json => program([
+  start("S"), gateway("F", "parallel"), marked(catchEvent("Catch", signal()), { asyncBefore: true, asyncAfter: true }), end("Caught"),
+  activity("Hold", userWork()), throwing("Throw", signalThrow), end("Thrown"),
+], [
+  flow("s", "S", "F"), flow("w", "F", "Catch"), flow("h", "F", "Hold"), flow("fb", "Hold", "Catch"), flow("fa", "Hold", "Throw"),
+  flow("t", "Throw", "Thrown"), flow("o", "Catch", "Caught"),
+]);
+
+test("a take whose earlier branch completes the target's earlier occurrence numbers the target's before job after its after job", () => {
+  const json = signalRound();
+  const run = (activation: number): Outcome => driveFrom(json, [], fireJob("Catch", 1), complete("Hold"), fireJob("Catch", activation));
+  // Activation 2 is the earlier occurrence's after job, which ends its path; 3 the new arrival's before job.
+  assert.deepEqual(jobPhases(run(2)), ["before"]);
+  assert.deepEqual(jobPhases(run(3)), ["after"]);
+});
+
+/**
+ * `S -> M -> Round -> Again -> M`: `Round` splits in parallel by `fa`, declared first, to `Choose`, which ends `Round` by
+ * the Terminate End `Stop` while `round` is `stop`, and by `fb` to the asyncBefore Task `Target`. The first round ends
+ * before `fb` is taken, so the second round's job is `Target`'s first.
+ */
+test("a take an earlier branch ended opens no job, so it spends no activation", () => {
+  const stop = { simpleBoolean: { body: { stringEquals: { name: "round", value: "stop" } } } };
+  const json = program([
+    start("S"), gateway("M", { exclusive: { candidates: [], default: "m" } }), scope("Round", "embedded"), activity("Again", userWork()),
+    start("RS", null, [], "Round"), gateway("Split", "parallel", {}, "Round"),
+    gateway("Choose", { exclusive: { candidates: ["toStop"], default: "toEnd" } }, {}, "Round"), end("Stop", terminateThrow, "Round"),
+    end("Ended", "none", "Round"), activity("Target", "manual", { asyncBefore: true }, "Round"), end("Done", "none", "Round"),
+  ], [
+    flow("s", "S", "M"), flow("m", "M", "Round"), flow("r", "Round", "Again"), flow("back", "Again", "M"),
+    flow("rs", "RS", "Split"), flow("fa", "Split", "Choose"), flow("fb", "Split", "Target"), flow("toStop", "Choose", "Stop", stop),
+    flow("toEnd", "Choose", "Ended"), flow("d", "Target", "Done"),
+  ]);
+  const round = (value: string): Json => ({ name: "round", value: { kind: "string", value } });
+  const second = driveFrom(json, [round("stop")], complete("Again", 1, [["round", { kind: "string", value: "go" }]]));
+  assert.deepEqual(jobPhases(second), ["before"]);
+  assert.ok(driveFrom(json, [round("stop")], complete("Again", 1, [["round", { kind: "string", value: "go" }]]), fireJob("Target", 1)).ok);
 });

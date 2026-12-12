@@ -178,34 +178,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/before-job-order/signal-chain.cibseven-evidence.json",
-    "firstDifference": "trace[6].openWaits[0].detail.flow",
-    "owners": [
-      "CIB-EXT-0027"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/before-job-order/signal-top.cibseven-evidence.json",
-    "firstDifference": "trace[6].openWaits[0].detail.flow",
-    "owners": [
-      "CIB-EXT-0027"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/before-job-order/terminate-chain.cibseven-evidence.json",
-    "firstDifference": "trace[4].openWaits[0].id.activation",
-    "owners": [
-      "CIB-EXT-0027"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/before-job-order/terminate-top.cibseven-evidence.json",
-    "firstDifference": "trace[8].openWaits[0].id.activation",
-    "owners": [
-      "CIB-EXT-0027"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/boundary-before-jobs/boundary-before-cycle.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [

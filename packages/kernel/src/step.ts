@@ -24,19 +24,17 @@
  * `step/context.ts`.
  */
 import {
-  BranchSchedule, ElementTag, EventRoleTag, assertNever, elementActivity, elementEnvelope, elementHeader, programElement,
+  BranchSchedule, ElementTag, EventRoleTag, assertNever, elementActivity, elementEnvelope, elementHeader, elementJobBefore, programElement,
   programSourceType, programTarget, type Element, type ElementId, type Envelope, type FlowId, type MultiInstance, type Program,
 } from "./il/types.js";
 import {
   ActivationRole, CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
   InstanceStatus, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
   queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
-  type Binding, type Cause, type Fired, type Input,
+  type Binding, type Cause, type Fired, type Input, type Token,
   type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
-  type Token,
-  SemanticCause, semanticFailure,
-  itemAt, openKindView, type OccurrenceId,
+  SemanticCause, semanticFailure, itemAt, openKindView, type OccurrenceId,
   compareUnitKey, idleUnit, occurrenceIdParts, orderedErase, orderedHas,
   orderedSize, issuerFor, type UnitKey, unitRoot, UnitRootTag,
   activationRoleIsBody,
@@ -340,11 +338,13 @@ function microStep(
   return absorbed.ok ? deferred(ctx.program, absorbed.value, conclude(hooks, ctx, unit, cause, element, owner, absorbed.value)) : absorbed;
 }
 
-/** Route a token on `flow` to the element at the end of it. */
+/** Route a token on `flow` to its target, which opens its `asyncBefore` job where it stands one (`Hooks.standBefore`), else begins. */
 function arrive(hooks: Hooks, ctx: Ctx, flow: FlowId, scope: ScopeOccurrenceId, state: State): Outcome {
   const element = programTarget(ctx.program, flow);
   if (element === null) return semanticFailure(SemanticCause.Invariant, "flow-without-target");
-  return begin(hooks, ctx, beginRequest({ element, scope, incoming: flow }), state);
+  const found = programElement(ctx.program, element);
+  if (found === null || !elementJobBefore(found)) return begin(hooks, ctx, beginRequest({ element, scope, incoming: flow }), state);
+  return requireScope(state, scope) ?? hooks.standBefore(ctx, element, flow, scope, state);
 }
 
 /**

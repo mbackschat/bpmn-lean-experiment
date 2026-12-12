@@ -255,23 +255,27 @@ def leavesByJobs (ctx : Ctx) (occurrence : Occurrence) : Bool :=
 
 /-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its `asyncAfter`
 jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhase.after`), or, where its element or boundary has no
-outgoing flow, one `JobPhase.finish` job, CIB's deferred `ACTIVITY_END`; otherwise a flow into an element that stands
-its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhase.before`), and every other flow a token. A
-job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. The jobs
-open, and the tokens queue, in the order the leave takes its flows (`Ctx.takeOrder`, `lastFirst`), as CIB creates a
-take's job when its take runs (CIB-EXT-0027). -/
+outgoing flow, one `JobPhase.finish` job, CIB's deferred `ACTIVITY_END`; otherwise a token per flow, one into an element
+that stands its `asyncBefore` as a job included, whose arrival opens that job (`standBefore`). A job's anchor numbers on
+the job counter, so the token its run releases passes the `asyncAfter` it stood for. The jobs open, and the tokens
+queue, in the order the leave takes its flows (`Ctx.takeOrder`, `lastFirst`), as CIB creates a take's job when its take
+runs (CIB-EXT-0027). -/
 def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state : State) : Outcome := do
   let last ← lastFirst (ctx.takeOrder state occurrence.id) flows.length
   if leavesByJobs ctx occurrence then
     let phases := if flows.isEmpty && (ctx.program.outgoing? occurrence.element).any (·.isEmpty) then [JobPhase.finish]
       else taking last (flows.map .after)
     (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope) state
-  else
-    let before (flow : FlowId) : Option ElementId :=
-      (ctx.program.target? flow).filter fun target => (ctx.program.element? target).any (·.jobBefore)
-    let state ← (taking last (flows.filterMap fun flow => (before flow).map (·, JobPhase.before flow))).foldlM
-      (openJob ctx occurrence.scope) state
-    .ok (state.emit (queued ctx last (flows.filter fun flow => (before flow).isNone)) occurrence.scope)
+  else .ok (state.emit (queued ctx last flows) occurrence.scope)
+
+/-- `Hooks.standBefore`: a token taken on `incoming` reached `element`, which `Step.arrive` found standing its
+`asyncBefore` as a job, so the arrival leaves that job (`JobPhase.before`) in place of the element's begin. CIB creates
+it when the take's `TRANSITION_CREATE_SCOPE` runs (`AtomicOperationInvocation.java:102`), after the takes queued before
+it ran their branches, and never for a take whose execution an earlier branch ended (`AtomicOperationInvocation.java:78-81`):
+a removal clears the token with its scope occurrence, so no number is spent (R-72). -/
+def standBefore (ctx : Ctx) (element : ElementId) (incoming : FlowId) (scope : ScopeOccurrenceId) (state : State) :
+    Outcome :=
+  openJob ctx scope state (element, .before incoming)
 
 /-- `Hooks.outflow`: the only place flow tokens are added. An element's own selection is `ownFlows`, read after the
 completion's writes. An element with no outgoing flow ends its path, which rolls the command back where it ends its

@@ -45,7 +45,8 @@ variable {program : Program}
 
 open Kernel
 
-/-- A flow token moved into an Exclusive Gateway leaves exactly the flows `Laws.Flow.ExclusiveTakes` allows (BPMN 2.0.2
+/-- A flow token moved into an Exclusive Gateway with no `asyncBefore` job, whose arrival is its job's
+(`Laws.Flow.standBefore_keeps`), leaves exactly the flows `Laws.Flow.ExclusiveTakes` allows (BPMN 2.0.2
 §13.4.2, Table 13.2): the micro-step's body begins a fresh occurrence of the Gateway on that flow in the token's scope
 occurrence and enqueues its completion, and nothing else, on the first candidate whose condition holds, else the default.
 Each condition reads the variables visible from the token's scope occurrence and the logical time of the state the token
@@ -56,7 +57,7 @@ def ExclusiveArrival : Prop :=
     (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) (state after : State),
     ctx.program.target? flow = some gateway →
     ctx.program.element? gateway = some (.gateway header payload) →
-    payload.kind = .exclusive candidates default →
+    payload.kind = .exclusive candidates default → payload.envelope.asyncBefore = false →
     Step.moveToken Registry.hooks ctx unit (.flow flow scope) state = .ok after →
     ∃ next sourceType begun occurrence taken evaluated,
       Step.arrive Registry.hooks ctx flow scope { state with issuing := unit, issueNext := 0 } = .ok next ∧
@@ -73,11 +74,13 @@ def ExclusiveArrival : Prop :=
 (`Laws.Registry`), Flow's Exclusive Gateway lemma (`Laws.Flow`) and what a condition reads (`Laws.Hooks`,
 `Laws.State`), composed without opening a body. -/
 theorem exclusiveArrival : ExclusiveArrival := by
-  intro ctx unit flow scope gateway header payload candidates default state after target element kind ran
+  intro ctx unit flow scope gateway header payload candidates default state after target element kind immediate ran
   obtain ⟨_, _, next, ⟨_, arrived, _⟩⟩ := Laws.Step.microStep_ok (Laws.Step.moveToken_flow ran)
-  obtain ⟨reached, reachedTarget, begun_⟩ := Laws.Step.arrive_ok arrived
+  obtain ⟨reached, reachedTarget, arrival⟩ := Laws.Step.arrive_ok arrived
   have same : reached = gateway := Option.some.inj (reachedTarget.symm.trans target)
   subst same
+  obtain ⟨standing, _⟩ | ⟨_, begun_⟩ := arrival
+  · simp [element, Laws.IL.jobBefore_gateway, immediate] at standing
   obtain ⟨sourceType, begun, occurrence, ⟨entered, ⟨_, made, ⟨dispatched, written⟩⟩⟩⟩ := Laws.Step.begin_ok begun_
   obtain ⟨_, unwritten⟩ := (Laws.Step.writeStart_ok written).resolve_right fun ⟨nonempty, _⟩ => nonempty (by simp)
   subst unwritten

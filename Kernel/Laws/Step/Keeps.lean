@@ -652,7 +652,9 @@ theorem moveToken_concludes {side : Program → State → Prop} (contract : Hook
   cases token with
   | flow flow scope =>
     obtain ⟨mid, kept, concluded⟩ := microStep_concludes phases pipeline sidePhases sidePipeline (fun next arrived => by
-      obtain ⟨_, target, begun⟩ := arrive_ok arrived
+      obtain ⟨_, target, ⟨_, stands, opened⟩ | ⟨_, begun⟩⟩ := arrive_ok arrived
+      · exact ⟨contract.standBefore _ _ _ _ _ _ holds stands target opened,
+          sideContract.standBefore _ _ _ _ _ _ sideHolds stands target opened⟩
       exact ⟨begin_keeps contract phases facts holds admitted_fresh
           (.inl ⟨rfl, rfl, .inl ⟨queue, flow, held, ⟨target, rfl⟩, taken.free⟩⟩) begun,
         begin_keeps sideContract sidePhases facts sideHolds admitted_fresh

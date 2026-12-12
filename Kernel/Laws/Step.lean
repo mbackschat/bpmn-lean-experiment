@@ -409,13 +409,29 @@ theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
     (signalWork hooks ctx (.begin request)).run = begin hooks ctx request := by
   simp [signalWork]
 
-/-- A committed arrival begins an occurrence of the element at the end of the flow, in the token's scope occurrence. -/
+/-- A committed arrival at the element at the end of the flow opens the element's `before` job in the token's scope
+occurrence, which stands, where the element stands its `asyncBefore` as a job (`Element.jobBefore`), and otherwise
+begins an occurrence of the element there. -/
 theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {state next : State}
     (ran : arrive hooks ctx flow scope state = .ok next) :
     ∃ target, ctx.program.target? flow = some target ∧
-      begin hooks ctx { element := target, scope, incoming := some flow } state = .ok next := by
+      (((ctx.program.element? target).any (·.jobBefore) = true ∧ ScopeStands state scope ∧
+          hooks.standBefore ctx target flow scope state = .ok next) ∨
+        ((ctx.program.element? target).any (·.jobBefore) = false ∧
+          begin hooks ctx { element := target, scope, incoming := some flow } state = .ok next)) := by
   unfold arrive at ran
-  split at ran <;> first | simp at ran; done | exact ⟨_, by assumption, ran⟩
+  split at ran
+  · simp at ran
+  rename_i target found
+  split at ran
+  · rename_i standing
+    simp only [bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    rename_i required
+    exact ⟨target, found, .inl ⟨standing, requireScope_stands required, ran⟩⟩
+  · rename_i unstanding
+    exact ⟨target, found, .inr ⟨Bool.not_eq_true _ ▸ unstanding, ran⟩⟩
 
 /-- A committed begin issued the occurrence `State.beginOccurrence` makes, numbered under `Step.roleOf`, dispatched it
 to its element's hook and wrote its start's values (`writeStart_ok`). -/

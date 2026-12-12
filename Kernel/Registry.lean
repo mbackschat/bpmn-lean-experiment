@@ -78,6 +78,7 @@ def hooks : Hooks :=
     removeVariables := Feature.Data.removeVariables
     completed := Feature.Compensation.completed
     outflow := Feature.Flow.outflow
+    standBefore := Feature.Flow.standBefore
     instanceCompleted := Feature.MultiInstance.instanceCompleted
     handlerCompleted := Feature.Compensation.handlerCompleted
     handlerEnded := Feature.Compensation.handlerEnded

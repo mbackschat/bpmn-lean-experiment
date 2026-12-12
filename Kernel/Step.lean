@@ -256,11 +256,17 @@ def microStep (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (elem
   let absorbed ← deferred ctx.program next (absorb hooks ctx before next)
   deferred ctx.program absorbed (conclude hooks ctx unit cause element owner absorbed)
 
-/-- Route a token on `flow` to the element at the end of it. -/
+/-- Route a token on `flow` to the element at the end of it: an element that stands its `asyncBefore` as a job
+(`Element.jobBefore`) has the job opened in its place (`Hooks.standBefore`), which begins the element when it runs;
+any other begins. -/
 def arrive (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (state : State) : Outcome :=
   match ctx.program.target? flow with
   | none => .error (.semanticFailure .invariant "flow-without-target")
-  | some element => begin hooks ctx { element, scope, incoming := some flow } state
+  | some element =>
+    if (ctx.program.element? element).any (·.jobBefore) then do
+      requireScope state scope
+      hooks.standBefore ctx element flow scope state
+    else begin hooks ctx { element, scope, incoming := some flow } state
 
 /-- Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
 begin as the `begin` signal it was, with that signal's journal cause. -/
