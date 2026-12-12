@@ -1,8 +1,9 @@
 /**
  * ENGINEERING-POLICY's job time budget: each hosted job stays below about 70% of its `timeout-minutes`, and past that it
  * is split by owned contract, never given a larger limit. `verify_runtime` ran at 90-99% of its 20 minutes unnoticed
- * until 2026-12-06 (Verify runs 47607848918-47616223239), so every job now records its start first and fails past 70%
- * last. The check is inline rather than a repository script because `cib-evidence-branch.yml` checks out an earlier
+ * until 2026-12-06 (Verify runs 47607848918-47616223239), so every job records its start first and checks its time
+ * last. Past 70% the check warns and the root cause is resolved, but never fails the job (owner, 2026-12-12): only half
+ * again over a bound breaks a build, which for 70% lies past the job's own `timeout-minutes`, the limit that stops it. The check is inline rather than a repository script because `cib-evidence-branch.yml` checks out an earlier
  * commit and two jobs check out nothing; this test keeps the copies identical.
  */
 import assert from "node:assert/strict";
@@ -20,8 +21,8 @@ const stamp = `      - name: Record the job's start
 `;
 const checkRun = `elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
 echo "the job took \${elapsed} s of its \${LIMIT_MINUTES}-minute limit"
-test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }`;
-const check = (limit: string): string => `      - name: Hold the job below 70% of its limit
+test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"`;
+const check = (limit: string): string => `      - name: Warn past 70% of the job's limit
         env:
           LIMIT_MINUTES: ${limit}
         run: |
@@ -41,7 +42,7 @@ function jobs(): Job[] {
   });
 }
 
-test("every hosted job records its start first and fails past 70% of its own limit last", () => {
+test("every hosted job records its start first and warns past 70% of its own limit last", () => {
   const all = jobs();
   assert.ok(all.length >= 20, "the workflows were read");
   for (const { workflow, name, block } of all) {
@@ -49,22 +50,15 @@ test("every hosted job records its start first and fails past 70% of its own lim
     assert.ok(limit !== undefined, `${workflow} ${name} states its limit`);
     const steps = block.slice(block.indexOf("    steps:\n") + "    steps:\n".length);
     assert.ok(steps.startsWith(stamp), `${workflow} ${name} records its start in its first step`);
-    assert.ok(steps.endsWith(check(limit)), `${workflow} ${name} ends with the 70% check against its own limit ${limit}`);
+    assert.ok(steps.endsWith(check(limit)), `${workflow} ${name} ends with the 70% warning against its own limit ${limit}`);
   }
 });
 
-test("the check passes at 70% of the limit and fails past it", () => {
-  const run = (elapsedSeconds: number): boolean => {
-    try {
-      execFileSync("sh", ["-c", checkRun], {
-        env: { ...process.env, JOB_STARTED_AT: String(Math.floor(Date.now() / 1000) - elapsedSeconds), LIMIT_MINUTES: "20" },
-        stdio: "pipe",
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  assert.equal(run(830), true, "830 s of a 20-minute limit is below 70%");
-  assert.equal(run(860), false, "860 s of a 20-minute limit is past 70%");
+test("the check is silent at 70% of the limit and warns past it without failing", () => {
+  const run = (elapsedSeconds: number): string => execFileSync("sh", ["-c", checkRun], {
+    env: { ...process.env, JOB_STARTED_AT: String(Math.floor(Date.now() / 1000) - elapsedSeconds), LIMIT_MINUTES: "20" },
+    encoding: "utf8",
+  });
+  assert.doesNotMatch(run(830), /::warning::/u, "830 s of a 20-minute limit is below 70%");
+  assert.match(run(860), /::warning::past 70% of its limit/u, "860 s of a 20-minute limit is past 70%");
 });

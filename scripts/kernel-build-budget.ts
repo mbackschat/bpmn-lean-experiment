@@ -2,8 +2,9 @@
  * The measured half of guard 15 and the growth probe of guard 22
  * (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation), for the hosted lanes.
  *
- * `lean` builds a fresh clone of HEAD and fails on a clean executable build above the open stage's bound (`cleanBuildBound`), a body or interface edit of
- * the largest feature or admission module above 30 seconds, or any single module above 30 seconds.
+ * `lean` builds a fresh clone of HEAD and holds a clean executable build to the open stage's bound (`cleanBuildBound`), a body or interface edit of
+ * the largest feature or admission module to 30 seconds, and any single module to 30 seconds; every time bound warns
+ * within `failingOverrun` times its value and blocks past it.
  * `growth` builds the single kernel clean, then copies every feature and admission module three times under renamed
  * namespaces and holds the copies' build to a bound per copy (`budgetSeconds.featureCopy`) and the fourfold kernel to the
  * same edit and module bounds: build cost that grows with the features fails here, while the code is still small.
@@ -49,6 +50,22 @@ export type StageBudget = Readonly<{
 export const noiseAllowanceSeconds = 4;
 
 /**
+ * A time bound blocks only past `failingOverrun` times its value (owner, 2026-12-12): a build or test a few percent over
+ * its budget is a missed budget whose root cause is resolved, not a broken build, so within that band its finding is a
+ * `Warning`, which the lane prints as a GitHub annotation and passes; every other finding blocks.
+ */
+export const failingOverrun = 1.5;
+
+export type Warning = Readonly<{ warning: string }>;
+export type Finding = string | Warning;
+
+/** The finding `text` of `seconds` against `bound`: none within it, a warning up to `failingOverrun` times it, else blocking. */
+export function overrun(text: string, seconds: number, bound: number): Finding[] {
+  if (!(seconds > bound)) return [];
+  return seconds > bound * failingOverrun ? [text] : [{ warning: text }];
+}
+
+/**
  * Guard 15's clean-build budget per stage, the open stage last (owner, 2026-12-04). Planned proof volume outgrows any one
  * absolute ceiling (K5 alone about 31,000 lines, at 0.3-1.0 s per 100 lines), so each stage's budget is priced from the
  * last calibrated seconds per proof line when the stage starts and approved by the owner before it is added; an overrun
@@ -91,11 +108,11 @@ export function cleanBuildBound(budgets: readonly StageBudget[] = stageBudgets):
  * 201.7 s and 185.3 s, with the same build CPU as the run before; eight readings of one kernel shape spread 182-202 s
  * (2026-12-05). The bound and its noise allowance are unchanged.
  */
-export function cleanBoundFindings(readings: readonly number[], bound: number = cleanBuildBound()): string[] {
+export function cleanBoundFindings(readings: readonly number[], bound: number = cleanBuildBound()): Finding[] {
   if (readings.length === 0) return ["G23 kernel clean build: no calibrated reading reached the bound"];
   if (!readings.every(Number.isFinite)) return ["G23 kernel clean build: a reading is not a finite number of seconds"];
   const mean = readings.reduce((sum, reading) => sum + reading, 0) / readings.length;
-  return mean > bound ? [`G15 kernel clean build: the mean of ${readings.length} calibrated readings, ${mean.toFixed(1)} s, is above the ${bound} s bound`] : [];
+  return overrun(`G15 kernel clean build: the mean of ${readings.length} calibrated readings, ${mean.toFixed(1)} s, is above the ${bound} s bound`, mean, bound);
 }
 
 /**
@@ -185,12 +202,11 @@ export function moduleTimes(output: string): ModuleTime[] {
  * Guard 15: the findings of one build's wall clock and module times, each scaled by `factor` to the reference runner
  * (`runnerScale`) before it meets its bound. A build that printed no timing fails (guard 23).
  */
-export function buildFindings(label: string, seconds: number, limit: number, modules: readonly ModuleTime[], factor = 1): string[] {
-  const findings: string[] = [];
-  if (seconds * factor > limit) findings.push(`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`);
+export function buildFindings(label: string, seconds: number, limit: number, modules: readonly ModuleTime[], factor = 1): Finding[] {
+  const findings: Finding[] = [...overrun(`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`, seconds * factor, limit)];
   if (modules.length === 0) findings.push(`G23 ${label}: read no module timings from the build output`);
   for (const { module, seconds: moduleSeconds } of modules) {
-    if (moduleSeconds * factor > budgetSeconds.singleModule) findings.push(`G15 ${label}: ${module} took ${timing(moduleSeconds, factor)}, above ${budgetSeconds.singleModule} s`);
+    findings.push(...overrun(`G15 ${label}: ${module} took ${timing(moduleSeconds, factor)}, above ${budgetSeconds.singleModule} s`, moduleSeconds * factor, budgetSeconds.singleModule));
   }
   return findings;
 }
@@ -275,9 +291,9 @@ export const kernelTargets = ["build", "Kernel", "kernelRun"] as const;
 const bodyEdit = "private def kernelBudgetProbeBody : Nat := 1";
 const interfaceEdit = "def kernelBudgetProbeInterface : Nat := 1";
 
-function measureEdits(lean: Lean, directory: string, label: string, factor: number): string[] {
+function measureEdits(lean: Lean, directory: string, label: string, factor: number): Finding[] {
   const file = worstModule(directory);
-  const findings: string[] = [];
+  const findings: Finding[] = [];
   for (const [kind, addition] of [["body", bodyEdit], ["interface", interfaceEdit]] as const) {
     edited(file, addition, () => {
       const build = lean(kernelTargets);
@@ -294,16 +310,15 @@ function measureEdits(lean: Lean, directory: string, label: string, factor: numb
  * `factor` to the reference runner, and each copied module held to guard 15's module bound. A build that printed no
  * timing fails (guard 23).
  */
-export function copyFindings(seconds: number, copies: number, modules: readonly ModuleTime[], factor = 1): string[] {
+export function copyFindings(seconds: number, copies: number, modules: readonly ModuleTime[], factor = 1): Finding[] {
   const perCopy = seconds / copies;
-  const findings = perCopy * factor > budgetSeconds.featureCopy
-    ? [`G22 fourfold kernel: each of the ${copies} copies built in ${timing(perCopy, factor)}, above the ${budgetSeconds.featureCopy} s bound`]
-    : [];
+  const findings = overrun(`G22 fourfold kernel: each of the ${copies} copies built in ${timing(perCopy, factor)}, above the ${budgetSeconds.featureCopy} s bound`,
+    perCopy * factor, budgetSeconds.featureCopy);
   return [...findings, ...buildFindings("fourfold kernel copies build", seconds, Number.POSITIVE_INFINITY, modules, factor)];
 }
 
 /** The clean build's findings; its wall clock meets the bound here only when no record target defers it to the run. */
-function cleanBuild(lean: Lean, label: string, bound: number, factor: number): string[] {
+function cleanBuild(lean: Lean, label: string, bound: number, factor: number): Finding[] {
   const build = lean(kernelTargets);
   const host = build.cpuSeconds === null ? "" : `, CPU ${build.cpuSeconds.toFixed(1)} s, host steal ${build.stealSeconds?.toFixed(1) ?? "unknown"} s`;
   console.log(`${label} clean build: ${timing(build.seconds, factor)}, ${moduleTimes(build.output).length} modules${host}`);
@@ -313,7 +328,7 @@ function cleanBuild(lean: Lean, label: string, bound: number, factor: number): s
 }
 
 /** `bound <seconds>...`: the run's calibrated clean builds against the open stage's bound. */
-function boundRun(): string[] {
+function boundRun(): Finding[] {
   const readings = process.argv.slice(3).map(Number);
   console.log(`kernel clean build readings: ${process.argv.slice(3).join(", ") || "none"}; bound ${cleanBuildBound()} s`);
   return cleanBoundFindings(readings);
@@ -335,7 +350,7 @@ function identify(lean: Lean, directory: string): void {
   console.log(JSON.stringify({ commit, toolchain, leanBuildThreads: manifest.config?.leanBuildThreads ?? null, host: buildHost() }));
 }
 
-function inClone(body: (lean: Lean, directory: string) => string[]): string[] {
+function inClone(body: (lean: Lean, directory: string) => Finding[]): Finding[] {
   const directory = clone();
   try {
     const lean = leanIn(directory);
@@ -351,7 +366,7 @@ function inClone(body: (lean: Lean, directory: string) => string[]): string[] {
  * `verify.sh` hands to the timed mode its lane runs, `lean`, `growth` or `typescript` (`referenceCpuVariable`). Without
  * `/proc` it prints nothing; `runnerScale` then fails the hosted lane and leaves a local run uncalibrated.
  */
-function calibrate(): string[] {
+function calibrate(): Finding[] {
   const directory = clone();
   try {
     const checkout = spawnSync("git", ["checkout", "--quiet", calibration.commit], { cwd: directory, encoding: "utf8" });
@@ -366,7 +381,7 @@ function calibrate(): string[] {
   }
 }
 
-function measureLean(): string[] {
+function measureLean(): Finding[] {
   console.log(reportLines(loadTree(), branchCommits()).join("\n"));
   const scale = runnerScale(process.env);
   return [...scale.findings, ...inClone((lean, directory) => {
@@ -398,14 +413,14 @@ export function inflateLayer(kernelDirectory: string, layer: string, copies: rea
   return created;
 }
 
-function growthProbe(): string[] {
+function growthProbe(): Finding[] {
   const scale = runnerScale(process.env);
   return [...scale.findings, ...inClone((lean, directory) => {
     // The copies build on top of the built single kernel, so their build holds only their own cost: two clean builds,
     // subtracted, read it from 3.5 s to 12.1 s per copy on one machine and commit (2026-12-02), and a second clean build
     // would not fit the job's 10 minutes.
     const single = cleanBuild(lean, "kernel", cleanBuildBound(), scale.factor);
-    if (single.some((finding) => finding.startsWith("G15 kernel: clean build failed"))) return single;
+    if (single.some((finding) => typeof finding === "string" && finding.startsWith("G15 kernel: clean build failed"))) return single;
     const copies = [2, 3, 4];
     const kernel = path.join(directory, "Kernel");
     const created = ["Feature", "Admission"].flatMap((layer) => inflateLayer(kernel, layer, copies));
@@ -421,8 +436,8 @@ function growthProbe(): string[] {
 }
 
 /** Guard 15 on a TypeScript timing: its wall clock scaled by `factor` to the reference runner, as `buildFindings` does. */
-export function typeScriptFindings(label: string, seconds: number, limit: number, factor = 1): string[] {
-  return seconds * factor > limit ? [`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`] : [];
+export function typeScriptFindings(label: string, seconds: number, limit: number, factor = 1): Finding[] {
+  return overrun(`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`, seconds * factor, limit);
 }
 
 /**
@@ -449,9 +464,9 @@ export function kernelTestGroupFindings(files: readonly string[]): string[] {
   return findings;
 }
 
-function measureTypeScript(): string[] {
+function measureTypeScript(): Finding[] {
   const scale = runnerScale(process.env);
-  const run = (command: string, args: readonly string[], label: string, limit: number): string[] => {
+  const run = (command: string, args: readonly string[], label: string, limit: number): Finding[] => {
     const started = performance.now();
     const result = spawnSync(command, [...args], { cwd: repositoryRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
     const seconds = (performance.now() - started) / 1000;
@@ -470,13 +485,20 @@ function measureTypeScript(): string[] {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const modes: Readonly<Record<string, () => string[]>> = { calibrate, lean: measureLean, growth: growthProbe, bound: boundRun, typescript: measureTypeScript };
+  const modes: Readonly<Record<string, () => Finding[]>> = { calibrate, lean: measureLean, growth: growthProbe, bound: boundRun, typescript: measureTypeScript };
   const mode = modes[process.argv[2] ?? ""];
   if (mode === undefined) {
     console.error("usage: node scripts/kernel-build-budget.ts calibrate|lean|growth|bound <seconds>...|typescript");
     process.exit(2);
   }
   const findings = mode();
-  for (const line of findings) console.error(line);
-  process.exitCode = findings.length === 0 ? 0 : 1;
+  const warnings = findings.flatMap((finding) => typeof finding === "string" ? [] : [finding.warning]);
+  const blocking = findings.filter((finding) => typeof finding === "string");
+  // A warning is never dropped: the annotation marks the run, and the step summary lists it for the root-cause fix.
+  for (const line of warnings) console.log(`::warning::${line.replaceAll("\n", "%0A")}`);
+  if (warnings.length > 0 && process.env.GITHUB_STEP_SUMMARY !== undefined) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, warnings.map((line) => `- time budget missed (within ${failingOverrun}x, not blocking): ${line}\n`).join(""));
+  }
+  for (const line of blocking) console.error(line);
+  process.exitCode = blocking.length === 0 ? 0 : 1;
 }
