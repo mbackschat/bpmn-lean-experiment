@@ -9,6 +9,7 @@ The project is a modular kernel, rewritten by owner direction (2026-11-08). The 
 1. Read the [owner intents](docs/OWNER-INTENTS-REGISTER.md) and [PLAN's exact resume point](docs/PLAN.md#exact-resume-point).
 2. Read the [kernel architecture](docs/kernel/ARCHITECTURE-SPEC.md) sections the task touches; for a coverage row, its row in the [coverage target](docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list) by stable ID.
 3. Inspect `git status --short --branch` and `git log -5 --oneline`; preserve unrelated changes.
+4. Run `node scripts/time-budget-warnings.ts`: a hosted time budget missed by under half its value warns instead of failing (owner, 2026-12-12), and each warning it lists is the root's to resolve at its cause, never by raising the bound.
 
 ## Mission
 
@@ -94,7 +95,7 @@ A design that extends a state, IL, wire or law type, adds a hook, or changes wha
 
 ### Delivery
 
-Deliver by mechanism track as [PLAN](docs/PLAN.md#mechanism-tracks-then-rows) orders. Report a missed budget to the owner at once with the boundary reached and the next decision; never renew it silently. Decide routine matters yourself. If work drifts into case-by-case fixes, revise the shared mechanism. `PLAN.md` and the kernel status map change only at a milestone or track closure, or at a stop. No work-in-progress or park commit lands on a track's mainline. A finding becomes a guard only for a defect class seen twice or a structural class; never turn a finding into a rule by default.
+Deliver by mechanism track as [PLAN](docs/PLAN.md#mechanism-tracks-then-rows) orders. Report a missed budget to the owner at once with the boundary reached and the next decision; never renew it silently. Decide routine matters yourself. If work drifts into case-by-case fixes, revise the shared mechanism. `PLAN.md` and the kernel status map change only at a milestone or track closure, or at a stop. No work-in-progress or park commit lands on a track's mainline. A finding becomes a guard only for a defect class seen twice or a structural class; never turn a finding into a rule by default. A track or milestone closes only when `node scripts/time-budget-warnings.ts` lists no time-budget warning.
 
 ### Reviews
 

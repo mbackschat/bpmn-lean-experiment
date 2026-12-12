@@ -96,7 +96,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   verify_lean:
     name: verify Lean library
@@ -206,7 +206,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   verify_lean_checks:
     name: verify Lean executable checks
@@ -271,7 +271,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   # Guard 15's timed builds build a fresh clone of HEAD too, so they run beside the Lean library job: beside the
   # executable build they held the Lean checks job at 446 s of its 10 minutes on a runner whose reference build ran 1.6
@@ -327,7 +327,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   # Guard 22's growth probe builds a fresh clone of HEAD, so it needs no library output and runs beside the Lean
   # library job; beside guard 15's builds it held the Lean checks job within 90 s of its limit (2026-11-30).
@@ -382,7 +382,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   # The retained-evidence replay ran every scenario in one job and outgrew its 20-minute limit as scenarios were retained
   # (Verify run 43375697737 was cancelled at that limit; the replay step alone took 15.5 minutes in run 43370273960), so
@@ -467,7 +467,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   verify_runtime:
     name: verify runtime
@@ -593,7 +593,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   # The differential suite, split from `verify_runtime` (see `verify_differential` in scripts/verify.sh). It reads the
   # retained evidence, so a requested replay's evidence is installed first, as in the runtime job.
@@ -665,7 +665,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
 
   # The differential suite's metamorphic and build-equivalence contracts (`*.invariance-test.ts`: the checked build answers
@@ -739,7 +739,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   # The schedule oracle (packages/differential/test/schedule-oracle.hosted-test.ts): admission's order-invariance refusals
   # against every queue order of seeded generated shapes and of the admitted corpus scenarios; the seed rotates with the run
@@ -800,7 +800,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   verify_temporal:
     name: verify Temporal
@@ -871,7 +871,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   verify_pipeline:
     name: verify integration pipeline
@@ -976,7 +976,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   # Guard 15 bounds the mean of the run's two calibrated clean builds: one job's reading carries its reference build's
   # noise (Verify run 47531521624 read one commit at 201.7 s and 185.3 s).
@@ -1017,7 +1017,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   # One stable check name for branch protection. `always()` is required:
   # without it a failed verification leaves this job skipped, and a skipped
@@ -1082,7 +1082,7 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
   # Staged handoffs are restored only within their own run, so a verified run
   # deletes them instead of leaving them to crowd the incremental `lake-` caches
@@ -1121,4 +1121,4 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"

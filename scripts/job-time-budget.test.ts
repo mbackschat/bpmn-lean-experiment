@@ -21,7 +21,7 @@ const stamp = `      - name: Record the job's start
 `;
 const checkRun = `elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
 echo "the job took \${elapsed} s of its \${LIMIT_MINUTES}-minute limit"
-test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"`;
+test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"`;
 const check = (limit: string): string => `      - name: Warn past 70% of the job's limit
         env:
           LIMIT_MINUTES: ${limit}
@@ -60,5 +60,5 @@ test("the check is silent at 70% of the limit and warns past it without failing"
     encoding: "utf8",
   });
   assert.doesNotMatch(run(830), /::warning::/u, "830 s of a 20-minute limit is below 70%");
-  assert.match(run(860), /::warning::past 70% of its limit/u, "860 s of a 20-minute limit is past 70%");
+  assert.match(run(860), /::warning title=time budget::past 70% of its limit/u, "860 s of a 20-minute limit is past 70%");
 });

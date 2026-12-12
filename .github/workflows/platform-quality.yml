@@ -95,4 +95,4 @@ jobs:
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"

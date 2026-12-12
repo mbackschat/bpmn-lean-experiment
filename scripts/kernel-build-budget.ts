@@ -56,6 +56,9 @@ export const noiseAllowanceSeconds = 4;
  */
 export const failingOverrun = 1.5;
 
+/** The annotation title of every time-budget warning, which `scripts/time-budget-warnings.ts` reads back. */
+export const timeBudgetTitle = "time budget";
+
 export type Warning = Readonly<{ warning: string }>;
 export type Finding = string | Warning;
 
@@ -495,7 +498,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const warnings = findings.flatMap((finding) => typeof finding === "string" ? [] : [finding.warning]);
   const blocking = findings.filter((finding) => typeof finding === "string");
   // A warning is never dropped: the annotation marks the run, and the step summary lists it for the root-cause fix.
-  for (const line of warnings) console.log(`::warning::${line.replaceAll("\n", "%0A")}`);
+  for (const line of warnings) console.log(`::warning title=${timeBudgetTitle}::${line.replaceAll("\n", "%0A")}`);
   if (warnings.length > 0 && process.env.GITHUB_STEP_SUMMARY !== undefined) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, warnings.map((line) => `- time budget missed (within ${failingOverrun}x, not blocking): ${line}\n`).join(""));
   }
