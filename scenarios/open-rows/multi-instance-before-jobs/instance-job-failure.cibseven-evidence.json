@@ -1,0 +1,651 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "mi-before-instance-job-failure",
+    "sha256": "07c50edc9cd248b2c80e5c4be6f3a31e31ad10842611f0268ec065f36d9e1968"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-run-SubProcess_Item-job-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-run-SubProcess_Item-job-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-run-SubProcess_Item-job-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s05-run-SubProcess_Item-job-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s02-run-SubProcess_Item-job-1",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s03-run-SubProcess_Item-job-1",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s04-run-SubProcess_Item-job-1",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s05-run-SubProcess_Item-job-2",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-run-SubProcess_Item-job-1",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s03-run-SubProcess_Item-job-1",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s04-run-SubProcess_Item-job-1",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s05-run-SubProcess_Item-job-2",
+        "jobs": []
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "18",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": null
+          },
+          {
+            "publicJobId": "20",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-run-SubProcess_Item-job-1",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "18",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": null
+          },
+          {
+            "publicJobId": "20",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-run-SubProcess_Item-job-1",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "18",
+            "retries": 1,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": null
+          },
+          {
+            "publicJobId": "20",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-run-SubProcess_Item-job-1",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "18",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": {
+              "publicIncidentId": "41",
+              "type": "failedJob",
+              "configurationJobId": "18",
+              "processInstanceId": "5",
+              "elementId": "SubProcess_Item",
+              "causeIncidentId": "41",
+              "rootCauseIncidentId": "41"
+            }
+          },
+          {
+            "publicJobId": "20",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s05-run-SubProcess_Item-job-2",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "18",
+            "retries": 0,
+            "executable": false,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": {
+              "publicIncidentId": "41",
+              "type": "failedJob",
+              "configurationJobId": "18",
+              "processInstanceId": "5",
+              "elementId": "SubProcess_Item",
+              "causeIncidentId": "41",
+              "rootCauseIncidentId": "41"
+            }
+          },
+          {
+            "publicJobId": "20",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "SubProcess_Item",
+            "incident": null
+          }
+        ]
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "s01-start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-run-SubProcess_Item-job-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s03-run-SubProcess_Item-job-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s04-run-SubProcess_Item-job-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s05-run-SubProcess_Item-job-2",
+        "state": "ACTIVE"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "s01-start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "instance",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "instance",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-run-SubProcess_Item-job-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "instance",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "instance",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s03-run-SubProcess_Item-job-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "instance",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "instance",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s04-run-SubProcess_Item-job-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "incident",
+              "job": {
+                "phase": "instance",
+                "flow": null,
+                "dueMs": 0
+              },
+              "generation": 1,
+              "cancellable": true
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "instance",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s05-run-SubProcess_Item-job-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "count",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          },
+          {
+            "name": "ok",
+            "value": {
+              "kind": "string",
+              "value": "maybe"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "incident",
+              "job": {
+                "phase": "instance",
+                "flow": null,
+                "dueMs": 0
+              },
+              "generation": 1,
+              "cancellable": true
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "SubProcess_Item",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "instance",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      }
+    ]
+  }
+}
