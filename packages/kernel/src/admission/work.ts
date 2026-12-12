@@ -890,10 +890,16 @@ function service(options: ProfileOptions, work: ServiceWork): string | null {
  * class; under `orderInvariant` no order is claimed.
  */
 function externalOutflows(options: ProfileOptions, envelope: Envelope, work: ServiceWork): string | null {
-  return options.branchSchedule === BranchSchedule.DeclarationDepthFirst && work.declared?.family === ImplementationFamily.ExternalTask &&
-    (envelope.outgoing.length > 1 || (envelope.outgoing.length === 0 && !envelope.asyncAfter))
-    ? "work.service.externalOutflows"
-    : null;
+  switch (options.branchSchedule) {
+    case BranchSchedule.OrderInvariant:
+      return null;
+    case BranchSchedule.DeclarationDepthFirst:
+      return work.declared?.family === ImplementationFamily.ExternalTask &&
+        (envelope.outgoing.length > 1 || (envelope.outgoing.length === 0 && !envelope.asyncAfter))
+        ? "work.service.externalOutflows"
+        : null;
+  }
+  return assertNever(options.branchSchedule);
 }
 
 /**

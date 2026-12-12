@@ -1211,6 +1211,12 @@ test("the run-order table guard (DC28) needs every non-default option value clas
     /refuses signalNames\.addresses as profile\.signalNames\.addresses, not profile\.signalNames\.addresses\.orderInvariant/u);
   seeded(orderClassFindings, edit(typeScript, "needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: \"profile.messageNames.addresses.orderInvariant\" }", "needs: null"),
     /entry 40 is messageNames\.addresses order-free, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
+  // A guarded type's entry is an exhaustive match, its value the alternative answering `true`.
+  seeded(orderClassFindings, edit(lean, "| .orderInvariant => false | .declarationDepthFirst => true", "| .orderInvariant => true | .declarationDepthFirst => false"),
+    /classifies branchSchedule\.orderInvariant, the standards reading/u);
+  seeded(orderClassFindings, edit(typeScript, "OrderInvariant:\n        return false;\n      case BranchSchedule.DeclarationDepthFirst:\n        return true;",
+    "OrderInvariant:\n        return true;\n      case BranchSchedule.DeclarationDepthFirst:\n        return false;"),
+    /is branchSchedule\.orderInvariant order-free, Lean's is branchSchedule\.declarationDepthFirst order-free/u);
   assert.notDeepEqual(orderClassFindings(emptyFixture()), [], "an empty tree must fail");
 });
 

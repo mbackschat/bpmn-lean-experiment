@@ -129,7 +129,15 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.configuredTask === ConfiguredTask.Refused, needs: null },
   { selects: (selected) => selected.inclusiveJoinReach === InclusiveJoinReach.OutgoingOnly,
     needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: "profile.inclusiveJoinReach.outgoingOnly.orderInvariant" } },
-  { selects: (selected) => selected.branchSchedule === BranchSchedule.DeclarationDepthFirst, needs: null },
+  { selects: (selected) => {
+    switch (selected.branchSchedule) {
+      case BranchSchedule.OrderInvariant:
+        return false;
+      case BranchSchedule.DeclarationDepthFirst:
+        return true;
+    }
+    return assertNever(selected.branchSchedule);
+  }, needs: null },
   { selects: (selected) => selected.conditionalRetrigger === ConditionalRetrigger.EachWrite, needs: null },
   { selects: (selected) => selected.malformedTimer === MalformedTimer.RollsBackArming, needs: null },
   { selects: (selected) => selected.messageNames === MessageNames.Addresses,
@@ -157,10 +165,16 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.structuredParameters === StructuredParameters.Built, needs: null },
 ];
 
+/** Lean's `runsUnder`: whether a current schedule is the schedule needed, a table so that a new schedule decides its pairs here. */
+const runsUnder: Readonly<Record<BranchSchedule, Readonly<Record<BranchSchedule, boolean>>>> = {
+  [BranchSchedule.OrderInvariant]: { [BranchSchedule.OrderInvariant]: true, [BranchSchedule.DeclarationDepthFirst]: false },
+  [BranchSchedule.DeclarationDepthFirst]: { [BranchSchedule.OrderInvariant]: false, [BranchSchedule.DeclarationDepthFirst]: true },
+};
+
 /** The first selected option value whose meaning needs another run order than `selected.branchSchedule`. */
 function orderDependent(selected: ProfileOptions): string | null {
   for (const entry of orderClasses) {
-    if (entry.needs !== null && entry.selects(selected) && selected.branchSchedule !== entry.needs.schedule) return entry.needs.code;
+    if (entry.needs !== null && entry.selects(selected) && !runsUnder[selected.branchSchedule][entry.needs.schedule]) return entry.needs.code;
   }
   return null;
 }

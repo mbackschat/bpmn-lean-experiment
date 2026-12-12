@@ -228,16 +228,26 @@ export function seededRuns(schedule: BranchSchedule, log: RunLog, state: State):
   return assertNever(schedule);
 }
 
+/** Lean's `scheduledRuns`: the settle record `runs` under `declarationDepthFirst`; none under `orderInvariant`, whose order reads no log (DC16). */
+export function scheduledRuns(schedule: BranchSchedule, runs: ParkedIndex): ParkedIndex {
+  switch (schedule) {
+    case BranchSchedule.OrderInvariant:
+      return null;
+    case BranchSchedule.DeclarationDepthFirst:
+      return runs;
+  }
+  return assertNever(schedule);
+}
+
 /**
  * Lean's `unitCtx`: `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it:
  * its unit order (`issuerOrder`), its issues' places in it (`issueRanks`) and, under `declarationDepthFirst`, the record
- * (Lean's `scheduledRuns`; none under
- * `orderInvariant`, whose order reads no log, DC16).
+ * (`scheduledRuns`).
  */
 export function unitCtx(ctx: Ctx, log: RunLog, runs: ParkedIndex): Ctx {
   const schedule = ctx.program.options.branchSchedule;
   return {
-    ...ctx, issuerOrder: issuerOrder(schedule, log), issueRank: issueRanks(schedule, log), parkedRuns: schedule === BranchSchedule.DeclarationDepthFirst ? runs : null,
+    ...ctx, issuerOrder: issuerOrder(schedule, log), issueRank: issueRanks(schedule, log), parkedRuns: scheduledRuns(schedule, runs),
   };
 }
 
@@ -327,11 +337,18 @@ export function idleChecks(ctx: Ctx, state: State): readonly ScopeOccurrence[] {
 export function chosenUnit(
   branches: BranchSchedule, choice: Schedule, round: number, batch: UnitKey | null, state: State, idleScopes: () => readonly ScopeOccurrence[],
 ): Enabled | undefined {
-  if (choice.tag === ScheduleTag.Default || branches !== BranchSchedule.OrderInvariant) return undefined;
-  const options = enabledUnits(state, batch, idleScopes());
-  if (options.length === 0) return undefined;
-  // Lean's `pick` returns a `Nat`; a TypeScript pick outside it would index no option and fall back unseen.
-  const picked = choice.pick(options.length, round);
-  if (!Number.isSafeInteger(picked) || picked < 0) throw new RangeError(`a closure schedule picked ${String(picked)}, no natural number`);
-  return options[picked % options.length];
+  switch (branches) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return undefined;
+    case BranchSchedule.OrderInvariant: {
+      if (choice.tag === ScheduleTag.Default) return undefined;
+      const options = enabledUnits(state, batch, idleScopes());
+      if (options.length === 0) return undefined;
+      // Lean's `pick` returns a `Nat`; a TypeScript pick outside it would index no option and fall back unseen.
+      const picked = choice.pick(options.length, round);
+      if (!Number.isSafeInteger(picked) || picked < 0) throw new RangeError(`a closure schedule picked ${String(picked)}, no natural number`);
+      return options[picked % options.length];
+    }
+  }
+  return assertNever(branches);
 }

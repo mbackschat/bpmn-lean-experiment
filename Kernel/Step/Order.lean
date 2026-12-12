@@ -296,10 +296,11 @@ under the default schedule, under `declarationDepthFirst`, and once nothing befo
 the closure's remaining fuel, which no two of its units share; `idleScopes` the idle checks (`Step.idleChecks`). -/
 def chosenUnit (branches : BranchSchedule) (schedule : Schedule) (round : Nat) (batch : Option UnitKey) (state : State)
     (idleScopes : List ScopeOccurrence) : Option Enabled :=
-  match schedule, branches with
-  | .choose pick, .orderInvariant =>
+  match branches, schedule with
+  | .declarationDepthFirst, _ => none
+  | .orderInvariant, .default => none
+  | .orderInvariant, .choose pick =>
     let options := enabledUnits state batch idleScopes
     if options.isEmpty then none else options[pick options.length round % options.length]?
-  | _, _ => none
 
 end Kernel.Step

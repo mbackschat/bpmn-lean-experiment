@@ -618,10 +618,13 @@ none, whose completion may end its scope, unless an `asyncAfter` marks it, which
 refuses, as an external task holds a scope. A single flow orders nothing. A forward-compatible restriction until an effect result carries its resumption's class; under `orderInvariant`
 no order is claimed. -/
 def externalOutflows (options : ProfileOptions) (envelope : Envelope) (work : ServiceWork) : Option String :=
-  if options.branchSchedule == .declarationDepthFirst && work.declared.any (·.family == .externalTask) &&
-      (envelope.outgoing.length > 1 || (envelope.outgoing.isEmpty && !envelope.asyncAfter)) then
-    some "work.service.externalOutflows"
-  else none
+  match options.branchSchedule with
+  | .orderInvariant => none
+  | .declarationDepthFirst =>
+    if work.declared.any (·.family == .externalTask) &&
+        (envelope.outgoing.length > 1 || (envelope.outgoing.isEmpty && !envelope.asyncAfter)) then
+      some "work.service.externalOutflows"
+    else none
 
 /-- A looping Call's input Data Associations: the reader reads the loop's item association as the Call's own input from
 the `inputDataItem`, while each instance holds the item under the Data Input that association feeds (BPMN 2.0.2
