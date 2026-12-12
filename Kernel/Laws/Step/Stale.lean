@@ -126,6 +126,11 @@ theorem perform_stale {work : SignalWork} {state : State} (refused : stale state
     work.perform state = .error (.unsupported "interrupted-before-wait") := by
   simp [SignalWork.perform, refused]
 
+/-- Work that is neither stale nor names a target that is gone runs. -/
+theorem perform_run {work : SignalWork} {state : State} (fresh : stale state work = false) (present : gone state work = none) :
+    work.perform state = work.run state := by
+  simp [SignalWork.perform, fresh, present]
+
 /-- Work naming a key below a removed scope occurrence that its standing parent counted fails the input as stale
 (`scopeIssued_below_removed`). -/
 theorem stale_below_removed {work : SignalWork} {state : State} {outer rest : List ScopeSegment} {segment : ScopeSegment}
@@ -221,6 +226,16 @@ theorem occurrence_of_fresh {state : State} {work : SignalWork} {id : Occurrence
       exact .inr ⟨id, named, by simp [occurrenceIssued_of_issued issued, found]⟩
     simp [refused] at fresh
   | some occurrence => exact ⟨occurrence, rfl⟩
+
+theorem occurrence_of_present {state : State} {work : SignalWork} {id : OccurrenceId}
+    (present : gone state work = none) (named : id ∈ work.acts) : ∃ occurrence, state.occurrence? id = some occurrence := by
+  cases found : state.occurrence? id with
+  | some occurrence => exact ⟨occurrence, rfl⟩
+  | none =>
+    have actsGone : work.acts.any (fun id => (state.occurrence? id).isNone) = true :=
+      List.any_eq_true.mpr ⟨id, named, by simp [found]⟩
+    unfold gone at present
+    split at present <;> simp_all
 
 theorem scope_of_present {state : State} {work : SignalWork} {scope : ScopeOccurrenceId}
     (present : gone state work = none) (named : scope ∈ work.requires) : ScopeStands state scope := by

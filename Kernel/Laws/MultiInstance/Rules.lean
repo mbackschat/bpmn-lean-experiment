@@ -165,9 +165,11 @@ An instance's begin waits in a queue from its body's entry or from its predecess
 reaches it, so whether instances number in item order depends on the order of the begins still queued. A committed
 running state queues nothing, so these are inductive strengthening (root decision, 2026-11-14). -/
 
-/-- The queued begin `request` begins the instance in slot `index` of `run`. -/
+/-- The queued begin `request` begins a fresh instance in slot `index` of `run`: a release names the instance staged
+there (R-01), numbered at generation, so its begin takes no place in the slot order. -/
 def QueuedFor (run : MultiInstanceRun) (index : Nat) (request : BeginRequest) : Prop :=
-  request.continuation = .multiInstance run.occurrence ∧ run.instances[index]? = some (.active request.scope)
+  request.continuation = .multiInstance run.occurrence ∧ run.instances[index]? = some (.active request.scope) ∧
+    request.reserved = none
 
 /-- The order of the begins of `run` still queued (DC4, root decision 2026-11-19), which reads no run log: the
 Multi-Instance feature queues a body's begins in one micro-step, as one batch (`deferBegins` is the one queuer of deferred
@@ -203,24 +205,31 @@ structure BeginsOrdered (s : State) (run : MultiInstanceRun) : Prop where
 /-- What the instances' begins still queued need for the numbering: every body's element loops; an occurrence
 continuing into a body in one of its active instances' scope occurrences is an occurrence of the body's element under the element role
 (`continued`), stated only there, since an arrival or a re-entry opens its slots in scope occurrences no occurrence lies
-in yet and so needs no fact of occurrences elsewhere; a queued instance begin targets an active slot of its body,
-while that slot's scope occurrence stands, with the body's element and no reservation (`targets`); no queued begin into
-an instance's scope occurrence begins a reservation of the body's element under the element role, and every reservation
-continues by its flows (`reserved`, `reservations`), and no reservation still to be made names a looping element, as a
-boundary's or an Event's never does under `IdsUnique` (`occurs`); each body's queued begins are in slot order
-(`ordered`), and begins are deferred only under `declarationDepthFirst` (`deferred`); and every instance that has begun
-lies in a slot below every one still queued (`above`). -/
+in yet and so needs no fact of occurrences elsewhere; a queued fresh instance begin targets an active slot of its body,
+while that slot's scope occurrence stands, with the body's element (`targets`); a queued release (R-01) names an
+instance numbered at generation, which lies in the scope occurrence it begins in and continues as it does
+(`released`); no queued begin into an instance's scope occurrence begins a
+reservation of the body's element under the element role other than a staged instance it continues as, and every reservation continues
+by its flows or into a body (`reserved`, `reservations`), and no reservation still to be made names a looping element,
+as a boundary's or an Event's never does under `IdsUnique` (`occurs`); each body's queued begins are in slot order
+(`ordered`), and begins are deferred only under `declarationDepthFirst` (`deferred`); and every instance, begun or
+staged, lies in a slot below every unreserved one still queued (`above`). -/
 structure BeginsQueued (program : Program) (s : State) : Prop where
   looped : ∀ run ∈ s.slots.multiInstances, ∃ loop, LoopOf program run.element loop
   continued : ∀ run ∈ s.slots.multiInstances, ∀ o ∈ s.occurrences, o.continuation = .multiInstance run.occurrence →
     Iteration.active o.scope ∈ run.instances → o.element = run.element ∧ o.role = .element
-  targets : ∀ request, Laws.State.Queued s request → ∀ body, request.continuation = .multiInstance body →
-    request.scope ∈ Laws.State.scopeIds s → ∃ run ∈ s.slots.multiInstances, run.occurrence = body ∧
-      request.element = run.element ∧ request.reserved = none ∧ Iteration.active request.scope ∈ run.instances
+  targets : ∀ request, Laws.State.Queued s request → request.reserved = none → ∀ body,
+    request.continuation = .multiInstance body → request.scope ∈ Laws.State.scopeIds s →
+    ∃ run ∈ s.slots.multiInstances, run.occurrence = body ∧ request.element = run.element ∧
+      Iteration.active request.scope ∈ run.instances
+  released : ∀ request, Laws.State.Queued s request → ∀ id, request.reserved = some id → ∀ body,
+    request.continuation = .multiInstance body → ∀ o ∈ s.occurrences, o.id = id →
+      o.scope = request.scope ∧ request.continuation = o.continuation
   reserved : ∀ request, Laws.State.Queued s request → ∀ run ∈ s.slots.multiInstances,
     Iteration.active request.scope ∈ run.instances → ∀ id, request.reserved = some id → ∀ o ∈ s.occurrences,
-      o.id = id → o.element = run.element → o.role = .element → False
-  reservations : ∀ o ∈ s.occurrences, o.begun = false → o.continuation = .flow
+      o.id = id → o.element = run.element → o.role = .element → o.begun = false →
+      Laws.State.StagedInstance o ∧ request.continuation = o.continuation
+  reservations : ∀ o ∈ s.occurrences, o.begun = false → o.continuation = .flow ∨ ∃ body, o.continuation = .multiInstance body
   occurs : ∀ element, OccurPending s element → ∀ loop, ¬ LoopOf program element loop
   ordered : ∀ run ∈ s.slots.multiInstances, BeginsOrdered s run
   deferred : program.options.branchSchedule = .orderInvariant → ∀ request, Token.begin request ∉ Laws.State.allQueuedTokens s
@@ -234,7 +243,9 @@ a lower activation after a higher one (`BeginsInOrder`). It is inductive strengt
 established because every reservation names a `Laws.IL.Reservable` element or a boundary's identifier
 (`Laws.IL.BoundaryOf`), which `IdsUnique` keeps apart from looping elements (root decision, 2026-11-14). -/
 def UnbegunUnlooped (program : Program) (s : State) : Prop :=
-  ∀ o ∈ s.occurrences, o.begun = false → o.role = .element → ∀ loop, ¬ LoopOf program o.element loop
+  ∀ o ∈ s.occurrences, o.begun = false → o.role = .element →
+    (Laws.State.StagedInstance o ∧ program.stagesInstances o.element = true) ∨
+      ∀ loop, ¬ LoopOf program o.element loop
 
 /-- Under `MultiInstanceCounters.cibLocals` each instance's scope occurrence is entered holding `loopCounter`, its
 zero-based index (CIB-INT-0018, `MultiInstanceActivityBehavior:76-78`): every active slot of `after` whose scope

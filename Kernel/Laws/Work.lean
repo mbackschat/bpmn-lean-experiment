@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Feature.Work
 public import Kernel.Laws.Flow.Sources
+import Kernel.Laws.State.Crossing
 import Kernel.Laws.IL.Types.Work
 import Kernel.Laws.Step.Elements
 import Kernel.Laws.State.Called
@@ -171,6 +172,7 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
   write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule))
   /-- The completion of the occurrence an open item of an element the program declares no start Event waits for. -/
   complete : ∀ state item leave writes rule, inv state → item ∈ itemList state.openItems →
+    (item.kind.view.userTask.isSome = true ∨ item.kind.view.channel.isSome = true ∨ item.kind.view.effect.isSome = true) →
     (program.element? item.element).bind (·.start?) = none → (∀ selected, leave = .flows selected → selected = []) →
     inv (state.signal (.complete item.id.occurrence leave writes rule))
   /-- The completion of the occurrence that owns a scope occurrence. -/
@@ -185,11 +187,18 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
       { element := item.element, scope := item.scope, thrower := item.id.occurrence, host := some item.id.occurrence,
         patch := patch, activation := owner.activation }))
   cancel : ∀ state, inv state → inv (state.signal (.endInstance .cancelled none))
-  /-- What the open item under `id` waits for replaced (`State.rekindItem`), only for an item that waits for an effect or
-  an incident. -/
-  rekind : ∀ (state : State) (id : ItemKey) (kind : OpenKind), inv state → (∀ item ∈ itemList state.openItems, item.id = id →
+  /-- What the open item under `id` waits for replaced (`State.rekindItem`) by an effect, only for an item that waits for
+  an effect or an incident. Each rekind and opener field is stated over one kind's payload (opener reshape P, owner
+  2026-12-11), so a clause indexed by kind holds of what it opens by that kind alone (`Laws.State.Sited`). -/
+  rekindEffect : ∀ (state : State) (id : ItemKey) (detail : EffectDetail), inv state →
+    (∀ item ∈ itemList state.openItems, item.id = id →
       item.kind.view.effect.isSome = true ∨ item.kind.view.incident.isSome = true) →
-    inv (state.rekindItem id kind)
+    inv (state.rekindItem id (.effect detail))
+  /-- What the open item under `id` waits for replaced by an incident, as `rekindEffect`. -/
+  rekindIncident : ∀ (state : State) (id : ItemKey) (detail : IncidentDetail), inv state →
+    (∀ item ∈ itemList state.openItems, item.id = id →
+      item.kind.view.effect.isSome = true ∨ item.kind.view.incident.isSome = true) →
+    inv (state.rekindItem id (.incident detail))
   /-- An item that waits for an effect or an incident, or of an Activity, is no start Event's; open items differ in
   identity. -/
   workKind : ∀ state item, inv state → item ∈ itemList state.openItems →
@@ -218,11 +227,25 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
       (state.enterScope element occurrence.scope locals (some occurrence.id)).1.occurrences = state.occurrences ∧
       ∀ root ∈ (state.enterScope element occurrence.scope locals (some occurrence.id)).1.scopes,
         root.calledInstance.isSome → root ∈ state.scopes
-  /-- An item for a begun occurrence of an element the program declares no start Event, numbered under its element's
-  counter. -/
-  openItem : ∀ state kind occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
-    (program.element? occurrence.element).bind (·.start?) = none → occurrence.role = .element →
-    inv (state.openItem kind occurrence) ∧ (state.openItem kind occurrence).occurrences = state.occurrences
+  /-- An Activity's User Task item for a begun occurrence that stands, of an element the program declares no start
+  Event, numbered under its element's counter; it keeps the occurrences. -/
+  openUserTask : ∀ state (detail : UserTaskDetail) occurrence, inv state → occurrence ∈ state.occurrences →
+    occurrence.begun = true → (program.element? occurrence.element).bind (·.start?) = none →
+    occurrence.role = .element → ((program.element? occurrence.element).bind (·.activity?)).isSome = true →
+    inv (state.openItem (.userTask detail) occurrence) ∧ (state.openItem (.userTask detail) occurrence).occurrences = state.occurrences
+  /-- An Activity's Message item, a Receive Task's, as `openUserTask`. -/
+  openMessage : ∀ state (detail : MessageWaitDetail) occurrence, inv state → occurrence ∈ state.occurrences →
+    occurrence.begun = true → (program.element? occurrence.element).bind (·.start?) = none →
+    occurrence.role = .element → ((program.element? occurrence.element).bind (·.activity?)).isSome = true →
+    inv (state.openItem (.message detail) occurrence) ∧ (state.openItem (.message detail) occurrence).occurrences = state.occurrences
+  /-- An Activity's effect item, as `openUserTask`. -/
+  openEffect : ∀ state (detail : EffectDetail) occurrence, inv state → occurrence ∈ state.occurrences →
+    occurrence.begun = true → (program.element? occurrence.element).bind (·.start?) = none →
+    occurrence.role = .element → ((program.element? occurrence.element).bind (·.activity?)).isSome = true →
+    inv (state.openItem (.effect detail) occurrence) ∧ (state.openItem (.effect detail) occurrence).occurrences = state.occurrences
+  /-- The job a begun occurrence's crossed `asyncBefore` numbers on its element's job counter (`State.crossJob`). -/
+  crossJob : ∀ state (occurrence : Occurrence), inv state → occurrence ∈ state.occurrences →
+    inv (state.crossJob program occurrence)
   arm : ∀ state occurrence element, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     element = occurrence.element → inv (state.signal (.arm occurrence.id element occurrence.scope))
   /-- A begun Call's called root, entered below its scope occurrence under the instance's program, for a Call of an
@@ -242,27 +265,29 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
     Laws.Flow.CalledAnchor program state element scope →
     inv (state.signal (.begin { element, scope }))
 
-/-- `State.rekindItem` replaces only what an open item that waits for an effect or an incident waits for. -/
-theorem rekindItem_keeps {inv : State → Prop} (ops : WorkOps program inv) {state : State} (holds : inv state)
+/-- The only open item under an effect's or an incident's item's key waits for an effect or an incident, what
+`rekindEffect` and `rekindIncident` replace. -/
+theorem rekindItem_only {inv : State → Prop} (ops : WorkOps program inv) {state : State} (holds : inv state)
     {item : OpenItem} (member : item ∈ itemList state.openItems)
-    (waits : item.kind.view.effect.isSome = true ∨ item.kind.view.incident.isSome = true)
-    (kind : OpenKind) : inv (state.rekindItem item.id kind) :=
-  ops.rekind state _ kind holds fun other inside same => by
-    rw [ops.distinct state holds other inside item member same]
-    exact waits
+    (waits : item.kind.view.effect.isSome = true ∨ item.kind.view.incident.isSome = true) :
+    ∀ other ∈ itemList state.openItems, other.id = item.id →
+      other.kind.view.effect.isSome = true ∨ other.kind.view.incident.isSome = true := fun other inside same => by
+  rw [ops.distinct state holds other inside item member same]
+  exact waits
 
 /-- A completion of the item's occurrence after a write. -/
 theorem installed_keeps {inv : State → Prop} (ops : WorkOps program inv) {state : State} {item : OpenItem}
-    (holds : inv state) (member : item ∈ itemList state.openItems) (unstarted : (program.element? item.element).bind (·.start?) = none)
-    (scope : ScopeOccurrenceId) (values writes : List (String × Value)) (rule : WriteRule) (leave : Leave)
+    (holds : inv state) (member : item ∈ itemList state.openItems)
+    (kind : item.kind.view.userTask.isSome = true ∨ item.kind.view.channel.isSome = true ∨ item.kind.view.effect.isSome = true)
+    (unstarted : (program.element? item.element).bind (·.start?) = none) (scope : ScopeOccurrenceId) (values writes : List (String × Value)) (rule : WriteRule) (leave : Leave)
     (completion : WriteRule) (unnamed : ∀ selected, leave = .flows selected → selected = []) :
     inv ((state.signal (.write scope values rule)).signal (.complete item.id.occurrence leave writes completion)) :=
-  ops.complete _ _ _ _ _ (ops.write _ _ _ _ holds) (Laws.State.items_same member (ops.queued _ _).symm) unstarted unnamed
+  ops.complete _ _ _ _ _ (ops.write _ _ _ _ holds) (Laws.State.items_same member (ops.queued _ _).symm) kind unstarted unnamed
 
 /-- `Hooks.completeUserTask` keeps `inv` for an open item. -/
 theorem completeUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {header : Header}
     {payload : ActivityPayload} {item : OpenItem} {values : List (String × Value)} {state after : State}
-    (holds : inv state) (member : item ∈ itemList state.openItems)
+    (holds : inv state) (member : item ∈ itemList state.openItems) (task : item.kind.view.userTask.isSome = true)
     (activity : (program.element? item.element).bind (·.activity?) = some (header, payload))
     (ran : Feature.Work.completeUserTask ctx header payload item values state = .ok after) : inv after := by
   have unstarted := ops.activity _ _ _ activity
@@ -271,8 +296,8 @@ theorem completeUserTask_keeps {inv : State → Prop} (ops : WorkOps program inv
   repeat' split at ran
   all_goals cases ran
   all_goals first
-    | exact installed_keeps ops holds member unstarted _ _ _ _ _ _ fun _ same => by cases same
-    | exact ops.complete _ _ _ _ _ holds member unstarted fun _ same => by cases same
+    | exact installed_keeps ops holds member (.inl task) unstarted _ _ _ _ _ _ fun _ same => by cases same
+    | exact ops.complete _ _ _ _ _ holds member (.inl task) unstarted fun _ same => by cases same
 
 /-- `Hooks.effectResult` keeps `inv` for an open item. -/
 theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
@@ -285,10 +310,11 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
   repeat' split at ran
   all_goals cases ran
   all_goals first
-    | exact installed_keeps ops holds member unstarted _ _ _ _ _ _ fun _ same => by cases same
-    | exact ops.complete _ _ _ _ _ holds member unstarted fun _ same => by cases same
+    | exact installed_keeps ops holds member (.inr (.inr effect)) unstarted _ _ _ _ _ _ fun _ same => by cases same
+    | exact ops.complete _ _ _ _ _ holds member (.inr (.inr effect)) unstarted fun _ same => by cases same
     | exact ops.raise _ _ _ _ _ _ holds member effect (by assumption)
-    | exact rekindItem_keeps ops holds member (.inl effect) _
+    | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))
+    | exact ops.rekindIncident _ _ _ holds (rekindItem_only ops holds member (.inl effect))
 
 /-- `Hooks.retryIncident` keeps `inv`. -/
 theorem retryIncident_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
@@ -298,7 +324,7 @@ theorem retryIncident_keeps {inv : State → Prop} (ops : WorkOps program inv) {
   unfold Feature.Work.retryIncident at ran
   split at ran
   cases ran
-  exact rekindItem_keeps ops holds member (.inr (by rw [waits]; rfl)) _
+  exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inr (by rw [waits]; rfl)))
 
 /-- `Hooks.cancelIncidentProcess` keeps `inv`. -/
 theorem cancelIncidentProcess_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {state after : State}
@@ -337,7 +363,8 @@ theorem triggerActivity_keeps {inv : State → Prop} (ops : WorkOps program inv)
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran
-  all_goals exact ops.complete _ _ _ _ _ holds member (ops.activity _ _ _ activity) fun _ same => by cases same
+  all_goals exact (ops.complete _ _ _ _ _ holds member (.inr (.inl (by simp_all))) (ops.activity _ _ _ activity)
+    fun _ same => by cases same)
 
 /-- `Hooks.completeCall` keeps `inv`: a called instance's end completes the Call that owns its root. -/
 theorem completeCall_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {header : Header}
@@ -369,17 +396,39 @@ theorem enterLocal_keeps {inv : State → Prop} (ops : WorkOps program inv) {hea
   · obtain ⟨entered, same, called⟩ := ops.enter state header.id inputs occurrence holds member begun named
     exact ⟨entered, same ▸ member, called⟩
 
-/-- Opening a begun occurrence's work item, arming its boundaries or not, keeps `inv`. -/
+/-- Opening a begun occurrence's work item, which its kind's field keeps (`opens`), arming its boundaries or not, keeps
+`inv`. -/
 theorem openWork_keeps {inv : State → Prop} (ops : WorkOps program inv) {kind : OpenKind} {header : Header}
-    {payload : ActivityPayload} {occurrence : Occurrence} {state : State} (holds : inv state)
+    {payload : ActivityPayload} {occurrence : Occurrence} {state : State}
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (unstarted : (program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
+    (opens : inv (state.openItem kind occurrence) ∧ (state.openItem kind occurrence).occurrences = state.occurrences)
     (named : header.id = occurrence.element) : inv (Feature.Work.openWork kind header payload occurrence state) := by
-  obtain ⟨opened, same⟩ := ops.openItem state kind occurrence holds member begun unstarted role
+  obtain ⟨opened, same⟩ := opens
   unfold Feature.Work.openWork
   split
   · exact opened
   · exact ops.arm _ _ _ opened (same ▸ member) begun named
+
+/-- The job a crossing numbers changes only the issue table, so it keeps the occurrences. -/
+theorem crossJob_occurrences (program : Program) (state : State) (occurrence : Occurrence) :
+    (state.crossJob program occurrence).occurrences = state.occurrences := by
+  rw [Laws.State.crossJob_eq]
+  split
+  · rw [Laws.State.activate_eq, Laws.State.issue_eq]
+  · rfl
+
+/-- An effect host's effect, opened past the job its crossed `asyncBefore` numbers (`State.crossJob`), keeps `inv`. -/
+theorem crossedEffect_keeps {inv : State → Prop} {ctx : Ctx} (ops : WorkOps ctx.program inv) {header : Header}
+    {payload : ActivityPayload} {occurrence : Occurrence} {state : State} (holds : inv state)
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
+    (unstarted : (ctx.program.element? occurrence.element).bind (·.start?) = none) (role : occurrence.role = .element)
+    (isActivity : ((ctx.program.element? occurrence.element).bind (·.activity?)).isSome = true)
+    (named : header.id = occurrence.element) (detail : EffectDetail) :
+    inv (Feature.Work.openWork (.effect detail) header payload occurrence (state.crossJob ctx.program occurrence)) := by
+  have kept : occurrence ∈ (state.crossJob ctx.program occurrence).occurrences := by
+    rw [crossJob_occurrences]; exact member
+  exact openWork_keeps ops kept begun
+    (ops.openEffect _ _ _ (ops.crossJob state occurrence holds member) kept begun unstarted role isActivity) named
 
 /-- A decision task's result write and completion keep `inv`. -/
 theorem evaluateDecision_keeps {inv : State → Prop} (ops : WorkOps program inv) {hooks : Feature.Work.WorkHooks} {ctx : Ctx}
@@ -497,6 +546,7 @@ theorem arriveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
     (unowned : ∀ scope ∈ state.scopes, scope.occurrence ≠ some occurrence.id) (named : header.id = occurrence.element)
     (activity : (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload))
     (ran : Feature.Work.arriveActivity hooks ctx header payload occurrence state = .ok after) : inv after := by
+  have isActivity : ((ctx.program.element? occurrence.element).bind (·.activity?)).isSome = true := by rw [activity]; rfl
   unfold Feature.Work.arriveActivity at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
@@ -505,13 +555,50 @@ theorem arriveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
     | (cases ran; exact ops.hold _ _ holds member)
     | (cases ran; exact ops.completeBegun _ _ _ _ _ (enterLocal_keeps ops holds member begun named).1
         (enterLocal_keeps ops holds member begun named).2.1 begun fun _ same => by cases same)
-    | (cases ran; exact openWork_keeps ops (enterLocal_keeps ops holds member begun named).1
-        (enterLocal_keeps ops holds member begun named).2.1 begun unstarted role named)
+    | (cases ran; exact openWork_keeps ops (enterLocal_keeps ops holds member begun named).2.1 begun
+        (ops.openUserTask _ _ _ (enterLocal_keeps ops holds member begun named).1
+          (enterLocal_keeps ops holds member begun named).2.1 begun unstarted role isActivity) named)
+    | (cases ran; exact openWork_keeps ops (enterLocal_keeps ops holds member begun named).2.1 begun
+        (ops.openMessage _ _ _ (enterLocal_keeps ops holds member begun named).1
+          (enterLocal_keeps ops holds member begun named).2.1 begun unstarted role isActivity) named)
+    | (cases ran; exact crossedEffect_keeps ops (enterLocal_keeps ops holds member begun named).1
+        (enterLocal_keeps ops holds member begun named).2.1 begun unstarted role isActivity named _)
     | exact evaluateDecision_keeps ops (enterLocal_keeps ops holds member begun named).1
         (enterLocal_keeps ops holds member begun named).2.1 begun ran
     | exact invoke_keeps ops holds member (enterLocal_keeps ops holds member begun named).1
         (enterLocal_keeps ops holds member begun named).2.1 begun role (by rw [activity]; rfl)
         (fun root inside _ => unowned root ((enterLocal_keeps ops holds member begun named).2.2 root inside ‹_›)) named ran
+
+/-! ## A Receive Task's delivery
+
+A delivery `Step.fireItem` hands an Activity's item fits it (`Laws.State.FiredFits`, `Laws.Subscriptions.delivered_fits`),
+so `triggerActivity` finds its channel: `activity-message-without-message` is unreachable from a well-formed state; the
+code keeps the check. -/
+
+/-- A Message's delivery on an Activity's item that waits for a Message checks its channel, correlation and payload. -/
+theorem triggerActivity_message {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header : Header} {payload : ActivityPayload}
+    {item : OpenItem} {state : State} {delivery : DeliveryInput} {channel : MessageChannel}
+    (waits : item.kind.view.channel = some channel) :
+    Feature.Work.triggerActivity hooks ctx header payload item (.message delivery) state =
+      (if delivery.payload.any (!inValueDomain ctx.program.options.bounds ·) then .error (.rejected "value-outside-domain")
+      else if delivery.trigger.channel? != some channel then .error (.rejected "message-channel-mismatch")
+      else do
+        let accepted ← match ctx.program.options.messageCorrelation with
+          | .modeledKey =>
+            if delivery.correlation.isEmpty then .ok true else .error (.unsupported "profile-message-correlation-api-criteria")
+          | .apiCriteria => hooks.criteriaHold state (state.ownScope item.id.occurrence item.scope) delivery.correlation
+        if !accepted then .error (.rejected "message-correlation-mismatch")
+        else do
+          let mapped ← match item.kind.view.payload, delivery.payload with
+            | true, some value => hooks.payloadBindings ctx state.logicalTimeMs payload.envelope.outputs value
+            | true, none => .error (.rejected "message-payload-required")
+            | false, some _ => .error (.rejected "message-payload-not-accepted")
+            | false, none => .ok []
+          admitValues ctx.program.options.bounds (delivery.variables.map (·.2))
+          .ok (state.signal (.complete item.id.occurrence .outgoing (mapped ++ delivery.variables) .outward))) := by
+  unfold Feature.Work.triggerActivity
+  simp only [waits]
+  rfl
 
 /-! ## Calls
 

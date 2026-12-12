@@ -3,13 +3,13 @@
  * which scope occurrence an open item or an occurrence keeps busy; how the token, owner and item indexes move; which
  * position of `State.reachIn` an open item or a scope occurrence is. Part of `state.ts`, which re-exports it.
  */
-import { compareStrings } from "../il/types.js";
+import { compareStrings, type ElementId } from "../il/types.js";
 import { countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
-import { compareItemKey, type ItemKey, type OpenItem, type OpenItems } from "./items.js";
-import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./reach.js";
+import { compareItemKey, type ItemKey, type OpenItem, openItemAttachedTo, openItemCommittedFlow, openItemPassive, type OpenItems } from "./items.js";
+import { reachKey, type ReachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./reach.js";
 import {
   compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Occurrence, type OccurrenceId,
-  rootScope, type ScopeMap,
+  occurrenceIdParts, rootScope, type ScopeMap,
   type ScopeOccurrence, type ScopeOccurrenceId, type UnitKey, scopeOccurrenceParent,
 } from "./occurrence.js";
 
@@ -173,11 +173,11 @@ export function itemIndexesMoved(
   indexes: { readonly attached: AttachedIndex; readonly elements: ElementIndex; readonly reachIn: ReachIndex }, key: ItemKey, old: OpenItem | undefined,
   item: OpenItem | undefined,
 ): { attached: AttachedIndex; elements: ElementIndex; reachIn: ReachIndex } {
-  const attached = itemsDrop(indexes.attached, key, old?.attachedTo ?? null, compareOccurrenceId);
+  const attached = itemsDrop(indexes.attached, key, old === undefined ? null : openItemAttachedTo(old), compareOccurrenceId);
   const elements = itemsDrop(indexes.elements, key, old === undefined ? null : itemByElement(old), compareStrings);
   const reachIn = reachUnmark(reachMark(indexes.reachIn, openItemReach(item)), openItemReach(old));
   return item === undefined ? { attached, elements, reachIn } : {
-    attached: itemsPut(attached, key, item.attachedTo, compareOccurrenceId), elements: itemsPut(elements, key, itemByElement(item), compareStrings), reachIn,
+    attached: itemsPut(attached, key, openItemAttachedTo(item), compareOccurrenceId), elements: itemsPut(elements, key, itemByElement(item), compareStrings), reachIn,
   };
 }
 
@@ -224,14 +224,14 @@ export function itemIndexesCut(
   indexes: { readonly attached: AttachedIndex; readonly elements: ElementIndex }, items: readonly OpenItem[],
 ): { attached: AttachedIndex; elements: ElementIndex } {
   return {
-    attached: items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), indexes.attached),
+    attached: items.reduce((index, item) => itemsDrop(index, item.id, openItemAttachedTo(item), compareOccurrenceId), indexes.attached),
     elements: items.reduce((index, item) => itemsDrop(index, item.id, itemByElement(item), compareStrings), indexes.elements),
   };
 }
 
 /** Lean's `OpenItem.busy`: the scope occurrence an open item keeps busy, none for a passive one. */
 export function openItemBusy(item: OpenItem): ScopeOccurrenceId[] {
-  return item.passive ? [] : [item.scope];
+  return openItemPassive(item) ? [] : [item.scope];
 }
 
 /** Lean's `Occurrence.busy`: the scope occurrence an occurrence keeps busy once begun. */
@@ -239,9 +239,31 @@ export function occurrenceBusy(occurrence: Occurrence): ScopeOccurrenceId[] {
   return occurrence.begun ? [occurrence.scope] : [];
 }
 
-/** Lean's `OpenItem.elementReach`: a non-passive open item is a position of its element in its scope occurrence. */
+/**
+ * Lean's `OpenItem.positionElement`: where an open item stands as a position: an attached item, a boundary's or an
+ * Event-Based Gateway arm's subscription, at its host's element, as CIB keeps a boundary's subscription on an event-scope
+ * execution no join reads and an arm's on the gateway's execution (R-36); any other at its own element. So the one item
+ * at a boundary's key is the boundary's `finish` job (`positionFlows`), an `after` job standing on its flow (`openItemReachKey`).
+ */
+export function openItemPositionElement(item: OpenItem): ElementId {
+  const host = openItemAttachedTo(item);
+  return host === null ? item.element : occurrenceIdParts(host).element;
+}
+
+/**
+ * Lean's `OpenItem.reachKey`: the key an open item stands under as a position: an `after` job's flow, read off its kind, which its token is
+ * committed to, as a queued token's and a suspended completion's selected flows are (BPMN 2.0.2 Table 13.3; CIB within the
+ * creating command, `InclusiveGatewayActivityBehavior.java:132-135`; after a reload CIB starts from the element, D10's
+ * CIB-DEV candidate); any other item at its position element (`openItemPositionElement`).
+ */
+export function openItemReachKey(item: OpenItem): ReachKey {
+  const flow = openItemCommittedFlow(item);
+  return flow !== null ? reachKey(ReachKeyTag.Flow, flow) : reachKey(ReachKeyTag.Element, openItemPositionElement(item));
+}
+
+/** Lean's `OpenItem.elementReach`: a non-passive open item is a position in its scope occurrence under its key (`openItemReachKey`). */
 export function openItemReach(item: OpenItem | undefined): ReachEntry[] {
-  return item === undefined || item.passive ? [] : [[item.scope, reachKey(ReachKeyTag.Element, item.element)]];
+  return item === undefined || openItemPassive(item) ? [] : [[item.scope, openItemReachKey(item)]];
 }
 
 /** Lean's `ScopeOccurrence.elementReach`: a child scope occurrence with an element is a position of that element in its parent. */

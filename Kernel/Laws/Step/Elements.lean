@@ -22,6 +22,17 @@ theorem start?_header {element : Element} {header : Header} {payload : StartPayl
   cases element <;> simp_all [Laws.IL.start?_start, Laws.IL.header_start, Laws.IL.start?_activity,
     Laws.IL.start?_event, Laws.IL.start?_scope, Laws.IL.start?_gateway]
 
+/-- An element whose Event view is `(header, payload)` carries no envelope, stands each of its marks as a job, and is
+begun without a flow exactly where none arrives (`Laws.IL.marks_event`). -/
+theorem marks_of_event {element : Element} {header : Header} {payload : EventPayload}
+    (evented : element.event? = some (header, payload)) :
+    element.envelope? = none ∧ element.jobBefore = payload.envelope.asyncBefore ∧
+      element.jobAfter = payload.envelope.asyncAfter ∧ element.beginsImplicitly = element.incoming.isEmpty := by
+  cases element <;> simp only [Laws.IL.event?_event, Laws.IL.event?_activity, Laws.IL.event?_scope,
+    Laws.IL.event?_gateway, Laws.IL.event?_start, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at evented
+  obtain ⟨rfl, rfl⟩ := evented
+  exact Laws.IL.marks_event _ _
+
 /-- A Scope's header is its element's. -/
 theorem scope?_header {element : Element} {header : Header} {payload : ScopePayload}
     (typed : element.scope? = some (header, payload)) : element.header = header := by

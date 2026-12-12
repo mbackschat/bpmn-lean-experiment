@@ -438,7 +438,7 @@ theorem instanceItem?_of {state : State} {issue : Issue} {slot : ActivationSlot}
     (own : ∀ j, record.instances[j]? = some (.active o.scope) → j = k) :
     instanceItem? state (issue, slot) = some (body, k) := by
   unfold instanceItem?
-  simp only [role, found, Option.bind_some, on, Continuation.body?, run]
+  simp only [role, found, Option.bind_some, on, Continuation.body?_multiInstance, run]
   rw [findIdx?_of at_ (by simp) fun j y held hit => ?_]
   · rfl
   · cases y with
@@ -984,17 +984,10 @@ theorem compact_issuersNamed {start : State} {log : RunLog} {s t : State} (ran :
     exact apart rfl
 
 
-/-- `Continuation.body?`'s equations, for modules that cannot open `Kernel.Step.Commit`'s bodies. -/
-@[simp] theorem _root_.Kernel.Continuation.body?_flow : Continuation.flow.body? = none := by
-  simp only [Continuation.body?]
-
-@[simp] theorem _root_.Kernel.Continuation.body?_multiInstance (body : OccurrenceId) :
-    (Continuation.multiInstance body).body? = some body := by
-  simp only [Continuation.body?]
-
-@[simp] theorem _root_.Kernel.Continuation.body?_compensation (run : ScopeOccurrenceId) :
-    (Continuation.compensation run).body? = none := by
-  simp only [Continuation.body?]
+/-- A continuation names a body exactly when it continues into one. -/
+theorem _root_.Kernel.Continuation.body?_isSome {continuation : Continuation} :
+    continuation.body?.isSome = true ↔ ∃ body, continuation = .multiInstance body := by
+  cases continuation <;> simp
 
 /-- `Continuation.rekey`'s equations, for the commit's clause laws over occurrences' continuations. -/
 @[simp] theorem _root_.Kernel.Continuation.rekey_flow (occurrence : OccurrenceId → OccurrenceId)

@@ -201,6 +201,17 @@ structure Catch where
   rank : Nat
   writes : List (String × Value) := []
 
+/-- The order a leave takes its flows in (CIB-EXT-0027, CIB-OP-0016): `declared`, as CIB takes them while a process
+start, an element entry or a flow take of the innermost command runs beneath the take; `lastFirst`, as CIB takes them
+when none does, because command code resumed a wait and its leave runs at the command's top
+(`PvmAtomicOperationTransitionDestroyScope.java:128-134`, `CommandInvocationContext.java:93-136`); `undecided` where the
+kernel cannot tell the two apart, which `Feature.Flow` refuses for a leave of two or more takes. `Ctx.takeOrder` answers
+it; only `Feature.Flow` reads it. -/
+inductive TakeOrder where
+  | declared
+  | lastFirst
+  | undecided
+
 /-- What every hook may read: the program, the evaluator the profile selects, and the cross-owner queries. A
 feature that needs to inspect a guarded type it does not own asks that type's owner through one of these queries,
 which `Step` fills from the `Hooks` field of the same name. -/
@@ -240,6 +251,11 @@ structure Ctx where
   its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
   parkedRuns : ParkedIndex := ∅
+  /-- `Step`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
+  only `Feature.Flow` reads. Fixed for the input's closure by `Step.step` from the input and the state the input found
+  (`Step.withTakeOrder`); `declared` by default, for a start and a cancellation, which CIB runs inside a loop, and as a
+  population evaluation or a publication takes no flow. -/
+  takeOrder : State → OccurrenceId → TakeOrder := fun _ _ => .declared
 
 /-- The issuer an effect or a thrown Signal's intent records (`EffectDetail.issuer`, `BroadcastIntent.issuer`): the
 running input's, or `none` when `behind` says its own unit runs past a transaction boundary (an `asyncBefore` on the
@@ -289,23 +305,27 @@ where
 job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
 def lowered (defaultRetries : Nat) (retries : Option Nat) : Nat := retries.getD defaultRetries - 1
 
-/-- The retry cycle of the job an item on `element` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
-`DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own, a
-Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads the
-profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics carry
-none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
-(`DefaultFailedJobParseListener.java:161-179`). `none` is CIB's standard strategy, also for a text outside the subset,
-which admission refuses (`job.retryCycle`). -/
-def retryCycleOf (program : Program) (element : ElementId) : Option Timer.RetryCycle :=
+/-- The retry cycle of the job `item` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
+`DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own;
+on a Multi-Instance element, an instance's on its loop characteristics and its body's on the element itself, as CIB
+sets the element's own cycle on `<id>#multiInstanceBody`, which carries the element's marks
+(`DefaultFailedJobParseListener.java:163-169`, `BpmnParse.java:2412-2426`); any other element's on itself. An item
+stands for an instance where its anchor numbers on the element's own counter (`ItemSite.role`), an instance's effect; a
+job's anchor numbers on the job counter, and a looping element stands only its body's jobs (`Element.jobBefore`,
+`Element.jobAfter`). An absent or empty text reads the profile's `defaultRetryCycle`. An Activity without an
+asynchronous mark, or an instance whose loop characteristics carry none, gets no cycle at all, not even the default, as
+CIB sets one only on an asynchronous activity (`DefaultFailedJobParseListener.java:161-179`). `none` is CIB's standard
+strategy, also for a text outside the subset, which admission refuses (`job.retryCycle`). -/
+def retryCycleOf (program : Program) (item : OpenItem) : Option Timer.RetryCycle :=
   -- `none`: CIB parses no cycle for the element.
-  let texts : Option (List String) := match program.boundary? element with
+  let texts : Option (List String) := match program.boundary? item.element with
     | some (_, boundary) => some boundary.envelope.retryCycles
-    | none => match program.element? element with
+    | none => match program.element? item.element with
       | none => some []
       | some found =>
         match found.envelope?, found.event?, found.gateway?, found.start? with
         | some envelope, _, _, _ =>
-          match envelope.multiInstance with
+          match envelope.multiInstance.filter fun _ => item.site.role.isElement with
           | some loop => if loop.asyncBefore || loop.asyncAfter then some loop.retryCycles else none
           | none => if envelope.asyncBefore || envelope.asyncAfter then some envelope.retryCycles else none
         | none, some (_, payload), _, _ => some payload.envelope.retryCycles
@@ -639,6 +659,9 @@ structure Hooks where
   completed : Ctx → Occurrence → State → Outcome := fun _ _ => refuse "completed"
   /-- Flow: leave through flows. -/
   outflow : Ctx → Occurrence → Leave → State → Outcome := fun _ _ _ => refuse "outflow"
+  /-- Flow: a token taken on `incoming` reached `element`, which stands its `asyncBefore` as a job
+  (`Element.jobBefore`), so the arrival opens that job in its scope occurrence instead of beginning the element. -/
+  standBefore : Ctx → ElementId → FlowId → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "standBefore"
   /-- MultiInstance: one instance of the body occurrence completed. -/
   instanceCompleted : Ctx → OccurrenceId → Occurrence → List (String × Value) → State → Outcome :=
     fun _ _ _ _ => refuse "instanceCompleted"

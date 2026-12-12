@@ -66,6 +66,35 @@ public class CibSevenOccurrenceNumberingTest {
     }
   }
 
+  /**
+   * Each instance of a parallel loop marked `asyncBefore` waits as its own job, and the schedule runs them as instances
+   * 3, 1, then 2. Each keeps its place in item order when its job runs (CIB-OP-0008), where begun activity instances
+   * appended in begin order would number the first one run 1.
+   */
+  @Test
+  public void numbersAStagedInstanceByItemOrderWhicheverJobRunsFirst() throws Exception {
+    var states = new HashMap<String, JsonNode>();
+    String command = null;
+    for (var observation :
+        trace("scenarios/open-rows/multi-instance-before-jobs/parallel-out-of-order.scenario.json")) {
+      switch (observation.get("kind").asText()) {
+        case "command" -> command = observation.get("commandId").asText();
+        case "state" -> states.put(command, observation);
+        default -> { }
+      }
+    }
+    assertEquals(List.of(1L, 2L, 3L), activations(states.get("s01-start"), "UserTask_Review"));
+    assertEquals(
+        List.of("instance", "instance", "instance"), details(states.get("s01-start"), "UserTask_Review", "phase"));
+    assertEquals(
+        List.of("job", "job", "userTask"),
+        details(states.get("s02-run-UserTask_Review-job-3"), "UserTask_Review", "kind"));
+    assertEquals(List.of(1L, 2L, 3L), activations(states.get("s02-run-UserTask_Review-job-3"), "UserTask_Review"));
+    assertEquals(
+        List.of("userTask", "job"), details(states.get("s04-run-UserTask_Review-job-1"), "UserTask_Review", "kind"));
+    assertEquals(List.of(2L), activations(states.get("s05-complete-UserTask_Review-1"), "UserTask_Review"));
+  }
+
   /** A cycle successor takes a fresh activation, the next the kernel reserves (CIB-OP draft, I6). */
   @Test
   public void numbersACycleSuccessorAsTheElementsNextActivation() throws Exception {
@@ -264,6 +293,14 @@ public class CibSevenOccurrenceNumberingTest {
     return waits(observation, elementId).stream()
         .map(wait -> wait.get("id").get("activation").asLong())
         .sorted()
+        .toList();
+  }
+
+  /** The detail field `field` of each wait of `elementId`, in activation order. */
+  private static List<String> details(JsonNode observation, String elementId, String field) {
+    return waits(observation, elementId).stream()
+        .sorted(Comparator.comparingLong(wait -> wait.get("id").get("activation").asLong()))
+        .map(wait -> wait.get("detail").get(field).asText())
         .toList();
   }
 

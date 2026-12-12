@@ -1,10 +1,10 @@
 /**
- * Hub census of the Lean kernel: the three inventories the kernel architecture's hub census asks for, and their delta
+ * Hub census of the Lean kernel: the four inventories the kernel architecture's hub census asks for, and their delta
  * against a base commit.
  *
  * Usage: `node scripts/hub-census.ts [--base <git-ref>] [--types <comma list>] [--root <dir>]`.
  *
- * Default mode prints three tab-separated sections, each under a `# <name>` line:
+ * Default mode prints four tab-separated sections, each under a `# <name>` line:
  *
  * - `types`: per kernel type, the declarations outside its defining file that match, destructure or unfold it (strict
  *   (i) sites, by files, by source group, with the owner family excluded), the broad counts that include the owner
@@ -13,8 +13,11 @@
  *   use it and the ones that close a case with it.
  * - `obligations`: per Laws or Proofs record with one field per hook, signal, mutator or step phase, the declarations
  *   that assign most of its fields.
+ * - `fan-in`: per producer (a constructor of `Signal` or a State primitive such as `openItem`), the Laws and Proofs
+ *   record fields whose type applies it, with the records and files holding them: a new fact keyed on the producer's
+ *   arguments costs one premise per such field.
  *
- * With `--base <ref>` the same three tables are built for the `Kernel/` tree at `<ref>` (read from git into memory,
+ * With `--base <ref>` the same four tables are built for the `Kernel/` tree at `<ref>` (read from git into memory,
  * nothing is written) and for the working tree, and only their differences print, ending in one summary line. A design
  * spike runs the delta against its base. `--types` restricts the types table, in both modes, to the listed full or
  * `Kernel.`-less names; `--root` names the checkout holding `Kernel/` (default: this repository).
@@ -635,6 +638,80 @@ function recordRows(m: Model): RecordRow[] {
   return rows.sort((a, b) => b.enumerators.length - a.enumerators.length || compareText(a.record, b.record));
 }
 
+export type FanInRow = Readonly<{ producer: string; fields: ReadonlyArray<string>; records: number; files: number }>;
+
+/** The State primitives that produce a fact a law field can restate; every constructor of `Signal` is a producer too. */
+const stateProducers = ["openItem", "openItemKey", "openSubscription", "rekindItem", "reserve", "beginOccurrence", "startReserved", "enterScope", "enterCalled", "park"];
+
+/** The arguments a constructor takes, counted from the binder groups of its `| name (a b : T) …` line. */
+function constructorArities(signal: TypeInfo | undefined): Map<string, number> {
+  const arities = new Map<string, number>();
+  for (const ctor of signal?.ctors ?? []) {
+    const line = new RegExp(String.raw`\|\s*${escapeRe(ctor)}\b((?:(?!\n\s*\|)[\s\S])*)`, "u").exec(signal?.decl.text ?? "")?.[1] ?? "";
+    arities.set(ctor, [...line.matchAll(/\(\s*([^():]+?)\s*:/gu)].reduce((sum, group) => sum + words(group[1] as string).length, 0));
+  }
+  return arities;
+}
+
+const argumentStops = new Set([",", ":=", "→", "∈", "=", "∧", "∨", "↔", ":", "|", "≠", "∉", "++", "×", "::"]);
+
+/** The arguments written after a bare `.name` up to the first closing bracket or relation, bracket groups counting once. */
+function argumentsAfter(text: string, from: number): number {
+  let count = 0;
+  let depth = 0;
+  let inWord = false;
+  for (let i = from; i < text.length; i += 1) {
+    const c = text[i] as string;
+    if (openers.has(c)) { if (depth === 0) count += 1; depth += 1; inWord = false; continue; }
+    if (closers.has(c)) { if (depth === 0) break; depth -= 1; continue; }
+    if (depth > 0) continue;
+    if (/\s/u.test(c)) { inWord = false; continue; }
+    if (argumentStops.has(c) || argumentStops.has(text.slice(i, i + 2))) break;
+    if (!inWord) { count += 1; inWord = true; }
+  }
+  return count;
+}
+
+/**
+ * A producer applied in a field's type: `Signal.name` or `State.name`, a bare `.name` that is not a projection and, for a
+ * constructor shared with another type, written with at least the constructor's arguments, or a State primitive called
+ * as `state.name`. A longer identifier never matches.
+ */
+function appliesProducer(producer: string, text: string, constructorArity: number | undefined): boolean {
+  const name = escapeRe(producer);
+  if (new RegExp(String.raw`(?<![\w'.])(?:Kernel\.)?(?:Signal|State)\.${name}(?![\w'])`, "u").test(text)) return true;
+  const bare = new RegExp(String.raw`(?<![\w')\]⟩.])\.${name}(?![\w'])`, "gu");
+  if (constructorArity === undefined) return new RegExp(String.raw`(?<=[\w')\]⟩])\.${name}(?![\w'])`, "u").test(text) || bare.test(text);
+  for (const hit of text.matchAll(bare)) if (argumentsAfter(text, hit.index + hit[0].length) >= constructorArity) return true;
+  return false;
+}
+
+/**
+ * Per producer, the Laws and Proofs record fields whose type applies it: a new fact keyed on the producer's arguments
+ * costs one premise per such field. The producers are `Signal`'s constructors and `stateProducers`.
+ */
+function fanInRows(m: Model): FanInRow[] {
+  const arities = constructorArities(m.types.get("Kernel.Signal"));
+  const producers = [...new Set([...arities.keys(), ...stateProducers])];
+  const byProducer = new Map<string, { fields: string[]; records: Set<string>; files: Set<string> }>();
+  for (const t of m.typeList) {
+    if (!["Laws", "Proofs"].includes(topGroup(t.file)) || !["structure", "class"].includes(t.kind)) continue;
+    for (const [field, type] of fieldTypes(t.decl)) {
+      for (const producer of producers) {
+        if (!appliesProducer(producer, type, arities.get(producer))) continue;
+        const entry = byProducer.get(producer) ?? { fields: [], records: new Set<string>(), files: new Set<string>() };
+        entry.fields.push(`${withoutKernel(t.full)}.${field}`);
+        entry.records.add(t.full);
+        entry.files.add(t.file);
+        byProducer.set(producer, entry);
+      }
+    }
+  }
+  return [...byProducer]
+    .map(([producer, e]) => ({ producer, fields: e.fields.sort(compareText), records: e.records.size, files: e.files.size }))
+    .sort((a, b) => compareText(a.producer, b.producer));
+}
+
 /**
  * The `.lean` files of a `Kernel/` tree by repository-relative path, in directory order (a directory's files first),
  * and the text of guard 1's owners table at the same revision.
@@ -711,7 +788,12 @@ export function readKernelFromGit(root: string, ref: string): KernelSource {
   return ordered(entries, owners);
 }
 
-export type Census = Readonly<{ types: ReadonlyArray<TypeRow>; vacuity: ReadonlyArray<VacuityRow>; records: ReadonlyArray<RecordRow> }>;
+export type Census = Readonly<{
+  types: ReadonlyArray<TypeRow>;
+  vacuity: ReadonlyArray<VacuityRow>;
+  records: ReadonlyArray<RecordRow>;
+  fanIn: ReadonlyArray<FanInRow>;
+}>;
 
 export function takeCensus(source: KernelSource): Census {
   let id = 0;
@@ -720,7 +802,7 @@ export function takeCensus(source: KernelSource): Census {
   const table = ownersTableEntries(source.owners);
   if (table.entries.length === 0 || table.findings.length > 0) throw new InputError(`unreadable owners table in ${ownersPath}: ${table.findings.join("; ")}`);
   const guarded = new Map(table.entries.map((entry) => [entry.type, entry.leanOwners] as const));
-  return { types: typeRows(model, guarded), vacuity: vacuityRows(model), records: recordRows(model) };
+  return { types: typeRows(model, guarded), vacuity: vacuityRows(model), records: recordRows(model), fanIn: fanInRows(model) };
 }
 
 const pythonBoolean = (value: boolean): string => (value ? "True" : "False");
@@ -751,6 +833,8 @@ const obligationsHeader = [
   "record", "per-field axis (best vocabulary match)", "fields", "result-type instances", "enumerating decls (assign >=60% of fields)", "files", "groups", "defined at",
 ].join("\t");
 
+const fanInHeader = ["producer", "fields", "records", "files"].join("\t");
+
 export function formatCensus(census: Census): string {
   const vacuity = census.vacuity.map((r) => [r.component, r.declaration, r.kind, r.at, r.uses, r.useFiles, r.discharges, pythonBoolean(r.fieldNameUnique)].join("\t"));
   const records = census.records.map((r) => [r.record, r.axis, r.fields.length, r.instances, r.enumerators.length, r.files, r.groups, r.at].join("\t"));
@@ -758,6 +842,7 @@ export function formatCensus(census: Census): string {
     "# types", typesHeader, ...census.types.map(typeLine), "",
     "# vacuity", vacuityHeader, ...vacuity, "",
     "# obligations", obligationsHeader, ...records, "",
+    "# fan-in", fanInHeader, ...census.fanIn.map((r) => [r.producer, r.fields.length, r.records, r.files].join("\t")), "",
   ].join("\n");
 }
 
@@ -842,13 +927,31 @@ function obligationsDelta(base: ReadonlyArray<RecordRow>, now: ReadonlyArray<Rec
   return { lines: lines.length === 0 ? [] : ["# obligations delta", header, ...lines], changed: lines.length, newConsumers: 0, newFields };
 }
 
+function fanInDelta(base: ReadonlyArray<FanInRow>, now: ReadonlyArray<FanInRow>): Delta {
+  const before = new Map(base.map((r) => [r.producer, r]));
+  const after = new Map(now.map((r) => [r.producer, r]));
+  const none = (producer: string): FanInRow => ({ producer, fields: [], records: 0, files: 0 });
+  const lines: string[] = [];
+  for (const producer of [...new Set([...before.keys(), ...after.keys()])].sort(compareText)) {
+    const was = before.get(producer) ?? none(producer);
+    const is = after.get(producer) ?? none(producer);
+    const gained = added(new Set(was.fields), new Set(is.fields));
+    const lost = added(new Set(is.fields), new Set(was.fields));
+    if (gained.length === 0 && lost.length === 0) continue;
+    lines.push([producer, arrow(was.fields.length, is.fields.length), arrow(was.records, is.records), arrow(was.files, is.files), capped(gained), capped(lost)].join("\t"));
+  }
+  const header = "producer\tfields\trecords\tfiles\tnew_fields\tgone_fields";
+  return { lines: lines.length === 0 ? [] : ["# fan-in delta", header, ...lines], changed: lines.length, newConsumers: 0 };
+}
+
 /** The differences between two censuses and the summary line a design spike reads first. */
 export function formatDelta(base: Census, now: Census): string {
   const types = typesDelta(base.types, now.types);
   const vacuity = vacuityDelta(base.vacuity, now.vacuity);
   const obligations = obligationsDelta(base.records, now.records);
-  const summary = `hub-census: ${types.newConsumers} types with new strict (i) consumers outside their owner family, ${obligations.newFields} new obligation fields, ${vacuity.changed} vacuity facts changed`;
-  return [...[types, vacuity, obligations].flatMap((delta) => (delta.lines.length === 0 ? [] : [...delta.lines, ""])), summary, ""].join("\n");
+  const fanIn = fanInDelta(base.fanIn, now.fanIn);
+  const summary = `hub-census: ${types.newConsumers} types with new strict (i) consumers outside their owner family, ${obligations.newFields} new obligation fields, ${vacuity.changed} vacuity facts changed, ${fanIn.changed} producers with changed fan-in`;
+  return [...[types, vacuity, obligations, fanIn].flatMap((delta) => (delta.lines.length === 0 ? [] : [...delta.lines, ""])), summary, ""].join("\n");
 }
 
 function onlyTypes(census: Census, selected: ReadonlySet<string> | undefined): Census {

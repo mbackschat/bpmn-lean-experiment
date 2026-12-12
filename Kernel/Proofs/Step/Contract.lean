@@ -82,14 +82,15 @@ theorem disarm_frame {state : State} (ready : Laws.State.RangeKeyed state) (inde
   exact Laws.State.mem_occurrenceList_filter_val.mpr ⟨member, by simp [begun]⟩
 
 /-- The host facts an arming's premises give, as Subscriptions states them. -/
-theorem hosted_of {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId} (stands : Laws.Step.OccurrenceStands state host)
-    (placed : Laws.Step.ScopeStands state scope)
-    (hosted : ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope) :
+theorem hosted_of {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId} {element : ElementId}
+    (stands : Laws.Step.OccurrenceStands state host) (placed : Laws.Step.ScopeStands state scope)
+    (hosted : ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope ∧
+      occurrence.element = element) :
     Laws.Subscriptions.Hosted scope (some host) state := by
   obtain ⟨occurrence, member, named⟩ := stands
   refine ⟨placed, fun id same => ?_⟩
   cases same
-  exact ⟨occurrence, member, named, hosted occurrence member named⟩
+  exact ⟨occurrence, member, named, (hosted occurrence member named).1, (hosted occurrence member named).2.1⟩
 
 /-- A completion's retained record keeps the completion pipeline's frame. -/
 theorem retained_frame {state after : State} (scopes : after.scopes = state.scopes)
@@ -123,6 +124,8 @@ structure FeatureOps (inv : Program → State → Prop) : Prop where
   operations : Laws.Step.Operations inv
   /-- The issuer is fresh (DC12): a subscription's reservation takes the next issue, which the table does not hold. -/
   issuer : ∀ program s, inv program s → Laws.State.IssuerFresh s
+  /-- A subscription keeps the open items open, which a firing it arms names (`Laws.Subscriptions.Fireable`). -/
+  opens : ∀ program, Laws.Subscriptions.OpensKeep (inv program)
   /-- The open items are range-keyed and indexed by the occurrence they are attached to (`State.disarm`). -/
   indexed : ∀ program s, inv program s → Laws.State.RangeKeyed s ∧ Laws.State.AttachedIndexed s
   work : ∀ program, Laws.Work.WorkOps program (inv program)
@@ -161,8 +164,8 @@ structure MultiInstanceKeeps (inv : Program → State → Prop) : Prop where
 theorem multiInstanceKeeps_of
     (ops : ∀ program, Laws.MultiInstance.MultiInstanceOps program (inv program) Laws.State.Settled) :
     MultiInstanceKeeps inv where
-  arrive _ _ _ _ _ _ _ holds member begun _ named _ _ _ ran :=
-    Proofs.MultiInstance.arriveMultiInstance_keeps (ops _) holds member begun named ran
+  arrive _ _ _ _ _ _ _ holds member begun _ named looping _ _ ran :=
+    Proofs.MultiInstance.arriveMultiInstance_keeps (ops _) holds member begun named looping ran
   completeBody _ _ _ _ _ _ _ holds _ ran := MultiInstance.completeBody_keeps (ops _) holds ran
   instanceCompleted _ _ _ _ _ _ holds stands ran := Proofs.MultiInstance.instanceCompleted_keeps (ops _) holds stands ran
 
@@ -605,12 +608,13 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   arriveGateway _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveGateway] at ran
     exact Laws.Flow.arriveGateway_keeps (ops.join _) holds member begun named ran
-  arriveCatch _ _ _ _ _ _ _ holds member begun unstarted role ran := by
+  arriveCatch _ _ _ _ _ _ _ holds member begun unstarted role reservable caught ran := by
     rw [Laws.Registry.hooks_arriveCatch] at ran
-    exact Laws.Subscriptions.arriveCatch_keeps (ops.subscriptions _) holds member begun unstarted role ran
-  arriveThrow _ _ _ _ _ _ _ holds member begun unstarted role named begunFrom ran := by
+    exact Laws.Subscriptions.arriveCatch_keeps (ops.subscriptions _) holds member begun unstarted role reservable caught ran
+  arriveThrow _ _ _ _ _ _ _ holds member begun unstarted role named event begunFrom ran := by
     rw [Laws.Registry.hooks_arriveThrow] at ran
-    exact Laws.Propagation.arriveThrow_keeps (ops.propagation _) holds member begun unstarted role named begunFrom ran
+    exact Laws.Propagation.arriveThrow_keeps (ops.propagation _) holds member begun unstarted role named event begunFrom
+      ran
   arriveLink _ _ _ _ _ _ holds member begun named ran := by
     rw [Laws.Registry.hooks_arriveLink] at ran
     exact Laws.Flow.arriveLink_keeps (ops.flow _) holds member begun named ran
@@ -623,9 +627,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   completeBody _ _ _ _ _ _ _ holds member ran := by
     rw [Laws.Registry.hooks_completeBody] at ran
     exact multiInstance.completeBody _ _ _ _ _ _ _ holds member ran
-  completeUserTask _ _ _ _ _ _ _ holds member activity ran := by
+  completeUserTask _ _ _ _ _ _ _ holds member task activity ran := by
     rw [Laws.Registry.hooks_completeUserTask] at ran
-    exact Laws.Work.completeUserTask_keeps (ops.work _) holds member activity ran
+    exact Laws.Work.completeUserTask_keeps (ops.work _) holds member task activity ran
   effectResult _ _ _ _ _ holds member effect ran := by
     rw [Laws.Registry.hooks_effectResult] at ran
     exact Laws.Work.effectResult_keeps (ops.work _) holds member effect ran
@@ -641,18 +645,18 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   triggerActivity _ _ _ _ _ _ _ holds member activity ran := by
     rw [Laws.Registry.hooks_triggerActivity] at ran
     exact Laws.Work.triggerActivity_keeps (ops.work _) holds member activity ran
-  trigger _ _ _ _ _ holds member ran := by
+  trigger _ _ _ _ _ holds member first ran := by
     rw [Laws.Registry.hooks_trigger] at ran
-    exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member ran
+    exact Laws.Subscriptions.trigger_keeps (ops.subscriptions _) holds member first ran
   arm _ _ _ _ _ _ holds stands placed hosted popped ran := by
     rw [Laws.Registry.hooks_arm] at ran
-    exact Laws.Subscriptions.arm_keeps (ops.subscriptions _) (ops.issuer _) holds (hosted_of stands placed hosted) popped ran
+    exact Laws.Subscriptions.arm_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds (hosted_of stands placed hosted) popped ran
   armScope _ _ _ _ holds placed ran := by
     rw [Laws.Registry.hooks_armScope] at ran
-    exact Laws.Subscriptions.armScope_keeps (ops.subscriptions _) (ops.issuer _) holds placed ran
+    exact Laws.Subscriptions.armScope_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds placed ran
   armGateway _ _ _ _ _ _ holds stands placed hosted popped ran := by
     rw [Laws.Registry.hooks_armGateway] at ran
-    exact Laws.Subscriptions.armGateway_keeps (ops.subscriptions _) (ops.issuer _) holds (hosted_of stands placed hosted) popped ran
+    exact Laws.Subscriptions.armGateway_keeps (ops.subscriptions _) (ops.issuer _) (ops.opens _) holds (hosted_of stands placed hosted) popped ran
   raise ctx _ _ _ _ holds raisable settled popped ran := by
     rw [Laws.Registry.hooks_raise] at ran
     exact raise_keeps (ops.propagation _) (registeredSearch ops compensation facts ctx (by simp only)
@@ -677,9 +681,12 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
   completed _ _ _ _ holds member ran := by
     rw [Laws.Registry.hooks_completed] at ran
     exact compensation.completed _ _ _ _ holds member ran
-  outflow _ _ _ _ _ holds stands continues ran := by
+  outflow _ _ _ _ _ holds stands _ continues ran := by
     rw [Laws.Registry.hooks_outflow] at ran
     exact Laws.Flow.outflow_keeps (ops.flow _) holds stands continues ran
+  standBefore _ _ _ _ _ _ holds stands ends ran := by
+    rw [Laws.Registry.hooks_standBefore] at ran
+    exact Laws.Flow.standBefore_keeps (ops.flow _) holds stands ends ran
   instanceCompleted _ _ _ _ _ _ holds stands ran := by
     rw [Laws.Registry.hooks_instanceCompleted] at ran
     obtain ⟨entry, inside, named⟩ := stands
@@ -715,7 +722,7 @@ theorem registered_sourced {inv src : Program → State → Prop} (contract : La
     (flow : ∀ program, Laws.Flow.FlowOps program (inv program) (src program)) :
     Laws.Step.HookContract Registry.hooks inv src :=
   { contract with
-    outflow := fun _ _ _ _ _ holds stands continues ran => by
+    outflow := fun _ _ _ _ _ holds stands _ continues ran => by
       rw [Laws.Registry.hooks_outflow] at ran
       exact Laws.Flow.outflow_keeps (flow _) holds stands continues ran }
 
@@ -727,5 +734,22 @@ theorem registered_offerStable : Laws.Step.OfferStable Registry.hooks :=
   fun _ _ _ _ _ _ _ _ _ program incoming' agree parkedS parkedT ran same => by
     rw [Laws.Registry.hooks_arriveGateway] at ran ⊢
     exact Laws.Flow.arriveGateway_refused_congr program incoming' agree parkedS parkedT ran same
+
+/-- A queued firing the closure takes off a well-formed queue (`Laws.State.Popped`, as `Laws.Step.signal_keeps` does) that
+finds its item at a wait off no Activity runs Subscriptions' `trigger`, which finds the item's catch Event: the `.wait`
+arm's `trigger-without-subscription` is unreachable on the `Signal.fire` path. -/
+theorem dispatchFire_wait {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : State} {item : OpenItem}
+    (popped : Laws.State.Popped (Laws.State.WellFormed ctx.program) (.fire key fired) state)
+    (found : state.openItems[key]? = some item) (site : item.site = .wait)
+    (unactive : (ctx.program.element? item.element).bind (·.activity?) = none) :
+    ∃ subscription, ((ctx.program.element? item.element).bind (·.event?)).bind (·.2.catch?) = some subscription ∧
+      Step.dispatchSignal Registry.hooks ctx (.fire key fired) state =
+        if Feature.Subscriptions.retriesExhausted item.kind.view then .error (.rejected "job-retries-exhausted")
+        else Feature.Subscriptions.fireCatch Registry.subscriptionsHooks ctx subscription none item fired state := by
+  have ⟨fits, subscribed⟩ := Laws.Subscriptions.popped_fire_subscribed popped found site
+  have unjobbed := fits
+  rw [site] at unjobbed
+  rw [Laws.Step.dispatchSignal_fire found, Laws.Step.fireItem_trigger unjobbed.1 unactive, Laws.Registry.hooks_trigger]
+  exact Laws.Subscriptions.trigger_waitFits fits site subscribed unactive
 
 end Kernel.Proofs.Step

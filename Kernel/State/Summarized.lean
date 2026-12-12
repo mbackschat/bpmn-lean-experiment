@@ -47,9 +47,15 @@ def tokensOf (state : State) (scope : ScopeOccurrenceId) : List Token :=
 
 /-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments: the item
 under its key, one lookup and one write (DC21), which is the item naming `id` wherever every item sits under its own
-identifier (`Laws.State.rekindItem_map`). -/
+identifier (`Laws.State.rekindItem_map`). The kind can move the item's reach key (`OpenItem.reachKey`), so the reach
+index moves with it and reports its scope occurrence (`State.reachReported`). -/
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
-  { state with openItems := state.openItems.modify id fun item => { item with kind } }
+  let old := (state.openItems[id]?).toList.flatMap OpenItem.elementReach
+  let new := (state.openItems[id]?).toList.flatMap fun item => OpenItem.elementReach { item with kind }
+  { state with
+      openItems := state.openItems.modify id fun item => { item with kind }
+      reachIn := reachUnmark (reachMark state.reachIn new) old
+      reporting := state.reachReported ((new ++ old).map (·.1)) }
 
 /-- Park `waiting` at its join, under its occurrence's key (`FeatureSlots.parkedMap`), reported under the issuer with the
 entry it replaces (`FeatureSlots.parkedBy`). A join parks an occurrence parked nowhere yet (`Feature.Flow.join`); one

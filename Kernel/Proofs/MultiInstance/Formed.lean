@@ -84,23 +84,23 @@ theorem issued_fresh {program : Program} {s : State} (formed : WellFormed progra
   rw [named] at below
   exact fresh below
 
-/-- Entering and queuing a body's instances keeps the invariant: they add only fresh scope occurrences and keep every
-occurrence, scope occurrence and slot. -/
-theorem begun_framed {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
+/-- Entering a body's instances and queuing or staging them (R-01) keeps the invariant: they add only fresh scope
+occurrences and keep every occurrence, scope occurrence and slot. -/
+theorem begun_framed {program : Program} {ctx : Ctx}
     {loop : MultiInstance} {state queued : State} {run : MultiInstanceRun} {instances : List Iteration} {count : Nat}
     {running : ActiveIndex} (formed : WellFormed program state) (framed : RunsFramed program state)
-    (begun : Laws.MultiInstance.Begun inv settled ctx loop state run queued instances count running) :
+    (begun : Laws.MultiInstance.Shaped ctx loop state run queued instances count running)
+    (grown : ∀ o ∈ state.occurrences, o ∈ queued.occurrences) :
     RunsFramed program queued :=
   framed.carry (.grow (fun entry inside => (begun.scopes entry inside).imp_right (issued_fresh formed)) begun.kept
-    (congrArg (·.multiInstances) begun.slots) (congrArg (·.compensation.runs) begun.slots)
-    fun _ present => begun.occurrences ▸ present)
+    (congrArg (·.multiInstances) begun.slots) (congrArg (·.compensation.runs) begun.slots) grown)
 
 /-- The slot record entering and queuing a body's instances sets keeps what `RunPlaced` asks of the one it opens. -/
-theorem begun_placed {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
+theorem begun_placed {program : Program} {ctx : Ctx}
     {loop : MultiInstance} {state queued : State} {run : MultiInstanceRun} {instances : List Iteration} {count : Nat}
     {running : ActiveIndex} (formed : WellFormed program state)
-    (begun : Laws.MultiInstance.Begun inv settled ctx loop state run queued instances count running)
-    (placed : RunPlaced state run) : RunPlaced queued (Laws.MultiInstance.begunRun run instances count running) := by
+    (begun : Laws.MultiInstance.Shaped ctx loop state run queued instances count running)
+    (grown : ∀ o ∈ state.occurrences, o ∈ queued.occurrences) (placed : RunPlaced state run) : RunPlaced queued (Laws.MultiInstance.begunRun run instances count running) := by
   have opens := begun.opens
   have old : ∀ scope, scope ∈ scopeIds state → ∀ entry ∈ queued.scopes, entry.id = scope → entry ∈ state.scopes :=
     fun _ known entry inside named =>
@@ -124,7 +124,7 @@ theorem begun_placed {program : Program} {inv : State → Prop} {settled : State
     fun scope active entry inside named => ?_, fun scope active other held => ?_,
     fun scope active entry inside named => ?_⟩
   · obtain ⟨o, present, named, rest⟩ := placed.owned.body
-    exact ⟨o, begun.occurrences ▸ present, named, rest⟩
+    exact ⟨o, grown o present, named, rest⟩
   · obtain ⟨entry, inside, named⟩ := List.mem_map.mp placed.owned.bodyScope
     exact List.mem_map.mpr ⟨entry, begun.kept entry inside, named⟩
   · rcases slotOf index scope (by simpa using slot) with entered | earlier
@@ -382,21 +382,31 @@ section Snapshots
 open Kernel.Laws.State (key)
 open Kernel.Laws.MultiInstance (SnapshotFixed recorded)
 
-/-- Entering instances from a record that keeps `Snapshots` sets one that keeps its snapshot and slot count. -/
-theorem beginInstances_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
+/-- Generating instances, beginning or staging them, from a record that keeps `Snapshots` sets one that keeps its
+snapshot and slot count. -/
+theorem generate_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
     {ctx : Ctx} {loop : MultiInstance} {items : Array Value} {b state : State}
     {base : MultiInstanceRun} (coherent : Laws.State.Coherent base)
     (entering : Laws.MultiInstance.Entering (WellFormed ctx.program) Laws.State.Settled base state base.instances [])
     (kept : Snapshots b state)
     (fixed : ∀ earlier ∈ b.slots.multiInstances, earlier.occurrence = base.occurrence → SnapshotFixed earlier base)
     (generated : (∀ earlier ∈ b.slots.multiInstances, earlier.occurrence ≠ base.occurrence) → 0 < base.instances.length) :
-    Snapshots b (Feature.MultiInstance.beginInstances ctx loop items base state) := by
-  obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx)
-    (loop := loop) (items := items) (mi ctx.program) coherent entering
-  obtain ⟨count, running, ran, begun⟩ := begunWith
-  have opened := opens_fixed begun.opens
+    Snapshots b (Feature.MultiInstance.generate ctx loop items base state) := by
+  obtain ⟨queued, instances, count, tail⟩ :
+      ∃ queued instances count running, Feature.MultiInstance.generate ctx loop items base state =
+        Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running) ∧
+        Laws.MultiInstance.Shaped ctx loop state base queued instances count running := by
+    cases staged : ctx.program.stagesInstances base.element
+    · obtain ⟨queued, instances, count, tail⟩ := Laws.MultiInstance.beginInstances_shape (ctx := ctx)
+        (loop := loop) (items := items) (mi ctx.program) coherent entering
+      obtain ⟨running, ran, shaped⟩ := tail
+      exact ⟨queued, instances, count, running,
+        (Laws.MultiInstance.generate_begins ctx loop items base state staged).trans ran, shaped⟩
+    · exact Laws.MultiInstance.stageInstances_shape (items := items) (mi ctx.program) coherent entering staged
+  obtain ⟨running, ran, shaped⟩ := tail
+  have opened := opens_fixed shaped.opens
   rw [ran]
-  refine (kept.shrink fun _ inside => begun.slots ▸ inside).setRun (fun earlier member same => ?_) fun apart => ?_
+  refine (kept.shrink fun _ inside => shaped.slots ▸ inside).setRun (fun earlier member same => ?_) fun apart => ?_
   · exact snapshotFixed_trans (fixed earlier member (same.trans opened.occurrence)) opened
   · rw [opened.count]
     exact generated fun earlier member same => apart earlier member (same.trans opened.occurrence.symm)
@@ -428,7 +438,7 @@ theorem arriveMultiInstance_snapshots (mi : ∀ program, Laws.MultiInstance.Mult
         exact kept.same rfl
     have waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting := fun _ inside =>
       List.eq_of_mem_replicate inside
-    refine beginInstances_snapshots mi (Laws.State.waiting_coherent waiting rfl rfl rfl rfl)
+    refine generate_snapshots mi (Laws.State.waiting_coherent waiting rfl rfl rfl rfl)
       ((enterBody_entering (mi ctx.program) formed member begun header.id
       (enterBody_enters (mi ctx.program) formed member begun named)
       (fun current kept present =>
@@ -481,7 +491,7 @@ theorem instanceCompleted_snapshots (mi : ∀ program, Laws.MultiInstance.MultiI
     exact countedKept.same rfl
   · obtain ⟨entering, _, present⟩ := counted_entering (mi ctx.program)
       formed stands done left
-    exact beginInstances_snapshots mi (done.recorded_coherent coherent results) entering countedKept (fun earlier inside same => countedKept.fixed earlier inside _
+    exact generate_snapshots mi (done.recorded_coherent coherent results) entering countedKept (fun earlier inside same => countedKept.fixed earlier inside _
       present same.symm) fun apart => countedKept.generated _ present apart
 
 end Snapshots
@@ -497,17 +507,40 @@ section Continuations
 open Kernel.Laws.State (OccurrenceGrows OccurrenceIssued Queued allSignals allQueuedTokens)
 open Kernel.Laws.MultiInstance (recorded)
 
-/-- Entering instances keeps every occurrence and queues only begins continuing into the body's occurrence, which has
-settled. -/
-theorem beginInstances_continuedFrame
+/-- Generating instances keeps every occurrence but the reservations it stages, which continue into the body's
+occurrence (R-01), and queues only begins continuing into it, which has settled. -/
+theorem generate_continuedFrame
     (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
     {ctx : Ctx} {loop : MultiInstance} {items : Array Value} {state : State} {base : MultiInstanceRun}
     (coherent : Laws.State.Coherent base)
     (entering : Laws.MultiInstance.Entering (WellFormed ctx.program) Laws.State.Settled base state base.instances []) :
-    ContinuedFrame state (Feature.MultiInstance.beginInstances ctx loop items base state) := by
-  obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx)
-    (loop := loop) (items := items) (mi ctx.program) coherent entering
-  obtain ⟨count, running, ran, begun⟩ := begunWith
+    ContinuedFrame state (Feature.MultiInstance.generate ctx loop items base state) ∧
+      ∀ o ∈ (Feature.MultiInstance.generate ctx loop items base state).occurrences,
+        o ∈ state.occurrences ∨ o.continuation = .multiInstance base.occurrence := by
+  have issued := entering.2.1.1
+  cases staged : ctx.program.stagesInstances base.element
+  case true =>
+    rw [Laws.MultiInstance.generate_staged_eq ctx loop items base state staged, Laws.MultiInstance.setRun_eq]
+    have folded := Laws.MultiInstance.keyedFold_signals ctx loop items base state
+    obtain ⟨added, queued⟩ := Laws.MultiInstance.stageRequests_moves base.occurrence
+      (Laws.MultiInstance.keyedFold ctx loop items base state).2.2.reverse (Laws.MultiInstance.keyedFold ctx loop items base state).1
+    have back : ∀ o ∈ (Laws.MultiInstance.keyedFold ctx loop items base state).1.occurrences, o ∈ state.occurrences :=
+      fun o present => (Laws.MultiInstance.keyedFold_frame ctx loop items base state).1 ▸ present
+    have occurrences : ∀ o ∈ (Feature.MultiInstance.stageRequests base.occurrence
+        (Laws.MultiInstance.keyedFold ctx loop items base state).2.2.reverse
+        (Laws.MultiInstance.keyedFold ctx loop items base state).1).occurrences,
+        o ∈ state.occurrences ∨ o.continuation = .multiInstance base.occurrence :=
+      fun o present => (added o present).imp_left (back o)
+    refine ⟨⟨fun o present => (occurrences o present).imp_right fun on body same => ?_, fun request inside _ _ =>
+      .inl ((Laws.MultiInstance.keyedFold_frame ctx loop items base state).2 request (queued request inside))⟩, occurrences⟩
+    rw [on] at same
+    cases same
+    exact issued
+  case false =>
+  rw [Laws.MultiInstance.generate_begins ctx loop items base state staged]
+  obtain ⟨queued, instances, count, tail⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx)
+    (loop := loop) (items := items) (mi ctx.program) coherent entering staged
+  obtain ⟨running, ran, begun⟩ := tail
   obtain ⟨requests, requested, asQueued⟩ := begun.queues
   have fromRequests : ∀ request ∈ requests, ∀ body, request.continuation = .multiInstance body →
       OccurrenceIssued queued body := by
@@ -517,10 +550,8 @@ theorem beginInstances_continuedFrame
     simp only [Laws.MultiInstance.instanceRequest, Continuation.multiInstance.injEq] at on
     exact on ▸ begun.entering.2.1.1
   rw [ran, Laws.MultiInstance.setRun_eq]
-  refine ⟨fun o inside => ?_, fun request inside body on => ?_⟩
-  · have held : o ∈ queued.occurrences := inside
-    rw [begun.occurrences] at held
-    exact held
+  have kept : ∀ o ∈ queued.occurrences, o ∈ state.occurrences := fun o inside => begun.occurrences ▸ inside
+  refine ⟨⟨fun o inside => .inl (kept o inside), fun request inside body on => ?_⟩, fun o inside => .inl (kept o inside)⟩
   rcases inside with signal | token
   · change Signal.begin request ∈ allSignals queued at signal
     rw [allSignals, begun.keyed.1] at signal
@@ -562,14 +593,19 @@ theorem arriveMultiInstance_continued
   obtain ⟨strings, count, items, ⟨_, rfl⟩⟩ := entered
   have waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting := fun _ inside =>
     List.eq_of_mem_replicate inside
-  have frame := beginInstances_continuedFrame mi (loop := loop) (items := items)
+  obtain ⟨frame, staged⟩ := generate_continuedFrame mi (loop := loop) (items := items)
     (Laws.State.waiting_coherent waiting rfl rfl rfl rfl) ((enterBody_entering (mi ctx.program)
     formed member begun header.id (enterBody_enters (mi ctx.program) formed member begun named)
     (fun current kept present => (mi ctx.program).arm current occurrence _ kept present begun named)
     locals unarmed items strings (List.replicate count .waiting) waiting).1.view Laws.State.instances_mk_slotsOf)
   refine kept.hooked grows ⟨fun o inside => ?_, fun request inside body on => ?_⟩
-  · have held := frame.occurrences o inside
-    cases unarmed <;> simpa [Laws.State.signal_eq, Laws.State.enterScope_eq] using held
+  · rcases staged o inside with held | on
+    · left
+      cases unarmed <;> simpa [Laws.State.signal_eq, Laws.State.enterScope_eq] using held
+    · exact .inr fun body same => by
+        rw [on] at same
+        cases same
+        exact formed.issued.occurrences occurrence member
   · refine (frame.queued request inside body on).imp_left fun old => ?_
     cases unarmed
     · simp only [Bool.false_eq_true, ↓reduceIte] at old
@@ -618,15 +654,16 @@ theorem instanceCompleted_continued
   rcases ended with rfl | ⟨items, rfl⟩
   · obtain ⟨written, same, _⟩ := Laws.MultiInstance.finish_spec ctx loop (recorded run index output results) counted
     rw [same] at grows ⊢
-    exact kept.hooked grows ⟨fun o inside => countedBack.1 o (signal_occurrences _ _ ▸ inside), fun request inside _ _ =>
+    exact kept.hooked grows ⟨fun o inside => .inl (countedBack.1 o (signal_occurrences _ _ ▸ inside)), fun request inside _ _ =>
       .inl (countedBack.2 request (queued_signal inside))⟩
   · obtain ⟨entering, _, _⟩ := counted_entering (mi ctx.program) formed stands done left
-    have frame : ContinuedFrame counted
-        (Feature.MultiInstance.beginInstances ctx loop items (recorded run index output results) counted) :=
-      beginInstances_continuedFrame mi
+    obtain ⟨frame, staged⟩ := generate_continuedFrame (loop := loop) (items := items) mi
         (done.recorded_coherent (formed.settled.coherent run (Laws.MultiInstance.found_mem done.found)) results) entering
-    exact kept.hooked grows ⟨fun o inside => countedBack.1 o (frame.occurrences o inside), fun request inside body on =>
-      (frame.queued request inside body on).imp_left (countedBack.2 request)⟩
+    refine kept.hooked grows ⟨fun o inside => (staged o inside).imp (countedBack.1 o) fun on body same => ?_,
+      fun request inside body on => (frame.queued request inside body on).imp_left (countedBack.2 request)⟩
+    rw [on] at same
+    cases same
+    exact (formed.settled.bodies run (Laws.MultiInstance.found_mem done.found)).1
 
 end Continuations
 

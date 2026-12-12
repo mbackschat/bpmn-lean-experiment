@@ -12,8 +12,8 @@ order, read from the run log (`RunLog.runPosition`), every family keyed by a uni
 its closure (DC4), and every identity the closure issued renamed to its committed ordinal (`compact`, DC12).
 `Kernel.Step.conclude` applies the first before it tells the features what the micro-step removed and wrote, since only
 `Kernel.Step` calls those hooks (guard 17). The renaming itself writes the state, so it is `Kernel.State.Rename`'s, which
-takes the continuation renaming from here: `Continuation.rekey` and `Continuation.body?` are `Kernel.Step`'s matches on
-`Continuation`; nothing else here matches a guarded type.
+takes the continuation renaming from here: `Continuation.rekey` is `Kernel.Step`'s match on `Continuation`; nothing
+else here matches a guarded type.
 -/
 
 public section
@@ -38,12 +38,6 @@ def byRun {α : Type} (log : RunLog) (entries : TreeMap UnitKey α compare) : Li
 
 /-! ## Compaction at commit (DC12) -/
 
-
-/-- The Multi-Instance body occurrence an instance's occurrence completes into, `none` for any other continuation. -/
-def _root_.Kernel.Continuation.body? : Continuation → Option OccurrenceId
-  | .multiInstance body => some body
-  | .flow => none
-  | .compensation _ => none
 
 /-- A continuation with its identities renamed. -/
 def _root_.Kernel.Continuation.rekey (occurrence : OccurrenceId → OccurrenceId)

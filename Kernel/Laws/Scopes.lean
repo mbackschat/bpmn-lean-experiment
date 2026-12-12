@@ -375,9 +375,10 @@ theorem disarm_ready {state : State} {scope : ScopeOccurrenceId} {inner : Option
     ∀ id ∈ inner.toList, Laws.State.Beginnable (state.disarm host) scope id ∧ Laws.State.Unclaimed (state.disarm host) id ∧
       ∀ found ∈ (state.disarm host).occurrences, found.id = id → found.scope = scope := by
   intro id inner_
-  obtain ⟨⟨issued, facts⟩, unclaimed, lies⟩ := ready id inner_
+  obtain ⟨⟨⟨issued, facts⟩, unstaged⟩, unclaimed, lies⟩ := ready id inner_
   have sub := Laws.State.disarm_occurrences state host
-  refine ⟨⟨?_, fun o member same => ?_⟩, ?_, fun found member same => lies found (sub.subset member) same⟩
+  refine ⟨⟨⟨?_, fun o member same => ?_⟩, fun o member same => unstaged o (sub.subset member) same⟩, ?_,
+    fun found member same => lies found (sub.subset member) same⟩
   · rw [Laws.State.disarm_def]; exact issued
   · obtain ⟨unbegun, free, inst, unjob⟩ := facts o (sub.subset member) same
     refine ⟨unbegun, fun item inside => free item (Laws.State.disarm_items state host inside), fun present => ?_, unjob⟩
@@ -650,7 +651,7 @@ theorem cleared_idle (kind : OpenKind) : Idle (cleared kind) subScope := by
 
 /-- Completing a scope occurrence whose task still waits is rejected. -/
 theorem busy_completes_rejected (kind : OpenKind) : ¬ CompletesWhenIdle (sample kind) subScope true := fun law =>
-  ((law.1 rfl).2.1 (innerItem kind) (Laws.State.mem_sample_items.mpr (.inl rfl)) rfl) rfl
+  ((law.1 rfl).2.1 (innerItem kind) (Laws.State.mem_sample_items.mpr (.inl rfl)) (by simp [innerItem])) rfl
 
 theorem idle_completes (kind : OpenKind) : CompletesWhenIdle (cleared kind) subScope true :=
   ⟨fun _ => cleared_idle kind, fun _ => rfl⟩
@@ -671,6 +672,7 @@ theorem keeps_completed_rejected (kind : OpenKind) :
 /-- Continuing the parent twice is rejected. -/
 theorem continues_twice_rejected (kind : OpenKind) :
     ¬ ContinuesOnce subScope processRoot [outFlow] (cleared kind)
+      -- guard-exception(3): two tokens on one flow, the doubled continuation this law rejects, not a constructor allowlist.
       { continued kind with batchTokens := [Token.flow outFlow processRoot, Token.flow outFlow processRoot] } := fun law => by
   obtain ⟨kept, split, keptOld⟩ := (law (cleared_idle kind)).2
   cases kept
@@ -694,7 +696,7 @@ theorem terminate_witness (kind : OpenKind) : TerminateClears true subScope Laws
 /-- The Timer boundary's subscription, attached to the Sub-Process occurrence `subKey`. -/
 def boundaryItem (kind : OpenKind) : OpenItem :=
   { id := ⟨boundaryKey, .subscription, 0⟩, position := 5, kind, element := ⟨"Timer"⟩, scope := processRoot,
-    attachedTo := some Laws.State.subKey }
+    site := .boundary Laws.State.subKey }
 
 /-- `sample` with the Sub-Process's boundary armed; the laws read only its scopes, occurrences and open items. -/
 def withBoundary (kind : OpenKind) : State :=
@@ -716,7 +718,7 @@ theorem withBoundary_withdraws (kind : OpenKind) : WithdrawsHost (withBoundary k
     rcases mem_withBoundary_items.mp member with rfl | rfl | rfl
     · exact Laws.State.mem_sample_items.mpr (.inl rfl)
     · exact Laws.State.mem_sample_items.mpr (.inr rfl)
-    · exact absurd rfl (free _ withBoundary_host)
+    · exact absurd (by simp [boundaryItem]) (free _ withBoundary_host)
   noNewItems item member := by
     rcases Laws.State.mem_sample_items.mp member with rfl | rfl <;> simp [mem_withBoundary_items]
   begunKept _ member _ := member
@@ -725,7 +727,7 @@ theorem withBoundary_withdraws (kind : OpenKind) : WithdrawsHost (withBoundary k
 /-- Keeping the boundary armed breaks `WithdrawsHost`, so the law demands its withdrawal. -/
 theorem boundary_kept_rejected (kind : OpenKind) :
     ¬ WithdrawsHost (withBoundary kind) (withBoundary kind) subScope := fun withdraws =>
-  withdraws.disarmed _ withBoundary_host (boundaryItem kind) (mem_withBoundary_items.mpr (.inr (.inr rfl))) rfl
+  withdraws.disarmed _ withBoundary_host (boundaryItem kind) (mem_withBoundary_items.mpr (.inr (.inr rfl))) (by simp [boundaryItem])
 
 theorem interrupting_witness (kind : OpenKind) : InterruptingStart true subScope [] (withBoundary kind) (cleared kind) :=
   fun _ => ⟨_, withBoundary_withdraws kind, sample_clears kind⟩
@@ -745,7 +747,7 @@ theorem interrupting_boundary_rejected (kind : OpenKind) :
     obtain ⟨_, withdraws, clears⟩ := law rfl
     have kept := clears.noNewItems (boundaryItem kind) (by
       rw [Laws.State.mem_ofItems (by simp [outerItem, boundaryItem])]; simp)
-    exact withdraws.disarmed _ withBoundary_host _ kept rfl
+    exact withdraws.disarmed _ withBoundary_host _ kept (by simp [boundaryItem])
 
 theorem non_interrupting_keeps (kind : OpenKind) : NonInterruptingStart false (sample kind) (sample kind) := fun _ =>
   ⟨fun _ mem => mem, fun _ mem => mem⟩

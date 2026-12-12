@@ -500,7 +500,7 @@ theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compac
   rcases foldl_from (g := fun (x : ItemKey × OpenItem) =>
       { x.2 with id := renameItemKey (commitRenaming schedule start log s) x.2.id, position := commitRenaming schedule start log s x.2.position,
                  scope := renameScope (commitRenaming schedule start log s) x.2.scope
-                 attachedTo := x.2.attachedTo.map (renameId (commitRenaming schedule start log s)) })
+                 site := x.2.site.mapHost (renameId (commitRenaming schedule start log s)) })
       (fun m x k v found => by
         simp only [Std.ExtTreeMap.getElem?_insert] at found
         split at found

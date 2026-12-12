@@ -11,6 +11,7 @@ public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
 import all Kernel.Step
+import all Kernel.Step.Begin
 import all Kernel.Step.Context
 
 /-! # Laws of the step function
@@ -409,13 +410,29 @@ theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
     (signalWork hooks ctx (.begin request)).run = begin hooks ctx request := by
   simp [signalWork]
 
-/-- A committed arrival begins an occurrence of the element at the end of the flow, in the token's scope occurrence. -/
+/-- A committed arrival at the element at the end of the flow opens the element's `before` job in the token's scope
+occurrence, which stands, where the element stands its `asyncBefore` as a job (`Element.jobBefore`), and otherwise
+begins an occurrence of the element there. -/
 theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {state next : State}
     (ran : arrive hooks ctx flow scope state = .ok next) :
     ∃ target, ctx.program.target? flow = some target ∧
-      begin hooks ctx { element := target, scope, incoming := some flow } state = .ok next := by
+      (((ctx.program.element? target).any (·.jobBefore) = true ∧ ScopeStands state scope ∧
+          hooks.standBefore ctx target flow scope state = .ok next) ∨
+        ((ctx.program.element? target).any (·.jobBefore) = false ∧
+          begin hooks ctx { element := target, scope, incoming := some flow } state = .ok next)) := by
   unfold arrive at ran
-  split at ran <;> first | simp at ran; done | exact ⟨_, by assumption, ran⟩
+  split at ran
+  · simp at ran
+  rename_i target found
+  split at ran
+  · rename_i standing
+    simp only [bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    rename_i required
+    exact ⟨target, found, .inl ⟨standing, requireScope_stands required, ran⟩⟩
+  · rename_i unstanding
+    exact ⟨target, found, .inr ⟨Bool.not_eq_true _ ▸ unstanding, ran⟩⟩
 
 /-- A committed begin issued the occurrence `State.beginOccurrence` makes, numbered under `Step.roleOf`, dispatched it
 to its element's hook and wrote its start's values (`writeStart_ok`). -/
@@ -514,22 +531,34 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
             (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit initial (← microStep hooks ctx unit
             (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
             initial))
-      | .command data => onRunning hooks ctx input before (command hooks ctx data)
-      | .deliver data => onRunning hooks ctx input before fun state => do
-        let (item, fired) ← hooks.delivered ctx data state
-        fireItem hooks ctx item fired state
+      | .command data =>
+        let ctx := withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
+        onRunning hooks ctx input before (command hooks ctx data)
+      | .deliver data =>
+        let ctx := withTakeOrder ctx before .lastFirst (deliveredResumed? hooks ctx data)
+        onRunning hooks ctx input before fun state => do
+          let (item, fired) ← hooks.delivered ctx data state
+          fireItem hooks ctx item fired state
       | .timerFire data =>
+        let ctx := withTakeOrder ctx before .lastFirst fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
         let fired := onRunning hooks ctx input before fun state =>
-          match (item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job)) <|>
-              item? ctx state data.occurrence (·.timer) with
+          match timerItem? ctx state data.occurrence with
           | none => .error (.rejected "unknown-timer")
           | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
         jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
       | .effectResult data =>
+        let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
         effectContinuation ctx data fun data =>
           onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
       | .cancelInstance _ => .error (.unsupported "cancel-instance") := by
   unfold step; rfl
+
+/-- `Step.timerItem?` restated: a Timer or job firing's item is its deadline's, its job's, or its Timer's. -/
+theorem timerItem?_eq {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} :
+    timerItem? ctx state occurrence =
+      ((item? ctx state occurrence (·.deadlineMs) <|> item? ctx state occurrence (·.job)) <|>
+        item? ctx state occurrence (·.timer)) := by
+  unfold timerItem?; rfl
 
 /-- `Step.admittedStartsFired` restated: a start's submitted values are admitted before its starts are fired. -/
 theorem admittedStartsFired_eq {hooks : Hooks} {ctx : Ctx} {input : StartInput} :
@@ -785,11 +814,13 @@ theorem settle_unbatched (queued : ∀ (state : State) unit grouped, Unbatched (
     state after unbatched ran
 
 /-- How a completed occurrence goes on (`Step.continueAfter`): by its continuation's hook, or, raised away, not at all
-unless it was a compensation handler. -/
+unless it was a compensation handler: a raised Multi-Instance instance's body is left to its catcher's interruption, not
+continued by `Hooks.instanceCompleted` (an instance's abnormal end is register row R-12). The outflow never takes a raised leave, so `Feature.Flow.outflow`'s
+`outflow-of-raised-occurrence` failure is unreachable, though the code keeps the check. -/
 theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave}
     {writes : List (String × Value)} {state after : State}
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) :
-    after = state ∨ hooks.outflow ctx occurrence leave state = .ok after ∨
+    after = state ∨ (leave ≠ .raised ∧ hooks.outflow ctx occurrence leave state = .ok after) ∨
       (∃ body, hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
       hooks.handlerCompleted ctx occurrence state = .ok after ∨
         hooks.handlerEnded ctx occurrence state = .ok after := by
@@ -798,7 +829,7 @@ theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {
     simp only [continuation, Bool.false_eq_true, ite_true, ite_false] at ran
   all_goals first
     | exact .inl (Except.ok.inj ran).symm
-    | exact .inr (.inl ran)
+    | exact .inr (.inl ⟨nofun, ran⟩)
     | exact .inr (.inr (.inl ⟨_, ran⟩))
     | exact .inr (.inr (.inr (.inl ran)))
     | exact .inr (.inr (.inr (.inr ran)))
@@ -905,6 +936,21 @@ theorem fireItem_ok {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired
   split at ran
   · exact .inr ran
   split at ran <;> first | exact .inl ⟨_, _, ‹_›, ran⟩ | exact .inr ran
+
+/-- A fired item that holds no job and stands off an Activity goes to `Hooks.trigger`. -/
+theorem fireItem_trigger {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state : State}
+    (unjobbed : item.kind.view.job = none) (unactive : (ctx.program.element? item.element).bind (·.activity?) = none) :
+    fireItem hooks ctx item fired state = hooks.trigger ctx item fired state := by
+  unfold fireItem
+  simp [unjobbed, unactive]
+
+/-- A queued firing fires the item open under its key: it names no target `stale` or `gone` reads. -/
+theorem dispatchSignal_fire {hooks : Hooks} {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : State} {item : OpenItem}
+    (found : state.openItems[key]? = some item) :
+    dispatchSignal hooks ctx (.fire key fired) state = fireItem hooks ctx item fired state := by
+  unfold dispatchSignal signalWork
+  rw [perform_run (by rw [stale_eq]; rfl) (by rw [gone_eq]; rfl)]
+  simp [found]
 
 /-- What `completeIdleScope` ran, which `completeIdleScope_ok` and `completeIdleScope_called` state. -/
 private theorem completeIdleScope_owner {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrence} {state after : State}
@@ -1095,6 +1141,10 @@ theorem dispatchBegin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {s
   obtain ⟨_, _, ran⟩ := perform_ok (dispatchSignal_eq ▸ ran)
   exact beginWork_run ▸ ran
 
+theorem release_acts {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {body id : OccurrenceId}
+    (on : request.continuation = .multiInstance body) (named : request.reserved = some id) :
+    id ∈ (signalWork hooks ctx (.begin request)).acts := by simp [signalWork, beginActs, on, named]
+
 /-! ## The program of a step and the elements a dispatch reaches
 
 The context `Step.step` builds runs the step's program, so an invariant relative to the program (`Laws.State.WellFormed`)
@@ -1102,9 +1152,30 @@ passes through the closure; and an occurrence that a dispatch hands to an Activi
 of an element the program declares no start Event, which `Laws.State.Typed` reads, and is no body of an element with a
 Multi-Instance envelope, which with `Laws.State.BodyRoles` makes it one of the element role. -/
 
-theorem inputCtx_program {hooks : Hooks} {program : Program} {input : Input} :
-    (inputCtx hooks program input).program = program := by
-  cases input <;> simp only [inputCtx, issuerContext, context]
+/-- `Step.withTakeOrder` changes nothing of the context but its take order. -/
+theorem withTakeOrder_cases (ctx : Ctx) (before : Option State) (chain : TakeOrder)
+    (resumed : State → Option Occurrence) :
+    ∃ order, withTakeOrder ctx before chain resumed = { ctx with takeOrder := order } := by
+  unfold withTakeOrder
+  split
+  · exact ⟨ctx.takeOrder, rfl⟩
+  · exact ⟨ctx.takeOrder, rfl⟩
+  · exact ⟨_, rfl⟩
+
+theorem withTakeOrder_program (ctx : Ctx) (before : Option State) (chain : TakeOrder)
+    (resumed : State → Option Occurrence) : (withTakeOrder ctx before chain resumed).program = ctx.program := by
+  obtain ⟨_, same⟩ := withTakeOrder_cases ctx before chain resumed
+  rw [same]
+
+/-- Under `orderInvariant` the closure context reads no before-state: `Step.withTakeOrder` keeps the issuer context. -/
+theorem inputCtx_orderInvariant {hooks : Hooks} {program : Program} {before : Option State} {input : Input}
+    (invariant : program.options.branchSchedule = .orderInvariant) :
+    inputCtx hooks program before input = inputCtx hooks program none input := by
+  cases input <;> simp only [inputCtx, withTakeOrder, issuerContext, context, invariant]
+
+theorem inputCtx_program {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
+    (inputCtx hooks program before input).program = program := by
+  cases input <;> simp only [inputCtx, withTakeOrder_program, issuerContext, context]
 
 theorem context_program (hooks : Hooks) (program : Program) : (context hooks program).program = program := by
   simp only [context]
@@ -1115,11 +1186,17 @@ theorem issuerContext_program (hooks : Hooks) (program : Program) (issuer : Opti
 
 /-- The context `Step.step` gives every hook answers how a catch trigger catches, an Event Sub-Process's start and what
 a scope occurrence is as the hooks record and `Step.scopeRole` do. -/
-theorem inputCtx_queries (hooks : Hooks) (program : Program) (input : Input) :
-    (inputCtx hooks program input).catches = hooks.catches ∧
-      (inputCtx hooks program input).eventStart = hooks.eventStart ∧
-      (inputCtx hooks program input).scopeRole = scopeRole := by
-  cases input <;> simp only [inputCtx, issuerContext, context, and_self]
+theorem inputCtx_queries (hooks : Hooks) (program : Program) (before : Option State) (input : Input) :
+    (inputCtx hooks program before input).catches = hooks.catches ∧
+      (inputCtx hooks program before input).eventStart = hooks.eventStart ∧
+      (inputCtx hooks program before input).scopeRole = scopeRole := by
+  have kept : ∀ (ctx : Ctx) chain resumed, (withTakeOrder ctx before chain resumed).catches = ctx.catches ∧
+      (withTakeOrder ctx before chain resumed).eventStart = ctx.eventStart ∧
+      (withTakeOrder ctx before chain resumed).scopeRole = ctx.scopeRole := fun ctx chain resumed => by
+    obtain ⟨_, same⟩ := withTakeOrder_cases ctx before chain resumed
+    rw [same]
+    exact ⟨rfl, rfl, rfl⟩
+  cases input <;> simp only [inputCtx, kept, issuerContext, context, and_self]
 
 /-- A committed dispatch ran a start Event's or a Multi-Instance body's hook, or the hook of its element (`Arrives`),
 which is no start Event and declares no Multi-Instance envelope if the occurrence is numbered as a body. -/
@@ -1166,8 +1243,14 @@ theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
         refine .inr (.inr ⟨by simp [Laws.IL.start?_event], single, ?_⟩)
         dsimp only at ran
         cases role : payload.role with
-        | «catch» subscription => simp only [role] at ran; exact .atCatch ran
-        | «throw» thrown => simp only [role] at ran; exact .atThrow (Laws.IL.element?_event known) ran
+        | «catch» subscription =>
+          simp only [role] at ran
+          exact .atCatch (.inr ⟨_, Laws.IL.element?_mem known, Laws.IL.element?_header known,
+            Laws.IL.envelope?_event header payload, .inl (by simp [Laws.IL.event?_event, Laws.IL.catch?_catch role])⟩)
+            (by simp [known, Laws.IL.event?_event, Laws.IL.catch?_catch role]) ran
+        | «throw» thrown =>
+          simp only [role] at ran
+          exact .atThrow (Laws.IL.element?_event known) (by rw [known, Option.bind_some, Laws.IL.event?_event]; rfl) ran
         | linkCatch name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ran
         | linkThrow name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ran
 

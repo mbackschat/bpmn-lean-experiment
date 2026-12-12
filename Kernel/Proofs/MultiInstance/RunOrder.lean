@@ -33,6 +33,11 @@ def RanBefore (log : RunLog) : Issue → Issue → Prop
 def RunBelow (log : RunLog) (earlier later : Issue) : Prop :=
   Laws.MultiInstance.CommittedBelow earlier later ∧ RanBefore log earlier later
 
+/-- `RunBelow` orders one issuer's fresh activations by index, as staged instances are numbered (R-01). -/
+theorem runBelow_fresh {log : RunLog} (unit : UnitKey) (i j : Nat) (lower : i < j) :
+    RunBelow log (.fresh unit i) (.fresh unit j) :=
+  ⟨fun _ committed => (by cases committed), .inr ⟨rfl, lower⟩⟩
+
 /-- The run log `log` of a micro-step of the unit `unit` over the transitions `T`: the unit has not run, and every
 transition but the unit's own, which its conclusion journals, is of a unit that ran, at a position below the log's
 size. -/

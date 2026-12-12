@@ -1,0 +1,1443 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "boundary-before-jobs-boundary-before-noninterrupting-repeated",
+    "sha256": "06916a1ba98e381472e62a8a645d61018b08f37ed1d6d2e58f51e77a3b863e87"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "a2177a058fa193f41b3a1b491bb35d6e6e1aa50bc99042787a72f2cb3414fd1f"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "deliver-Abort-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "deliver-Abort-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "deliver-Abort-3",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-3",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "complete-Host-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-4",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-5",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-6",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "complete-Branch-1",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "complete-Branch-2",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "complete-Branch-3",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": []
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "Host",
+            "name": "Host"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "deliver-Abort-1",
+        "tasks": [
+          {
+            "elementId": "Host",
+            "name": "Host"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "deliver-Abort-2",
+        "tasks": [
+          {
+            "elementId": "Host",
+            "name": "Host"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "deliver-Abort-3",
+        "tasks": [
+          {
+            "elementId": "Host",
+            "name": "Host"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-Abort-job-2",
+        "tasks": [
+          {
+            "elementId": "Host",
+            "name": "Host"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-Abort-job-3",
+        "tasks": [
+          {
+            "elementId": "Host",
+            "name": "Host"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-Host-1",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-1",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-4",
+        "tasks": [
+          {
+            "elementId": "Branch",
+            "name": "Branch"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-Abort-job-5",
+        "tasks": [
+          {
+            "elementId": "Branch",
+            "name": "Branch"
+          },
+          {
+            "elementId": "Branch",
+            "name": "Branch"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-Abort-job-6",
+        "tasks": [
+          {
+            "elementId": "Branch",
+            "name": "Branch"
+          },
+          {
+            "elementId": "Branch",
+            "name": "Branch"
+          },
+          {
+            "elementId": "Branch",
+            "name": "Branch"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-Branch-1",
+        "tasks": [
+          {
+            "elementId": "Branch",
+            "name": "Branch"
+          },
+          {
+            "elementId": "Branch",
+            "name": "Branch"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-Branch-2",
+        "tasks": [
+          {
+            "elementId": "Branch",
+            "name": "Branch"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-Branch-3",
+        "tasks": []
+      }
+    ],
+    "messageSubscriptions": [
+      {
+        "afterCommandId": "start",
+        "subscriptions": [
+          {
+            "elementId": "Abort",
+            "eventName": "abort",
+            "messageId": "Message_Abort",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "deliver-Abort-1",
+        "subscriptions": [
+          {
+            "elementId": "Abort",
+            "eventName": "abort",
+            "messageId": "Message_Abort",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "deliver-Abort-2",
+        "subscriptions": [
+          {
+            "elementId": "Abort",
+            "eventName": "abort",
+            "messageId": "Message_Abort",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "deliver-Abort-3",
+        "subscriptions": [
+          {
+            "elementId": "Abort",
+            "eventName": "abort",
+            "messageId": "Message_Abort",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-Abort-job-2",
+        "subscriptions": [
+          {
+            "elementId": "Abort",
+            "eventName": "abort",
+            "messageId": "Message_Abort",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "run-Abort-job-3",
+        "subscriptions": [
+          {
+            "elementId": "Abort",
+            "eventName": "abort",
+            "messageId": "Message_Abort",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-Host-1",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-1",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-4",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-5",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-6",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "complete-Branch-1",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "complete-Branch-2",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "complete-Branch-3",
+        "subscriptions": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "deliver-Abort-1",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "deliver-Abort-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "deliver-Abort-3",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-3",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-Host-1",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-1",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-4",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-5",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "run-Abort-job-6",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-Branch-1",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-Branch-2",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-Branch-3",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "deliver-Abort-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "deliver-Abort-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "deliver-Abort-3",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-Abort-job-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-Abort-job-3",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-Host-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-Abort-job-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-Abort-job-4",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-Abort-job-5",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "run-Abort-job-6",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-Branch-1",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-Branch-2",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-Branch-3",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Abort"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Host",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Host",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "deliver-Abort-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Abort"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Host",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Host",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "deliver-Abort-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Abort"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 2,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Host",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Host",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "deliver-Abort-3",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Abort"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 2,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 3,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Host",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Host",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-Abort-job-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Abort"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 3,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 4,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Host",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Host",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-Abort-job-3",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Abort"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 4,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 5,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Host",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Host",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-Host-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 1,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "before",
+              "flow": null,
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 4,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 5,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-Abort-job-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 4,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 5,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 6,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-Abort-job-4",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 5,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 6,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Branch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Branch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-Abort-job-5",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Abort",
+              "activation": 6,
+              "role": "job"
+            },
+            "definition": null,
+            "detail": {
+              "kind": "job",
+              "phase": "after",
+              "flow": "F3",
+              "dueMs": 0
+            },
+            "input": "timerFire"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Branch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Branch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Branch",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Branch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "run-Abort-job-6",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Branch",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Branch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Branch",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Branch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Branch",
+              "activation": 3
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Branch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-Branch-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Branch",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Branch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Branch",
+              "activation": 3
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Branch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-Branch-2",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "I_1",
+              "elementId": "Branch",
+              "activation": 3
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Branch",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-Branch-3",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "I_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": []
+      }
+    ]
+  }
+}

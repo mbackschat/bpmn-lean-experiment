@@ -22,6 +22,7 @@ import {
   programElement,
   programProcessOf,
   programPublicId,
+  programStagesInstances,
   scopeKindStart,
   SignalPayload,
   throwEffect,
@@ -71,9 +72,14 @@ import {
   compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedMapValues, type ScopeOccurrenceId,
   roleMember,
   activationRolePublished,
-  type JobPhase, JobPhaseTag,
+  jobPhaseMapFlows,
 } from "./state.js";
 import { messageTriggerChannel } from "./hooks.js";
+
+// The host records a step's failure and bounds the names it publishes as the kernel does; `Kernel/Host.lean` imports
+// `Hooks` and through it `State` publicly, so these are the host interface's in Lean too.
+export { nameWithinBound } from "./hooks.js";
+export { recorded } from "./state.js";
 
 /**
  * What a program needs from its host. `maxConcurrentWaits` is `null` when the shape bounds nothing, which is every
@@ -176,9 +182,12 @@ export interface Capabilities {
 
 /**
  * Lean's `jobDefinitions`: the job definitions of the root process, in document order and per element its `asyncBefore`
- * job, its `asyncAfter` job, then each Timer it declares, a boundary's under the boundary. Which positions stand jobs is
- * the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
- * its own deployed definition, and an Event Sub-Process's Timer start is published under the Event Sub-Process.
+ * job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages them (`programStagesInstances`), CIB's
+ * at the inner activity, parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the
+ * boundary, as CIB parses a boundary's continuation before its definition (`BpmnParse.java:3281`). Whether a consumer
+ * compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is the profile's
+ * compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to its own deployed
+ * definition, and an Event Sub-Process's Timer start is published under the Event Sub-Process.
  */
 export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
   return program.elements.filter((element) => programProcessOf(program, elementHeader(element)) === null).flatMap((element) => {
@@ -193,15 +202,17 @@ export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
       elementStart(element)?.[1].subscription ?? null,
       scope === null ? null : scopeKindStart(scope[1].kind),
     ];
+    // A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
+    const subject = elementBodyStanding(element) ? JobSubject.MultiInstanceBody : JobSubject.Element;
     return [
-      // A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
-      ...(elementJobBefore(element)
-        ? [job(id, JobDefinitionKind.AsyncBefore, elementBodyStanding(element) ? JobSubject.MultiInstanceBody : JobSubject.Element)]
-        : []),
-      ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter)] : []),
+      ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore, subject)] : []),
+      ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter, subject)] : []),
+      ...(programStagesInstances(program, id) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
       ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
-      ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => timed(boundary.subscription))
-        .map((boundary) => job(boundary.id, JobDefinitionKind.Timer)),
+      ...(elementEnvelope(element)?.boundaries ?? []).flatMap((boundary) => [
+        ...(boundary.envelope.asyncAfter ? [job(boundary.id, JobDefinitionKind.AsyncAfter)] : []),
+        ...(timed(boundary.subscription) ? [job(boundary.id, JobDefinitionKind.Timer)] : []),
+      ]),
     ];
   });
 }
@@ -387,10 +398,7 @@ function publicFlow(program: Program, element: ElementId, flow: FlowId): FlowId 
 /** Lean's `Host.publicJob`: a job wait's view with its phase's flow as its author wrote it, as `publicRef` publishes its element. */
 function publicJob(program: Program, element: ElementId, view: WaitView): WaitView {
   if (view.job === null) return view;
-  const phase: JobPhase = view.job.phase.tag === JobPhaseTag.Before
-    ? { tag: JobPhaseTag.Before, incoming: publicFlow(program, element, view.job.phase.incoming) }
-    : { tag: JobPhaseTag.After, flow: publicFlow(program, element, view.job.phase.flow) };
-  return { ...view, job: { ...view.job, phase } };
+  return { ...view, job: { ...view.job, phase: jobPhaseMapFlows((flow) => publicFlow(program, element, flow), view.job.phase) } };
 }
 
 function openWait(program: Program, state: State, definitions: OrderedMap<ScopeOccurrenceId, DefinitionRef | null>, item: OpenItem): OpenWait {

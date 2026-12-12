@@ -726,9 +726,9 @@ theorem registered_dequeued {ctx : Ctx}
 
 /-- The context `Step.step` hands every hook answers the queries as `Step`'s does (`StepQueries`), so the statements
 that read it hold of every hook call `Step` makes. -/
-theorem stepQueries_inputCtx (hooks : Hooks) (program : Program) (input : Input) :
-    StepQueries hooks (Laws.Step.inputCtx hooks program input) :=
-  Laws.Step.inputCtx_queries hooks program input
+theorem stepQueries_inputCtx (hooks : Hooks) (program : Program) (before : Option State) (input : Input) :
+    StepQueries hooks (Laws.Step.inputCtx hooks program before input) :=
+  Laws.Step.inputCtx_queries hooks program before input
 
 /-! ## Cancel and failure -/
 
@@ -837,6 +837,8 @@ theorem registeredFormed_contract : Laws.Step.HookContract Registry.hooks Regist
       (fun program => formed_occursAlongside program (DependsIn Registry.hooks footprintReads footprintWrites program)))
     (Proofs.Step.multiInstanceKeeps_of fun program =>
       multiInstanceOps_alongside (formed_alongside (DependsIn Registry.hooks footprintReads footprintWrites program) program)
+        ((formed_frameAlongside (DependsIn Registry.hooks footprintReads footprintWrites program) program).stages
+          (formed_occursAlongside program (DependsIn Registry.hooks footprintReads footprintWrites program)))
         (Proofs.Step.registeredOps_wellFormed.multiInstance program))
     registered_compensationKeeps Proofs.State.stateFacts
 

@@ -12,14 +12,16 @@ public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Reach
 public import Kernel.Laws.State.ActivationCounts
 public import Kernel.Laws.State.Rounds
+public import Kernel.Laws.IL.Sites
+public import Kernel.Laws.State.Sited
 
 /-! # Laws of the kernel state: the invariant
 
 The invariant every reachable `State` keeps, stated over the state's fields and independent of the operations that
 produce them: occurrence identity, ownership, the scope tree and the work a closure has queued. The invariant is relative
 to the program the instance runs (`WellFormed program s`), since which kind of item an element opens only the program
-says (`Typed`), which elements are Events, whose occurrences a raise names by their key (`EventRoles`,
-`Raisable`), and which declare a Multi-Instance envelope, the only ones a body numbers under (`BodyRoles`); every
+says (`Typed`), which elements are Events, whose occurrences number on the element's or its job counter
+(`EventRoles`) and whose standing thrower a raise reads (`Raisable`), and which declare a Multi-Instance envelope, the only ones a body numbers under (`BodyRoles`); every
 other clause reads the state's fields alone. No instance migrates between programs: `Population`
 runs each under its deployment's. The transitions it permits are `Kernel.Laws.State.Transitions`'. Nothing executable
 imports this module; the proof wave proves `Step` preserves `WellFormed`
@@ -456,27 +458,35 @@ theorem CancelCounted.keep {s t : State} {raised : Raised} {origin : Origin} (co
     unfold throwerKey; rw [same]; exact counts _ (standing was)⟩
 
 /-- Every arming queued names an occurrence and a scope occurrence that were issued, so one that `Step.stale` lets run
-finds them standing, and its host, while it stands, is begun and runs in the named scope occurrence, as every arming is
-queued in its host's scope (`Scopes.enter`, `Work`, `Call.invoke`, `MultiInstance`, `Flow`'s Event-Based Gateway);
+finds them standing, and its host, while it stands, is begun, runs in the named scope occurrence and is of the named
+element, as every arming is queued for its host's own element in its host's scope (`Scopes.enter`, `Work`,
+`Call.invoke`, `MultiInstance`, `Flow`'s Event-Based Gateway);
 every queued instance end records a failure exactly when it fails (`FailureRecorded`). The other queued work checks
 what it names itself (`Step.requireScope`, `Step.gone`) or does nothing to what is gone; a queued completion names an
 issued identity, so a reservation made later is never one it completes (`Typed`), and a queued compensation resumes
 where an issued scope occurrence holds it under a counted trigger (`CompensationQueued`), and a queued Cancel raise
-names a counted thrower (`CancelCounted`), what the run a catch starts keeps (`RenameCovered`). Queued
-work naming a scope
+names a counted thrower (`CancelCounted`), what the run a catch starts keeps (`RenameCovered`), and a queued firing
+names a key no opener reissues, open only for an item that waits for it (`FireSound`). Queued work naming a scope
 occurrence an interruption removed (`Kernel/Step/Stale.lean`) keeps this clause: what it names was issued. -/
 structure QueueSound (s : State) : Prop where
   arm : ∀ host element scope, Signal.arm host element scope ∈ allSignals s → OccurrenceIssued s host ∧ ScopeIssued s scope ∧
-    ∀ occurrence ∈ s.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope
+    ∀ occurrence ∈ s.occurrences, occurrence.id = host →
+      occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element
   armScope : ∀ scope, Signal.armScope scope ∈ allSignals s → ScopeIssued s scope
   armGateway : ∀ occurrence gateway scope, Signal.armGateway occurrence gateway scope ∈ allSignals s →
     OccurrenceIssued s occurrence ∧ ScopeIssued s scope ∧
-      ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope
+      ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway
   ends : ∀ status failure, Signal.endInstance status failure ∈ allSignals s → (failure.isSome = true ↔ status = .failed)
-  completes : ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals s → OccurrenceIssued s id
+  /-- A queued completion names an issued occurrence, never a staged instance's reservation (R-01, A6), which only its
+  job's run begins: each producer names a begun occurrence or the anchor of an item it fires, never an instance job's. -/
+  completes : ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals s → OccurrenceIssued s id ∧
+    ∀ occurrence ∈ s.occurrences, occurrence.id = id → ¬ StagedInstance occurrence
   compensates : ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ∈ allSignals s →
     CompensationQueued s trigger leave resume
   cancels : ∀ raised origin, Signal.raise raised origin ∈ allSignals s → CancelCounted s raised origin
+  /-- A queued firing is no Timer's fire (R-01): its producers queue a Conditional's or a broadcast Signal's firing, so a
+  job fires only as its `timerFire` input's first work (`Laws.State.InputStart`). -/
+  fires : ∀ id fired, Signal.fire id fired ∈ allSignals s → FireSound s id fired ∧ ∀ at_, fired ≠ .timer at_
 
 /-- Every start fact of the input in progress counts an activation its counter has issued, so a fresh activation never
 repeats one (`StartedOnce`, R8). -/
@@ -790,11 +800,28 @@ structure RenameCovered (s : State) : Prop where
 /-- The reservation `id` may begin in the scope occurrence `scope`: it was issued, and while it stands it is unbegun, no
 item waits for it or hangs on it, it lies in `scope`'s process instance, so its key is the one its begin journals
 (`State.beginOccurrence` places a reservation in the request's scope occurrence), and it is no job's anchor, which only
-its job's run completes (`Feature.Subscriptions.fireJob`; PROPOSAL AD8: the clause `Step.begin` relies on). -/
-def Beginnable (s : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Prop :=
+its job's run completes (`Feature.Subscriptions.fireJob`; PROPOSAL AD8: the clause `Step.begin` relies on). It is what
+any begin may name, a staged instance's release (R-01) included (`NamedFits`). -/
+def Startable (s : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Prop :=
   OccurrenceIssued s id ∧ ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.begun = false ∧
     (∀ item ∈ itemList s.openItems, item.id.occurrence ≠ id ∧ item.attachedTo ≠ some id) ∧
     (scope ∈ scopeIds s → s.instanceOf scope = s.instanceOf occurrence.scope) ∧ occurrence.role ≠ .job
+
+/-- A reservation a begin continuing by its flows may name (`Startable`): no staged instance (R-01), which its job
+claims until its release, the one begin that names it (`NamedFits`). -/
+def Beginnable (s : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Prop :=
+  Startable s scope id ∧ ∀ occurrence ∈ s.occurrences, occurrence.id = id → ¬ StagedInstance occurrence
+
+/-- The completion pipeline may start `occurrence` where it stands (`State.startReserved`): no queued begin names it, and
+it is no staged instance (R-01), which only its job's release starts (`QueueSound.completes`). -/
+def Completable (s : State) (occurrence : Occurrence) : Prop :=
+  (∀ request, Queued s request → occurrence.id ∉ names request) ∧ ¬ StagedInstance occurrence
+
+/-- A begin names a staged instance (R-01) only as its release: as the reservation it begins, of its element, continuing
+as it. -/
+def NamedFits (s : State) (request : BeginRequest) (id : OccurrenceId) : Prop :=
+  ∀ occurrence ∈ s.occurrences, occurrence.id = id → StagedInstance occurrence →
+    request.reserved = some id ∧ request.element = occurrence.element ∧ request.continuation = occurrence.continuation
 
 /-- A feature slot, a queued compensation or a queued raise will complete the occurrence `id`: a join parks it, a
 Multi-Instance body runs on it, a compensation run resumes it once it ends, or it is the Activity a raise leaves once
@@ -856,7 +883,8 @@ structure ReservationsClaimed (s : State) : Prop where
   attached : ∀ item ∈ itemList s.openItems, item.attachedTo.isSome = true →
     (∃ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence ∧ occurrence.begun = false) → ∀ other ∈ itemList s.openItems,
       other.id.occurrence = item.id.occurrence → other = item
-  named : ∀ request, Queued s request → (names request).Nodup ∧ ∀ id ∈ names request, Beginnable s request.scope id
+  named : ∀ request, Queued s request → (names request).Nodup ∧ ∀ id ∈ names request,
+    Startable s request.scope id ∧ NamedFits s request id
   signalsApart : ∀ first second, Precedes (allSignals s) (.begin first) (.begin second) →
     ∀ id ∈ names first, id ∉ names second
   tokensApart : ∀ first second, Precedes (allQueuedTokens s) (.begin first) (.begin second) →
@@ -950,10 +978,6 @@ standing (`Throw.terminate`). -/
 def AttachedReserved (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, item.attachedTo.isSome = true → Unbegun s item.id.occurrence
 
-/-- What an item waits for is a trigger, not work: no effect result or incident command closes it. An asynchronous
-continuation's job waits for its job input, as a Timer for its fire, so it awaits a trigger on an unbegun anchor. -/
-def AwaitsTrigger (kind : OpenKind) : Prop := kind.view.effect = none ∧ kind.view.incident = none
-
 /-- An item of an element the program declares a start Event, an Event Sub-Process start's, holds an unbegun
 reservation alone, which no queued completion completes, and waits for a trigger: `Feature.Subscriptions.trigger`
 reads the program to tell such an item from a boundary's or a catch Event's, and begins the Event Sub-Process with the
@@ -973,12 +997,13 @@ def Worked (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, ¬ AwaitsTrigger item.kind → ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
     occurrence.begun = true
 
-/-- An occurrence of an element the program declares an Event numbers under the element's own counter: only a
-Multi-Instance Activity's body numbers apart (`Step.roleOf`), and an Event has no envelope. So two occurrences of one
-Event, scope occurrence and activation share a key (`Distinct.keys`). -/
+/-- An occurrence of an element the program declares an Event numbers under the element's own counter, or, as the anchor
+of the Event's asynchronous continuation job (`Program.jobAnchorable`), under its job counter: never as a Multi-Instance
+body, which only a looping Activity has (`Step.roleOf`), an Event having no envelope. A preservation fact: every law
+reading it carries it across a step, none takes it as a premise. -/
 def EventRoles (program : Program) (s : State) : Prop :=
   ∀ occurrence ∈ s.occurrences, ((program.element? occurrence.element).bind (·.event?)).isSome = true →
-    occurrence.role = .element
+    occurrence.role = .element ∨ occurrence.role = .job
 
 /-- What a queued raise from an Event, a throw Event or a Message throw's effect, reads of the occurrence its origin
 names: `Feature.Propagation.throwerLeaves` completes the standing occurrence keyed by the origin's thrower, so that
@@ -1102,6 +1127,8 @@ structure WellFormed (program : Program) (s : State) : Prop where
   /-- The queues' keys belong to units that ran (DC23), so a queue grows by exactly its batch (K0.14). -/
   queues : QueuesKeyed s
   covered : RenameCovered s
+  sited : ItemsSited program s
+  stagedItems : StagedItems s
 
 /-- **DC23's `record`**: a parked arrival's occurrence record, while one stands, arrived by the arrival's flow, in the
 arrival's scope occurrence (`Owned.occurrenceKeys`), at the element the flow leads to (`ParkedTargets`,
@@ -1302,7 +1329,8 @@ def sample (kind : OpenKind) : State :=
     activations := (((∅ : TreeMap ActivationSlot Nat compare).insert ⟨.named "p", ⟨"Inner"⟩, .element⟩ 1).insert
       ⟨.named "p", ⟨"Outer"⟩, .element⟩ 1).insert ⟨.named "p", ⟨"Sub"⟩, .element⟩ 1
     busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2
-    reachIn := reachMark ∅ [(subScope, .element ⟨"Inner"⟩), (processRoot, .element ⟨"Outer"⟩), (processRoot, .element ⟨"Sub"⟩)]
+    reachIn := reachMark ∅ [(subScope, (innerItem kind).reachKey), (processRoot, (outerItem kind).reachKey),
+      (processRoot, .element ⟨"Sub"⟩)]
     owners := ownersOf sampleScopes, attached := itemsOf (·.attachedTo) (ofItems [innerItem kind, outerItem kind])
     elements := itemsOf (·.byElement) (ofItems [innerItem kind, outerItem kind])
     refs := State.refsOf { instanceId := "p", scopeMap := sampleScopes, occurrenceMap := sampleOccurrences } }

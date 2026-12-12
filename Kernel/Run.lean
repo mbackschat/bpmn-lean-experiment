@@ -76,14 +76,15 @@ def effectFields (effect : EffectDetail) : List (String × Json) :=
     ("send", nullable effect.send fun send => Json.mkObj [("recipient", nullable send.recipient Json.str),
       ("correlation", Codec.bindingsToJson send.correlation)])]
 
-/-- A job publishes its side of its element, an `asyncAfter` job its flow, and its due time, as CIB's job definition,
-handler configuration and due date expose them; its retries and failures are not observed (AD8). A `before` job
-publishes no flow: CIB stores the arrival transition only on the `asyncBefore` job of an element also marked
-`asyncAfter` (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the CIB runner does not read. -/
+/-- A job publishes its side of its element (`JobPhase.side`), an `asyncAfter` job its flow (`JobPhase.continuesOn`),
+and its due time, as CIB's job definition, handler configuration and due date expose them; its retries and failures are
+not observed (AD8). A `before` job publishes no flow: CIB stores the arrival transition only on the `asyncBefore` job
+of an element also marked `asyncAfter` (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the CIB runner
+does not read. A `finish` job publishes none either: CIB's `activity-end` job stores no transition, as its completion
+cleared it (`PvmAtomicOperationActivityInstanceEnd.java:60`). -/
 def jobFields (job : JobDetail) : List (String × Json) :=
-  match job.phase with
-  | .before _ => [("phase", Json.str "before"), ("flow", Json.null), ("dueMs", toJson job.dueMs)]
-  | .after flow => [("phase", Json.str "after"), ("flow", Json.str flow.value), ("dueMs", toJson job.dueMs)]
+  [("phase", Json.str job.phase.side), ("flow", nullable job.phase.continuesOn fun flow => Json.str flow.value),
+    ("dueMs", toJson job.dueMs)]
 
 /-- A Timer wait's due time and, for a cycle, its recurrence. -/
 def timerFields (deadlineMs : Nat) (recurrence : Option TimerRecurrence) : List (String × Json) :=
@@ -213,6 +214,29 @@ def runStep (program : Program) (state : Option State) (input : Input) (firing :
   match firing.bind fun firing => Population.onTimeRefusal program firing.startEvent firing.dueMs with
   | some code => .error (.rejected code)
   | none => Step.step Registry.hooks program state input
+
+/-- `Population.messageReceivers` under the registered hooks: a host scans an instance for a publication's receivers
+through the run layer, which alone supplies the hooks record. -/
+def runMessageReceivers (program : Program) (state : State) (publication : Population.Publication) :
+    Except Failure (List (OccurrenceRef × MessageChannel)) :=
+  Population.messageReceivers Registry.hooks program state publication
+
+/-- `Population.reachOccurrence` under the registered hooks: a host reaches one broadcast receiver through the run
+layer. -/
+def runReachOccurrence (program : Program) (state : State) (address : SignalAddress) (variables : List (String × Value))
+    (issuer : Option Issuer) (target : OccurrenceRef) (atMs : Nat) : Population.OccurrenceReach :=
+  Population.reachOccurrence Registry.hooks program state address variables issuer target atMs
+
+/-- `Population.signalStartReceivers` under the registered hooks: the root Signal starts a broadcast fires, for a host's
+fan-out. -/
+def runSignalStartReceivers (deploymentId : Nat) (program : Program) (address : SignalAddress)
+    (variables : List (String × Value)) : List Population.Receiver :=
+  Population.signalStartReceivers Registry.hooks deploymentId program address variables
+
+/-- `Population.conditionalStartVerdict` under the registered hooks: a host decides a Conditional root start before
+starting the instance with the same input. -/
+def runConditionalStartVerdict (program : Program) (input : StartInput) : Except Failure Bool :=
+  Population.conditionalStartVerdict Registry.hooks program input
 
 /-- A scenario stimulus: its command identifier, its input and the Timer firing it states. -/
 abbrev RunStimulus := String × Input × Option Codec.TimerFiring

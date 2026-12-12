@@ -55,9 +55,20 @@ import org.cibseven.bpm.engine.task.Task;
 import org.cibseven.bpm.model.bpmn.BpmnModelInstance;
 import org.cibseven.bpm.model.bpmn.instance.Activity;
 import org.cibseven.bpm.model.bpmn.instance.BaseElement;
+import org.cibseven.bpm.model.bpmn.instance.BoundaryEvent;
 import org.cibseven.bpm.model.bpmn.instance.BusinessRuleTask;
+import org.cibseven.bpm.model.bpmn.instance.CancelEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.CatchEvent;
+import org.cibseven.bpm.model.bpmn.instance.CompensateEventDefinition;
+import org.cibseven.bpm.model.bpmn.instance.ComplexGateway;
 import org.cibseven.bpm.model.bpmn.instance.ConditionalEventDefinition;
+import org.cibseven.bpm.model.bpmn.instance.EndEvent;
+import org.cibseven.bpm.model.bpmn.instance.ErrorEventDefinition;
+import org.cibseven.bpm.model.bpmn.instance.EventBasedGateway;
+import org.cibseven.bpm.model.bpmn.instance.Gateway;
+import org.cibseven.bpm.model.bpmn.instance.IntermediateCatchEvent;
+import org.cibseven.bpm.model.bpmn.instance.IntermediateThrowEvent;
+import org.cibseven.bpm.model.bpmn.instance.LinkEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.Message;
 import org.cibseven.bpm.model.bpmn.instance.MessageEventDefinition;
 import org.cibseven.bpm.model.bpmn.instance.Operation;
@@ -67,6 +78,8 @@ import org.cibseven.bpm.model.bpmn.instance.SendTask;
 import org.cibseven.bpm.model.bpmn.instance.SequenceFlow;
 import org.cibseven.bpm.model.bpmn.instance.ServiceTask;
 import org.cibseven.bpm.model.bpmn.instance.SubProcess;
+import org.cibseven.bpm.model.bpmn.instance.TerminateEventDefinition;
+import org.cibseven.bpm.model.bpmn.instance.ThrowEvent;
 import org.cibseven.bpm.model.bpmn.instance.UserTask;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputOutput;
 import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputParameter;
@@ -398,6 +411,9 @@ final class CibSevenOpenWaitProjector {
         switch (continuation(instance.model(), elementId, definition.getJobConfiguration())) {
           case JOB -> projectContinuation(
               instance, occurrences, projection, job, definition.getJobConfiguration(), elementId, executable, handle);
+          case INSTANCE -> projectJob(
+              instance, projection, job, elementId, occurrences.pendingActivation(instance, elementId, job), null,
+              JobPhase.INSTANCE, null, executable, handle);
           case CROSSED -> {
             // A crossed mark's job whose release failed stands as CIB keeps it (CIB-EXT-0026): its job wait, or its
             // incident once its retries are spent, where the kernel failed the effect on its own wait (CIB-EXT-0049).
@@ -519,6 +535,11 @@ final class CibSevenOpenWaitProjector {
   private enum Continuation {
     /** The kernel's job wait (`Element.jobBefore`, `Element.jobAfter`). */
     JOB,
+    /**
+     * A Multi-Instance instance's `asyncBefore` job, which the kernel stages on the instance's own identity
+     * (`Program.stagesInstances`, R-01, CIB-OP-0008).
+     */
+    INSTANCE,
     /** A mark the kernel crosses inside the input (CIB-EXT-0027). */
     CROSSED,
     /**
@@ -530,25 +551,52 @@ final class CibSevenOpenWaitProjector {
 
   /**
    * Whether the kernel stands the mark as a job of its own (`Element.jobBefore`, `Element.jobAfter`,
-   * `packages/kernel/src/il/types.ts`): an `asyncBefore` an arrival by a flow meets, or an `asyncAfter` a completion
-   * leaves by a flow, on an Activity or a Sub-Process other than an Event Sub-Process, neither with a loop; and the
-   * `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`, `BpmnParse.java:185`)
-   * an arrival by a flow meets, whatever its work (`Element.bodyStanding`). Every other mark is one the kernel crosses:
-   * a body's `asyncAfter` and an instance's marks, an Event's or Gateway's, an Event Sub-Process's, an element begun
-   * without a flow (an implicit start or a compensation handler), and an `asyncAfter` with no outgoing flow. Under the
-   * CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the effect
-   * (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
+   * `packages/kernel/src/il/types.ts`): an `asyncBefore` an arrival by a flow meets, or an `asyncAfter` on an element
+   * other than a compensation handler (`Feature.Flow.leaveBy`), its job per flow or, with no outgoing flow, its
+   * `finish` job, CIB's deferred `ACTIVITY_END`, on an Activity or a Sub-Process other than an Event Sub-Process, neither
+   * with a loop; and the `asyncBefore` of a looping one's Multi-Instance body (CIB's activity `<id>#multiInstanceBody`,
+   * `BpmnParse.java:185`) an arrival by a flow meets, whatever its work (`Element.bodyStanding`), and the body's
+   * `asyncAfter`, its jobs on the flows the body leaves by (R-02); and the Event, boundary and Gateway marks
+   * `eventContinuation`, `boundaryContinuation` and `gatewayContinuation` read as jobs (R-08, R-09, R-36); and an
+   * instance's `asyncBefore` CIB stands at the inner activity `<id>` (`BpmnParse.java:2412-2426`), which the kernel
+   * stages on the instance's own identity (`INSTANCE`, {@link CibSevenOccurrences#stagesInstances}). Every other mark is
+   * one the kernel crosses: an effect host's instance mark, an instance's `asyncAfter`, an Event Sub-Process's, an
+   * element begun without a flow (an implicit start or a compensation handler), and the positions those three name.
+   * Under the CIB profiles admission refuses each of them but an effect host's instance mark, whose job stands as the
+   * effect (`Laws.AdmissionRegistry.effectHostMarked_of_admit`, CIB-LIM-0139).
    */
   private static Continuation continuation(BpmnModelInstance model, String elementId, String configuration) {
+    var element = model.getModelElementById(elementId);
+    if (element instanceof IntermediateCatchEvent || element instanceof IntermediateThrowEvent
+        || element instanceof EndEvent) {
+      return eventContinuation(model, (BaseElement) element, configuration);
+    }
+    if (element instanceof BoundaryEvent boundary) {
+      return boundaryContinuation(boundary, configuration);
+    }
+    if (element instanceof Gateway gateway) {
+      return gatewayContinuation(model, gateway, configuration);
+    }
     if (elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)) {
       var looping = elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length());
+      if (!(model.getModelElementById(looping) instanceof Activity activity)
+          || (activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())
+          || activity.isForCompensation()) {
+        return Continuation.CROSSED;
+      }
+      // The body's `asyncAfter` stands its jobs whatever its outflow (R-02); admission refuses the body with none
+      // (`job.asynchronous.noOutflowScope`), since CIB keeps the body's scope until its `activity-end` job runs.
+      if (MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
+        return Continuation.JOB;
+      }
       return MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
-          && model.getModelElementById(looping) instanceof Activity activity
-          && !(activity instanceof SubProcess subProcess && subProcess.triggeredByEvent())
-          && !activity.isForCompensation()
           && model.getModelElementsByType(SequenceFlow.class).stream().anyMatch(flow -> flow.getTarget() == activity)
           ? Continuation.JOB
           : Continuation.CROSSED;
+    }
+    if (MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)
+        && CibSevenOccurrences.stagesInstances(model, elementId)) {
+      return Continuation.INSTANCE;
     }
     if (!(model.getModelElementById(elementId) instanceof Activity activity)
         || activity.getLoopCharacteristics() != null
@@ -559,7 +607,7 @@ final class CibSevenOpenWaitProjector {
     // are found by their `sourceRef` and `targetRef`.
     var flows = model.getModelElementsByType(SequenceFlow.class);
     if (MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
-      return flows.stream().anyMatch(flow -> flow.getSource() == activity) ? Continuation.JOB : Continuation.CROSSED;
+      return activity.isForCompensation() ? Continuation.CROSSED : Continuation.JOB;
     }
     if (flows.stream().noneMatch(flow -> flow.getTarget() == activity) || activity.isForCompensation()) {
       return Continuation.CROSSED;
@@ -573,12 +621,92 @@ final class CibSevenOpenWaitProjector {
   }
 
   /**
+   * Whether the kernel stands an intermediate or End Event's mark as a job on the Event's own job counter (R-08, R-09:
+   * `Element.jobBefore`, `Element.jobAfter`), as CIB creates it at the operations it creates an Activity's at: every
+   * mark but at the positions admission refuses under every profile (`Admission.Work.deferredPosition`,
+   * `throw.message.asynchronous`), which stay crossed. They are a Link's, never parsed on a throw
+   * (`BpmnParse.java:1616-1628`); an Error, Terminate or Cancel End's; a Message throw's or End's, which CIB runs as a
+   * Service Task's when it names an implementation (`:1644-1653`, `:3175-3184`); an Event-Based Gateway target's
+   * `asyncBefore`, whose job CIB stands without a flow at the firing; an `asyncBefore` no flow arrives at; and an
+   * `asyncAfter` on an Event CIB parses as a scope (a catch no Event-Based Gateway arms, `:1531`; a Compensation throw
+   * or End, `:1642`, `:3200`; an Event with `camunda:inputOutput`, `:4814`) with no outgoing flow, or with several
+   * (`job.asynchronous.scopeOutflows`): the kernel numbers the jobs of a leave resumed from outside the command last flow
+   * first, as CIB does (CIB-EXT-0027, `Feature.Flow.leaveBy`), but no witness observes the refused forms, and the scope
+   * premise is not CIB's criterion. An `asyncAfter` with no outgoing flow elsewhere stands the `finish` job
+   * (`activity-end`).
+   */
+  private static Continuation eventContinuation(BpmnModelInstance model, BaseElement event, String configuration) {
+    var definitions = event instanceof CatchEvent caught
+        ? caught.getEventDefinitions()
+        : ((ThrowEvent) event).getEventDefinitions();
+    var refused = definitions.stream().anyMatch(definition -> definition instanceof LinkEventDefinition
+        || definition instanceof MessageEventDefinition && event instanceof ThrowEvent
+        || event instanceof EndEvent && (definition instanceof ErrorEventDefinition
+            || definition instanceof TerminateEventDefinition || definition instanceof CancelEventDefinition));
+    if (refused) {
+      return Continuation.CROSSED;
+    }
+    // `FlowNode#getOutgoing` reads the optional `outgoing` child elements, which a model need not declare, so the flows
+    // are found by their `sourceRef` and `targetRef`.
+    var flows = model.getModelElementsByType(SequenceFlow.class);
+    var armed = flows.stream()
+        .anyMatch(flow -> flow.getTarget() == event && flow.getSource() instanceof EventBasedGateway);
+    if (MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)) {
+      return armed || flows.stream().noneMatch(flow -> flow.getTarget() == event)
+          ? Continuation.CROSSED
+          : Continuation.JOB;
+    }
+    var extensions = event.getExtensionElements();
+    var scope = event instanceof IntermediateCatchEvent && !armed
+        || definitions.stream().anyMatch(definition -> definition instanceof CompensateEventDefinition)
+        || extensions != null
+            && !extensions.getElementsQuery().filterByType(CamundaInputOutput.class).list().isEmpty();
+    var outgoing = flows.stream().filter(flow -> flow.getSource() == event).count();
+    return scope && outgoing != 1 ? Continuation.CROSSED : Continuation.JOB;
+  }
+
+  /**
+   * A boundary's marks as jobs on the boundary's own job counter: its `asyncAfter` one per flow the boundary leaves by
+   * or, with none, its `finish` job (R-36, `Feature.Flow.leavesByJobs`), as CIB creates an Activity's, no boundary being
+   * a scope (`BpmnParse.java:3280-3302`), so the jobs number in the flows' order; its `asyncBefore` the job CIB stands in
+   * the firing command, after the interrupting cancel or the non-interrupting fork, with no flow (R-37,
+   * `PvmAtomicOperationActivityStartCreateScope.java:28-30`). Releasing that job inside the input hid it while leaving
+   * its rank on the counter (Verify run 48853988209). A compensation boundary's marks stay crossed
+   * (`job.asynchronous.compensationBoundary`), as CIB takes no flow from it.
+   */
+  private static Continuation boundaryContinuation(BoundaryEvent boundary, String configuration) {
+    return boundary.getEventDefinitions().stream().anyMatch(CompensateEventDefinition.class::isInstance)
+        ? Continuation.CROSSED
+        : Continuation.JOB;
+  }
+
+  /**
+   * A Gateway's marks as the kernel's jobs on the Gateway's own job counter (R-36): its `asyncBefore` one per arrival by
+   * a flow, a join's arrival included, and its `asyncAfter` one per flow it takes, in the flows' order, as CIB keeps no
+   * Gateway but the Event-Based one as a scope (`BpmnParse.java:2099`). An `asyncBefore` no flow arrives at stays crossed
+   * (`job.asynchronous.implicitStart`); an Event-Based Gateway's `asyncAfter` is CIB's deployment error
+   * (`:2103-2105`), and a Complex Gateway, which CIB ignores (`:1416-1417`), is outside the kernel's Gateway kinds.
+   */
+  private static Continuation gatewayContinuation(BpmnModelInstance model, Gateway gateway, String configuration) {
+    if (gateway instanceof ComplexGateway) {
+      return Continuation.CROSSED;
+    }
+    var flows = model.getModelElementsByType(SequenceFlow.class);
+    if (MessageJobDeclaration.ASYNC_BEFORE.equals(configuration)) {
+      return flows.stream().noneMatch(flow -> flow.getTarget() == gateway) ? Continuation.CROSSED : Continuation.JOB;
+    }
+    return gateway instanceof EventBasedGateway ? Continuation.CROSSED : Continuation.JOB;
+  }
+
+  /**
    * An asynchronous continuation's job that stands no effect: the kernel's job wait (`ActivationRole.job`), numbered on
    * its element's job counter, due when CIB created it (`JobManager.java:77`; CIB gives it no due date,
    * `JobDeclaration.java:233`), and an incident with the job as subject once its retries are spent. Its side is its job
    * definition's configuration (`MessageJobDeclaration.ASYNC_BEFORE`, `ASYNC_AFTER`), and an `asyncAfter` job's flow the
    * transition its handler configuration stores (`MessageJobDeclaration.java:74-81`), which it keeps for no
-   * `asyncBefore` job.
+   * `asyncBefore` job. An `asyncAfter` job that stores no transition is an element's with no outgoing flow, whose
+   * `activity-end` configuration defers `ACTIVITY_END` (`AsyncAfterMessageJobDeclaration.java:26-31`; its completion
+   * cleared the transition, `PvmAtomicOperationActivityInstanceEnd.java:60`): the kernel's `finish` job.
    */
   private void projectContinuation(
       Instance instance,
@@ -589,21 +717,40 @@ final class CibSevenOpenWaitProjector {
       String elementId,
       boolean executable,
       JobHandle handle) {
-    var phase = MessageJobDeclaration.ASYNC_AFTER.equals(configuration) ? JobPhase.AFTER : JobPhase.BEFORE;
+    var phase = JobPhase.BEFORE;
     String flow = null;
-    if (phase == JobPhase.AFTER) {
+    if (MessageJobDeclaration.ASYNC_AFTER.equals(configuration)) {
       flow = new AsyncContinuationJobHandler()
           .newConfiguration(((JobEntity) job).getJobHandlerConfigurationRaw())
           .getTransitionId();
-      if (flow == null) {
-        throw new IllegalStateException("The asyncAfter job " + job.getId() + " at " + elementId + " names no flow");
-      }
+      phase = flow == null ? JobPhase.FINISH : JobPhase.AFTER;
     }
     var activation = occurrences.jobActivation(instance, elementId, job);
     // A Multi-Instance body's job is CIB's activity `<id>#multiInstanceBody`, which publishes as its element's.
     var publicId = elementId.endsWith(BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX)
         ? elementId.substring(0, elementId.length() - BpmnParse.MULTI_INSTANCE_BODY_ID_SUFFIX.length())
         : elementId;
+    projectJob(instance, projection, job, publicId, activation, ActivationRole.JOB, phase, flow, executable, handle);
+  }
+
+  /**
+   * A job wait the kernel stands: `job` under the identity (`publicId`, `activation`, `role`), with its side and flow,
+   * due when CIB created it (`JobManager.java:77`; CIB gives a continuation job no due date, `JobDeclaration.java:233`),
+   * and an incident with the job as subject once its retries are spent. A continuation job's role is `job`; a
+   * Multi-Instance instance's job (`JobPhase.INSTANCE`) stands on the instance's own element identity, numbered by
+   * the instance's place in item order (CIB-OP-0008).
+   */
+  private void projectJob(
+      Instance instance,
+      Projection projection,
+      Job job,
+      String publicId,
+      long activation,
+      ActivationRole role,
+      JobPhase phase,
+      String flow,
+      boolean executable,
+      JobHandle handle) {
     var due = job.getDuedate() != null ? job.getDuedate() : job.getCreateTime();
     var dueMs = due.getTime() - logicalEpoch.getTime();
     var incidents =
@@ -618,7 +765,7 @@ final class CibSevenOpenWaitProjector {
     FailedJobIncident raw = null;
     if (incidents.isEmpty()) {
       projection.waits().add(
-          wait(instance, publicId, activation, ActivationRole.JOB, new JobDetail(phase, flow, dueMs), handle));
+          wait(instance, publicId, activation, role, new JobDetail(phase, flow, dueMs), handle));
     } else {
       var incident = incidents.getFirst();
       raw =
@@ -628,14 +775,14 @@ final class CibSevenOpenWaitProjector {
               incident.getRootCauseIncidentId());
       projection.waits().add(
           wait(
-              instance, publicId, activation, ActivationRole.JOB,
+              instance, publicId, activation, role,
               new IncidentDetail(new IncidentJobSubject(phase, flow, dueMs), seen.size(), incidentsCancellable),
               handle));
     }
     projection.incidents().add(
         new IncidentJob(
             job.getId(), job.getRetries(), executable, job.getDuedate() != null, job.getProcessInstanceId(),
-            elementId, raw));
+            handle.elementId(), raw));
   }
 
   private void projectEffect(

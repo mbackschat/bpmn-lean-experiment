@@ -6,7 +6,7 @@
  */
 import {
   orderedFilter, busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
-  occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet,
+  occurrenceOf, type Occurrence, type OpenItem, openItemAttachedTo, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
   parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope, calledRoot,
 } from "../state.js";
@@ -21,7 +21,7 @@ type PositionLe = (left: Issue, right: Issue) => boolean;
 
 /** Lean's `State.attachedItems`: the open items attached to `host`, in key order, read off the attachment index (DC21). */
 export function attachedItems(state: State, host: OccurrenceId): OpenItem[] {
-  return itemsIn(state.attached, state.openItems, (item) => item.attachedTo, host, compareOccurrenceId);
+  return itemsIn(state.attached, state.openItems, openItemAttachedTo, host, compareOccurrenceId);
 }
 
 /**

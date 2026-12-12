@@ -115,7 +115,7 @@ def orderClasses : List OrderClass := [
   ⟨(·.scriptTask == .javascript), none⟩,
   ⟨(·.configuredTask == .refused), none⟩,
   ⟨(·.inclusiveJoinReach == .outgoingOnly), some (.declarationDepthFirst, "profile.inclusiveJoinReach.outgoingOnly.orderInvariant")⟩,
-  ⟨(·.branchSchedule == .declarationDepthFirst), none⟩,
+  ⟨(match ·.branchSchedule with | .orderInvariant => false | .declarationDepthFirst => true), none⟩,
   ⟨(·.conditionalRetrigger == .eachWrite), none⟩,
   ⟨(·.malformedTimer == .rollsBackArming), none⟩,
   ⟨(·.messageNames == .addresses), some (.declarationDepthFirst, "profile.messageNames.addresses.orderInvariant")⟩,
@@ -140,10 +140,17 @@ def orderClasses : List OrderClass := [
   ⟨(·.initiator == .installsActor), none⟩,
   ⟨(·.structuredParameters == .built), none⟩]
 
+/-- Whether `current` is the schedule `needed`, matched exhaustively so that a new schedule decides its pairs here. -/
+def runsUnder (current needed : BranchSchedule) : Bool :=
+  match current, needed with
+  | .orderInvariant, .orderInvariant | .declarationDepthFirst, .declarationDepthFirst => true
+  | .orderInvariant, .declarationDepthFirst | .declarationDepthFirst, .orderInvariant => false
+
 /-- The first selected option value whose meaning needs another run order than `selected.branchSchedule`. -/
 def orderDependent (selected : ProfileOptions) : Option String :=
   orderClasses.findSome? fun entry => match entry.needs with
-    | some (schedule, code) => if entry.selects selected && selected.branchSchedule != schedule then some code else none
+    | some (schedule, code) =>
+      if entry.selects selected && !runsUnder selected.branchSchedule schedule then some code else none
     | none => none
 
 def options (reach : Reach) (selected : ProfileOptions) : Option String :=

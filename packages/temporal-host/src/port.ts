@@ -4,8 +4,8 @@
  * Views arrive in the JSON the kernel's runner renders for them (`Kernel.Run.hostViewJson`, `requirementsJson`), so
  * every value here is plain JSON: it crosses Temporal payloads and queries as is, and the Lean runner's `--host-view`
  * output is a valid fixture. Program, state and input stay opaque type parameters; only `kernel-port.ts` and
- * `population-port.ts` bind them to the TypeScript kernel, so this module and everything typed by it never imports the
- * kernel.
+ * `population-port.ts` bind them to the TypeScript kernel, so this module never imports the kernel. A host module that
+ * imports it reaches only its published interface (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
 
 export type JsonValue =

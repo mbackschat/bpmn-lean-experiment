@@ -12,7 +12,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import {
-  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale, typeScriptFindings,
+  budgetSeconds, buildFindings, buildHost, failingOverrun, overrun, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale, typeScriptFindings,
   kernelTestGroupFindings, stageBudgetFindings, stageBudgets, stealTicks, worstModule,
 } from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
@@ -38,7 +38,9 @@ import {
 import {
   boundedNumberFindings,
   discoveryFindings,
+  heartbeatCapFindings,
   justifiedRuleFindings,
+  kernelHeartbeatCap,
   kernelOptionFindings,
   longFunctions,
   proofPlacementFindings,
@@ -57,7 +59,7 @@ import {
   rowFixtureFindings,
   shapeSufficiencyFindings,
 } from "./kernel-guards-refusal.ts";
-import { ilRecordScopeFindings, rebuildFindings, shapeEditReport } from "./kernel-rebuild-model.ts";
+import { coneReportLines, ilRecordScopeFindings, importerCones, rebuildFindings, shapeEditReport, type ImportGraph } from "./kernel-rebuild-model.ts";
 import { pairingFindings, profileLiteralFindings, shapeFindings } from "./kernel-structure.ts";
 import { unitPairingFindings } from "./kernel-guards-pairing.ts";
 
@@ -82,6 +84,7 @@ const cleanFiles: Readonly<Record<string, string>> = {
   "packages/temporal-host/src/host.ts": "export const host = 1;\n",
   "scripts/kernel-dispatch.lean": dispatchTable,
   "Kernel.lean": "module\n\npublic import Kernel.Step\n",
+  "lakefile.toml": `name = "fixture"\n# maxHeartbeats in a comment is not a setting\nleanOptions = { autoImplicit = false, maxHeartbeats = ${kernelHeartbeatCap} }\nmoreLeanArgs = ["-M2048"]\n\n[[lean_lib]]\nname = "Kernel"\n`,
   "Kernel/IL/Types.lean": `module
 inductive Element where
   | task (header : Nat) (payload : Nat)
@@ -509,6 +512,23 @@ holdsItsGround("guard 15 (elaboration options and derivations)", kernelOptionFin
   "Kernel/State.lean": "module\nstructure State where\n  count : Nat\n  deriving Repr\n",
 }, /elaboration option maxHeartbeats[\s\S]*elaboration option synthInstance\.maxSize[\s\S]*derived instance on State without a named consumer/u);
 
+holdsItsGround("guard 15 (heartbeat cap)", heartbeatCapFindings, {
+  "lakefile.toml": `leanOptions = { autoImplicit = false, maxHeartbeats = ${kernelHeartbeatCap + 1} }\n`,
+}, /lakefile\.toml: sets maxHeartbeats to \d+, not the cap of \d+/u);
+
+test("guard 15 rejects a lifted, lowered-alone, duplicated or per-target heartbeat cap, and an excused declaration option", () => {
+  const capped = `leanOptions = { autoImplicit = false, maxHeartbeats = ${kernelHeartbeatCap} }\n`;
+  seeded(heartbeatCapFindings, { "lakefile.toml": "leanOptions = { autoImplicit = false, maxHeartbeats = 0 }\n" }, /sets maxHeartbeats to 0/u);
+  seeded(heartbeatCapFindings, { "lakefile.toml": `leanOptions = { maxHeartbeats = ${kernelHeartbeatCap - 1} }\n` }, /not the cap/u);
+  seeded(heartbeatCapFindings, { "lakefile.toml": "leanOptions = { autoImplicit = false }\n" }, /sets no maxHeartbeats in its package leanOptions/u);
+  seeded(heartbeatCapFindings, { "lakefile.toml": `${capped}moreLeanArgs = ["-M2048", "-DmaxHeartbeats=0"]\n` }, /maxHeartbeats outside the package leanOptions/u);
+  seeded(heartbeatCapFindings, { "lakefile.toml": `${capped}\n[[lean_lib]]\nname = "Kernel"\nleanOptions = { maxHeartbeats = 400000 }\n` }, /maxHeartbeats outside the package leanOptions/u);
+  seeded(kernelOptionFindings, {
+    "Kernel/Hooks.lean": "module\n-- guard-exception(15): this proof is slow but honest\nset_option maxHeartbeats 400000 in\ntheorem slow : True := trivial\n",
+  }, /Kernel\/Hooks\.lean:3: elaboration option maxHeartbeats/u);
+  seeded(kernelOptionFindings, { "Kernel/Hooks.lean": "module\nset_option «maxHeartbeats» 0 in\ntheorem slow : True := trivial\n" }, /elaboration option «maxHeartbeats»/u);
+});
+
 test("guard 15 accepts a derivation with a named consumer", () => {
   assert.deepEqual(kernelOptionFindings(fixture({ "Kernel/State.lean": "module\nstructure State where\n  count : Nat\n  -- consumer: Kernel.Run\n  deriving Repr\n" })), []);
 });
@@ -572,16 +592,39 @@ test("guard 15 lets a hub's laws module pass five direct importers only while it
     /G15 Lean: Kernel\.Laws\.Flow has 6 direct importers, above 5/u);
 });
 
+test("guard 15 reports each module's transitive importer cone, self excluded, and ranks the non-base modules on the real tree", () => {
+  const graph: ImportGraph = new Map([["A", []], ["B", ["A"]], ["C", ["B", "A"]], ["D", ["B"]], ["E", ["Missing"]]]);
+  assert.deepEqual([...importerCones(graph)], [["A", 3], ["B", 2], ["C", 0], ["D", 0], ["E", 0]], "C and D reach A through B once each, and A is not its own importer");
+  const report = coneReportLines(tree).join("\n");
+  assert.match(report, /^Lean importer cone of \d+ modules: max \d+, p90 \d+, median \d+$/mu);
+  assert.match(report, /^TypeScript importer cone of \d+ modules: max \d+, p90 \d+, median \d+$/mu);
+  const [, leanTail = "", typeScriptTail = ""] = report.split(/^(?:Lean|TypeScript) widest non-base cones.*$/mu);
+  assert.match(leanTail, /^ {2}\d+ \(\d+\.\d%\) Kernel\./mu);
+  assert.match(typeScriptTail, /^ {2}\d+ \(\d+\.\d%\) [a-z]/mu);
+  assert.doesNotMatch(`${leanTail}${typeScriptTail}`, /\) (?:Kernel\.(?:IL\.Types|State|Hooks)\b|il\/types|state|hooks)\b/u, "the shape files are base, never ranked");
+});
+
 test("guard 9 reports an edit to a hub's laws module as a shape edit", () => {
   const report = shapeEditReport([{ sha: "d".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State.lean"] }]).join("\n");
   assert.match(report, /shape edits on this branch: 1/u);
   assert.equal(shapeEditReport([{ sha: "e".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State/Tree.lean"] }])[0], "shape edits on this branch: 0");
 });
 
+// Verify run 48896973004 failed at 246.4 s against 245 s, 0.6% over (owner, 2026-12-12: only half again over a bound breaks the build).
+test("a time bound warns within half again its value and blocks only past it", () => {
+  assert.equal(failingOverrun, 1.5);
+  assert.deepEqual(overrun("t", 245, 245), []);
+  assert.deepEqual(overrun("t", 246.4, 245), [{ warning: "t" }]);
+  assert.deepEqual(overrun("t", 367.5, 245), [{ warning: "t" }]);
+  assert.deepEqual(overrun("t", 367.6, 245), ["t"]);
+  assert.deepEqual(overrun("t", 1e9, Number.POSITIVE_INFINITY), []);
+});
+
 // Verify run 47531521624 read one commit at 201.7 s and 185.3 s: one reference build per job carries about 3% noise.
 test("guard 15 holds the run's mean calibrated clean build to the stage bound, never a single reading", () => {
   assert.deepEqual(cleanBoundFindings([201.7, 185.3], 200), []);
-  assert.deepEqual(cleanBoundFindings([205, 201], 200), ["G15 kernel clean build: the mean of 2 calibrated readings, 203.0 s, is above the 200 s bound"]);
+  assert.deepEqual(cleanBoundFindings([205, 201], 200), [{ warning: "G15 kernel clean build: the mean of 2 calibrated readings, 203.0 s, is above the 200 s bound" }]);
+  assert.deepEqual(cleanBoundFindings([305, 301], 200), ["G15 kernel clean build: the mean of 2 calibrated readings, 303.0 s, is above the 200 s bound"]);
   assert.match(cleanBoundFindings([], 200).join("\n"), /G23 kernel clean build: no calibrated reading/u);
   assert.match(cleanBoundFindings([Number.NaN, 190], 200).join("\n"), /G23 kernel clean build: a reading is not a finite number of seconds/u);
 });
@@ -589,20 +632,20 @@ test("guard 15 holds the run's mean calibrated clean build to the stage bound, n
 test("the measured lane parses module timings, enforces its bounds and rejects an unread timing", () => {
   const output = "✔ [2/108] Built Kernel.IL.Types (1.6s)\n✔ [3/108] Built Kernel.IL.Query (341ms)\n✔ [4/108] Built Kernel.IL.Types:c.o (2.1s)\n";
   assert.deepEqual(moduleTimes(output), [{ module: "Kernel.IL.Types", seconds: 1.6 }, { module: "Kernel.IL.Query", seconds: 0.341 }]);
-  assert.deepEqual(buildFindings("clean", 200, 180, [{ module: "Kernel.Step", seconds: 45 }]), [
-    "G15 clean: 200.0 s, above the 180 s bound",
-    "G15 clean: Kernel.Step took 45.0 s, above 30 s",
+  assert.deepEqual(buildFindings("clean", 200, 180, [{ module: "Kernel.Step", seconds: 46 }]), [
+    { warning: "G15 clean: 200.0 s, above the 180 s bound" },
+    "G15 clean: Kernel.Step took 46.0 s, above 30 s",
   ]);
-  assert.match(buildFindings("clean", 1, 180, [])[0] ?? "", /read no module timings/u);
+  assert.match(buildFindings("clean", 1, 180, []).join("\n"), /read no module timings/u);
 });
 
 // Verify runs 48312965173 and 48339039922 read the kernel tests at 34.6 s and 60.6 s: runners of one image differ in speed.
 test("guard 15 holds the kernel tests to their bound in seconds on the reference runner, as it holds the Lean builds", () => {
   assert.deepEqual(typeScriptFindings("kernel tests", 60.6, 60, 0.5), []);
   assert.deepEqual(typeScriptFindings("kernel tests", 60.6, 60, 1.2), [
-    "G15 kernel tests: 72.7 s on the reference runner (60.6 s here), above the 60 s bound",
+    { warning: "G15 kernel tests: 72.7 s on the reference runner (60.6 s here), above the 60 s bound" },
   ]);
-  assert.deepEqual(typeScriptFindings("kernel tests", 61, 60), ["G15 kernel tests: 61.0 s, above the 60 s bound"]);
+  assert.deepEqual(typeScriptFindings("kernel tests", 91, 60), ["G15 kernel tests: 91.0 s, above the 60 s bound"]);
 });
 
 test("guard 15 times every kernel test file in exactly one group, and every group runs a file", () => {
@@ -619,16 +662,19 @@ test("the growth probe holds the copies' build to its bound per copy and its mod
   const timings = [{ module: "Kernel.FeatureCopy2.Flow", seconds: 4 }];
   assert.deepEqual(copyFindings(30.4, 3, timings), []);
   assert.deepEqual(copyFindings(30.4, 3, timings, 1.5), [
-    "G22 fourfold kernel: each of the 3 copies built in 15.2 s on the reference runner (10.1 s here), above the 15 s bound",
+    { warning: "G22 fourfold kernel: each of the 3 copies built in 15.2 s on the reference runner (10.1 s here), above the 15 s bound" },
   ]);
-  assert.match(copyFindings(30.4, 3, [{ module: "Kernel.FeatureCopy2.Flow", seconds: 31 }]).join("\n"), /FeatureCopy2\.Flow took 31\.0 s, above 30 s/u);
+  assert.deepEqual(copyFindings(30.4, 3, timings, 2.5), [
+    "G22 fourfold kernel: each of the 3 copies built in 25.3 s on the reference runner (10.1 s here), above the 15 s bound",
+  ]);
+  assert.match(copyFindings(30.4, 3, [{ module: "Kernel.FeatureCopy2.Flow", seconds: 46 }]).join("\n"), /FeatureCopy2\.Flow took 46\.0 s, above 30 s/u);
   assert.match(copyFindings(30.4, 3, []).join("\n"), /read no module timings/u);
 });
 
 test("guard 15's clean-build bound is the open stage's baseline plus its approved budget, from a well-formed table", () => {
   assert.deepEqual(stageBudgetFindings(stageBudgets), []);
-  // The open row is K5b's: K5a's 230 s plus 15 s, the owner's decision of 2026-12-10 (O-K5b-1).
-  assert.equal(cleanBuildBound(), 245);
+  // The open row is stage C's: K5b's 245 s plus 15 s, the owner's decision of 2026-12-12 (O-C-1).
+  assert.equal(cleanBuildBound(), 260);
   const [open] = stageBudgets;
   assert.ok(open !== undefined);
   const next = { ...open, stage: "K1", approved: "2026-12-20", baselineRun: 1, baselineSeconds: 190.4, budgetSeconds: 21.3 };
@@ -651,12 +697,12 @@ test("the measured lane holds its Lean timings to the bounds in seconds on the r
   assert.equal(at(calibration.referenceCpuSeconds), 1);
   // A 200 s bound, held apart from the stage table so the scaling stays the subject. A runner twice as fast as the
   // reference: 120 s here is 240 s there, so it fails a bound its own seconds pass.
-  assert.deepEqual(buildFindings("kernel clean build", 120, 200, timings, at(calibration.referenceCpuSeconds / 2)), [
-    "G15 kernel clean build: 240.0 s on the reference runner (120.0 s here), above the 200 s bound",
+  assert.deepEqual(buildFindings("kernel clean build", 160, 200, timings, at(calibration.referenceCpuSeconds / 2)), [
+    "G15 kernel clean build: 320.0 s on the reference runner (160.0 s here), above the 200 s bound",
   ]);
   // A slower runner: 210 s here is about 193 s there, within the bound its own seconds breach.
   assert.deepEqual(buildFindings("kernel clean build", 210, 200, timings, at(60)), []);
-  assert.match(buildFindings("edit", 20, budgetSeconds.edit, [{ module: "Kernel.Step", seconds: 20 }], 2).join("\n"), /Kernel\.Step took 40\.0 s on the reference runner/u);
+  assert.match(buildFindings("edit", 20, budgetSeconds.edit, [{ module: "Kernel.Step", seconds: 23 }], 2).join("\n"), /Kernel\.Step took 46\.0 s on the reference runner/u);
 });
 
 test("the hosted lane fails uncalibrated, while a run without /proc stays in its own seconds", () => {
@@ -1059,6 +1105,10 @@ test("the structural guards of kernel-structure.ts reject seeded violations and 
   assert.match(shape, /Kernel\/Hooks\.lean: import all outside Laws/u);
   assert.match(shape, /index\.ts: export \*/u);
   assert.match(pairingFindings(fixture({ "packages/kernel/src/feature/orphan.ts": "export const o = 1;\n" }).root).join("\n"), /TypeScript module without a Lean pair: feature\/orphan/u);
+  const codecTree = fixture({ "packages/kernel/src/state/codec.ts": "export const c = 1;\n" }).root;
+  assert.doesNotMatch(pairingFindings(codecTree).join("\n"), /state\/codec/u, "the State codec is guard 8's one named exemption");
+  const siblingTree = fixture({ "packages/kernel/src/state/codec.ts": "export const c = 1;\n", "packages/kernel/src/state/codec-extra.ts": "export const e = 1;\n" }).root;
+  assert.match(pairingFindings(siblingTree).join("\n"), /TypeScript module without a Lean pair: state\/codecextra/u, "a sibling of the exempt module still needs its Lean pair");
   assert.notDeepEqual(structureInputFindings(emptyFixture()), [], "an empty tree must fail the structural input check");
   assert.deepEqual(structureInputFindings(clean), []);
 });
@@ -1112,6 +1162,7 @@ for (const [name, guard] of [
   ["guard 13 (dynamic code)", dynamicCodeFindings],
   ["guard 14", discoveryFindings],
   ["guard 15 (options)", kernelOptionFindings],
+  ["guard 15 (heartbeat cap)", heartbeatCapFindings],
   ["guard 15 (rebuild model)", rebuildFindings],
   ["guard 17", effectWriterFindings],
   ["the hook-defaults guard (KD7)", hookDefaultFindings],
@@ -1163,7 +1214,7 @@ test("the run-order table guard (DC28) needs every non-default option value clas
     return { ...copies, [file]: (copies[file] ?? "").replace(from, to) };
   };
   seeded(orderClassFindings, edit(options, "  | eachWrite\n", "  | eachWrite\n  | eachRead\n"),
-    /ProfileOptions\.conditionalRetrigger value eachRead is not classified by run-order dependence/u);
+    /Kernel\/IL\/Types\/Options\.lean:\d+: ProfileOptions\.conditionalRetrigger value eachRead is not classified by run-order dependence/u);
   seeded(orderClassFindings, edit(lean, "  ⟨(·.signalPayload == .variables), none⟩,\n", ""),
     /signalPayload value variables is not classified[\s\S]*entry 43 is signalPayload\.variables order-free, Lean's is signalDelivery/u);
   seeded(orderClassFindings, edit(lean, "(·.scopeStart == .required)", "(·.scopeStart == .implicit)"),
@@ -1172,6 +1223,12 @@ test("the run-order table guard (DC28) needs every non-default option value clas
     /refuses signalNames\.addresses as profile\.signalNames\.addresses, not profile\.signalNames\.addresses\.orderInvariant/u);
   seeded(orderClassFindings, edit(typeScript, "needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: \"profile.messageNames.addresses.orderInvariant\" }", "needs: null"),
     /entry 40 is messageNames\.addresses order-free, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
+  // A guarded type's entry is an exhaustive match, its value the alternative answering `true`.
+  seeded(orderClassFindings, edit(lean, "| .orderInvariant => false | .declarationDepthFirst => true", "| .orderInvariant => true | .declarationDepthFirst => false"),
+    /classifies branchSchedule\.orderInvariant, the standards reading/u);
+  seeded(orderClassFindings, edit(typeScript, "OrderInvariant:\n        return false;\n      case BranchSchedule.DeclarationDepthFirst:\n        return true;",
+    "OrderInvariant:\n        return true;\n      case BranchSchedule.DeclarationDepthFirst:\n        return false;"),
+    /is branchSchedule\.orderInvariant order-free, Lean's is branchSchedule\.declarationDepthFirst order-free/u);
   assert.notDeepEqual(orderClassFindings(emptyFixture()), [], "an empty tree must fail");
 });
 

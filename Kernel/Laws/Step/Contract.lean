@@ -39,14 +39,20 @@ theorem ScopeStands.mem {state : State} {scope : ScopeOccurrenceId} (stands : Sc
 /-- The occurrence `id` stands in `state`. -/
 def OccurrenceStands (state : State) (id : OccurrenceId) : Prop := ∃ occurrence ∈ state.occurrences, occurrence.id = id
 
+/-- A staged instance's release (R-01), a begin of the reservation it names continuing into a body, runs in `state` only
+where that reservation stands: its work acts on it (`Step.beginActs`), and the closure refuses it otherwise (`Step.gone`). -/
+def ReleaseStands (state : State) (request : BeginRequest) : Prop :=
+  ∀ body id, request.continuation = .multiInstance body → request.reserved = some id → OccurrenceStands state id
+
 /-- A begin request `Step` may begin in `state`: the reservations it names are distinct, each beginnable in the
 request's scope occurrence and claimed by nothing queued or slotted (`Laws.State.ReservationsClaimed`), and its Event
 Sub-Process start reservation lies in that scope occurrence, and its continuation is covered for the commit's renaming
 (`Laws.State.BeginCovered`). A request an arrival or a start makes names none. -/
 def Admitted (state : State) (request : BeginRequest) : Prop :=
   (Laws.State.names request).Nodup ∧ (∀ id ∈ Laws.State.names request,
-    Laws.State.Beginnable state request.scope id ∧ Laws.State.Unclaimed state id) ∧
-    Laws.State.InnerPlaced state request ∧ Laws.State.BeginCovered state request
+    Laws.State.Startable state request.scope id ∧ Laws.State.Unclaimed state id) ∧
+    Laws.State.InnerPlaced state request ∧ Laws.State.BeginCovered state request ∧
+    ∀ id ∈ Laws.State.names request, Laws.State.NamedFits state request id
 
 /-! ## Queued begins
 
@@ -143,6 +149,12 @@ theorem precedes_deferredOf {tokens : List Token} {first second : BeginRequest} 
     Laws.State.Precedes tokens (.begin first) (.begin second) ↔ Laws.State.Precedes (deferredOf tokens) first second :=
   sublist_deferredOf (requests := [first, second])
 
+/-- No signal queues no begin. -/
+@[simp] theorem beginsOf_nil : beginsOf [] = [] := List.filterMap_nil
+
+/-- No token defers no begin. -/
+@[simp] theorem deferredOf_nil : deferredOf [] = [] := List.filterMap_nil
+
 /-- Queuing signals adds the requests of their begins to the queued begins. -/
 theorem beginsOf_append (signals more : List Signal) : beginsOf (signals ++ more) = beginsOf signals ++ beginsOf more :=
   List.filterMap_append
@@ -156,6 +168,34 @@ theorem deferredOf_append (tokens more : List Token) :
 theorem deferredOf_flows (flows : List FlowId) (scope : ScopeOccurrenceId) :
     deferredOf (flows.map (Token.flow · scope)) = [] := by
   simp [deferredOf, List.filterMap_map]
+
+/-- A begin ahead of other signals queues its request ahead of theirs. -/
+@[simp] theorem beginsOf_cons_begin (request : BeginRequest) (signals : List Signal) :
+    beginsOf (.begin request :: signals) = request :: beginsOf signals := by
+  simp [beginsOf]
+
+/-- A deferred begin ahead of other tokens defers its request ahead of theirs. -/
+@[simp] theorem deferredOf_cons_begin (request : BeginRequest) (tokens : List Token) :
+    deferredOf (.begin request :: tokens) = request :: deferredOf tokens := by
+  simp [deferredOf]
+
+/-- Fewer signals queue no more begins. -/
+theorem beginsOf_fewer {after before : List Signal} (fewer : Laws.State.Fewer after before) :
+    Laws.State.Fewer (beginsOf after) (beginsOf before) :=
+  fewer.filterMap _
+
+/-- Fewer tokens defer no more begins. -/
+theorem deferredOf_fewer {after before : List Token} (fewer : Laws.State.Fewer after before) :
+    Laws.State.Fewer (deferredOf after) (deferredOf before) :=
+  fewer.filterMap _
+
+/-- Reordered signals queue the same begins, reordered. -/
+theorem beginsOf_perm {one two : List Signal} (same : one.Perm two) : (beginsOf one).Perm (beginsOf two) :=
+  same.filterMap _
+
+/-- Reordered tokens defer the same begins, reordered. -/
+theorem deferredOf_perm {one two : List Token} (same : one.Perm two) : (deferredOf one).Perm (deferredOf two) :=
+  same.filterMap _
 
 /-! ## Queued reservations
 
@@ -248,6 +288,16 @@ theorem placing_complete {occurrence : OccurrenceId} {leave : Leave} {writes : L
 theorem placing_named {occurrence : OccurrenceId} {selected : List FlowId} {writes : List (String × Value)} {rule : WriteRule}
     (named : selected ≠ []) : placing (.complete occurrence (.flows selected) writes rule) = true := by
   simpa [placing] using named
+
+/-- A looping element is no start Event: only an Activity or a Sub-Process carries an envelope (R-01). -/
+theorem looping_unstarted {program : Program} {element : ElementId}
+    (looping : program.stagesInstances element = true) :
+    ((program.element? element).bind (·.start?)).isSome = false := by
+  have looped := Laws.IL.looping_of_stagesInstances looping
+  cases found : program.element? element with
+  | none => rfl
+  | some found' => cases found' <;> simp_all [Laws.IL.envelope?_activity, Laws.IL.envelope?_scope, Laws.IL.envelope?_event,
+      Laws.IL.envelope?_gateway, Laws.IL.envelope?_start, Laws.IL.start?_activity, Laws.IL.start?_scope]
 
 /-- The flow tokens of `tokens`, each with its scope occurrence, in stack order. -/
 def flowsOf (tokens : List Token) : List (FlowId × ScopeOccurrenceId) :=
@@ -385,29 +435,30 @@ def FreshSource (inv : Program → State → Prop) (program : Program) (state : 
 
 /-- Where a begin `Step` runs comes from: a fresh request that continues by its flows and names no reservation, made by
 an arrival or a start (`FreshSource`), or a queued begin the closure under `pick` took off a state that keeps `inv`,
-which an invariant over the queued begins reads to place the begun occurrence among them. -/
+which an invariant over the queued begins reads to place the begun occurrence among them, and ran where what it acts on
+stands (`ReleaseStands`). -/
 def BeginOrigin (pick : Pick) (inv : Program → State → Prop) (program : Program) (state : State)
     (request : BeginRequest) : Prop :=
   (request.continuation = .flow ∧ request.reserved = none ∧ FreshSource inv program state request) ∨
-    ∃ queue, inv program queue ∧ Dequeued pick program queue request state
+    ∃ queue, inv program queue ∧ Dequeued pick program queue request state ∧ ReleaseStands state request
 
 /-- An origin from states that keep `inv` is one from states that keep what `inv` implies of the same program. -/
 theorem BeginOrigin.mono {pick : Pick} {inv weaker : Program → State → Prop} {program : Program}
     (implies : ∀ s, inv program s → weaker program s) {state : State} {request : BeginRequest}
     (origin : BeginOrigin pick inv program state request) : BeginOrigin pick weaker program state request := by
-  rcases origin with ⟨flows, fresh, (⟨queue, flow, held, target, taken⟩ | started)⟩ | ⟨queue, held, dequeued⟩
+  rcases origin with ⟨flows, fresh, (⟨queue, flow, held, target, taken⟩ | started)⟩ | ⟨queue, held, dequeued, acting⟩
   · exact .inl ⟨flows, fresh, .inl ⟨queue, flow, implies _ held, target, taken⟩⟩
   · exact .inl ⟨flows, fresh, .inr started⟩
-  · exact .inr ⟨queue, implies _ held, dequeued⟩
+  · exact .inr ⟨queue, implies _ held, dequeued, acting⟩
 
 /-- An origin under any pick is one under `free`. -/
 theorem BeginOrigin.free {pick : Pick} {inv : Program → State → Prop} {program : Program} {state : State}
     {request : BeginRequest} (origin : BeginOrigin pick inv program state request) :
     BeginOrigin .free inv program state request := by
-  rcases origin with fresh | ⟨queue, held, ⟨unit, picked, same⟩ | taken⟩
+  rcases origin with fresh | ⟨queue, held, ⟨unit, picked, same⟩ | taken, acting⟩
   · exact .inl fresh
-  · exact .inr ⟨queue, held, .inl ⟨unit, picked.queued, same⟩⟩
-  · exact .inr ⟨queue, held, .inr taken.free⟩
+  · exact .inr ⟨queue, held, .inl ⟨unit, picked.queued, same⟩, acting⟩
+  · exact .inr ⟨queue, held, .inr taken.free, acting⟩
 
 /-- What the completion pipeline needs of each phase it runs between closing the completing occurrence's own items and
 removing its record (`Step.complete`): the scope occurrences and the begun occurrences stay, and no open item is added,
@@ -470,13 +521,15 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   arriveCatch : ∀ ctx header payload subscription occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences →
     occurrence.begun = true → (ctx.program.element? occurrence.element).bind (·.start?) = none →
-    occurrence.role = .element → hooks.arriveCatch ctx header payload subscription occurrence state = .ok after →
-    inv ctx.program after
+    occurrence.role = .element → Laws.IL.Reservable ctx.program occurrence.element →
+    (((ctx.program.element? occurrence.element).bind (·.event?)).bind (·.2.catch?)).isSome = true →
+    hooks.arriveCatch ctx header payload subscription occurrence state = .ok after → inv ctx.program after
   /-- A throw's occurrence arrives as `Step.begin` has just begun it, from a state that kept `inv`. -/
   arriveThrow : ∀ ctx header payload thrown occurrence state after, inv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
     (ctx.program.element? occurrence.element).bind (·.start?) = none → occurrence.role = .element →
-    header.id = occurrence.element → Laws.State.BegunFrom (inv ctx.program) state occurrence →
+    header.id = occurrence.element → ((ctx.program.element? occurrence.element).bind (·.event?)).isSome = true →
+    Laws.State.BegunFrom (inv ctx.program) state occurrence →
     hooks.arriveThrow ctx header payload thrown occurrence state = .ok after → inv ctx.program after
   arriveLink : ∀ ctx header payload occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     occurrence.begun = true → (∃ element, ctx.program.element? occurrence.element = some element ∧
@@ -494,6 +547,7 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   /-- A task command, effect result, incident retry or Activity delivery addresses an item of an Activity, or one that
   waits for an effect or an incident, as `Step` finds it. -/
   completeUserTask : ∀ ctx header payload item values state after, inv ctx.program state → item ∈ itemList state.openItems →
+    item.kind.view.userTask.isSome = true →
     (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) → hooks.completeUserTask ctx header payload item values state = .ok after → inv ctx.program after
   effectResult : ∀ ctx item outcome state after, inv ctx.program state → item ∈ itemList state.openItems →
     item.kind.view.effect.isSome = true → hooks.effectResult ctx item outcome state = .ok after → inv ctx.program after
@@ -505,12 +559,15 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     hooks.setJobRetries ctx item retries dueMs state = .ok after → inv ctx.program after
   triggerActivity : ∀ ctx header payload item fired state after, inv ctx.program state → item ∈ itemList state.openItems →
     (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) → hooks.triggerActivity ctx header payload item fired state = .ok after → inv ctx.program after
+  /-- A firing `Step.fireItem` hands on; a job's only as its input's first work (R-01), which `Step.step`'s `timerFire`
+  gives and no queued firing reaches (`Laws.State.QueueSound.fires`). -/
   trigger : ∀ ctx item fired state after, inv ctx.program state → item ∈ itemList state.openItems →
-    hooks.trigger ctx item fired state = .ok after → inv ctx.program after
+    (∀ at_, fired = .timer at_ → Laws.State.InputStart state) → hooks.trigger ctx item fired state = .ok after → inv ctx.program after
   /-- An arming is taken off a queue that kept `inv`. -/
   arm : ∀ ctx host element scope state after, inv ctx.program state → OccurrenceStands state host →
     ScopeStands state scope →
-    (∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope) →
+    (∀ occurrence ∈ state.occurrences, occurrence.id = host →
+      occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element) →
     Laws.State.Popped (inv ctx.program) (.arm host element scope) state →
     hooks.arm ctx host element scope state = .ok after → inv ctx.program after
   armScope : ∀ ctx scope state after, inv ctx.program state → ScopeStands state scope →
@@ -518,7 +575,7 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   /-- An Event-Based Gateway's arming is taken off a queue that kept `inv`. -/
   armGateway : ∀ ctx occurrence gateway scope state after, inv ctx.program state → OccurrenceStands state occurrence →
     ScopeStands state scope →
-    (∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope) →
+    (∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway) →
     Laws.State.Popped (inv ctx.program) (.armGateway occurrence gateway scope) state →
     hooks.armGateway ctx occurrence gateway scope state = .ok after → inv ctx.program after
   /-- A raise finds what its origin names and a settled host, as the closure takes it off a queue that kept `inv`. -/
@@ -549,9 +606,15 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     hooks.removeVariables ctx scope names state = .ok after → inv ctx.program after
   completed : ∀ ctx occurrence state after, inv ctx.program state → occurrence ∈ state.occurrences →
     hooks.completed ctx occurrence state = .ok after → inv ctx.program after ∧ PipelineFrame state after
+  /-- A continuation by flows: `Step.continueAfter`, the one caller, hands no raised leave (`Laws.Step.continueAfter_ok`). -/
   outflow : ∀ ctx occurrence leave state after, inv ctx.program state → ScopeStands state occurrence.scope →
-    Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave →
+    leave ≠ .raised → Laws.Flow.LeavesFrom (src ctx.program) ctx.program state occurrence leave →
     hooks.outflow ctx occurrence leave state = .ok after → inv ctx.program after
+  /-- A token's arrival at an element that stands its `asyncBefore` as a job, in a scope occurrence that stands
+  (`Step.requireScope`), by a flow that ends at the element (`Step.arrive`). -/
+  standBefore : ∀ ctx element incoming scope state after, inv ctx.program state → ScopeStands state scope →
+    ctx.program.target? incoming = some element →
+    hooks.standBefore ctx element incoming scope state = .ok after → inv ctx.program after
   instanceCompleted : ∀ ctx body occurrence writes state after, inv ctx.program state →
     ScopeStands state occurrence.scope →
     hooks.instanceCompleted ctx body occurrence writes state = .ok after → inv ctx.program after
@@ -610,6 +673,10 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   queueWrite : ∀ program state scope writes rule, inv program state →
     inv program (state.signal (.write scope writes rule))
   queueRemove : ∀ program state scope names, inv program state → inv program (state.signal (.remove scope names))
+  /-- A firing the closure takes off its queue is no Timer's (`Laws.State.QueueSound.fires`): a job fires only as its
+  input's first work (R-01). -/
+  fireUntimed : ∀ program state key fired, inv program state → Signal.fire key fired ∈ Laws.State.allSignals state →
+    ∀ at_, fired ≠ .timer at_
   /-- A micro-step's writes queue the releases they may make (`Step.queueReleases`). -/
   queueRelease : ∀ program state occurrence, inv program state → inv program (state.signal (.release occurrence))
   /-- A release takes its occurrence's held entry off (`State.takeHeld`) before the arrival runs again. -/
@@ -621,13 +688,14 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   ownsListed : ∀ program state id, inv program state → state.ownedBy id = [] → ∀ scope ∈ state.scopes, scope.occurrence ≠ some id
   armIssued : ∀ program state host element scope, inv program state → Signal.arm host element scope ∈ Laws.State.allSignals state →
     Laws.State.OccurrenceIssued state host ∧ Laws.State.ScopeIssued state scope ∧
-      ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope
+      ∀ occurrence ∈ state.occurrences, occurrence.id = host →
+        occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element
   armScopeIssued : ∀ program state scope, inv program state → Signal.armScope scope ∈ Laws.State.allSignals state →
     Laws.State.ScopeIssued state scope
   armGatewayIssued : ∀ program state occurrence gateway scope, inv program state →
     Signal.armGateway occurrence gateway scope ∈ Laws.State.allSignals state →
     Laws.State.OccurrenceIssued state occurrence ∧ Laws.State.ScopeIssued state scope ∧
-      ∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope
+      ∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway
   endRecorded : ∀ program state status failure, inv program state → Signal.endInstance status failure ∈ Laws.State.allSignals state →
     (failure.isSome = true ↔ status = .failed)
   /-- A queued signal or token, a begin, may begin once it leaves the queue, whichever the closure takes. -/
@@ -638,7 +706,8 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
     TokenTaken .free program state (.begin request) popped → Admitted popped request
   completeQueued : ∀ program state id leave writes rule, inv program state →
     Signal.complete id leave writes rule ∈ Laws.State.allSignals state →
-    ∀ request, Laws.State.Queued state request → id ∉ Laws.State.names request
+    (∀ request, Laws.State.Queued state request → id ∉ Laws.State.names request) ∧
+      ∀ occurrence ∈ state.occurrences, occurrence.id = id → ¬ Laws.State.StagedInstance occurrence
   /-- A queued signal, a compensation, may end as it asks once it leaves the queue. -/
   resumable : ∀ program state scope activity trigger leave resume unit, inv program state →
     state.queuedSignals[unit]? = some (.compensate scope activity trigger leave (some resume)) →
@@ -769,20 +838,6 @@ structure Phases (inv : Program → State → Prop) : Prop extends ClosurePhases
     (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope) → ∀ after,
     orderJournal program.options.branchSchedule start (.ok (state, log)) = .ok after → inv program after
 
-/-- What the completion pipeline's own phases must keep of `inv` (`Step.complete`): starting the completing reservation
-and closing its items, removing its record and journalling its end. -/
-structure PipelinePhases (inv : Program → State → Prop) : Prop where
-  /-- `State.startReserved` of an occurrence no queued begin names, which the completion pipeline starts, then
-  `State.closeOwnItems` of it, which closes what waited for it. -/
-  startReserved : ∀ program state occurrence sourceType, inv program state → occurrence ∈ state.occurrences →
-    (∀ request, Laws.State.Queued state request → occurrence.id ∉ Laws.State.names request) →
-    inv program ((state.startReserved occurrence sourceType).1.closeOwnItems occurrence.id)
-  /-- `State.removeOccurrence` of an occurrence on which nothing waits or hangs; its scope occurrence stays. -/
-  removeOccurrence : ∀ program le state occurrence, inv program state → occurrence ∈ state.occurrences →
-    (∀ item ∈ itemList state.openItems, item.id.occurrence ≠ occurrence.id ∧ item.attachedTo ≠ some occurrence.id) →
-    inv program (state.removeOccurrence le occurrence.id) ∧ ScopeStands (state.removeOccurrence le occurrence.id) occurrence.scope
-  recordEnd : ∀ program state key terminal, inv program state → inv program (state.recordEnd key terminal)
-
 /-- Where the occurrence `id` a completion pipeline runs on comes from: a `Signal.complete` of it that the closure took
 off a state that kept `inv`, changing only that state's signals (`Step.dispatchSignal`, `Step.absorb`), or the
 reservation a `Signal.occur` makes in a state that kept `inv`, in a scope occurrence that stands. An invariant that the
@@ -794,6 +849,27 @@ def CompletionFrom (inv : State → Prop) (state : State) (id : OccurrenceId) : 
   ∃ held element scope, inv held ∧ ScopeStands held scope ∧ (held.reserve element scope).1 = state ∧
     (held.reserve element scope).2.id = id
 
+/-- A completion's origin from states that keep `inv` is one from states that keep what `inv` implies. -/
+theorem CompletionFrom.mono {inv weaker : State → Prop} (implies : ∀ s, inv s → weaker s) {state : State}
+    {id : OccurrenceId} (origin : CompletionFrom inv state id) : CompletionFrom weaker state id := by
+  rcases origin with ⟨held, holds, queued, kept⟩ | ⟨held, element, scope, facts⟩
+  · exact .inl ⟨held, implies _ holds, queued, kept⟩
+  · exact .inr ⟨held, element, scope, implies _ facts.1, facts.2⟩
+
+/-- What the completion pipeline's own phases must keep of `inv` (`Step.complete`): starting the completing reservation
+and closing its items, removing its record and journalling its end. -/
+structure PipelinePhases (inv : Program → State → Prop) : Prop where
+  /-- `State.startReserved` of an occurrence no queued begin names, which the completion pipeline starts, then
+  `State.closeOwnItems` of it, which closes what waited for it. -/
+  startReserved : ∀ program state occurrence sourceType, inv program state → occurrence ∈ state.occurrences →
+    Laws.State.Completable state occurrence →
+    inv program ((state.startReserved occurrence sourceType).1.closeOwnItems occurrence.id)
+  /-- `State.removeOccurrence` of an occurrence on which nothing waits or hangs; its scope occurrence stays. -/
+  removeOccurrence : ∀ program le state occurrence, inv program state → occurrence ∈ state.occurrences →
+    (∀ item ∈ itemList state.openItems, item.id.occurrence ≠ occurrence.id ∧ item.attachedTo ≠ some occurrence.id) →
+    inv program (state.removeOccurrence le occurrence.id) ∧ ScopeStands (state.removeOccurrence le occurrence.id) occurrence.scope
+  recordEnd : ∀ program state key terminal, inv program state → inv program (state.recordEnd key terminal)
+
 /-- The completion pipeline keeps `inv`, from a state in which no queued begin names the completing occurrence and
 which says where it comes from (`Laws.Flow.LeavesFrom`, `CompletionFrom`):
 `Laws.Step.complete_keeps` gives it from the hook contract, `Phases` and `PipelinePhases`, and the walk of
@@ -801,6 +877,7 @@ which says where it comes from (`Laws.Flow.LeavesFrom`, `CompletionFrom`):
 def PipelineKeeps (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
   ∀ (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) (state after : State),
     inv ctx.program state → (∀ request, Laws.State.Queued state request → id ∉ Laws.State.names request) →
+    (∀ occurrence ∈ state.occurrences, occurrence.id = id → ¬ Laws.State.StagedInstance occurrence) →
     (∀ occurrence ∈ state.occurrences, occurrence.id = id →
       Laws.Flow.LeavesFrom (inv ctx.program) ctx.program state occurrence leave) →
     CompletionFrom (inv ctx.program) state id →
@@ -833,7 +910,8 @@ structure StateFacts : Prop where
     (Laws.State.IssuerFresh state → scope ∈ Laws.State.standingKeys state →
       ¬ Laws.State.OccurrenceIssued state (state.reserve element scope).2.id) ∧
     (state.reserve element scope).1.scopes = state.scopes ∧
-    (state.reserve element scope).1.slots.instances = state.slots.instances
+    (state.reserve element scope).1.slots.instances = state.slots.instances ∧
+    (state.reserve element scope).2.continuation = .flow
   /-- Removing an occurrence keeps no scope occurrence and no instance entry it did not have. -/
   removeOccurrence : ∀ (state : State) le id, (∀ entry ∈ (state.removeOccurrence le id).scopes, entry ∈ state.scopes) ∧
     Laws.State.Keyed.Sub (state.removeOccurrence le id).slots.instances state.slots.instances

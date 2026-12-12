@@ -979,19 +979,55 @@ export function elementBodyStanding(element: Element): boolean {
   return scope !== null && scopeKindStart(scope[1].kind) === null && scope[1].envelope.multiInstance !== null;
 }
 
-/** Lean's `Element.jobBefore`: whether an arrival at the element waits for its `asyncBefore` job, or its body's. */
+/**
+ * Lean's `Element.instanceStanding`: whether each instance of the element's Multi-Instance loop stands its `asyncBefore`
+ * as a job of its own (R-01), `elementJobStanding`'s looping twin: a body that stands its jobs (`elementBodyStanding`)
+ * other than an effect host's, whose effect's wait stands for the instance's job (CIB-EXT-0001, PLAN:J design D).
+ */
+export function elementInstanceStanding(element: Element): boolean {
+  return elementBodyStanding(element) && !elementEffectHost(element);
+}
+
+/**
+ * Lean's `Element.jobBefore`: whether an arrival at the element waits for its `asyncBefore` job, or its body's; an
+ * intermediate or End Event's and a Gateway's included, on the element's own job counter
+ * (`PvmAtomicOperationTransitionCreateScope.java:28-31`).
+ */
 export function elementJobBefore(element: Element): boolean {
+  const event = elementEvent(element);
+  if (event !== null) return event[1].envelope.asyncBefore;
+  const gateway = elementGateway(element);
+  if (gateway !== null) return gateway[1].envelope.asyncBefore;
   return (elementJobStanding(element) || elementBodyStanding(element)) && (elementEnvelope(element)?.asyncBefore ?? false);
 }
 
 /**
- * Lean's `Element.jobAfter`: whether its completion leaves by its `asyncAfter` jobs, any non-looping Activity's or
- * Sub-Process's other than an Event Sub-Process's, an effect's completion included.
+ * Lean's `Element.jobAfter`: whether its completion leaves by its `asyncAfter` jobs, one per flow it leaves by or, with
+ * no outgoing flow, one `finish` job: any Activity's or Sub-Process's other than an Event Sub-Process's, an effect's
+ * completion included, a looping one's on its Multi-Instance body's completion, which CIB's own marks stand at
+ * (`BpmnParse.java:2412-2426`); and any intermediate or End Event's, whose job CIB creates at the same operations as an
+ * Activity's (`PvmAtomicOperationTransitionNotifyListenerTake.java:27-28`, `PvmAtomicOperationActivityEnd.java:42`); and
+ * any Gateway's, one job per transition it takes (`PvmAtomicOperationTransitionDestroyScope.java:96-135`). A start Event
+ * stands none; a boundary is no element (`Feature.Flow.leavesByJobs`).
  */
 export function elementJobAfter(element: Element): boolean {
   const activity = elementActivity(element);
-  if (activity !== null) return activity[1].envelope.multiInstance === null && activity[1].envelope.asyncAfter;
-  return embeddedUnlooped(element)?.envelope.asyncAfter ?? false;
+  if (activity !== null) return activity[1].envelope.asyncAfter;
+  const event = elementEvent(element);
+  if (event !== null) return event[1].envelope.asyncAfter;
+  const gateway = elementGateway(element);
+  if (gateway !== null) return gateway[1].envelope.asyncAfter;
+  const scope = elementScope(element);
+  return scope !== null && scopeKindStart(scope[1].kind) === null && scope[1].envelope.asyncAfter;
+}
+
+/**
+ * Lean's `Element.declares`: whether `id` is the element itself or one of its boundaries, what may number a job in the
+ * scope occurrence the element is a child of (`Feature.Flow.openJob`), since a boundary leaves in its host's scope
+ * occurrence.
+ */
+export function elementDeclares(element: Element, id: ElementId): boolean {
+  return elementHeader(element).id === id || (elementEnvelope(element)?.boundaries.some((boundary) => boundary.id === id) ?? false);
 }
 
 /**
@@ -1080,6 +1116,15 @@ export function programElement(program: Program, id: ElementId): Element | null 
   return elementIndex(program).get(id) ?? null;
 }
 
+/**
+ * Lean's `Program.stagesInstances`: whether the element `id` stages its Multi-Instance instances behind their own
+ * `asyncBefore` jobs (R-01): its loop is marked `asyncBefore` and each instance stands that mark as a job of its own.
+ */
+export function programStagesInstances(program: Program, id: ElementId): boolean {
+  const element = programElement(program, id);
+  return element !== null && elementInstanceStanding(element) && (elementEnvelope(element)?.multiInstance?.asyncBefore ?? false);
+}
+
 export function programFlow(program: Program, id: FlowId): Flow | null {
   return program.flows.find((flow) => flow.id === id) ?? null;
 }
@@ -1089,13 +1134,13 @@ export function programTarget(program: Program, flow: FlowId): ElementId | null 
 }
 
 /**
- * Lean's `Program.jobAnchorable`: whether a job's anchor may number on the job counter of `id`: no Event and no start
- * Event, which number on their own counter only, so no begin of a start Event's reservation names a job's anchor. A
+ * Lean's `Program.jobAnchorable`: whether a job's anchor may number on the job counter of `id`: any element but a start
+ * Event, which numbers on its own counter only, so no begin of a start Event's reservation names a job's anchor. A
  * looping element's anchor is its Multi-Instance body's job, on the job counter, which no instance numbers on.
  */
 export function programJobAnchorable(program: Program, id: ElementId): boolean {
   const element = programElement(program, id);
-  return element === null || (elementEvent(element) === null && elementStart(element) === null);
+  return element === null || elementStart(element) === null;
 }
 
 export function programSource(program: Program, flow: FlowId): ElementId | null {
@@ -1237,6 +1282,16 @@ export function programBoundary(program: Program, id: ElementId): readonly [Elem
     if (boundary !== undefined) return [element, boundary];
   }
   return null;
+}
+
+/**
+ * Lean's `Program.outgoing?`: the outgoing flows of an element or a boundary, a boundary's own and never its host's;
+ * `null` for an identifier the program declares neither.
+ */
+export function programOutgoing(program: Program, id: ElementId): readonly FlowId[] | null {
+  const element = programElement(program, id);
+  if (element !== null) return elementOutgoing(element);
+  return programBoundary(program, id)?.[1].outgoing ?? null;
 }
 
 /** The identifier publication and addressing show for an element or boundary: the one its author wrote. */

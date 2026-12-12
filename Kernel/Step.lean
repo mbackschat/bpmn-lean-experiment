@@ -12,6 +12,7 @@ public import Kernel.Step.OfferQueue
 public import Kernel.Step.Finish
 public import Kernel.Step.Context
 public import Kernel.Step.Release
+public import Kernel.Step.Begin
 
 /-! # Step
 
@@ -34,7 +35,8 @@ How a micro-step's draft becomes a journalled transition is `Kernel.Step.Commit`
 input's outcome where CIB runs the work in a job is `Kernel.Step.Jobs`; what becomes of a queued signal whose target an
 interruption removed is `Kernel.Step.Stale`; what an input states besides its payload, and the transitions of a command
 and an effect result, are `Kernel.Step.Inputs`; which parked join a quiescent closure fires is `Kernel.Step.Offer`; the
-context a hook reads is `Kernel.Step.Context`.
+context a hook reads is `Kernel.Step.Context`; the counter a begun occurrence numbers on and the feature it is handed
+to are `Kernel.Step.Begin`.
 -/
 
 public section
@@ -59,42 +61,6 @@ def signalName : Signal → String
   | .compensationFailed _ _ _ _ => "compensationFailed"
   | .compensationReady _ _ _ => "compensationReady"
   | .release _ => "release"
-
-/-- The loop characteristics of a body occurrence, read from any element's envelope. -/
-def bodyLoop? (element : Element) (occurrence : Occurrence) : Option (Envelope × MultiInstance) :=
-  if occurrence.role == .multiInstanceBody then
-    element.envelope?.bind fun envelope => envelope.multiInstance.map (envelope, ·)
-  else none
-
-/-- Dispatch a begun occurrence to its element's feature. The body of a Multi-Instance element goes to the
-Multi-Instance hook; each of its instances runs as an ordinary occurrence of the element. -/
-def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry) (trigger : StartTrigger)
-    (state : State) : Outcome :=
-  let toElement (element : Element) : Outcome :=
-    match element with
-    | .activity header payload => hooks.arriveActivity ctx header payload occurrence state
-    | .scope header payload => hooks.arriveScope ctx header payload occurrence entry state
-    | .gateway header payload => hooks.arriveGateway ctx header payload occurrence state
-    | .start header payload =>
-      if occurrence.incoming.isSome then .error (.semanticFailure .invariant "flow-into-start-event")
-      else hooks.arriveStart ctx header payload trigger occurrence state
-    | .event header payload =>
-      match payload.role with
-      | .catch subscription => hooks.arriveCatch ctx header payload subscription occurrence state
-      | .throw thrown => hooks.arriveThrow ctx header payload thrown occurrence state
-      | .linkCatch _ => hooks.arriveLink ctx header payload occurrence state
-      | .linkThrow _ => hooks.arriveLink ctx header payload occurrence state
-  match ctx.program.element? occurrence.element with
-  | none => .error (.semanticFailure .invariant "begin-without-element")
-  | some element =>
-    match bodyLoop? element occurrence with
-    | some (envelope, loop) => hooks.arriveMultiInstance ctx element.header envelope loop occurrence state
-    | none => toElement element
-
-/-- The counter an occurrence numbers under: a Multi-Instance Activity's body apart from its instances. -/
-def roleOf (program : Program) (request : BeginRequest) : ActivationRole :=
-  let loops := (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome
-  if request.continuation.body?.isSome then .element else if loops then .multiInstanceBody else .element
 
 /-- An Event Sub-Process start's values (`BeginRequest.writes`), written outward from the scope occurrence its begun
 occurrence `occurrence` entered, never from the parent, so a name the Event Sub-Process declares an item for lands in
@@ -182,7 +148,7 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
   | .armGateway occurrence gateway scope =>
     { scopes := [scope], occurrences := [occurrence], run := hooks.armGateway ctx occurrence gateway scope }
   | .raise event origin => { run := hooks.raise ctx event origin }
-  | .begin request => { scopes := [request.scope], run := begin hooks ctx request }
+  | .begin request => { scopes := [request.scope], acts := beginActs request, run := begin hooks ctx request }
   | .complete occurrence leave writes rule =>
     { completion := true, acts := [occurrence], run := complete hooks ctx occurrence leave writes rule }
   | .write scope writes rule => { requires := [scope], run := hooks.writeOutputs ctx scope writes rule }
@@ -256,11 +222,17 @@ def microStep (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (elem
   let absorbed ← deferred ctx.program next (absorb hooks ctx before next)
   deferred ctx.program absorbed (conclude hooks ctx unit cause element owner absorbed)
 
-/-- Route a token on `flow` to the element at the end of it. -/
+/-- Route a token on `flow` to the element at the end of it: an element that stands its `asyncBefore` as a job
+(`Element.jobBefore`) has the job opened in its place (`Hooks.standBefore`), which begins the element when it runs;
+any other begins. -/
 def arrive (hooks : Hooks) (ctx : Ctx) (flow : FlowId) (scope : ScopeOccurrenceId) (state : State) : Outcome :=
   match ctx.program.target? flow with
   | none => .error (.semanticFailure .invariant "flow-without-target")
-  | some element => begin hooks ctx { element, scope, incoming := some flow } state
+  | some element =>
+    if (ctx.program.element? element).any (·.jobBefore) then do
+      requireScope state scope
+      hooks.standBefore ctx element flow scope state
+    else begin hooks ctx { element, scope, incoming := some flow } state
 
 /-- Move one token in its own micro-step: route a flow token to the element at the end of its flow; dispatch a deferred
 begin as the `begin` signal it was, with that signal's journal cause. -/
@@ -597,19 +569,23 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
         unit initial (← microStep hooks ctx unit
         (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
         initial))
-  | .command data => onRunning hooks ctx input before (command hooks ctx data)
-  | .deliver data => onRunning hooks ctx input before fun state => do
-    let (item, fired) ← hooks.delivered ctx data state
-    fireItem hooks ctx item fired state
+  | .command data =>
+    let ctx := withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
+    onRunning hooks ctx input before (command hooks ctx data)
+  | .deliver data =>
+    let ctx := withTakeOrder ctx before .lastFirst (deliveredResumed? hooks ctx data)
+    onRunning hooks ctx input before fun state => do
+      let (item, fired) ← hooks.delivered ctx data state
+      fireItem hooks ctx item fired state
   | .timerFire data =>
-    -- A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
+    let ctx := withTakeOrder ctx before .lastFirst fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
     let fired := onRunning hooks ctx input before fun state =>
-      match (item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job)) <|>
-          item? ctx state data.occurrence (·.timer) with
+      match timerItem? ctx state data.occurrence with
       | none => .error (.rejected "unknown-timer")
       | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
     jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
   | .effectResult data =>
+    let ctx := withTakeOrder ctx before .declared (effectResumed? ctx · data)
     effectContinuation ctx data fun data =>
       onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it

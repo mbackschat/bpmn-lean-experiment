@@ -98,11 +98,18 @@ def Quiescent (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Prop 
   firstBreadth state.queuedSignals = none ∧ nextToken ctx log state = none ∧ idleScope? (settleCtx ctx log state) state = none ∧
     reoffer? hooks (settleCtx ctx log state) state = .ok none
 
-/-- The context `Step.step` gives every hook of `input`'s closure: the issuer context's, with the input's Conditional
-choices. -/
-def inputCtx (hooks : Hooks) (program : Program) (input : Input) : Ctx :=
-  { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
+/-- The context `Step.step` gives every hook of `input`'s closure on `before`: the issuer context's, with the input's
+Conditional choices, and, for an input that resumes an occurrence, its take order (`Step.withTakeOrder`). -/
+def inputCtx (hooks : Hooks) (program : Program) (before : Option State) (input : Input) : Ctx :=
+  let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
     conditionChoices := (inputHead input).2.2.1 }
+  match input with
+  | .command data => withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
+  | .deliver data => withTakeOrder ctx before .lastFirst (deliveredResumed? hooks ctx data)
+  | .timerFire data =>
+    withTakeOrder ctx before .lastFirst fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
+  | .effectResult data => withTakeOrder ctx before .declared (effectResumed? ctx · data)
+  | .start _ | .cancelInstance _ => ctx
 
 
 /-- What a start input runs: its start Event's begin in a fresh instance whose root's Event Sub-Process starts are
@@ -113,14 +120,14 @@ structure StartRan (hooks : Hooks) (program : Program) (payload : StartInput) (a
     advanceClock payload.atMs
       (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
-    microStep hooks (inputCtx hooks program (.start payload)) (.ofRoot .input) (.input .start) (some start) State.root
-      (begin hooks (inputCtx hooks program (.start payload)) { element := start, scope := State.root, trigger := payload.trigger })
+    microStep hooks (inputCtx hooks program none (.start payload)) (.ofRoot .input) (.input .start) (some start) State.root
+      (begin hooks (inputCtx hooks program none (.start payload)) { element := start, scope := State.root, trigger := payload.trigger })
       initial = .ok moved ∧
-    settleFrom hooks (inputCtx hooks program (.start payload))
-        (closureBound (inputCtx hooks program (.start payload))) (closureWorkBound (inputCtx hooks program (.start payload))) (.ofRoot .input) initial
+    settleFrom hooks (inputCtx hooks program none (.start payload))
+        (closureBound (inputCtx hooks program none (.start payload))) (closureWorkBound (inputCtx hooks program none (.start payload))) (.ofRoot .input) initial
       moved = .ok settled ∧
-    orderJournal (inputCtx hooks program (.start payload)).program.options.branchSchedule initial (.ok settled) = .ok after ∧
-    ∃ fired, admittedStartsFired hooks (inputCtx hooks program (.start payload)) payload = .ok fired ∧
+    orderJournal (inputCtx hooks program none (.start payload)).program.options.branchSchedule initial (.ok settled) = .ok after ∧
+    ∃ fired, admittedStartsFired hooks (inputCtx hooks program none (.start payload)) payload = .ok fired ∧
       chooseStart payload.startEvent fired = .ok start
 
 /-- What the transition of a committed input on a running instance (`Step.onRunning`'s argument) is made of: it is
@@ -173,9 +180,11 @@ inductive Arrives (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry :
       hooks.arriveGateway ctx header payload occurrence state = .ok after →
       Arrives hooks ctx occurrence entry trigger state after
   | atCatch {header : Header} {payload : EventPayload} {subscription : Subscription} :
+      Laws.IL.Reservable ctx.program occurrence.element → (((ctx.program.element? occurrence.element).bind (·.event?)).bind (·.2.catch?)).isSome = true →
       hooks.arriveCatch ctx header payload subscription occurrence state = .ok after →
       Arrives hooks ctx occurrence entry trigger state after
   | atThrow {header : Header} {payload : EventPayload} {thrown : Throw} : header.id = occurrence.element →
+      ((ctx.program.element? occurrence.element).bind (·.event?)).isSome = true →
       hooks.arriveThrow ctx header payload thrown occurrence state = .ok after →
       Arrives hooks ctx occurrence entry trigger state after
   | atLink {header : Header} {payload : EventPayload} :
@@ -241,7 +250,8 @@ inductive Performed (hooks : Hooks) (ctx : Ctx) : Signal → State → State →
 /-- What a committed variable, task or incident command ran (`Step.command`). -/
 inductive Commands (hooks : Hooks) (ctx : Ctx) (state after : State) : Prop where
   | completeUserTask {header : Header} {payload : ActivityPayload} {item : OpenItem} {values : List (String × Value)} :
-      item ∈ itemList state.openItems → (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) →
+      item ∈ itemList state.openItems → item.kind.view.userTask.isSome = true →
+      (ctx.program.element? item.element).bind (·.activity?) = some (header, payload) →
       hooks.completeUserTask ctx header payload item values state = .ok after →
       Commands hooks ctx state after
   | retryIncident {item : OpenItem} {detail : IncidentDetail} :

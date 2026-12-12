@@ -34,9 +34,14 @@ private theorem sample_instance (kind : OpenKind) :
   exact ⟨instanceOf_eq keyed parentless root (by simp), instanceOf_eq keyed parentless sub
     (by simp [rootScope, childScope, processRoot, subScope])⟩
 
-/-- The sample instance is well-formed under a program that declares neither of its waiting elements a start Event. -/
+/-- The sample instance is well-formed under a program that declares neither of its waiting elements a start Event, for
+a kind no job that stands where `Sited` puts it there and, when a subscription's input fires it, at an Activity or a
+catch Event. -/
 theorem sample_wellFormed (kind : OpenKind) {program : Program}
-    (unstarted : ∀ item ∈ itemList (sample kind).openItems, ((program.element? item.element).bind (·.start?)).isSome = false) :
+    (unstarted : ∀ item ∈ itemList (sample kind).openItems, ((program.element? item.element).bind (·.start?)).isSome = false)
+    (sited : ∀ item ∈ itemList (sample kind).openItems, Sited program kind item.element) (unjobbed : kind.view.job = none)
+    (fits : ∀ item ∈ itemList (sample kind).openItems, Subscribed kind →
+      ((program.element? item.element).bind (·.activity?)).isSome = true ∨ Declares program .wait item.element) :
     WellFormed program (sample kind) where
   issued := ⟨fun occurrence member => by
       simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
@@ -88,7 +93,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       · exact sub_within⟩
   failure := by simp [FailureRecorded, sample]
   queue := ⟨by simp [sample], by simp [sample], by simp [sample], by simp [sample], by simp [sample], by simp [sample],
-    by simp [sample]⟩
+    by simp [sample], by simp [sample]⟩
   counted := by simp [StartsCounted, starts, sample]
   occurrencesCounted := by
     obtain ⟨root, sub⟩ := sample_instance kind
@@ -113,10 +118,24 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     rintro item _ _ occurrence (rfl | rfl | rfl) _ <;> rfl
   roles := by
     simp only [EventRoles, sample, occurrences_eq, mem_sampleOccurrences]
-    rintro occurrence (rfl | rfl | rfl) _ <;> rfl
+    rintro occurrence (rfl | rfl | rfl) _ <;> exact .inl rfl
   raises := by simp [RaisesSound, sample]
   bodyRoles := by simp [BodyRoles, sample, subProcess, innerTask, outerTask]
   itemRoles := by simp [ItemRoles, sample, subProcess, innerTask, outerTask]
+  sited := fun item member => by
+    have same : item.kind = kind := by
+      simp only [sample, mem_ofItems (show ([innerItem kind, outerItem kind].map (·.id)).Nodup by
+        simp [innerItem, outerItem]), List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl <;> rfl
+    have waits : item.site = .wait := by
+      simp only [sample, mem_ofItems (show ([innerItem kind, outerItem kind].map (·.id)).Nodup by
+        simp [innerItem, outerItem]), List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl <;> rfl
+    exact ⟨same ▸ sited item member, fun job found => (by rw [same, unjobbed] at found; cases found),
+      fun _ => by rw [waits, role_wait], by rw [waits]; exact ⟨same ▸ unjobbed, fun subscribed => fits item member (same ▸ subscribed)⟩⟩
+  stagedItems := fun occurrence member holds => by
+    simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
+    rcases member with rfl | rfl | rfl <;> exact (not_stagedInstance_flow (by rfl) holds).elim
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
   holders := fun _ _ => by simp [sample]
@@ -124,7 +143,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   resumes := ReachCounts.none
   reach := by
     -- `Inner`'s item in `Sub#0`; `Outer`'s item and the child `Sub#0` in the root.
-    refine (ReachCounts.recount [(subScope, .element ⟨"Inner"⟩), (processRoot, .element ⟨"Outer"⟩),
+    refine (ReachCounts.recount [(subScope, (innerItem kind).reachKey), (processRoot, (outerItem kind).reachKey),
       (processRoot, .element ⟨"Sub"⟩)]).congr fun x => ?_
     have items : (itemList (sample kind).openItems).Perm [innerItem kind, outerItem kind] := by
       refine (List.perm_ext_iff_of_nodup ?_ (by simp [innerItem, outerItem])).mpr fun _ =>
@@ -135,7 +154,8 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       (List.perm_ext_iff_of_nodup (Keyed.nodup_of_map (scopeList_nodup (scopesKeyed_ofScopes _)))
         (by simp [rootScope, childScope, processRoot, subScope])).mpr fun _ => by simp
     rw [reachEntries_count, (items.flatMap_right _).count_eq, ← scopes_eq, (scopes.flatMap_right _).count_eq]
-    simp [sample, allQueuedTokens, Laws.State.openItem_elementReach_def, Laws.State.scopeOccurrence_elementReach_def, innerItem, outerItem, rootScope, childScope,
+    simp [sample, allQueuedTokens, Laws.State.openItem_elementReach_def,
+      Laws.State.scopeOccurrence_elementReach_def, innerItem, outerItem, rootScope, childScope,
       parkedList_empty, heldList_empty]
     rw [show subScope.parent? = some processRoot from ScopeOccurrenceId.parent?_cons _ _]
     simp only [List.count_cons, List.count_nil]
@@ -240,7 +260,7 @@ theorem foreign_root_rejected (kind : OpenKind) :
 /-- An item of `Outer` holding the reservation `timerKey`, for a program that declares `Outer` a start Event, as an Event
 Sub-Process's is, and `Inner` none. -/
 def startItem (kind : OpenKind) : OpenItem :=
-  { id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Outer"⟩, scope := processRoot, passive := true }
+  { id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Outer"⟩, scope := processRoot, site := .start }
 
 theorem start_item_typed (kind : OpenKind) {program : Program}
     (inner : ((program.element? ⟨"Inner"⟩).bind (·.start?)).isSome = false) (waits : AwaitsTrigger kind) :
@@ -302,7 +322,7 @@ theorem working_reservation_rejected (kind : OpenKind) (work : kind.view.effect.
   simp [reservation] at this
 
 /-- Under a program that declares `Outer` an Event, its occurrence numbered as a Multi-Instance body breaks
-`EventRoles`: a raise names the thrower by its element's counter. -/
+`EventRoles`: an Event numbers on its element's or its job counter only. -/
 theorem body_event_rejected (kind : OpenKind) {program : Program}
     (event : ((program.element? ⟨"Outer"⟩).bind (·.event?)).isSome = true) :
     ¬ EventRoles program { sample kind with occurrenceMap := ofOccurrences [{ outerTask with role := .multiInstanceBody }] } :=
@@ -342,7 +362,7 @@ theorem reservation_raise_rejected (kind : OpenKind) {program : Program}
 /-- An item attached to the root's task `outerKey` holding the reservation `timerKey` is reserved; one waiting for the begun occurrence `outerKey`
 itself breaks `AttachedReserved`. -/
 theorem attached_reserved (kind : OpenKind) :
-    AttachedReserved { armedState kind with openItems := ofItems [{ startItem kind with attachedTo := some outerKey }] } := by
+    AttachedReserved { armedState kind with openItems := ofItems [{ startItem kind with site := .boundary outerKey }] } := by
   intro item member _ occurrence present named
   simp only [mem_ofItems_singleton] at member
   subst member
@@ -350,9 +370,9 @@ theorem attached_reserved (kind : OpenKind) :
   rcases present with rfl | rfl | rfl | rfl <;> simp_all [subProcess, innerTask, outerTask, reservation, startItem]
 
 theorem attached_begun_rejected (kind : OpenKind) :
-    ¬ AttachedReserved { sample kind with openItems := ofItems [{ outerItem kind with attachedTo := some subKey }] } :=
+    ¬ AttachedReserved { sample kind with openItems := ofItems [{ outerItem kind with site := .boundary subKey }] } :=
   fun reserved => by
-    have := reserved { outerItem kind with attachedTo := some subKey } (by simp [outerItem]) rfl outerTask (by simp [sample])
+    have := reserved { outerItem kind with site := .boundary subKey } (by simp [outerItem]) (by simp) outerTask (by simp [sample])
       (by simp [outerTask, outerItem])
     simp [outerTask] at this
 

@@ -255,7 +255,8 @@ theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (cou
     rw [opened, itemList_values, itemList_values]
     refine count_renamed (r := commitRenaming schedule start log u) (perm_refold itemsKeyed (items_renamed_apart counted issued owned rooted keys itemsKeyed))
       (fun a _ => ?_) (fun a am e member => ?_) k
-    · simp only [Laws.State.openItem_elementReach_def]
+    · simp only [Laws.State.openItem_elementReach_def, renamedItem_reachKey, renamedItem, Laws.State.mapHost_passive,
+        Laws.State.openItem_passive_def]
       split <;> simp
     · simp only [Laws.State.openItem_elementReach_def] at member
       split at member
@@ -485,7 +486,8 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
   have ran := orderJournal_spec formed counted batches made
   have formedT := compact_wellFormed formed counted batches keys ran
   have kept := compact_kept ran
-  refine ⟨by rw [kept.batchSignals]; exact batches.1, fun running ctx' same' slot inside unseeded => ?_⟩
+  refine ⟨by rw [kept.batchSignals]; exact batches.1, by rw [kept.batchTokens]; exact batches.2.1,
+    fun running ctx' same' slot inside unseeded => ?_⟩
   have facts := ordered_facts log formed counted batches
   have quietBefore : allSignals (ordered log settled) = [] ∧ allQueuedTokens (ordered log settled) = [] :=
     ⟨facts.quietSignals, facts.quietTokens⟩

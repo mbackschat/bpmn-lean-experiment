@@ -230,4 +230,87 @@ theorem removeOccurrence_tokensIn {s : State} (indexed : TokensIndexed s) (id : 
   rw [removeOccurrence_def]
   exact leaveAll_tokensIn _ _ (by rw [withoutRecord_eq]; exact indexed)
 
+/-- A staged instance (R-01) adds only its reservation, continuing into its body, and queues nothing. -/
+theorem openInstanceJob_moves (s : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) :
+    (∀ o ∈ (s.openInstanceJob dueMs element scope body).1.occurrences, o ∈ s.occurrences ∨ o.continuation = .multiInstance body) ∧
+      allSignals (s.openInstanceJob dueMs element scope body).1 = allSignals s ∧
+      allQueuedTokens (s.openInstanceJob dueMs element scope body).1 = allQueuedTokens s := by
+  rw [openInstanceJob_eq s dueMs element scope body, putItem_eq]
+  have reserves := reserve_reserves s element scope .element (.multiInstance body)
+  refine ⟨fun o present => ?_, reserves.signals, reserves.tokens⟩
+  rcases reserves.mem_occurrences present with old | rfl
+  · exact .inl old
+  · exact .inr reserves.continued
+
+/-- Staging an instance (R-01) keeps the issuer and numbers from it: every occurrence it adds is the reservation of
+`element` in `scope` under the element role, unbegun, continuing into `body`, under a key no occurrence of a standing
+scope occurrence held, its activation the issuer's at an index from the state's next one below the next one it leaves. -/
+theorem openInstanceJob_staged {s : State} (fresh : IssuerFresh s) (keyed : ActivationsKeyed s) (dueMs : Nat)
+    (element : ElementId) (scope : ScopeOccurrenceId) (body : OccurrenceId) :
+    (s.openInstanceJob dueMs element scope body).1.issuing = s.issuing ∧
+      s.issueNext ≤ (s.openInstanceJob dueMs element scope body).1.issueNext ∧
+      OccurrenceGrows s (s.openInstanceJob dueMs element scope body).1 ∧
+      ∀ o ∈ (s.openInstanceJob dueMs element scope body).1.occurrences, o ∈ s.occurrences ∨
+        o.element = element ∧ o.scope = scope ∧ o.role = .element ∧ o.begun = false ∧
+          o.continuation = .multiInstance body ∧ o.id.scope = scope ∧ (scope ∈ standingKeys s → ¬ OccurrenceIssued s o.id) ∧
+          ∃ k, s.issueNext ≤ k ∧ k < (s.openInstanceJob dueMs element scope body).1.issueNext ∧
+            o.activation = .fresh s.issuing k := by
+  have reserves := reserve_reserves s element scope .element (.multiInstance body)
+  obtain ⟨k, above, at_⟩ := (reserves.activated keyed).pending
+  have below : k < (s.reserve element scope .element (.multiInstance body)).1.issueNext := by
+    have tabled := (reserves.activated keyed).tabled
+    rw [at_, ← reserves.issuing] at tabled
+    exact (reserves.issuer fresh).below k _ tabled
+  rw [openInstanceJob_eq s dueMs element scope body, putItem_eq]
+  refine ⟨reserves.issuing, Nat.le_trans above (Nat.le_trans (Nat.le_of_lt below) (Nat.le_add_right _ 2)),
+    OccurrenceGrows.of_same (by simp only [standingKeys, State.scopes]; rw [reserves.scopeMap]) reserves.scopeOrdinals
+      reserves.occurrenceOrdinals ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl)),
+    fun o present => ?_⟩
+  rcases reserves.mem_occurrences present with old | rfl
+  · exact .inl old
+  · exact .inr ⟨reserves.kind, reserves.placed, reserves.role, reserves.unbegun, reserves.continued, reserves.keyed,
+      fun stands => reserves.fresh fresh (by rw [reserves.placed]; exact stands), k, above,
+      Nat.lt_of_lt_of_le below (Nat.le_add_right _ 2), at_⟩
+
+/-- Staging an instance (R-01) keeps every occurrence. -/
+theorem openInstanceJob_mem_of (s : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) {o : Occurrence} (member : o ∈ s.occurrences) :
+    o ∈ (s.openInstanceJob dueMs element scope body).1.occurrences := by
+  rw [openInstanceJob_eq s dueMs element scope body, putItem_eq]
+  exact (reserve_reserves s element scope .element (.multiInstance body)).mem_of member
+
+/-- A staged instance (R-01) keeps the variables, the keyed queues and the running batch's signals. -/
+theorem openInstanceJob_kept (s : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) :
+    (s.openInstanceJob dueMs element scope body).1.variables = s.variables ∧
+      (s.openInstanceJob dueMs element scope body).1.queuedSignals = s.queuedSignals ∧
+      (s.openInstanceJob dueMs element scope body).1.queuedTokens = s.queuedTokens ∧
+      (s.openInstanceJob dueMs element scope body).1.batchSignals = s.batchSignals := by
+  rw [openInstanceJob_eq s dueMs element scope body, putItem_eq]
+  have reserves := reserve_reserves s element scope .element (.multiInstance body)
+  exact ⟨reserves.variables, reserves.queuedSignals, reserves.queued, reserves.batchSignals⟩
+
+/-- Staging an instance (R-01) keeps the running batch's tokens. -/
+theorem openInstanceJob_batchTokens (s : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) : (s.openInstanceJob dueMs element scope body).1.batchTokens = s.batchTokens := by
+  have tokens := (openInstanceJob_moves s dueMs element scope body).2.2
+  have keyed := (openInstanceJob_kept s dueMs element scope body).2.2.1
+  unfold allQueuedTokens at tokens
+  rw [keyed] at tokens
+  exact List.append_cancel_left tokens
+
+/-- A staged instance (R-01) keeps the scope occurrences and the feature slots, and under a fresh issuer issues no
+fewer scope keys. -/
+theorem openInstanceJob_frame (s : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) :
+    (s.openInstanceJob dueMs element scope body).1.scopes = s.scopes ∧
+      (s.openInstanceJob dueMs element scope body).1.slots = s.slots ∧
+      (IssuerFresh s → ScopeGrows s (s.openInstanceJob dueMs element scope body).1) := by
+  rw [openInstanceJob_eq s dueMs element scope body, putItem_eq]
+  have reserves := reserve_reserves s element scope .element (.multiInstance body)
+  refine ⟨by simp only [State.scopes]; exact congrArg _ reserves.scopeMap, reserves.slots, fun fresh => ?_⟩
+  exact ScopeGrows.of_same (by simp only [standingKeys, State.scopes]; rw [reserves.scopeMap]) reserves.scopeOrdinals
+    ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl))
+
 end Kernel.Laws.State

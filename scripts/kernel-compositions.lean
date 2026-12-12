@@ -378,10 +378,11 @@ theorem registered_countersEnteredOnArrival {ctx : Ctx} (admitted : AdmissionReg
     {header : Header} {envelope : Envelope} {loop : MultiInstance} {element : ElementId} {occurrence : Occurrence}
     {state after : State} (looped : Laws.MultiInstance.LoopOf ctx.program element loop)
     (formed : Laws.State.WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
-    (begun : occurrence.begun = true) (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
+    (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
     (ran : Registry.hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
     Laws.MultiInstance.SlotsCounted state after :=
-  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence state after formed member begun cib
+  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence state after formed member begun named cib
     (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib element loop looped) ran
 
 /-- `Proofs.Step.registered_countersEntered`'s instance completion on an admitted program under `cibLocals`. -/
@@ -528,13 +529,13 @@ neither a failure nor an issuer meets a transaction boundary inside an input, wh
 theorem deferred_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
     (invariant : program.options.branchSchedule = .orderInvariant) (state : State) (outcome : Outcome) :
     Step.deferred program state outcome = outcome :=
-  Laws.Step.deferred_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant) state outcome
+  Laws.Step.deferred_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant Laws.Step.marks_of_event) state outcome
 
 /-- `Laws.Hooks.recordedIssuer_unmarked` on an admitted `orderInvariant` program. -/
 theorem recordedIssuer_of_admit {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
     (invariant : ctx.program.options.branchSchedule = .orderInvariant) (state : State) (key : OccurrenceKey) :
     ctx.recordedIssuer state (behind ctx.program key) = .ok ctx.issuer :=
-  Laws.Hooks.recordedIssuer_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant) state key
+  Laws.Hooks.recordedIssuer_unmarked (Laws.AdmissionRegistry.unmarked_of_admit admitted invariant Laws.Step.marks_of_event) state key
 
 end KernelCompositions
 
@@ -692,6 +693,7 @@ error: KernelMirrorSeed.Kind.waiting: no alternative of KernelMirrorSeed.unmatch
 #premises Kernel Kernel.Laws.AdmissionRegistry KernelCompositions
   ancestors_settled_of_admit checkedWalk_sound_admitted checkedWalk_exposed_sound_admitted
   effectHostMarked_of_admit interrupts_iff_startInterrupts orderFree_of_admit reaches_settled_of_admit
+  stagesInstances_or_effectHost_of_admit
 
 -- DC18's waiting-Task clause is read under `Laws.Work.Waits` (`Kernel.Laws.Step.WaitingTask`), below the cone of
 -- `Feature.Work`, whose arrival opens the item a Task waits on (`openWork`).

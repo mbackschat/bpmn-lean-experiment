@@ -5,6 +5,9 @@
   "addressless-receive-compositions": [
     "PC-HUM-06"
   ],
+  "after-flow-order": [
+    "PC-AUTO-03"
+  ],
   "automation-business-error-non-ancestor": [
     "PC-AUTO-02"
   ],
@@ -15,6 +18,12 @@
     "PC-AUTO-01"
   ],
   "automation-incident-composition": [
+    "PC-AUTO-03"
+  ],
+  "before-job-order": [
+    "PC-AUTO-03"
+  ],
+  "boundary-before-jobs": [
     "PC-AUTO-03"
   ],
   "branch-fan-out-order": [
@@ -165,6 +174,9 @@
   "delivery-invoice-journeys": [
     "PC-DELIVERY-01"
   ],
+  "effect-host-double-marks": [
+    "PC-AUTO-03"
+  ],
   "error-ancestor-search": [
     "PC-ERROR-01"
   ],
@@ -267,6 +279,9 @@
   "escalation-uncaught": [
     "PC-ESCALATION-01"
   ],
+  "event-gateway-jobs": [
+    "PC-AUTO-03"
+  ],
   "event-race-compositions": [
     "PC-BASIC-03",
     "PC-CF-05",
@@ -274,6 +289,9 @@
   ],
   "event-reference-forms": [
     "PC-BASIC-04"
+  ],
+  "event-subprocess-async-payload": [
+    "PC-MESSAGE-07"
   ],
   "event-subprocess-boundary": [
     "PC-TIMER-08"
@@ -425,6 +443,9 @@
   "multi-instance-activity-mapping-scope": [
     "PC-MI-10"
   ],
+  "multi-instance-before-jobs": [
+    "PC-AUTO-03"
+  ],
   "multi-instance-call-activity": [
     "PC-MI-03"
   ],
@@ -473,6 +494,10 @@
   ],
   "parallel-region-compositions": [
     "PC-CF-03"
+  ],
+  "plain-task-boundaries": [
+    "PC-CONDITION-04",
+    "PC-TIMER-06"
   ],
   "population-deployments": [
     "PC-SCOPE-03"

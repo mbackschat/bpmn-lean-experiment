@@ -215,7 +215,7 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
         rcases fits.source with ⟨twin, inside, same', kept⟩ | ⟨unclaimed, -⟩ | fresh
         · exact move stands old (kept.1 ▸ placed.reserved twin inside (same' ▸ same))
         · exact absurd named (unclaimed.1 request queued)
-        · exact absurd ((formed.claimed.named request queued).2 o.id named).1 fresh
+        · exact absurd ((formed.claimed.named request queued).2 o.id named).1.1 fresh
       · exact absurd below fresh
   refine ⟨⟨⟨standing.rooted, standing.entered, fun o member => ?_⟩, standing.rootsIssued,
     standing.rootDefinition, standing.scopes, fun o member => ?_, fun waiting member => ?_, fun run member => ?_⟩,
@@ -263,7 +263,7 @@ theorem PlacedLane.carry (formed : WellFormed program s) (lane : PlacedLane prog
     · exact placed.armGateway occurrence gateway scope rfl stands
   · rcases signals _ queued with old | placed
     · intro o member named flow inside target ends
-      obtain ⟨twin, kept, same, scope⟩ := keyed (formed.queue.completes id _ writes rule old)
+      obtain ⟨twin, kept, same, scope⟩ := keyed (formed.queue.completes id _ writes rule old).1
         (fun unclaimed => unclaimed.2.1 _ _ _ old) o member named
       exact move (lying o member) (scope ▸ formed.owned.occurrenceScopes twin kept)
         (scope ▸ lane.completes id selected writes rule old twin kept same flow inside target ends)

@@ -1,0 +1,109 @@
+{
+  "kind": "scenario",
+  "id": "event-gateway-jobs-retry-cycle-mi-body",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "retry-cycle-mi-body",
+    "relativePath": "scenarios/open-rows/event-gateway-jobs/retry-cycle-mi-body.bpmn",
+    "sha256": "70939d83ff16938ddbe02a2e0f08c62e0ff5dc18fe13821540cfa8ee842feb8b",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Each-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Each",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Each-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Each",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Each-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Each",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Each-job-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Each",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 5000
+    },
+    {
+      "kind": "command",
+      "commandId": "retry-Each-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Each",
+        "activation": 1,
+        "role": "job"
+      },
+      "action": {
+        "kind": "retryIncident",
+        "generation": 1
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Each-job-3",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Each",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 5000
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/DefaultFailedJobParseListener.java"
+    ]
+  }
+}

@@ -36,6 +36,7 @@ import {
   type Envelope,
   type EventPayload,
   type Expression,
+  type FlowId,
   type GatewayPayload,
   type Header,
   type Mapping,
@@ -110,7 +111,7 @@ import {
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
   spelledRole,
-  activationRoleSharesCounter,
+  activationRoleIsElement, activationRoleSharesCounter, siteRole,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -122,7 +123,7 @@ import { putHeld } from "./state/summarized.js";
 // The closure's token take, re-exported to `step.ts`, as Lean's `Kernel.Hooks` re-exports `Kernel.State.Summarized`
 // (guard 15).
 export { offerCounted, rekindItem, takeToken } from "./state/summarized.js";
-export { behind, crossed } from "./state/crossing.js";
+export { behind, crossed, stateCrossJob } from "./state/crossing.js";
 import { crossed } from "./state/crossing.js";
 export { heldWithin, inSubtree, inside, itemKeysWithin, ownItems } from "./state/tree.js";
 import { ownItems } from "./state/tree.js";
@@ -158,6 +159,20 @@ export enum ScopeRole {
   Ordinary = "ordinary",
   MultiInstanceInstance = "multiInstanceInstance",
   CompensationHandler = "compensationHandler",
+}
+
+/**
+ * Lean's `TakeOrder`: the order a leave takes its flows in (CIB-EXT-0027, CIB-OP-0016): `Declared`, as CIB takes them
+ * while a process start, an element entry or a flow take of the innermost command runs beneath the take; `LastFirst`, as
+ * CIB takes them when none does, because command code resumed a wait and its leave runs at the command's top
+ * (`PvmAtomicOperationTransitionDestroyScope.java:128-134`, `CommandInvocationContext.java:93-136`); `Undecided` where
+ * the kernel cannot tell the two apart, which `feature/flow.ts` refuses for a leave of two or more takes. `Ctx.takeOrder`
+ * answers it; only `feature/flow.ts` reads it.
+ */
+export enum TakeOrder {
+  Declared = "declared",
+  LastFirst = "lastFirst",
+  Undecided = "undecided",
 }
 
 /** The channel a Message trigger waits on: its Message's and Operation's identifiers, never its name (PC-MESSAGE-01). */
@@ -465,6 +480,13 @@ export interface Ctx {
    * `orderInvariant` (`unitCtx`). A read checks each place against the parked map.
    */
   readonly parkedRuns: ParkedIndex;
+  /**
+   * `step.ts`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
+   * only `feature/flow.ts` reads. Fixed for the input's closure by `step` from the input and the state the input found
+   * (`withTakeOrder` in `step/context.ts`); `Declared` by default, for a start and a cancellation, which CIB runs inside
+   * a loop, and as a population evaluation or a publication takes no flow.
+   */
+  readonly takeOrder: (state: State, occurrence: OccurrenceId) => TakeOrder;
 }
 
 /** Lean's default `Ctx.issueRank`: no place in a run order, `[0, 0]`. */
@@ -540,23 +562,27 @@ export function lowered(defaultRetries: number, retries: number | null): number 
 }
 
 /**
- * Lean's `retryCycleOf`: the retry cycle of the job an item on `element` stands for, the
- * `camunda:failedJobRetryTimeCycle` CIB's `DefaultFailedJobParseListener` sets on its activity: a boundary's own, a
- * Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads
- * the profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
+ * Lean's `retryCycleOf`: the retry cycle of the job `item` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
+ * `DefaultFailedJobParseListener` sets on its activity: a boundary's own; on a Multi-Instance element, an instance's on
+ * its loop characteristics and its body's on the element itself, as CIB sets the element's own cycle on
+ * `<id>#multiInstanceBody`, which carries the element's marks (`DefaultFailedJobParseListener.java:163-169`,
+ * `BpmnParse.java:2412-2426`); any other element's on itself. An item stands for an instance where its anchor numbers on
+ * the element's own counter (`siteRole`), an instance's effect; a job's anchor numbers on the job counter, and a looping
+ * element stands only its body's jobs (`elementJobBefore`, `elementJobAfter`). An absent or empty text reads the
+ * profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
  * carry none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
  * (`DefaultFailedJobParseListener.java:161-179`). `null` is CIB's standard strategy, also for a text outside the subset.
  */
-export function retryCycleOf(program: Program, element: ElementId): RetryCycle | null {
+export function retryCycleOf(program: Program, item: OpenItem): RetryCycle | null {
   // `null`: CIB parses no cycle for the element.
   const texts = ((): readonly string[] | null => {
-    const boundary = programBoundary(program, element);
+    const boundary = programBoundary(program, item.element);
     if (boundary !== null) return boundary[1].envelope.retryCycles;
-    const found = programElement(program, element);
+    const found = programElement(program, item.element);
     if (found === null) return [];
     const envelope = elementEnvelope(found);
     if (envelope !== null) {
-      const loop = envelope.multiInstance;
+      const loop = activationRoleIsElement(siteRole(item.site)) ? envelope.multiInstance : null;
       if (loop !== null) return loop.asyncBefore || loop.asyncAfter ? loop.retryCycles : null;
       return envelope.asyncBefore || envelope.asyncAfter ? envelope.retryCycles : null;
     }
@@ -1047,6 +1073,11 @@ export interface Hooks {
   readonly completed: (ctx: Ctx, occurrence: Occurrence, state: State) => Outcome;
   /** Flow: leave through flows. */
   readonly outflow: (ctx: Ctx, occurrence: Occurrence, leave: Leave, state: State) => Outcome;
+  /**
+   * Flow: a token taken on `incoming` reached `element`, which stands its `asyncBefore` as a job (`elementJobBefore`), so
+   * the arrival opens that job in its scope occurrence instead of beginning the element.
+   */
+  readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId, scope: ScopeOccurrenceId, state: State) => Outcome;
   /** MultiInstance: one instance of the body occurrence completed. */
   readonly instanceCompleted: (ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State) => Outcome;
   /** Compensation: a compensation handler's occurrence completed. */
@@ -1121,6 +1152,7 @@ export const defaultHooks: Hooks = {
   removeVariables: () => refuse("removeVariables"),
   completed: () => refuse("completed"),
   outflow: () => refuse("outflow"),
+  standBefore: () => refuse("standBefore"),
   instanceCompleted: () => refuse("instanceCompleted"),
   handlerCompleted: () => refuse("handlerCompleted"),
   handlerEnded: () => refuse("handlerEnded"),

@@ -1,0 +1,70 @@
+{
+  "kind": "scenario",
+  "id": "event-gateway-jobs-boundary-after-no-outflow",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "boundary-after-no-outflow",
+    "relativePath": "scenarios/open-rows/event-gateway-jobs/boundary-after-no-outflow.bpmn",
+    "sha256": "30ba06a1a69c38d2d2f44fb53e69e7fd01316f9a92c559f58595631a72a38db5",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "deliver",
+      "commandId": "deliver-Ping-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Ping",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Ping"
+        }
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Ping-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Ping",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Host-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Host",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a713.3.2",
+      "BPMN 2.0.2 \u00a713.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncAfterMessageJobDeclaration.java"
+    ]
+  }
+}

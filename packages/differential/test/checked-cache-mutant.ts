@@ -57,7 +57,7 @@ const mutants: Readonly<Record<string, Mutant>> = {
   },
   "Kernel.State.attached": {
     module: /\/packages\/kernel\/dist\/state\/busy\.js$/u, writer: "itemIndexesMoved",
-    from: "const attached = itemsDrop(indexes.attached, key, old?.attachedTo ?? null, compareOccurrenceId);",
+    from: "const attached = itemsDrop(indexes.attached, key, old === undefined ? null : openItemAttachedTo(old), compareOccurrenceId);",
     to: "const attached = indexes.attached;",
   },
   "Kernel.State.elements": {

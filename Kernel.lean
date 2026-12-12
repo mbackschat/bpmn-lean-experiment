@@ -92,6 +92,7 @@ public import Kernel.Laws.Hooks.Refs
 public import Kernel.Laws.IL
 public import Kernel.Laws.IL.Nested
 public import Kernel.Laws.IL.Placed
+public import Kernel.Laws.IL.Sites
 public import Kernel.Laws.IL.Types
 public import Kernel.Laws.IL.Types.Options
 public import Kernel.Laws.IL.Types.Work
@@ -174,6 +175,7 @@ public import Kernel.Laws.State.Retained
 public import Kernel.Laws.State.Root
 public import Kernel.Laws.State.Rounds
 public import Kernel.Laws.State.Sample
+public import Kernel.Laws.State.Sited
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Submap
 public import Kernel.Laws.State.Subtree
@@ -185,6 +187,7 @@ public import Kernel.Laws.State.Touched
 public import Kernel.Laws.State.Transitions
 public import Kernel.Laws.State.Tree
 public import Kernel.Laws.State.Variables
+public import Kernel.Laws.State.Wait
 public import Kernel.Laws.State.Witnesses
 public import Kernel.Laws.Step
 public import Kernel.Laws.Step.Activations
@@ -235,6 +238,7 @@ public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Triggers
 public import Kernel.Laws.Step.Waiting
 public import Kernel.Laws.Subscriptions
+public import Kernel.Laws.Subscriptions.Placed
 public import Kernel.Laws.Subscriptions.Rules
 public import Kernel.Laws.Subscriptions.Timers
 public import Kernel.Laws.Work
@@ -310,6 +314,7 @@ public import Kernel.Proofs.State
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Step.Contract
 public import Kernel.Proofs.Step.Queue
+public import Kernel.Proofs.Step.Subscriptions
 public import Kernel.Publish
 public import Kernel.Registry
 public import Kernel.Run.Fixture
@@ -346,6 +351,7 @@ public import Kernel.State.Tree
 public import Kernel.State.Variables
 public import Kernel.State.Wait
 public import Kernel.Step
+public import Kernel.Step.Begin
 public import Kernel.Step.Commit
 public import Kernel.Step.Context
 public import Kernel.Step.Finish

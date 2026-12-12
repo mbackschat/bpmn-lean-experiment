@@ -1,0 +1,85 @@
+{
+  "kind": "scenario",
+  "id": "before-job-order-terminate-chain",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "before-job-order-terminate-chain",
+    "relativePath": "scenarios/open-rows/before-job-order/terminate-chain.bpmn",
+    "sha256": "e7ddffb90fd454d61d11c9712200bf43873731b4a22e294ee4a1282ae1be9c32",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": [
+        {
+          "name": "stop",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Again-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Again",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "stop",
+            "value": {
+              "kind": "boolean",
+              "value": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Target-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Target",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Target-job-2",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Target",
+        "activation": 2,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.5.6"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/CommandInvocationContext.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/interceptor/AtomicOperationInvocation.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionCreateScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationsTransitionInterruptFlowScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java"
+    ]
+  }
+}

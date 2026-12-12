@@ -431,7 +431,10 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** `variables`, absent on the wire when empty, are the ones the delivery carries beside its payload. */
+  /**
+   * `variables`, `localVariables` and `triggeredScopeVariables`, each absent on the wire when empty, are the ones the
+   * delivery carries beside its payload, for CIB's `setVariables`, `setVariablesLocal` and `setVariablesToTriggeredScope`.
+   */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record Deliver(
       String commandId,
@@ -440,6 +443,8 @@ public final class ScenarioProtocol {
       List<CorrelationMatch> correlation,
       VariableValue payload,
       List<VariableBinding> variables,
+      List<VariableBinding> localVariables,
+      List<VariableBinding> triggeredScopeVariables,
       Long at,
       Issuer issuer) implements Stimulus {
     public Deliver {
@@ -448,11 +453,25 @@ public final class ScenarioProtocol {
       Objects.requireNonNull(trigger, "trigger");
       correlation = correlation == null ? null : List.copyOf(correlation);
       variables = variables == null ? null : ScenarioVariableBindings.requireCanonical(variables, "variables");
+      localVariables = localVariables == null
+          ? null
+          : ScenarioVariableBindings.requireCanonical(localVariables, "localVariables");
+      triggeredScopeVariables = triggeredScopeVariables == null
+          ? null
+          : ScenarioVariableBindings.requireCanonical(triggeredScopeVariables, "triggeredScopeVariables");
       requireLogicalTime(at);
     }
 
     List<VariableBinding> declaredVariables() {
       return variables == null ? List.of() : variables;
+    }
+
+    List<VariableBinding> declaredLocalVariables() {
+      return localVariables == null ? List.of() : localVariables;
+    }
+
+    List<VariableBinding> declaredTriggeredScopeVariables() {
+      return triggeredScopeVariables == null ? List.of() : triggeredScopeVariables;
     }
 
     List<CorrelationMatch> declaredCorrelation() {
@@ -984,8 +1003,8 @@ public final class ScenarioProtocol {
   }
 
   private static void requireJob(JobPhase phase, String flow, long dueMs) {
-    if (phase == null || (phase == JobPhase.BEFORE) != (flow == null) || flow != null && flow.isEmpty()) {
-      throw new IllegalArgumentException("a before job has no flow and an after job a non-empty one");
+    if (phase == null || (phase == JobPhase.AFTER) == (flow == null) || flow != null && flow.isEmpty()) {
+      throw new IllegalArgumentException("a before, finish or instance job has no flow and an after job a non-empty one");
     }
     if (dueMs < 0 || dueMs > MAX_SAFE_WIRE_INTEGER) {
       throw new IllegalArgumentException("dueMs must be a non-negative safe wire integer");
@@ -1035,10 +1054,16 @@ public final class ScenarioProtocol {
     }
   }
 
-  /** Which side of its element a job stands on: in place of an arrival (`asyncBefore`) or after its completion. */
+  /**
+   * Which side of its element a job stands on: in place of an arrival (`asyncBefore`), after its completion, for an
+   * element with no outgoing flow after its completion with its path's end deferred (`finish`), or in place of a
+   * Multi-Instance instance's begin, its loop's `asyncBefore` (`instance`, R-01), on the instance's own identity.
+   */
   public enum JobPhase implements ScenarioWireValue {
     BEFORE("before"),
-    AFTER("after");
+    AFTER("after"),
+    FINISH("finish"),
+    INSTANCE("instance");
 
     private final String wireValue;
 
@@ -1060,7 +1085,7 @@ public final class ScenarioProtocol {
 
   /**
    * An asynchronous continuation's job, run by a `timerFire`: its side, an `asyncAfter` job's flow and its due time. A
-   * `before` job has no flow, as CIB keeps none for it (`MessageJobDeclaration.java:74-81`).
+   * `before` or `instance` job has no flow, as CIB keeps none for it (`MessageJobDeclaration.java:74-81`).
    */
   public record JobDetail(JobPhase phase, String flow, long dueMs) implements WaitDetail {
     public JobDetail {

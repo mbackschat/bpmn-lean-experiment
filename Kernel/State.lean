@@ -464,12 +464,13 @@ def refsErase (state : State) (refs : RefIndex) (id : OccurrenceId) : RefIndex :
 /-- A reservation for `element` in `scope`, numbered on its element's `role` counter: issued and numbered now, begun only
 when its trigger arrives; a job's anchor (`ActivationRole.job`) never begins. Its key is fresh, so it joins the
 occurrences without displacing one (`insertIfNew`, so that no state loses a record to it). -/
-def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
-    State × Occurrence :=
+def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element)
+    (continuation : Continuation := .flow) : State × Occurrence :=
   let inst := state.instanceOf scope
   let (state, id) := state.issueOccurrence scope element
   let (state, activation) := state.activate inst element role
-  let occurrence : Occurrence := { id, element, scope, activation, position := id.ordinal, role, begun := false }
+  let occurrence : Occurrence :=
+    { id, element, scope, activation, position := id.ordinal, role, begun := false, continuation }
   ({ state with occurrenceMap := state.occurrenceMap.insertIfNew occurrence.id occurrence
                 refs := if state.occurrenceMap.contains occurrence.id then state.refs
                   else state.refs.insert (state.keyOf occurrence) occurrence.id
@@ -594,14 +595,26 @@ def openItemKey (state : State) (kind : OpenKind) (occurrence : Occurrence) : St
 def openItem (state : State) (kind : OpenKind) (occurrence : Occurrence) : State :=
   (state.openItemKey kind occurrence).1
 
-/-- A subscription item for `element`, with a fresh reservation numbered on the element's `role` counter (a job's on its
-job counter, `Feature.Flow.openJob`); `host` is the occurrence it hangs on. -/
+/-- A subscription item for `element` at `site`, with a fresh reservation numbered on the counter the site names
+(`ItemSite.role`: a job's on its job counter, `Feature.Flow.openJob`), hanging on the site's host, if any. -/
 def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (host : Option OccurrenceId) (passive : Bool) (role : ActivationRole := .element) : State × OpenItem :=
-  let (state, occurrence) := state.reserve element scope role
+    (site : ItemSite) : State × OpenItem :=
+  let (state, occurrence) := state.reserve element scope site.role
   let (state, position) := state.issuePosition
   let (state, id) := state.issueItem occurrence.id .subscription
-  let item : OpenItem := { id, position, kind, element, scope, attachedTo := host, passive }
+  let item : OpenItem := { id, position, kind, element, scope, site }
+  (state.putItem item, item)
+
+/-- A Multi-Instance instance staged at its generation behind its `asyncBefore` job (R-01): a fresh reservation of
+`element` on its own counter in the instance's scope occurrence, continuing into the body `body`, and its job at the
+`instance` site, the one opener that pairs that phase, site, counter and continuation (hub class H5), so each holds of
+the others by construction. Its run begins the reservation (`Feature.Subscriptions.fireInstance`). -/
+def openInstanceJob (state : State) (dueMs : Nat) (element : ElementId) (scope : ScopeOccurrenceId)
+    (body : OccurrenceId) : State × OpenItem :=
+  let (state, held) := state.reserve element scope .element (.multiInstance body)
+  let (state, position) := state.issuePosition
+  let (state, id) := state.issueItem held.id .subscription
+  let item : OpenItem := { id, position, kind := .job { phase := .staged, dueMs }, element, scope, site := .staged }
   (state.putItem item, item)
 
 def closeItem (state : State) (id : ItemKey) : State :=

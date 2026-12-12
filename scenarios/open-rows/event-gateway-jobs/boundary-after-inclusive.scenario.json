@@ -1,0 +1,84 @@
+{
+  "kind": "scenario",
+  "id": "event-gateway-jobs-boundary-after-inclusive",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "boundary-after-inclusive",
+    "relativePath": "scenarios/open-rows/event-gateway-jobs/boundary-after-inclusive.bpmn",
+    "sha256": "e0bea128f4b4d3d9266ab92e2557ccfd889018e3e3a9f271cd64a262b5b58a7a",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Other-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Other",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "deliver",
+      "commandId": "deliver-Abort-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Abort",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Abort"
+        }
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Abort-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Abort",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-After-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a713.3.2",
+      "BPMN 2.0.2 \u00a713.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncAfterMessageJobDeclaration.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/InclusiveGatewayActivityBehavior.java"
+    ]
+  }
+}

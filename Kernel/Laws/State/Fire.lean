@@ -29,7 +29,34 @@ def Fired (program : Program) (s : State) (item : OpenItem) : Prop :=
       other.id.occurrence ≠ item.id.occurrence) ∧
     (((program.element? item.element).bind (·.start?)).isSome = true →
       Beginnable s item.scope item.id.occurrence ∧ Unclaimed s item.id.occurrence ∧
-        ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.scope = item.scope)
+        ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found.scope = item.scope) ∧
+    (item.site ≠ .staged → ∀ found ∈ s.occurrences, found.id = item.id.occurrence → ¬ StagedInstance found)
+
+/-- A job item whose phase is `before` is no staged instance's (R-01): the staged site holds only a staged job. -/
+theorem before_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
+    {incoming : FlowId} (phased : ∃ job, item.kind.view.job = some job ∧ job.phase = .before incoming) :
+    item.site ≠ .staged := fun staged => by
+  have fits := (formed.sited item member).2.2.2
+  rw [staged] at fits
+  obtain ⟨job, kind, phase⟩ := fits
+  obtain ⟨was, found, before⟩ := phased
+  rw [kind, job_view] at found
+  cases found
+  exact JobPhase.staged_ne_before incoming (phase.symm.trans before)
+
+/-- A User Task's, a channel's or an effect's item is no staged instance's (R-01): the staged site holds only a staged
+job. -/
+theorem kind_unstaged {s : State} (formed : WellFormed program s) {item : OpenItem} (member : item ∈ itemList s.openItems)
+    (kind : item.kind.view.userTask.isSome = true ∨ item.kind.view.channel.isSome = true ∨
+      item.kind.view.effect.isSome = true) : item.site ≠ .staged := fun staged => by
+  have fits := (formed.sited item member).2.2.2
+  rw [staged] at fits
+  obtain ⟨job, found, -⟩ := fits
+  have none := job_unworked job
+  rcases kind with task | channel | effect
+  · rw [found, none.1] at task; cases task
+  · rw [found, none.2.1] at channel; cases channel
+  · rw [found, none.2.2] at effect; cases effect
 
 /-- Closing an open item keeps a state well-formed and leaves what a fired item leaves: a start Event's item holds its
 unbegun reservation alone (`Typed`), so nothing waits on the reservation once it is closed, and nothing hangs on it
@@ -53,7 +80,8 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
   have atWaited : ∀ found ∈ s.occurrences, found.id = item.id.occurrence → found = waited := fun found inside same =>
     nodup_map_eq formed.distinct.occurrences inside present (same.trans named.symm)
   refine ⟨formed.owned.itemScopes item member, named ▸ formed.issued.occurrences waited present,
-    waited_unnamed formed member, fun other inside started same => ?_, fun started => ?_⟩
+    waited_unnamed formed member, fun other inside started same => ?_, fun started => ?_,
+    fun unstaged found inside same staged => unstaged (formed.stagedItems found inside staged item member same.symm).1⟩
   · obtain ⟨old, differ⟩ := closed other inside
     exact differ ((formed.typed other old started).2.1 item member same.symm).symm
   obtain ⟨unbegun, alone, uncompleted, _⟩ := formed.typed item member started
@@ -63,9 +91,20 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
     have unstarted := (formed.bodyRoles found inside).2 job
     rw [atWaited found inside same, elementOf, started] at unstarted
     cases unstarted
-  refine ⟨⟨named ▸ formed.issued.occurrences waited present, fun found inside same => ⟨unbegun found inside same,
+  -- A staged instance's one item is its job (`StagedItems`), sited at an element with an envelope, never a start Event.
+  have unstaged : ∀ found ∈ s.occurrences, found.id = item.id.occurrence → ¬ StagedInstance found :=
+    fun found inside same staged => by
+      have site := (formed.stagedItems found inside staged item member same.symm).1
+      have fits := (formed.sited item member).2.2.2
+      rw [site] at fits
+      obtain ⟨job, kind, phase⟩ := fits
+      have unstarted := (((formed.sited item member).1.2.2.2.2.2 job (by rw [kind, job_view])).2.2.2 phase).2
+      rw [started] at unstarted
+      cases unstarted
+  refine ⟨⟨⟨named ▸ formed.issued.occurrences waited present, fun found inside same => ⟨unbegun found inside same,
     fun other held => ⟨fun equal => (closed other held).2 (alone other (closed other held).1 equal), fun hangs => ?_⟩,
-    fun _ => by rw [atWaited found inside same, placed], unjob found inside same⟩⟩, ⟨waited_unnamed formed member, uncompleted, fun completes => ?_⟩,
+    fun _ => by rw [atWaited found inside same, placed], unjob found inside same⟩⟩, unstaged⟩,
+    ⟨waited_unnamed formed member, uncompleted, fun completes => ?_⟩,
     fun found inside same => (atWaited found inside same) ▸ placed⟩
   · obtain ⟨host, hostIn, hostNamed, ⟨hostBegun, _⟩⟩ := formed.owned.attachments other (closed other held).1 _ hangs
     rw [atWaited host hostIn hostNamed] at hostBegun
@@ -98,16 +137,18 @@ theorem Fired.transport {s t : State} {item : OpenItem} (fired : Fired program s
       Signal.compensate scope activity trigger leave (some (.complete occurrence resume)) ∈ allSignals s)
     (raises : ∀ raised origin, Signal.raise raised origin ∈ allSignals t → Signal.raise raised origin ∈ allSignals s) :
     Fired program t item := by
-  obtain ⟨stands, below, unnamed, ⟨unstarted, start⟩⟩ := fired
+  obtain ⟨stands, below, unnamed, ⟨unstarted, start, unstaged⟩⟩ := fired
   have old : ∀ found ∈ t.occurrences, found.id = item.id.occurrence → found ∈ s.occurrences := fun found inside same =>
     (occurrences found inside).resolve_right fun fresh => fresh (by rw [same]; exact below)
   refine ⟨by simpa [scopeIds, scopes] using stands, issued _ below, fun request named => unnamed request (queued request named),
-    fun other inside started same => ?_, fun started => ?_⟩
+    fun other inside started same => ?_, fun started => ?_,
+    fun site found inside same => unstaged site found (old found inside same) same⟩
   · rcases items other inside with kept | ⟨fresh, _⟩
     · exact unstarted other kept started same
     · exact fresh (by rw [same]; exact below)
-  obtain ⟨⟨_, facts⟩, ⟨_, uncompleted, unslotted⟩, placed⟩ := start started
-  refine ⟨⟨issued _ below, fun found inside same => ?_⟩, ⟨fun request named => unnamed request (queued request named),
+  obtain ⟨⟨⟨_, facts⟩, unstagedStart⟩, ⟨_, uncompleted, unslotted⟩, placed⟩ := start started
+  refine ⟨⟨⟨issued _ below, fun found inside same => ?_⟩, fun found inside same => unstagedStart found (old found inside same) same⟩,
+    ⟨fun request named => unnamed request (queued request named),
     fun leave writes rule queued => uncompleted leave writes rule (completes leave writes rule queued), fun slotted => ?_⟩,
     fun found inside same => placed found (old found inside same) same⟩
   · obtain ⟨unbegun, free, instance_, unjob⟩ := facts found (old found inside same) same
@@ -222,15 +263,19 @@ theorem Fired.signal {s : State} {item : OpenItem} (fired : Fired program s item
 /-- Reopening a cycle Timer's subscription, in a scope occurrence that stands and hanging, if at all, on a begun
 occurrence there, keeps a state well-formed and what a fired item leaves: its reservation and item are fresh. -/
 theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item : OpenItem} (fired : Fired program s item)
-    (kind : OpenKind) (element : ElementId) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {host : Option OccurrenceId}
-    (hangs : ∀ id, host = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
-      occurrence.scope = scope) (passive : Bool)
-    (waits : AwaitsTrigger kind) : WellFormed program (s.openSubscription kind element scope host passive).1 ∧
-      Fired program (s.openSubscription kind element scope host passive).1 item := by
-  refine ⟨openSubscription_wellFormed formed kind element stands hangs passive waits, ?_⟩
-  have reserves := reserve_reserves s element scope
+    (kind : OpenKind) (element : ElementId) {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) {site : ItemSite}
+    (hangs : ∀ id, site.host? = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧ occurrence.begun = true ∧
+      occurrence.scope = scope)
+    (waits : AwaitsTrigger kind) (sited : Sited program kind element) (unjobbed : kind.view.job = none)
+    (unstarted : site.role = .job → ((program.element? element).bind (·.start?)).isSome = false)
+    (timedRole : kind.view.timer.isSome = true → site.role = .element) (fits : SiteFits program site kind element) :
+    WellFormed program (s.openSubscription kind element scope site).1 ∧
+      Fired program (s.openSubscription kind element scope site).1 item := by
+  refine ⟨openSubscription_wellFormed formed kind element stands hangs waits sited
+    (jobRole := fun _ found => by simp only [unjobbed, reduceCtorEq] at found) unstarted timedRole fits, ?_⟩
+  have reserves := reserve_reserves s element scope site.role
   rw [openSubscription_eq, putItem_eq]
-  generalize s.reserve element scope = pair at reserves
+  generalize s.reserve element scope site.role = pair at reserves
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves ⊢
   have fresh : ¬ OccurrenceIssued s reservation.id := reserves.fresh formed.issuer (reserves.placed ▸ stands)
@@ -247,11 +292,11 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
   · have keyedT : KeyedBy t.openItems := by rw [reserves.itemMap.1]; exact formed.distinct.items
     rcases (mem_itemList_insert keyedT (item := other) (new :=
         { id := ⟨reservation.id, .subscription, .fresh t.issuing (t.issueNext + 1)⟩, position := .fresh t.issuing t.issueNext, kind,
-          element, scope, attachedTo := host, passive })).mp
+          element, scope, site })).mp
       (inside) with new | ⟨old, _⟩
     · subst new
       refine .inr ⟨fresh, fun id hung => ?_⟩
-      obtain ⟨occurrence, present, named, ⟨begun, _⟩⟩ := hangs id hung
+      obtain ⟨occurrence, present, named, ⟨begun, _⟩⟩ := hangs id (by simpa using hung)
       exact ⟨occurrence, present, named, begun⟩
     · exact .inl (reserves.items ▸ old)
 

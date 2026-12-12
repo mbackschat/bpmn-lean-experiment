@@ -107,15 +107,22 @@ theorem unissued_arming (kind : OpenKind) : ¬ WellFormed program { sample kind 
 /-- So does a completion of an identity never issued: a reservation made later would be completed. -/
 theorem unissued_completion (kind : OpenKind) :
     ¬ WellFormed program { sample kind with batchSignals := [.complete ghostKey .outgoing [] .outward] } := fun formed => by
-  have := (formed.queue.completes ghostKey .outgoing [] .outward (by simp)).2.2.1 _ rfl (by simp [sample] <;> simp [rootScope])
+  have := (formed.queue.completes ghostKey .outgoing [] .outward (by simp)).1.2.2.1 _ rfl (by simp [sample] <;> simp [rootScope])
   simp [occurrenceCount, sample, sampleCounters, Std.ExtTreeMap.getD_insert] at this
 
 /-- An arming of the Sub-Process occurrence `subKey`'s boundaries in its own scope occurrence `Sub#0` breaks `QueueSound`: its host
 runs in the root, and an arming opens its items in its host's scope occurrence. -/
 theorem misplaced_arming_rejected (kind : OpenKind) :
     ¬ QueueSound { sample kind with batchSignals := [.arm subKey ⟨"Sub"⟩ subScope] } := fun queue => by
-  have := ((queue.arm subKey ⟨"Sub"⟩ subScope (by simp)).2.2 subProcess (by simp [sample]) rfl).2
+  have := ((queue.arm subKey ⟨"Sub"⟩ subScope (by simp)).2.2 subProcess (by simp [sample]) rfl).2.1
   simp [subProcess, processRoot, subScope] at this
+
+/-- An arming of the Sub-Process occurrence `subKey` in its own scope occurrence for another element's boundaries breaks
+`QueueSound`: an arming opens the boundaries of its host's element. -/
+theorem foreign_arming_rejected (kind : OpenKind) :
+    ¬ QueueSound { sample kind with batchSignals := [.arm subKey ⟨"Task"⟩ processRoot] } := fun queue => by
+  have := ((queue.arm subKey ⟨"Task"⟩ processRoot (by simp)).2.2 subProcess (by simp [sample]) rfl).2.2
+  simp [subProcess] at this
 
 /-- An Event-Based Gateway arming whose gateway occurrence is the unbegun reservation `timerKey` breaks `QueueSound`. -/
 theorem reserved_gateway_rejected (kind : OpenKind) :
@@ -132,8 +139,8 @@ theorem unrecorded_failure_rejected (kind : OpenKind) :
 /-- A boundary item filed in the Sub-Process scope but attached to the root's task `outerKey` breaks `Owned`: an arming opens
 its items in its host's scope occurrence. -/
 theorem misattached_rejected (kind : OpenKind) :
-    ¬ Owned { sample kind with openItems := ofItems [{ innerItem kind with attachedTo := some outerKey }] } := fun owned => by
-  obtain ⟨occurrence, member, named, rest⟩ := owned.attachments { innerItem kind with attachedTo := some outerKey } (by simp) outerKey rfl
+    ¬ Owned { sample kind with openItems := ofItems [{ innerItem kind with site := .boundary outerKey }] } := fun owned => by
+  obtain ⟨occurrence, member, named, rest⟩ := owned.attachments { innerItem kind with site := .boundary outerKey } (by simp) outerKey (by simp)
   have placed := rest.2
   simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
   rcases member with rfl | rfl | rfl <;> simp [subProcess, innerTask, outerTask, innerItem, processRoot, subScope] at named placed
@@ -167,7 +174,7 @@ theorem rebegin_rejected (kind : OpenKind) :
   fun claimed => by
     obtain ⟨_, beginnable⟩ := claimed.named { element := ⟨"Outer"⟩, scope := processRoot, reserved := some outerKey }
       (.inl (by simp))
-    have := (beginnable outerKey (by simp [names, Option.toList])).2 outerTask (by simp [sample]) rfl
+    have := (beginnable outerKey (by simp [names, Option.toList])).1.2 outerTask (by simp [sample]) rfl
     simp [outerTask] at this
 
 /-- Two queued begins naming the reservation `timerKey` break `ReservationsClaimed`. -/
@@ -183,12 +190,12 @@ theorem claimed_twice_rejected (kind : OpenKind) :
 would remove the reservation under it. -/
 theorem shared_reservation_rejected (kind : OpenKind) :
     ¬ ReservationsClaimed { armedState kind with openItems := (ofItems
-      [{ id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, attachedTo := some outerKey },
+      [{ id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, site := .boundary outerKey },
         { id := ⟨timerKey, .subscription, 1⟩, position := 9, kind, element := ⟨"Timer"⟩, scope := processRoot }]) } :=
       fun claimed => by
   have := claimed.attached
-    { id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, attachedTo := some outerKey }
-    (by rw [mem_ofItems (by simp)]; simp) rfl ⟨reservation, by simp [armedState], by simp [reservation], rfl⟩
+    { id := ⟨timerKey, .subscription, 0⟩, position := 8, kind, element := ⟨"Timer"⟩, scope := processRoot, site := .boundary outerKey }
+    (by rw [mem_ofItems (by simp)]; simp) (by simp) ⟨reservation, by simp [armedState], by simp [reservation], rfl⟩
     { id := ⟨timerKey, .subscription, 1⟩, position := 9, kind, element := ⟨"Timer"⟩, scope := processRoot }
     (by simp) (by simp)
   simp at this

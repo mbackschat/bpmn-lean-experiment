@@ -45,7 +45,7 @@ time its element's retry cycle gives a failed run (`failedRun`), without one a r
 its incident (`JobDetail.incidentOpen`, `TimerDetail.incidentOpen`). -/
 def jobFailure (hooks : Hooks) (ctx : Ctx) (data : TimerInput) (state : State) : Outcome :=
   let fail (item : OpenItem) (retries : Option Nat) : Outcome :=
-    match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item.element) retries state.logicalTimeMs with
+    match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item) retries state.logicalTimeMs with
     -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
     | none => .error (.unsupported "job-retry-due")
     | some (left, dueMs) => hooks.setJobRetries ctx item left dueMs state

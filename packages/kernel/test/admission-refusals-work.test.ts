@@ -8,11 +8,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, allVariables, append, base, callWork, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
+  activity, allVariables, append, base, boundary, callWork, duration, literalValue, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
   mapping, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, task, text, userWork, variable,
   withEventSubProcessStart, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
+import { grades, resource } from "./decision-support.ts";
 
 /** `H`, an unconnected Task that a compensation subject names as its handler. */
 const handlerTask = activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true });
@@ -59,19 +60,52 @@ const inPlaceRows: Row[] = [
 }));
 
 /**
+ * `T` becomes an embedded Sub-Process holding `TS -> C` and `elements`, the first being `C`, which has no outgoing flow,
+ * under `LevelEnd.implicit`, the CIB profiles' reading of a level without an End.
+ */
+const childOf = (...elements: Json[]) => (program: Json): Json => withOptions(
+  withFlows(append(task(scope("T", "embedded"))(program), start("TS", null, [], "T"), ...elements), flow("ts", "TS", "C")),
+  { levelEnd: "implicit" });
+
+/** An external task's work on the literal topic `topic`. */
+const externalWork = (): Json => {
+  const work = serviceWork() as { service: { payload: Json } };
+  return { service: { payload: { ...work.service.payload,
+    declared: { family: "externalTask", text: "topic", topic: text("topic"), errorDefinitions: [] } } } };
+};
+
+/** `C` doing `work` with the envelope `env` and, where marked, `asyncAfter`. */
+const unflowed = (work: Json | string, env: Json = {}) => (marked: boolean): Json =>
+  activity("C", work, { ...env, ...(marked ? { asyncAfter: true } : {}) }, "T");
+
+/**
+ * An `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`): its `finish` job's run destroys
+ * the scope's state, which the kernel does not hold, so it is refused under every schedule, each beside its unmarked
+ * control. A plain Task's finish job is admitted (`async-finish-job.test.ts`).
+ */
+const scopedNoOutflow: Array<[string, string, (program: Json) => Json, (program: Json) => Json]> = ([
+  ["a Sub-Process", (marked: boolean) => [scope("C", "embedded", {}, marked ? { asyncAfter: true } : {}, "T"),
+    activity("CC", "manual", { incoming: [], outgoing: [] }, "C")]],
+  ["a boundary Event's host", (marked: boolean) => [unflowed(userWork(), { boundaries: [boundary("CB", duration("PT1S"))] })(marked)]],
+  ["a User Task with camunda:inputOutput parameters", (marked: boolean) => [unflowed(userWork(), { inputs: [mapping("x", literalValue({ kind: "string", value: "1" }))] })(marked)]],
+  ["a Receive Task with a messageRef", (marked: boolean) => [unflowed(receiveWork({ messageRef: "M", name: text("M") }))(marked)]],
+  ["a Multi-Instance body", (marked: boolean) => [unflowed(userWork(), { multiInstance: loop() })(marked)]],
+] as Array<[string, (marked: boolean) => Json[]]>).map(([what, elements]) => [
+  "job.asynchronous.noOutflowScope", `${what} with no outgoing flow marked asyncAfter`, childOf(...elements(true)), childOf(...elements(false)),
+]);
+
+/**
  * The positions whose job would meet the hub (root decision 2026-12-10, CIB-LIM-0139), refused under every schedule,
- * each beside an admitted control: a Multi-Instance body's `asyncBefore` no flow arrives at, a loop's instances'
- * `asyncBefore` on work other than an effect's, a body's or an instance's `asyncAfter`, an Event Sub-Process's mark, a
- * compensation one's included, an implicit start's `asyncBefore` and an `asyncAfter` with no outgoing flow.
+ * each beside an admitted control: a Multi-Instance body's `asyncBefore` no flow arrives at, an instance's `asyncAfter`,
+ * an Event Sub-Process's mark, a compensation one's included, an implicit start's `asyncBefore` and an `asyncAfter` with
+ * no outgoing flow. A loop's instances' `asyncBefore` stands each instance's own job (R-01,
+ * `multi-instance-staged-release.test.ts`).
  */
 const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) => Json]> = [
   ["job.asynchronous.multiInstanceBody", "a looping Task its Sub-Process's implicit start begins, its body marked asyncBefore",
     (program) => append(task(scope("T", "embedded"))(program),
       activity("C", userWork(), { incoming: [], outgoing: [], asyncBefore: true, multiInstance: loop() }, "T")),
     loopingTask({ asyncBefore: true })],
-  ["job.asynchronous.multiInstanceInstance", "a loop whose User Task instances are marked asyncBefore",
-    loopingTask({}, { asyncBefore: true }), loopingTask({})],
-  ["job.asynchronous.multiInstanceAfter", "a looping Task whose body is marked asyncAfter", loopingTask({ asyncAfter: true }), loopingTask({})],
   ["job.asynchronous.multiInstanceAfter", "a loop whose instances are marked asyncAfter", loopingTask({}, { asyncAfter: true }), loopingTask({})],
   ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncBefore", markedEventSubProcess({ asyncBefore: true }),
     markedEventSubProcess({})],
@@ -79,12 +113,24 @@ const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) =
     markedEventSubProcess({})],
   ["job.asynchronous.implicitStart", "a Task its Sub-Process's implicit start begins, marked asyncBefore",
     implicitChild({ asyncBefore: true }), implicitChild({})],
-  ["job.asynchronous.noOutflow", "a Task with no outgoing flow marked asyncAfter", implicitChild({ asyncAfter: true }), implicitChild({})],
+  ...scopedNoOutflow,
 ];
-const everyScheduleRows: Row[] = hubRows.flatMap(([code, description, mutate, control]) => [
-  { code, description: `${description} under orderInvariant`, mutate, control },
-  { code, description: `${description} under declarationDepthFirst`, mutate: depthFirst(mutate), control: depthFirst(control) },
-]);
+const everyScheduleRows: Row[] = [
+  ...hubRows.flatMap(([code, description, mutate, control]) => [
+    { code, description: `${description} under orderInvariant`, mutate, control },
+    { code, description: `${description} under declarationDepthFirst`, mutate: depthFirst(mutate), control: depthFirst(control) },
+  ]),
+  // Under `declarationDepthFirst` the unmarked control is refused too (`work.service.externalOutflows`), so the marked
+  // external task stands beside one with a single flow there.
+  {
+    code: "job.asynchronous.noOutflowScope", description: "an external task with no outgoing flow marked asyncAfter under orderInvariant",
+    mutate: childOf(unflowed(externalWork())(true)), control: childOf(unflowed(externalWork())(false)),
+  },
+  {
+    code: "job.asynchronous.noOutflowScope", description: "an external task with no outgoing flow marked asyncAfter under declarationDepthFirst",
+    mutate: depthFirst(childOf(unflowed(externalWork())(true))), control: depthFirst(withTask(externalWork(), { asyncAfter: true })),
+  },
+];
 
 test("a looping Task whose body is marked asyncBefore is admitted under both schedules: its body's job stands where a flow arrives", () => {
   assert.equal(refusalOf(loopingTask({ asyncBefore: true })(base())), null);
@@ -191,6 +237,16 @@ const service = (fields: Json): Json => {
  */
 const declaring = (family: string, text: string, extra: Json = {}): Json =>
   ({ family, text, topic: family === "externalTask" ? { literal: { value: text } } : null, errorDefinitions: [], ...extra });
+
+/** The external Service Task `T`, whose envelope `env` overrides, leaving by `f2` and by a second flow `fx` to an End `X`. */
+const externalForked = (env: Json) => (program: Json): Json =>
+  withFlows(append(withTask(service({ declared: declaring("externalTask", "invoices") }), { outgoing: ["f2", "fx"], ...env })(program),
+    end("X")), flow("fx", "T", "X"));
+
+/** The embedded Sub-Process `T` whose external Service Task `C`, its envelope `env`, leaves by no flow. */
+const externalUnflowed = (env: Json) => (program: Json): Json =>
+  append(task(scope("T", "embedded"))(program),
+    activity("C", service({ declared: declaring("externalTask", "invoices") }), { incoming: [], outgoing: [], ...env }, "T"));
 
 const rows: readonly Row[] = [
   {
@@ -679,6 +735,24 @@ const rows: readonly Row[] = [
     mutate: withTask(service({ declared: declaring("externalTask", "invoices"), properties: [{ name: null, value: null }] })),
     control: withTask(service({ declared: declaring("externalTask", "invoices") })),
   },
+  // CIB completes an external task outside any loop, so its leave and a scope it ends take their flows last first
+  // (CIB-EXT-0027); the kernel takes them in order, which no order is claimed for under `orderInvariant`.
+  {
+    code: "work.service.externalOutflows",
+    description: "an external Service Task with two outgoing flows, against the same task under the standards reading",
+    mutate: depthFirst(externalForked({})), control: externalForked({}),
+  },
+  {
+    code: "work.service.externalOutflows",
+    description: "an external Service Task with two outgoing flows marked asyncAfter, against one with a single flow",
+    mutate: depthFirst(externalForked({ asyncAfter: true })),
+    control: depthFirst(withTask(service({ declared: declaring("externalTask", "invoices") }), { asyncAfter: true })),
+  },
+  {
+    code: "work.service.externalOutflows",
+    description: "an external Service Task leaving by no flow, against the same task under the standards reading",
+    mutate: depthFirst(externalUnflowed({})), control: externalUnflowed({}),
+  },
   {
     code: "work.field",
     description: "a Service Task injecting a field into its delegate",
@@ -873,4 +947,30 @@ test("work: a task field expression is read as JUEL at the Task fields level, so
 test("work: a literal candidate entry CIB splits into an empty entry is refused, a comma kept after `$` included", () => {
   assert.equal(refusalOf(user({ candidateGroups: [text("$cost,,finance")] })(base())), "work.user.emptyCandidate");
   assert.equal(refusalOf(user({ candidateGroups: [text("cost$center , finance")] })(base())), null);
+});
+
+test("a DMN Business Rule Task with no outgoing flow marked asyncAfter is refused as a scope CIB keeps, its control admitted", () => {
+  // `BpmnParse.java:2360` makes a DMN Business Rule Task a scope; the decision resource and options are the CIB profile's.
+  const rules = (marked: boolean) => (program: Json): Json => ({
+    ...withOptions(childOf(unflowed(ruleWork({ resultVariable: "grade" }))(marked))(program),
+      { undeclaredWrite: "atInstanceRoot", businessRuleTask: "decisionTable" }),
+    decisionResources: [resource([grades("d", "unique")])],
+  });
+  for (const schedule of [(mutate: (program: Json) => Json) => mutate, depthFirst]) {
+    assert.equal(refusalOf(schedule(rules(true))(base())), "job.asynchronous.noOutflowScope");
+    assert.equal(refusalOf(schedule(rules(false))(base())), null);
+  }
+});
+
+test("an asyncAfter with no outgoing flow on an element CIB keeps no scope of is admitted under both schedules: its finish job stands", () => {
+  for (const work of [userWork(), "manual", "none", receiveWork(), serviceWork()]) {
+    const marked = childOf(unflowed(work)(true));
+    assert.equal(refusalOf(marked(base())), null, JSON.stringify(work));
+    assert.equal(refusalOf(depthFirst(marked)(base())), null, JSON.stringify(work));
+  }
+});
+
+test("a looping Task whose body is marked asyncAfter with an outgoing flow is admitted under both schedules: its body stands the job", () => {
+  assert.equal(refusalOf(loopingTask({ asyncAfter: true })(base())), null);
+  assert.equal(refusalOf(depthFirst(loopingTask({ asyncAfter: true }))(base())), null);
 });

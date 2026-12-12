@@ -154,6 +154,9 @@ theorem items_same {s t : State} {item : OpenItem} (member : item ∈ itemList t
 theorem itemList_def (m : OpenItems) : itemList m = m.toList.map (·.2) := by
   unfold itemList; rfl
 
+theorem openItem_committedFlow_def (item : OpenItem) : item.committedFlow = item.kind.view.job.bind (·.phase.continuesOn) := by
+  unfold OpenItem.committedFlow; rfl
+
 /-- `inOpenOrder` is the stable sort by order position. -/
 theorem inOpenOrder_def (le : Issue → Issue → Bool) (items : List OpenItem) :
     inOpenOrder le items = items.mergeSort fun a b => le a.position b.position := by
@@ -326,5 +329,80 @@ theorem itemList_toList (m : OpenItems) : itemList m = m.toList.map (·.2) := by
 /-- The open items in key order are the map's values. -/
 theorem itemList_values (m : OpenItems) : itemList m = m.toList.map (·.2) := by
   simp [itemList]
+
+/-! ## An item's site
+
+`Kernel.State.Items` hides the bodies of `ItemSite`'s projections and of `OpenItem.attachedTo` and `OpenItem.passive`; these
+are their equations, by constructor, so a law reads a literal item's attachment as it read the former fields. -/
+
+theorem openItem_attachedTo_def (item : OpenItem) : item.attachedTo = item.site.host? := by
+  unfold OpenItem.attachedTo; rfl
+
+theorem openItem_passive_def (item : OpenItem) : item.passive = item.site.passive := by
+  unfold OpenItem.passive; rfl
+
+@[simp] theorem attachedTo_mk (id : ItemKey) (position : Issue) (kind : OpenKind) (element : ElementId)
+    (scope : ScopeOccurrenceId) (site : ItemSite) :
+    (OpenItem.mk id position kind element scope site).attachedTo = site.host? := by
+  unfold OpenItem.attachedTo; rfl
+
+@[simp] theorem passive_mk (id : ItemKey) (position : Issue) (kind : OpenKind) (element : ElementId)
+    (scope : ScopeOccurrenceId) (site : ItemSite) :
+    (OpenItem.mk id position kind element scope site).passive = site.passive := by
+  unfold OpenItem.passive; rfl
+
+@[simp] theorem host?_wait : ItemSite.wait.host? = none := by unfold ItemSite.host?; rfl
+@[simp] theorem host?_boundary (host : OccurrenceId) : (ItemSite.boundary host).host? = some host := by unfold ItemSite.host?; rfl
+@[simp] theorem host?_arm (gateway : OccurrenceId) : (ItemSite.arm gateway).host? = some gateway := by unfold ItemSite.host?; rfl
+@[simp] theorem host?_start : ItemSite.start.host? = none := by unfold ItemSite.host?; rfl
+@[simp] theorem host?_job : ItemSite.job.host? = none := by unfold ItemSite.host?; rfl
+@[simp] theorem host?_staged : ItemSite.staged.host? = none := by unfold ItemSite.host?; rfl
+@[simp] theorem passive_wait : ItemSite.wait.passive = false := by unfold ItemSite.passive; rfl
+@[simp] theorem passive_boundary (host : OccurrenceId) : (ItemSite.boundary host).passive = false := by unfold ItemSite.passive; rfl
+@[simp] theorem passive_arm (gateway : OccurrenceId) : (ItemSite.arm gateway).passive = false := by unfold ItemSite.passive; rfl
+@[simp] theorem passive_start : ItemSite.start.passive = true := by unfold ItemSite.passive; rfl
+@[simp] theorem passive_job : ItemSite.job.passive = false := by unfold ItemSite.passive; rfl
+@[simp] theorem passive_staged : ItemSite.staged.passive = false := by unfold ItemSite.passive; rfl
+@[simp] theorem role_wait : ItemSite.wait.role = .element := by unfold ItemSite.role; rfl
+@[simp] theorem role_boundary (host : OccurrenceId) : (ItemSite.boundary host).role = .element := by unfold ItemSite.role; rfl
+@[simp] theorem role_arm (gateway : OccurrenceId) : (ItemSite.arm gateway).role = .element := by unfold ItemSite.role; rfl
+@[simp] theorem role_start : ItemSite.start.role = .element := by unfold ItemSite.role; rfl
+@[simp] theorem role_job : ItemSite.job.role = .job := by unfold ItemSite.role; rfl
+@[simp] theorem role_staged : ItemSite.staged.role = .element := by unfold ItemSite.role; rfl
+
+@[simp] theorem mapHost_wait (f : OccurrenceId → OccurrenceId) : ItemSite.wait.mapHost f = .wait := by unfold ItemSite.mapHost; rfl
+@[simp] theorem mapHost_boundary (f : OccurrenceId → OccurrenceId) (host : OccurrenceId) :
+    (ItemSite.boundary host).mapHost f = .boundary (f host) := by unfold ItemSite.mapHost; rfl
+@[simp] theorem mapHost_arm (f : OccurrenceId → OccurrenceId) (gateway : OccurrenceId) :
+    (ItemSite.arm gateway).mapHost f = .arm (f gateway) := by unfold ItemSite.mapHost; rfl
+@[simp] theorem mapHost_start (f : OccurrenceId → OccurrenceId) : ItemSite.start.mapHost f = .start := by unfold ItemSite.mapHost; rfl
+@[simp] theorem mapHost_job (f : OccurrenceId → OccurrenceId) : ItemSite.job.mapHost f = .job := by unfold ItemSite.mapHost; rfl
+@[simp] theorem mapHost_staged (f : OccurrenceId → OccurrenceId) : ItemSite.staged.mapHost f = .staged := by
+  unfold ItemSite.mapHost; rfl
+
+theorem role_cases (site : ItemSite) : site.role = .element ∨ site.role = .job := by
+  cases site <;> simp
+
+theorem role_ne_body (site : ItemSite) : site.role ≠ .multiInstanceBody := by
+  cases site <;> simp
+
+@[simp] theorem mapHost_role (f : OccurrenceId → OccurrenceId) (site : ItemSite) : (site.mapHost f).role = site.role := by
+  cases site <;> unfold ItemSite.mapHost ItemSite.role <;> rfl
+
+@[simp] theorem mapHost_host? (f : OccurrenceId → OccurrenceId) (site : ItemSite) :
+    (site.mapHost f).host? = site.host?.map f := by
+  cases site <;> unfold ItemSite.mapHost ItemSite.host? <;> rfl
+
+@[simp] theorem mapHost_passive (f : OccurrenceId → OccurrenceId) (site : ItemSite) : (site.mapHost f).passive = site.passive := by
+  cases site <;> unfold ItemSite.mapHost ItemSite.passive <;> rfl
+
+/-- A renaming that fixes the site's host fixes the site. -/
+theorem mapHost_fixed {f : OccurrenceId → OccurrenceId} {site : ItemSite} (fixed : ∀ host, site.host? = some host → f host = host) :
+    site.mapHost f = site := by
+  cases site <;> simp_all [ItemSite.host?]
+
+/-- A site numbering on the element counter does not number on the job counter. -/
+theorem role_element_ne_job {site : ItemSite} (role : site.role = .element) : site.role ≠ .job := by
+  rw [role]; nofun
 
 end Kernel.Laws.State

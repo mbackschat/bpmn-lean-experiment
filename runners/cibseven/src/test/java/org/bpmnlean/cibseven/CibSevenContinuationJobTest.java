@@ -20,6 +20,7 @@ public class CibSevenContinuationJobTest {
 
   private static final Path PROJECT_ROOT = Path.of("../..").toAbsolutePath().normalize();
   private static final String WITNESSES = "scenarios/open-rows/continuation-job-failure/";
+  private static final String EVENT_WITNESSES = "scenarios/open-rows/event-gateway-jobs/";
   private static final String RESOURCES = "runners/cibseven/src/test/resources/org/bpmnlean/cibseven/";
 
   @Test
@@ -128,6 +129,62 @@ public class CibSevenContinuationJobTest {
       }
     }
     assertEquals(List.of("rejected"), early);
+  }
+
+  /**
+   * An `asyncAfter` with no outgoing flow leaves CIB's `activity-end` job, which stores no transition: it publishes as
+   * the kernel's `finish` job wait, and its run completes the Sub-Process and the instance (R-03).
+   */
+  @Test
+  public void publishesAnActivityEndJobAsAFinishJobWhoseRunEndsThePath() throws Exception {
+    var result = run(WITNESSES + "finish-job.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var job = waits(result, "Review").getLast();
+    assertEquals("job", job.get("id").get("role").asText());
+    assertEquals("finish", job.get("detail").get("phase").asText());
+    assertEquals(true, job.get("detail").get("flow").isNull());
+    assertEquals("completed", states(result).getLast().get("status").asText());
+  }
+
+  /**
+   * An intermediate catch's `asyncBefore` and `asyncAfter` jobs publish as its job waits, numbered on its job counter in
+   * creation order, and an End's `asyncAfter` as its `finish` job (R-08, R-09).
+   */
+  @Test
+  public void publishesAnEventsMarksAsJobsOnItsJobCounter() throws Exception {
+    var numbering = run(EVENT_WITNESSES + "numbering.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var jobs = waits(numbering, "Catch").stream()
+        .filter(wait -> "job".equals(wait.get("id").path("role").asText()))
+        .map(wait -> wait.get("id").get("activation").asLong() + ":" + wait.get("detail").get("phase").asText())
+        .distinct()
+        .toList();
+    assertEquals(List.of("1:before", "2:after"), jobs);
+    assertEquals("completed", states(numbering).getLast().get("status").asText());
+    var end = run(EVENT_WITNESSES + "end-after-scopes.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var finish = waits(end, "InnerEnd").getLast();
+    assertEquals("job", finish.get("id").get("role").asText());
+    assertEquals("finish", finish.get("detail").get("phase").asText());
+    assertEquals("completed", states(end).getLast().get("status").asText());
+  }
+
+  @Test
+  public void publishesABoundarysAndAGatewaysMarksAsJobsOnTheirJobCounters() throws Exception {
+    var boundary =
+        run(EVENT_WITNESSES + "boundary-after-interrupting.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var abort = waits(boundary, "Abort").stream()
+        .filter(wait -> "job".equals(wait.get("id").path("role").asText()))
+        .map(wait -> wait.get("id").get("activation").asLong() + ":" + wait.get("detail").get("phase").asText())
+        .distinct()
+        .toList();
+    assertEquals(List.of("1:after"), abort);
+    assertEquals("completed", states(boundary).getLast().get("status").asText());
+    var join =
+        run(EVENT_WITNESSES + "parallel-join-before-after.scenario.json", CibEffectExecutionSchedule.PLAIN_SUCCESS);
+    var jobs = waits(join, "Join").stream()
+        .map(wait -> wait.get("id").get("activation").asLong() + ":" + wait.get("detail").get("phase").asText())
+        .distinct()
+        .toList();
+    assertEquals(List.of("1:before", "2:before", "3:after"), jobs);
+    assertEquals("completed", states(join).getLast().get("status").asText());
   }
 
   private static JsonNode run(String scenario, CibEffectExecutionSchedule schedule) throws Exception {

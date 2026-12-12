@@ -8,11 +8,12 @@
  * and under `BranchSchedule.OrderInvariant` none (`Laws.AdmissionRegistry.unmarked_of_admit`).
  */
 import {
-  elementEnvelope, elementIncoming, elementIsCompensationActivity, elementJobAfter, elementJobBefore, elementOutgoing,
-  programElement, type Program,
+  elementEnvelope, elementEvent, elementIncoming, elementInstanceStanding, elementIsCompensationActivity, elementJobAfter,
+  elementJobBefore, programElement, type Program,
 } from "../il/types.js";
 import {
-  activationRoleIsElement, activationRoleIsJob, type OccurrenceKey, orderedAny, type StartedFact, type State, Terminal,
+  ActivationRole, activate, activationRoleIsElement, activationRoleIsJob, instanceOf, keyOf, type Occurrence, type OccurrenceKey,
+  orderedAny, type StartedFact, type State, Terminal,
 } from "../state.js";
 
 /**
@@ -31,14 +32,27 @@ const untouched: BoundaryMarks = { before: false, after: false };
  * (guard 18's single dispatch owner; `marks` and `behind` read its fields). The marks its closure crosses: a
  * Multi-Instance Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
  * `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none, as the job's run is a transaction of its
- * own, its body's job for a looping element; an element with no incoming flow begins without a job, and one with no
- * outgoing flow leaves none, so their marks stay. A compensation handler's marks are none: CIB begins a handler without
+ * own, its body's job for a looping element, and an instance's own job where the instance is staged behind it
+ * (`programStagesInstances`); an element with no incoming flow begins without a job, so its
+ * `asyncBefore` stays, while one with no outgoing flow leaves its `finish` job, so every `asyncAfter` on an element or
+ * a Multi-Instance body is a job's. A compensation handler's marks are none: CIB begins a handler without
  * asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
- * compensation (CIB-LIM-0042); admission refuses a looping handler's.
+ * compensation (CIB-LIM-0042); admission refuses a looping handler's. An intermediate or End Event's marks read as an
+ * Activity's: its jobs stand for them (`elementJobBefore`, `elementJobAfter`), so only an `asyncBefore` of an Event its
+ * scope begins without a flow would stay, which admission refuses (`job.asynchronous.implicitStart`).
  */
 export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMarks {
   const found = programElement(program, key.element);
   const envelope = found === null ? null : elementEnvelope(found);
+  const event = found === null || envelope !== null ? null : elementEvent(found);
+  if (found !== null && event !== null) {
+    // An Event has no body, and a job's anchor carries no asynchronous mark of its element.
+    if (!activationRoleIsElement(key.role)) return untouched;
+    return {
+      before: event[1].envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
+      after: event[1].envelope.asyncAfter && !elementJobAfter(found),
+    };
+  }
   if (found === null || envelope === null || elementIsCompensationActivity(found)) return untouched;
   // A job's anchor carries no asynchronous mark of its element.
   if (activationRoleIsJob(key.role)) return untouched;
@@ -47,12 +61,12 @@ export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMar
     // Only a looping element has a body; a body key naming another names no mark.
     if (loop === null) return untouched;
     const stood = elementJobBefore(found) && elementIncoming(found).length > 0;
-    return { before: envelope.asyncBefore && !stood, after: envelope.asyncAfter };
+    return { before: envelope.asyncBefore && !stood, after: envelope.asyncAfter && !elementJobAfter(found) };
   }
-  if (loop !== null) return { before: loop.asyncBefore, after: loop.asyncAfter };
+  if (loop !== null) return { before: loop.asyncBefore && !elementInstanceStanding(found), after: loop.asyncAfter };
   return {
     before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
-    after: envelope.asyncAfter && !(elementJobAfter(found) && elementOutgoing(found).length > 0),
+    after: envelope.asyncAfter && !elementJobAfter(found),
   };
 }
 
@@ -66,16 +80,32 @@ export function marks(program: Program, key: OccurrenceKey): readonly [boolean, 
  * Lean's `behind`: whether the occurrence `key` runs past an `asyncBefore` boundary of its own that no job of the kernel
  * stands for: in an admitted program an effect host's, its own or its loop's, whose effect's wait stands for CIB's job
  * (CIB-EXT-0001). An effect it opens records no issuer (`ctxRecordedIssuer`), as CIB's job runs unauthenticated
- * (`ExecuteJobsCmd.java:92-101`).
+ * (`ExecuteJobsCmd.java:92-101`), and the crossing of a non-looping host's own mark numbers that job (`stateCrossJob`).
  */
 export function behind(program: Program, key: OccurrenceKey): boolean {
   return boundaryMarks(program, key).before;
 }
 
 /**
+ * Lean's `State.crossJob`: the begun occurrence `occurrence` crossing its own `asyncBefore` (`behind`) numbers CIB's job
+ * for it on its element's job counter, in the process instance of its scope occurrence, as `openJob` numbers a job that
+ * stands: CIB creates that `async-before` job where the occurrence begins, in an admitted program an effect host's whose
+ * effect's wait stands for it (CIB-EXT-0001), and ranks it among every continuation job of the element (CIB-OP-0008), so
+ * an `asyncAfter` job the completion leaves numbers after it. An instance's mark, its loop's, is CIB's job at the inner
+ * activity, which ranks apart from the Multi-Instance body's jobs the element's job counter holds, so it numbers none.
+ */
+export function stateCrossJob(program: Program, state: State, occurrence: Occurrence): State {
+  const element = programElement(program, occurrence.element);
+  const envelope = element === null ? null : elementEnvelope(element);
+  const looping = envelope !== null && envelope.multiInstance !== null;
+  if (!behind(program, keyOf(state, occurrence)) || looping) return state;
+  return activate(state, instanceOf(state, occurrence.scope), occurrence.element, ActivationRole.Job)[0];
+}
+
+/**
  * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
  * completed one marked `asyncAfter`, by a mark no job stands for (`marks`), in a transition of the closure or the
- * micro-step's draft. The kernel reads the marks only here and where an effect records its issuer (`behind`).
+ * micro-step's draft. The kernel reads the marks only here and where an effect host opens its effect (`behind`).
  */
 export function crossed(program: Program, state: State): boolean {
   const marked = (started: readonly StartedFact[], ended: readonly (readonly [OccurrenceKey, Terminal])[]): boolean =>

@@ -45,7 +45,7 @@ import {
   scopeOf,
   orderedSize, ownedBy,
   compareItemKey, itemList, type ItemKey, type OrderedMap, orderedEntries, orderedGet, orderedInsert,
-  requested,
+  requested, openItemAttachedTo, openItemPassive, ItemSiteTag,
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
@@ -55,7 +55,8 @@ import {
 
 /** `ownScope` of an open item: its host's own scope, else the item's scope. */
 function homeScope(state: State, item: OpenItem): ScopeOccurrenceId {
-  return item.attachedTo === null ? item.scope : ownScope(state, item.attachedTo, item.scope);
+  const host = openItemAttachedTo(item);
+  return host === null ? item.scope : ownScope(state, host, item.scope);
 }
 
 /**
@@ -187,20 +188,28 @@ function region(state: State, withdraw: Withdrawal): readonly ScopeOccurrenceId[
 }
 
 /**
- * What firing `item` withdraws; `null` for an item whose firing withdraws nothing else: a non-interrupting boundary or
- * start, or a catch Event.
+ * What firing `item` withdraws, read off its site; `null` for an item whose firing withdraws nothing else: a
+ * non-interrupting boundary or start, a catch Event's own wait, a job or an instance's job.
  */
 function withdrawal(ctx: Ctx, item: OpenItem): Withdrawal | null {
-  const boundary = programBoundary(ctx.program, item.element);
-  const host = item.attachedTo;
-  if (boundary !== null) return host !== null && boundary[1].interrupting ? { tag: WithdrawalTag.Host, occurrence: host } : null;
-  if (host !== null) return { tag: WithdrawalTag.Arms, gateway: host };
-  const element = programElement(ctx.program, item.element);
-  const start = element === null ? null : elementStart(element);
-  const parent = start === null || start[0].parent === null ? null : programElement(ctx.program, start[0].parent);
-  const scope = parent === null ? null : elementScope(parent);
-  const interrupting = scope === null ? null : ctx.eventStart(scope[1])?.[1] ?? null;
-  return item.passive && interrupting === true ? { tag: WithdrawalTag.Inside, scope: item.scope } : null;
+  const site = item.site;
+  switch (site.tag) {
+    case ItemSiteTag.Boundary: {
+      const boundary = programBoundary(ctx.program, item.element);
+      return boundary !== null && boundary[1].interrupting ? { tag: WithdrawalTag.Host, occurrence: site.host } : null;
+    }
+    case ItemSiteTag.Arm: return { tag: WithdrawalTag.Arms, gateway: site.gateway };
+    case ItemSiteTag.Start: {
+      const element = programElement(ctx.program, item.element);
+      const start = element === null ? null : elementStart(element);
+      const parent = start === null || start[0].parent === null ? null : programElement(ctx.program, start[0].parent);
+      const scope = parent === null ? null : elementScope(parent);
+      const interrupting = scope === null ? null : ctx.eventStart(scope[1])?.[1] ?? null;
+      return interrupting === true ? { tag: WithdrawalTag.Inside, scope: item.scope } : null;
+    }
+    case ItemSiteTag.Wait: case ItemSiteTag.Job: case ItemSiteTag.Staged: return null;
+  }
+  return assertNever(site);
 }
 
 /** The open items other than `item` that firing `item` would withdraw from `state`, by identity. */
@@ -343,7 +352,7 @@ function passes(condition: ConditionTrigger, write: WriteEvent): boolean {
 
 /** How deep an item's subscription sits: an Event Sub-Process start on its scope, any other item one level below. */
 function depth(state: State, item: OpenItem): number {
-  let levels = item.passive ? 0 : 1;
+  let levels = openItemPassive(item) ? 0 : 1;
   let current: ScopeOccurrenceId = item.scope;
   for (let fuel = orderedSize(state.scopes); fuel > 0; fuel -= 1) {
     const at: ScopeOccurrenceId = current;

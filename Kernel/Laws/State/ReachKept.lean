@@ -147,25 +147,37 @@ theorem putHeld_reach {s : State} (counted : ReachCounted s) (occurrence : Occur
   simp only [allQueuedTokens, heldList_reach] at *
   omega
 
-theorem flatMap_reach_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey × OpenItem)) :
-    (l.map fun p => (if p.2.id == id then { p.2 with kind } else p.2)).flatMap OpenItem.elementReach =
-      (l.map (·.2)).flatMap OpenItem.elementReach := by
-  induction l with
-  | nil => rfl
-  | cons p rest ih =>
-    simp only [List.map_cons, List.flatMap_cons, ih]
-    congr 1
-    split <;> simp only [Laws.State.openItem_elementReach_def]
-
-/-- Changing an open item's kind keeps its scope occurrence, element and passivity, so its position. -/
+/-- Changing an open item's kind moves the index by the item's position under the new kind, less its old one: an `after`
+job's key reads its kind (`OpenItem.reachKey`). -/
 theorem rekindItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (id : ItemKey) (kind : OpenKind) :
     ReachCounted (s.rekindItem id kind) := by
-  refine counted.shift [] [] (by rw [rekindItem_map keyed]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
-  have := congrArg (List.count x) (flatMap_reach_rekind id kind s.openItems.toList)
-  rw [reachEntries_count, reachEntries_count, rekindItem_map keyed]
-  simp only [allQueuedTokens, itemList_toList, List.count_nil] at *
-  simp only [Std.ExtTreeMap.toList_map, List.map_map, Function.comp_def] at *
-  omega
+  cases found : s.openItems[id]? with
+  | none =>
+    have same : s.openItems.modify id (fun item => { item with kind }) = s.openItems := by
+      refine Std.ExtTreeMap.ext_getElem? fun x => ?_
+      rw [Std.ExtTreeMap.getElem?_modify]
+      split
+      · rename_i equal
+        rw [← Std.LawfulEqCmp.eq_of_compare equal, found]; rfl
+      · rfl
+    refine counted.shift [] [] (by rw [rekindItem_eq]; simp only [found]; rfl) fun x => ?_
+    rw [reachEntries_count, reachEntries_count, rekindItem_eq]
+    simp only [allQueuedTokens, same, List.count_nil]
+  | some item =>
+    have named : ({ item with kind } : OpenItem).id = id := keyed id item found
+    have inserted : s.openItems.modify id (fun item => { item with kind }) = s.openItems.insert id { item with kind } := by
+      refine Std.ExtTreeMap.ext_getElem? fun x => ?_
+      rw [Std.ExtTreeMap.getElem?_modify, Std.ExtTreeMap.getElem?_insert]
+      split
+      · rw [found]; rfl
+      · rfl
+    refine counted.shift (OpenItem.elementReach { item with kind }) item.elementReach
+      (by rw [rekindItem_eq]; simp only [found, Option.toList_some, List.flatMap_cons, List.flatMap_nil, List.append_nil]) fun x => ?_
+    have := count_flatMap_insert (key := OpenItem.id) keyed (k := id) (new := { item with kind }) named OpenItem.elementReach x
+    rw [reachEntries_count, reachEntries_count, rekindItem_eq]
+    simp only [allQueuedTokens, itemList_toList, values, found, inserted, Option.toList_some, List.flatMap_cons,
+      List.flatMap_nil, List.append_nil] at *
+    omega
 
 /-- `Kernel.Step`'s take of the queued token under `unit`, which moves the index by that token's position. -/
 theorem take_reach {s : State} (counted : ReachCounted s) (unit : UnitKey) (busy : TreeMap ScopeOccurrenceId Nat compare)
@@ -302,7 +314,7 @@ theorem startReserved_reach {s : State} (counted : ReachCounted s) (occurrence :
 
 /-- A reservation writes the occurrences alone of what the index reads. -/
 theorem Reserves.reach {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
-    (counted : ReachCounted before) {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter) : ReachCounted after :=
+    (counted : ReachCounted before) {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation) : ReachCounted after :=
   counted.kept reserves.reachIndex reserves.tokens reserves.itemMap.1 reserves.scopeMap (by rw [reserves.slots])
     (by rw [reserves.slots])
 

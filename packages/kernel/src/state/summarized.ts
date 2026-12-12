@@ -50,6 +50,7 @@ import {
   compareItemKey,
   reachMark,
   reachUnmark,
+  openItemReach,
   tokenReach,
   parkedReach,
   heldReach,
@@ -96,10 +97,18 @@ export function tokensOf(state: State, scope: ScopeOccurrenceId): readonly Token
 
 /**
  * Lean's `State.rekindItem`: replace the kind of the open item `id`, keeping its identity, its scope occurrence and its
- * attachments, as the item under its key, one lookup and one write (DC21).
+ * attachments, as the item under its key, one lookup and one write (DC21). The kind can move the item's reach key
+ * (`openItemReachKey`), so the reach index moves with it and reports its scope occurrence (`reachReported`).
  */
 export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {
-  return { ...state, openItems: orderedModify(state.openItems, id, compareItemKey, (item) => ({ ...item, kind })) };
+  const item = orderedGet(state.openItems, id, compareItemKey);
+  const old = openItemReach(item);
+  const fresh = openItemReach(item === undefined ? undefined : { ...item, kind });
+  return {
+    ...state, openItems: orderedModify(state.openItems, id, compareItemKey, (item) => ({ ...item, kind })),
+    reachIn: reachUnmark(reachMark(state.reachIn, fresh), old),
+    reporting: reachReported(state, () => [...fresh, ...old].map(([at]) => at)),
+  };
 }
 
 /**

@@ -44,6 +44,7 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, (side _).toFrameAlongside.recordActivation holds.2 occurrence⟩
   armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
+  fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1
   armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
   ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
   armGatewayIssued _ _ occurrence gateway scope holds :=
@@ -136,7 +137,7 @@ theorem countersFrom_frame : FrameAlongside program (Laws.State.CountersFrom sta
   reserve s element scope formed _ _ _ held :=
     have reserves := Laws.State.reserve_reserves s element scope
     held.same reserves.scopeOrdinals reserves.occurrenceOrdinals reserves.itemMap.2
-      ((Laws.State.orders_kept s).1 element scope .element) (reserves.activated formed.activations).activations
+      ((Laws.State.orders_kept s).1 element scope .element .flow) (reserves.activated formed.activations).activations
   leaveScope le _ scope _ _ _ held := Laws.State.leaveScope_countersFrom held scope
   clearInside le _ scope keep _ _ _ held := Laws.State.clearInside_countersFrom held scope keep
   disarm _ host _ held := Laws.State.disarm_countersFrom held host
@@ -154,16 +155,16 @@ theorem countersFrom_stores : StoresAlongside program (Laws.State.CountersFrom s
 
 theorem countersFrom_alongside : Alongside program (Laws.State.CountersFrom start) :=
   { countersFrom_frame start program with
-    instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
-    defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held.same rfl rfl rfl
+    instanceBegin := fun _ _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
+    defer := fun _ _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held.same rfl rfl rfl
     leaveInstance := fun le _ _ scope _ _ _ _ held => Laws.State.leaveScope_countersFrom held scope
     runs := fun _ _ _ _ _ held => held.same rfl rfl rfl }
 
 theorem countersFrom_occurs : OccursAlongside program (Laws.State.CountersFrom start) where
-  reserve s element scope role formed _ _ _ held :=
-    have reserves := Laws.State.reserve_reserves s element scope role
+  reserve s element scope role continuation formed _ _ _ held :=
+    have reserves := Laws.State.reserve_reserves s element scope role continuation
     held.same reserves.scopeOrdinals reserves.occurrenceOrdinals reserves.itemMap.2
-      ((Laws.State.orders_kept s).1 element scope role) (reserves.activated formed.activations).activations
+      ((Laws.State.orders_kept s).1 element scope role continuation) (reserves.activated formed.activations).activations
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
@@ -261,14 +262,14 @@ theorem issuerOf_stores : StoresAlongside program (IssuerOf b) :=
 
 theorem issuerOf_alongside : Alongside program (IssuerOf b) :=
   { issuerOf_frame b program with
-    instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
-    defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
+    instanceBegin := fun _ _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
+    defer := fun _ _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
     leaveInstance := fun le _ _ scope _ _ _ _ held => held.kept (Laws.State.leaveScope_issuerKept _ scope)
     runs := fun _ _ _ _ _ held => held }
 
 theorem issuerOf_occurs : OccursAlongside program (IssuerOf b) where
-  reserve s element scope role _ _ _ _ held :=
-    have reserves := Laws.State.reserve_reserves s element scope role
+  reserve s element scope role continuation _ _ _ _ held :=
+    have reserves := Laws.State.reserve_reserves s element scope role continuation
     held.kept ⟨reserves.transitions, reserves.issuing⟩
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
@@ -343,14 +344,14 @@ theorem queuedFrom_stores : StoresAlongside program (QueuedFrom b) :=
 
 theorem queuedFrom_alongside : Alongside program (QueuedFrom b) :=
   { queuedFrom_frame b program with
-    instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
-    defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
+    instanceBegin := fun _ _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
+    defer := fun _ _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
     leaveInstance := fun le _ _ _ formed _ _ present held => held.kept (Laws.State.leaveScope_left formed present).queues (Laws.State.leaveScope_left formed present).outboxes
     runs := fun _ _ _ _ _ held => held }
 
 theorem queuedFrom_occurs : OccursAlongside program (QueuedFrom b) where
-  reserve s element scope role _ _ _ _ held :=
-    held.kept (Laws.State.reserve_reserves s element scope role).queues (Laws.State.reserve_reserves s element scope role).outboxes
+  reserve s element scope role continuation _ _ _ _ held :=
+    held.kept (Laws.State.reserve_reserves s element scope role continuation).queues (Laws.State.reserve_reserves s element scope role continuation).outboxes
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
@@ -503,8 +504,8 @@ theorem idleReported_stores : StoresAlongside program (IdleReported b) :=
 
 theorem idleReported_alongside : Alongside program (IdleReported b) :=
   { idleReported_frame b program with
-    instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
-    defer := fun _ _ _ _ held => by
+    instanceBegin := fun _ _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+    defer := fun _ _ _ _ _ held => by
       rw [Laws.State.deferBegins_eq]
       exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) (by rw [Laws.State.busyUnmark_nil] <;> rfl)
       (by rw [Laws.State.idleReport_nil] <;> rfl) fun _ none => none)
@@ -512,8 +513,8 @@ theorem idleReported_alongside : Alongside program (IdleReported b) :=
     runs := fun _ _ _ _ _ held => held.kept rfl rfl (.same rfl rfl) }
 
 theorem idleReported_occurs : OccursAlongside program (IdleReported b) where
-  reserve s element scope role _ _ _ _ held :=
-    have kept := Laws.State.reserve_reserves s element scope role
+  reserve s element scope role continuation _ _ _ _ held :=
+    have kept := Laws.State.reserve_reserves s element scope role continuation
     held.kept kept.scopes kept.issuing (.same kept.busyCount kept.idled)
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
@@ -674,9 +675,9 @@ theorem startReserved_reachStep (state : State) (occurrence : Occurrence) (sourc
     exact .same rfl rfl rfl
 
 /-- A reservation reports the record it inserts. -/
-theorem reserve_reachStep (s : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) :
-    ReachStep s (s.reserve element scope role).1 :=
-  have kept := Laws.State.reserve_reserves s element scope role
+theorem reserve_reachStep (s : State) (element : ElementId) (scope : ScopeOccurrenceId) (role : ActivationRole := .element) (continuation : Continuation := .flow) :
+    ReachStep s (s.reserve element scope role continuation).1 :=
+  have kept := Laws.State.reserve_reserves s element scope role continuation
   .records kept.reachIndex (fun _ outside => by rw [kept.occurrenceMap]; exact Laws.State.insertIfNew_getElem?_other _ _ outside)
     kept.reporting (congrArg (·.compensation.resumes) kept.slots)
 
@@ -763,18 +764,18 @@ theorem reported_stores : StoresAlongside program (Reported b) :=
 
 theorem reported_alongside : Alongside program (Reported b) :=
   { reported_frame b program with
-    instanceBegin := fun _ _ _ _ held => by
+    instanceBegin := fun _ _ _ _ _ held => by
       rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
-    defer := fun _ _ _ _ held => by
+    defer := fun _ _ _ _ _ held => by
       rw [Laws.State.deferBegins_eq]
       exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
     leaveInstance := fun le _ _ scope _ _ _ _ held => reported_leave le held scope
     runs := fun _ _ _ _ _ held => held.kept rfl (.same rfl rfl) (.same rfl rfl rfl) }
 
 theorem reported_occurs : OccursAlongside program (Reported b) where
-  reserve s element scope role _ _ _ _ held :=
-    have kept := Laws.State.reserve_reserves s element scope role
-    held.kept kept.issuing (parkedStep_slots kept.slots) (reserve_reachStep s element scope role)
+  reserve s element scope role continuation _ _ _ _ held :=
+    have kept := Laws.State.reserve_reserves s element scope role continuation
+    held.kept kept.issuing (parkedStep_slots kept.slots) (reserve_reachStep s element scope role continuation)
   occur _ _ _ _ _ _ _ _ _ held := by
     rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by

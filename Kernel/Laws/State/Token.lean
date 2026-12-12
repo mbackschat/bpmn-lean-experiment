@@ -6,8 +6,9 @@ import all Kernel.State.Token
 /-! # Laws of the kernel state: what a token holds
 
 The position, busy scope occurrence and arrival flow of each kind of queued token (`Token.flowReach`, `Token.busyScope`,
-`Token.arrivalFlow?`), as the equations of their bodies, which only this module sees. Nothing executable imports this
-module.
+`Token.arrivalFlow?`), as the equations of their bodies, which only this module sees, and the facts a module outside
+`Token`'s dispatch owners reads instead of matching a token (`scripts/kernel-dispatch.lean`). Nothing executable
+imports this module.
 -/
 
 public section
@@ -37,5 +38,19 @@ theorem arrivalFlow?_flow (sequenceFlow : FlowId) (scope : ScopeOccurrenceId) :
 
 theorem arrivalFlow?_begin (request : BeginRequest) : (Token.begin request).arrivalFlow? = none := by
   unfold Token.arrivalFlow?; rfl
+
+/-- A token holds a position exactly when it arrives on a flow: the flow's, in the scope occurrence it keeps busy. -/
+theorem mem_flowReach {token : Token} {scope : ScopeOccurrenceId} {key : ReachKey} :
+    (scope, key) ∈ token.flowReach ↔ ∃ flow, key = .flow flow ∧ token.arrivalFlow? = some flow ∧ token.busyScope = scope := by
+  cases token with
+  | flow sequenceFlow tokenScope =>
+    simp only [flowReach_flow, arrivalFlow?_flow, busyScope_flow, List.mem_singleton, Prod.mk.injEq, Option.some.injEq]
+    exact ⟨fun ⟨here, keyed⟩ => ⟨sequenceFlow, keyed, rfl, here.symm⟩, fun ⟨_, keyed, same, here⟩ => ⟨here.symm, same ▸ keyed⟩⟩
+  | begin request => simp [flowReach_begin, arrivalFlow?_begin]
+
+/-- Flow tokens hold no deferred begin. -/
+theorem begin_not_mem_flows (request : BeginRequest) (flows : List FlowId) (scope : ScopeOccurrenceId) :
+    Token.begin request ∉ flows.map (Token.flow · scope) := by
+  simp
 
 end Kernel.Laws.State

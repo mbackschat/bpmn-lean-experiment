@@ -55,8 +55,8 @@ theorem itemApart_of_activityLoop {options : ProfileOptions} {juel : Bool → Ex
       (·.any multiInstanceCounterNames.contains) := by
     intro named
     simp only [counters, beq_self_eq_true, named, Bool.and_true] at rest
-    repeat' split at rest
-    all_goals simp_all
+    simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, Option.or_eq_none_iff] at rest
+    simp_all
   refine ⟨fun same => named ?_, fun same => named ?_, fun same => named ?_⟩ <;>
     simp [same, Laws.IL.multiInstanceCounterNames_eq]
 
@@ -70,8 +70,9 @@ theorem outputsNamed_of_activityLoop {options : ProfileOptions} {juel : Bool →
   simp only [activityLoop, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   obtain ⟨-, -, -, rest⟩ := passed
   have result : instanceResult options submits loop = none := by
-    repeat' split at rest
-    all_goals simp_all
+    simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, Option.or_eq_none_iff] at rest
+    simp_all
+  clear rest
   unfold Kernel.Admission.MultiInstance.instanceResult at result
   cases submits <;> cases item : loop.outputDataItem <;> simp_all
 

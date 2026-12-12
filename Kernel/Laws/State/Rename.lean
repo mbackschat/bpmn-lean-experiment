@@ -188,7 +188,7 @@ theorem renameKeys_mem {β : Type} {f : ScopeOccurrenceId → ScopeOccurrenceId}
 theorem renameState_openItems (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : (renameState r p c s).openItems = s.openItems.foldl
     (fun renamed _ item =>
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
-                              attachedTo := item.attachedTo.map (renameId r) }
+                              site := item.site.mapHost (renameId r) }
       renamed.insert item.id item) ∅ := by
   unfold renameState; split <;> rfl
 
@@ -214,7 +214,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     variables := s.variables.foldl (fun renamed scope entries => renamed.insert (renameScope r scope) entries) ∅
     openItems := s.openItems.foldl (fun renamed _ item =>
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
-                              attachedTo := item.attachedTo.map (renameId r) }
+                              site := item.site.mapHost (renameId r) }
       renamed.insert item.id item) ∅
     slots := { renameSlots r s.slots with
       parkedIndex := if s.slots.parkedMap.isEmpty then s.slots.parkedIndex
@@ -1124,8 +1124,10 @@ theorem renameIdled_eq (r : Issue → Issue) (scopes : List ScopeOccurrenceId) (
 /-- An open item renamed keeps the scope occurrence busy it kept, renamed. -/
 theorem renameOpenItem_busy (r : Issue → Issue) (item : OpenItem) :
     OpenItem.busy (renameOpenItem r item) = (OpenItem.busy item).map (renameScope r) := by
-  unfold renameOpenItem; simp only [Laws.State.openItem_busy_def]
-  cases item.passive <;> rfl
+  unfold renameOpenItem
+  simp only [Laws.State.openItem_busy_def, Laws.State.mapHost_passive,
+    Laws.State.openItem_passive_def]
+  cases item.site.passive <;> rfl
 
 /-- An occurrence renamed keeps the scope occurrence busy it kept, renamed. -/
 theorem renameOccurrence_busy (r p : Issue → Issue) (c : Continuation → Continuation) (occurrence : Occurrence) :
@@ -1143,7 +1145,7 @@ theorem renameOccurrence_eq (r p : Issue → Issue) (c : Continuation → Contin
 
 theorem renameOpenItem_eq (r : Issue → Issue) (item : OpenItem) :
     renameOpenItem r item = { item with id := renameItemKey r item.id, position := r item.position
-                                        scope := renameScope r item.scope, attachedTo := item.attachedTo.map (renameId r) } := by
+                                        scope := renameScope r item.scope, site := item.site.mapHost (renameId r) } := by
   unfold renameOpenItem; rfl
 
 theorem renameScopeOccurrence_id (r : Issue → Issue) (scope : ScopeOccurrence) :
@@ -1151,6 +1153,9 @@ theorem renameScopeOccurrence_id (r : Issue → Issue) (scope : ScopeOccurrence)
   unfold renameScopeOccurrence; rfl
 
 theorem renameId_scope (r : Issue → Issue) (id : OccurrenceId) : (renameId r id).scope = renameScope r id.scope := by
+  unfold renameId; rfl
+
+theorem renameId_element (r : Issue → Issue) (id : OccurrenceId) : (renameId r id).element = id.element := by
   unfold renameId; rfl
 
 /-- The covering keys move each family at the entries the commit finds. -/

@@ -99,6 +99,7 @@ theorem bodyPhases_parked (phases : BodyPhases WellFormed) : BodyPhases ParkedIn
   recordActivation _ _ occurrence holds :=
     ⟨phases.recordActivation _ _ occurrence holds.1, by rw [recordActivation_eq]; exact holds.2.same rfl rfl fun _ inside => inside⟩
   armIssued _ _ host element scope holds := phases.armIssued _ _ host element scope holds.1
+  fireUntimed _ _ key fired holds := phases.fireUntimed _ _ key fired holds.1
   armScopeIssued _ _ scope holds := phases.armScopeIssued _ _ scope holds.1
   ownsListed _ _ id holds := phases.ownsListed _ _ id holds.1
   armGatewayIssued _ _ occurrence gateway scope holds := phases.armGatewayIssued _ _ occurrence gateway scope holds.1
@@ -185,7 +186,7 @@ completing occurrence is no parked arrival (`completion_unparked`) to its remova
 (`ParkedHooks`). -/
 theorem complete_parkedSound {hooks : Hooks} (parks : ParkedHooks hooks) (phases : BodyPhases WellFormed)
     (pipeline : PipelinePhases WellFormed) (facts : StateFacts) : PipelineKeeps hooks ParkedInv := by
-  intro ctx id leave writes rule state after holds free source origin ran
+  intro ctx id leave writes rule state after holds free unstaged source origin ran
   have unparked := completion_unparked origin
   obtain ⟨occurrence, sourceType, begun, steps⟩ := complete_ok ran
   obtain ⟨left, selected, written, steps⟩ := steps
@@ -198,7 +199,7 @@ theorem complete_parkedSound {hooks : Hooks} (parks : ParkedHooks hooks) (phases
     rw [closeOwnItems_def]; exact (startReserved_facts sourceType member).2.2.2.2.2.2
   have closedHolds : ParkedInv ctx.program ((state.startReserved occurrence sourceType).1.closeOwnItems id) := by
     rw [← named]
-    exact ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member (named ▸ free),
+    exact ⟨pipeline.startReserved _ state occurrence sourceType holds.1 member ⟨named ▸ free, unstaged occurrence member named⟩,
       closeOwnItems_parkedSound (startReserved_parkedSound holds.1.distinct.occurrencesKeyed holds.2 member sourceType) _⟩
   obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (state.startReserved occurrence sourceType).1 id
     (startReserved_openItems state occurrence sourceType ▸ phases.keyed _ _ holds.1)

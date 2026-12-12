@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_CatchBeforeTimer" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:CatchBeforeTimer">
+  <process id="Process_CatchBeforeTimer" name="A Timer catch whose asyncBefore job runs after the arrival" isExecutable="true">
+    <startEvent id="Started" />
+    <intermediateCatchEvent id="Catch" name="Catch" camunda:asyncBefore="true">
+      <timerEventDefinition id="Catch_Timer">
+        <timeDuration xsi:type="tFormalExpression">PT10S</timeDuration>
+      </timerEventDefinition>
+    </intermediateCatchEvent>
+    <userTask id="After" name="After" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Catch" />
+    <sequenceFlow id="F2" sourceRef="Catch" targetRef="After" />
+    <sequenceFlow id="F3" sourceRef="After" targetRef="Done" />
+  </process>
+</definitions>

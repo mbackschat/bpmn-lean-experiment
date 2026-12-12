@@ -621,9 +621,9 @@ theorem CallsFormed.entered (formed : WellFormed under s) (holds : CallsFormed p
 
 /-- Reserving an occurrence keeps the lane invariant: the reservation's identity is fresh, so it owns no called root. -/
 theorem CallsFormed.reserved (formed : WellFormed under s) (holds : CallsFormed program s) (element : ElementId)
-    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) (role : ActivationRole := .element) :
-    CallsFormed program (s.reserve element scope role).1 := by
-  have reserves := Laws.State.reserve_reserves s element scope role
+    {scope : ScopeOccurrenceId} (stands : scope ∈ Laws.State.scopeIds s) (role : ActivationRole := .element) (continuation : Continuation := .flow) :
+    CallsFormed program (s.reserve element scope role continuation).1 := by
+  have reserves := Laws.State.reserve_reserves s element scope role continuation
   refine holds.carry (fun _ member _ => reserves.scopes ▸ member) fun root member _ call inside owned => ?_
   rcases reserves.mem_occurrences inside with old | new
   · exact .same old (reserves.instances _)
@@ -638,7 +638,7 @@ theorem CallsFormed.reserved (formed : WellFormed under s) (holds : CallsFormed 
 (`Laws.State.begin_unowned`). -/
 theorem CallsFormed.begun (formed : WellFormed under s) (holds : CallsFormed program s) (request : BeginRequest)
     (role : ActivationRole) (sourceType : String) (stands : request.scope ∈ Laws.State.scopeIds s)
-    (admitted : ∀ id ∈ Laws.State.names request, Laws.State.Beginnable s request.scope id ∧ Laws.State.Unclaimed s id) :
+    (admitted : ∀ id ∈ Laws.State.names request, Laws.State.Startable s request.scope id ∧ Laws.State.Unclaimed s id) :
     CallsFormed program (s.beginOccurrence request role sourceType).1 := by
   have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   have unowned := Laws.State.begin_unowned formed request role sourceType stands admitted
@@ -734,8 +734,8 @@ theorem callsFormed_alongside (program : Program) : Alongside program (CallsForm
   removeVariable s target name _ held :=
     have same := Laws.State.removeVariable_same s target name
     held.same same.scopeMap (fun _ member => same.occurrences ▸ member) same.instanceId
-  instanceBegin _ request _ _ held := held.signal (.begin request)
-  defer _ requests _ _ held := held.same (by rw [Laws.State.deferBegins_eq]) (by rw [Laws.State.deferBegins_eq]; exact fun _ member => member)
+  instanceBegin _ request _ _ _ held := held.signal (.begin request)
+  defer _ requests _ _ _ held := held.same (by rw [Laws.State.deferBegins_eq]) (by rw [Laws.State.deferBegins_eq]; exact fun _ member => member)
     (by rw [Laws.State.deferBegins_eq])
   leaveInstance le _ _ _ formed _ _ present held := held.left formed (Laws.State.leaveScope_left formed present)
   runs _ _ _ _ _ held := held.same rfl (fun _ member => member) rfl
@@ -747,7 +747,7 @@ theorem callsFormed_stores (program : Program) : StoresAlongside program (CallsF
 
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the lane invariant. -/
 theorem callsFormed_occursAlongside (program : Program) : OccursAlongside program (CallsFormed program) where
-  reserve _ element _ role formed stands _ _ held := held.reserved formed element stands.mem role
+  reserve _ element _ role continuation formed stands _ _ held := held.reserved formed element stands.mem role continuation
   occur _ element scope leave writes rule _ _ _ held := held.signal (.occur element scope leave writes rule)
   compensate _ _ _ _ _ _ _ _ _ _ _ held := held.signal _
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := held.signal _

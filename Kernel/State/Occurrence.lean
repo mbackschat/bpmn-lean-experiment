@@ -13,7 +13,8 @@ public section
 
 namespace Kernel
 
-/-- Guarded type: `Kernel.Step` owns matching on it. Whom `Step` tells when an occurrence completes. -/
+/-- Guarded type: `Kernel.Step` owns matching on it; every other module reads it through `Continuation.body?` below.
+Whom `Step` tells when an occurrence completes. -/
 inductive Continuation where
   /-- Leave through the outgoing flows. -/
   | flow
@@ -21,6 +22,13 @@ inductive Continuation where
   | multiInstance (body : OccurrenceId)
   /-- A compensation handler of the run in that scope occurrence. -/
   | compensation (run : ScopeOccurrenceId)
+
+/-- The Multi-Instance body occurrence an instance's occurrence completes into, `none` for any other continuation: the
+type's one reader outside `Kernel.Step`, kept beside the type so the state's laws read it too (guard 1). -/
+def Continuation.body? : Continuation → Option OccurrenceId
+  | .multiInstance body => some body
+  | .flow => none
+  | .compensation _ => none
 
 /-- One flow-node occurrence, from its issue until it ends. `activation` counts the activations of `element` in its
 process instance under `role`, from 1: a pending issue of the unit that began it (`State.activate`) until the commit

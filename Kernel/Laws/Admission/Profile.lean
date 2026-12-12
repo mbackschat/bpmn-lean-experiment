@@ -25,7 +25,7 @@ def OrderFree (selected : ProfileOptions) : Prop :=
 /-- An option set no order-dependent value of which needs another schedule than `orderInvariant` is order-free. -/
 theorem orderFree_of_orderDependent {selected : ProfileOptions} (admitted : orderDependent selected = none)
     (invariant : selected.branchSchedule = .orderInvariant) : OrderFree selected := by
-  simp only [orderDependent, List.findSome?_eq_none_iff, orderClasses, List.mem_cons, List.not_mem_nil, or_false,
+  simp only [orderDependent, runsUnder, List.findSome?_eq_none_iff, orderClasses, List.mem_cons, List.not_mem_nil, or_false,
     forall_eq_or_imp, forall_eq, invariant, true_and, and_true] at admitted
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · cases found : selected.unhandledError <;> simp_all

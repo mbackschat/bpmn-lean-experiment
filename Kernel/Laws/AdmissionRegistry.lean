@@ -313,9 +313,26 @@ theorem publicIdsApart_of_admit {program : Program} (admitted : AdmissionRegistr
 which comes last. -/
 theorem deferred_of_element {program : Program} {throws : List Element} {element : Element}
     (passed : AdmissionRegistry.element program throws element = none) :
-    Admission.Work.deferredContinuation program.options.branchSchedule element = none := by
+    Admission.Work.deferredContinuation program.options.branchSchedule (eventSite program element) element = none := by
   simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   exact passed.2.2
+
+/-- How an Event's IL view reads its marks: no envelope, each mark a job, and begun without a flow exactly where none
+arrives. `Laws.Step.marks_of_event` proves it; it splits an `Element`, which only `Kernel.Step`'s laws may, and guard 15
+keeps this module from importing `Laws.Step.Elements`, so the admission laws below take it as a premise. -/
+@[expose] def EventMarksRead : Prop :=
+  ∀ {element : Element} {header : Header} {payload : EventPayload}, element.event? = some (header, payload) →
+    element.envelope? = none ∧ element.jobBefore = payload.envelope.asyncBefore ∧
+      element.jobAfter = payload.envelope.asyncAfter ∧ element.beginsImplicitly = element.incoming.isEmpty
+
+/-- **Every Event mark stands a job, on admitted programs.** Under every profile no intermediate or End Event of an
+admitted program carries a mark no job stands for (`Laws.State.EventsMarkedByJobs`): `Admission.Work.deferredPosition`
+refuses every Event mark whose job cannot stand, an implicitly begun Event's `asyncBefore` among them. -/
+theorem eventsMarkedByJobs_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (read : EventMarksRead) : Laws.State.EventsMarkedByJobs program := fun {_ element _ _} found evented => by
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  exact Laws.Admission.Work.eventMarked_of_deferredPosition positioned evented (read evented)
 
 /-- **The crossing premise on admitted programs** (root decision OD-1, 2026-12-09). Under `orderInvariant` an admitted
 program carries no `asyncBefore` or `asyncAfter` mark no job stands for (DC8's positions, an effect host's `asyncBefore`
@@ -323,9 +340,9 @@ and a compensation handler's marks, `Admission.Work.deferredPosition`): `Laws.St
 transaction boundary (`Laws.State.crossed_unmarked`) and `Step.deferred` and `Ctx.recordedIssuer` read no run order
 there (T53). -/
 theorem unmarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
-    (invariant : program.options.branchSchedule = .orderInvariant) : Laws.State.Unmarked program := by
-  unfold Laws.State.Unmarked
-  intro _ element _ found enveloped
+    (invariant : program.options.branchSchedule = .orderInvariant) (read : EventMarksRead) :
+    Laws.State.Unmarked program := by
+  refine ⟨fun {_ element _} found enveloped => ?_, eventsMarkedByJobs_of_admit admitted read⟩
   have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
   rw [invariant] at passed
   exact Laws.Admission.Work.unmarked_of_deferredPosition
@@ -337,10 +354,9 @@ profile an admitted program carries no mark no job stands for but an effect host
 effect host's occurrence (`Laws.State.boundaryMarks_effectHostMarked`): the input that crosses it runs only the effect's
 wait past it, which stands for CIB's job (CIB-EXT-0001), and no crossed segment of other work exists to meet the rest of
 the closure. The `declarationDepthFirst` analogue of `unmarked_of_admit`. -/
-theorem effectHostMarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
-    Laws.State.EffectHostMarked program := by
-  unfold Laws.State.EffectHostMarked
-  intro _ element _ found enveloped handler
+theorem effectHostMarked_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (read : EventMarksRead) : Laws.State.EffectHostMarked program := by
+  refine ⟨fun {_ element _} found enveloped handler => ?_, eventsMarkedByJobs_of_admit admitted read⟩
   have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
   obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
   exact Laws.Admission.Work.effectHostMarked_of_deferredPosition positioned enveloped handler
@@ -546,5 +562,24 @@ theorem interrupts_iff_startInterrupts {element : Element} :
       Admission.Subscriptions.startInterrupts start declared = true := by
   simp only [Laws.Flow.Interrupts, Laws.Admission.Subscriptions.startInterrupts_iff,
     Laws.Admission.Scopes.eventSubProcess?_eq_some]
+
+/-- **Every admitted instance mark stands a job** (R-01). In an admitted program, whatever its schedule, an element whose
+loop is marked `asyncBefore` stages its instances behind their own jobs (`Program.stagesInstances`) or hosts an effect,
+whose wait stands for each instance's job (CIB-EXT-0001): admission's arm, the staging and `boundaryMarks` read the one
+predicate `Element.instanceStanding`. -/
+theorem stagesInstances_or_effectHost_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {id : ElementId} {element : Element} (found : program.element? id = some element)
+    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore) = true) :
+    program.stagesInstances id = true ∨ element.effectHost = true := by
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  cases looped : element.envelope?.bind (·.multiInstance) with
+  | none => simp [looped] at looping
+  | some loop =>
+    simp only [looped, Option.any_some] at looping
+    rcases Laws.Admission.Work.instanceStanding_or_effectHost_of_deferredPosition positioned (by simp [looped, looping])
+      with standing | host
+    · exact Or.inl (by simp [Laws.IL.stagesInstances_of_loop found looped, standing, looping])
+    · exact Or.inr host
 
 end Kernel.Laws.AdmissionRegistry

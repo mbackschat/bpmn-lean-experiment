@@ -180,14 +180,14 @@ theorem recorded_fixed {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccu
 /-- A reservation keeps `Unstarted`: it moves the occurrences as `Laws.Step.EndsStep` says and keeps the draft's starts. -/
 theorem Unstarted.reserve {program : Program} {b s : State} {element : ElementId} {scope : ScopeOccurrenceId}
     (kept : Unstarted b s) (formed : WellFormed program s) (stands : scope ∈ Laws.State.scopeIds s)
-    (role : ActivationRole := .element) : Unstarted b (s.reserve element scope role).1 :=
-  kept.move (.ofEnds (Laws.Step.reserve_frame formed element stands role)
-    (congrArg (·.started) (Laws.State.reserve_reserves s element scope role).draft))
+    (role : ActivationRole := .element) (continuation : Continuation := .flow) : Unstarted b (s.reserve element scope role continuation).1 :=
+  kept.move (.ofEnds (Laws.Step.reserve_frame formed element stands role continuation)
+    (congrArg (·.started) (Laws.State.reserve_reserves s element scope role continuation).draft))
 
 /-- A reservation keeps `Snapshots`: it keeps every body's record. -/
 theorem Snapshots.reserve {b s : State} (kept : Snapshots b s) (element : ElementId) (scope : ScopeOccurrenceId)
-    (role : ActivationRole := .element) : Snapshots b (s.reserve element scope role).1 :=
-  kept.shrink fun _ inside => (Laws.State.reserve_reserves s element scope role).slots ▸ inside
+    (role : ActivationRole := .element) (continuation : Continuation := .flow) : Snapshots b (s.reserve element scope role continuation).1 :=
+  kept.shrink fun _ inside => (Laws.State.reserve_reserves s element scope role continuation).slots ▸ inside
 
 /-- The state operations keep `Unstarted`: each moves the occurrences and keys as `Laws.Step.EndsStep` says and keeps
 the draft's starts; the Multi-Instance ones as well, since it reads no body's record. -/
@@ -229,10 +229,10 @@ theorem unstarted_alongside (b : State) (program : Program) : Alongside program 
   removeVariable s target name _ kept :=
     kept.move (.ofEnds (Laws.Step.removeVariable_frame s target name)
       (congrArg (·.started) (Laws.State.removeVariable_same s target name).draft))
-  instanceBegin s _ _ _ kept := by
+  instanceBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  defer s _ _ _ kept := by
+  defer s _ _ _ _ kept := by
     rw [Laws.State.deferBegins_eq]
     exact kept.move (.same rfl rfl rfl (.refl _) rfl)
   leaveInstance le _ _ _ formed _ _ present kept :=
@@ -334,8 +334,8 @@ theorem since_frameAlongside (b : State) (program : Program) :
 `Laws.Step.EndsStep` says, keep the draft's starts and keep every body's record. -/
 theorem since_occursAlongside (b : State) (program : Program) :
     OccursAlongside program fun s => Unstarted b s ∧ Snapshots b s where
-  reserve _ element scope role formed stands _ _ kept :=
-    ⟨kept.1.reserve formed stands.mem role, kept.2.reserve element scope role⟩
+  reserve _ element scope role continuation formed stands _ _ kept :=
+    ⟨kept.1.reserve formed stands.mem role continuation, kept.2.reserve element scope role continuation⟩
   occur s _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩

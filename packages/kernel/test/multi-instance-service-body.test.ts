@@ -251,11 +251,11 @@ function refusedDepthFirst(json: Json): string | null {
   return admit(decoded.value);
 }
 
-test("a looping Service Task's asyncAfter, its body's or its instances', is refused under every schedule, its job meeting the hub", () => {
-  // CIB stands both as jobs; the kernel would cross them inside the input (CIB-LIM-0139), so admission refuses them.
-  const refused = "job.asynchronous.multiInstanceAfter";
-  assert.equal(refusedDepthFirst(program({ loop: { asyncAfter: true } })), refused);
-  assert.equal(refusedDepthFirst(program({ envelope: { asyncAfter: true } })), refused);
+test("a looping Service Task's instances' asyncAfter is refused under every schedule, its job meeting the hub, while its body's stands its job", () => {
+  // CIB stands both as jobs; the kernel would cross the instances' inside the input (CIB-LIM-0139), so admission refuses
+  // it (R-04), and stands the body's as the element's job on the flow the body leaves by (R-02).
+  assert.equal(refusedDepthFirst(program({ loop: { asyncAfter: true } })), "job.asynchronous.multiInstanceAfter");
+  assert.equal(refusedDepthFirst(program({ envelope: { asyncAfter: true } })), null);
   assert.equal(refusedDepthFirst(program({})), null);
 });
 

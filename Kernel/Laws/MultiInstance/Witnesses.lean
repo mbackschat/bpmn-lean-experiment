@@ -397,7 +397,7 @@ def secondBegin : BeginRequest := { element := review, scope := secondScope, con
 def queuing : State :=
   { entered with occurrenceMap := Laws.State.ofOccurrences [firstInstance], batchSignals := [.begin secondBegin] }
 
-theorem queuing_queued : QueuedFor running 1 secondBegin := ⟨rfl, (by rw [running_instances]; rfl)⟩
+theorem queuing_queued : QueuedFor running 1 secondBegin := ⟨rfl, (by rw [running_instances]; rfl), rfl⟩
 
 /-- Under any program whose `Review` loops. -/
 theorem begins_queued {program : Program} {loop : MultiInstance} (looping : LoopOf program review loop) :
@@ -411,13 +411,20 @@ theorem begins_queued {program : Program} {loop : MultiInstance} (looping : Loop
       at member inside
     subst member inside
     exact ⟨rfl, rfl⟩
-  targets request queued body continued _ := by
+  targets request queued _ body continued _ := by
     rcases queued with signal | token
     · simp only [Laws.State.allSignals, queuing, entered, Laws.State.toList_empty, List.map_nil, List.nil_append, List.mem_singleton] at signal
       have := Signal.begin.inj signal
       subst this
       obtain rfl := Continuation.multiInstance.inj continued
-      exact ⟨running, by simp [queuing, entered], rfl, rfl, rfl, by simp [running, secondBegin]⟩
+      exact ⟨running, by simp [queuing, entered], rfl, rfl, by rw [running_instances]; simp [secondBegin]⟩
+    · simp [Laws.State.allQueuedTokens, queuing, entered] at token
+  released request queued id reserved _ _ := by
+    rcases queued with signal | token
+    · simp only [Laws.State.allSignals, queuing, entered, Laws.State.toList_empty, List.map_nil, List.nil_append, List.mem_singleton] at signal
+      have := Signal.begin.inj signal
+      subst this
+      simp [secondBegin] at reserved
     · simp [Laws.State.allQueuedTokens, queuing, entered] at token
   reserved request queued _ _ _ id reserved := by
     rcases queued with signal | token
@@ -488,10 +495,13 @@ theorem entered_unbegun (program : Program) : UnbegunUnlooped program entered :=
   simp only [entered, Laws.State.occurrences_eq, mem_enteredOccurrences] at member
   rcases member with rfl | rfl | rfl <;> simp [bodyOccurrence, firstInstance, secondInstance] at unbegun
 
-/-- A reservation of a looping element breaks `UnbegunUnlooped`. -/
+/-- A reservation of a looping element that continues by its flows, so holds no instance (R-01), breaks
+`UnbegunUnlooped`. -/
 theorem looping_reservation_rejected {program : Program} {loop : MultiInstance} (looping : LoopOf program review loop) :
-    ¬ UnbegunUnlooped program { entered with occurrenceMap := Laws.State.ofOccurrences [{ firstInstance with begun := false }] } :=
-  fun unlooped => unlooped _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl rfl loop looping
+    ¬ UnbegunUnlooped program
+      { entered with occurrenceMap := Laws.State.ofOccurrences [{ firstInstance with begun := false, continuation := .flow }] } :=
+  fun unlooped => (unlooped _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl rfl).elim
+    (fun held => (Laws.State.not_stagedInstance_flow rfl held.1).elim) fun unlooped => unlooped loop looping
 
 /-- Two begins queued out of slot order break `BeginsQueued`. -/
 theorem reversed_begins_rejected {program : Program} :
@@ -499,7 +509,7 @@ theorem reversed_begins_rejected {program : Program} :
       { entered with occurrenceMap := ∅, batchSignals := [.begin secondBegin, .begin { secondBegin with scope := firstScope }] } :=
     fun queued => by
   have := (queued.ordered running (by simp [entered])).signals secondBegin { secondBegin with scope := firstScope } 1 0
-    (List.Sublist.refl _) ⟨rfl, (by rw [running_instances]; rfl)⟩ ⟨rfl, (by rw [running_instances]; rfl)⟩
+    (List.Sublist.refl _) ⟨rfl, (by rw [running_instances]; rfl), rfl⟩ ⟨rfl, (by rw [running_instances]; rfl), rfl⟩
   omega
 
 /-- A begin queued below an instance that has begun breaks `BeginsQueued`. -/
@@ -508,7 +518,8 @@ theorem begun_above_rejected {program : Program} :
       { entered with occurrenceMap := Laws.State.ofOccurrences [secondInstance], batchSignals := [.begin { secondBegin with scope := firstScope }] } :=
     fun queued => by
   have := queued.above running (by simp [entered]) { secondBegin with scope := firstScope } 1 0 secondScope
-    (.inl (by simp [Laws.State.allSignals, entered])) ⟨rfl, (by rw [running_instances]; rfl)⟩ (by rw [running_instances]; rfl) ⟨secondInstance, by simp, rfl, rfl⟩
+    (.inl (by simp [Laws.State.allSignals, entered])) ⟨rfl, (by rw [running_instances]; rfl), rfl⟩
+    (by rw [running_instances]; rfl) ⟨secondInstance, by simp, rfl, rfl⟩
   omega
 
 end Kernel.Laws.MultiInstance

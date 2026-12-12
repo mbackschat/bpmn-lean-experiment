@@ -220,12 +220,29 @@ theorem LogOrder.byRun {program : Program} {element : ElementId} {loop : MultiIn
   exact order.later one.1 two.1 one.2 two.2 (found one oneIn) (found two twoIn) keys below element loop looped
 
 /-- An input's reset keeps every reservation and leaves no transition and no start fact, under the empty run log and
-the state's issuer. -/
+the state's issuer; a committed, rested state queues nothing. -/
 theorem beginsKept_reset {program : Program} {s : State} (unbegun : IdsUnique program → UnbegunUnlooped program s)
-    (occurs : IdsUnique program → ∀ element, OccurPending s element → ∀ loop, ¬ LoopOf program element loop) :
+    (occurs : IdsUnique program → ∀ element, OccurPending s element → ∀ loop, ¬ LoopOf program element loop)
+    (quiet : Laws.State.allSignals s = [] ∧ Laws.State.allQueuedTokens s = []) :
     BeginsKept program ∅ {} s.issuing
       { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextOrder } := fun apart =>
-  ⟨⟨unbegun apart, occurs apart, rfl, fun _ _ _ _ inside => by simp [blockFacts] at inside,
+  ⟨⟨unbegun apart, occurs apart, rfl, fun _ _ _ _ _ inside => by simp [blockFacts] at inside,
+    fun _ _ _ _ => by
+      have signals := quiet.1
+      have tokens := quiet.2
+      unfold Laws.State.allSignals at signals
+      unfold Laws.State.allQueuedTokens at tokens
+      unfold startedOf queuedInstances Laws.State.allSignals Laws.State.allQueuedTokens
+      dsimp only
+      rw [signals, tokens]
+      simp [blockFacts],
+    fun _ _ _ _ => by
+      have tokens := quiet.2
+      unfold Laws.State.allQueuedTokens at tokens
+      unfold Laws.State.allQueuedTokens
+      dsimp only
+      rw [tokens]
+      rfl,
     fun _ _ _ => by simp [MadeInOrder], fun _ _ _ _ _ _ inside => by simp at inside⟩, rfl,
     ⟨fun inside => by simp at inside, fun _ inside => by simp at inside⟩⟩
 
@@ -242,7 +259,11 @@ theorem beginsKept_initial (program : Program) (instanceId : String) (variables 
       · simp [Laws.State.allSignals, Laws.State.initial_eq] at occur
       · simp [Laws.State.allSignals, Laws.State.initial_eq] at compensate
       · simp [runs] at resumed,
-      by simp [Laws.State.initial_eq], fun _ _ _ _ inside => by simp [blockFacts, Laws.State.initial_eq] at inside,
+      by simp [Laws.State.initial_eq], fun _ _ _ _ _ inside => by simp [blockFacts, Laws.State.initial_eq] at inside,
+      fun _ _ _ _ => by
+        unfold startedOf queuedInstances
+        simp [blockFacts, Laws.State.initial_eq, Laws.State.allSignals, Laws.State.allQueuedTokens],
+      fun _ _ _ _ => by simp [Laws.State.initial_eq, Laws.State.allQueuedTokens],
       fun _ _ _ => by simp [MadeInOrder, Laws.State.initial_eq],
       fun _ _ _ _ _ _ inside => by simp [Laws.State.initial_eq] at inside⟩, rfl,
       ⟨fun inside => by simp at inside, fun _ inside => by simp at inside⟩⟩
@@ -340,7 +361,7 @@ theorem logged_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cau
   have journalled := And.intro
     (formed.journal _ mid unit transition holds.1 (Laws.State.getElem?_of_contains unrun) (by simp [transition])
       (by simp [transition]))
-    (holds.2.journal transition)
+    (holds.2.journal transition (Laws.State.getElem?_of_contains unrun))
   have kept := writing.keeps (P := fun s => WellFormed ctx.program s ∧
       BeginsKept ctx.program (mid.transitions.insert unit transition) log unit s)
     (fun _ wrote => (contract (mid.transitions.insert unit transition) log unit).written _ _ _ _
@@ -362,8 +383,8 @@ theorem logged_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cau
   change Unlooped ctx.program (written.queueBatch unit grouped).transitions (log.record unit) _ ∧
     LogOrder ctx.program (log.record unit) (written.queueBatch unit grouped).transitions
   rw [queued.transitions]
-  refine ⟨⟨queued.unbegun, queued.occurs, queued.transitions, queued.pending, fun element loop looped => ?_,
-    fun element loop looped => ?_⟩, ?_⟩
+  refine ⟨⟨queued.unbegun, queued.occurs, queued.transitions, queued.pending, queued.released, queued.undeferred,
+    fun element loop looped => ?_, fun element loop looped => ?_⟩, ?_⟩
   · exact (queued.ordered element loop looped).record frame.running bounded fun fact inside =>
       units fact (List.mem_append_right _ (by rw [← drafted]; exact inside))
   · exact (queued.above element loop looped).record frame.running bounded fun fact inside => units fact (by
@@ -379,7 +400,8 @@ theorem logged_enter {program : Program} {before : State} (holds : Logged progra
     (unrun : before.transitions.contains unit = false) :
     BeginsKept program before.transitions log unit { before with issuing := unit, issueNext := 0 } := fun apart =>
   have kept := holds.2 apart
-  ⟨⟨kept.1.unbegun, kept.1.occurs, kept.1.transitions, kept.1.pending, kept.1.ordered, kept.1.above⟩, rfl,
+  ⟨⟨kept.1.unbegun, kept.1.occurs, kept.1.transitions, kept.1.pending, kept.1.released, kept.1.undeferred,
+    kept.1.ordered, kept.1.above⟩, rfl,
     { running := fun logged => by
         have inside := kept.2.ran unit logged
         rw [Std.ExtTreeMap.mem_iff_contains, unrun] at inside
@@ -472,7 +494,8 @@ theorem logged_settles {ctx : Ctx} {unit issuer : UnitKey} {cause : Cause} {elem
       holds.1.2 holds.2 step)
     (fun _ s holds => ⟨⟨⟨Laws.State.reports_wellFormed holds.1.1.1 [], fun apart =>
       ⟨(holds.1.1.2 apart).1.carry ⟨fun o inside unbegun => .inl (Laws.State.occurrences_congr rfl ▸ inside),
-        fun _ pending => .inl pending, rfl, rfl, rfl⟩, (holds.1.1.2 apart).2⟩⟩,
+        fun _ pending => .inl pending, fun _ _ _ _ bound => bound, fun _ _ _ _ => Nat.le_refl _, rfl, rfl, rfl⟩,
+        (holds.1.1.2 apart).2⟩⟩,
       carries.unreport _ _ s holds.1.2⟩, holds.2.untabled, holds.2.seed, holds.2.seeded⟩)
     _ _ _ _ _ movedLogged settling).1
 
@@ -498,13 +521,17 @@ theorem logged_running {program : Program} {before after : State} {input : Input
   obtain ⟨settled, present, running, rest⟩ := rest
   obtain ⟨clocked, stepped, settling, made⟩ := rest
   cases Option.some.inj present
-  have entered : WellFormed (Laws.Step.inputCtx hooks program input).program
+  have entered : WellFormed (Laws.Step.inputCtx hooks program (some before) input).program
         { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } ∧
-      BeginsKept (Laws.Step.inputCtx hooks program input).program ∅ {} before.issuing
+      BeginsKept (Laws.Step.inputCtx hooks program (some before) input).program ∅ {} before.issuing
         { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextOrder } := by
     rw [Laws.Step.inputCtx_program]
-    exact ⟨Laws.State.reset_wellFormed formedBefore committed, beginsKept_reset unbegun occurs⟩
-  have clockedHeld : carried {} (Laws.Step.inputCtx hooks program input).program start := by
+    have quiet : Laws.State.allSignals before = [] ∧ Laws.State.allQueuedTokens before = [] := by
+      unfold Laws.State.allSignals Laws.State.allQueuedTokens
+      rw [committed.unsignalled, committed.unqueued, rested.1, rested.2.1]
+      simp
+    exact ⟨Laws.State.reset_wellFormed formedBefore committed, beginsKept_reset unbegun occurs quiet⟩
+  have clockedHeld : carried {} (Laws.Step.inputCtx hooks program (some before) input).program start := by
     rw [Laws.Step.inputCtx_program]
     rcases Laws.Step.advanceClock_ok clocked with same | ⟨_, same⟩ <;> subst same
     · exact held
@@ -513,22 +540,23 @@ theorem logged_running {program : Program} {before after : State} {input : Input
   have keys : ∀ occurrence ∈ start.occurrences, occurrence.id.scope = occurrence.scope := by
     rcases Laws.Step.advanceClock_ok clocked with same | ⟨_, same⟩ <;> subst same <;> exact committed.keyed
   have started := Laws.Step.advanceClock_keeps (phases ∅ {} _) entered clocked
+  have first := Laws.Step.reset_inputStart committed rested clocked
   rw [Laws.Step.settleFrom_settle wellFormed formed facts
     (Laws.Step.complete_keeps wellFormed formed.toBodyPhases formedPipeline facts) framing (fun _ _ held => held)
     started.1 between (Laws.Step.reset_unqueued committed clocked)
     (Laws.Step.rested_seeded framing.offers Laws.Step.inputCtx_program
       (Laws.Step.tagged_of_covers formedBefore.parkedIndexed) committed.keyed running rested clocked)
-    (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept transitioned)
+    (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept first transitioned)
     stepped] at settling
   have done := logged_settles contract wellFormed formed formedPipeline framing facts carries started clockedHeld between
-    (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept transitioned)
+    (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept first transitioned)
     stepped settling
   have related := Laws.Step.input_carries (relative.contract start) (relative.phases start) facts
-    (relative.pipeline start) framing (auxBased start) runs (entry _ _ started.1 keys) between stepped settling
+    (relative.pipeline start) framing (auxBased start) runs (entry _ _ started.1 keys) between first stepped settling
   have tracked := Laws.Step.first_tracked wellFormed formed facts
     (Laws.Step.complete_keeps wellFormed formed.toBodyPhases formedPipeline facts) framing (fun _ _ held => held)
     started.1 between (Laws.Step.reset_unqueued committed clocked).2.2
-    (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept transitioned)
+    (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept first transitioned)
     stepped settling
   rw [Laws.Step.inputCtx_program] at done related made
   exact ⟨start, settled, done, related.1,
@@ -559,17 +587,17 @@ theorem logged_start
     obtain ⟨start, moved, settled, rest⟩ := Laws.Step.start_body facts started
     obtain ⟨clocked, _, _, rest⟩ := rest
     obtain ⟨byBody, stepped, settling, made⟩ := rest
-    have seeded : WellFormed (Laws.Step.inputCtx hooks program (.start payload)).program
+    have seeded : WellFormed (Laws.Step.inputCtx hooks program none (.start payload)).program
           (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal
             (.armScope State.root)).queueBatch (.ofRoot .seed)) ∧
-        BeginsKept (Laws.Step.inputCtx hooks program (.start payload)).program ∅ {}
+        BeginsKept (Laws.Step.inputCtx hooks program none (.start payload)).program ∅ {}
           (State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).issuing
           (((State.initial payload.instanceId (Step.startVariables program payload) payload.businessKey).signal
             (.armScope State.root)).queueBatch (.ofRoot .seed)) := by
       rw [Laws.Step.inputCtx_program]
       exact ⟨formed.queueBatch _ _ _ _ (Laws.Step.groupsRoots_none _) (Laws.Step.groupsQueued_armed _ _ _) (Laws.State.Journalled.seed _) (initial _ _ _ _),
         (beginsKept_initial _ _ _ _).queueBatch _⟩
-    have clockedHeld : carried {} (Laws.Step.inputCtx hooks program (.start payload)).program start := by
+    have clockedHeld : carried {} (Laws.Step.inputCtx hooks program none (.start payload)).program start := by
       rw [Laws.Step.inputCtx_program]
       rcases Laws.Step.advanceClock_ok clocked with same | ⟨_, same⟩ <;> subst same
       · exact heldInitial _ _ _ _

@@ -86,8 +86,11 @@ structure Capabilities where
   relations : List String
 
 /-- The job definitions of the root process, in document order and per element its `asyncBefore` job, its `asyncAfter`
-job, then each Timer it declares, a boundary's under the boundary: every position where the kernel stands a job
-(`Element.jobBefore`, `Element.jobAfter`) and every Timer, whose due time is its job's. Which positions stand jobs is
+job, then its instances' `asyncBefore` job where it stages them (`Program.stagesInstances`), CIB's at the inner activity,
+parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the boundary, as CIB parses
+a boundary's continuation before its definition (`BpmnParse.java:3281`): every position where the kernel stands a job
+(`Element.jobBefore`, `Element.jobAfter`, a boundary's `asyncAfter`, R-36) and every Timer, whose due time is its job's.
+Whether a consumer compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is
 the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
 its own deployed definition. An Event Sub-Process's Timer start is published under the Event Sub-Process, which holds
 its start (`ScopeKind.eventSubProcess`). -/
@@ -99,12 +102,14 @@ def jobDefinitions (program : Program) : List JobDefinitionKey :=
     let own := (element.event?.bind fun (_, event) => event.catch?).toList ++ (element.start?.bind (·.2.subscription)).toList ++
       (element.scope?.bind fun (_, scope) => scope.kind.start?).toList
     -- A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
-    let before := if element.bodyStanding then JobSubject.multiInstanceBody else .element
-    (if element.jobBefore then [job element.header.id .asyncBefore before] else []) ++
-      (if element.jobAfter then [job element.header.id .asyncAfter] else []) ++
+    let subject := if element.bodyStanding then JobSubject.multiInstanceBody else .element
+    (if element.jobBefore then [job element.header.id .asyncBefore subject] else []) ++
+      (if element.jobAfter then [job element.header.id .asyncAfter subject] else []) ++
+      (if program.stagesInstances element.header.id then [job element.header.id .asyncBefore] else []) ++
       ((own.filter timed).map fun _ => job element.header.id .timer) ++
-      (((element.envelope?.map (·.boundaries)).getD []).filter (timed ·.subscription) |>.map fun boundary =>
-        job boundary.id .timer)
+      (((element.envelope?.map (·.boundaries)).getD []).flatMap fun boundary =>
+        (if boundary.envelope.asyncAfter then [job boundary.id .asyncAfter] else []) ++
+          if timed boundary.subscription then [job boundary.id .timer] else [])
 
 /-- `catches` grouped by channel, each channel once, in the order of its first catch. -/
 def byChannel (catches : List (MessageChannel × CorrelatedCatch)) : List CorrelatedChannel :=
@@ -241,10 +246,7 @@ def publicFlow (program : Program) (element : ElementId) (flow : FlowId) : FlowI
 
 /-- A job wait's view with its phase's flow as its author wrote it (`publicFlow`), as `publicRef` publishes its element. -/
 def publicJob (program : Program) (element : ElementId) (view : WaitView) : WaitView :=
-  { view with job := view.job.map fun job => { job with phase :=
-      match job.phase with
-      | .before incoming => .before (publicFlow program element incoming)
-      | .after flow => .after (publicFlow program element flow) } }
+  { view with job := view.job.map fun job => { job with phase := job.phase.mapFlows (publicFlow program element) } }
 
 def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
     (item : OpenItem) : OpenWait :=

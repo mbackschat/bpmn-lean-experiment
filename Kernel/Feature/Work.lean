@@ -266,10 +266,13 @@ def arriveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
     if !begunByToken then .error (.unsupported "scope-implicit-start") else
     .ok (openWork (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) header payload
       occurrence state)
+  -- An effect host crosses its `asyncBefore` here (CIB-EXT-0001): CIB stands that mark as an `async-before` job, run as
+  -- the effect, so the crossing numbers that job on the element's job counter before the effect opens
+  -- (`State.crossJob`, CIB-OP-0008).
   | .service work => do
     let issuer ← ctx.recordedIssuer state (asyncBefore ctx state occurrence)
     .ok (openWork (.effect { protocol := work.protocol, operation := work.operation, arguments := inputs, issuer })
-      header payload occurrence state)
+      header payload occurrence (state.crossJob ctx.program occurrence))
   -- Admission refuses it (`work.send`).
   | .send _ => .error (.unsupported "work-send")
   | .script _ => do
@@ -277,7 +280,7 @@ def arriveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
     let detail : EffectDetail :=
       { protocol := scriptProtocol, operation := "javascript", arguments := scriptSnapshot ctx.program state occurrence.scope
         issuer }
-    .ok (openWork (.effect detail) header payload occurrence state)
+    .ok (openWork (.effect detail) header payload occurrence (state.crossJob ctx.program occurrence))
   | .rule work => evaluateDecision hooks ctx payload work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")
@@ -435,7 +438,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
       -- for that run until none is left, when its incident opens as the next incident generation of the occurrence, so
       -- a command its issuer took from an earlier incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident`
       -- publishes generation 2).
-      match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item.element) detail.retries
+      match failedRun ctx.program.options.defaultJobRetries (retryCycleOf ctx.program item) detail.retries
         state.logicalTimeMs with
       -- dynamic-only(capacity): the next run's due time passes `Timer.maxDeadlineMs`, counted from the input's logical time
       | none => .error (.unsupported "job-retry-due")
@@ -473,7 +476,9 @@ restriction. The wait models no key, since admission refuses a Receive Task corr
 so a criterion is an API criterion: `unsupported` under `modeledKey`, which does not select one, and checked in the
 task's own scope under `apiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own
 variables follow the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered`
-admits them only under `DeliveryVariables.installs`. -/
+admits them only under `DeliveryVariables.installs`. A delivery waits for its item (`Laws.State.FiredFits`), so
+`activity-message-without-message` is unreachable from a well-formed state (`Laws.Work.triggerActivity_message`); the
+check stays. -/
 def triggerActivity (hooks : WorkHooks) (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item : OpenItem)
     (fired : Fired) (state : State) : Outcome :=
   match fired with

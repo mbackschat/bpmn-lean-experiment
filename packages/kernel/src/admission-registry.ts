@@ -1,6 +1,7 @@
 /**
  * Admission registry, transcribed from `Kernel/AdmissionRegistry.lean`: the first refusal of any element, in program
- * order. Only `run.ts` imports it.
+ * order. Within the kernel only `run.ts` imports it; the package index publishes it to the host and the engine API
+ * (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
 import {
   DeploymentErrors,
@@ -72,6 +73,10 @@ import * as Scopes from "./admission/scopes.js";
 import * as Subscriptions from "./admission/subscriptions.js";
 import * as Starts from "./admission/subscriptions/starts.js";
 import { catchWrites, writes } from "./il/footprint.js";
+
+// The Script Task formats admission accepts, which the host's evaluator must match; `Kernel/AdmissionRegistry.lean`
+// imports `Admission.Work` publicly.
+export { isJavascriptFormat } from "./admission/work.js";
 
 /** Whether an element is some Activity's or Scope's compensation handler. */
 function associated(program: Program, id: ElementId): boolean {
@@ -230,7 +235,8 @@ function subscriptionData(program: Program, owner: Header, id: ElementId | null,
 function boundaryData(program: Program, host: Header, boundaries: readonly Boundary[]): string | null {
   for (const boundary of boundaries) {
     const refused = subscriptionData(program, host, host.parent, boundary.subscription) ??
-      Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.boundary", false, boundary.envelope);
+      // A boundary's marks are its host's `deferredPosition`'s (`boundaryPosition` in `admission/work.ts`).
+      Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, false, boundary.envelope);
     if (refused !== null) return refused;
   }
   return null;
@@ -356,6 +362,29 @@ function armOf(program: Program, payload: EventPayload): ElementId | null {
     if (gateway !== null && FlowAdmission.routing(gateway[1]).waits) return gateway[0].id;
   }
   return null;
+}
+
+/**
+ * Lean's `eventSite`: what `Work.deferredPosition` reads of an element's site (`Work.EventSite`), each part from its
+ * owner: of an Event, whether an Event-Based Gateway arms it (`armOf`) and what its throw does
+ * (`Propagation.throwReading`); of an Activity or Scope, which of its boundaries catch compensation
+ * (`Subscriptions.compensates`); `noEventSite` for every other element.
+ */
+function eventSite(program: Program, entry: Element): Work.EventSite {
+  const compensationBoundaries = (elementEnvelope(entry)?.boundaries ?? [])
+    .filter((boundary) => Subscriptions.compensates(boundary.subscription)).map((boundary) => boundary.id);
+  const event = elementEvent(entry);
+  if (event === null) return { ...Work.noEventSite, compensationBoundaries };
+  const record = eventPayloadThrow(event[1]);
+  const thrown = record === null
+    ? null
+    : Propagation.throwReading(program.options, neutralSite, Propagation.CancelSite.Caught, record);
+  return {
+    eventBasedTarget: armOf(program, event[1]) !== null,
+    endOnly: thrown !== null && thrown.endOnly !== null,
+    compensates: thrown !== null && thrown.compensates,
+    compensationBoundaries,
+  };
 }
 
 /**
@@ -493,7 +522,7 @@ function signalDeclarations(program: Program): string | null {
  */
 function element(program: Program, throws: readonly Element[], entry: Element): string | null {
   return Data.origin(program, entry.header) ?? kindChecks(program, throws, entry) ??
-    Work.deferredContinuation(program.options.branchSchedule, entry);
+    Work.deferredContinuation(program.options.branchSchedule, eventSite(program, entry), entry);
 }
 
 /**
@@ -566,10 +595,12 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
     }
     case ElementTag.Event:
       return FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
-        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
+        // An intermediate or End Event's marks stand jobs at the positions `deferredPosition` admits.
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, entry.payload.placement === Placement.Finish, entry.payload.envelope);
     case ElementTag.Gateway:
       return FlowAdmission.gateway(program, entry.payload) ??
-        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.gateway", false, entry.payload.envelope);
+        // A Gateway's marks stand jobs at the positions `deferredPosition` admits.
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, false, entry.payload.envelope);
     case ElementTag.Start: {
       const subscription = entry.payload.subscription;
       return first(

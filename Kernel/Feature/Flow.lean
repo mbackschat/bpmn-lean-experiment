@@ -198,13 +198,30 @@ def arriveGateway (ctx : Ctx) (header : Header) (payload : GatewayPayload) (occu
   -- Admission admits only a non-instantiating gateway (`gateway.eventBased.instantiate`).
   | .eventBased _ => .ok (state.signal (.armGateway occurrence.id header.id scope))
 
+/-- Whether a leave of `takes` flows takes them last first (`Ctx.takeOrder`): an `undecided` order is refused once it
+has two or more takes to order, and decides nothing for one. -/
+def lastFirst (order : TakeOrder) (takes : Nat) : Except Failure Bool :=
+  match order with
+  | .declared => .ok false
+  | .lastFirst => .ok true
+  | .undecided =>
+    if takes ≤ 1 then .ok false
+    -- dynamic-only(mechanism CIB-EXT-0027): which resumption a leave descends from is known only in the run
+    else .error (.unsupported "take-order-undecided")
+
+/-- `items` in the order a leave takes them: reversed when it takes its flows last first. -/
+def taking {α : Type} (last : Bool) (items : List α) : List α :=
+  if last then items.reverse else items
+
 /-- The order a split's tokens are queued in. `Step.settle` takes the newest token first under
-`BranchSchedule.declarationDepthFirst`, so the flows are queued reversed and the first-declared branch runs first, each to
-its next wait, join or end, as CIB reverses its outgoing executions for a LIFO queue (CIB-OP-0016). -/
-def queued (ctx : Ctx) (flows : List FlowId) : List FlowId :=
+`BranchSchedule.declarationDepthFirst`, so flows taken in declaration order are queued reversed and the first-declared
+branch runs first, each to its next wait, join or end, as CIB reverses its outgoing executions for a LIFO queue
+(CIB-OP-0016); flows taken last first are queued as declared, so the last-declared branch runs first, as CIB's takes at
+a command's top each run their branch before the next take (CIB-EXT-0027). -/
+def queued (ctx : Ctx) (last : Bool) (flows : List FlowId) : List FlowId :=
   match ctx.program.options.branchSchedule with
   | .orderInvariant => flows
-  | .declarationDepthFirst => flows.reverse
+  | .declarationDepthFirst => taking (!last) flows
 
 /-- Whether `occurrence`, leaving by no flow, ends its instance by a rerun CIB rolls back (`Ctx.rerunsOutputs`): its
 element has no outgoing flow, as CIB's `end(true)` requires (`BpmnActivityBehavior.java:118-126`). -/
@@ -213,28 +230,52 @@ def endsByRerun (ctx : Ctx) (occurrence : Occurrence) (state : State) : Bool :=
     ctx.rerunsOutputs state occurrence.element occurrence.scope occurrence.id
 
 /-- The job of an asynchronous continuation of `element` in `scope` at `phase` (PLAN:J design D): a subscription on the
-element's job counter, due on arrival as CIB creates it without a due date. An element not
-declared at the scope occurrence's level, or one no job may number on (`Program.jobAnchorable`), is an invariant
-failure, never a job placed elsewhere. -/
+element's job counter, due on arrival as CIB creates it without a due date. The element is one the scope occurrence's
+level declares, or a boundary of one, which leaves in its host's scope occurrence, never the host's own (R-36's D9),
+each read off the element the program finds under the child's identity, as every other reading of a boundary's host.
+Any other, or one no job may number on (`Program.jobAnchorable`), is an invariant failure, never a job placed
+elsewhere. -/
 def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) (job : ElementId × JobPhase) : Outcome :=
-  if (state.childrenOf ctx.program scope).any (·.header.id == job.1) && ctx.program.jobAnchorable job.1 then
-    .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope none false .job).1
+  if (state.childrenOf ctx.program scope).any (fun child => (ctx.program.element? child.header.id).any (·.declares job.1)) &&
+      ctx.program.jobAnchorable job.1 then
+    .ok (state.openSubscription (.job { phase := job.2, dueMs := state.logicalTimeMs }) job.1 scope .job).1
   else .error (.semanticFailure .invariant "job-unplaced")
 
-/-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence of its element's own counter whose
-element stands its `asyncAfter` as jobs leaves a job per flow instead (`JobPhase.after`); otherwise a flow into an element
-that stands its `asyncBefore` as a job leaves that job in place of the arrival (`JobPhase.before`), and every other flow a
-token. A job's anchor numbers on the job counter, so the token its run releases passes the `asyncAfter` it stood for. -/
+/-- Whether `occurrence` leaves by its `asyncAfter` jobs (`leaveBy`): an occurrence of an element's own counter whose
+element stands them, a looping element's Multi-Instance body, which its marks stand at, and any other element's own,
+but no compensation handler's, as CIB ends one without asking its marks (CIB-LIM-0042); and a boundary's own
+occurrence where the boundary is marked, whose jobs CIB creates one per transition as an Activity's
+(`PvmAtomicOperationTransitionDestroyScope.java:96-135`), on the boundary's own job counter (R-36). -/
+def leavesByJobs (ctx : Ctx) (occurrence : Occurrence) : Bool :=
+  match ctx.program.element? occurrence.element with
+  | some found =>
+    found.jobAfter && !found.isCompensationActivity &&
+      if found.bodyStanding then occurrence.role.isBody else occurrence.role.isElement
+  | none => (ctx.program.boundary? occurrence.element).any (·.2.envelope.asyncAfter) && occurrence.role.isElement
+
+/-- The flows `occurrence` leaves by, released in its scope occurrence: an occurrence that leaves by its `asyncAfter`
+jobs (`leavesByJobs`) leaves a job per flow instead (`JobPhase.after`), or, where its element or boundary has no
+outgoing flow, one `JobPhase.finish` job, CIB's deferred `ACTIVITY_END`; otherwise a token per flow, one into an element
+that stands its `asyncBefore` as a job included, whose arrival opens that job (`standBefore`). A job's anchor numbers on
+the job counter, so the token its run releases passes the `asyncAfter` it stood for. The jobs open, and the tokens
+queue, in the order the leave takes its flows (`Ctx.takeOrder`, `lastFirst`), as CIB creates a take's job when its take
+runs (CIB-EXT-0027). -/
 def leaveBy (ctx : Ctx) (occurrence : Occurrence) (flows : List FlowId) (state : State) : Outcome := do
-  let element := ctx.program.element? occurrence.element
-  if occurrence.role.isElement && element.any (·.jobAfter) then
-    (flows.map fun flow => (occurrence.element, JobPhase.after flow)).foldlM (openJob ctx occurrence.scope) state
-  else
-    let before (flow : FlowId) : Option ElementId :=
-      (ctx.program.target? flow).filter fun target => (ctx.program.element? target).any (·.jobBefore)
-    let state ← (flows.filterMap fun flow => (before flow).map (·, JobPhase.before flow)).foldlM (openJob ctx occurrence.scope)
-      state
-    .ok (state.emit (queued ctx (flows.filter fun flow => (before flow).isNone)) occurrence.scope)
+  let last ← lastFirst (ctx.takeOrder state occurrence.id) flows.length
+  if leavesByJobs ctx occurrence then
+    let phases := if flows.isEmpty && (ctx.program.outgoing? occurrence.element).any (·.isEmpty) then [JobPhase.finish]
+      else taking last (flows.map .after)
+    (phases.map (occurrence.element, ·)).foldlM (openJob ctx occurrence.scope) state
+  else .ok (state.emit (queued ctx last flows) occurrence.scope)
+
+/-- `Hooks.standBefore`: a token taken on `incoming` reached `element`, which `Step.arrive` found standing its
+`asyncBefore` as a job, so the arrival leaves that job (`JobPhase.before`) in place of the element's begin. CIB creates
+it when the take's `TRANSITION_CREATE_SCOPE` runs (`AtomicOperationInvocation.java:102`), after the takes queued before
+it ran their branches, and never for a take whose execution an earlier branch ended (`AtomicOperationInvocation.java:78-81`):
+a removal clears the token with its scope occurrence, so no number is spent (R-72). -/
+def standBefore (ctx : Ctx) (element : ElementId) (incoming : FlowId) (scope : ScopeOccurrenceId) (state : State) :
+    Outcome :=
+  openJob ctx scope state (element, .before incoming)
 
 /-- `Hooks.outflow`: the only place flow tokens are added. An element's own selection is `ownFlows`, read after the
 completion's writes. An element with no outgoing flow ends its path, which rolls the command back where it ends its

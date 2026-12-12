@@ -1,6 +1,7 @@
 module
 
 public import Kernel.IL.Types
+public import Kernel.Laws.IL.Sites
 import all Kernel.IL.Types
 
 /-! # Laws of the IL's types: what `Kernel.IL.Types`' queries return
@@ -30,7 +31,25 @@ theorem envelope?_event (header : Header) (payload : EventPayload) : (Element.ev
 
 /-! ## Events
 
-Which elements are Events, for `Laws.State.EventRoles`, which a raise reads to find its thrower. -/
+Which elements are Events, for `Laws.State.EventRoles`, and how an Event's marks stand its jobs. -/
+
+/-- An intermediate or End Event carries no envelope, stands each of its marks as a job (`Element.jobBefore`,
+`Element.jobAfter`), and its scope begins it without a flow exactly where none arrives; `Laws.Step.marks_of_event`
+reads it off any element whose Event view it is. -/
+theorem marks_event (header : Header) (payload : EventPayload) :
+    (Element.event header payload).envelope? = none ∧
+      (Element.event header payload).jobBefore = payload.envelope.asyncBefore ∧
+      (Element.event header payload).jobAfter = payload.envelope.asyncAfter ∧
+      (Element.event header payload).beginsImplicitly = (Element.event header payload).incoming.isEmpty := by
+  simp [Element.jobBefore, Element.jobAfter, Element.jobStanding, Element.bodyStanding, Element.envelope?,
+    Element.event?, Element.activity?, Element.scope?, Element.beginsImplicitly, Element.start?,
+    Element.isCompensationActivity, Element.gateway?]
+
+/-- A Gateway stands its `asyncBefore` as a job exactly when it is marked so. -/
+theorem jobBefore_gateway (header : Header) (payload : GatewayPayload) :
+    (Element.gateway header payload).jobBefore = payload.envelope.asyncBefore := by
+  simp [Element.jobBefore, Element.jobStanding, Element.bodyStanding, Element.envelope?, Element.event?,
+    Element.activity?, Element.scope?, Element.gateway?]
 
 /-- The Event `Program.element?` finds carries the identity it was asked for, which its throw raises from. -/
 theorem element?_event {program : Program} {id : ElementId} {header : Header} {payload : EventPayload}
@@ -48,6 +67,15 @@ theorem element?_header {program : Program} {id : ElementId} {element : Element}
 theorem event?_event (header : Header) (payload : EventPayload) :
     (Element.event header payload).event? = some (header, payload) := by
   simp only [Element.event?]
+
+/-- A catch Event's subscription is the one its role names, which `Laws.IL.Catches` reads. -/
+theorem catch?_catch {payload : EventPayload} {subscription : Subscription} (role : payload.role = .catch subscription) :
+    payload.catch? = some subscription := by
+  -- Closed by `subst` and definitional unfolding, never by `simp` on `catch?`'s match: a proof term holding the
+  -- matcher would match the guarded `EventRole` here, outside its owners (`scripts/kernel-dispatch.lean`).
+  cases payload
+  subst role
+  rfl
 
 theorem header_event (header : Header) (payload : EventPayload) : (Element.event header payload).header = header := by
   simp only [Element.header]
@@ -199,30 +227,7 @@ theorem effect?_unlisted (form : UnlistedThrow) : (Throw.unlisted form).effect? 
 
 What a reservation's element (`State.reserve`) may be, for the records that require it of a feature's reservations
 (`Kernel.Proofs.Frame.OccursAlongside`): a boundary's identifier, or a catching element's that carries no envelope, so
-that no reservation `Step` begins is a throw Event's. -/
-
-/-- `element` is the identifier of a boundary of one of `program`'s elements. -/
-@[expose] def BoundaryOf (program : Program) (element : ElementId) : Prop :=
-  ∃ host ∈ program.elements, ∃ envelope, host.envelope? = some envelope ∧
-    ∃ boundary ∈ envelope.boundaries, boundary.id = element
-
-/-- `element` catches: an Event whose role is a catch's (`EventPayload.catch?`), or a start. -/
-@[expose] def Catches (element : Element) : Prop :=
-  (element.event?.bind (·.2.catch?)).isSome = true ∨ element.start?.isSome = true
-
-/-- What a job's anchor may reserve (`Program.jobAnchorable`). -/
-@[expose] def JobAnchorable (program : Program) (element : ElementId) : Prop := program.jobAnchorable element = true
-
-/-- A job's anchor is no Event's. -/
-theorem JobAnchorable.unevented {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
-    ((program.element? element).bind (·.event?)).isSome = false := by
-  unfold JobAnchorable Program.jobAnchorable at anchorable
-  cases found : program.element? element with
-  | none => rfl
-  | some located =>
-    rw [found] at anchorable
-    have := (Bool.and_eq_true_iff.mp anchorable).1
-    simpa [Option.isNone_iff_eq_none] using this
+that no reservation `Step` begins is a throw Event's. The predicates are `Kernel.Laws.IL.Sites`'. -/
 
 /-- A job's anchor is no start Event's. -/
 theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (anchorable : JobAnchorable program element) :
@@ -232,14 +237,8 @@ theorem JobAnchorable.unstarted {program : Program} {element : ElementId} (ancho
   | none => rfl
   | some located =>
     rw [found] at anchorable
-    have := (Bool.and_eq_true_iff.mp anchorable).2
+    have := anchorable
     simpa [Option.isNone_iff_eq_none] using this
-
-/-- What a subscription may reserve: a boundary, or a catching element of the program without an envelope, a catch
-Event or a start. -/
-@[expose] def Reservable (program : Program) (element : ElementId) : Prop :=
-  BoundaryOf program element ∨
-    ∃ found ∈ program.elements, found.header.id = element ∧ found.envelope? = none ∧ Catches found
 
 /-- The element `Program.element?` finds is one of the program's. -/
 theorem element?_mem {program : Program} {id : ElementId} {element : Element} (found : program.element? id = some element) :
@@ -436,6 +435,26 @@ theorem boundary?_first {program : Program} {first : Element} {rest : List Eleme
   rw [elements, List.findSome?_cons, has, Option.bind_some, only]
   simp only [BEq.rfl, List.find?_cons_of_pos, Option.map_some]
 
+/-- An element declares itself and the boundaries its envelope carries, nothing else (`Element.declares`). -/
+theorem declares_eq_true {element : Element} {id : ElementId} :
+    element.declares id = true ↔ element.header.id = id ∨
+      ∃ envelope, element.envelope? = some envelope ∧ ∃ boundary ∈ envelope.boundaries, boundary.id = id := by
+  unfold Element.declares
+  simp only [Bool.or_eq_true, beq_iff_eq, Option.any_eq_true, List.any_eq_true]
+
+/-- The flows `Program.outgoing?` finds are an element's own outgoing flows, or, where no element carries the
+identity, a boundary's. -/
+theorem outgoing?_some {program : Program} {id : ElementId} {flows : List FlowId}
+    (found : program.outgoing? id = some flows) :
+    (∃ element, program.element? id = some element ∧ flows = element.outgoing) ∨
+      ∃ host boundary, program.boundary? id = some (host, boundary) ∧ flows = boundary.outgoing := by
+  unfold Program.outgoing? at found
+  split at found
+  · rename_i element located
+    exact .inl ⟨element, located, (Option.some.inj found).symm⟩
+  · obtain ⟨⟨host, boundary⟩, bounded, same⟩ := Option.map_eq_some_iff.mp found
+    exact .inr ⟨host, boundary, bounded, same.symm⟩
+
 /-- A child `Program.children` lists is one of the program's elements. -/
 theorem mem_children {program : Program} {parent : Option ElementId} {element : Element}
     (member : element ∈ program.children parent) : element ∈ program.elements := by
@@ -615,5 +634,61 @@ theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) : l.er
 theorem publicNamed_nodup (program : Program) (id : ElementId) : (program.publicNamed id).Nodup := by
   unfold Program.publicNamed
   exact eraseDups_nodup _
+
+/-! ## Staged instances (R-01)
+
+Which looping elements stand each instance's `asyncBefore` as a job of its own (`Element.instanceStanding`), against
+an effect host, whose effect's wait stands for that job (CIB-EXT-0001), and which elements stage their instances
+(`Program.stagesInstances`). -/
+
+/-- A looping Activity's instances stand their own jobs exactly where its work does (`Work.standsAsJob`). -/
+theorem instanceStanding_activity (header : Header) (payload : ActivityPayload) :
+    (Element.activity header payload).instanceStanding =
+      (payload.envelope.multiInstance.isSome && payload.work.standsAsJob) := by
+  cases works : payload.work.standsAsJob <;>
+    simp [Element.instanceStanding, Element.bodyStanding, Element.effectHost, Element.activity?, Element.scope?, works]
+
+/-- A looping Sub-Process's instances stand their own jobs unless it is an Event Sub-Process. -/
+theorem instanceStanding_scope (header : Header) (payload : ScopePayload) :
+    (Element.scope header payload).instanceStanding =
+      (payload.kind.start?.isNone && payload.envelope.multiInstance.isSome) := by
+  simp [Element.instanceStanding, Element.bodyStanding, Element.effectHost, Element.activity?, Element.scope?]
+
+/-- No element both stands its instances' jobs and hosts an effect whose wait stands for them (CIB-EXT-0001). -/
+theorem instanceStanding_effectHost (element : Element) : (element.instanceStanding && element.effectHost) = false := by
+  cases host : element.effectHost <;> simp [Element.instanceStanding, host]
+
+/-- Every looping Activity and every looping Sub-Process other than an Event Sub-Process (`Element.bodyStanding`)
+either stands its instances' jobs or hosts an effect whose wait stands for them. -/
+theorem instanceStanding_or_effectHost {element : Element} (body : element.bodyStanding = true) :
+    element.instanceStanding = true ∨ element.effectHost = true := by
+  cases host : element.effectHost <;> simp [Element.instanceStanding, body, host]
+
+/-- An effect host stands no instance's job of its own. -/
+theorem instanceStanding_of_effectHost {element : Element} (host : element.effectHost = true) :
+    element.instanceStanding = false := by
+  simp [Element.instanceStanding, host]
+
+/-- An element that stages its instances is found, stands its instances' jobs and loops under `asyncBefore`. -/
+theorem stagesInstances_some {program : Program} {id : ElementId} (staged : program.stagesInstances id = true) :
+    ∃ element, program.element? id = some element ∧ element.instanceStanding = true ∧
+      ((element.envelope?.bind (·.multiInstance)).any (·.asyncBefore)) = true := by
+  unfold Program.stagesInstances at staged
+  cases found : program.element? id with
+  | none => simp [found] at staged
+  | some element => simp only [found, Option.any_some, Bool.and_eq_true] at staged; exact ⟨element, rfl, staged⟩
+
+/-- An element that stages its instances loops under `asyncBefore`, in the terms its loop's readers use. -/
+theorem looping_of_stagesInstances {program : Program} {id : ElementId} (staged : program.stagesInstances id = true) :
+    (((program.element? id).bind (·.envelope?)).bind (·.multiInstance)).any (·.asyncBefore) = true := by
+  obtain ⟨element, found, -, looping⟩ := stagesInstances_some staged
+  simpa [found] using looping
+
+/-- Whether an element stages its instances, read off its loop: under its loop's `asyncBefore` exactly where its
+instances stand their own jobs. -/
+theorem stagesInstances_of_loop {program : Program} {id : ElementId} {element : Element} {loop : MultiInstance}
+    (found : program.element? id = some element) (looped : (element.envelope?.bind (·.multiInstance)) = some loop) :
+    program.stagesInstances id = (element.instanceStanding && loop.asyncBefore) := by
+  simp [Program.stagesInstances, found, looped]
 
 end Kernel.Laws.IL

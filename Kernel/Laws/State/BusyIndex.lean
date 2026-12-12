@@ -208,7 +208,7 @@ theorem flatMap_busy_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey 
   | cons p rest ih =>
     simp only [List.map_cons, List.flatMap_cons, ih]
     congr 1
-    split <;> simp only [Laws.State.openItem_busy_def]
+    split <;> simp only [Laws.State.openItem_busy_def, Laws.State.openItem_passive_def]
 
 /-- Changing an open item's kind keeps its scope occurrence and passivity, so the busy list and the index. -/
 theorem rekindItem_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.openItems) (id : ItemKey) (kind : OpenKind) :
@@ -458,7 +458,7 @@ theorem initial_busy (instanceId : String) (variables : List (String × Value)) 
 /-- A reservation adds an unbegun occurrence, which keeps nothing busy, under a key no occurrence holds, or nothing. -/
 theorem Reserves.busy {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
     (counted : BusyCounted before) (keyed : OccurrencesKeyed before.occurrenceMap)
-    {counter : ActivationRole} (reserves : Reserves before after element scope reserved counter) : BusyCounted after := by
+    {counter : ActivationRole} {continuation : Continuation} (reserves : Reserves before after element scope reserved counter continuation) : BusyCounted after := by
   refine counted.shift [] [] (by rw [reserves.busyCount, busyMark_nil, busyUnmark_nil]) fun x => ?_
   have occurrences : ((values after.occurrenceMap).flatMap Occurrence.busy).count x =
       ((values before.occurrenceMap).flatMap Occurrence.busy).count x := by

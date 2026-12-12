@@ -176,13 +176,13 @@ def OutputsNamed (program : Program) (loop : MultiInstance) : Prop :=
 enters a body's first instances, and of `Hooks.instanceCompleted`, which enters a sequential body's next one or, under
 `declarationDepthFirst`, a parallel body's next deferred one, for every slot whose scope occurrence the hook issued
 (`SlotsCounted`). It replaces a state clause, which a write admission cannot see breaks (`CountersRead`). Each hook
-is taken where `Step` calls it (`Laws.Step.HookContract`): on a begun occurrence of the state, and for an instance whose
-scope occurrence stands. -/
+is taken where `Step` calls it (`Laws.Step.HookContract`): on a begun occurrence of the state for its own element, and
+for an instance whose scope occurrence stands. -/
 def CountersEntered (hooks : Hooks) : Prop :=
   (∀ (ctx : Ctx) (header : Header) (envelope : Envelope) (loop : MultiInstance) (occurrence : Occurrence)
       (state after : State),
       WellFormed ctx.program state → occurrence ∈ state.occurrences → occurrence.begun = true →
-      ctx.program.options.multiInstanceCounters = .cibLocals → ItemApart loop →
+      header.id = occurrence.element → ctx.program.options.multiInstanceCounters = .cibLocals → ItemApart loop →
       hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after → SlotsCounted state after) ∧
     ∀ (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence) (writes : List (String × Value)) (state after : State),
       WellFormed ctx.program state → occurrence.scope ∈ scopeIds state →

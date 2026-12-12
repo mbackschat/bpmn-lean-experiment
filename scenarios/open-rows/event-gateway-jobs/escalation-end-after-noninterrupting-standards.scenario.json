@@ -1,0 +1,68 @@
+{
+  "kind": "scenario",
+  "id": "event-gateway-jobs-escalation-end-after-noninterrupting-standards",
+  "profile": "bpmn-2.0.2",
+  "bpmn": {
+    "id": "escalation-end-after-noninterrupting",
+    "relativePath": "scenarios/open-rows/event-gateway-jobs/escalation-end-after-noninterrupting.bpmn",
+    "sha256": "b6b8386a88291f74aedffb0751253616f9e2737c0e94c5fcaa3c9cd0f7fbdeb2",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Inner-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Inner",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Raise-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Raise",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Handle-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Handle",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncAfterMessageJobDeclaration.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ThrowEscalationEventActivityBehavior.java"
+    ]
+  }
+}

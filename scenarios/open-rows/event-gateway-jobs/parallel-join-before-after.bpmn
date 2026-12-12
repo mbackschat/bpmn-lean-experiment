@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ParallelJoinBeforeAfter" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:ParallelJoinBeforeAfter">
+  <process id="Process_ParallelJoinBeforeAfter" name="A Parallel join with asyncBefore and asyncAfter, then a split" isExecutable="true">
+    <startEvent id="Started" />
+    <parallelGateway id="Fork" gatewayDirection="Diverging" />
+    <userTask id="TaskA" name="A" />
+    <userTask id="TaskB" name="B" />
+    <parallelGateway id="Join" gatewayDirection="Converging" camunda:asyncBefore="true" camunda:asyncAfter="true" />
+    <parallelGateway id="Split" gatewayDirection="Diverging" />
+    <userTask id="TaskC" name="C" />
+    <userTask id="TaskD" name="D" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="F2" sourceRef="Fork" targetRef="TaskA" />
+    <sequenceFlow id="F3" sourceRef="Fork" targetRef="TaskB" />
+    <sequenceFlow id="F4" sourceRef="TaskA" targetRef="Join" />
+    <sequenceFlow id="F5" sourceRef="TaskB" targetRef="Join" />
+    <sequenceFlow id="F6" sourceRef="Join" targetRef="Split" />
+    <sequenceFlow id="F7" sourceRef="Split" targetRef="TaskC" />
+    <sequenceFlow id="F8" sourceRef="Split" targetRef="TaskD" />
+  </process>
+</definitions>

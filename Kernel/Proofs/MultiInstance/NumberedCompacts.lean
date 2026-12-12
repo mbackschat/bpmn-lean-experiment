@@ -302,7 +302,7 @@ theorem orderJournal_numbered (formed : WellFormed program state) (counted : Cou
         (inSlot run runIn slot slotIn old oldIn at_.symm).symm element role
       simp [continued]
   · refine {
-      looped := ?looped, continued := ?continued, targets := ?targets
+      looped := ?looped, continued := ?continued, targets := ?targets, released := ?released
       reserved := ?reserved, reservations := ?reservations, occurs := ?occurs, ordered := ?ordered
       deferred := ?deferred, above := ?above }
     case looped =>
@@ -317,11 +317,14 @@ theorem orderJournal_numbered (formed : WellFormed program state) (counted : Cou
       have slotIs := inSlot run runIn slot slotIn old oldIn same.symm
       exact queued.continued run runIn old oldIn (intoBody old oldIn run runIn continuation) (slotIs ▸ slotIn)
     case targets => intro request queuedIn; exact absurd queuedIn (quiet_queued quiet)
+    case released => intro request queuedIn; exact absurd queuedIn (quiet_queued quiet)
     case reserved => intro request queuedIn; exact absurd queuedIn (quiet_queued quiet)
     case reservations =>
       intro o member unbegun
       obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran member
-      simp [queued.reservations old oldIn unbegun]
+      rcases queued.reservations old oldIn unbegun with flows | ⟨body, on⟩
+      · exact .inl (by simp only [flows, Continuation.rekey_flow])
+      · exact .inr ⟨_, by rw [on]; exact Continuation.rekey_multiInstance _ _ _⟩
     case occurs =>
       intro element pending
       exact queued.occurs element (orderJournal_occurPending formed counted batches made pending)
@@ -350,11 +353,10 @@ theorem orderJournal_unbegunUnlooped (formed : WellFormed program state) (counte
     (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
     (unbegun : UnbegunUnlooped program state) (made : orderJournal schedule start (.ok (state, log)) = .ok after) : UnbegunUnlooped program after := by
   intro occurrence member flag roled
-  obtain ⟨old, inside, mapped⟩ := compact_occurrence_of (orderJournal_spec formed counted batches made) member
-  have element := mapped.element
-  have begun := mapped.begun
-  rw [element]
-  exact unbegun old inside (by rw [← begun]; exact flag) (by rw [← mapped.role]; exact roled)
+  obtain ⟨old, inside, rfl⟩ := compact_occurrence_eq (orderJournal_spec formed counted batches made) member
+  rcases unbegun old inside flag roled with ⟨⟨unbegun', body, on⟩, held⟩ | unlooped
+  · exact .inl ⟨⟨unbegun', _, by rw [on]; exact Continuation.rekey_multiInstance _ _ _⟩, held⟩
+  · exact .inr unlooped
 
 /-- Facts whose occurrence keys are another list's list their begins in its order. -/
 theorem beginsInOrder_of_keys {first second : List StartedFact}

@@ -20,6 +20,7 @@ import {
   isLeanExecutable,
   leanDeclarations,
   optionRecord,
+  optionsFile,
   TokenKind,
   typeScriptEnums,
   type KernelTree,
@@ -581,7 +582,8 @@ export const orderTableFiles: readonly [string, string] = ["Kernel/Admission/Pro
 type OrderEntry = Readonly<{ field: string; value: string; code: string | null; line: number }>;
 
 /** The entries of `orderClasses` in the Lean admission module: each `⟨(·.<field> == .<value>), …⟩` (or `matches` for a
- * value with arguments), its code the string it carries. */
+ * value with arguments), or, for a guarded type no equality may test, `⟨(match ·.<field> with | … | .<value> => true …),
+ * …⟩`, its value the one alternative answering `true`; its code the string it carries. */
 function leanOrderEntries(source: Source): OrderEntry[] | null {
   const table = leanDeclarations(source.tokens).find((declaration) => declaration.name === "orderClasses");
   if (table === undefined) return null;
@@ -592,16 +594,20 @@ function leanOrderEntries(source: Source): OrderEntry[] | null {
     const close = closeOf(tokens, i);
     const entry = tokens.slice(i, close);
     const dotted = entry.filter((token) => token.kind === TokenKind.Word && token.text.startsWith("."));
+    const selected = entry.some((token) => token.text === "match")
+      ? entry.find((token, k) => token.text.startsWith(".") && entry[k + 1]?.text === "=>" && entry[k + 2]?.text === "true")
+      : dotted[1];
     const code = entry.find((token) => token.kind === TokenKind.String);
-    entries.push({ field: dotted[0]?.text.slice(1) ?? "", value: dotted[1]?.text.slice(1) ?? "", code: code?.text ?? null,
+    entries.push({ field: dotted[0]?.text.slice(1) ?? "", value: selected?.text.slice(1) ?? "", code: code?.text ?? null,
       line: tokens[i]?.line ?? table.line });
     i = close - 1;
   }
   return entries;
 }
 
-/** The entries of the TypeScript `orderClasses`: each `selected.<field>[.tag] === <Enum>.<Member>`, the member read as the
- * enum's wire value. */
+/** The entries of the TypeScript `orderClasses`: each `selected.<field>[.tag] === <Enum>.<Member>`, or, for a guarded type
+ * no equality may test, a `switch (selected.<field>)` whose `case <Enum>.<Member>: return true` names it; the member read
+ * as the enum's wire value. */
 function typeScriptOrderEntries(source: Source, tree: KernelTree): OrderEntry[] | null {
   const tokens = source.tokens;
   const at = tokens.findIndex((token, i) => token.text === "orderClasses" && tokens[i - 1]?.text === "const");
@@ -617,7 +623,10 @@ function typeScriptOrderEntries(source: Source, tree: KernelTree): OrderEntry[] 
     const entry = list.slice(i, close);
     const read = entry.findIndex((token, k) => token.text === "selected" && entry[k + 1]?.text === ".");
     const compare = entry.findIndex((token) => token.text === "===");
-    const member = enums.get(entry[compare + 1]?.text ?? "")?.members.get(entry[compare + 3]?.text ?? "");
+    const chosen = entry.findIndex((token, k) => token.text === "case" && entry[k + 4]?.text === ":" && entry[k + 5]?.text === "return" &&
+      entry[k + 6]?.text === "true");
+    const named = compare >= 0 ? compare + 1 : chosen >= 0 ? chosen + 1 : -1;
+    const member = named < 0 ? undefined : enums.get(entry[named]?.text ?? "")?.members.get(entry[named + 2]?.text ?? "");
     const code = entry.find((token) => token.kind === TokenKind.String);
     entries.push({ field: entry[read + 2]?.text ?? "", value: member ?? "", code: code?.text ?? null, line: list[i]?.line ?? 0 });
     i = close - 1;
@@ -659,7 +668,7 @@ export function orderClassFindings(tree: KernelTree): string[] {
   for (const field of record) {
     for (const value of field.values) {
       if (value !== field.default && !seen.has(`${field.name}.${value}`)) {
-        findings.push(finding(12, lean, field.line, `ProfileOptions.${field.name} value ${value} is not classified by run-order dependence in orderClasses`));
+        findings.push(finding(12, { file: optionsFile }, field.line, `ProfileOptions.${field.name} value ${value} is not classified by run-order dependence in orderClasses`));
       }
     }
   }

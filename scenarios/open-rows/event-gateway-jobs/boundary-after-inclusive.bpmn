@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_BoundaryAfterInclusive" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:BoundaryAfterInclusive">
+  <message id="Message_Abort" name="abort" />
+  <process id="Process_BoundaryAfterInclusive" name="An interrupting boundary with asyncAfter whose flow meets the host's flow at an Inclusive join" isExecutable="true">
+    <startEvent id="Started" />
+    <inclusiveGateway id="Fork" gatewayDirection="Diverging" />
+    <userTask id="Host" name="Host" />
+    <boundaryEvent id="Abort" attachedToRef="Host" camunda:asyncAfter="true">
+      <messageEventDefinition id="Abort_Med" messageRef="Message_Abort" />
+    </boundaryEvent>
+    <userTask id="Other" name="Other" />
+    <inclusiveGateway id="Join" gatewayDirection="Converging" />
+    <userTask id="After" name="After" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="F2" sourceRef="Fork" targetRef="Host"><conditionExpression xsi:type="tFormalExpression">${true}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F3" sourceRef="Fork" targetRef="Other"><conditionExpression xsi:type="tFormalExpression">${true}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F4" sourceRef="Host" targetRef="Join" />
+    <sequenceFlow id="F5" sourceRef="Abort" targetRef="Join" />
+    <sequenceFlow id="F6" sourceRef="Other" targetRef="Join" />
+    <sequenceFlow id="F7" sourceRef="Join" targetRef="After" />
+    <sequenceFlow id="F8" sourceRef="After" targetRef="Done" />
+  </process>
+</definitions>

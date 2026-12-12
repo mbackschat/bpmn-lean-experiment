@@ -1,7 +1,9 @@
 /**
  * Binds the host's `PopulationPort` to the TypeScript kernel's population layer, beside `kernel-port.ts` the only
- * module of this package that imports the kernel. Kernel values cross the port in the continuation codec's form
- * (`wire-codec.ts`), so the ingress carries them through Updates, Activities and Continue-As-New without reading them.
+ * module of this package that binds the ports' type parameters to the kernel; an operation that needs the hooks record
+ * it reaches through the run layer's entry for it (`runMessageReceivers` and its siblings). Kernel values cross the
+ * port in the continuation codec's form (`wire-codec.ts`), so the ingress carries them through Updates, Activities and
+ * Continue-As-New without reading them.
  *
  * A fan-out machine's work list and entries are persistent stacks; on the wire they are flat arrays, so the depth of an
  * encoded machine never grows with its stack.
@@ -25,8 +27,8 @@ import {
   SignalReach,
   StartTriggerTag,
   cascadeBound,
+  cascadeStopCode,
   channelToJson,
-  conditionalStartVerdict,
   criteriaRefusal,
   definitionCapabilities,
   deploymentSummary,
@@ -40,19 +42,16 @@ import {
   fanOutPass,
   fanOutRecord,
   fanOutSnapshot,
-  hooks,
   hostView,
   inOrder,
   jobPriorityOverrideCode,
   linearizeReceivers,
-  messageReceivers,
   messageStartCandidates,
   populationCommandFromJson,
   publicationFormRefusal,
   nameWithinBound,
   publishedNames,
   publishedReferences,
-  reachOccurrence,
   refusesSignalVariables,
   compactRegistryCurrent,
   compactRegistryCount,
@@ -61,12 +60,15 @@ import {
   registerSummary,
   resolutionJson,
   rootStarts,
+  runConditionalStartVerdict,
+  runMessageReceivers,
+  runReachOccurrence,
+  runSignalStartReceivers,
+  runStep,
   signalAddressToJson,
   signalReceiversOf,
-  signalStartReceivers,
   startCriteriaRefusal,
   startedInstanceId,
-  step,
   timerInstanceId,
   timerOccurrences,
   timerStartCheck,
@@ -144,9 +146,6 @@ function stopEntryBytes(instanceIdBytes: number, identifierBytes: number): numbe
   ];
   return Math.max(...receivers.map((target) => canonicalBytes(fanOutEntryJson({ tag: FanOutEntryTag.Failed, target, failure }))));
 }
-
-/** The kernel's own stop code of a fan-out past its cascade bound (`Kernel.Population.Signals.machineStop`). */
-const kernelStopCode = "population-cascade-bound";
 
 /** A delivery the ingress hands a chain: a Signal's broadcast reach, or a publication's Message delivery. */
 type Delivery =
@@ -265,7 +264,7 @@ export function hostCapacityEntries(entries: readonly FanOutEntry[], stopped: bo
 function stoppedAtBound(entries: readonly FanOutEntry[]): boolean {
   const last = entries.at(-1);
   return last !== undefined && last.tag === FanOutEntryTag.Failed && last.failure.tag === FailureTag.Unsupported &&
-    last.failure.code === kernelStopCode;
+    last.failure.code === cascadeStopCode();
 }
 
 function nextStep(machine: FanOutMachine): FanOutStep {
@@ -325,8 +324,6 @@ function startRequest(request: StartRequest): Wire {
   return toWire(request);
 }
 
-/** A publication's criteria refusal as resolution parts; the kernel's criteria refusals only reject or refuse as
- * unsupported, as `publish` relies on too. */
 /** A publication's command-level refusal; it only rejects or refuses as unsupported, so another failure is a defect. */
 function refusalParts(refusal: Failure): RefusalParts {
   const tag = refusal.tag;
@@ -524,7 +521,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   signalReceivers: (program, state, address, emitter) =>
     signalReceiversOf(program, state, decode<SignalAddress>(address), emitter).map(toWire),
   messageReceivers: (program, state, publication) => {
-    const scanned = messageReceivers(hooks, program, state, decode<Publication>(publication));
+    const scanned = runMessageReceivers(program, state, decode<Publication>(publication));
     return scanned.ok
       ? { kind: "receivers", receivers: scanned.value.map(([ref, channel]) => [toWire(ref), toWire(channel)] as const) }
       : { kind: "refused", refusal: refusalParts(scanned.failure) };
@@ -533,18 +530,18 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const sent = decode<Delivery>(delivery);
     if ("signal" in sent) {
       // Unauthenticated, since the port carries no actor (PD1, H3), as every host-made delivery and start below.
-      const reached = reachOccurrence(hooks, program, state, sent.signal.address, sent.signal.variables, null, sent.signal.target, atMs);
+      const reached = runReachOccurrence(program, state, sent.signal.address, sent.signal.variables, null, sent.signal.target, atMs);
       return reached.skipped ? { kind: "skipped" } : populationStep(reached.outcome);
     }
     const { target, channel, publication } = sent.message;
-    return populationStep(step(hooks, program, state, {
+    return populationStep(runStep(program, state, {
       tag: InputTag.Deliver,
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
         payload: publication.payload as Value | null, variables: publication.variables, localVariables: publication.localVariables,
         triggeredScopeVariables: publication.triggeredScopeVariables, atMs, conditionChoices: [], issuer: null, answers: [],
       },
-    }));
+    }, null));
   },
   populationStart: (program, request, atMs) => {
     const asked = decode<StartRequest>(request);
@@ -555,11 +552,11 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     };
     // A Conditional start's predicate is asked over the exact input it then starts with (CIB-EXT-0044).
     if (input.trigger.tag === StartTriggerTag.Condition) {
-      const verdict = conditionalStartVerdict(hooks, program, input);
+      const verdict = runConditionalStartVerdict(program, input);
       if (!verdict.ok) return { kind: "failed", failure: toWire(hostRecorded(verdict.failure)) };
       if (!verdict.value) return { kind: "passed" };
     }
-    return populationStep(step(hooks, program, null, { tag: InputTag.Start, payload: input }));
+    return populationStep(runStep(program, null, { tag: InputTag.Start, payload: input }, null));
   },
   hostRefusal: (code) => toWire({ tag: FailureTag.Rejected, code } satisfies RecordedFailure),
   capacityFailure: (code) => toWire({ tag: FailureTag.Unsupported, code } satisfies RecordedFailure),
@@ -567,7 +564,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   instanceIdOf: (state) => state.instanceId,
   failureCode: (failure) => decode<RecordedFailure>(failure).code,
   signalStartReceivers: (program, deploymentId, address, variables) =>
-    signalStartReceivers(hooks, deploymentId, program, decode<SignalAddress>(address), decode<readonly Binding[]>(variables)).map(toWire),
+    runSignalStartReceivers(deploymentId, program, decode<SignalAddress>(address), decode<readonly Binding[]>(variables)).map(toWire),
   emissionAddress: (emission) => toWire(decode<Emission>(emission).address),
   emissionVariables: (emission) => toWire(decode<Emission>(emission).variables),
   messageStartCandidates: (program, message) => {
