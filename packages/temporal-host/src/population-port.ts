@@ -25,6 +25,7 @@ import {
   SignalReach,
   StartTriggerTag,
   cascadeBound,
+  cascadeStopCode,
   channelToJson,
   criteriaRefusal,
   definitionCapabilities,
@@ -144,9 +145,6 @@ function stopEntryBytes(instanceIdBytes: number, identifierBytes: number): numbe
   return Math.max(...receivers.map((target) => canonicalBytes(fanOutEntryJson({ tag: FanOutEntryTag.Failed, target, failure }))));
 }
 
-/** The kernel's own stop code of a fan-out past its cascade bound (`Kernel.Population.Signals.machineStop`). */
-const kernelStopCode = "population-cascade-bound";
-
 /** A delivery the ingress hands a chain: a Signal's broadcast reach, or a publication's Message delivery. */
 type Delivery =
   | Readonly<{ signal: Readonly<{ address: SignalAddress; variables: readonly Binding[]; target: OccurrenceRef }> }>
@@ -264,7 +262,7 @@ export function hostCapacityEntries(entries: readonly FanOutEntry[], stopped: bo
 function stoppedAtBound(entries: readonly FanOutEntry[]): boolean {
   const last = entries.at(-1);
   return last !== undefined && last.tag === FanOutEntryTag.Failed && last.failure.tag === FailureTag.Unsupported &&
-    last.failure.code === kernelStopCode;
+    last.failure.code === cascadeStopCode();
 }
 
 function nextStep(machine: FanOutMachine): FanOutStep {

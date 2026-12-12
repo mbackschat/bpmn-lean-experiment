@@ -80,6 +80,7 @@ export {
   FanOutNextTag,
   PendingTag,
   cascadeBound,
+  cascadeStopCode,
   emissionStartedId,
   inOrder,
   fanOutBegin,

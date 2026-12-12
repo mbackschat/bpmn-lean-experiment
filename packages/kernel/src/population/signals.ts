@@ -344,10 +344,20 @@ export function machineAdd(machine: FanOutMachine, entry: FanOutEntry): FanOutMa
   return { ...machine, reversed: { head: entry, tail: machine.reversed } };
 }
 
+/**
+ * The code of the stop a fan-out records at its cascade bound, a function so the Temporal host tells the kernel's own
+ * stop from its capacity's by the code the kernel records. Lean's `FanOutMachine.stop` writes the code itself, as
+ * `Population.apply` writes `jobPriorityOverrideCode`'s.
+ */
+export function cascadeStopCode(): string {
+  // dynamic-only(capacity): how far a cascade runs depends on the population and its run
+  return "population-cascade-bound";
+}
+
 /** Stop at `receiver`: the cascade bound is reached, receivers already committed stay committed. */
 function machineStop(machine: FanOutMachine, receiver: Receiver): FanOutMachine {
-  // dynamic-only(capacity): how far a cascade runs depends on the population and its run
-  const failure: RecordedFailure = { tag: FailureTag.Unsupported, code: "population-cascade-bound" };
+  // dynamic-only(via cascadeStopCode): the fan-out's cascade bound, which no admission sees
+  const failure: RecordedFailure = { tag: FailureTag.Unsupported, code: cascadeStopCode() };
   return { ...machineAdd(machine, { tag: FanOutEntryTag.Failed, target: receiver, failure }), stopped: true, pending: null };
 }
 
