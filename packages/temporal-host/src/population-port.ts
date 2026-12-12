@@ -1,7 +1,9 @@
 /**
  * Binds the host's `PopulationPort` to the TypeScript kernel's population layer, beside `kernel-port.ts` the only
- * module of this package that imports the kernel. Kernel values cross the port in the continuation codec's form
- * (`wire-codec.ts`), so the ingress carries them through Updates, Activities and Continue-As-New without reading them.
+ * module of this package that binds the ports' type parameters to the kernel; an operation that needs the hooks record
+ * it reaches through the run layer's entry for it (`runMessageReceivers` and its siblings). Kernel values cross the
+ * port in the continuation codec's form (`wire-codec.ts`), so the ingress carries them through Updates, Activities and
+ * Continue-As-New without reading them.
  *
  * A fan-out machine's work list and entries are persistent stacks; on the wire they are flat arrays, so the depth of an
  * encoded machine never grows with its stack.
@@ -322,8 +324,6 @@ function startRequest(request: StartRequest): Wire {
   return toWire(request);
 }
 
-/** A publication's criteria refusal as resolution parts; the kernel's criteria refusals only reject or refuse as
- * unsupported, as `publish` relies on too. */
 /** A publication's command-level refusal; it only rejects or refuses as unsupported, so another failure is a defect. */
 function refusalParts(refusal: Failure): RefusalParts {
   const tag = refusal.tag;
