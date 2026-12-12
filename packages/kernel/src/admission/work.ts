@@ -45,7 +45,7 @@ import {
   elementParameters,
   elementScope,
   scopeKindStart,
-  elementEffectHost, elementJobStanding,
+  elementEffectHost, elementInstanceStanding, elementJobStanding,
   elementJobBefore,
   elementJobAfter,
   elementIncoming,
@@ -237,8 +237,10 @@ export function priorities(carried: Priorities): string | null {
  * crosses it inside the input), as are a compensation handler's marks, so no admitted program there carries a mark
  * `marks` reads (`Laws.AdmissionRegistry.unmarked_of_admit`). Under `declarationDepthFirst` an effect host's
  * `asyncBefore` keeps its effect's wait (PLAN:J design D), and a plain compensation handler's marks are inert, as in CIB
- * (CIB-LIM-0042). The jobs the refused positions need meet a hub (`FrameAlongside.signalBegin`, the Multi-Instance
- * ordering laws; root decision 2026-12-10, CIB-LIM-0139).
+ * (CIB-LIM-0042). A loop whose instances stand their own `asyncBefore` jobs is admitted under both schedules (R-01):
+ * each instance is staged behind its job (`programStagesInstances`), whose run begins it as the input's first work, so no
+ * input crosses its mark and neither schedule reads a run order there. The jobs the refused positions need meet a hub
+ * (`FrameAlongside.signalBegin`, the Multi-Instance ordering laws; root decision 2026-12-10, CIB-LIM-0139).
  */
 export function deferredContinuation(schedule: BranchSchedule, site: EventSite, element: Element): string | null {
   switch (schedule) {
@@ -305,7 +307,8 @@ function eventHoldsScope(site: EventSite, element: Element, payload: EventPayloa
  * `state/crossing.ts`), except, where `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the
  * job (`elementEffectHost`), and a compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a
  * Multi-Instance body's `asyncBefore` no job stands for, as where no flow arrives (`multiInstanceBody`); an instance's
- * `asyncBefore` (`multiInstanceInstance`); an instance's `asyncAfter` (a body's own stands its jobs, R-02); a compensation handler's mark; an Event
+ * `asyncBefore` that stands no job of the instance's own (`elementInstanceStanding`, `multiInstanceInstance`), an effect
+ * host's but in place; an instance's `asyncAfter` (a body's own stands its jobs, R-02); a compensation handler's mark; an Event
  * Sub-Process's; the `asyncBefore` of an element its scope begins without a flow; an `asyncAfter` no job stands for, which
  * no admitted position reaches since every other `asyncAfter` stands a job, kept as the premise `marks` needs; an
  * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`holdsScope`), whose `finish` job's run would
@@ -345,7 +348,8 @@ function deferredPosition(inPlace: boolean, site: EventSite, element: Element): 
   const scope = elementScope(element);
   const eventSubProcess = scope !== null && scopeKindStart(scope[1].kind) !== null;
   if (loop !== null && unstood) return "job.asynchronous.multiInstanceBody";
-  if ((loop?.asyncBefore ?? false) && !hostWaits) return "job.asynchronous.multiInstanceInstance";
+  // An instance that stands its own job (`elementInstanceStanding`) is staged behind it (`programStagesInstances`).
+  if ((loop?.asyncBefore ?? false) && !hostWaits && !elementInstanceStanding(element)) return "job.asynchronous.multiInstanceInstance";
   // A body's own `asyncAfter` stands its jobs (`elementJobAfter`).
   if (loop?.asyncAfter ?? false) return "job.asynchronous.multiInstanceAfter";
   if (handler && inPlace) return null;

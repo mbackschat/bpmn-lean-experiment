@@ -563,13 +563,23 @@ theorem interrupts_iff_startInterrupts {element : Element} :
   simp only [Laws.Flow.Interrupts, Laws.Admission.Subscriptions.startInterrupts_iff,
     Laws.Admission.Scopes.eventSubProcess?_eq_some]
 
-/-- Staging stays unreachable while admission refuses an instance's own mark: an element that passed `deferredPosition`,
-under either reading of the in-place positions, with its loop marked `asyncBefore` stands no instance's job of its own
-(`Element.instanceStanding`), so `Program.stagesInstances` holds for none of the elements it passes; the refusal's
-later switch reads the same predicate. -/
-theorem not_instanceStanding_of_deferredPosition {inPlace : Bool} {site : Admission.Work.EventSite} {element : Element}
-    (passed : Admission.Work.deferredPosition inPlace site element = none)
-    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore) = true) : element.instanceStanding = false :=
-  Laws.IL.instanceStanding_of_effectHost (Laws.Admission.Work.effectHost_of_deferredPosition_looping passed looping)
+/-- **Every admitted instance mark stands a job** (R-01). In an admitted program, whatever its schedule, an element whose
+loop is marked `asyncBefore` stages its instances behind their own jobs (`Program.stagesInstances`) or hosts an effect,
+whose wait stands for each instance's job (CIB-EXT-0001): admission's arm, the staging and `boundaryMarks` read the one
+predicate `Element.instanceStanding`. -/
+theorem stagesInstances_or_effectHost_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {id : ElementId} {element : Element} (found : program.element? id = some element)
+    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore) = true) :
+    program.stagesInstances id = true ∨ element.effectHost = true := by
+  have passed := deferred_of_element (element_of_admit admitted (Laws.IL.element?_mem found))
+  obtain ⟨_, positioned⟩ := Laws.Admission.Work.deferredPosition_of_any passed
+  cases looped : element.envelope?.bind (·.multiInstance) with
+  | none => simp [looped] at looping
+  | some loop =>
+    simp only [looped, Option.any_some] at looping
+    rcases Laws.Admission.Work.instanceStanding_or_effectHost_of_deferredPosition positioned (by simp [looped, looping])
+      with standing | host
+    · exact Or.inl (by simp [Laws.IL.stagesInstances_of_loop found looped, standing, looping])
+    · exact Or.inr host
 
 end Kernel.Laws.AdmissionRegistry

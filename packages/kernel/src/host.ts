@@ -22,6 +22,7 @@ import {
   programElement,
   programProcessOf,
   programPublicId,
+  programStagesInstances,
   scopeKindStart,
   SignalPayload,
   throwEffect,
@@ -176,7 +177,8 @@ export interface Capabilities {
 
 /**
  * Lean's `jobDefinitions`: the job definitions of the root process, in document order and per element its `asyncBefore`
- * job, its `asyncAfter` job, then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the
+ * job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages them (`programStagesInstances`), CIB's
+ * at the inner activity, parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the
  * boundary, as CIB parses a boundary's continuation before its definition (`BpmnParse.java:3281`). Whether a consumer
  * compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is the profile's
  * compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to its own deployed
@@ -200,6 +202,7 @@ export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
     return [
       ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore, subject)] : []),
       ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter, subject)] : []),
+      ...(programStagesInstances(program, id) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
       ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
       ...(elementEnvelope(element)?.boundaries ?? []).flatMap((boundary) => [
         ...(boundary.envelope.asyncAfter ? [job(boundary.id, JobDefinitionKind.AsyncAfter)] : []),

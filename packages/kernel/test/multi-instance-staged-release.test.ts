@@ -7,15 +7,18 @@
  * reservation into the instance, which begins where the job stood and keeps the job's activation. A release acts on its
  * reservation (`beginActs`), so it begins only while the reservation stands; no input reaches a release whose reservation
  * is gone, since nothing runs between the job's run and its release, so the paired cases here hold the release's
- * reachable path. The admission refusal still holds such a loop back, so each program runs through `step` without
- * admission, through lean-paired.ts, so the Lean kernel answers it too.
+ * reachable path. Admission admits such a loop under both schedules; each program runs through lean-paired.ts, so the
+ * Lean kernel answers it too.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { activity, base, loop, replace, serviceWork, userWork, wired } from "./admission-refusal-support.ts";
+import {
+  activity, base, end, flow, gateway, juel, loop, replace, scope, serviceWork, start as startEvent, userWork, wired,
+  withFlows, withOptions,
+} from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
-import { decodeProgram, hostView, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, definitionCapabilities, hostView, step, stimulusFromJson } from "./lean-paired.ts";
 
 /** `S -> T -> E`, `T` doing `work` in a loop in `mode` over `items`, each instance marked `asyncBefore`. */
 function staged(mode: string, work: unknown = userWork()) {
@@ -95,4 +98,58 @@ test("an effect host's loop marked asyncBefore stages nothing: each instance sho
       .map((wait) => [wait.id.activation, wait.id.role ?? "element", wait.view.job === null ? "effect" : "job"]);
     assert.deepEqual(waits, mode === "parallel" ? [[1, "element", "effect"], [2, "element", "effect"]] : [[1, "element", "effect"]]);
   }
+});
+
+test("admission admits a loop whose instances stand jobs of their own, under both schedules", () => {
+  for (const schedule of ["orderInvariant", "declarationDepthFirst"]) {
+    for (const mode of ["parallel", "sequential"]) {
+      const decoded = decodeProgram(wired(withOptions(replace(base(), "T", activity("T", userWork(), {
+        multiInstance: loop({ mode, asyncBefore: true }),
+      })), { branchSchedule: schedule })));
+      assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+      assert.equal(admit(decoded.value), null, `${schedule} ${mode}`);
+    }
+  }
+});
+
+test("a staged loop publishes its instances' asyncBefore job definition under the element, after its body's", () => {
+  const decoded = decodeProgram(wired(replace(base(), "T", activity("T", userWork(), {
+    asyncBefore: true, multiInstance: loop({ asyncBefore: true }),
+  }))));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.deepEqual((definitionCapabilities(decoded.value) as Json)["jobDefinitions"], [
+    { elementId: "T", subject: "multiInstanceBody", kind: "asyncBefore" },
+    { elementId: "T", subject: "element", kind: "asyncBefore" },
+  ]);
+});
+
+/**
+ * `S -> T -> E`, `T` a looping embedded Sub-Process whose instances are marked `asyncBefore`, beginning at the Exclusive
+ * Gateway `G`, which leads to the User Task `C` when `ok` holds and ends otherwise, under the job-failure reading.
+ */
+function stagedChoice(): ReturnType<typeof staged> {
+  const looping = replace(base(), "T", scope("T", "embedded", {}, {
+    multiInstance: loop({ asyncBefore: true, outputDataItem: null }),
+  }));
+  const program = withFlows({
+    ...looping,
+    elements: [
+      ...(looping.elements as Json[]), startEvent("TS", null, [], "T"),
+      gateway("G", { exclusive: { candidates: ["g1"], default: "g2" } }, {}, "T"), activity("C", userWork(), {}, "T"),
+      end("TE", "none", "T"), end("TD", "none", "T"),
+    ],
+  }, flow("ts", "TS", "G"), flow("g1", "G", "C", juel({ identifier: { name: "ok" } })), flow("g2", "G", "TD"), flow("c", "C", "TE"));
+  const decoded = decodeProgram(wired(withOptions(program, { continuationFailure: "incident" })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  return decoded.value;
+}
+
+test("an instance's job whose run fails fails as that job, crossing no boundary of its own", () => {
+  // The run begins the instance where its job stood, so the instance's mark is that job's, not a boundary crossed inside
+  // the input (`boundaryMarks`): the failure lowers the job's retries rather than leaving the input unsupported.
+  const program = stagedChoice();
+  const begun: Json = { ...start, variables: [...(start.variables as Json[]), { name: "ok", value: { kind: "string", value: "maybe" } }] };
+  const answers = journey(program, [begun, release(1)]);
+  assert.deepEqual(answers.slice(0, 2), ["committed", "committed"]);
+  assert.deepEqual(answers[2], [[1, "element", "job"], [2, "element", "job"]]);
 });

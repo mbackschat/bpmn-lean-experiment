@@ -170,8 +170,9 @@ def boundaryPosition (site : EventSite) (boundary : Boundary) : Option String :=
 /-- The first position of the element whose mark no job stands for (`marks` in `Kernel.State.Crossing`), except, where
 `inPlace` holds, an effect host's `asyncBefore`, whose effect's wait stands for the job (`Element.effectHost`), and a
 compensation handler's marks, which CIB never stands as a job (CIB-LIM-0042): a Multi-Instance body's `asyncBefore` no
-job stands for, as where no flow arrives (`multiInstanceBody`); an instance's `asyncBefore` (`multiInstanceInstance`);
-an instance's `asyncAfter` (a body's own stands its jobs, R-02); a compensation handler's mark; an Event Sub-Process's; the `asyncBefore` of an
+job stands for, as where no flow arrives (`multiInstanceBody`); an instance's `asyncBefore` that stands no job of the
+instance's own (`Element.instanceStanding`, `multiInstanceInstance`), an effect host's but in place; an instance's
+`asyncAfter` (a body's own stands its jobs, R-02); a compensation handler's mark; an Event Sub-Process's; the `asyncBefore` of an
 element its scope begins without a flow; an `asyncAfter` no job stands for, which no admitted position reaches since every
 other `asyncAfter` stands a job, kept as the premise `marks` needs; an `asyncAfter` with no outgoing flow on an element
 CIB keeps as a scope (`holdsScope`), whose `finish` job's run would destroy state the kernel does not hold; any other
@@ -218,7 +219,9 @@ def deferredPosition (inPlace : Bool) (site : EventSite) (element : Element) : O
     let hostWaits := inPlace && element.effectHost && !element.isCompensationActivity
     let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
     if loop.isSome && unstood then some "job.asynchronous.multiInstanceBody"
-    else if loop.any (·.asyncBefore) && !hostWaits then some "job.asynchronous.multiInstanceInstance"
+    -- An instance that stands its own job (`Element.instanceStanding`) is staged behind it (`Program.stagesInstances`).
+    else if loop.any (·.asyncBefore) && !hostWaits && !element.instanceStanding then
+      some "job.asynchronous.multiInstanceInstance"
     -- A body's own `asyncAfter` stands its jobs (`Element.jobAfter`).
     else if loop.any (·.asyncAfter) then some "job.asynchronous.multiInstanceAfter"
     else if element.isCompensationActivity && inPlace then none
@@ -254,8 +257,10 @@ effect host's `asyncBefore` (`Laws.AdmissionRegistry.effectHostMarked_of_admit`)
 refused too (DC8, owner decision 2026-12-09; root decision OD-1, T53: the kernel still crosses it inside the input), as
 are a compensation handler's marks, so no admitted program there carries a mark `marks` reads
 (`Laws.AdmissionRegistry.unmarked_of_admit`). Under `declarationDepthFirst` an effect host's `asyncBefore` keeps its
-effect's wait (PLAN:J design D), and a plain compensation handler's marks are inert, as in CIB (CIB-LIM-0042). The jobs
-the refused positions need meet a hub (`FrameAlongside.signalBegin`, the Multi-Instance ordering laws; root decision
+effect's wait (PLAN:J design D), and a plain compensation handler's marks are inert, as in CIB (CIB-LIM-0042). A loop
+whose instances stand their own `asyncBefore` jobs is admitted under both schedules (R-01): each instance is staged behind
+its job (`Program.stagesInstances`), whose run begins it as the input's first work, so no input crosses its mark and
+neither schedule reads a run order there. The jobs the refused positions need meet a hub (`FrameAlongside.signalBegin`, the Multi-Instance ordering laws; root decision
 2026-12-10, CIB-LIM-0139). -/
 def deferredContinuation (schedule : BranchSchedule) (site : EventSite) (element : Element) : Option String :=
   match schedule with

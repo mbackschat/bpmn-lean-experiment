@@ -86,7 +86,8 @@ structure Capabilities where
   relations : List String
 
 /-- The job definitions of the root process, in document order and per element its `asyncBefore` job, its `asyncAfter`
-job, then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the boundary, as CIB parses
+job, then its instances' `asyncBefore` job where it stages them (`Program.stagesInstances`), CIB's at the inner activity,
+parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the boundary, as CIB parses
 a boundary's continuation before its definition (`BpmnParse.java:3281`): every position where the kernel stands a job
 (`Element.jobBefore`, `Element.jobAfter`, a boundary's `asyncAfter`, R-36) and every Timer, whose due time is its job's.
 Whether a consumer compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is
@@ -104,6 +105,7 @@ def jobDefinitions (program : Program) : List JobDefinitionKey :=
     let subject := if element.bodyStanding then JobSubject.multiInstanceBody else .element
     (if element.jobBefore then [job element.header.id .asyncBefore subject] else []) ++
       (if element.jobAfter then [job element.header.id .asyncAfter subject] else []) ++
+      (if program.stagesInstances element.header.id then [job element.header.id .asyncBefore] else []) ++
       ((own.filter timed).map fun _ => job element.header.id .timer) ++
       (((element.envelope?.map (·.boundaries)).getD []).flatMap fun boundary =>
         (if boundary.envelope.asyncAfter then [job boundary.id .asyncAfter] else []) ++

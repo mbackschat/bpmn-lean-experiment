@@ -48,11 +48,13 @@ theorem deferredPosition_of_any {schedule : BranchSchedule} {site : EventSite} {
   split at passed <;> exact ⟨_, passed⟩
 
 /-- An element that passed `deferredPosition` without the in-place positions carries no mark no job stands for, in the
-terms `marks` reads (`Laws.State.Unmarked`): its loop's marks are unset, and its `asyncBefore` has its job, its body's
-for a looping element, and an incoming flow, its `asyncAfter` its jobs. -/
+terms `marks` reads (`Laws.State.Unmarked`): its loop's `asyncAfter` is unset and its loop's `asyncBefore` stands each
+instance's own job, and its `asyncBefore` has its job, its body's for a looping element, and an incoming flow, its
+`asyncAfter` its jobs. -/
 theorem unmarked_of_deferredPosition {site : EventSite} {element : Element} (passed : deferredPosition false site element = none)
     {envelope : Envelope} (enveloped : element.envelope? = some envelope) :
-    (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
+    (∀ loop, envelope.multiInstance = some loop →
+      (loop.asyncBefore && !element.instanceStanding) = false ∧ loop.asyncAfter = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
     (envelope.asyncAfter && !element.jobAfter) = false := by
   simp only [deferredPosition, enveloped] at passed
@@ -70,21 +72,24 @@ theorem effectHostMarked_of_deferredPosition {inPlace : Bool} {site : EventSite}
     (passed : deferredPosition inPlace site element = none) {envelope : Envelope} (enveloped : element.envelope? = some envelope)
     (handler : element.isCompensationActivity = false) :
     (envelope.multiInstance.isSome → (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false) ∧
-    (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧ (loop.asyncBefore = true → element.effectHost = true)) ∧
+    (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧
+      ((loop.asyncBefore && !element.instanceStanding) = true → element.effectHost = true)) ∧
     ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
     (envelope.asyncAfter && !element.jobAfter) = false := by
   simp only [deferredPosition, enveloped] at passed
   split at passed
   · simp at passed
   · simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
-    cases looped : envelope.multiInstance <;> simp_all
+    cases looped : envelope.multiInstance <;> cases host : element.effectHost <;> simp_all
 
 /-- An element that passed `deferredPosition`, under either reading of the in-place positions, with its loop marked
-`asyncBefore` hosts an effect, whose wait stands for each instance's job (CIB-EXT-0001): the arm refuses the loop's
-`asyncBefore` everywhere else (`job.asynchronous.multiInstanceInstance`), a compensation handler's included. -/
-theorem effectHost_of_deferredPosition_looping {inPlace : Bool} {site : EventSite} {element : Element}
+`asyncBefore` stands each instance's own job (`Element.instanceStanding`), which `Program.stagesInstances` stages, or
+hosts an effect, whose wait stands for each instance's job (CIB-EXT-0001): the arm refuses the loop's `asyncBefore`
+everywhere else (`job.asynchronous.multiInstanceInstance`), a compensation handler's included. -/
+theorem instanceStanding_or_effectHost_of_deferredPosition {inPlace : Bool} {site : EventSite} {element : Element}
     (passed : deferredPosition inPlace site element = none)
-    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore) = true) : element.effectHost = true := by
+    (looping : (element.envelope?.bind (·.multiInstance)).any (·.asyncBefore) = true) :
+    element.instanceStanding = true ∨ element.effectHost = true := by
   cases enveloped : element.envelope? with
   | none => simp [enveloped] at looping
   | some envelope =>
@@ -93,7 +98,7 @@ theorem effectHost_of_deferredPosition_looping {inPlace : Bool} {site : EventSit
     split at passed
     · simp at passed
     · simp only [apply_ite (· = none), reduceCtorEq, ite_false_left, ite_true_left] at passed
-      simp_all
+      cases host : element.effectHost <;> simp_all
 
 /-- An intermediate or End Event that passed `deferredPosition`, under either reading of the in-place positions, carries
 no mark no job stands for, in the terms `marks` reads (`Laws.State.EventsMarkedByJobs`): its `asyncBefore` has an

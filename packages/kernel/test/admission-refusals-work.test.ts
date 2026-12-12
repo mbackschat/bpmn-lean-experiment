@@ -96,17 +96,16 @@ const scopedNoOutflow: Array<[string, string, (program: Json) => Json, (program:
 
 /**
  * The positions whose job would meet the hub (root decision 2026-12-10, CIB-LIM-0139), refused under every schedule,
- * each beside an admitted control: a Multi-Instance body's `asyncBefore` no flow arrives at, a loop's instances'
- * `asyncBefore` on work other than an effect's, a body's or an instance's `asyncAfter`, an Event Sub-Process's mark, a
- * compensation one's included, an implicit start's `asyncBefore` and an `asyncAfter` with no outgoing flow.
+ * each beside an admitted control: a Multi-Instance body's `asyncBefore` no flow arrives at, an instance's `asyncAfter`,
+ * an Event Sub-Process's mark, a compensation one's included, an implicit start's `asyncBefore` and an `asyncAfter` with
+ * no outgoing flow. A loop's instances' `asyncBefore` stands each instance's own job (R-01,
+ * `multi-instance-staged-release.test.ts`).
  */
 const hubRows: Array<[string, string, (program: Json) => Json, (program: Json) => Json]> = [
   ["job.asynchronous.multiInstanceBody", "a looping Task its Sub-Process's implicit start begins, its body marked asyncBefore",
     (program) => append(task(scope("T", "embedded"))(program),
       activity("C", userWork(), { incoming: [], outgoing: [], asyncBefore: true, multiInstance: loop() }, "T")),
     loopingTask({ asyncBefore: true })],
-  ["job.asynchronous.multiInstanceInstance", "a loop whose User Task instances are marked asyncBefore",
-    loopingTask({}, { asyncBefore: true }), loopingTask({})],
   ["job.asynchronous.multiInstanceAfter", "a loop whose instances are marked asyncAfter", loopingTask({}, { asyncAfter: true }), loopingTask({})],
   ["job.asynchronous.eventSubProcess", "an Event Sub-Process marked asyncBefore", markedEventSubProcess({ asyncBefore: true }),
     markedEventSubProcess({})],

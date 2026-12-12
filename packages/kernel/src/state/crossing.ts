@@ -8,8 +8,8 @@
  * and under `BranchSchedule.OrderInvariant` none (`Laws.AdmissionRegistry.unmarked_of_admit`).
  */
 import {
-  elementEnvelope, elementEvent, elementIncoming, elementIsCompensationActivity, elementJobAfter, elementJobBefore,
-  programElement, type Program,
+  elementEnvelope, elementEvent, elementIncoming, elementInstanceStanding, elementIsCompensationActivity, elementJobAfter,
+  elementJobBefore, programElement, type Program,
 } from "../il/types.js";
 import {
   ActivationRole, activate, activationRoleIsElement, activationRoleIsJob, instanceOf, keyOf, type Occurrence, type OccurrenceKey,
@@ -32,7 +32,8 @@ const untouched: BoundaryMarks = { before: false, after: false };
  * (guard 18's single dispatch owner; `marks` and `behind` read its fields). The marks its closure crosses: a
  * Multi-Instance Activity's envelope marks its body, and its loop characteristics mark each instance (CIB-EXT-0027,
  * `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none, as the job's run is a transaction of its
- * own, its body's job for a looping element; an element with no incoming flow begins without a job, so its
+ * own, its body's job for a looping element, and an instance's own job where the instance is staged behind it
+ * (`programStagesInstances`); an element with no incoming flow begins without a job, so its
  * `asyncBefore` stays, while one with no outgoing flow leaves its `finish` job, so every `asyncAfter` on an element or
  * a Multi-Instance body is a job's. A compensation handler's marks are none: CIB begins a handler without
  * asking its marks and ends it without them, so it stands no job and runs inside the command that throws the
@@ -62,7 +63,7 @@ export function boundaryMarks(program: Program, key: OccurrenceKey): BoundaryMar
     const stood = elementJobBefore(found) && elementIncoming(found).length > 0;
     return { before: envelope.asyncBefore && !stood, after: envelope.asyncAfter && !elementJobAfter(found) };
   }
-  if (loop !== null) return { before: loop.asyncBefore, after: loop.asyncAfter };
+  if (loop !== null) return { before: loop.asyncBefore && !elementInstanceStanding(found), after: loop.asyncAfter };
   return {
     before: envelope.asyncBefore && !(elementJobBefore(found) && elementIncoming(found).length > 0),
     after: envelope.asyncAfter && !elementJobAfter(found),

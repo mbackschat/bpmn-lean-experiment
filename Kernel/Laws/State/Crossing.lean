@@ -32,14 +32,15 @@ admitted program, whatever its schedule. -/
     (payload.envelope.asyncAfter && !element.jobAfter) = false
 
 /-- **cross-cone premise (guard 15).** No element of `program` carries an `asyncBefore` or `asyncAfter` mark no job stands
-for, in the terms `marks` reads: its loop's marks are unset, and an element's `asyncBefore` has its job
-(`Element.jobBefore`, its body's for a looping element) and an incoming flow, its `asyncAfter` its jobs
-(`Element.jobAfter`, its body's for a looping element). `Laws.AdmissionRegistry.unmarked_of_admit` discharges it for every
-admitted `orderInvariant` program. -/
+for, in the terms `marks` reads: its loop's `asyncAfter` is unset and its loop's `asyncBefore` stands each instance's own
+job (`Element.instanceStanding`), and an element's `asyncBefore` has its job (`Element.jobBefore`, its body's for a
+looping element) and an incoming flow, its `asyncAfter` its jobs (`Element.jobAfter`, its body's for a looping element).
+`Laws.AdmissionRegistry.unmarked_of_admit` discharges it for every admitted `orderInvariant` program. -/
 @[expose] def Unmarked (program : Program) : Prop :=
   (∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
     element.envelope? = some envelope →
-    (∀ loop, envelope.multiInstance = some loop → loop.asyncBefore = false ∧ loop.asyncAfter = false) ∧
+    (∀ loop, envelope.multiInstance = some loop →
+      (loop.asyncBefore && !element.instanceStanding) = false ∧ loop.asyncAfter = false) ∧
     (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false ∧
     (envelope.asyncAfter && !element.jobAfter) = false) ∧
   EventsMarkedByJobs program
@@ -48,13 +49,15 @@ admitted `orderInvariant` program. -/
 marks `boundaryMarks` reads as none, carries no mark no job stands for but an effect host's `asyncBefore`
 (`Element.effectHost`), its own or its loop's: its loop's `asyncAfter` is unset, a looping element's `asyncBefore` has
 its body's job and an incoming flow, an `asyncAfter` has its jobs (`Element.jobAfter`, its body's for a looping
-element), and an `asyncBefore` with neither, or a loop's, is an effect host's.
+element), and an `asyncBefore` with neither, or a loop's that stands no instance's own job (`Element.instanceStanding`),
+is an effect host's.
 `Laws.AdmissionRegistry.effectHostMarked_of_admit` discharges it for every admitted program. -/
 @[expose] def EffectHostMarked (program : Program) : Prop :=
   (∀ {id : ElementId} {element : Element} {envelope : Envelope}, program.element? id = some element →
     element.envelope? = some envelope → element.isCompensationActivity = false →
     (envelope.multiInstance.isSome → (envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = false) ∧
-    (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧ (loop.asyncBefore = true → element.effectHost = true)) ∧
+    (∀ loop, envelope.multiInstance = some loop → loop.asyncAfter = false ∧
+      ((loop.asyncBefore && !element.instanceStanding) = true → element.effectHost = true)) ∧
     ((envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty)) = true → element.effectHost = true) ∧
     (envelope.asyncAfter && !element.jobAfter) = false) ∧
   EventsMarkedByJobs program

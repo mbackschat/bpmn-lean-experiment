@@ -30,7 +30,8 @@ def BoundaryMarks.none : BoundaryMarks := { before := false, after := false }
 owner; `marks` and `behind` read its fields).
 
 The marks its closure crosses: a Multi-Instance Activity's envelope marks its body, and its loop characteristics mark
-each instance (CIB-EXT-0027, `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none: an arrival
+each instance (CIB-EXT-0027, `BpmnParse.java:2412-2426`). A mark a job stands for (PLAN:J design D) is none: an instance
+that stands its own `asyncBefore` job is staged behind it and begins only in the job's run (`Program.stagesInstances`), an arrival
 by a flow leaves the `asyncBefore` job in place of the begin, its body's for a looping element, so the element begins
 only in the job's run, and a completion leaves the `asyncAfter` jobs, one per flow it leaves by or, with no outgoing
 flow, its `finish` job, so nothing past it runs in the closure; the job's run is a transaction of its own. An element with
@@ -53,7 +54,7 @@ def boundaryMarks (program : Program) (key : OccurrenceKey) : BoundaryMarks :=
     | .element, some envelope =>
       if element.isCompensationActivity then .none else
       match envelope.multiInstance with
-      | some loop => { before := loop.asyncBefore, after := loop.asyncAfter }
+      | some loop => { before := loop.asyncBefore && !element.instanceStanding, after := loop.asyncAfter }
       | none =>
         { before := envelope.asyncBefore && !(element.jobBefore && !element.incoming.isEmpty),
           after := envelope.asyncAfter && !element.jobAfter }
