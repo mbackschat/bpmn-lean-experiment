@@ -289,23 +289,27 @@ where
 job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
 def lowered (defaultRetries : Nat) (retries : Option Nat) : Nat := retries.getD defaultRetries - 1
 
-/-- The retry cycle of the job an item on `element` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
-`DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own, a
-Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads the
-profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics carry
-none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
-(`DefaultFailedJobParseListener.java:161-179`). `none` is CIB's standard strategy, also for a text outside the subset,
-which admission refuses (`job.retryCycle`). -/
-def retryCycleOf (program : Program) (element : ElementId) : Option Timer.RetryCycle :=
+/-- The retry cycle of the job `item` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
+`DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own;
+on a Multi-Instance element, an instance's on its loop characteristics and its body's on the element itself, as CIB
+sets the element's own cycle on `<id>#multiInstanceBody`, which carries the element's marks
+(`DefaultFailedJobParseListener.java:163-169`, `BpmnParse.java:2412-2426`); any other element's on itself. An item
+stands for an instance where its anchor numbers on the element's own counter (`ItemSite.role`), an instance's effect; a
+job's anchor numbers on the job counter, and a looping element stands only its body's jobs (`Element.jobBefore`,
+`Element.jobAfter`). An absent or empty text reads the profile's `defaultRetryCycle`. An Activity without an
+asynchronous mark, or an instance whose loop characteristics carry none, gets no cycle at all, not even the default, as
+CIB sets one only on an asynchronous activity (`DefaultFailedJobParseListener.java:161-179`). `none` is CIB's standard
+strategy, also for a text outside the subset, which admission refuses (`job.retryCycle`). -/
+def retryCycleOf (program : Program) (item : OpenItem) : Option Timer.RetryCycle :=
   -- `none`: CIB parses no cycle for the element.
-  let texts : Option (List String) := match program.boundary? element with
+  let texts : Option (List String) := match program.boundary? item.element with
     | some (_, boundary) => some boundary.envelope.retryCycles
-    | none => match program.element? element with
+    | none => match program.element? item.element with
       | none => some []
       | some found =>
         match found.envelope?, found.event?, found.gateway?, found.start? with
         | some envelope, _, _, _ =>
-          match envelope.multiInstance with
+          match envelope.multiInstance.filter fun _ => item.site.role.isElement with
           | some loop => if loop.asyncBefore || loop.asyncAfter then some loop.retryCycles else none
           | none => if envelope.asyncBefore || envelope.asyncAfter then some envelope.retryCycles else none
         | none, some (_, payload), _, _ => some payload.envelope.retryCycles

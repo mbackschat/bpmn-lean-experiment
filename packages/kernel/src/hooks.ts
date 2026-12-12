@@ -110,7 +110,7 @@ import {
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole, requested,
   spelledRole,
-  activationRoleSharesCounter,
+  activationRoleIsElement, activationRoleSharesCounter, siteRole,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -540,23 +540,27 @@ export function lowered(defaultRetries: number, retries: number | null): number 
 }
 
 /**
- * Lean's `retryCycleOf`: the retry cycle of the job an item on `element` stands for, the
- * `camunda:failedJobRetryTimeCycle` CIB's `DefaultFailedJobParseListener` sets on its activity: a boundary's own, a
- * Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads
- * the profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
+ * Lean's `retryCycleOf`: the retry cycle of the job `item` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
+ * `DefaultFailedJobParseListener` sets on its activity: a boundary's own; on a Multi-Instance element, an instance's on
+ * its loop characteristics and its body's on the element itself, as CIB sets the element's own cycle on
+ * `<id>#multiInstanceBody`, which carries the element's marks (`DefaultFailedJobParseListener.java:163-169`,
+ * `BpmnParse.java:2412-2426`); any other element's on itself. An item stands for an instance where its anchor numbers on
+ * the element's own counter (`siteRole`), an instance's effect; a job's anchor numbers on the job counter, and a looping
+ * element stands only its body's jobs (`elementJobBefore`, `elementJobAfter`). An absent or empty text reads the
+ * profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics
  * carry none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
  * (`DefaultFailedJobParseListener.java:161-179`). `null` is CIB's standard strategy, also for a text outside the subset.
  */
-export function retryCycleOf(program: Program, element: ElementId): RetryCycle | null {
+export function retryCycleOf(program: Program, item: OpenItem): RetryCycle | null {
   // `null`: CIB parses no cycle for the element.
   const texts = ((): readonly string[] | null => {
-    const boundary = programBoundary(program, element);
+    const boundary = programBoundary(program, item.element);
     if (boundary !== null) return boundary[1].envelope.retryCycles;
-    const found = programElement(program, element);
+    const found = programElement(program, item.element);
     if (found === null) return [];
     const envelope = elementEnvelope(found);
     if (envelope !== null) {
-      const loop = envelope.multiInstance;
+      const loop = activationRoleIsElement(siteRole(item.site)) ? envelope.multiInstance : null;
       if (loop !== null) return loop.asyncBefore || loop.asyncAfter ? loop.retryCycles : null;
       return envelope.asyncBefore || envelope.asyncAfter ? envelope.retryCycles : null;
     }
