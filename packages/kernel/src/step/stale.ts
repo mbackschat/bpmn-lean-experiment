@@ -64,7 +64,7 @@ export type SignalRun = Readonly<{
 /**
  * `Kernel.Step.stale`: whether a queued signal names a scope occurrence or an occurrence issued and since removed, which
  * an interruption's queued cancellation or interrupting begin removed after a micro-step enqueued the signal. Only a
- * begin, an arming and an `occur` name targets. A scope occurrence key reads as issued by the counter of its deepest
+ * begin and an `occur` name targets. A scope occurrence key reads as issued by the counter of its deepest
  * standing ancestor (`scopeIssued`), and an occurrence key by its scope occurrence's (`occurrenceIssued`), so a key below
  * a removed subtree is only known to lie below an issued one, and reads as removed (KD1); only a key its standing counter
  * has not reached fails as never issued (`gone`, `requireScope`).

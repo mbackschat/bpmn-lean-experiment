@@ -114,7 +114,7 @@ test("a start's Data Output to a Property of its parent lands in the Property's 
 
 test("a handler that an interrupting sibling removes before its first wait refuses the input", () => {
   // Guards `Step.gone`'s contract that a write is queued no later than its scope occurrence's removal: the start's
-  // writes run in its begin, so the removal fails the arming as `stale` first.
+  // writes run in its begin, so the removal fails that queued begin as `stale` first.
   const thrown: Json = {
     signal: {
       payload: {

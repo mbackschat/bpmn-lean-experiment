@@ -64,8 +64,8 @@ structure SignalWork where
 first in, first out, and an interruption removes in two steps: its firing withdraws the open items at once, its queued
 cancellation or interrupting Event Sub-Process begin removes the occurrences and scope occurrences later. A signal a
 micro-step between the two enqueued runs after the removal: the begin of what an earlier firing or the entry of a scope
-occurrence queued, the arming of what such a begin started, or the arrival of a token it moved. Only a begin, an
-arming and an `occur` name targets. A scope occurrence key reads as issued by the counter of its deepest standing
+occurrence queued, or the arrival of a token it moved. Only a begin and an `occur` name
+targets. A scope occurrence key reads as issued by the counter of its deepest standing
 ancestor (`scopeIssued`), and an occurrence key by its scope occurrence's (`occurrenceIssued`), so a key below a removed
 subtree is only known to lie below an issued one, and reads as removed (KD1); only a key its standing counter has not
 reached fails as never issued (`gone`, `requireScope`). A completion and a cancellation name the occurrence they act on, a
