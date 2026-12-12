@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_MiCountFails"
+  targetNamespace="urn:bpmn-lean:scenarios:begin-entry:mi-count-fails-behind-conditional">
+  <bpmn:message id="Message_Poke" name="poke" />
+  <bpmn:process id="Process_MiCountFails" name="A parallel Multi-Instance User Task whose cardinality cannot be evaluated, with an interrupting Conditional boundary" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="F_Start_Each" sourceRef="Start" targetRef="Each" />
+    <bpmn:userTask id="Each" name="Each">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality>${missing.size()}</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Hit" attachedToRef="Each">
+      <bpmn:conditionalEventDefinition id="Hit_Ced" camunda:variableName="hit">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${hit == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="F_Each_After" sourceRef="Each" targetRef="After" />
+    <bpmn:userTask id="After" name="After" />
+    <bpmn:endEvent id="Done" />
+    <bpmn:sequenceFlow id="F_After_Done" sourceRef="After" targetRef="Done" />
+    <bpmn:sequenceFlow id="F_Hit_CondRoute" sourceRef="Hit" targetRef="CondRoute" />
+    <bpmn:userTask id="CondRoute" name="CondRoute" />
+    <bpmn:endEvent id="End_CondRoute" />
+    <bpmn:sequenceFlow id="F_CondRoute_End" sourceRef="CondRoute" targetRef="End_CondRoute" />
+  </bpmn:process>
+</bpmn:definitions>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_PlainTaskMalformedTimer"
+  targetNamespace="urn:bpmn-lean:scenarios:plain-task-boundaries:plain-task-malformed-timer">
+  <bpmn:message id="Message_Poke" name="poke" />
+  <bpmn:process id="Process_PlainTaskMalformedTimer" name="A plain Task with an interrupting Timer boundary whose duration is malformed" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="F_Start_Plain" sourceRef="Start" targetRef="Plain" />
+    <bpmn:task id="Plain" name="Plain" />
+    <bpmn:boundaryEvent id="Expire" attachedToRef="Plain">
+      <bpmn:timerEventDefinition id="Expire_Timer">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT5</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="F_Plain_After" sourceRef="Plain" targetRef="After" />
+    <bpmn:userTask id="After" name="After" />
+    <bpmn:endEvent id="Done" />
+    <bpmn:sequenceFlow id="F_After_Done" sourceRef="After" targetRef="Done" />
+    <bpmn:sequenceFlow id="F_Expire_TimerRoute" sourceRef="Expire" targetRef="TimerRoute" />
+    <bpmn:userTask id="TimerRoute" name="TimerRoute" />
+    <bpmn:endEvent id="End_TimerRoute" />
+    <bpmn:sequenceFlow id="F_TimerRoute_End" sourceRef="TimerRoute" targetRef="End_TimerRoute" />
+  </bpmn:process>
+</bpmn:definitions>
