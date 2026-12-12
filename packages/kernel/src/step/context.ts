@@ -10,8 +10,8 @@ import {
   type Answers, activationRoleIsJob, type DeliveryInput, DeliveryTriggerTag, type EffectInput, type OccurrenceRef, SignalReach, breadthUnitKey, CommandActionTag, type CommandInput, CommandSubjectTag, compensationsHeld,
   compareOccurrenceId, instanceRunning, type Occurrence, type OccurrenceId, occurrenceOf, openKindView, type OpenItem, orderedAny, orderedSize,
   scopeOf, type Issuer, type ScopeOccurrenceId, type State,
+  continuationBody,
 } from "../state.js";
-import { continuationBody } from "./commit.js";
 
 /** `Ctx.scopeRole`: read from the slots, since the occurrences that ended there may be gone when an event arrives. */
 export function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {

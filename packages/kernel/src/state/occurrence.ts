@@ -3,7 +3,7 @@
  * scope occurrence and the continuation `step.ts` tells when an occurrence completes. Part of `state.ts`, which
  * re-exports it.
  */
-import { type ElementId, type FlowId } from "../il/types.js";
+import { assertNever, type ElementId, type FlowId } from "../il/types.js";
 import {
   type ActivationRole, compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue, type OccurrenceId,
   occurrenceIdParts, rootScope, type ScopeOccurrenceId, scopeParent, type UnitKey, compareScopeSlot, type ScopeSlot,
@@ -22,7 +22,7 @@ export {
   orderedSelect, orderedSize, orderedTake, orderedValues,
 } from "./map.js";
 
-/** Guarded type: `step.ts` owns matching on it. Whom `Step` tells when an occurrence completes. */
+/** Guarded type: `step.ts` owns matching on it; every other module reads it through `continuationBody` below. Whom `Step` tells when an occurrence completes. */
 export enum ContinuationTag {
   /** Leave through the outgoing flows. */
   Flow = "flow",
@@ -38,6 +38,20 @@ export type Continuation =
   | { readonly tag: ContinuationTag.Compensation; readonly run: ScopeOccurrenceId };
 
 export const flowContinuation: Continuation = { tag: ContinuationTag.Flow };
+
+/**
+ * Lean's `Continuation.body?`: the Multi-Instance body occurrence an instance's occurrence completes into, else `null`:
+ * the type's one reader outside `step.ts`, kept beside the type (guard 1). */
+export function continuationBody(continuation: Continuation): OccurrenceId | null {
+  switch (continuation.tag) {
+    case ContinuationTag.MultiInstance:
+      return continuation.body;
+    case ContinuationTag.Flow:
+    case ContinuationTag.Compensation:
+      return null;
+  }
+  return assertNever(continuation);
+}
 
 /**
  * One flow-node occurrence, from its issue until it ends. `activation` counts the activations of `element` in its

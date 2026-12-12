@@ -1,7 +1,6 @@
 module
 
 public import Kernel.Hooks
-public import Kernel.Step.Commit
 
 /-! # Step: where a begin goes
 

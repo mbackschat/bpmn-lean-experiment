@@ -9,11 +9,10 @@ import {
   type MultiInstance, type Program,
 } from "../il/types.js";
 import {
-  ActivationRole, SemanticCause, activationRoleIsBody, semanticFailure, type BeginRequest, type Occurrence, type Outcome,
+  ActivationRole, SemanticCause, activationRoleIsBody, continuationBody, semanticFailure, type BeginRequest, type Occurrence, type Outcome,
   type StartTrigger, type State,
 } from "../state.js";
 import type { Ctx, Hooks, ScopeEntry } from "../hooks.js";
-import { continuationBody } from "./commit.js";
 
 /** The loop characteristics of a body occurrence, read from any element's envelope. */
 export function bodyLoop(element: Element, occurrence: Occurrence): readonly [Envelope, MultiInstance] | null {

@@ -5,8 +5,8 @@
  * a unit key emptied, so no unit key outlives its closure (DC4), and every identity the closure issued renamed to its
  * committed ordinal (`compact`, DC12). `step.ts#conclude` applies the first before it tells the features what the
  * micro-step removed and wrote, since only `step.ts` calls those hooks (guard 17). The renaming itself writes the state,
- * so it is `state/rename.ts`'s, which takes the continuation renaming from here: `continuationRekey` and
- * `continuationBody` are `step.ts`'s matches on `Continuation`.
+ * so it is `state/rename.ts`'s, which takes the continuation renaming from here: `continuationRekey` is `step.ts`'s
+ * match on `Continuation`.
  */
 import { assertNever, BranchSchedule, type ElementId, utf8ByteSize } from "../il/types.js";
 import {
@@ -20,7 +20,7 @@ import {
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
-  occurrenceIdScope,
+  occurrenceIdScope, continuationBody,
 } from "../state.js";
 import { offerCounted } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
@@ -46,18 +46,6 @@ function byRun<T>(position: (unit: UnitKey) => number, entries: OrderedMap<UnitK
 }
 
 // Compaction at commit (DC12)
-
-/** Lean's `Continuation.body?`: the Multi-Instance body occurrence an instance's occurrence completes into, else `null`. */
-export function continuationBody(continuation: Continuation): OccurrenceId | null {
-  switch (continuation.tag) {
-    case ContinuationTag.MultiInstance:
-      return continuation.body;
-    case ContinuationTag.Flow:
-    case ContinuationTag.Compensation:
-      return null;
-  }
-  return assertNever(continuation);
-}
 
 /** Lean's `Continuation.rekey`: a continuation with its identities renamed. */
 function continuationRekey(
