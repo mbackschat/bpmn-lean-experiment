@@ -79,7 +79,6 @@ import {
   requested,
   openInstanceJob,
   bindLocals,
-  failedWith,
 } from "../state.js";
 import {
   EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, leaveScope, type Ctx,
@@ -470,17 +469,15 @@ function entryRead(ctx: Ctx, loop: MultiInstance, state: State, scope: ScopeOccu
  * collection once the begin opened the body's boundaries and evaluated their Conditionals (R-69: CIB resolves the count
  * in the behaviour, `MultiInstanceActivityBehavior#execute`, which `PvmAtomicOperationActivityExecute.java:39-47` runs
  * after the first evaluation). Where an unavailable read holds the occurrence, as `Work.enterActivity` holds an
- * unavailable InputSet (§10.4.2), the entry reads it first, whether or not a token began it, so a held body opens
- * nothing; under `rollback` a failing read waits for the behaviour, which an interrupting Conditional suppresses.
+ * unavailable InputSet (§10.4.2), the entry decides only that availability, whether or not a token began it, so a held
+ * body, Ready and not Running, opens nothing; a read's semantic failure, and under `rollback` any failing read, is the
+ * behaviour's, which an interrupting Conditional suppresses, under every profile.
  */
 export function enterBody(
   ctx: Ctx, header: Header, _envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, state: State,
 ): Result<readonly [State, ScopeOccurrenceId | null]> {
-  if (ctx.program.options.multiInstanceInputFailure !== MultiInstanceInputFailure.Rollback) {
-    const read = entryRead(ctx, loop, state, occurrence.scope);
-    if (!read.ok) return failedWith(read.failure);
-    if (read.value === null) return committed([hold(state, occurrence), null]);
-  }
+  const read = entryRead(ctx, loop, state, occurrence.scope);
+  if (read.ok && read.value === null) return committed([hold(state, occurrence), null]);
   return committed(enterScope(state, header.id, occurrence.scope, [], occurrence.id));
 }
 

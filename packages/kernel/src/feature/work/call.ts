@@ -54,7 +54,7 @@ import {
   scopeOf,
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
-import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRequireMappings, evalContext, hold, type Ctx } from "../../hooks.js";
+import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, ctxRequireMappings, evalContext, type Ctx } from "../../hooks.js";
 
 /**
  * The called process the Call on `header`'s element names, the one its selector admits at its caller's deployment
@@ -81,18 +81,29 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
 }
 
 /**
+ * Lean's `inputsUnavailable`: whether the Call's copied input mappings (`copiedMappings(work.inputs)`) make its
+ * InputSet unavailable to the occurrence `occurrence` in `state`: a Data Association's source is unavailable (BPMN 2.0.2
+ * §10.4.2, `ctxEvaluateMappingsWith`). A held Activity is Ready, not Running, so `feature/work.ts#enterActivity`
+ * decides this before its begin opens anything (§13.5.4); the called instance is created at its release (§13.3.4). A
+ * semantic failure of the evaluation is no unavailability: `invoke` raises it in the behaviour.
+ */
+export function inputsUnavailable(ctx: Ctx, work: CallWork, occurrence: Occurrence, state: State): boolean {
+  const evaluated = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), copiedMappings(work.inputs));
+  return evaluated.ok && evaluated.value === null;
+}
+
+/**
  * Start the called instance: enter its root and begin its none start, whose begin opens the called process's Event
  * Sub-Process starts (`step/begin.ts#beginStart`); the Call's begin opened its boundaries. A called instance's
  * identifier embeds its caller's and the Call's activation (`calledInstanceId`), so a deep enough chain of Calls
  * outgrows `Bounds.instanceIdentityBytes` (OD14) and is refused before anything is evaluated, by the identifier its
  * activation's provisional number gives (`ctxNameText`, measured by `ctxNameFits`): exact under `declarationDepthFirst`;
- * under `orderInvariant` the commit refuses what a higher number adds (`boundIdentities`). A Data Association whose
- * source is unavailable makes the Call's InputSet unavailable (BPMN 2.0.2 §10.4.2), so the Call is held as the state
- * `arrived` its arrival began from, before anything changes: the called instance is created at its release (§13.3.4).
+ * under `orderInvariant` the commit refuses what a higher number adds (`boundIdentities`). The Call's entry held it
+ * while its InputSet was unavailable (`inputsUnavailable`), and nothing its begin did since writes a variable, so its
+ * inputs are available here; a semantic failure of their evaluation follows the begin's first Conditional evaluation,
+ * as a Multi-Instance count's does.
  */
-export function invoke(
-  ctx: Ctx, header: Header, work: CallWork, occurrence: Occurrence, arrived: State, state: State,
-): Outcome {
+export function invoke(ctx: Ctx, header: Header, work: CallWork, occurrence: Occurrence, state: State): Outcome {
   const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
   if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): an identifier grows with its chain of Calls
@@ -102,7 +113,7 @@ export function invoke(
   const children = programProcessChildren(ctx.program, process.value);
   const inputs = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), copiedMappings(work.inputs));
   if (!inputs.ok) return inputs;
-  if (inputs.value === null) return committed(hold(arrived, occurrence));
+  if (inputs.value === null) return semanticFailure(SemanticCause.Invariant, "call-inputs-unavailable");
   const businessKey = ctxEvaluateBusinessKey(
     ctx, evalContext(state, ctx.program, occurrence.scope), "call-business-key-type", work.businessKeys.at(-1) ?? null);
   if (!businessKey.ok) return businessKey;

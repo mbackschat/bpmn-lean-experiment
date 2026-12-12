@@ -47,6 +47,7 @@ import {
   type UserWork,
   type Value,
   type ValueSource,
+  workCall,
   workResults,
   valueSourceLiteral,
 } from "../il/types.js";
@@ -450,8 +451,8 @@ function asyncBefore(ctx: Ctx, state: State, occurrence: Occurrence): boolean {
 }
 
 /**
- * An Activity's occurrence began. An input mapping whose source is unavailable makes the InputSet unavailable, and the
- * occurrence waits for it (BPMN 2.0.2 §10.4.2), held in `FeatureSlots.held` until its scope occurrence is cleared,
+ * An Activity's occurrence began. An input mapping whose source is unavailable, its own or a Call's copied one
+ * (`Call.inputsUnavailable`), makes the InputSet unavailable, and the occurrence waits for it (BPMN 2.0.2 §10.4.2), held in `FeatureSlots.held` until its scope occurrence is cleared,
  * whether a token, a Scope's implicit start or a compensation run began it (#104). A handler and a
  * Multi-Instance instance count as begun by a token, so they may receive a Message or call a process; another
  * occurrence no token began may do a task without work, a User Task or a Service Task (`scope.implicitStart` at
@@ -464,6 +465,8 @@ export function enterActivity(
   const evaluated = ctxEvaluateMappings(ctx, evalContext(state, ctx.program, occurrence.scope), payload.envelope.inputs);
   if (!evaluated.ok) return failedWith(evaluated.failure);
   if (evaluated.value === null) return committed([hold(state, occurrence), null]);
+  const call = workCall(payload.work);
+  if (call !== null && Call.inputsUnavailable(ctx, call, occurrence, state)) return committed([hold(state, occurrence), null]);
   return committed([enterLocal(header, evaluated.value, occurrence, state), evaluated.value]);
 }
 
@@ -533,7 +536,7 @@ export function behaveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       return evaluateDecision(hooks, ctx, payload, work.payload, occurrence, entered);
     case WorkTag.Call:
       if (!begunByToken) return failed(FailureTag.Unsupported, "scope-implicit-start");
-      return Call.invoke(ctx, header, work.payload, occurrence, arrived, entered);
+      return Call.invoke(ctx, header, work.payload, occurrence, entered);
   }
   return assertNever(work);
 }

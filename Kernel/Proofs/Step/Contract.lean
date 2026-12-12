@@ -644,11 +644,9 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_enterActivity] at ran
     obtain ⟨kept, proceeds⟩ := Laws.Work.enterActivity_keeps (ops.work _) holds member begun named ran
     exact ⟨kept, fun some_ => ⟨(proceeds some_).1, (ops.work _).housed _ _ kept (proceeds some_).1, (proceeds some_).2⟩⟩
-  behaveActivity _ _ _ _ _ _ _ _ arrivedHolds arrivedMember holds member begun unstarted role unowned _ activity
-      ran := by
+  behaveActivity _ _ _ _ _ _ _ _ holds member begun unstarted role unowned _ activity ran := by
     rw [Laws.Registry.hooks_behaveActivity] at ran
-    exact Laws.Work.behaveActivity_keeps (ops.work _) arrivedHolds arrivedMember holds member begun unstarted role unowned
-      activity ran
+    exact Laws.Work.behaveActivity_keeps (ops.work _) holds member begun unstarted role unowned activity ran
   enterBody _ _ _ _ occurrence _ _ _ holds member begun body named looped newest unrun ran := by
     rw [Laws.Registry.hooks_enterBody] at ran
     have kept := multiInstance.enter _ _ _ _ _ _ _ _ holds member begun body named looped newest unrun ran

@@ -37,9 +37,8 @@ theorem begin_unheld {program : Program} {state : State} {request : BeginRequest
 
 /-- **What the hooks must keep and do of held entries**, one obligation per `Hooks` field (KD7): the hook contract of
 `HeldInv`, and of the hooks of a begin that hold, the entries `Hooks.enterActivity` (an unavailable InputSet, BPMN 2.0.2
-§10.4.2), `Hooks.enterSubProcess` (a Sub-Process's) and `Hooks.enterBody` (an unavailable count or collection), and a Call's
-behaviour `Hooks.behaveActivity` (its called root's unavailable InputSet, which holds from the begun state `arrived`),
-that the only held entry they create is their own occurrence's in its scope occurrence, and that they drop none. A
+§10.4.2, a Call's copied inputs included), `Hooks.enterSubProcess` (a Sub-Process's) and `Hooks.enterBody` (an
+unavailable count or collection), that the only held entry they create is their own occurrence's in its scope occurrence, and that they drop none. A
 release that holds again needs no obligation: `Step.releaseHeld` then returns the state it started from. Apart from
 `HookContract`, so the registered hooks' contract of `WellFormed` stands unchanged; the registered hooks discharge it
 with the feature bodies (K5b). -/
@@ -50,11 +49,6 @@ structure HeldHooks (hooks : Hooks) : Prop where
     hooks.enterActivity ctx header payload occurrence state = .ok (after, result) →
     after.slots.heldMap = state.slots.heldMap ∨
       after.slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope
-  behaveActivity : ∀ ctx header payload occurrence inputs arrived state after, HeldInv ctx.program state →
-    occurrence ∈ state.occurrences → occurrence.begun = true →
-    hooks.behaveActivity ctx header payload occurrence inputs arrived state = .ok after →
-    after.slots.heldMap = state.slots.heldMap ∨
-      after.slots.heldMap = arrived.slots.heldMap.insert occurrence.id occurrence.scope
   enterSubProcess : ∀ ctx header payload occurrence entry state after result, HeldInv ctx.program state →
     occurrence ∈ state.occurrences → occurrence.begun = true →
     hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result) →

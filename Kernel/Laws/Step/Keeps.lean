@@ -205,7 +205,7 @@ theorem beginActivity_keeps (contract : HookContract hooks inv) {ctx : Ctx} {hea
     fun root inside called => unowned root (roots root inside called)
   refine afterEntry_keeps contract enteredHolds stands begun standing (fun _ none_ => by cases none_)
     (fun armed _ armedHolds frame behaved => ?_) staged
-  exact contract.behaveActivity _ _ _ _ _ _ _ _ holds member armedHolds (frame.occurrences _ stands) begun unstarted role
+  exact contract.behaveActivity _ _ _ _ _ _ _ _ armedHolds (frame.occurrences _ stands) begun unstarted role
     (fun root inside called => calledFree root (frame.scopes ▸ inside) called) named activity behaved
 
 /-- A Scope's begin keeps `inv` for an occurrence `Step.begin` has just begun, its start Event's reservation beginnable

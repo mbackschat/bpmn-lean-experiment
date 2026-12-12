@@ -241,12 +241,14 @@ def entryRead (ctx : Ctx) (loop : MultiInstance) (state : State) (scope : ScopeO
 or collection once the begin opened the body's boundaries and evaluated their Conditionals (R-69: CIB resolves the
 count in the behaviour, `MultiInstanceActivityBehavior#execute`, which `PvmAtomicOperationActivityExecute.java:39-47`
 runs after the first evaluation). Where an unavailable read holds the occurrence, as `Work.enterActivity` holds an
-unavailable InputSet (§10.4.2), the entry reads it first, whether or not a token began it, so a held body opens
-nothing; under `rollback` a failing read waits for the behaviour, which an interrupting Conditional suppresses. -/
+unavailable InputSet (§10.4.2), the entry decides only that availability, whether or not a token began it, so a held
+body, Ready and not Running, opens nothing; a read's semantic failure, and under `rollback` any failing read, is the
+behaviour's, which an interrupting Conditional suppresses, under every profile. -/
 def enterBody (ctx : Ctx) (header : Header) (_ : Envelope) (loop : MultiInstance) (occurrence : Occurrence)
     (state : State) : Except Failure (State × Option ScopeOccurrenceId) := do
-  let held ← if ctx.program.options.multiInstanceInputFailure == .rollback then .ok false
-    else (·.isNone) <$> entryRead ctx loop state occurrence.scope
+  let held := match entryRead ctx loop state occurrence.scope with
+    | .ok none => true
+    | _ => false
   if held then .ok (state.hold occurrence, none)
   else
     let (state, scope) := state.enterScope header.id occurrence.scope [] (some occurrence.id)

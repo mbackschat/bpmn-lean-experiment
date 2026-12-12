@@ -651,11 +651,10 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
     hooks.enterActivity ctx header payload occurrence state = .ok (after, result) →
     inv ctx.program after ∧ (result.isSome → occurrence ∈ after.occurrences ∧ ScopeStands after occurrence.scope ∧
       ∀ root ∈ after.scopes, root.calledInstance.isSome → root ∈ state.scopes)
-  /-- An entered Activity's behaviour, the last stage, run on a state `state` that kept `inv`, from the begun state
-  `arrived` that kept it, the occurrence standing in both, of the Activity handed over, of the element role and owning
-  no called root. -/
-  behaveActivity : ∀ ctx header payload occurrence inputs arrived state after, inv ctx.program arrived →
-    occurrence ∈ arrived.occurrences → inv ctx.program state → occurrence ∈ state.occurrences →
+  /-- An entered Activity's behaviour, the last stage, run on a state `state` that kept `inv`, the occurrence standing
+  there, of the Activity handed over, of the element role and owning no called root. -/
+  behaveActivity : ∀ ctx header payload occurrence inputs arrived state after, inv ctx.program state →
+    occurrence ∈ state.occurrences →
     occurrence.begun = true → (ctx.program.element? occurrence.element).bind (·.start?) = none →
     occurrence.role = .element → (∀ root ∈ state.scopes, root.calledInstance.isSome → root.occurrence ≠ some occurrence.id) →
     header.id = occurrence.element → (ctx.program.element? occurrence.element).bind (·.activity?) = some (header, payload) →

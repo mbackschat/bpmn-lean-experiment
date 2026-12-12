@@ -17,7 +17,7 @@ changed nothing, or ran its occurrence's Activity or Scope arrival again from th
 begun occurrence of the element role that owns no scope occurrence, and recorded its activation (`releaseHeld_ok`). A write
 triggers the release of a held occurrence exactly when it writes a name the InputSet's availability reads: a Data
 Association source among its input mappings and a Call's copies (`Feature.Work.enterActivity`,
-`Feature.Work.Call.invoke`, `Feature.Scopes.enter`), or a held body's count or collection (`triggers_iff`);
+`Feature.Work.Call.inputsUnavailable`, `Feature.Scopes.enter`), or a held body's count or collection (`triggers_iff`);
 `recordActivation` is the one writer of `Draft.activated` (`recordActivation_activated`), which holding leaves alone
 (`hold_activated`).
 -/

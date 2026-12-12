@@ -32,24 +32,34 @@ def calledProcess (ctx : Ctx) (header : Header) (work : CallWork) : Except Failu
       | [process] => .ok process
       | _ => .error (.semanticFailure .invariant "call-without-called-process")
 
+/-- Whether the Call's copied input mappings (`copiedMappings work.inputs`) make its InputSet unavailable to the
+occurrence `occurrence` in `state`: a Data Association's source is unavailable (BPMN 2.0.2 §10.4.2,
+`Ctx.evaluateMappingsWith`). A held Activity is Ready, not Running, so `Feature.Work.enterActivity` decides this before
+its begin opens anything (§13.5.4); the called instance is created at its release (§13.3.4). A semantic failure of the
+evaluation is no unavailability: `invoke` raises it in the behaviour. -/
+def inputsUnavailable (ctx : Ctx) (work : CallWork) (occurrence : Occurrence) (state : State) : Bool :=
+  match ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) with
+  | .ok none => true
+  | _ => false
+
 /-- Start the called instance: enter its root and begin its none start, whose begin opens the called process's Event
 Sub-Process starts (`Step.beginStart`); the Call's begin opened its boundaries. A called instance's
 identifier embeds its caller's and the Call's activation (`State.calledInstanceId`), so a deep enough chain of Calls
 outgrows `Bounds.instanceIdentityBytes` (OD14) and is refused before anything is evaluated, by the identifier its
 activation's provisional number gives (`Ctx.nameText`, measured by `Ctx.nameFits`): exact under
-`declarationDepthFirst`; under `orderInvariant` the commit refuses what a higher number adds (`Step.boundIdentities`). A
-Data Association whose source is unavailable makes the Call's InputSet unavailable (BPMN 2.0.2 §10.4.2), so the Call is
-held as the state `arrived` its arrival began from, before anything changes: the called instance is created at its
-release (§13.3.4). -/
+`declarationDepthFirst`; under `orderInvariant` the commit refuses what a higher number adds (`Step.boundIdentities`). The
+Call's entry held it while its InputSet was unavailable (`inputsUnavailable`), and nothing its begin did since writes a
+variable, so its inputs are available here; a semantic failure of their evaluation follows the begin's first Conditional
+evaluation, as a Multi-Instance count's does. -/
 def invoke (ctx : Ctx) (header : Header) (work : CallWork) (occurrence : Occurrence)
-    (arrived state : State) : Outcome := do
+    (state : State) : Outcome := do
   let called := (state.instanceOf occurrence.scope).calledBy (ctx.program.publicId occurrence.element) occurrence.activation
   if !ctx.nameFits state called ctx.program.options.bounds.instanceIdentityBytes then
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): an identifier grows with its chain of Calls
   let process ← calledProcess ctx header work
   let children := ctx.program.processChildren process
   let some inputs ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs)
-    | .ok (arrived.hold occurrence)
+    | .error (.semanticFailure .invariant "call-inputs-unavailable")
   let businessKey ← ctx.evaluateBusinessKey (state.evalContext ctx.program occurrence.scope) "call-business-key-type"
     work.businessKeys.getLast?
   match children.findSome? fun child => child.start?.bind fun (start, payload) =>

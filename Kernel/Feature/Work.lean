@@ -226,8 +226,8 @@ instance (`behind`), where CIB runs its delegate in a job, so its effect records
 def asyncBefore (ctx : Ctx) (state : State) (occurrence : Occurrence) : Bool :=
   behind ctx.program (state.keyOf occurrence)
 
-/-- An Activity's occurrence began. An input mapping whose source is unavailable makes the InputSet unavailable, and
-the occurrence waits for it ([BPMN 2.0.2 §10.4.2](../../docs/reference/bpmn-2.0.2/README.md)), held in
+/-- An Activity's occurrence began. An input mapping whose source is unavailable, its own or a Call's copied one
+(`Call.inputsUnavailable`), makes the InputSet unavailable, and the occurrence waits for it ([BPMN 2.0.2 §10.4.2](../../docs/reference/bpmn-2.0.2/README.md)), held in
 `FeatureSlots.held` until its scope occurrence is cleared, whether a token, a Scope's implicit start or a compensation
 run began it (#104). A handler and a Multi-Instance instance count as begun by a token, so they may receive a Message or call a process; another
 occurrence no token began may do a task without work, a User Task or a Service Task (`scope.implicitStart` at
@@ -237,6 +237,7 @@ def enterActivity (ctx : Ctx) (header : Header) (payload : ActivityPayload) (occ
     Except Failure (State × Option (List (String × Value))) := do
   let some inputs ← ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) payload.envelope.inputs
     | .ok (state.hold occurrence, none)
+  if payload.work.call?.any (Call.inputsUnavailable ctx · occurrence state) then .ok (state.hold occurrence, none) else
   .ok (enterLocal header inputs occurrence state, some inputs)
 
 /-- Open the item an Activity of a waiting kind waits on (`Laws.Work.Waits`). -/
@@ -285,7 +286,7 @@ def behaveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
   | .rule work => evaluateDecision hooks ctx payload work occurrence state
   | .call work =>
     if !begunByToken then .error (.unsupported "scope-implicit-start")
-    else Call.invoke ctx header work occurrence arrived state
+    else Call.invoke ctx header work occurrence state
 
 /-- One Multi-Instance instance submits exactly its output data item, written locally to the instance. -/
 def instanceOutput (loop : MultiInstance) (values : List (String × Value)) : Except Failure Unit :=

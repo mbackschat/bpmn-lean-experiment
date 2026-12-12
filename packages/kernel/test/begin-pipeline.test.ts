@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, boundary, catchEvent, duration, end, eventBased, flow, gateway, juel, loop, start, userWork, variable,
+  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventBased, flow, gateway, juel, loop, mapping, start,
+  userWork, variable, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import { model, populator, type Json } from "./population-support.ts";
@@ -45,7 +46,6 @@ const waits = (result: Json): Array<[unknown, unknown]> => {
   return (state.openWaits as Json[]).map((wait) => [(wait.id as Json).elementId, (wait.id as Json).activation]);
 };
 const withVariables = (program: Json, variables: readonly string[]): Json => ({ ...program, variables });
-
 /** The interrupting Conditional boundary `Hit` (`${hit}`) to the User Task `Early`, beside `T`'s normal flow to `After`. */
 const hitRoute = (host: string): [Json[], Json[]] => [
   [activity("Early", userWork()), end("EEarly")],
@@ -126,4 +126,50 @@ test("every begin opens its own subscriptions, so no closure journals an arming 
   assert.deepEqual(valuesOf(outcome.value.openItems).map((item) => item.element).sort(), ["C1", "C2", "Late", "W"]);
   const signals = outcome.value.journal.flatMap((transition) => transition.cause.tag === "signal" ? [transition.cause.name] : []);
   assert.deepEqual(signals.filter((name) => name.startsWith("arm")), []);
+});
+
+/**
+ * The Call `C`, its input a Data Association from `missing`, beside the User Task `W` that writes `missing`; `C`'s
+ * Conditional boundary `Hit` (`${hit}`), interrupting or not, leads to `Early`. `Called` waits in `CU`.
+ */
+const heldCall = (interrupting: boolean): Json => {
+  const call = activity("C", callWork({
+    inputs: [mapping("x", variable("missing"), "dataAssociation")], outputs: [mapping("y", variable("x"), "dataAssociation")],
+  }), { boundaries: [boundary("Hit", holds("hit"), { outgoing: ["hit"], interrupting })] });
+  const shaped = wired(withOptions({
+    ...base(),
+    elements: [start("S"), gateway("P", "parallel", { outgoing: ["p1", "p2"] }), call, end("E"), activity("Early", userWork()), end("EE"),
+      activity("W", userWork()), end("EW"), start("CS"), activity("CU", userWork()), end("CE")],
+    flows: [flow("s", "S", "P"), flow("p1", "P", "C"), flow("p2", "P", "W"), flow("c", "C", "E"), flow("hit", "Hit", "Early"),
+      flow("ee", "Early", "EE"), flow("w", "W", "EW"), flow("cs", "CS", "CU"), flow("cu", "CU", "CE")],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  }, conditional));
+  return withVariables({ ...shaped, identity: { ...(shaped.identity as Json), processId: "Held", sourceSha256: "Held-sha" } }, ["hit", "missing"]);
+};
+
+for (const interrupting of [true, false]) {
+  const kind = interrupting ? "an interrupting" : "a non-interrupting";
+  test(`a Call held for its unavailable InputSet opens nothing, so ${kind} Conditional boundary that holds waits for the release`, () => {
+    const result = populate([heldCall(interrupting)], [started([["hit", bool(true)]])]);
+    assert.deepEqual(waits(result), [["W", 1]]);
+    const released = populate([heldCall(interrupting)], [started([["hit", bool(true)]]), completed("W", 1, [["missing", int(1)]])]);
+    assert.deepEqual(waits(released).map(([element]) => element).sort(), interrupting ? ["Early"] : ["CU", "Early", "Hit"]);
+  });
+}
+
+/** `Each` loops over `items` under the standards profile, with the interrupting Conditional boundary `Hit` (`hit` is `yes`). */
+const standardLoop = (): Json => {
+  const hit = { condition: { payload: { condition: { simpleBoolean: { body: { stringEquals: { name: "hit", value: "yes" } } } }, variableName: null, variableEvents: [] } } };
+  const each = activity("Each", userWork(), { multiInstance: loop(), boundaries: [boundary("Hit", hit, { outgoing: ["hit"] })] });
+  return withVariables(model("Looped", [start("S"), each, activity("After", userWork()), end("E"), activity("Early", userWork()), end("EEarly")],
+    [flow("s", "S", "Each"), flow("t", "Each", "After"), flow("a", "After", "E"), flow("hit", "Hit", "Early"), flow("ee", "Early", "EEarly")]),
+  ["hit", "items"]);
+};
+const text = (value: string): Json => ({ kind: "string", value });
+
+test("under `hold` a collection that is no list fails in the behaviour, so a Conditional that interrupts first commits", () => {
+  const interrupted = populate([standardLoop()], [started([["hit", text("yes")], ["items", text("x")]])]);
+  assert.deepEqual(waits(interrupted), [["Early", 1]]);
+  const failed = populate([standardLoop()], [started([["hit", text("no")], ["items", text("x")]])]);
+  assert.deepEqual(failed.inputFailures, [{ commandId: "start", outcome: "semanticFailure", code: "multi-instance-collection" }]);
 });

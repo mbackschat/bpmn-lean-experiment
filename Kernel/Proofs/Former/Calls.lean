@@ -441,9 +441,7 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
   intro ctx header payload work occurrence _ state _ after root formed member called entry ran inside isCalled _ fresh
   rw [enter] at entry
   rw [behave] at ran
-  rcases Laws.Work.beginCall_eq called entry ran with ⟨held, rfl⟩ | ⟨inputs, entered, installed, invoked⟩
-  · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq] at inside
-    exact absurd inside fresh
+  obtain ⟨inputs, entered, installed, invoked⟩ := Laws.Work.beginCall_eq called entry ran
   obtain ⟨definition, start, key, invoked⟩ := invoked
   obtain ⟨rfl, rest⟩ := invoked
   obtain ⟨evaluated, rfl⟩ := rest
