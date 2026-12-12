@@ -12,6 +12,7 @@ public import Kernel.Step.OfferQueue
 public import Kernel.Step.Finish
 public import Kernel.Step.Context
 public import Kernel.Step.Release
+public import Kernel.Step.Begin
 
 /-! # Step
 
@@ -34,7 +35,8 @@ How a micro-step's draft becomes a journalled transition is `Kernel.Step.Commit`
 input's outcome where CIB runs the work in a job is `Kernel.Step.Jobs`; what becomes of a queued signal whose target an
 interruption removed is `Kernel.Step.Stale`; what an input states besides its payload, and the transitions of a command
 and an effect result, are `Kernel.Step.Inputs`; which parked join a quiescent closure fires is `Kernel.Step.Offer`; the
-context a hook reads is `Kernel.Step.Context`.
+context a hook reads is `Kernel.Step.Context`; the counter a begun occurrence numbers on and the feature it is handed
+to are `Kernel.Step.Begin`.
 -/
 
 public section
@@ -59,42 +61,6 @@ def signalName : Signal → String
   | .compensationFailed _ _ _ _ => "compensationFailed"
   | .compensationReady _ _ _ => "compensationReady"
   | .release _ => "release"
-
-/-- The loop characteristics of a body occurrence, read from any element's envelope. -/
-def bodyLoop? (element : Element) (occurrence : Occurrence) : Option (Envelope × MultiInstance) :=
-  if occurrence.role == .multiInstanceBody then
-    element.envelope?.bind fun envelope => envelope.multiInstance.map (envelope, ·)
-  else none
-
-/-- Dispatch a begun occurrence to its element's feature. The body of a Multi-Instance element goes to the
-Multi-Instance hook; each of its instances runs as an ordinary occurrence of the element. -/
-def dispatch (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (entry : ScopeEntry) (trigger : StartTrigger)
-    (state : State) : Outcome :=
-  let toElement (element : Element) : Outcome :=
-    match element with
-    | .activity header payload => hooks.arriveActivity ctx header payload occurrence state
-    | .scope header payload => hooks.arriveScope ctx header payload occurrence entry state
-    | .gateway header payload => hooks.arriveGateway ctx header payload occurrence state
-    | .start header payload =>
-      if occurrence.incoming.isSome then .error (.semanticFailure .invariant "flow-into-start-event")
-      else hooks.arriveStart ctx header payload trigger occurrence state
-    | .event header payload =>
-      match payload.role with
-      | .catch subscription => hooks.arriveCatch ctx header payload subscription occurrence state
-      | .throw thrown => hooks.arriveThrow ctx header payload thrown occurrence state
-      | .linkCatch _ => hooks.arriveLink ctx header payload occurrence state
-      | .linkThrow _ => hooks.arriveLink ctx header payload occurrence state
-  match ctx.program.element? occurrence.element with
-  | none => .error (.semanticFailure .invariant "begin-without-element")
-  | some element =>
-    match bodyLoop? element occurrence with
-    | some (envelope, loop) => hooks.arriveMultiInstance ctx element.header envelope loop occurrence state
-    | none => toElement element
-
-/-- The counter an occurrence numbers under: a Multi-Instance Activity's body apart from its instances. -/
-def roleOf (program : Program) (request : BeginRequest) : ActivationRole :=
-  let loops := (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome
-  if request.continuation.body?.isSome then .element else if loops then .multiInstanceBody else .element
 
 /-- An Event Sub-Process start's values (`BeginRequest.writes`), written outward from the scope occurrence its begun
 occurrence `occurrence` entered, never from the parent, so a name the Event Sub-Process declares an item for lands in

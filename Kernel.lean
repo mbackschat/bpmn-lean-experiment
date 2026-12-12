@@ -351,6 +351,7 @@ public import Kernel.State.Tree
 public import Kernel.State.Variables
 public import Kernel.State.Wait
 public import Kernel.Step
+public import Kernel.Step.Begin
 public import Kernel.Step.Commit
 public import Kernel.Step.Context
 public import Kernel.Step.Finish

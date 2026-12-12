@@ -11,6 +11,7 @@ public import Kernel.Laws.Step.Stale
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
 import all Kernel.Step
+import all Kernel.Step.Begin
 import all Kernel.Step.Context
 
 /-! # Laws of the step function
