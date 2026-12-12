@@ -303,7 +303,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
       exact Laws.State.issue_wellFormed formed _ fun _ same => by
         cases same; exact Laws.State.instanceOf_tabled formed.issued _
     · exact formed
-  arm _ _ element formed member begun _ := queueArm_wellFormed formed member begun element
+  arm _ _ _ formed member begun named := queueArm_wellFormed formed member begun named
   enterCalled _ _ variables definition businessKey formed member begun _ _ _ := by
     refine ⟨Laws.State.enterCalled_wellFormed formed program member begun variables definition businessKey, ?_, ?_⟩ <;>
       rw [Laws.State.enterCalled_eq _ _ _ _ _]
@@ -337,6 +337,21 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
       (site := .job) (fun _ none => by simp at none) (Laws.State.job_awaits _)
       (Laws.State.job_sited _ anchorable (fun _ same => by cases same) fun _ => outflowless)
       (fun _ _ => Laws.State.role_job) (fun _ => anchorable.unstarted) (fits := ⟨_, rfl⟩)
+
+/-- The gateway an arrival runs is the arriving occurrence's element (`Laws.Flow.GatewayOf`): its own, or the one a join
+wait's flow leads to, which a parked occurrence's record arrived at (`Laws.State.WellFormed.parkedRecord`). -/
+theorem gatewayOf_element {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
+    {header : Header} {payload : GatewayPayload} (member : occurrence ∈ state.occurrences)
+    (gateway : Laws.Flow.GatewayOf program state occurrence header payload) : header.id = occurrence.element := by
+  obtain ⟨element, typed, how⟩ := gateway
+  rw [← Laws.Step.gateway?_header typed]
+  rcases how with found | ⟨waiting, waits, named, found⟩
+  · exact Laws.IL.element?_header found
+  · obtain ⟨target, ends, typed'⟩ := Option.bind_eq_some_iff.mp found
+    rw [Laws.IL.element?_header typed']
+    have := (formed.parkedRecord waits member named.symm).2.2
+    rw [ends] at this
+    exact Option.some.inj this
 
 /-- Flow's join operations record (`Laws.Flow.JoinOps`) of `WellFormed`, what a join completes having settled. -/
 theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws.State.Settled where
@@ -384,12 +399,12 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
   elementKeyed _ occurrence formed member := formed.owned.occurrenceElements occurrence member
   complete _ _ leave writes rule formed settled _ := settled_wellFormed formed settled leave writes rule
   completed _ _ _ _ _ _ settled := settled.signal fun _ same => by simp at same
-  armGateway state occurrence _ _ formed member begun _ :=
+  armGateway state occurrence _ _ formed member begun gateway :=
     have ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence member)
     queue_wellFormed formed ⟨formed.issued.occurrences occurrence member, named ▸ formed.issued.scopes entry inside,
       fun found present same => by
         rw [Laws.State.nodup_map_eq formed.distinct.occurrences present member same]
-        exact ⟨begun, rfl⟩⟩
+        exact ⟨begun, rfl, (gatewayOf_element formed member gateway).symm⟩⟩
 
 /-- Entering a scope occurrence below a begun occurrence of a well-formed state, which owns it, keeps `WellFormed` and
 what is settled, whatever element it enters. -/
@@ -448,8 +463,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     ⟨Laws.State.enterScope_wellFormed formed element stands locals owned,
       fun _ settled => settled.enter formed.historic formed.issuer element stands locals owner, Laws.State.enterScope_fresh formed.historic formed.issuer element stands
         locals owner⟩
-  arm _ _ element formed member begun _ :=
-    ⟨queueArm_wellFormed formed member begun element, fun _ settled => settled.signal fun _ same => by simp at same⟩
+  arm _ _ _ formed member begun named :=
+    ⟨queueArm_wellFormed formed member begun named, fun _ settled => settled.signal fun _ same => by simp at same⟩
   begin _ _ formed bare stands continued _ := ⟨bareBegin_wellFormed formed bare stands (by
       obtain ⟨_, same, body⟩ := continued
       rw [same]; exact .multiInstance body.1), fun _ settled => settled.begin bare⟩
@@ -516,7 +531,7 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
   clear le _ _ _ formed member begun ready := Laws.State.clearInside_inner formed member begun ready
   enter _ element locals _ _ formed member begun _ claimable :=
     Laws.State.enterScope_inner formed element locals member begun claimable
-  arm _ _ element formed member begun _ := queueArm_wellFormed formed member begun element
+  arm _ _ _ formed member begun named := queueArm_wellFormed formed member begun named
   armScope _ _ formed stands := armScope_wellFormed formed (List.mem_map.mp stands)
   begin _ request formed stands inner flow _ nodup admitted _ :=
     Laws.State.signal_named_wellFormed formed stands nodup admitted (by simp [Laws.State.InnerPlaced, inner])
@@ -914,12 +929,12 @@ which this module fills for `Laws.State.WellFormed`. -/
 
 /-- Under `cibLocals` the registered hooks enter each instance holding its `loopCounter`. -/
 theorem registered_countersEntered : MultiInstance.CountersEntered Registry.hooks := by
-  refine ⟨fun ctx _ _ loop _ state _ formed member begun cib apart ran => ?_,
+  refine ⟨fun ctx _ _ loop _ state _ formed member begun named cib apart ran => ?_,
     fun ctx _ _ _ state _ formed stands cib apart ran => ?_⟩
   · rw [Laws.Registry.hooks_arriveMultiInstance] at ran
     rcases MultiInstance.arriveMultiInstance_counted multiInstanceOps formed member begun
       (enterBody_wellFormed formed member begun _)
-      (fun _ kept present => ⟨queueArm_wellFormed kept present begun _, fun _ settled => settled.signal fun _ same => by
+      (fun _ kept present => ⟨queueArm_wellFormed kept present begun named, fun _ settled => settled.signal fun _ same => by
         simp at same⟩) cib
       (Laws.MultiInstance.itemName_ne apart.1 apart.2.1 apart.2.2) ran with ⟨held, same⟩ | counted
     · subst same

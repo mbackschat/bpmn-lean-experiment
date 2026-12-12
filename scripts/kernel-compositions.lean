@@ -378,10 +378,11 @@ theorem registered_countersEnteredOnArrival {ctx : Ctx} (admitted : AdmissionReg
     {header : Header} {envelope : Envelope} {loop : MultiInstance} {element : ElementId} {occurrence : Occurrence}
     {state after : State} (looped : Laws.MultiInstance.LoopOf ctx.program element loop)
     (formed : Laws.State.WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
-    (begun : occurrence.begun = true) (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
+    (begun : occurrence.begun = true) (named : header.id = occurrence.element)
+    (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
     (ran : Registry.hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
     Laws.MultiInstance.SlotsCounted state after :=
-  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence state after formed member begun cib
+  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence state after formed member begun named cib
     (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib element loop looped) ran
 
 /-- `Proofs.Step.registered_countersEntered`'s instance completion on an admitted program under `cibLocals`. -/

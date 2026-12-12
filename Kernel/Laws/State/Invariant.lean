@@ -458,8 +458,9 @@ theorem CancelCounted.keep {s t : State} {raised : Raised} {origin : Origin} (co
     unfold throwerKey; rw [same]; exact counts _ (standing was)⟩
 
 /-- Every arming queued names an occurrence and a scope occurrence that were issued, so one that `Step.stale` lets run
-finds them standing, and its host, while it stands, is begun and runs in the named scope occurrence, as every arming is
-queued in its host's scope (`Scopes.enter`, `Work`, `Call.invoke`, `MultiInstance`, `Flow`'s Event-Based Gateway);
+finds them standing, and its host, while it stands, is begun, runs in the named scope occurrence and is of the named
+element, as every arming is queued for its host's own element in its host's scope (`Scopes.enter`, `Work`,
+`Call.invoke`, `MultiInstance`, `Flow`'s Event-Based Gateway);
 every queued instance end records a failure exactly when it fails (`FailureRecorded`). The other queued work checks
 what it names itself (`Step.requireScope`, `Step.gone`) or does nothing to what is gone; a queued completion names an
 issued identity, so a reservation made later is never one it completes (`Typed`), and a queued compensation resumes
@@ -469,11 +470,12 @@ names a key no opener reissues, open at a wait only for a subscription's kind (`
 occurrence an interruption removed (`Kernel/Step/Stale.lean`) keeps this clause: what it names was issued. -/
 structure QueueSound (s : State) : Prop where
   arm : ∀ host element scope, Signal.arm host element scope ∈ allSignals s → OccurrenceIssued s host ∧ ScopeIssued s scope ∧
-    ∀ occurrence ∈ s.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope
+    ∀ occurrence ∈ s.occurrences, occurrence.id = host →
+      occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element
   armScope : ∀ scope, Signal.armScope scope ∈ allSignals s → ScopeIssued s scope
   armGateway : ∀ occurrence gateway scope, Signal.armGateway occurrence gateway scope ∈ allSignals s →
     OccurrenceIssued s occurrence ∧ ScopeIssued s scope ∧
-      ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope
+      ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway
   ends : ∀ status failure, Signal.endInstance status failure ∈ allSignals s → (failure.isSome = true ↔ status = .failed)
   completes : ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals s → OccurrenceIssued s id
   compensates : ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ∈ allSignals s →

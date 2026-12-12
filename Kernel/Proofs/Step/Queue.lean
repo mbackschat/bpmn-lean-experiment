@@ -26,11 +26,12 @@ queued begin names and none a start Event's item of `program` waits on, an insta
 it fails, a compensation may end as it asks, a raise names an origin it finds (`Laws.State.Raisable`) and a settled
 host, and a firing names a key whose open item at a wait is a subscription's (`Laws.State.FireSound`). -/
 def Queueable (program : Program) (s : State) : Signal → Prop
-  | .arm host _ scope => Laws.State.OccurrenceIssued s host ∧ Laws.State.ScopeIssued s scope ∧
-    ∀ occurrence ∈ s.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope
+  | .arm host element scope => Laws.State.OccurrenceIssued s host ∧ Laws.State.ScopeIssued s scope ∧
+    ∀ occurrence ∈ s.occurrences, occurrence.id = host →
+      occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element
   | .armScope scope => Laws.State.ScopeIssued s scope
-  | .armGateway occurrence _ scope => Laws.State.OccurrenceIssued s occurrence ∧ Laws.State.ScopeIssued s scope ∧
-    ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope
+  | .armGateway occurrence gateway scope => Laws.State.OccurrenceIssued s occurrence ∧ Laws.State.ScopeIssued s scope ∧
+    ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway
   | .begin request => Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds s ∧
     Laws.State.ContinuationIssued s request.continuation
   | .complete id _ _ _ => (∀ request, Laws.State.Queued s request → id ∉ Laws.State.names request) ∧ Laws.State.OccurrenceIssued s id ∧
@@ -149,14 +150,15 @@ theorem waited_wellFormed {state : State} (formed : Laws.State.WellFormed progra
 
 /-- A begun occurrence's arming, queued in its own scope occurrence, keeps `WellFormed`. -/
 theorem queueArm_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
-    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (element : ElementId) :
+    (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) {element : ElementId}
+    (armed : element = occurrence.element) :
     Laws.State.WellFormed program (state.signal (.arm occurrence.id element occurrence.scope)) :=
   have scopeBelow : Laws.State.ScopeIssued state occurrence.scope := by
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence member)
     exact named ▸ formed.issued.scopes entry inside
   queue_wellFormed formed ⟨formed.issued.occurrences occurrence member, scopeBelow, fun found inside named => by
     rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside member named]
-    exact ⟨begun, rfl⟩⟩
+    exact ⟨begun, rfl, armed.symm⟩⟩
 
 /-- The arming of a standing scope occurrence's Event Sub-Processes, queued, keeps `WellFormed`. -/
 theorem armScope_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {scope : ScopeOccurrenceId}

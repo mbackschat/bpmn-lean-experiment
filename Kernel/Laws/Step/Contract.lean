@@ -512,7 +512,8 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   /-- An arming is taken off a queue that kept `inv`. -/
   arm : ∀ ctx host element scope state after, inv ctx.program state → OccurrenceStands state host →
     ScopeStands state scope →
-    (∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope) →
+    (∀ occurrence ∈ state.occurrences, occurrence.id = host →
+      occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element) →
     Laws.State.Popped (inv ctx.program) (.arm host element scope) state →
     hooks.arm ctx host element scope state = .ok after → inv ctx.program after
   armScope : ∀ ctx scope state after, inv ctx.program state → ScopeStands state scope →
@@ -520,7 +521,7 @@ structure HookContract (hooks : Hooks) (inv : Program → State → Prop) (src :
   /-- An Event-Based Gateway's arming is taken off a queue that kept `inv`. -/
   armGateway : ∀ ctx occurrence gateway scope state after, inv ctx.program state → OccurrenceStands state occurrence →
     ScopeStands state scope →
-    (∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope) →
+    (∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway) →
     Laws.State.Popped (inv ctx.program) (.armGateway occurrence gateway scope) state →
     hooks.armGateway ctx occurrence gateway scope state = .ok after → inv ctx.program after
   /-- A raise finds what its origin names and a settled host, as the closure takes it off a queue that kept `inv`. -/
@@ -629,13 +630,14 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   ownsListed : ∀ program state id, inv program state → state.ownedBy id = [] → ∀ scope ∈ state.scopes, scope.occurrence ≠ some id
   armIssued : ∀ program state host element scope, inv program state → Signal.arm host element scope ∈ Laws.State.allSignals state →
     Laws.State.OccurrenceIssued state host ∧ Laws.State.ScopeIssued state scope ∧
-      ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope
+      ∀ occurrence ∈ state.occurrences, occurrence.id = host →
+        occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element
   armScopeIssued : ∀ program state scope, inv program state → Signal.armScope scope ∈ Laws.State.allSignals state →
     Laws.State.ScopeIssued state scope
   armGatewayIssued : ∀ program state occurrence gateway scope, inv program state →
     Signal.armGateway occurrence gateway scope ∈ Laws.State.allSignals state →
     Laws.State.OccurrenceIssued state occurrence ∧ Laws.State.ScopeIssued state scope ∧
-      ∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope
+      ∀ found ∈ state.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway
   endRecorded : ∀ program state status failure, inv program state → Signal.endInstance status failure ∈ Laws.State.allSignals state →
     (failure.isSome = true ↔ status = .failed)
   /-- A queued signal or token, a begin, may begin once it leaves the queue, whichever the closure takes. -/

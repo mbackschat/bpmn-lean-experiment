@@ -82,14 +82,15 @@ theorem disarm_frame {state : State} (ready : Laws.State.RangeKeyed state) (inde
   exact Laws.State.mem_occurrenceList_filter_val.mpr ⟨member, by simp [begun]⟩
 
 /-- The host facts an arming's premises give, as Subscriptions states them. -/
-theorem hosted_of {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId} (stands : Laws.Step.OccurrenceStands state host)
-    (placed : Laws.Step.ScopeStands state scope)
-    (hosted : ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope) :
+theorem hosted_of {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId} {element : ElementId}
+    (stands : Laws.Step.OccurrenceStands state host) (placed : Laws.Step.ScopeStands state scope)
+    (hosted : ∀ occurrence ∈ state.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope ∧
+      occurrence.element = element) :
     Laws.Subscriptions.Hosted scope (some host) state := by
   obtain ⟨occurrence, member, named⟩ := stands
   refine ⟨placed, fun id same => ?_⟩
   cases same
-  exact ⟨occurrence, member, named, hosted occurrence member named⟩
+  exact ⟨occurrence, member, named, (hosted occurrence member named).1, (hosted occurrence member named).2.1⟩
 
 /-- A completion's retained record keeps the completion pipeline's frame. -/
 theorem retained_frame {state after : State} (scopes : after.scopes = state.scopes)

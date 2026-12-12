@@ -491,11 +491,12 @@ stands, is begun in the named scope occurrence, and, should it be an instance en
 fails. Which signal it is, `Kernel.Proofs.Step` tells, since only `Signal`'s owners may tell its constructors apart. -/
 theorem signal_queueSound {s : State} {signal : Signal} (formed : WellFormed program s)
     (arm : ∀ host element scope, signal = .arm host element scope → OccurrenceIssued s host ∧ ScopeIssued s scope ∧
-      ∀ occurrence ∈ s.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope)
+      ∀ occurrence ∈ s.occurrences, occurrence.id = host →
+        occurrence.begun = true ∧ occurrence.scope = scope ∧ occurrence.element = element)
     (armScope : ∀ scope, signal = .armScope scope → ScopeIssued s scope)
     (armGateway : ∀ occurrence gateway scope, signal = .armGateway occurrence gateway scope →
       OccurrenceIssued s occurrence ∧ ScopeIssued s scope ∧
-        ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope)
+        ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope ∧ found.element = gateway)
     (ends : ∀ status failure, signal = .endInstance status failure → (failure.isSome = true ↔ status = .failed))
     (completes : ∀ id leave writes rule, signal = .complete id leave writes rule → OccurrenceIssued s id)
     (compensates : ∀ scope activity trigger leave resume, signal = .compensate scope activity trigger leave resume →

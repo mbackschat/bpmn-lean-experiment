@@ -114,8 +114,15 @@ theorem unissued_completion (kind : OpenKind) :
 runs in the root, and an arming opens its items in its host's scope occurrence. -/
 theorem misplaced_arming_rejected (kind : OpenKind) :
     ¬ QueueSound { sample kind with batchSignals := [.arm subKey ⟨"Sub"⟩ subScope] } := fun queue => by
-  have := ((queue.arm subKey ⟨"Sub"⟩ subScope (by simp)).2.2 subProcess (by simp [sample]) rfl).2
+  have := ((queue.arm subKey ⟨"Sub"⟩ subScope (by simp)).2.2 subProcess (by simp [sample]) rfl).2.1
   simp [subProcess, processRoot, subScope] at this
+
+/-- An arming of the Sub-Process occurrence `subKey` in its own scope occurrence for another element's boundaries breaks
+`QueueSound`: an arming opens the boundaries of its host's element. -/
+theorem foreign_arming_rejected (kind : OpenKind) :
+    ¬ QueueSound { sample kind with batchSignals := [.arm subKey ⟨"Task"⟩ processRoot] } := fun queue => by
+  have := ((queue.arm subKey ⟨"Task"⟩ processRoot (by simp)).2.2 subProcess (by simp [sample]) rfl).2.2
+  simp [subProcess] at this
 
 /-- An Event-Based Gateway arming whose gateway occurrence is the unbegun reservation `timerKey` breaks `QueueSound`. -/
 theorem reserved_gateway_rejected (kind : OpenKind) :
